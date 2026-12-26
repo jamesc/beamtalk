@@ -460,7 +460,7 @@ impl TypeChecker {
     /// `Dynamic`, bare `Object`, or an unresolved type variable — or, for a
     /// union column, any member is (BT-4628).
     fn is_dynamic_position(ty: &InferredType) -> bool {
-        match ty {
+        match ty.without_exclusion() {
             InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
             InferredType::Known {
                 class_name,

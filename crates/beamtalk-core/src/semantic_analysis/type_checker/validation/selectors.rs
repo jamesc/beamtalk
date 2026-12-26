@@ -469,7 +469,8 @@ impl TypeChecker {
             &stripped
         } else {
             arg_ty
-        };
+        }
+        .without_exclusion();
         let InferredType::Known {
             class_name: arg_class,
             type_args,
@@ -492,6 +493,7 @@ impl TypeChecker {
                     Some(
                         InferredType::Known { .. }
                         | InferredType::TypeVar { .. }
+                        | InferredType::Negation { .. }
                         | InferredType::Union { .. },
                     ) => {}
                     _ => {

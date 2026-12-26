@@ -776,14 +776,27 @@ impl InferredType {
         }
     }
 
+    /// The type a value of this type behaves as: for what is left of a class
+    /// (`Symbol \ #foo`) the class itself (ADR 0102 §5), any other type as it
+    /// is. For a rule that reads the class or its type arguments; one that
+    /// judges whether the value fits a type needs the type as it is.
+    #[must_use]
+    pub(crate) fn without_exclusion(&self) -> &Self {
+        match self {
+            Self::Negation { base, .. } => base.without_exclusion(),
+            other => other,
+        }
+    }
+
     /// The class whose method table answers a send to a value of this type: a
     /// `Known` class, a type variable's name, or `Symbol` for a symbol
     /// singleton (`#foo` is a `Symbol` and has no method table of its own).
+    /// What is left of a class (`Symbol \ #foo`) answers as the class.
     /// `None` for every other variant. Callers keep the type itself for
     /// user-facing names and `Self`-typed returns.
     #[must_use]
     pub fn selector_class(&self) -> Option<&str> {
-        match self {
+        match self.without_exclusion() {
             Self::Known { class_name, .. } => Some(class_name),
             Self::TypeVar { name, .. } => Some(name),
             Self::Singleton { .. } => Some("Symbol"),

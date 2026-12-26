@@ -12,7 +12,7 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, class_only};
+use super::super::assignability::{Mode, class_only, judged_name};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
@@ -99,8 +99,10 @@ impl TypeChecker {
             return;
         }
         match value_ty {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                let Some(value_type) = &value_ty.source_name() else {
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Negation { .. } => {
+                let Some(value_type) = &judged_name(value_ty) else {
                     return;
                 };
                 if !Self::slot_accepts(
@@ -249,9 +251,7 @@ impl TypeChecker {
                     self.diagnostics.push(diag);
                 }
             }
-            // A `Negation` (`Symbol \ #foo`) is a narrowed `Symbol`; skip
-            // conservatively like `Dynamic`/`Never` (ADR 0102). Likewise an
-            // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
+            // An `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
             // A recursive alias reference (ADR 0164 §4) was head-normalised
@@ -259,7 +259,6 @@ impl TypeChecker {
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never
-            | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
             | InferredType::Shape { .. }
             | InferredType::AliasRef { .. } => {}
@@ -785,11 +784,13 @@ impl TypeChecker {
             Self::slot_accepts(value, &declared_resolved, &self.cx(hierarchy))
         };
         let (value_display, hint) = match &value_ty {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Negation { .. } => {
                 if accepts(&class_only(&value_ty)) {
                     return;
                 }
-                let value_type = value_ty.source_name().unwrap_or_default();
+                let value_type = judged_name(&value_ty).unwrap_or_default();
                 let display = InferredType::class_name_for_diagnostic(value_type.as_str());
                 let hint = format!("Expected {declared_display} for `{slot_name}`, got {display}");
                 (display, hint)
@@ -822,7 +823,7 @@ impl TypeChecker {
                 };
                 (display, hint)
             }
-            // Dynamic / Never / Meta / Negation / Intersection value — skip.
+            // Dynamic / Never / Meta / Intersection value — skip.
             _ => return,
         };
         let diag = Diagnostic::warning(
@@ -956,9 +957,11 @@ impl TypeChecker {
             ) {
                 continue;
             }
-            let value_type_text = inferred.source_name();
+            let value_type_text = judged_name(&inferred);
             match &inferred {
-                InferredType::Known { .. } | InferredType::Singleton { .. }
+                InferredType::Known { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Negation { .. }
                     if !Self::slot_accepts(
                         &class_only(&inferred),
                         &resolved_declared,
@@ -1099,7 +1102,7 @@ impl TypeChecker {
                     );
                     self.diagnostics.push(diag);
                 }
-                // Dynamic / Never / Negation / Intersection defaults — skip
+                // Dynamic / Never / Intersection defaults — skip
                 // conservatively, matching `check_field_assignment`.
                 _ => {}
             }
