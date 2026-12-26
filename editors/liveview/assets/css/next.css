@@ -190,6 +190,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 .doc { padding-top: 2px; max-width: 72ch; }
+.doc-quote, .doc-rule { margin: 0; }
 .doc > * + *, .doc .doc-p + * { margin-top: 5px; }
 .doc .doc-h { font-size: 14px; font-weight: 600; margin-bottom: 0; }
 .doc :is(ul, ol) { margin: 5px 0 0; padding-left: 20px; }
@@ -203,8 +204,8 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .doc-table th { font-weight: 600; }
 .doc-table .doc-right { text-align: right; }
 .doc-table .doc-center { text-align: center; }
-.doc-quote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--mute); }
-.doc-rule { height: 0; margin: 0; border: 0; border-top: 1px solid var(--line); }
+.doc-quote { padding-left: 10px; border-left: 2px solid var(--line); color: var(--mute); }
+.doc-rule { height: 0; border: 0; border-top: 1px solid var(--line); }
 :is(.doc, .cm-hover-doc) a { text-decoration: underline; text-underline-offset: 3px; }
 .def { padding-top: 6px; }
 .def summary { cursor: pointer; color: var(--mute); min-height: 24px; width: fit-content; }

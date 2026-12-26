@@ -193,13 +193,15 @@ defmodule BtAttach.DocFormat do
 
   defp open_after(line, %{} = fence), do: if(closes?(line, fence), do: nil, else: fence)
 
-  defp open_after(line, _open) do
+  defp open_after(line, open) do
     cond do
       fence = fence(line) -> fence
       blank?(line) || heading(line) || rule?(line) -> nil
       quote?(line) -> open_after(String.replace(line, ~r/^\s*> ?/, ""), nil)
       # What matters of an item in this one is what its own text leaves open.
       marker = marker(line) -> open_after(marker.text, nil)
+      # Code, unless it goes on with a paragraph.
+      open != :paragraph and indent(line) >= 4 -> nil
       true -> :paragraph
     end
   end
@@ -249,11 +251,12 @@ defmodule BtAttach.DocFormat do
   end
 
   # Whether the first of the lines starts a block that ends a paragraph.
-  defp starts_block?([line | _] = lines) do
-    fence(line) != nil or
-      (indent(line) < 4 and
-         (heading(line) != nil or rule?(line) or quote?(line) or interrupts?(marker(line)) or
-            table?(lines)))
+  defp starts_block?([line | _] = lines), do: starts_other?(line) or table?(lines)
+
+  # The same but for a table: a row of a table may be all dashes.
+  defp starts_other?(line) do
+    fence(line) != nil or heading(line) != nil or rule?(line) or quote?(line) or
+      interrupts?(marker(line))
   end
 
   # A line of prose can start with a number and a dot, so only 1 starts a list there.
@@ -263,7 +266,7 @@ defmodule BtAttach.DocFormat do
   # ── Tables ───────────────────────────────────────────────────────────────────
 
   defp table?([head, delimiters | _]) do
-    String.contains?(head, "|") and
+    indent(head) < 4 and String.contains?(head, "|") and
       delimiters =~ ~r/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/ and
       length(cells(head)) == length(cells(delimiters))
   end
@@ -277,7 +280,7 @@ defmodule BtAttach.DocFormat do
   end
 
   defp take_rows([line | rest] = lines, acc) do
-    if (blank?(line) or after_comment(lines)) || starts_block?(lines),
+    if (blank?(line) or after_comment(lines)) || starts_other?(line),
       do: {Enum.reverse(acc), lines},
       else: take_rows(rest, [line | acc])
   end

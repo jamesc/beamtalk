@@ -259,6 +259,9 @@ defmodule BtAttach.DocFormatTest do
     end
 
     test "code in an item ends with the item" do
+      assert html("- a\n\n      x\nText") =~
+               ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
+
       assert html("- a\n  ```\n  x\nText") =~
                ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
     end
@@ -283,6 +286,11 @@ defmodule BtAttach.DocFormatTest do
 
     test "a bar in a cell is written with a backslash, in code too" do
       assert html("| a |\n|---|\n| `x \\| y` \\| z |") =~ "<td><code>x | y</code> | z</td>"
+    end
+
+    test "a row of dashes is a row" do
+      out = html("| a | b |\n|---|---|\n| x | y |\n| - | - |")
+      assert out =~ "<tr><td>x</td><td>y</td></tr><tr><td>-</td><td>-</td></tr>"
     end
 
     test "text with a bar is not one, nor are rows without a matching heading" do
@@ -321,6 +329,15 @@ defmodule BtAttach.DocFormatTest do
 
       assert html("<https://a.b>") =~ ~s(<a href="https://a.b" )
       assert html("[m](mailto:a@b.c)") =~ ~s(<a href="mailto:a@b.c" )
+    end
+
+    test "have no other link or image in them" do
+      for label <- ["![a](https://i.j)", "[a](https://i.j)", "<https://i.j>"] do
+        out = html("[*b* #{label}](https://a.b)")
+        assert length(String.split(out, "<a ")) == 2
+        assert out =~ ~s(<a href="https://a.b" )
+        assert out =~ ~r/<em>b<\/em> (a|https:\/\/i\.j)<\/a>/
+      end
     end
 
     test "with any other address show their text only" do

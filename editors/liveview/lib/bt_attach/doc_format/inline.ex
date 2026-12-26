@@ -53,7 +53,7 @@ defmodule BtAttach.DocFormat.Inline do
     case Regex.run(@link, text) do
       [all, label | url] ->
         scan(after_prefix(text, all), ?), "", [
-          {:html, link(html(label), url |> List.last() |> unescape())} | flush(plain, nodes)
+          {:html, link(unlinked(label), url |> List.last() |> unescape())} | flush(plain, nodes)
         ])
 
       nil ->
@@ -169,6 +169,11 @@ defmodule BtAttach.DocFormat.Inline do
     code = if code =~ ~r/^ .*\S.* $/, do: String.slice(code, 1..-2//1), else: code
     ["<code>", escape(code), "</code>"]
   end
+
+  # A link has no other link in it. The author's own `<` is escaped, so what is taken
+  # out here are the tags of `link/2`.
+  defp unlinked(label),
+    do: label |> html() |> IO.iodata_to_binary() |> String.replace(~r/<\/?a\b[^>]*>/, "")
 
   defp link(html, url) do
     if safe?(url),
