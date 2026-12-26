@@ -225,3 +225,86 @@ fn a_pin_newer_than_the_cache_resolves_and_a_locked_one_needs_no_index() {
     assert!(ok, "{stderr}");
     assert!(!stderr.contains(STALE), "{stderr}");
 }
+
+#[test]
+fn registry_site_lists_a_release_published_after_the_index_was_cached() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    add_latest(&registry);
+    registry.publish("0.2.0");
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli_common::beamtalk()
+        .current_dir(dir.path())
+        .args(["registry", "site", "--output", "site", "--index"])
+        .arg(cli_common::file_url(&registry.index()))
+        .output()
+        .expect("run beamtalk");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let page = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+    assert!(page.contains("0.2.0"), "{page}");
+}
+
+/// A cached clone that lost its `.git` inside another repository: refreshing it
+/// must not update that repository and call the index fresh.
+#[test]
+fn a_damaged_cached_clone_is_not_refreshed_through_an_enclosing_repository() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+
+    // A project that is a clone, so a `git pull` anywhere under it succeeds.
+    let origin = tempfile::tempdir().unwrap();
+    cli_common::git(origin.path(), &["init", "--quiet"]);
+    cli_common::write_files(origin.path(), &[("README", "app\n")]);
+    commit(origin.path(), "app");
+    let checkout = tempfile::tempdir().unwrap();
+    cli_common::git(
+        checkout.path(),
+        &[
+            "clone",
+            "--quiet",
+            &cli_common::file_url(origin.path()),
+            "app",
+        ],
+    );
+    let project = checkout.path().join("app");
+    let manifest = cli_common::manifest(
+        "app",
+        &format!(
+            "\n[registry]\nurl = \"{}\"\n",
+            cli_common::file_url(&registry.index())
+        ),
+    );
+    let add = || {
+        std::fs::write(project.join("beamtalk.toml"), &manifest).unwrap();
+        let _ = std::fs::remove_file(project.join("beamtalk.lock"));
+        let out = cli_common::beamtalk()
+            .current_dir(&project)
+            .env("BEAMTALK_REGISTRY_CACHE_DIR", "_build/registry")
+            .args(["deps", "add", "yaml"])
+            .output()
+            .expect("run beamtalk");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read_to_string(project.join("beamtalk.toml")).unwrap()
+    };
+    assert!(add().contains("yaml = \"0.1.0\""));
+
+    let cache = std::fs::read_dir(project.join("_build/registry"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    // Git's object files are read-only, so move `.git` away rather than delete it.
+    std::fs::rename(cache.join("index/.git"), checkout.path().join("index.git")).unwrap();
+    registry.publish("0.2.0");
+
+    let manifest = add();
+    assert!(manifest.contains("yaml = \"0.2.0\""), "{manifest}");
+}

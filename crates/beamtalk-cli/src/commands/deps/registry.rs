@@ -38,8 +38,8 @@
 //! else is treated as a git URL and cloned into a shared, user-level cache
 //! (see "Cache location" below). The clone is refreshed where its age matters:
 //! when the question is what has been published lately (`deps add NAME` with
-//! no `--version`, `deps update`, `deps outdated`, `publish`), and once on a
-//! lookup miss for an exact version. An exact version already in the clone
+//! no `--version`, `deps update`, `deps outdated`, `publish`, `registry site`),
+//! and once on a lookup miss for an exact version. An exact version already in the clone
 //! needs no network, and neither does a build with a complete lockfile. A
 //! refresh that fails leaves the clone in use and warns with its date.
 //!
@@ -773,9 +773,12 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
 /// Try to fast-forward an existing index clone. Returns `false` when the
 /// caller should fall back to a fresh clone.
 fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> bool {
+    // `--git-dir` so that a damaged clone can't pull whatever repository
+    // happens to contain it and pass for refreshed; this fails, and the
+    // caller clones again.
     git_exec::run_network(
         env,
-        &["pull", "--quiet", "--ff-only"],
+        &["--git-dir=.git", "pull", "--quiet", "--ff-only"],
         index_dir.as_std_path(),
     )
     .is_ok()

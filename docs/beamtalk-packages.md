@@ -376,7 +376,7 @@ A git-backed index is cloned once per *registry*, not once per *project*: every 
 
 A git-backed index is refreshed when the age of the cached copy can change the answer:
 
-- `deps add NAME` without `--version`, `deps update`, `deps outdated` and `publish` refresh it first, since they ask what has been published lately.
+- `deps add NAME` without `--version`, `deps update`, `deps outdated`, `publish` and `registry site` refresh it first, since they ask what has been published lately.
 - `deps add NAME --version X.Y.Z`, and a build that has to resolve a pin the lockfile does not cover, use the cached copy if it lists that version, and refresh it once if it does not, before saying that the package or version does not exist.
 - A build whose lockfile covers every dependency does not read the index and needs no network.
 
