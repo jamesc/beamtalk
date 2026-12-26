@@ -21,8 +21,8 @@ use proptest::test_runner::{RngSeed, TestCaseError, TestRunner};
 
 use crate::source_analysis::{Severity, lex_with_eof, parse};
 use crate::test_helpers::test_support::proptest_config_default;
-use crate::unparse::format_source;
 use crate::unparse::round_trip::ast_fingerprint;
+use crate::unparse::{FormatError, format_source};
 
 /// One part of a program.
 enum Item {
@@ -37,10 +37,9 @@ struct Gen {
     choices: Vec<u32>,
     used: usize,
     items: Vec<Item>,
-    /// The last declaration was a class, protocol or type alias, which is
-    /// still open: it takes an `@expect` or a statement below it as its own,
-    /// even at column 0 (`type N = String` takes a `(` there).
-    open_body: bool,
+    /// The last declaration was a protocol, which takes a statement below it
+    /// for a signature, even at column 0.
+    after_protocol: bool,
 }
 
 const CLASSES: &[&str] = &[
@@ -238,10 +237,7 @@ impl Gen {
 
     /// Doc comment and `@expect` lines above what starts at `indent`.
     fn above(&mut self, indent: usize) {
-        let mut kind = self.pick(8);
-        if indent == 0 && self.open_body && matches!(kind, 2..=4) {
-            kind = 0;
-        }
+        let kind = self.pick(8);
         if kind == 1 || kind == 3 {
             self.t("/// d");
             self.items.push(Item::Line(indent));
@@ -258,11 +254,7 @@ impl Gen {
     fn body(&mut self, indent: usize) {
         for i in 0..=self.pick(3) {
             let kind = self.pick(8);
-            // A class body rejects an `@expect` on the method's header line,
-            // so one starts a line.
-            if matches!(kind, 1 | 2) {
-                self.items.push(Item::Line(indent));
-            } else if i > 0 {
+            if i > 0 {
                 self.items.push(Item::Next(indent));
             }
             match kind {
@@ -303,11 +295,11 @@ impl Gen {
     fn declaration(&mut self) {
         self.above(0);
         let kind = self.pick(8);
-        let after_open_body = self.open_body;
-        self.open_body = matches!(kind, 0 | 3 | 4 | 6..) || (kind == 5 && after_open_body);
+        let after_protocol = self.after_protocol;
+        self.after_protocol = kind == 3 || (kind == 5 && after_protocol);
         match kind {
             1 | 2 => {
-                if self.pick(2) == 1 && !after_open_body {
+                if self.pick(2) == 1 {
                     self.t("@expect type.");
                 }
                 self.t("Foo");
@@ -331,7 +323,7 @@ impl Gen {
                 }
             }
             4 => self.all(&["type", "Num", "=", "Integer", "|", "String"]),
-            5 if !after_open_body => {
+            5 if !after_protocol => {
                 let d = self.depth();
                 self.statement(d);
             }
@@ -446,7 +438,7 @@ fn check(choices: Vec<u32>, breaks: &[u32]) -> Result<(), TestCaseError> {
         choices,
         used: 0,
         items: Vec::new(),
-        open_body: false,
+        after_protocol: false,
     }
     .program();
     let (compact, _) = layout(&items, &[]);
@@ -462,13 +454,15 @@ fn check(choices: Vec<u32>, breaks: &[u32]) -> Result<(), TestCaseError> {
             error.map(|d| d.message.as_str()).unwrap_or_default()
         );
         trees.push(ast_fingerprint(&module));
-        // The formatter has no place for a comment inside an expression, and
-        // says so rather than drop it.
-        if source.contains(" // c") {
-            continue;
-        }
-        let once =
-            format_source(source).map_err(|e| TestCaseError::fail(format!("{e}:\n{source}")))?;
+        let once = match format_source(source) {
+            Ok(once) => once,
+            // The formatter has no place for a comment at some spots inside an
+            // expression, and says so.
+            Err(FormatError::CommentInsideExpression { .. }) if source.contains(" // c") => {
+                continue;
+            }
+            Err(e) => return Err(TestCaseError::fail(format!("{e}:\n{source}"))),
+        };
         let twice =
             format_source(&once).map_err(|e| TestCaseError::fail(format!("{e}:\n{once}")))?;
         prop_assert_eq!(&once, &twice, "formatting is not stable:\n{}", source);
@@ -480,6 +474,8 @@ fn check(choices: Vec<u32>, breaks: &[u32]) -> Result<(), TestCaseError> {
     );
     if let [a, b] = formatted.as_slice()
         && !added_blank
+        // A comment the formatter keeps also keeps the lines around it apart.
+        && !broken.contains(" // c")
     {
         prop_assert_eq!(
             a,

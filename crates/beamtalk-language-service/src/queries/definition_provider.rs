@@ -939,14 +939,24 @@ pub fn native_delegate_line(content: &str, delegate: &NativeDelegateInfo) -> Opt
 }
 
 /// The 1-based line of the first clause of the function `name/arity`: a line
-/// that starts with its head, at column 1.
+/// that starts with its head, at column 1, outside a triple-quoted string.
 ///
 /// Pinned with the runtime's `beamtalk_native_function:function/3` to
 /// `runtime/apps/beamtalk_workspace/test/fixtures/native_function_line_corpus.json`.
 #[must_use]
 pub fn function_line(content: &str, name: &str, arity: usize) -> Option<u32> {
     let mut offset = 0;
+    let mut in_text_block = false;
     for (line, number) in content.split_inclusive('\n').zip(1u32..) {
+        // A triple-quoted string opens at the end of a line and closes at the
+        // start of one.
+        if in_text_block
+            || (!line.trim_start().starts_with('%') && line.trim_end().ends_with(r#"""""#))
+        {
+            in_text_block = !in_text_block || !line.trim_start().starts_with(r#"""""#);
+            offset += line.len();
+            continue;
+        }
         let head = line.strip_prefix(name).or_else(|| {
             line.strip_prefix('\'')?
                 .strip_prefix(name)?

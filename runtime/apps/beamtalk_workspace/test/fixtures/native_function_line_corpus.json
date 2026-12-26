@@ -6,5 +6,6 @@
   {"source": "f(\n    A, % one, two)\n    B\n) ->\n    ok.\n", "name": "f", "arity": 2, "line": 1},
   {"source": "f(\"a,)\", $), $\\), 'x,y') -> ok.\n", "name": "f", "arity": 4, "line": 1},
   {"source": "'f'(A) -> A.\n", "name": "f", "arity": 1, "line": 1},
-  {"source": "%% f(A) is documented here\ng(A) -> f(A).\nff(A) -> A.\n", "name": "f", "arity": 1, "line": null}
+  {"source": "%% f(A) is documented here\ng(A) -> f(A).\nff(A) -> A.\n", "name": "f", "arity": 1, "line": null},
+  {"source": "-module(m).\n-moduledoc \"\"\"\nf(X) doubles X.\n\"\"\".\n%% \"\"\"\nf(X) -> 2 * X.\n", "name": "f", "arity": 1, "line": 6}
 ]

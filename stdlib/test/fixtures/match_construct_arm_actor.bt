@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7177: `match:` with an arm that is a construct writing a variable of its
+// own, in an actor's method. `l` was the pair of the value and the state.
+Actor subclass: MatchConstructArmActor
+
+  inLoop =>
+    l := 0
+    #(1, 2, 7) collect: [:e |
+      l := e match: [
+        1 -> 5;
+        _ -> (e > 5
+          ifTrue: [
+            w := e + 1
+            w
+          ]
+          ifFalse: [e]
+        )
+      ]
+      l
+    ]
+
+  handled =>
+    l := 0
+    #(1, 2) do: [:e |
+      l := e match: [
+        1 -> 5;
+        _ -> ([
+          w := e + 1
+          w
+        ] on: Error do: [:x | 1]
+        )
+      ]
+    ]
+    l

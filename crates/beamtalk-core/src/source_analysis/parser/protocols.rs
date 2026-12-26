@@ -12,7 +12,7 @@ use crate::source_analysis::{Span, Token, TokenKind};
 use super::declarations::{
     SelectorContext, is_class_state_keyword, is_state_like_declaration_keyword, is_uses_keyword,
 };
-use super::{Diagnostic, Parser};
+use super::{Diagnostic, Parser, TypeContext};
 
 impl Parser {
     /// Parses a type alias definition: `type Name = <TypeAnnotation>`,
@@ -92,7 +92,8 @@ impl Parser {
         // (BT-6375). The bar is not part of the type.
         self.match_token(&TokenKind::Pipe);
 
-        let annotation = self.parse_type_annotation();
+        let annotation =
+            self.in_type_context(TypeContext::DeclarationEnd, Self::parse_type_annotation);
         let span = start.merge(annotation.span());
 
         // Collect a trailing end-of-line comment on the declaration line
@@ -404,6 +405,7 @@ impl Parser {
             && !self.is_at_type_alias_definition()
             && !self.is_at_native_declaration()
             && !self.is_at_standalone_method_definition()
+            && !self.is_at_expect_leaving_body(false)
         {
             // A declaration-level `@expect category` (BT-3671) applies to the
             // provided method that follows it, exactly as in a class body —
@@ -573,10 +575,15 @@ impl Parser {
         let doc_comment = pre_doc.or_else(|| self.collect_doc_comment());
         let comments = pre_comments;
 
-        let (selector, parameters) = self.parse_selector_and_params(SelectorContext::Protocol)?;
-
-        // Parse optional return type: `-> Type`
-        let return_type = self.parse_optional_return_type();
+        let (header, return_type) = self.in_type_context(TypeContext::DeclarationEnd, |parser| {
+            let header = parser.parse_selector_and_params(SelectorContext::Protocol);
+            // Parse optional return type: `-> Type`
+            let return_type = header
+                .as_ref()
+                .and_then(|_| parser.parse_optional_return_type());
+            (header, return_type)
+        });
+        let (selector, parameters) = header?;
 
         // Protocol signatures must NOT have `=>`; if we see one, that's
         // a user error — they probably meant a class method.

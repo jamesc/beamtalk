@@ -123,6 +123,20 @@ fn a_fold_that_threads_no_local_may_end_in_its_value() {
 }
 
 #[test]
+fn a_map_fold_never_ends_in_its_value_even_when_it_threads_no_local() {
+    // BT-7181: the value took the place of the prompt's bindings.
+    let body = body_ending_in(accumulator(FoldCarry::Value));
+    assert_eq!(
+        verify_fold_locals_carried(&body, &map_mode(), &[], span()),
+        vec![VerifyError::FoldLocalsNotCarried {
+            threads: Vec::new(),
+            found: Some(FoldCarry::Value),
+            at: span(),
+        }]
+    );
+}
+
+#[test]
 fn a_fold_accumulator_renders_its_value_verbatim() {
     let ir = vec![accumulator(FoldCarry::Locals(threads()))];
     assert_eq!(lower_and_render(&ir).to_pretty_string(), "{T1, U1}");

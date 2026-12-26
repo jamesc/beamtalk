@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7181: what a loop or a list operation does to the session's bindings.
+
+// A list operation that is the value of a nested assignment keeps what its
+// block writes.
+y := 5
+// => 5
+
+a := b := #(1, 2) dropWhile: [:e | y := 2. false]
+// => [1,2]
+
+y
+// => 2
+
+a := (b := #(1, 2) takeWhile: [:e | y := 3. true])
+// => [1,2]
+
+y
+// => 3
+
+a := b := #(1, 2) flatMap: [:e | y := 4. #(e)]
+// => [1,2]
+
+y
+// => 4
+
+{(a := #(1, 2) partition: [:e | y := 6. true]) size, y}
+// => _
+
+y
+// => 6
+
+// A loop whose body writes nothing leaves the bindings alone: the dictionary
+// that `at:ifAbsent:` answers took their place.
+d := #{"k" => #{"y" => 1}}
+// => _
+
+#("k") do: [:e | d at: e ifAbsent: [w := 1. w]]
+// => nil
+
+y
+// => 6
+
+d doWithKey: [:e :f | y max: 1. d at: "z" ifAbsent: [w := 1. w]]
+// => nil
+
+y
+// => 6
+
+// An assignment on the right of a destructuring that binds no name.
+#(2) do: [:e | {_, _} := {(y := 7), 2}. 0]
+// => nil
+
+y
+// => 7
