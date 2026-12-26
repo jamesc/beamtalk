@@ -5,9 +5,9 @@
 //!
 //! **DDD Context:** CLI / Test System
 //!
-//! Every fixture is loaded in every run, because a test can reach one by name
-//! at run time, which its source does not show. So all of them have to be
-//! compiled, but only once: their `.beam` files stay in
+//! A run compiles every fixture, also one of a single test file, which loads
+//! only those it needs (`needed_fixtures`), so that a broken fixture always
+//! shows. But each is compiled only once: their `.beam` files stay in
 //! [`BuildLayout::test_fixtures_ebin_dir`], and a run compiles the ones that
 //! changed. What changed is decided by what decides it for `beamtalk build`:
 //! the provenance stamp (compiler, OTP, flags) and [`detect_changes`] (a
@@ -61,6 +61,11 @@ impl FixtureSources {
         self.protocol_uses
             .insert(file.to_owned(), protocol_uses_of(&ast.module));
         self.asts.insert(file.to_owned(), ast);
+    }
+
+    /// The files as they were read, until [`provide_fixtures`] compiles them.
+    pub(super) fn files(&self) -> impl Iterator<Item = (&Utf8Path, &CachedAst)> {
+        self.asts.iter().map(|(file, ast)| (file.as_path(), ast))
     }
 }
 

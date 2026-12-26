@@ -15,8 +15,7 @@ use std::process::Stdio;
 use std::time::SystemTime;
 
 /// `test/fixtures`: a base, a class that extends it, and two that stand alone.
-/// The test reads all of them by name, so nothing in its source says which
-/// fixtures it needs.
+/// The test finds its class by name at run time, so a run loads all of them.
 const FIXTURES: &[(&str, &str)] = &[
     (
         "test/fixtures/base.bt",
@@ -358,4 +357,55 @@ fn a_run_that_waits_for_another_says_where() {
     let waiting = waiting.expect("the run waits for the lock");
     let name = project.path().file_name().unwrap().to_str().unwrap();
     assert!(waiting.contains(name), "{waiting}");
+}
+
+/// The fixtures a run of `target` loads, as the list for its node says.
+fn loaded_fixtures(root: &Path, target: &str) -> Vec<String> {
+    let kept = tempfile::tempdir().expect("create tempdir");
+    beamtalk()
+        .current_dir(root)
+        .env("BEAMTALK_CORE_SNAPSHOT_DIR", kept.path())
+        .args(["test", target])
+        .assert()
+        .success()
+        .stdout(contains("1 passed, 0 failed"));
+    let list = std::fs::read_to_string(kept.path().join("bunit_load_modules.terms")).unwrap();
+    let mut loaded: Vec<String> = list
+        .lines()
+        .map(|line| line.trim_matches(['\'', '.']).replace("bt@", ""))
+        .filter(|module| {
+            FIXTURES
+                .iter()
+                .any(|(file, _)| file.contains(&format!("/{module}.bt")))
+        })
+        .collect();
+    loaded.sort();
+    loaded
+}
+
+/// BT-7209: a run of one file loads the fixtures the file needs. A run of the
+/// directory loads all, and so does one of a package, whose code could look
+/// for any class.
+#[test]
+fn a_run_of_one_file_loads_the_fixtures_it_needs() {
+    const ALL: [&str; 4] = ["base", "child", "lone", "other"];
+    let project = tempfile::tempdir().expect("create tempdir");
+    let root = project.path();
+    write_files(root, FIXTURES);
+    write_files(
+        root,
+        &[(
+            "test/child_test.bt",
+            "TestCase subclass: ChildTest\n\n  \
+             testShout => self assert: Child new shout equals: \"base!\"\n",
+        )],
+    );
+    assert_eq!(
+        loaded_fixtures(root, "test/child_test.bt"),
+        ["base", "child"]
+    );
+    assert_eq!(loaded_fixtures(root, "test"), ALL);
+
+    write_files(root, &[("beamtalk.toml", &manifest("one_file", ""))]);
+    assert_eq!(loaded_fixtures(root, "test/child_test.bt"), ALL);
 }

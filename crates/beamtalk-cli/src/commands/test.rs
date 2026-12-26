@@ -45,6 +45,7 @@ mod execution;
 mod fixture_cache;
 mod junit;
 mod monitor;
+mod needed_fixtures;
 mod property;
 pub(crate) use execution::load_modules_fragment;
 use execution::{TestResults, execute_tests, unfinished_log};
@@ -195,17 +196,7 @@ pub(crate) fn discover_test_classes_in_hierarchy(
         );
     }
 
-    // Extract @load directives from comments
-    let load_files: Vec<String> = content
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            trimmed
-                .strip_prefix("// @load ")
-                .map(|path| path.trim().to_string())
-        })
-        .filter(|p| !p.is_empty())
-        .collect();
+    let load_files = load_directives(&content);
 
     // The compiler generates one module per .bt file, from its first
     // TestCase subclass; warn when there are several.
@@ -222,6 +213,16 @@ pub(crate) fn discover_test_classes_in_hierarchy(
         .collect();
 
     Ok((test_classes, load_files))
+}
+
+/// The paths of the `// @load` directives in a test file's comments.
+fn load_directives(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("// @load "))
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect()
 }
 
 /// How many classes in `module` inherit from `TestCase`.
@@ -831,6 +832,9 @@ struct TestPipeline {
     precompiled_modules: HashSet<String>,
     /// All fixture module names (pre-compiled + `@load`-compiled).
     all_fixture_modules: Vec<String>,
+    /// The `precompiled_modules` a run of one file loads; `None` loads all
+    /// ([`needed_fixtures`]).
+    needed_fixtures: Option<HashSet<String>>,
     /// Compiled `BUnit` test metadata.
     compiled_tests: Vec<CompiledTest>,
     /// Number of classes whose doc tests were compiled (the `EUnit` wrappers
@@ -1235,6 +1239,7 @@ fn initialize_pipeline(
         base_class_files: Vec::new(),
         precompiled_modules: HashSet::new(),
         all_fixture_modules: Vec::new(),
+        needed_fixtures: None,
         compiled_tests: Vec::new(),
         compiled_doc_test_classes: 0,
         package_modules: Vec::new(),
@@ -1340,6 +1345,7 @@ fn compile_fixtures(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
         fixture_protocol_defs,
         mut fixture_sources,
     ) = indexes;
+    pipeline.needed_fixtures = find_needed_fixtures(pipeline, &fixture_sources)?;
     pipeline.fixture_protocol_defs = fixture_protocol_defs;
     pipeline
         .class_module_index
@@ -1398,6 +1404,39 @@ fn compile_fixtures(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
     pipeline.fixture_class_index = fixture_class_index;
 
     Ok(())
+}
+
+/// The fixtures a run of one test file loads, or `None` for all of them; the
+/// rule is [`needed_fixtures`]'s.
+fn find_needed_fixtures(
+    pipeline: &TestPipeline,
+    fixtures: &FixtureSources,
+) -> Result<Option<HashSet<String>>> {
+    if !pipeline.test_path.is_file() || !pipeline.discovered_packages.is_empty() {
+        return Ok(None);
+    }
+    let mut tests = Vec::new();
+    for file in pipeline.test_files.iter().chain(&pipeline.base_class_files) {
+        // A file that cannot be read fails the run where it is compiled.
+        let Ok(source) = fs::read_to_string(file) else {
+            return Ok(None);
+        };
+        if !load_directives(&source).is_empty() {
+            return Ok(None);
+        }
+        tests.push(source);
+    }
+    let modules: Vec<(String, &CachedAst)> = fixtures
+        .files()
+        .map(|(file, ast)| Ok((fixture_module_name(file)?, ast)))
+        .collect::<Result<_>>()?;
+    let mut names = needed_fixtures::FixtureNames::default();
+    for (module_name, ast) in &modules {
+        names.add(module_name, &ast.source, &ast.module);
+    }
+    let needed = names.needed_by(&tests);
+    debug!(?needed, "Fixtures the test file needs (None: all)");
+    Ok(needed)
 }
 
 /// Phase 1: Discover test classes, compile test files and doc tests.
