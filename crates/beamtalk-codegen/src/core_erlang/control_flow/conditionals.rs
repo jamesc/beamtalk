@@ -67,7 +67,7 @@ use super::super::threaded_ir::{
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
 use super::family_slots::{self, FamilyVersionStep};
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -981,6 +981,44 @@ impl CoreErlangGenerator {
             frame: self.current_frame(),
             state_version: self.state_version(),
         }
+    }
+
+    /// Builds the construct `expr` and binds its `{Value, State}` tuple to
+    /// `tuple_var`, its value to `value_var` where the caller reads one, and the
+    /// tuple's state to the frame's next `State` version. The step reads the
+    /// version live where the construct starts ([`ConstructEntry`]). `what`
+    /// names the position in the error for a construct that answers no tuple.
+    pub(in crate::core_erlang::control_flow) fn bind_construct_tuple(
+        &mut self,
+        out: &mut Vec<ThreadedStmt>,
+        expr: &Expression,
+        what: &str,
+        tuple_var: &str,
+        value_var: Option<&str>,
+    ) -> Result<()> {
+        let span = expr.span();
+        let ConstructEntry {
+            frame,
+            state_version,
+        } = self.construct_entry();
+        let doc = self.lower_expression(expr)?.into_carrier(what)?.into_doc();
+        let tuple = CarrierRef::new(tuple_var);
+        let mut lets = vec![form::let_prefix(leaf::var(tuple_var.to_string()), doc)];
+        if let Some(value_var) = value_var {
+            lets.push(form::let_prefix(
+                leaf::var(value_var.to_string()),
+                tuple.value(),
+            ));
+        }
+        out.push(ThreadedStmt::Statement(Document::Vec(lets), span));
+        self.push_state_bind(
+            out,
+            frame,
+            VersionedVar::new(VersionPrefix::Bindings, state_version, frame),
+            BindOp::Direct(ValueRef::Doc(tuple.state())),
+            span,
+        );
+        Ok(())
     }
 
     /// [`Self::conditional_tuple_to_threaded_value`] for a `match:` that
