@@ -162,6 +162,16 @@ impl CoreErlangGenerator {
                         rebound_vars.push((id.name.to_string(), core_var));
                     }
                 }
+            } else if let Expression::DestructureAssignment { pattern, value, .. } = body_expr {
+                let frame = self.current_frame();
+                let lowered = self.lower_inline_destructure(pattern, value, frame)?;
+                parts.push(self.threaded_prelude_doc(&lowered.stmts));
+                let bound = lowered.bound;
+                rebound_vars.extend(
+                    bound
+                        .into_iter()
+                        .filter(|(name, _)| mutations.contains(name)),
+                );
             } else {
                 let tmp = self.fresh_temp_var("seq");
                 let doc = self.expression_doc(body_expr)?;
