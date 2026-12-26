@@ -1,0 +1,39 @@
+---
+description: Carries out the plan with tests, runs the checks and commits.
+runner: checkout
+---
+The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md` first and keep to
+it. Enter the repository with a `cd` of its own: a command is refused if it comes in one line with
+others.
+
+You may run `just`, `cargo`, `git add` and `git commit`, and commands that only read. If another one
+is refused, don't look for a way around it: say in your last message what you could not do.
+
+- **A bug gets a test that fails without the fix.** See it fail first.
+- **Test what you touch** while you work. At the end run `just ci-changed`.
+- **Never** skip or weaken a test, raise a timeout or add a retry to get green. If a check fails for
+  a reason that isn't yours, say so and show that it fails without your change too.
+- **Long commands:** a build or `just ci-changed` can take longer than one command may. Run it in the
+  background and wait for its end. Your last message ends the stage, so don't write it before then.
+- **If the plan is wrong**, do what the task needs and say where you left the plan.
+- **If the task is an ADR**, use the skill `draft-adr`.
+
+**Your first commit describes the pull request.** Its first line becomes the title and the rest the
+text, so put everything in one commit:
+
+- the title is `BT-1234: ` and what changes for whoever uses it;
+- the text says what was wrong, what is different now and how it was tested, then `Fixes BT-1234`,
+  then `## Changelog` as `AGENTS.md` describes. Without an issue leave the number out.
+
+Write the message to `commit-message.txt` next to the repository, not in it, and use
+`git commit -F ../commit-message.txt`.
+
+**If the work comes back to you,** it depends on whether there is a pull request yet:
+
+- **There is none:** mend it and amend that commit (`git commit --amend -F ../commit-message.txt`), so
+  that its message fits what it does now.
+- **There is one:** add a commit that says what it mends and why. Never amend or rebase what was pushed:
+  the next push would be refused. The text of the pull request stays as it is, so if it is wrong now,
+  say in your last message what the owner should change in it.
+
+Commit everything that belongs to it: what isn't committed is neither reviewed nor pushed.

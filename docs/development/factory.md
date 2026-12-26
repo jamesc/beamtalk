@@ -1,0 +1,118 @@
+# Beamtalk's factory
+
+[beamtalk-factory](https://github.com/jamesc/beamtalk-factory) is a service on your machine that gives
+tasks to coding agents and takes each through the same stages. `factory/` is its definition for this
+repository:
+
+| Stage | Who | What happens | Asks you |
+|---|---|---|---|
+| triage | triager | Is it one clear task, and still open? | if it isn't clear, or too large |
+| plan | planner | The cause or the design, the files, the tests | if only you can decide something |
+| build | coder, then the service | Code and tests, the checks, a commit. Then the push, and the pull request if there is none yet | always, before each push |
+| verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
+| ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
+
+What verify or you want changed becomes another commit on the same pull request. At `ship`, look at CI and
+the review on GitHub. If something is red, answer with the failing check or the comment, and the task
+goes back to build. Once you have merged, say so, and the task ends.
+
+A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
+
+## Before you start: what can go wrong
+
+- **The permissions are not a sandbox.** They prevent accidents. The coder may run `just` and `cargo`,
+  and can change what those run. So it can run anything as your user: read your keys and logins, use the
+  network, answer the questions meant for you, and read the GitHub token in the service's environment.
+  If that is too much, run the service as a user of its own or in a container, with only what it needs.
+- **"Change nothing" is an instruction.** Triager, planner and reviewer can change files in the
+  workspace. They can't commit, and only commits are pushed.
+- **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
+  those of finished tasks by hand, in `workspaces` in the data directory.
+- **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
+  and the whole test suite.
+
+## Start it
+
+1. **Set up the factory** as "Try it" and "The command `factory`" in
+   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. The
+   machine also needs what `just ci-changed` needs here, see
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
+   workspaces once, since each has a `mise.toml`:
+   `mise settings add trusted_config_paths ~/beamtalk-factory-data/workspaces`.
+
+2. **Clone this repository once more**, only for the definition. The service follows the files, so a
+   branch switch in the clone you work in would change the running factory.
+
+   ```bash
+   git clone https://github.com/jamesc/beamtalk.git ~/beamtalk-definition
+   ```
+
+3. **Copy the permissions** out of it. They say what the agents may do and where the service may push,
+   and stay on your machine:
+
+   ```bash
+   mkdir -p ~/.config/factory && chmod 700 ~/.config/factory
+   cp ~/beamtalk-definition/docs/development/factory-permissions.example.yaml ~/.config/factory/permissions.yaml
+   chmod 600 ~/.config/factory/permissions.yaml
+   ```
+
+4. **Make two keys.** Neither goes in a file.
+   - Linear: a personal API key with only the permission to read. Triager and planner get it.
+   - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
+     and `Pull requests`, that ends after some days. Only the service gets it. `main` must be protected.
+
+   Run each line alone, paste the key and press Enter. Nothing shows:
+
+   ```bash
+   read -rs LINEAR_API_KEY && export LINEAR_API_KEY
+   read -rs GH_TOKEN && export GH_TOKEN
+   ```
+
+5. **Start the service** in the same terminal, in the directory of beamtalk-factory, and give it a task:
+
+   ```bash
+   export FACTORY_ROOT=~/beamtalk-definition/factory
+   export FACTORY_PERMISSIONS=~/.config/factory/permissions.yaml
+   export FACTORY_DATA=~/beamtalk-factory-data
+   export FACTORY_MAX_RUNS=2
+   beamtalk run .
+   factory start "BT-1234"
+   factory watch
+   ```
+
+`factory status` shows the questions and which command answers them. Before you agree to a push, look at
+`factory diff <task>`: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
+
+## What it can't do yet
+
+- **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
+  you merge: the factory never does.
+- **Change the title or text** of the open pull request, or add a label such as `ci:corpus`.
+- **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
+- **Write to Linear.** An issue doesn't move to In Progress, and gets no comments.
+- **See open pull requests** that the issue doesn't link to.
+- **Start by itself.** You start each task.
+
+The way through the stages was tried with a stand-in for the agents. No real agent has worked with this
+definition yet, nor has it been connected to Linear. So stay close to the first tasks, and look in
+`factory status` for what was refused.
+
+## Change it
+
+`factory/` is changed by pull request, like code: `factory.yaml` has the stages, `workers/` what each
+worker is told, with its skills, and `runners/checkout.yaml` how a workspace is made. Rules for work on
+Beamtalk belong in [AGENTS.md](../../AGENTS.md), which every agent reads. The format is the
+[Open Factory Spec](https://github.com/jamesc/beamtalk-ofs).
+
+An answer of yours only reaches the next stage. That is why plan and build repeat your answers in their
+output; keep that when you change them.
+
+No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It prints nothing if all is well:
+
+```bash
+beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
+```
+
+After the merge, `git pull` in `~/beamtalk-definition`. New tasks use the new definition, open ones keep
+their stages. A worker with another name, another command or another MCP server also needs a change in
+your permissions, and those are only read when the service starts.
