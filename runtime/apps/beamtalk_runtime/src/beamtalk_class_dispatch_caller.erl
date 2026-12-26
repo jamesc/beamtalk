@@ -181,8 +181,9 @@ supervised(Result) ->
 
 -doc """
 Run the constructor `Selector` of the class `ClassName` and answer its reply, `{ok, Result}`
-or `{error, _}`, or `no_method` when it is `startLink` or `startLink:` and the class has no
-such method (`beamtalk_class_constructor:run/3`). A constructor that needs a process that
+or `{error, _}`, or `no_method` when the class has no such method: `startLink` or
+`startLink:`, or a `new` or `new:` with a wrong number of arguments
+(`beamtalk_class_constructor:run/3`). A constructor that needs a process that
 outlives the caller runs in the class's constructor owner, which is started when the class
 has none (`beamtalk_constructor_owner`); any other, and one that a constructor of the same
 class makes, runs here.
