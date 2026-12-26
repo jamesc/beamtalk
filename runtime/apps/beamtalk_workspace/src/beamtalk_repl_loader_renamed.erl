@@ -19,12 +19,38 @@ gets a ChangeLog entry, unless the pending renames write the new names in that f
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
--export([after_load/2, with_new_names/2]).
+-export([after_load/2, restore_records/0, with_new_names/2]).
 
 -define(ENTRIES, beamtalk_repl_loader_changelog_entries).
 -define(LOG, beamtalk_workspace_changelog).
 -define(SUPPORT, beamtalk_repl_loader_support).
+
+-doc """
+Have the old names of renamed classes lead to these again, where no class has the name now
+(BT-7189). A class that takes an old name ends that, and so does the removal of the renamed
+class. To be called once either is taken back: a file that was not written since the rename
+still says the old name.
+""".
+-spec restore_records() -> ok.
+restore_records() ->
+    lists:foreach(
+        fun({Old, New}) ->
+            maybe
+                {ok, OldName} ?= beamtalk_repl_errors:safe_to_existing_atom(Old),
+                {ok, NewName} ?= beamtalk_repl_errors:safe_to_existing_atom(New),
+                {error, Reason} ?= beamtalk_runtime_api:restore_class_rename(OldName, NewName),
+                ?LOG_ERROR(
+                    "The old name of a renamed class could not be restored",
+                    #{class => New, old => Old, reason => Reason, domain => [beamtalk, runtime]}
+                )
+            else
+                _ -> ok
+            end
+        end,
+        ?LOG:renamed_classes()
+    ).
 
 -doc """
 `Source` with the new names of renamed classes in the declarations of `Classes`. An old name
