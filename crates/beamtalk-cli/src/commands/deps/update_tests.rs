@@ -132,7 +132,7 @@ pub(super) fn project(registry: &Registry, deps: &[(&str, &str)]) -> (TempDir, U
 }
 
 /// Rewrite the root manifest's pins (what a human does before `deps update`).
-fn set_deps(root: &Utf8Path, registry: &Registry, deps: &[(&str, &str)]) {
+pub(super) fn set_deps(root: &Utf8Path, registry: &Registry, deps: &[(&str, &str)]) {
     let dep_lines = dep_lines(deps);
     fs::write(
         root.join("beamtalk.toml"),
@@ -148,6 +148,11 @@ fn set_deps(root: &Utf8Path, registry: &Registry, deps: &[(&str, &str)]) {
 pub(super) fn resolve(root: &Utf8Path) {
     let env = &beamtalk_cli::env::Env::from_process();
     resolve_dependency_graph(env, root, &beamtalk_core::CompilerOptions::default()).unwrap();
+}
+
+pub(super) fn try_resolve(root: &Utf8Path) -> miette::Result<()> {
+    let env = &beamtalk_cli::env::Env::from_process();
+    resolve_dependency_graph(env, root, &beamtalk_core::CompilerOptions::default()).map(|_| ())
 }
 
 pub(super) fn lock(root: &Utf8Path) -> Lockfile {

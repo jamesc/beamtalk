@@ -229,6 +229,8 @@ jobs:
     # Measured ~24 min on 2026-11-26 (run 45842761744) and 26.7 min on the
     # BT-5356 dispatch (run 46011136633): setup + build ~4, eunit ~9, E2E ~6,
     # BUnit ~4, merge + report ~1. That was 96% of the old 25-minute limit.
+    # By 2026-12-26 the EUnit pass, in one node, took 22 min (run 51995121152) and the
+    # step ran into its cap; it runs in node groups since, one per core (BT-7231).
     # Only coverage-all's last step needs all four coverdata files together, so
     # splitting would add an artifact handoff and a second ~4 min build to
     # save wall-clock a nightly job does not need; 50 leaves 47% headroom, and is
@@ -272,6 +274,17 @@ jobs:
         # real workspace BEAM nodes, same as ci.yml's test-integration-a/-b.
         if: failure()
         run: scripts/ci/dump-workspace-logs.sh
+
+      # node.log is a node's whole output; the step's own log has only its end.
+      - name: Upload the EUnit nodes' logs and files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-eunit-nodes
+          path: |
+            runtime/_build/isolation/groups-summary.md
+            runtime/_build/isolation/group_*/
+          if-no-files-found: warn
 
       - name: Erlang Coverage Summary
         id: erlang_coverage

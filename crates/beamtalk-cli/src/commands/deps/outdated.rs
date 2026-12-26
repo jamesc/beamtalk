@@ -24,6 +24,8 @@ use std::cmp::Ordering;
 
 use beamtalk_package::manifest;
 
+use super::fit;
+use super::lockfile::{LockEntry, Lockfile};
 use super::registry;
 use super::upgrade::{self, Held, Step};
 use crate::commands::OutputFormat;
@@ -37,7 +39,7 @@ pub const OUTDATED_EXIT_CODE: i32 = 3;
 /// How a direct dependency compares with its registry index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// The pinned version is the highest published one (or higher).
+    /// The version in use is the highest published one (or higher).
     UpToDate,
     /// A higher version is published.
     Outdated,
@@ -63,6 +65,9 @@ pub struct Row {
     pub source: &'static str,
     /// The exact version pinned in `beamtalk.toml` (registry dependencies only).
     pub pinned: Option<String>,
+    /// The version in use: `pinned`, or the locked one when another package
+    /// needs a higher one (registry dependencies only).
+    pub in_use: Option<String>,
     /// The highest version in the index (registry dependencies only).
     pub latest: Option<String>,
     pub status: Status,
@@ -75,7 +80,10 @@ impl Row {
     /// The version `deps upgrade` would take, if any.
     fn available(&self) -> Option<&str> {
         let step = self.step.as_ref()?;
-        (step.to != step.from).then_some(step.to.as_str())
+        // Not one that another package already raised it to.
+        let in_use = self.in_use.as_deref().unwrap_or(&step.from);
+        let higher = registry::compare_versions(&step.to, in_use) == Ordering::Greater;
+        higher.then_some(step.to.as_str())
     }
 
     fn held(&self) -> Option<&Held> {
@@ -115,6 +123,12 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
         None
     };
 
+    let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let graph = super::discover_all_dep_roots(project_root, &manifest)?;
+    // Whether every manifest is there to say which versions it names.
+    let all_read = graph
+        .iter()
+        .all(|dep| dep.root.join("beamtalk.toml").is_file());
     let mut rows = Vec::new();
     for (name, spec) in &manifest.dependencies {
         let row = match &spec.source {
@@ -137,7 +151,18 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                              ({location}), so its latest version cannot be determined."
                         )
                     })?;
-                let status = if registry::compare_versions(&latest, version) == Ordering::Greater {
+                let named = |locked: &str| {
+                    graph
+                        .iter()
+                        .filter(|dep| dep.name == *name)
+                        .flat_map(|dep| &dep.named_by)
+                        .any(|by| {
+                            matches!(&by.source, DependencySource::Registry { version }
+                                if version == locked)
+                        })
+                };
+                let in_use = in_use(version, lockfile.get(name), |v| !all_read || named(v));
+                let status = if registry::compare_versions(&latest, in_use) == Ordering::Greater {
                     Status::Outdated
                 } else {
                     Status::UpToDate
@@ -146,6 +171,7 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                     name: name.clone(),
                     source: "registry",
                     pinned: Some(version.clone()),
+                    in_use: Some(in_use.to_string()),
                     latest: Some(latest),
                     status,
                     step: None,
@@ -157,11 +183,28 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// The version in use of a package that `beamtalk.toml` names in version
+/// `pinned`: the locked one when that is higher and in the same series, so that
+/// the pin allows it, and still `named` by a package.
+fn in_use<'a>(
+    pinned: &'a str,
+    locked: Option<&'a LockEntry>,
+    named: impl Fn(&str) -> bool,
+) -> &'a str {
+    locked
+        .and_then(|entry| entry.registry_version.as_ref())
+        .map(|locked| locked.version.as_str())
+        .filter(|locked| fit::series(locked) == fit::series(pinned) && named(locked))
+        .and_then(|locked| fit::highest([pinned, locked]))
+        .unwrap_or(pinned)
+}
+
 fn not_checked(name: &str, source: &'static str) -> Row {
     Row {
         name: name.to_string(),
         source,
         pinned: None,
+        in_use: None,
         latest: None,
         status: Status::NotChecked,
         step: None,
@@ -222,6 +265,7 @@ pub fn to_json(rows: &[Row]) -> serde_json::Value {
                     "name": r.name,
                     "source": r.source,
                     "pinned": r.pinned,
+                    "in_use": r.in_use,
                     "latest": r.latest,
                     "status": r.status.as_str(),
                     "available": r.available(),
@@ -242,7 +286,7 @@ pub fn to_text(rows: &[Row]) -> String {
     let width = rows.iter().map(|r| r.name.len()).max().unwrap_or(0);
     rows.iter()
         .map(|r| {
-            let detail = match (&r.status, &r.pinned, &r.latest) {
+            let detail = match (&r.status, &r.in_use, &r.latest) {
                 (Status::Outdated, Some(p), Some(l)) => {
                     let line = format!("{p} -> {l}  (outdated)");
                     match (r.held(), r.available()) {
@@ -257,7 +301,12 @@ pub fn to_text(rows: &[Row]) -> String {
                         (None, _) => line,
                     }
                 }
-                (Status::UpToDate, Some(p), _) => format!("{p}  (up to date)"),
+                (Status::UpToDate, Some(p), _) => match &r.pinned {
+                    Some(pinned) if pinned != p => {
+                        format!("{p}  (up to date; beamtalk.toml says {pinned})")
+                    }
+                    _ => format!("{p}  (up to date)"),
+                },
                 _ => format!("not checked ({} dependency)", r.source),
             };
             format!("  {:<width$}  {detail}", r.name)

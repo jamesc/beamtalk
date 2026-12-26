@@ -56,6 +56,7 @@ dependency_sync_test_() ->
             with(fun an_unchanged_project_runs_no_build/1),
             with(fun a_failed_build_loads_nothing/1),
             with(fun a_build_overtaken_by_changes_is_not_loaded/1),
+            with(fun a_raised_dependency_is_in_the_warnings/1),
             with(fun a_missing_command_is_reported/1),
             with(fun a_changed_package_is_loaded/1),
             with(fun a_package_whose_old_code_still_runs_is_refused/1),
@@ -681,11 +682,28 @@ a_failed_build_loads_nothing(Dir) ->
 
 a_build_overtaken_by_changes_is_not_loaded(Dir) ->
     state(false),
-    building(fun(_ProjectPath) -> write_native(Dir, 2) end),
+    building(fun(_ProjectPath) ->
+        write_native(Dir, 2),
+        {ok, []}
+    end),
     {error, Error} = sync(Dir),
     ?assertEqual(dependency_build_failed, Error#beamtalk_error.kind),
     assert_says("changed again", Error),
     ?assertEqual({1, 1, 1}, versions()).
+
+a_raised_dependency_is_in_the_warnings(Dir) ->
+    state(false),
+    building(fun(_ProjectPath) ->
+        write_native(Dir, 2),
+        state(true),
+        {ok, [<<"b 0.1.0 -> 0.1.1 (a 0.1.0 needs 0.1.1)">>]}
+    end),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assert(
+        lists:member(<<"Dependency raised: b 0.1.0 -> 0.1.1 (a 0.1.0 needs 0.1.1)">>, Warnings)
+    ),
+    {ok, #{warnings := Later}} = sync(Dir),
+    ?assertEqual([], [W || <<"Dependency raised", _/binary>> = W <- Later]).
 
 %% `Build` in place of `beamtalk deps build`.
 building(Build) ->

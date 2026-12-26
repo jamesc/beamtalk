@@ -2562,12 +2562,9 @@ coverage-rust-cobertura: _coverage-rust-run-tests
     cargo llvm-cov report --ignore-filename-regex '{{llvm_cov_ignore}}' --cobertura --output-path coverage.cobertura.xml
 
 # Unix-only: uses bash process substitution and piping
-# Two-pass EUnit strategy: Run 1 is a bare `rebar3 eunit`, which runs the generated
-# `eunit_tests` set from runtime/rebar.config.script (beamtalk_runtime, _workspace and
-# _compiler plus every standalone test-dir suite, BT-3896; beamtalk_stdlib is not an
-# EUnit app there, so bt@*.beam files in apps/beamtalk_stdlib/ebin/ stay on the code
-# path). Run 2 covers beamtalk_stdlib Erlang modules via --dir. Both coverdata files are merged into eunit.coverdata before reporting.
-# One node, not `test-runtime`'s node groups: `rebar3 eunit --cover` collects from the node it runs in.
+# EUnit in node groups, the same modules and runner as `test-runtime` (BT-7231): in one node
+# the suite takes one core and outgrew the nightly's time limit. Every node instruments all
+# modules and exports its own coverdata; they are merged into eunit.coverdata before reporting.
 # Generate Erlang runtime coverage
 [unix]
 coverage-runtime: coverage-build
@@ -2576,42 +2573,20 @@ coverage-runtime: coverage-build
     cd runtime
     export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     echo "📊 Generating Erlang runtime coverage..."
-    # Run 1: runtime + workspace + compiler tests (the generated `eunit_tests` set).
-    # bt@*.beam files are findable via apps/beamtalk_stdlib/ebin/ (project app ebin
-    # stays on the code path since beamtalk_stdlib is not an EUnit app in that set).
-    if ! OUTPUT=$(rebar3 eunit --cover 2>&1); then
-        echo "$OUTPUT"
-        echo "❌ EUnit tests (runtime+workspace+compiler) failed"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"
-        exit 1
-    fi
-    echo "$OUTPUT" | grep -E "Finished in|[0-9]+ tests," || true
-    # Save before Run 2 overwrites eunit.coverdata.
-    cp _build/test/cover/eunit.coverdata _build/test/cover/eunit_runtime.coverdata
-    # Run 2: stdlib Erlang module tests (using --dir, not --app, to avoid rebar3
-    # treating bt@*.beam files in the ebin as test modules).
-    if ! OUTPUT=$(rebar3 eunit --dir=apps/beamtalk_stdlib/test --cover 2>&1); then
-        echo "$OUTPUT"
-        echo "❌ EUnit tests (stdlib) failed"
-        echo "$OUTPUT" | ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"
-        exit 1
-    fi
-    echo "$OUTPUT" | grep -E "Finished in|[0-9]+ tests," || true
-    # Save stdlib coverdata before the merge overwrites eunit.coverdata.
-    cp _build/test/cover/eunit.coverdata _build/test/cover/eunit_stdlib.coverdata
-    # Merge both coverdata files so the final report includes all modules.
+    escript ../scripts/ci/eunit-isolation.escript groups --cover _build/test/cover
+    # Merge the nodes' coverdata files so the final report includes all modules.
     erl -noshell -eval '
         cover:start(),
         lists:foreach(fun(F) ->
-            cover:import(F)
-        end, filelib:wildcard("_build/test/cover/eunit_*.coverdata")),
+            ok = cover:import(F)
+        end, filelib:wildcard("_build/test/cover/eunit_group_*.coverdata")),
         ok = cover:export("_build/test/cover/eunit.coverdata"),
         cover:stop(),
         init:stop().
     '
-    # Remove phase files so coverage-all's wildcard does not re-import them
+    # Remove the nodes' files so coverage-all's wildcard does not re-import them
     # (which would double-count the EUnit data on top of the merged eunit.coverdata).
-    rm -f _build/test/cover/eunit_runtime.coverdata _build/test/cover/eunit_stdlib.coverdata
+    rm -f _build/test/cover/eunit_group_*.coverdata
     rebar3 cover --verbose
     rebar3 covertool generate
     # Clean up covertool XML: remove empty phantom packages, shorten path-based names
@@ -2620,7 +2595,7 @@ coverage-runtime: coverage-build
     echo "  📁 XML reports: runtime/_build/test/covertool/*.covertool.xml"
 
 # A measurement, not a gate (BT-6413). To re-print without re-running: `coverage-runtime-modules-report`.
-# Runs `coverage-runtime` (EUnit over the runtime apps plus the stdlib Erlang tests, ~12 min).
+# Runs `coverage-runtime` (EUnit over the runtime apps plus the stdlib Erlang tests, ~7 min).
 # Per-module Erlang line coverage, lowest first, with module size
 [unix]
 coverage-runtime-modules: coverage-runtime coverage-runtime-modules-report

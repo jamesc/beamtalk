@@ -6,8 +6,9 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
 it. Enter the repository with a `cd` of its own: a command is refused if it comes in one line with
 others.
 
-You may run `just`, `cargo`, `git add` and `git commit`, and commands that only read. If another one
-is refused, don't look for a way around it: say in your last message what you could not do.
+You may run `just`, `cargo`, `git add`, `git commit`, and commands that only read. Of git's those are
+`git status`, `git log`, `git diff`, `git show` and `git blame`. If another one is refused, don't look
+for a way around it: say in your last message what you could not do.
 
 - **A bug gets a test that fails without the fix.** See it fail first.
 - **Test what you touch** while you work, and commit. After your last message the service runs
@@ -16,8 +17,9 @@ is refused, don't look for a way around it: say in your last message what you co
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green. If a check fails for
   a reason that isn't yours, say so and show that it fails without your change too. If that is
   `just ci-changed`, the service stops after some tries and the owner looks at it.
-- **Long commands:** a build or a test suite can take longer than one command may. Run it in the
-  background and wait for its end. Your last message ends the stage, so don't write it before then.
+- **Long commands:** a build or a test suite can take many minutes, and there is time for it. Run it in
+  the foreground without a time limit of your own, and wait for its end. Your last message ends the
+  stage, so don't write it before then.
 - **If the plan is wrong**, do what the task needs and say where you left the plan.
 - **If the task is an ADR**, use the skill `draft-adr`.
 

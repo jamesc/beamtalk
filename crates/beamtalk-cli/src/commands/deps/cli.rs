@@ -11,7 +11,7 @@
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
 use beamtalk_process::outln;
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use clap::Subcommand;
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::BTreeMap;
@@ -407,7 +407,11 @@ fn lock_added_dependency(
     if relocked.lockfile.is_empty() && Lockfile::read(project_root)?.is_none() {
         return Ok(());
     }
-    relocked.lockfile.write(project_root)
+    relocked.lockfile.write(project_root)?;
+    for raised in &relocked.raised {
+        outln!("{raised}");
+    }
+    Ok(())
 }
 
 /// Put `beamtalk.toml` and `beamtalk.lock` back as they were before a failed
@@ -651,6 +655,120 @@ fn append_dependency_to_manifest(manifest_path: &Utf8Path, toml_fragment: &str) 
 // deps list
 // ---------------------------------------------------------------------------
 
+/// A package in `deps list`.
+struct Listed {
+    name: String,
+    source: DependencySource,
+    /// The version in `_build/deps/` or at the path, `"?"` when not there.
+    version: String,
+    /// The version that `beamtalk.toml` names, or for a package that it does not
+    /// name the lowest one that another package names.
+    named: Option<String>,
+    /// The package that names `named`, unless it is `beamtalk.toml`.
+    named_in: Option<Needs>,
+    /// Who needs a higher version than `named`.
+    raised_by: Option<Needs>,
+    /// Another package that needs the version that `beamtalk.toml` names, so
+    /// that the line there changes nothing.
+    also_needed_by: Option<Needs>,
+}
+
+/// A package that needs another one, and its version.
+#[derive(Clone)]
+struct Needs {
+    package: String,
+    version: String,
+}
+
+impl std::fmt::Display for Needs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.package, self.version)
+    }
+}
+
+impl Listed {
+    /// Whether the version in use is not the one that `beamtalk.toml` names.
+    fn note(&self) -> Option<String> {
+        let named_in = match &self.named_in {
+            Some(by) => by.to_string(),
+            None => "beamtalk.toml".to_string(),
+        };
+        match (&self.raised_by, &self.also_needed_by, &self.named) {
+            (Some(by), _, Some(named)) => {
+                Some(format!("({named_in} says {named}; raised by {by})"))
+            }
+            (None, Some(by), _) => Some(format!("(also needed by {by})")),
+            _ => None,
+        }
+    }
+}
+
+/// The project's dependencies, and after them the packages it does not name
+/// that are used in a higher version than another package asked for.
+fn listed(project_root: &Utf8Path, manifest: &manifest::ParsedManifest) -> Result<Vec<Listed>> {
+    let graph = super::discover_all_dep_roots(project_root, manifest)?;
+    let mut rows = Vec::new();
+    let direct = manifest.dependencies.keys().map(String::as_str);
+    let others = graph
+        .iter()
+        .filter(|dep| !dep.is_direct)
+        .map(|dep| dep.name.as_str());
+    for name in direct.chain(others) {
+        let Some(dep) = graph.iter().find(|dep| dep.name == name) else {
+            continue;
+        };
+        let version = dep_version(&dep.root);
+        let own = manifest.dependencies.get(name).map(|spec| &spec.source);
+        // Each registry version named by another package.
+        let mut needs: Vec<(&str, Needs)> = dep
+            .named_by
+            .iter()
+            .filter_map(|by| match (&by.package, &by.source) {
+                (Some(package), DependencySource::Registry { version }) => {
+                    let root = &graph.iter().find(|dep| dep.name == *package)?.root;
+                    let needs = Needs {
+                        package: package.clone(),
+                        version: dep_version(root),
+                    };
+                    Some((version.as_str(), needs))
+                }
+                _ => None,
+            })
+            .collect();
+        needs.sort_by(|a, b| registry::compare_versions(a.0, b.0));
+        let (named, named_in) = match own {
+            Some(DependencySource::Registry { version }) => (Some(version.clone()), None),
+            Some(_) => (None, None),
+            None => needs.first().map_or((None, None), |(version, by)| {
+                (Some((*version).to_string()), Some(by.clone()))
+            }),
+        };
+        // Only what is in use counts: the manifests may have changed since.
+        let needs_used = needs
+            .iter()
+            .find(|(needed, _)| *needed == version)
+            .map(|(_, by)| by.clone());
+        let raised = named
+            .as_ref()
+            .is_some_and(|n| registry::compare_versions(n, &version).is_lt());
+        let raised_by = needs_used.clone().filter(|_| raised);
+        if own.is_none() && raised_by.is_none() {
+            continue;
+        }
+        rows.push(Listed {
+            name: name.to_string(),
+            source: own.unwrap_or(&dep.source).clone(),
+            also_needed_by: needs_used
+                .filter(|_| own.is_some() && named.as_ref() == Some(&version)),
+            version,
+            named,
+            named_in,
+            raised_by,
+        });
+    }
+    Ok(rows)
+}
+
 /// List all resolved dependencies with sources and pinned versions.
 fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> Result<()> {
     let manifest_path = project_root.join("beamtalk.toml");
@@ -658,65 +776,61 @@ fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> R
 
     // Read the lockfile to get pinned SHAs for git deps
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let rows = listed(project_root, &manifest)?;
 
     if format == crate::commands::OutputFormat::Json {
-        let rows: Vec<serde_json::Value> = manifest
-            .dependencies
+        let rows = rows
             .iter()
-            .map(|(name, spec)| {
-                let version = dep_version(project_root, name, &spec.source);
-                dep_to_json(name, &version, &spec.source, lockfile.get(name))
-            })
+            .map(|row| dep_to_json(row, lockfile.get(&row.name)))
             .collect();
         outln!("{}", serde_json::Value::Array(rows));
         return Ok(());
     }
 
-    if manifest.dependencies.is_empty() {
+    if rows.is_empty() {
         outln!("No dependencies declared in beamtalk.toml");
         return Ok(());
     }
 
-    // Collect dep info for aligned output
-    let mut entries: Vec<(String, String, String)> = Vec::new();
-    let mut max_name = 0;
-    let mut max_version = 0;
-
-    for (dep_name, spec) in &manifest.dependencies {
-        let version = dep_version(project_root, dep_name, &spec.source);
-        let source_info = match &spec.source {
-            DependencySource::Path { path } => {
-                format!("(path: {})", path.display())
-            }
-            DependencySource::Git { url, reference } => {
-                let short_url = shorten_git_url(url);
-                let ref_str = match reference {
-                    GitReference::Tag(t) => format!("tag: {t}"),
-                    GitReference::Branch(b) => format!("branch: {b}"),
-                    GitReference::Rev(r) => format!("rev: {}", &r[..7.min(r.len())]),
-                };
-                if let Some(entry) = lockfile.get(dep_name) {
-                    let short_sha = &entry.resolved_sha[..7.min(entry.resolved_sha.len())];
-                    format!("(git: {short_url} {ref_str} @ {short_sha})")
-                } else {
-                    format!("(git: {short_url} {ref_str})")
-                }
-            }
-            DependencySource::Registry { version } => {
-                format_registry_source_info(version, lockfile.get(dep_name))
-            }
-        };
-
-        max_name = max_name.max(dep_name.len());
-        max_version = max_version.max(version.len());
-        entries.push((dep_name.clone(), version, source_info));
-    }
-
-    for (name, version, source) in &entries {
-        outln!("  {name:<max_name$}  {version:<max_version$}  {source}");
+    let max_name = rows.iter().map(|row| row.name.len()).max().unwrap_or(0);
+    let max_version = rows.iter().map(|row| row.version.len()).max().unwrap_or(0);
+    for row in &rows {
+        let source = source_info(&row.source, lockfile.get(&row.name));
+        let note = row
+            .note()
+            .map_or_else(String::new, |note| format!("  {note}"));
+        outln!(
+            "  {:<max_name$}  {:<max_version$}  {source}{note}",
+            row.name,
+            row.version
+        );
     }
 
     Ok(())
+}
+
+/// Where a dependency comes from, for the text of `deps list`.
+fn source_info(source: &DependencySource, lock_entry: Option<&LockEntry>) -> String {
+    match source {
+        DependencySource::Path { path } => {
+            format!("(path: {})", path.display())
+        }
+        DependencySource::Git { url, reference } => {
+            let short_url = shorten_git_url(url);
+            let ref_str = match reference {
+                GitReference::Tag(t) => format!("tag: {t}"),
+                GitReference::Branch(b) => format!("branch: {b}"),
+                GitReference::Rev(r) => format!("rev: {}", &r[..7.min(r.len())]),
+            };
+            if let Some(entry) = lock_entry {
+                let short_sha = &entry.resolved_sha[..7.min(entry.resolved_sha.len())];
+                format!("(git: {short_url} {ref_str} @ {short_sha})")
+            } else {
+                format!("(git: {short_url} {ref_str})")
+            }
+        }
+        DependencySource::Registry { version } => format_registry_source_info(version, lock_entry),
+    }
 }
 
 /// One dependency as the `deps list --format json` object.
@@ -724,12 +838,13 @@ fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> R
 /// Every key is always present (`null` when it does not apply to the source
 /// kind), so consumers can rely on a fixed shape. `version` is `null` when the
 /// dependency's own manifest cannot be read (not yet fetched).
-fn dep_to_json(
-    name: &str,
-    version: &str,
-    source: &DependencySource,
-    lock_entry: Option<&LockEntry>,
-) -> serde_json::Value {
+fn dep_to_json(row: &Listed, lock_entry: Option<&LockEntry>) -> serde_json::Value {
+    let Listed {
+        name,
+        version,
+        source,
+        ..
+    } = row;
     // A path dependency is never locked; ignore a stale entry for its name.
     let lock_entry = match source {
         DependencySource::Path { .. } => None,
@@ -750,12 +865,12 @@ fn dep_to_json(
             Some(reference.clone()),
             None,
         ),
-        DependencySource::Registry { version } => (
+        DependencySource::Registry { .. } => (
             "registry",
             None,
             lock_entry.map(|e| e.url.clone()),
             lock_entry.map(|e| e.reference.clone()),
-            Some(version.clone()),
+            row.named.clone(),
         ),
     };
     let ref_of = |want: &str| -> Option<String> {
@@ -777,21 +892,15 @@ fn dep_to_json(
         "rev": ref_of("rev"),
         "requested_version": requested,
         "locked_sha": lock_entry.map(|e| e.resolved_sha.as_str()),
+        "direct": row.named_in.is_none(),
+        "raised_by": row.raised_by.as_ref().map(|by| &by.package),
+        "also_needed_by": row.also_needed_by.as_ref().map(|by| &by.package),
     })
 }
 
-/// Try to read the version of a dependency from its `beamtalk.toml`.
-fn dep_version(project_root: &Utf8Path, name: &str, source: &DependencySource) -> String {
-    let dep_root = match source {
-        DependencySource::Path { path } => {
-            let utf8 = Utf8PathBuf::from(path.to_string_lossy().to_string());
-            project_root.join(&utf8)
-        }
-        DependencySource::Git { .. } | DependencySource::Registry { .. } => {
-            beamtalk_core::build_layout::BuildLayout::new(project_root).dep_checkout_dir(name)
-        }
-    };
-
+/// Try to read the version of the dependency in `dep_root` from its
+/// `beamtalk.toml`.
+fn dep_version(dep_root: &Utf8Path) -> String {
     let manifest_path = dep_root.join("beamtalk.toml");
     if let Ok(m) = manifest::parse_dependency_manifest_full(&manifest_path) {
         m.package.version
@@ -985,6 +1094,9 @@ fn relock(
             }
         }
     }
+    for raised in &relocked.raised {
+        outln!("{raised}");
+    }
     Ok(())
 }
 
@@ -1028,27 +1140,37 @@ fn unlock_native_package(env: &Env, project_root: &Utf8Path, name: &str) -> Resu
 
 #[cfg(test)]
 mod tests {
+    fn listed(name: &str, version: &str, source: DependencySource) -> Listed {
+        Listed {
+            name: name.into(),
+            source,
+            version: version.into(),
+            named: None,
+            named_in: None,
+            raised_by: None,
+            also_needed_by: None,
+        }
+    }
+
     #[test]
     fn dep_to_json_has_fixed_shape_for_every_source_kind() {
-        let path = dep_to_json(
-            "p",
-            "0.1.0",
-            &DependencySource::Path {
-                path: "../p".into(),
-            },
-            None,
-        );
+        let by_path = DependencySource::Path {
+            path: "../p".into(),
+        };
+        let path = dep_to_json(&listed("p", "0.1.0", by_path.clone()), None);
         assert_eq!(path["source"], "path");
         assert_eq!(path["path"], "../p");
         assert!(path["url"].is_null() && path["locked_sha"].is_null());
 
         let git = dep_to_json(
-            "g",
-            "?",
-            &DependencySource::Git {
-                url: "https://example.com/g.git".into(),
-                reference: GitReference::Branch("main".into()),
-            },
+            &listed(
+                "g",
+                "?",
+                DependencySource::Git {
+                    url: "https://example.com/g.git".into(),
+                    reference: GitReference::Branch("main".into()),
+                },
+            ),
             None,
         );
         assert_eq!(git["source"], "git");
@@ -1063,14 +1185,7 @@ mod tests {
             resolved_sha: "abc".into(),
             registry_version: None,
         };
-        let pinned = dep_to_json(
-            "p",
-            "0.1.0",
-            &DependencySource::Path {
-                path: "../p".into(),
-            },
-            Some(&stale),
-        );
+        let pinned = dep_to_json(&listed("p", "0.1.0", by_path), Some(&stale));
         assert!(pinned["locked_sha"].is_null() && pinned["url"].is_null());
 
         let keys: Vec<_> = path.as_object().unwrap().keys().collect();
@@ -1082,6 +1197,7 @@ mod tests {
     use crate::commands::deps::test_support::get_git_sha;
     use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
+    use camino::Utf8PathBuf;
     use clap::Parser;
     use tempfile::TempDir;
 

@@ -16,6 +16,8 @@
 //! - **Cycle detection:** clear error when circular dependencies are found
 //! - **Single-version policy:** error when same package appears at different versions
 
+#[cfg(test)]
+mod choice_tests;
 pub mod cli;
 mod fit;
 pub mod git;
@@ -26,6 +28,8 @@ pub mod path;
 pub(crate) mod pending_edit;
 pub mod registry;
 mod release_manifests;
+#[cfg(test)]
+mod shelf;
 mod snapshot;
 pub(crate) mod toolchain;
 #[cfg(test)]
@@ -221,6 +225,8 @@ struct DiscoveredDep {
     /// commonly declares only a path dependency, with the git/registry dep
     /// whose version actually matters appearing several levels down.
     source: beamtalk_core::compilation::DependencySource,
+    /// Everyone who names this dependency, `source`'s manifest first.
+    named_by: Vec<beamtalk_project::dependency_graph::NamedBy>,
     /// This dependency's own package-bundled FFI type stubs directory (ADR
     /// 0075 layer 2), from its own `beamtalk.toml` `[stubs] path`.
     stubs_dir: Option<Utf8PathBuf>,
@@ -323,6 +329,7 @@ fn discover_all_dep_roots(
             is_direct: dep.is_direct,
             via_chain: dep.via_chain,
             source: dep.source,
+            named_by: dep.named_by,
         })
         .collect())
 }
@@ -406,13 +413,33 @@ fn collect_fresh_deps(
     Ok(resolved)
 }
 
+/// The version to use of a package that `named_by` name, or `None` when they do
+/// not all name it from the registry and in one compatible series: resolving
+/// again then says what is wrong.
+fn chosen_version(named_by: &[beamtalk_project::dependency_graph::NamedBy]) -> Option<&str> {
+    use beamtalk_core::compilation::DependencySource;
+
+    let versions: Vec<&str> = named_by
+        .iter()
+        .map(|by| match &by.source {
+            DependencySource::Registry { version } => Some(version.as_str()),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let highest = fit::highest(versions.iter().copied())?;
+    versions
+        .iter()
+        .all(|version| fit::series(version) == fit::series(highest))
+        .then_some(highest)
+}
+
 /// Check that every git/registry dependency discovered anywhere in the
 /// transitive graph — not just the root manifest's `[dependencies]` — still
 /// matches what the lockfile actually pinned.
 ///
-/// For a registry dep this means the locked version *and* registry
-/// (`BEAMTALK_REGISTRY`, or a `[registry] url` edit) still match
-/// the manifest's request. For a plain git dep it means the locked URL and
+/// For a registry dep this means the locked version is still the highest one
+/// that a manifest names, and the registry (`BEAMTALK_REGISTRY`, or a
+/// `[registry] url` edit) is still the same. For a plain git dep it means the locked URL and
 /// reference (tag/branch/rev) still match.
 ///
 /// A version or tag bump must force re-resolution even when it's declared by
@@ -489,16 +516,16 @@ fn locked_deps_match(
             return false;
         }
         match &dep.source {
-            DependencySource::Registry { version } => match lock.get(&dep.name) {
+            // The locked version has to be the one that a resolve would choose.
+            DependencySource::Registry { .. } => match lock.get(&dep.name) {
                 Some(entry)
                     if entry.registry_version.as_ref().is_some_and(|rv| {
-                        &rv.version == version
+                        chosen_version(&dep.named_by) == Some(rv.version.as_str())
                             && rv.registry.as_deref() == Some(current_registry.as_str())
                     }) => {}
                 Some(_) => {
                     debug!(
                         dep = %dep.name,
-                        version = %version,
                         "Registry dep version or registry differs from lockfile — deps are stale"
                     );
                     return false;

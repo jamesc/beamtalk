@@ -1,9 +1,9 @@
 # ADR 0171: A Registry Pin Means "At Least This Version" Within a Compatible Series
 
 ## Status
-Accepted (2026-12-26), BT-7219. Not built yet: BT-7221.
+Accepted (2026-12-26), BT-7219. The rule is built (BT-7221); `[overrides]` and the checks in `publish` are not yet.
 
-Replaces the version policy of [ADR 0070](0070-package-namespaces-and-dependencies.md) ("different versions … is a resolve error") for registry dependencies, and answers the question that [ADR 0073](0073-package-distribution-and-discovery.md)'s amendment left open, whether ranges are ever supported: no. Until it is built, today's rule applies.
+Replaces the version policy of [ADR 0070](0070-package-namespaces-and-dependencies.md) ("different versions … is a resolve error") for registry dependencies, and answers the question that [ADR 0073](0073-package-distribution-and-discovery.md)'s amendment left open, whether ranges are ever supported: no.
 
 ## Context
 
@@ -24,7 +24,7 @@ How often that matters, from the manifests of all 97 releases in the registry on
 | Days from 9 November to 26 December on which the newest releases of all packages did **not** fit together | 34.8 of 47.8 | 2.9 of 47.8 |
 | Projects with two of `linear`, `oauth`, `exdura`, `http`, `buccaneer`, `mint`, `catalina`, `hpack`, in any two published versions, that resolve | 782 of 2295 | 1985 of 2295 |
 
-Every one of the 782 pairs that resolve today gets exactly the same versions under the proposal.
+Every one of the 782 pairs that resolve today gets exactly the same versions under the new rule.
 
 This was computed from the manifests, dating a release by its tagged commit; it says that the versions resolve, not that the code works. The bot that opens pull requests for new dependency versions was not switched on in that time, so the first row does not show that a bot would fail.
 

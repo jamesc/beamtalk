@@ -2615,6 +2615,74 @@ fn e2e_sync_reloads_changed_dependency() {
     );
 }
 
+/// BT-7221: a package that the project does not name is raised, because one of the
+/// dependencies now needs a higher version. The sync loads that version and says so,
+/// and an actor of the package keeps its state.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reports_a_raised_dependency() {
+    let mut registry = cli_common::registry::Registry::with_releases(&[]);
+    for (version, answer) in [("0.1.0", 1), ("0.1.1", 2)] {
+        let source = counter_actor("RaisedCounter", answer);
+        registry.publish_source("raised", version, "", "src/raised_counter.bt", &source);
+    }
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let write_lib = |name: &str, raised: &str| {
+        let class = if name == "e2e_low" {
+            "LowLib"
+        } else {
+            "HighLib"
+        };
+        write_package(
+            &tmp_dir.path().join(name),
+            name,
+            &format!("raised = \"{raised}\"\n"),
+            &[(
+                &format!("src/{class}.bt"),
+                format!("Object subclass: {class}\n"),
+            )],
+        );
+    };
+    write_lib("e2e_low", "0.1.0");
+    write_lib("e2e_high", "0.1.0");
+    write_package(
+        &app,
+        "e2e_app",
+        &format!(
+            "e2e_low = {{ path = \"../e2e_low\" }}\n\
+             e2e_high = {{ path = \"../e2e_high\" }}\n\n[registry]\nurl = \"{}\"\n",
+            cli_common::file_url(&registry.index())
+        ),
+        &[("src/app_main.bt", "Object subclass: AppMain\n".to_string())],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    client.eval("c := RaisedCounter spawn").expect("spawn");
+    assert_eq!(client.eval("c increment").unwrap(), "1");
+    assert_eq!(client.eval("c version").unwrap(), "1");
+
+    write_lib("e2e_high", "0.1.1");
+    let load = RequestBuilder::load_project(&app.to_string_lossy(), false);
+    let response = client.send_op(&load).expect("sync");
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let warnings = format!("{:?}", response.warning_entries());
+    assert!(
+        warnings.contains("Dependency raised: raised 0.1.0 -> 0.1.1 (e2e_high 0.1.0 needs 0.1.1)"),
+        "{warnings}"
+    );
+    assert_eq!(client.eval("c version").unwrap(), "2");
+    assert_eq!(client.eval("c increment").unwrap(), "2");
+
+    // It is said once.
+    let response = client.send_op(&load).expect("sync again");
+    let warnings = format!("{:?}", response.warning_entries());
+    assert!(!warnings.contains("Dependency raised"), "{warnings}");
+}
+
 /// BT-6949: two dependencies with a protocol of the same name. Every user has the
 /// provisions of the package that `beamtalk build` takes for it, after a compile in
 /// the workspace too, and a change in one package leaves the other's protocol alone.

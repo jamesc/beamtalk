@@ -15,6 +15,7 @@ run_test_() ->
             {foreach, fun() -> beamtalk_test_fs:tmp_dir("bt6888_build") end,
                 fun beamtalk_test_fs:rm_rf/1, [
                     fun succeeds/1,
+                    fun answers_what_was_raised/1,
                     fun answers_what_a_failed_build_printed/1,
                     fun keeps_the_end_of_a_long_output/1,
                     fun gives_up_on_a_build_that_hangs/1,
@@ -34,10 +35,36 @@ command(Dir, Script) ->
     ok = file:change_mode(File, 8#755),
     File.
 
+answers_what_was_raised(Dir) ->
+    Line = "http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)",
+    Cli = command(Dir, ["echo '  ", Line, "' >&2; echo '  other -> thing'"]),
+    ?_assertEqual(
+        {ok, [list_to_binary(Line)]}, beamtalk_workspace_dependency_build:run(Cli, Dir)
+    ).
+
+%% `deps/graph.rs` checks that the command prints these lines.
+raised_conformance_test_() ->
+    Cases = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "dependency_raised_conformance.json"
+    ]),
+    [
+        {binary_to_list(Line), fun() ->
+            Expected = [string:trim(Line) || Raised],
+            Output = <<"Building\n", Line/binary, "\n">>,
+            ?assertEqual(Expected, beamtalk_workspace_dependency_build:raised(Output))
+        end}
+     || #{<<"line">> := Line, <<"raised">> := Raised} <- Cases
+    ].
+
 succeeds(Dir) ->
     Cli = command(Dir, "echo noise; echo \"$@\" > args"),
     [
-        ?_assertEqual(ok, beamtalk_workspace_dependency_build:run(Cli, Dir)),
+        ?_assertEqual({ok, []}, beamtalk_workspace_dependency_build:run(Cli, Dir)),
         %% Run in the project's directory.
         ?_assertEqual({ok, <<"deps build\n">>}, file:read_file(filename:join(Dir, "args")))
     ].
@@ -98,7 +125,14 @@ names_the_status_of_a_silent_failure(Dir) ->
 %% A `beamtalk` installed or linked without `beamtalk-exec` can still build.
 builds_without_the_helper(Dir) ->
     [
-        ?_assertEqual(ok, without_helper(Dir, command(Dir, "echo noise"), 5000)),
+        ?_assertEqual(
+            {ok, [<<"http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)">>]},
+            without_helper(
+                Dir,
+                command(Dir, "echo '  http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)' >&2"),
+                5000
+            )
+        ),
         ?_assertEqual(
             {error, <<"out\nreason">>},
             without_helper(Dir, command(Dir, "echo out; echo reason >&2; exit 1"), 5000)

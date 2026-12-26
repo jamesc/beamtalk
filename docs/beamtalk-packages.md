@@ -65,7 +65,7 @@ Each dependency must point to a directory containing its own `beamtalk.toml`. De
 
 **Git references:** Exactly one of `tag`, `branch`, or `rev` must be specified for git dependencies. Tags are recommended for stable releases; branches track a moving target; revs pin an exact commit.
 
-**Registry versions:** A bare string value (`name = "X.Y.Z"`) is a registry dependency — see [Package Registry](#package-registry) below. Registry dependencies pin an exact `major.minor.patch` version; version ranges (`~>`, `>=`, `^`, etc.) are deliberately not supported, so the resolved graph is always reproducible without a constraint solver. For a moving target or a pre-release commit, use a git dependency instead.
+**Registry versions:** A bare string value (`name = "X.Y.Z"`) is a registry dependency — see [Package Registry](#package-registry) below. The version is exact, `major.minor.patch`, and is the lowest one that your package accepts: another package in the graph can ask for a higher one of the same series, and then that is used (see [Which Version Is Used](#which-version-is-used)). Version ranges (`~>`, `>=`, `^`, etc.) are deliberately not supported, so the same manifests always give the same versions, without a constraint solver. For a moving target or a pre-release commit, use a git dependency instead.
 
 ### `[application]` Section
 
@@ -230,6 +230,16 @@ Shows all resolved dependencies with their sources and pinned versions (the vers
 
 A registry dependency's row shows the resolved git URL, tag, and locked commit SHA behind the version, the same provenance a git dependency's row shows.
 
+When another package needs a higher version than `beamtalk.toml` says, the row has the version in use and says why. Packages that only your dependencies name are listed too, after your own, if they were raised. A line in `beamtalk.toml` that changes nothing, because another package needs the same version anyway, is marked as well:
+
+```text
+  buccaneer  0.1.15  (registry: … tag: v0.1.15 @ 77aa01c)  (also needed by http 0.4.1)
+  http       0.4.1   (registry: … tag: v0.4.1 @ 0fe3b6d)  (beamtalk.toml says 0.4.0; raised by linear 0.1.6)
+  catalina   0.2.12  (registry: … tag: v0.2.12 @ 5d2f1aa)  (mint 0.2.2 says 0.2.11; raised by buccaneer 0.1.15)
+```
+
+Such a line in `beamtalk.toml` is needed all the same if your own code uses the package's classes (see [Transitive Dependencies](#transitive-dependencies)).
+
 ### Updating Dependencies
 
 ```bash
@@ -237,7 +247,7 @@ beamtalk deps update          # Update all git, registry and native dependencies
 beamtalk deps update json     # Update a single dependency
 ```
 
-Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, run [`beamtalk deps upgrade`](#upgrading-dependencies), or edit the version string in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example a single-version conflict. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
+Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, run [`beamtalk deps upgrade`](#upgrading-dependencies), or edit the version string in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example because two packages need different series of a third one. A package that another one raised is listed: `http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)`. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
 
 ### Upgrading Dependencies
 
@@ -247,10 +257,10 @@ beamtalk deps upgrade http yaml    # The same for these two; the other pins stay
 beamtalk deps upgrade --dry-run    # Show what would change, write nothing
 ```
 
-Moves the registry versions in `beamtalk.toml` up and updates `beamtalk.lock`. The versions stay exact. A package can be in the project only once and at one version (see [Transitive Dependencies](#transitive-dependencies)), so the newest release of everything does not always fit. `deps upgrade` then takes the newest one that does, and names the package that holds it back:
+Moves the registry versions in `beamtalk.toml` up and updates `beamtalk.lock`. The versions stay exact. A package can be in the project only once and at one version (see [Which Version Is Used](#which-version-is-used)), so the newest release of everything does not always fit: `linear` 0.1.5 works with any later `http` 0.4 release, but not with 0.5. `deps upgrade` then takes the newest one that does, and names the package that holds it back:
 
 ```text
-  http    0.3.6 -> 0.4.0  new series  (0.4.1 is out; linear 0.1.5 needs 0.4.0)
+  http    0.3.6 -> 0.4.1  new series  (0.5.0 is out; linear 0.1.5 needs 0.4.0)
   linear  0.1.3 -> 0.1.5
   liquid  not touched (git dependency)
   yaml    0.3.0           (up to date)
@@ -284,7 +294,7 @@ beamtalk deps outdated --format json      # The same as one JSON array (docs/cli
 beamtalk deps outdated --check            # Exit 3 when anything is outdated (for CI)
 ```
 
-Registry pins are exact, so a new release is never picked up on its own. `deps outdated` refreshes the registry index and compares each *direct* registry dependency's pinned version with the highest version published for it (the same answer `deps add` gives without `--version`):
+A new release is never picked up on its own. `deps outdated` refreshes the registry index and compares the version in use of each *direct* registry dependency (the one in `beamtalk.toml`, or a higher one that another package needs) with the highest version published for it (the same answer `deps add` gives without `--version`):
 
 ```text
   json   1.0.0  (up to date)
@@ -294,7 +304,7 @@ Registry pins are exact, so a new release is never picked up on its own. `deps o
 Run `beamtalk deps upgrade` to take the newest versions that fit together.
 ```
 
-If a newer release does not fit the other dependencies yet, the line says which package holds it back: `http  0.3.6 -> 0.4.1  (outdated)  0.4.0 can be taken, 0.4.1 not yet: linear 0.1.5 needs 0.4.0`. Finding that out reads the packages' repositories; when one cannot be reached, a warning on stderr says so and the rest of the report is the same.
+If a newer release does not fit the other dependencies yet, the line says which package holds it back: `http  0.3.6 -> 0.5.0  (outdated)  0.4.1 can be taken, 0.5.0 not yet: linear 0.1.5 needs 0.4.0`. Finding that out reads the packages' repositories; when one cannot be reached, a warning on stderr says so and the rest of the report is the same.
 
 Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written; [`beamtalk deps upgrade`](#upgrading-dependencies) takes the releases. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
 
@@ -676,8 +686,8 @@ url = "https://github.com/jamesc/beamtalk-json"
 reference = "tag:v1.0.0"
 sha = "abc1234def5678..."
 
-# A registry dependency additionally records the exact version requested in
-# beamtalk.toml and the registry that produced it, so a resolve that finds a
+# A registry dependency additionally records the version in use (the highest
+# one that a package names) and the registry that produced it, so a resolve that finds a
 # matching lock entry can skip the registry index entirely and go straight
 # to the git checkout. An entry without `registry` is treated as a miss and
 # re-resolved.
@@ -700,7 +710,7 @@ level = 0
 **Key points:**
 - **Commit to version control.** The lockfile should be checked into git so all developers and CI use the same dependency versions.
 - **Path dependencies are not locked.** They resolve to whatever is on disk, so they are only reproducible within a single repository checkout.
-- **Registry dependencies lock like git dependencies**, plus the requested `version` and the `registry` that produced it, as shown above.
+- **Registry dependencies lock like git dependencies**, plus the `version` in use and the `registry` that produced it, as shown above.
 - **Native packages track the dependency graph.** `[[native_package]]` entries are rewritten from rebar3's resolution on each build that has native dependencies. When nothing in the graph declares a native dependency any more (for example, a dependency dropped its native deps), `beamtalk build` prunes the leftover entries, and `beamtalk deps update` clears all native locks so the next build re-resolves them.
 - **Implicit fetch on build.** `beamtalk build`, `beamtalk test`, and `beamtalk repl` automatically fetch and compile dependencies if the lockfile is missing or stale. No separate "deps get" step is needed.
 
@@ -780,6 +790,28 @@ Beamtalk prevents silent class name shadowing. A running system has one class pe
    ```
 
 Every error of these checks is reported together, so one build shows all of them.
+
+## Which Version Is Used
+
+A package is in a project only once, at one version, also when several packages depend on it. If they name different versions, the highest one named is used, as long as all of them are in the same **series**. From 1.0 on, a series is all versions with the same first number (`1.x`); before that, all with the same first two (`0.4.x`).
+
+| `beamtalk.toml` | `linear` | Used |
+|---|---|---|
+| `http = "0.4.0"` | `http = "0.4.1"` | 0.4.1 |
+| `http = "0.4.2"` | `http = "0.4.1"` | 0.4.2 |
+| not named | `http = "0.4.1"` | 0.4.1 |
+| `http = "0.3.11"` | `http = "0.4.1"` | an error: 0.3 and 0.4 are different series |
+
+- **Only versions that somebody names are used.** A newer release changes nothing until a `beamtalk.toml` names it, so the same manifests give the same versions today and next year.
+- **Your own version can be raised, never lowered.** When a build raises one it says so once: `http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)`. `beamtalk.toml` is not changed; `deps list` shows the version in use. A sync of a running workspace that brings in a raised package has the same line in its warnings.
+- **A version that lost has no say.** What `http` 0.4.0 depends on does not matter when 0.4.1 is used, and neither does its `min-beamtalk`.
+- **`beamtalk.lock` keeps the result.** While the locked versions are still the highest ones named, a build uses them without asking the registry.
+- **Packages must not depend on each other in a circle.** That includes versions that were read to find the highest ones and are not used in the end.
+- **Git and path dependencies have no series.** Everybody has to name the same repository and reference, or the same path.
+
+**If you publish a package,** this is a promise you make: a user of 0.4.0 can get 0.4.1 without asking for it. A release that can break code needs a new series: 0.4 to 0.5, or 1.x to 2.0. Moving one of your own dependencies to a new series is such a change when your users also use that dependency. To say that your package needs a fix in a dependency, name the version that has it.
+
+[ADR 0171](ADR/0171-registry-pin-is-a-lower-bound.md) has the reasons.
 
 ## Transitive Dependencies
 

@@ -6,8 +6,8 @@
 //! packages are local `file://` repositories. The search itself is tested in
 //! `deps/upgrade_tests.rs`.
 
-use crate::cli_common;
-use crate::cli_deps_add::{Registry, STALE};
+use crate::cli_common::{self, registry::Registry};
+use crate::cli_deps_add::STALE;
 
 use serde_json::Value;
 use std::path::Path;
@@ -15,10 +15,10 @@ use std::path::Path;
 const PINS: &str = "http = \"0.3.6\"  # the client\nlinear = \"0.1.3\"";
 
 /// The registry of the example in BT-7220: `linear` 0.1.5 needs `http` 0.4.0
-/// while 0.4.1 is out.
+/// while 0.5.0 is out.
 fn registry() -> Registry {
     let mut registry = Registry::with_releases(&[]);
-    for version in ["0.3.6", "0.4.0", "0.4.1"] {
+    for version in ["0.3.6", "0.4.0", "0.5.0"] {
         registry.publish_package("http", version, "");
     }
     registry.publish_package("linear", "0.1.3", "http = \"0.3.6\"");
@@ -26,7 +26,7 @@ fn registry() -> Registry {
     registry
 }
 
-fn deps(project: &Path, args: &[&str]) -> (i32, String, String) {
+pub fn deps(project: &Path, args: &[&str]) -> (i32, String, String) {
     let out = cli_common::beamtalk()
         .current_dir(project)
         .arg("deps")
@@ -40,7 +40,7 @@ fn deps(project: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-fn read(project: &Path, file: &str) -> String {
+pub fn read(project: &Path, file: &str) -> String {
     std::fs::read_to_string(project.join(file)).unwrap()
 }
 
@@ -58,7 +58,7 @@ fn upgrade_reports_and_writes_the_newest_versions_that_fit() {
 
     let (code, stdout, stderr) = deps(project.path(), &["upgrade"]);
     assert_eq!(code, 0, "{stderr}");
-    let table = "  http    0.3.6 -> 0.4.0  new series  (0.4.1 is out; linear 0.1.5 needs 0.4.0)\n  \
+    let table = "  http    0.3.6 -> 0.4.0  new series  (0.5.0 is out; linear 0.1.5 needs 0.4.0)\n  \
                  linear  0.1.3 -> 0.1.5\n";
     assert!(stdout.starts_with(table), "{stdout}");
     assert!(dry.starts_with(table), "{dry}");
@@ -94,7 +94,7 @@ fn json_is_one_array_on_stdout_with_a_fixed_shape() {
         json,
         serde_json::json!([
             { "name": "http", "source": "registry", "from": "0.3.6", "to": "0.4.0",
-              "latest": "0.4.1", "status": "upgraded", "new_series": true,
+              "latest": "0.5.0", "status": "upgraded", "new_series": true,
               "held_by": "linear", "held_reason": "linear 0.1.5 needs 0.4.0" },
             { "name": "linear", "source": "registry", "from": "0.1.3", "to": "0.1.5",
               "latest": "0.1.5", "status": "upgraded", "new_series": false,
@@ -114,7 +114,7 @@ fn outdated_says_which_newer_release_cannot_be_taken_yet() {
     assert_eq!(code, 0, "{stderr}");
     assert!(
         stdout.contains(
-            "0.3.6 -> 0.4.1  (outdated)  0.4.0 can be taken, 0.4.1 not yet: linear 0.1.5 needs 0.4.0"
+            "0.3.6 -> 0.5.0  (outdated)  0.4.0 can be taken, 0.5.0 not yet: linear 0.1.5 needs 0.4.0"
         ),
         "{stdout}"
     );

@@ -37,8 +37,9 @@ pub struct CheckedDependency {
     pub root: Utf8PathBuf,
     /// Whether it comes from the package registry.
     pub from_registry: bool,
-    /// Names of its own direct dependencies.
-    pub dependencies: Vec<String>,
+    /// Everyone who names it: the package, `None` for the project, and the
+    /// registry version it names, if any.
+    pub named_by: Vec<(Option<String>, Option<String>)>,
 }
 
 /// Which published version of a registry package to use instead.
@@ -66,6 +67,8 @@ pub struct TooNew {
     /// Its `min-beamtalk`.
     pub needs: String,
     /// The packages that depend on it, sorted; empty for the project itself.
+    /// Not one that names a lower version than the one in use, which another
+    /// package raised (ADR 0171).
     pub required_by: Vec<String>,
     /// Whether it comes from the package registry.
     pub from_registry: bool,
@@ -113,7 +116,6 @@ fn read_package(root: &Utf8Path) -> Option<(Option<String>, Option<String>, Stri
 pub fn too_new(
     running: &str,
     project_root: &Utf8Path,
-    project_dependencies: &[String],
     dependencies: &[CheckedDependency],
 ) -> Vec<TooNew> {
     let mut found = Vec::new();
@@ -140,13 +142,18 @@ pub fn too_new(
         if supports(running, &needs) {
             continue;
         }
-        let mut required_by: BTreeSet<String> = dependencies
-            .iter()
-            .filter(|d| d.dependencies.contains(&dependency.name))
-            .map(|d| d.name.clone())
-            .collect();
-        if project_dependencies.contains(&dependency.name) {
-            required_by.insert(project_name());
+        let names_it = |only_in_use: bool| -> BTreeSet<String> {
+            dependency
+                .named_by
+                .iter()
+                .filter(|(_, named)| !only_in_use || named.is_none() || *named == version)
+                .map(|(package, _)| package.clone().unwrap_or_else(project_name))
+                .collect()
+        };
+        let mut required_by = names_it(true);
+        if required_by.is_empty() {
+            // The checkout is older than the manifests.
+            required_by = names_it(false);
         }
         found.push(TooNew {
             name: dependency.name.clone(),
@@ -167,7 +174,6 @@ pub fn too_new(
 pub fn too_new_on_disk(running: &str, project_root: &Utf8Path) -> Vec<TooNew> {
     let direct =
         read_manifest_dependencies(&project_root.join("beamtalk.toml")).unwrap_or_default();
-    let project_dependencies: Vec<String> = direct.keys().cloned().collect();
     let Ok(outcome) = walk_dependencies(
         project_root,
         direct,
@@ -179,15 +185,19 @@ pub fn too_new_on_disk(running: &str, project_root: &Utf8Path) -> Vec<TooNew> {
         .into_iter()
         .map(|d| CheckedDependency {
             from_registry: matches!(d.source, DependencySource::Registry { .. }),
-            dependencies: d
-                .own_dependencies
-                .map(|own| own.keys().cloned().collect())
-                .unwrap_or_default(),
+            named_by: d
+                .named_by
+                .into_iter()
+                .map(|by| match by.source {
+                    DependencySource::Registry { version } => (by.package, Some(version)),
+                    _ => (by.package, None),
+                })
+                .collect(),
             name: d.name,
             root: d.root,
         })
         .collect();
-    too_new(running, project_root, &project_dependencies, &dependencies)
+    too_new(running, project_root, &dependencies)
 }
 
 /// Whether the value of [`ALLOW_OLDER_TOOLCHAIN_ENV`] asks for a warning
@@ -295,6 +305,29 @@ mod tests {
         for min in [">=99.0", "99", "99.0.0.0", "99.0.0-rc.1", ""] {
             assert!(supports("0.9.0", min), "{min}");
         }
+    }
+
+    #[test]
+    fn a_raised_version_is_required_by_who_raised_it() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = utf8(&temp).join("app");
+        write_package(
+            &root,
+            "app",
+            None,
+            "\n[dependencies]\nhttp = \"0.2.0\"\nlinear = \"0.3.0\"\n",
+        );
+        let deps = dependency_checkouts_dir(&root);
+        write_package(
+            &deps.join("linear"),
+            "linear",
+            None,
+            "\n[dependencies]\nhttp = \"0.3.0\"\n",
+        );
+        write_package(&deps.join("http"), "http", Some("0.12.0"), "");
+        let found = too_new_on_disk("0.11.0", &root);
+        assert_eq!(found[0].name, "http");
+        assert_eq!(found[0].required_by, ["linear"]);
     }
 
     #[test]
