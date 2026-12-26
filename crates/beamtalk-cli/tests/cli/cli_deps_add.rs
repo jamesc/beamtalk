@@ -557,3 +557,35 @@ fn an_unpushed_commit_left_in_index_previous_is_kept() {
 
     assert!(kept.join("unpushed.txt").is_file());
 }
+
+/// What `publish` leaves when `git add` fails: an entry written, not staged.
+/// Here a package's first release, so git does not track the file.
+#[test]
+fn an_unstaged_new_entry_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|registry, clone| {
+        cli_common::write_files(clone, &[("packages/mine.toml", "name = \"mine\"\n")]);
+        // Someone else takes the name, so the fast-forward refuses.
+        cli_common::write_files(
+            &registry.index(),
+            &[("packages/mine.toml", "name = \"mine\"\n# theirs\n")],
+        );
+        commit(&registry.index(), "theirs");
+    });
+
+    assert!(kept.join("packages/mine.toml").is_file());
+}
+
+/// The same for a later release: a tracked entry, changed and still valid.
+#[test]
+fn an_unstaged_appended_release_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|_, clone| {
+        let entry = clone.join("packages/yaml.toml");
+        let mut content = std::fs::read_to_string(&entry).unwrap();
+        content
+            .push_str("\n[[versions]]\nversion = \"9.9.9\"\ngit = \"https://example.com/yaml\"\n");
+        std::fs::write(entry, content).unwrap();
+    });
+
+    let entry = std::fs::read_to_string(kept.join("packages/yaml.toml")).unwrap();
+    assert!(entry.contains("9.9.9"), "{entry}");
+}

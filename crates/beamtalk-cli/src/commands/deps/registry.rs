@@ -673,13 +673,15 @@ fn retire_clone(clone_dir: &Utf8Path) -> Result<()> {
     };
     errln!(
         "warning: the cached registry index {why}; it was kept at '{kept}'. \
-         To publish a commit from it: cd '{kept}' && git pull --rebase && git push"
+         To publish from it, commit what is uncommitted or finish the rebase there \
+         first, then: git pull --rebase && git push"
     );
     Ok(())
 }
 
 /// Whether the clone at `index_dir` has a commit made in it that no remote
-/// branch holds, or a change staged for one. What it got from the registry (the
+/// branch holds, a change staged for one, or an entry `publish` wrote and never
+/// staged. What it got from the registry (the
 /// clone itself and each fast-forward, read from the reflog) doesn't count, or a
 /// registry that rewrites its history would look like local work. `None` if git
 /// cannot tell.
@@ -709,8 +711,30 @@ fn has_local_work(index_dir: &Utf8Path) -> Option<bool> {
         "--remotes",
     ];
     args.extend(received.lines());
-    // A damaged file is never staged, so this leaves a corrupt clone alone.
-    Some(git(&args)? != "0" || !git(&["diff", "--cached", "--name-only"])?.is_empty())
+    // A damaged file is never staged or untracked, and a damaged entry does not
+    // parse, so none of these keeps a clone that is only corrupt.
+    Some(
+        git(&args)? != "0"
+            || !git(&["diff", "--cached", "--name-only"])?.is_empty()
+            || !git(&[
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "--",
+                "packages",
+            ])?
+            .is_empty()
+            || git(&["diff", "--name-only", "--", "packages"])?
+                .lines()
+                .any(|path| is_valid_entry(&index_dir.join(path))),
+    )
+}
+
+/// Whether `path` is a `packages/<name>.toml` that reads as `name`'s entry.
+fn is_valid_entry(path: &Utf8Path) -> bool {
+    path.file_stem().is_some_and(|name| {
+        std::fs::read_to_string(path).is_ok_and(|content| parse_index_entry(name, &content).is_ok())
+    })
 }
 
 /// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
