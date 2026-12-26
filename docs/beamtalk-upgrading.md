@@ -27,13 +27,13 @@ You need not delete `_build/`. The first build with 0.10 compiles the project an
 
 If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it. **A flush deletes the `///` comment above each method you edited at the prompt:** put the removed lines back. 0.9.0 has bugs in this area that 0.10 fixes: a class-side method can lose its `class`, and an edit made after a rename can be missing.
 
-Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`.
+Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`. `install.sh` checks this: it lists the running workspaces and changes nothing. If you unpack a release archive yourself, nothing checks it for you.
 
-**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. Do not run `beamtalk workspace prune` before that; it deletes these files.
+**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. Do not run the `beamtalk workspace prune` of 0.9.0 before that; it deletes these files. From 0.10 on, `prune` keeps a workspace with such edits unless you give `--discard-edits`.
 
 ## Messages you may see
 
-The most common come first.
+The most common come first. New warnings stop a build that treats them as errors: one with `--warnings-as-errors`, or a package with `type = "error"` under `[diagnostics]` in its `beamtalk.toml`.
 
 ### Lint: "is a dynamic send" (`untyped-element-send`)
 
@@ -45,7 +45,15 @@ Write the missing one: `Result(Integer, Error)`. The same holds for any class wi
 
 ### "unknown type `…`"
 
-An annotation names a class that does not exist. In 0.9.0 this was accepted and checked nothing. Correct the name. For "any type", write `Dynamic`.
+An annotation names a class that does not exist. In 0.9.0 this was accepted and checked nothing. Correct the name. For "any type", write `Dynamic`. ``Unknown superclass `…` `` is the same for the class after which yours is made: correct the name, or your class is compiled as an actor.
+
+### "Class 'json@Ctr' not found"
+
+A class name with a package now means that package's class. In 0.9.0 `json@Ctr` silently meant whatever class was called `Ctr`. The hint names the package the class is from: write that one, or leave the package out.
+
+### "The types of some Erlang functions could not be read"
+
+`beamtalk lint` and `beamtalk type-coverage` now stop when they cannot read these types, most often because `erl` does not start. In 0.9.0 they went on and gave wrong warnings. The message names the program and what it printed. Make `erl` run where you lint (with mise: `mise trust`).
 
 ### "Redundant type annotation: `:: Binary`" and "Binary does not understand …"
 
@@ -124,9 +132,11 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 
 `isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Both messages say what to do.
 
+`classIncludesSelector:`, sent to a metaclass, is removed too. Send `includesSelector:` instead.
+
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 
-If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. Where the variable belongs to the block itself, there is no message; the wrong block raises an arity error when it runs.
+If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. A literal block with more than one parameter given to `ifNotNil:` is always refused. In the other cases, where the variable belongs to the block itself, there is no message; the wrong block raises an error when it runs, `stateful_block_dispatch` or `arity_mismatch`.
 
 ### "Loop condition `c` never sees the new value of `x`"
 
@@ -218,6 +228,10 @@ A default of a field that the constructor is given no longer runs first. You can
 #(nil, 2) detect: [:x | x notNil]           // => 2
 ```
 
+### `>` and `<=` of a `Comparable` class
+
+This is only about a class of your own that has `uses: Comparable` and compares with numbers through `lessThanFromNumber:`. If its `<` accepts only its own kind, `aMoney > 5` and `aMoney <= 5` now raise the error of that `<`; in 0.9 they answered. Let `<` accept a number too, or define `>` and `<=` in the class.
+
 ### A program that can't be started
 
 `Subprocess open:…` and `ReactiveSubprocess open:…` answered `Result ok:` for a program that does not exist. They now answer a `Result error:`, so check the result:
@@ -234,18 +248,34 @@ Sent to a subclass of `Subprocess` that has its own `native:` backing, `open:arg
 
 If the process that sent `spawn` or `spawnWith:` ends, a `native:` actor it started now lives on. In 0.9.0 it ended too when the class was named in the send. Put both under a supervisor, or send `close` when you are done. A `Subprocess` started with `open:…` still ends when its opener crashes.
 
+### An actor needs a running runtime
+
+This is only about Erlang or Elixir code that starts a compiled actor itself. If the `beamtalk_runtime` application is not running, the start now fails, with `class_not_found` as the cause in the error; in 0.9.0 the actor ran. Start the runtime first, for example with `application:ensure_all_started(beamtalk_stdlib)`.
+
+### An actor inherits its `supervisionPolicy`
+
+A supervised actor whose superclass declares `class supervisionPolicy => #permanent` or `#transient` is now restarted as that says. In 0.9.0 such an actor stayed down after a crash, because only a policy in the class itself counted. To keep that, declare it in the subclass:
+
+```beamtalk
+Actor subclass: MyPool
+  class supervisionPolicy => #permanent
+
+MyPool subclass: MyScratchPool
+  class supervisionPolicy => #temporary
+```
+
 ### Error kinds in your handlers
 
 An `on:do:` handler for the old class or kind no longer catches these:
 
 | What happens | 0.9 | 0.10 |
 |--------------|-----|------|
-| `nil ++ "a"`, `nil % 2` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
+| `nil ++ "a"`, `nil % 2`, `2.5 % 2`, `nil ** 2`, `42 >> #foo` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
 | `"12a" asInteger`, `asFloat` or `asIntegerRadix:`: the text is no number | `argument_error` (a `RuntimeError`) | `parse_error` (an `Error`) |
 | `asIntegerRadix:` with a radix outside 2 to 36 | `argument_error` (a `RuntimeError`) | `invalid_argument` (an `Error`) |
-| A block with the wrong number of parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
+| A block with too few parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
 | A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
-| A `throw` or an exit in a class method, sent to a class held in a variable | `RuntimeError` | `ThrowError`, `ExitError` |
+| A `throw` or an exit in a class method, sent to a class held in a variable or with `perform:` | `RuntimeError` | `ThrowError`, `ExitError` |
 | Bad options for `Subprocess spawnWith:` or `open:…` | `instantiation_error` | `argument_error` or `type_error` |
 | An unknown field in something that an actor's own `initialize` creates, such as `aClass new: #{…}` | `unknown_field` | `InstantiationError`, with the first error as its `reason` |
 | A `native:` actor whose `init/1` stops with a Beamtalk error, started with `spawnAs:` or `spawnWith:as:` | the child's own error | `InstantiationError`, with that error as its `reason` |
@@ -282,7 +312,7 @@ In a source file, `x class == Foo` answers `false` where no class `Foo` exists, 
 ### Output and text
 
 - Output to a pipe or a file is UTF-8. Remove any conversion from Latin-1.
-- `beamtalk run Class selector`, `beamtalk test`, escripts and a release's `eval` write log events of `warning` and above to stderr.
+- `beamtalk run Class selector`, escripts and a release's `eval` write log events of `warning` and above to stderr. `beamtalk test` shows those of a test that fails, and all of them with `--show-logs`.
 - `"1,5" asFloat` raises an error; it answered `1.5`. Write `"1.5"`.
 - `DateTime now asString` has milliseconds: `…T10:15:30.123Z`.
 - `OS run:` runs the whole command line. It ran only the first command.

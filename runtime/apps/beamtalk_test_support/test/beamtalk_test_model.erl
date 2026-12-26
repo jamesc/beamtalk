@@ -30,6 +30,8 @@ includes no PropEr header. Optional callbacks:
   real-time order as well (BT-6436, see below).
 - `midway/3` and `finish/3` describe a command that readers may see half done (see "Real-time
   order").
+- `soak_divisor/0` returns `N` for a model whose cases take long: the nightly runs
+  one case of it for `N` of another model.
 - `pull_request_enabled/0` returns `true` once the model's sequential property
   may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
   skips and says so.
@@ -48,7 +50,7 @@ nothing), and the shrunk case overwrites the file.
 `soak(Module, Setup, Teardown)` returns an EUnit test set that is empty unless
 `BT_MODEL_CASES` is set. It uses a random seed (`BT_MODEL_SEED=A,B,C` pins one),
 prints the seed first, and runs the sequential and the parallel property for
-that many cases each.
+that many cases each. `soak/4` takes the properties to run.
 
 A hang fails as a counterexample, never as a run the step's timeout kills (BT-6489).
 Each case runs in a process of its own; one still running after 60 s is killed and
@@ -89,7 +91,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 """.
 
 %% Runs
--export([check/2, check/3, soak/3, generate/2]).
+-export([check/2, check/3, soak/3, soak/4, generate/2]).
 %% Parallel runs with the real-time check
 -export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0, with_deadline/3]).
 %% Judging a recorded history (the tie test hands it one)
@@ -461,21 +463,41 @@ sequential and the parallel property for that many cases each, with `Setup` and
 """.
 -spec soak(module(), fun(() -> term()), fun((term()) -> term())) -> term().
 soak(Module, Setup, Teardown) ->
+    soak([sequential, parallel], Module, Setup, Teardown).
+
+-doc """
+`soak/3` with only the properties `Kinds`. For a model whose two properties need too long for one
+node: each goes into a `*_model_tests` module of its own, and so gets a node and its time limit.
+""".
+-spec soak([kind()], module(), fun(() -> term()), fun((term()) -> term())) -> term().
+soak(Kinds, Module, Setup, Teardown) ->
     case cases_from_env() of
         undefined ->
             [];
-        Cases ->
+        AllCases ->
+            Cases = max(1, AllCases div soak_divisor(Module)),
             Seed = seed_from_env(),
             io:format(
                 "~p: model soak, ~b cases per property, seed ~w; rerun with ~s=~b,~b,~b ~s=~b~n",
-                [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++ [?CASES_ENV, Cases]
+                [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++
+                    [?CASES_ENV, AllCases]
             ),
             {setup, Setup, Teardown, [
-                {"sequential property",
-                    slow(fun() -> soak_property(sequential, Module, Cases, Seed) end)},
-                {"parallel property",
-                    slow(fun() -> soak_property(parallel, Module, Cases, Seed) end)}
+                {
+                    atom_to_list(Kind) ++ " property",
+                    slow(fun() -> soak_property(Kind, Module, Cases, Seed) end)
+                }
+             || Kind <- Kinds
             ]}
+    end.
+
+%% The printed line to rerun a failure names all cases, so it takes the divisor back.
+-spec soak_divisor(module()) -> pos_integer().
+soak_divisor(Module) ->
+    _ = code:ensure_loaded(Module),
+    case erlang:function_exported(Module, soak_divisor, 0) of
+        true -> Module:soak_divisor();
+        false -> 1
     end.
 
 %% EUnit applies a group's timeout to the group and gives each test inside its own

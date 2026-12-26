@@ -36,12 +36,14 @@
 
 use super::generator::BuilderInstanceSuper;
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::ast_walker::{WalkNode, walk_expression_and_patterns};
+use std::collections::BTreeSet;
 
 /// Classification of how a block body expression should be handled.
 /// Produced by [`CoreErlangGenerator::classify_block_expr`] and consumed
@@ -167,16 +169,81 @@ impl CoreErlangGenerator {
     /// Field writes (`self.x := ...`) in an actor closure go through the
     /// actor-state cell (ADR 0137); self-sends in one are ordinary messages.
     pub(super) fn generate_block(&mut self, block: &Block) -> Result<Document<'static>> {
-        self.with_actor_closure(|this| this.generate_block_fun(block))
+        let (capture, fun) = self.generate_block_parts(block)?;
+        Ok(docvec![capture, fun])
     }
 
     /// [`Self::generate_block`] with the closure's capture binding apart from
-    /// the `fun` ([`Self::with_actor_closure_parts`]).
+    /// the `fun` ([`Self::with_actor_closure_parts`], and at the prompt
+    /// [`Self::repl_block_capture`]).
     pub(in crate::core_erlang) fn generate_block_parts(
         &mut self,
         block: &Block,
     ) -> Result<(Document<'static>, Document<'static>)> {
-        self.with_actor_closure_parts(|this| this.generate_block_fun(block))
+        let bindings = self.repl_block_capture(block);
+        let (capture, fun) =
+            self.with_actor_closure_parts(|this| this.generate_block_fun(block))?;
+        Ok((docvec![bindings, capture], fun))
+    }
+
+    /// At the prompt, binds the bindings map `block` reads to the part of it the
+    /// block names, `let State = call 'maps':'with'(['x'], State) in `, so the
+    /// `fun` that follows closes over that part (BT-7153). Empty elsewhere.
+    /// A block that names nothing gets an empty map: a loop or fold in it reads
+    /// `State` even when it only touches the block's own variables.
+    ///
+    /// A `fun` that closes over the whole map also keeps every block stored
+    /// before it. Storing it copies the map between processes, which loses the
+    /// sharing, so the session doubled in size with each stored block.
+    ///
+    /// The names are those the block mentions anywhere: a read of one that is
+    /// not in the map falls through to `resolve_name`, as with the whole map.
+    /// A block holding a `^` of the input runs in place, and the `^` hands on
+    /// the bindings, so that block keeps them all.
+    fn repl_block_capture(&self, block: &Block) -> Document<'static> {
+        if !self.is_repl_mode() || fault!(ReplBlockKeepsAllBindings) {
+            return Document::Nil;
+        }
+        let mut names = BTreeSet::new();
+        let mut ends_input = false;
+        for statement in &block.body {
+            walk_expression_and_patterns(&statement.expression, &mut |node| {
+                let WalkNode::Expr(expr) = node else {
+                    return;
+                };
+                match expr {
+                    Expression::Identifier(id) => {
+                        names.insert(id.name.clone());
+                    }
+                    Expression::ClassReference { name, .. } => {
+                        names.insert(name.name.clone());
+                    }
+                    Expression::FieldAccess { field, .. } => {
+                        names.insert(field.name.clone());
+                    }
+                    Expression::Return { span, .. } => {
+                        ends_input |= self.repl_return_statement(*span).is_some();
+                    }
+                    _ => {}
+                }
+            });
+        }
+        // A parameter is bound in the whole body, so its name is never read from the map.
+        for parameter in &block.parameters {
+            names.remove(&parameter.name);
+        }
+        names.retain(|name| Self::pseudo_variable_doc(name).is_none());
+        if ends_input {
+            return Document::Nil;
+        }
+        let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+        let state = self.actor_state_read_var();
+        let part = form::call(
+            "maps",
+            "with",
+            [Self::meta_atom_list(&names), leaf::var(state.clone())],
+        );
+        form::let_prefix(leaf::var(state), part)
     }
 
     /// BT-6094: lowers `expr`, the condition or body of a loop the method runs
@@ -536,7 +603,19 @@ impl CoreErlangGenerator {
             // block's value and `threaded_expression` unwraps it itself.
             let expr = if is_last { *expr } else { expr.unwrap_parens() };
             let kind = Self::classify_block_expr(self, expr, is_last);
+            // BT-7135: at the prompt each construct of a kept block must hand
+            // the block's own locals back (`closure_prelude_doc` checks it).
+            let outer_sites = if self.repl_closure_frame.is_some() {
+                let sites = self.repl_closure_producer_sites(expr);
+                Some(std::mem::replace(&mut self.repl_closure_sites, sites))
+            } else {
+                None
+            };
             let doc = self.generate_block_expr(expr, &kind)?;
+            if let Some(outer) = outer_sites {
+                let unchecked = std::mem::replace(&mut self.repl_closure_sites, outer);
+                self.check_repl_frame_producer_sites(&[], &unchecked, expr.span());
+            }
             docs.push(doc);
         }
 
@@ -698,7 +777,12 @@ impl CoreErlangGenerator {
         let Expression::DestructureAssignment { pattern, value, .. } = expr else {
             unreachable!("caller guarantees DestructureAssignment");
         };
-        let (mut docs, rhs_var) = self.generate_destructure_bindings_with_value(pattern, value)?;
+        let frame = self.current_frame();
+        let mut prelude = Vec::new();
+        let (extraction, rhs_var) =
+            self.lower_plain_destructure(pattern, value, frame, &mut prelude)?;
+        let mut docs = vec![self.closure_prelude_doc(&prelude, expr.span())];
+        docs.extend(extraction);
         if is_last {
             docs.push(leaf::var(rhs_var));
         }
@@ -726,23 +810,18 @@ impl CoreErlangGenerator {
         // Important: capture BEFORE updating the mapping,
         // so that any uses of the variable in the RHS see the previous binding.
         //
-        // A class method threads nothing (ADR 0130 §3): `value` is compiled as
-        // an ordinary expression and bound, with no prelude of its own,
-        // unless it is a producer (below).
-        // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
-        // root sites sequence their producers ahead, like an actor method's.)
-        // BT-5980: a producer right-hand side (`s := xs inject: 0 into: [...]`
-        // whose fold block writes a local this closure binds) packs the locals
-        // it threads into its carrier, so it lowers through `threaded_expression`
-        // below, which unpacks them, in a cell closure as in any other frame.
-        if self.threads_no_actor_state()
+        if fault!(KeptBlockAssignedValueClosed)
+            && self.threads_no_actor_state()
             && !self.in_method_cell_mode()
             && self.local_producer_locals(value).is_none()
         {
-            let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
+            let val_doc = self.operand_doc(value)?;
             self.bind_var(var_name, &core_var);
-            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);
+            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in "]);
         }
+        // Every kind of method lowers `value` through `threaded_expression`: a
+        // write inside it (BT-7135: `m := n := 5`) or a producer (BT-5980) is a
+        // prelude of this statement, in scope for the ones after it.
         let frame = self.current_frame();
         let tv = self.threaded_expression(value, frame)?;
         let prelude_doc = self.closure_prelude_doc(&tv.prelude, expr.span());

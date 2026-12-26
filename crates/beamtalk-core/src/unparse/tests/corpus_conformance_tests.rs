@@ -59,8 +59,8 @@ fn dedent(s: &str, n: usize) -> String {
     out
 }
 
-/// Make `s`'s trailing-newline state match `reference`'s. Mirrors the install
-/// hook's `match_trailing_newline/2` (Erlang).
+/// Make `s`'s trailing-newline state match `reference`'s, as `drop_in/5`
+/// (Erlang) does for a method with lines of its own.
 fn match_trailing_newline(s: &str, reference: &str) -> String {
     let trimmed = s.trim_end_matches('\n');
     if reference.ends_with('\n') {
@@ -81,7 +81,7 @@ fn match_trailing_newline(s: &str, reference: &str) -> String {
 /// 1. [`reindent_method_source`] (with the span's base indent), which strips a
 ///    column-0 body's shared indent and re-prepends the base; and
 /// 2. trailing-newline matching to the disk slice (the install hook's
-///    `match_trailing_newline/2`).
+///    `drop_in/5`).
 ///
 /// Their composition with the inverse [`dedent`] must be the identity on every
 /// method's verbatim disk slice across the stdlib + `examples/` corpus — doc

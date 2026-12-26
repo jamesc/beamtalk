@@ -163,6 +163,9 @@ mod registry {
         /// last statement is such a construct then ends in its raw value
         /// instead of its accumulator (`FoldLocalsNotCarried`).
         SplitFoldStatementGate,
+        /// BT-7181: a `do:` body on a map accumulator that advances nothing ends
+        /// in its raw value instead of the map (`FoldLocalsNotCarried`).
+        FoldValueAsStateMap,
         /// BT-3911: an assignment to a local its arm frame does not carry is
         /// lowered with the scratch-map `Put` every assignment used to get,
         /// whatever the frame carries (`ArmLocalPutNotCarried`).
@@ -194,6 +197,46 @@ mod registry {
         /// closed argument list and its `LocalRebind`s are scoped there
         /// (`ProducerSiteNotThreaded` at the method root).
         ClassSendOperandsInPlace,
+        /// BT-7135: a loop or fold that is a method-root statement itself is not
+        /// a producer site when an assignment in one of its operands sends the
+        /// statement through the producer path, as before BT-7135, so the
+        /// locals its block writes are dropped (`ProducerSiteNotThreaded`).
+        StatementConstructNotASite,
+        /// BT-7135: an inline control-flow producer at the prompt leaves its
+        /// value marked as a `{Value, Bindings}` tuple after unpacking it, as
+        /// before BT-7135 (`ConstructCarrierInPlace`).
+        ReplTupleMarkKept,
+        /// BT-7135: at the prompt a construct that is the value of a
+        /// value-position assignment is not a producer site, as before BT-7135,
+        /// so the binding holds its tuple (`ConstructCarrierInPlace`).
+        ReplAssignedConstructNotASite,
+        /// BT-7135: a REPL `match:` leaves its `{Value, Bindings}` tuple unmarked,
+        /// as before BT-7135, so an input that is one answers the tuple and
+        /// drops the writes (`ConstructCarrierInPlace`).
+        ReplMatchTupleUnmarked,
+        /// BT-7135: at the prompt a construct read as a value answers its
+        /// `{Value, Bindings}` tuple, as before BT-7135
+        /// (`ConstructCarrierInPlace`).
+        ReplValueKeepsTuple,
+        /// BT-7135: the constructs of a block kept at the prompt are not producer
+        /// sites, so they drop their writes to the block's locals.
+        ReplClosureSitesNotRegistered,
+        /// The value of an assignment that is a statement of a stored block, in
+        /// a class method or an actor's method, as it was before BT-7135:
+        /// compiled closed, so `m := n := 5` drops the write to `n`.
+        KeptBlockAssignedValueClosed,
+        /// The step that adopts a conditional's `State` starts from the version
+        /// minted last, one its receiver's construct bound inside the
+        /// conditional's own document, as before BT-7135: the frame's chain ends
+        /// before it, so a loop hands on the state from before the conditional.
+        ConstructStepFromLastVersion,
+        /// BT-7135: a string literal that repeats one of an earlier `match:` arm
+        /// stays in the pattern, as before BT-7135, where erlc may let the later
+        /// arm win over an earlier one that always matches.
+        RepeatedStringInPattern,
+        /// BT-7153: a block at the prompt closes over the whole bindings map, as
+        /// before BT-7153, so each stored block keeps all the earlier ones.
+        ReplBlockKeepsAllBindings,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).
@@ -232,6 +275,10 @@ mod registry {
         /// list cell or map literal evaluates its later operand first
         /// (`operand_order_check`'s `RacingOperands`).
         OperandsInPlace,
+        // ── Facts about other classes (`class_assumptions.rs`) ──────────
+        /// The module's `-on_load` doesn't record the facts that its code relies on (BT-7120).
+        /// The check of the finished module must refuse it.
+        DropRecordedAssumptions,
     }
 
     thread_local! {

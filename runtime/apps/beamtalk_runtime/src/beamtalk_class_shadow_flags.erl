@@ -216,6 +216,7 @@ actual transitions write (set when unset, erase when set); both are rare
     is_ready/0,
     with_tag_lock/2,
     static_call_target/4,
+    class_side_target/2,
     static_call_key_value/1,
     static_calls_key/1
 ]).
@@ -382,7 +383,9 @@ erase_all_static_call_keys() ->
 -spec erase_class_flag(atom()) -> ok.
 erase_class_flag(ClassName) ->
     Tag = beamtalk_class_registry:class_object_tag(ClassName),
-    with_tag_lock(Tag, fun() -> erase_direct_flag(Tag) end).
+    with_tag_lock(Tag, fun() -> erase_direct_flag(Tag) end),
+    %% BT-7120: the same change, for the call sites that read no key.
+    beamtalk_class_assumptions:class_side_changed(ClassName).
 
 %% BT-4301 / BT-4270: a descendant's static call keys can name an inherited
 %% owner (this class's method), so they are erased with this class's, each
@@ -698,6 +701,30 @@ constructor_ref(Module, ClassName, Selector, Args) ->
         _ -> false
     end.
 
+-doc """
+The compiled function that `Selector` sent to the class `ClassName` runs in the caller, as the class
+table has it: the question of `static_call_ref/4` for a call site without a key (BT-7120). `none`
+when the send runs no such function; `unknown` while the class or one above it isn't loaded, or the
+runtime isn't ready. The new code of a class that is loading is not current yet, so its exports
+are not asked: the row names what the module itself says it has.
+""".
+-spec class_side_target(atom(), atom()) -> {module(), atom()} | none | unknown.
+class_side_target(ClassName, Selector) ->
+    case is_ready() andalso beamtalk_superclass_chain:has_all_superclasses(ClassName) of
+        false ->
+            unknown;
+        true ->
+            case beamtalk_class_dispatch:in_caller_owner(ClassName, Selector) of
+                {owner, ClassName, _Tag, _ClassModule, DefiningClass, Module, FunName} ->
+                    case runs_compiled_function(ClassName, DefiningClass, Selector) of
+                        true -> {Module, FunName};
+                        false -> none
+                    end;
+                _ ->
+                    none
+            end
+    end.
+
 %% The function a key names, and the tag of the class its call site sends to.
 -spec key_target(static_call_key()) -> {module(), atom(), atom()}.
 key_target({caller_safe_raise, Primitive, Module, FunName, Tag}) when
@@ -783,8 +810,12 @@ cleared.
 -spec mark_ready() -> ok.
 mark_ready() ->
     case persistent_term:get(?READY_KEY, false) of
-        true -> ok;
-        false -> persistent_term:put(?READY_KEY, true)
+        true ->
+            ok;
+        false ->
+            persistent_term:put(?READY_KEY, true),
+            %% After the put: a module that recorded its facts before it had no answer (BT-7120).
+            beamtalk_class_assumptions:check_class_side()
     end.
 
 -doc "True once `mark_ready/0` ran (the runtime has started).".

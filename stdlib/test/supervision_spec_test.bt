@@ -40,3 +40,47 @@ TestCase subclass: SupervisionSpecTest
   testTransientSupervisionSpecRestart =>
     spec := SpecTestActorTransient supervisionSpec
     self assert: spec restart equals: #transient
+
+  // === BT-7119: the policy and the spec are inherited ===
+  testInheritedPolicyReachesTheSpec =>
+    self
+      assert: SpecTestActorInherits supervisionSpec restart
+      equals: #permanent
+    self
+      assert: SpecTestActorInheritsTwice supervisionSpec restart
+      equals: #permanent
+    self
+      assert: SpecTestActorInheritsTwice supervisionSpec actorClass
+      equals: SpecTestActorInheritsTwice
+
+  testOwnPolicyReplacesAnInheritedOne =>
+    self assert: SpecTestActorOwnPolicy supervisionSpec restart equals: #transient
+
+  testCopiesOfTheSpecKeepAnInheritedPolicy =>
+    spec := SpecTestActorInherits supervisionSpec
+    self assert: (spec withId: #a) restart equals: #permanent
+    self assert: (spec withArgs: #{#value => 1}) restart equals: #permanent
+    self assert: (spec withShutdown: 100) restart equals: #permanent
+    self assert: (spec withRestart: #temporary) restart equals: #temporary
+
+  testOwnSupervisionSpecIsUsedAndInherited =>
+    #(SpecTestActorOwnSpec, SpecTestActorInheritsOwnSpec) do: [:each |
+      spec := each supervisionSpec
+      self assert: spec actorClass equals: each
+      self assert: spec restart equals: #permanent
+      self assert: spec shutdown equals: 1234
+    ]
+
+  testSupervisorRestartsAnActorThatInheritsItsPolicy =>
+    sup := (SpecTestInheritingSup supervise) unwrap
+    [
+      first :: SpecTestActorInheritsTwice := (sup which: SpecTestActorInheritsTwice) unwrap
+      first kill
+      Wait until: [(self restarted: sup from: first)]
+      self assert: (self restarted: sup from: first)
+    ] ensure: [sup stop]
+
+  restarted: sup from: first =>
+    (sup which: SpecTestActorInheritsTwice)
+      ifOk: [:now | now pid /= first pid and: [now isAlive]]
+      ifError: [:_e | false]

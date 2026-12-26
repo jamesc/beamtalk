@@ -40,7 +40,9 @@ Keys are caller-chosen terms; namespace them with a leading tag
 `[ClassName | Selector]` (the class-method owner memo: a cons cell, so it
 collides with no tagged key; every class send held in a variable builds and
 copies it, and a tagged tuple would cost two heap words more per send, BT-5267),
-`{inherited_target, Class, Selector}`, `{super_owner, Class, Selector}`, `{class_super, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
+`{inherited_target, Class, Selector}`, `{super_owner, Class, Selector}`, `{class_super, Class, Selector}`, `{declared_fields, Class}`, `{actor_chain, Class}` (which `initialize` methods an
+actor's start runs and what else its chain decides, `beamtalk_actor_chain:facts/1`,
+BT-7119), `{declared_fast, Class, Keys}` (BT-6058),
 `module_to_class_map` (a bare atom: the whole module -> class-name map),
 `{module_class, Module}` (one module's `{ok, Class} | not_found` answer behind
 `beamtalk_class_registry:class_name_for_module/1`, derived from the map;

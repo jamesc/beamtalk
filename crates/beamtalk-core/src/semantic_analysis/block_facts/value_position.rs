@@ -113,6 +113,26 @@ pub fn assignments_outside_blocks(expr: &Expression) -> Vec<(EcoString, Span)> {
     found.0
 }
 
+/// Calls `f` with each local that `expr` itself, not an expression inside it,
+/// binds: the identifier target of an assignment, or each name of a
+/// destructuring one. The one rule for what binds a local; a caller walks the
+/// expressions it asks about.
+pub fn for_each_local_bound_by(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
+    match expr {
+        Expression::Assignment { target, .. } => {
+            if let Expression::Identifier(id) = target.as_ref() {
+                f(&id.name);
+            }
+        }
+        Expression::DestructureAssignment { pattern, .. } => {
+            for id in crate::semantic_analysis::extract_pattern_bindings(pattern).0 {
+                f(&id.name);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// One local assignment [`value_position_local_assignments`] names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValuePositionAssignment {

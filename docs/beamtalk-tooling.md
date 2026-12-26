@@ -79,7 +79,7 @@ Every generated project includes a `Justfile` with these targets:
 | `publish` | `git push origin --tags` | Push release tags |
 | `run` | `beamtalk run` | Run the application (**`--app` only**) |
 
-**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
+**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a comment in one of the refused positions below, or else a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
 
 **`beamtalk fmt` lays out to one line length (BT-6344).** The default is 100 columns; a package sets its own with `[format] line-length` in `beamtalk.toml` (see [`[format]` Section](beamtalk-packages.md#format-section)). `fmt`, `fmt-check`, the language server and the `long-line` lint all use that value. `fmt` re-fills a `///` doc comment paragraph to it but never splits a string literal or a `//` comment, so a line can still run over; the `long-line` lint reports those. A method header or a protocol method signature that does not fit wraps one keyword part per line, the return type after the last part (BT-6372), the later parts indented two levels under the method so the header reads apart from the body (BT-6374); in a protocol, a keyword on a later line that is indented deeper than the signature's first line belongs to that signature, and one at the same indent starts the next signature. When the last part with its return type still does not fit (or the selector is unary, binary or one keyword), the return type moves to a line of its own, led by `->`, at the same indent as a later keyword part (BT-6668, BT-6748). A declared type that is too long by itself (a parameter, return, field or local type) breaks inside its type arguments, or before each `|` of a union. A line break written by hand in a signature that fits is joined. A `++` chain that does not fit fills its lines, breaking before a `++` only when its operand would overflow (BT-6375). A `match:` arm that does not fit breaks after its `->` and keeps its pattern whole. A one-keyword send stays beside its receiver unless moving the keyword down makes it fit. A parenthesised expression that spans lines closes with its `)` alone at the indent of the line it opened on, and a message after it stays on that line when it fits. A `#(...)` array or a type union whose elements are all one token fills its lines; a union that does not fit leads with its own `|` (`type Kind =` alone, then `| member` lines), which the parser accepts. A one-statement block goes under its receiver (`recv` / `  kw: [stmt]`) when that fits, and hugs the keyword only when it does not. `header => body` shares a line only when the joined line is at most 80 columns (four fifths of the line length) or the body is atomic (`@primitive`, `self delegate`, a name). In a run of consecutive sends of one multi-keyword selector, if one breaks, all of them break one keyword per line.
 
@@ -88,14 +88,15 @@ Every generated project includes a `Justfile` with these targets:
 - before or after a statement (a `!` cast included), at the end of a file, after a method's `=>`, and on the first line of a method or block body;
 - before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
 - inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:`, after `match: [` and after a match arm; inside a match arm, between the pattern and `when:`, before the `->` and between the `->` and the body (BT-6739);
+- inside a method header: between selector parts, before `=>`, and inside a parameter or return type annotation, where it moves to the end of that keyword part (BT-7059);
 - before or after a class's `uses:` clause;
 - between the pairs of a map literal or map pattern and after a literal pair's `=>`, and between the elements of a list, array, tuple literal or tuple pattern.
 
-A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
+A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line. Inside a statement or a `state:` default the message is `cannot keep a comment written inside an expression (// c on line 4): move it to a line above the statement`; elsewhere it lists what would be lost (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
 
-- inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
-- inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
-- inside a string interpolation (`"a{x // c\n}"`);
+- inside a class header (`Object subclass: Foo`);
+- inside a `state:` declaration before its `=`, and inside a type annotation outside a method header (a `state:` field, a typed local, a block parameter, a protocol's method signature);
+- inside a string interpolation (`"a{x // c\n}"`), and at some spots deep inside a longer expression;
 - inside a map pattern after a pair's `=>` (`#{#a => // c\n v}`);
 - inside a match guard: between `when:` and `[`, just after `[` and just before `]`.
 
@@ -111,12 +112,13 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 | Command | Log | Shown by default |
 |---|---|---|
-| `beamtalk run Class selector`, `beamtalk test`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk run Class selector`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk test` | stderr, with the failure of the test that logged it; see [What a test logs](#what-a-test-logs) | `warning` and above |
 | `beamtalk run .`, `beamtalk repl`, `beamtalk workspace start` | the workspace's `workspace.log` (`beamtalk workspace logs`) | `info` and above (`beamtalk repl --log-level`) |
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first two rows, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
 
 **Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
 
@@ -372,19 +374,20 @@ Module:'__beamtalk_meta'() ->
         %% instance-side (a class has no fields, ADR 0153).
         field_kinds           => #{value => eager},
         initialize_assigns    => [],
+        %% An actor's own fields that need a value after `initialize`, as
+        %% `[{port, <<"Integer">>}]`; the key is left out when there are none.
+        %% init_required_fields => [],
         method_info           => #{
             increment => #{arity => 0, is_sealed => false, param_types => [],
                            return_type => 'Integer', visibility => public}
             %% ...
         },
-        class_method_info     => #{
-            supervisionSpec => #{arity => 0, is_sealed => false, param_types => [],
-                                 return_type => 'SupervisionSpec', visibility => public}
-        },
+        class_method_info     => #{},
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
+        slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
-        module_abi            => 7,
-        beamtalk_version      => <<"0.9.0-dev+b057876">>,
+        module_abi            => 8,
+        beamtalk_version      => <<"0.10.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
     }
@@ -534,7 +537,7 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 On startup, the REPL prints the version and a help hint:
 
 ```text
-Beamtalk v0.9.0-dev+b057876 (2026-12-14)
+Beamtalk v0.10.0-dev+b057876 (2026-12-14)
 Type :help for available commands, :exit to quit.
 
   Workspace: 2398efd4b2b6 (auto-discovered from /home/you/project)
@@ -546,7 +549,7 @@ Connected to REPL backend on port 45215.
 >
 ```
 
-A release build prints its plain version (for example `Beamtalk v0.9.0`).
+A release build prints its plain version (for example `Beamtalk v0.10.0`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
@@ -1154,7 +1157,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Beamtalk version
-"0.9.0-dev+b057876"
+"0.10.0-dev+b057876"
 
 > Beamtalk allClasses
 #(Demo, Counter, Printable, JsonRepresentable, JsonMappable, Enumerable, ...)
@@ -1378,7 +1381,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902) |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |
@@ -1407,7 +1410,7 @@ All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the R
 The [Beamtalk VS Code extension](https://github.com/jamesc/beamtalk/tree/main/editors/vscode) connects to the live workspace and provides:
 
 - **Syntax highlighting** for `.bt` files, with semantic highlighting from the language server on top: classes, protocols, type aliases, type parameters (`K` in `type Table(K, V) = …`), fields, parameters and locals each get their theme colour
-- **LSP integration** — diagnostics, completions, go-to-definition, find references (`includeDeclaration`-aware), go-to-implementation, rename (F2; classes and selectors, editing files with no workspace running: the declaration and references are rewritten plus the file rename for a class; for a selector the definition and provable `self`/`super` sends are rewritten and every other send is offered as an unticked candidate, per ADR 0114), call hierarchy (incoming/outgoing), type hierarchy (supertypes/subtypes), document symbols, workspace symbol search, hover, and signature help. Hover and signature help surface Options parameter docs (names, types and doc comments) while typing keyword sends. Sends to a `P class`-typed receiver show class-side protocol provisions in completions and signature help. **Shape-typed receivers** get key-aware completion after `at: #` (and other keyed sends), listing every key with its value type and marking optional keys; inside a `#{ … }` literal whose expected type is a shape, completion lists keys not yet written; hover on a symbol key shows the key's value type and whether it may be absent; go-to-definition on a shape alias works as for any alias (BT-4735). References, implementation, incoming call hierarchy, and document/workspace symbols can delegate to the runtime via the `delegateToRuntime` flag for live results (REPL-loaded classes with no source file appear in workspace symbols, marked `(no source file)`); type hierarchy and outgoing call hierarchy always answer from in-process indexes (the `ClassHierarchy` index and method-body AST walker respectively). The LSP preloads the source of every dependency declared in `beamtalk.toml`, transitively and including path dependencies (bounded by the preload budget), so dependency classes resolve and dependency extensions are visible: when every dependency loaded completely, does-not-understand hints work in a package with dependencies just as in `beamtalk build`.
+- **LSP integration** — diagnostics, completions, go-to-definition (on a `self delegate` method it opens the backing Erlang module, at the `handle_call` clause for an actor's instance method, otherwise at the function), find references (`includeDeclaration`-aware), go-to-implementation, rename (F2; classes and selectors, editing files with no workspace running: the declaration and references are rewritten plus the file rename for a class; for a selector the definition and provable `self`/`super` sends are rewritten and every other send is offered as an unticked candidate, per ADR 0114), call hierarchy (incoming/outgoing), type hierarchy (supertypes/subtypes), document symbols, workspace symbol search, hover, and signature help. Hover and signature help surface Options parameter docs (names, types and doc comments) while typing keyword sends. Sends to a `P class`-typed receiver show class-side protocol provisions in completions and signature help. **Shape-typed receivers** get key-aware completion after `at: #` (and other keyed sends), listing every key with its value type and marking optional keys; inside a `#{ … }` literal whose expected type is a shape, completion lists keys not yet written; hover on a symbol key shows the key's value type and whether it may be absent; go-to-definition on a shape alias works as for any alias (BT-4735). References, implementation, incoming call hierarchy, and document/workspace symbols can delegate to the runtime via the `delegateToRuntime` flag for live results (REPL-loaded classes with no source file appear in workspace symbols, marked `(no source file)`); type hierarchy and outgoing call hierarchy always answer from in-process indexes (the `ClassHierarchy` index and method-body AST walker respectively). The LSP preloads the source of every dependency declared in `beamtalk.toml`, transitively and including path dependencies (up to 5,000 source files in all, the project and the standard library included; at the limit the editor shows a warning, and files beyond it are not indexed until they are opened), so dependency classes resolve and dependency extensions are visible: when every dependency loaded completely, does-not-understand hints work in a package with dependencies just as in `beamtalk build`.
 - **Workspace tree view** — live actors, loaded classes, and session bindings in the sidebar
 - **Transcript view** — real-time output from the workspace
 - **Inspector panels** — inspect live actor state
@@ -1501,6 +1504,7 @@ By default, `beamtalk test` runs test classes concurrently using the BEAM schedu
 beamtalk test              # Auto parallelism (default)
 beamtalk test --jobs 4     # Up to 4 classes concurrently
 beamtalk test -j 1         # Sequential (backward-compatible)
+beamtalk test --show-logs  # The whole log as it is written, not only that of tests that fail
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
 beamtalk test --profile    # After the results, the methods the run spent its time in (BT-6061)
 beamtalk test --junit PATH # Also write the BUnit run as JUnit XML, one case per test with its time (BT-6080; CI's slowest-test summary)
@@ -1520,6 +1524,31 @@ beamtalk test --property-replay "Class>>testSelector#1=p1.AAoA"                 
 A flag beats its variable. The same options are the `test` operation's `propertySeed`, `propertyCases` and `propertyReplay` parameters (the REPL protocol and MCP's `test` tool), and `TestCase class run:replay:` replays a token from Beamtalk: `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AAoA"`. `--format json` carries the base seed as `property_seed` and each failing property's `property` object, with its `token` and `baseSeed` ([CLI machine-readable output](cli-json-output.md)); the `test` operation's entries and MCP's `test` tool carry the same object. The LiveView Tests pane has no control for them and runs the defaults.
 
 `--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.
+
+Each class is reported when it finishes, so with parallel classes the order varies from run to run; failures and the summary come at the end. When nothing was reported for 30 seconds, a line on stderr says how many tests are done and which are running.
+
+#### What a test logs
+
+What a test logs is kept, and shown below its failure if it fails:
+
+```text
+FAIL TransferTest testRetries: Expected 3, got 2
+  at TransferTest>>testRetries (test/transfer_test.bt:14)
+  log of TransferTest>>testRetries:
+    2026-12-25T10:15:30.123456+00:00 [warning] connection refused, trying again
+```
+
+The log of tests that pass is only counted. `--show-logs` shows everything on stderr as it is written instead.
+
+- **Processes:** a line belongs to the test that started the process it comes from, also through other processes, and while other classes run at the same time.
+- **After the test:** a process may log after its test has ended. If that test failed, the line is shown with it, below `logged after it had ended`. If it passed, the line is shown with each test that fails and was running then, below `logged meanwhile by processes of tests that had passed`: a server that one test started may serve the next.
+- **`setUpOnce` and `tearDownOnce`:** what they log is shown with the first failure of the class.
+- **Belongs to no test:** a line of a process that no test started, such as one of the application under test, goes to stderr at once.
+- **Long logs:** at most 64 KB are kept per test, half from the start and half from the end, with a note of how much was left out.
+- **Native `EUnit` modules:** the log is kept per module.
+- **A run that does not finish:** if the test node dies, or the run is stopped with Ctrl-C or `SIGTERM`, the failures so far, the tests that were running and their logs are shown on stderr.
+
+`Console errorLine:` is a program's output, not its log, and is always shown.
 
 From code: `TestRunner runAll: 0` (auto), `TestRunner runAll: 4` (bounded), `TestRunner runAll` (sequential).
 

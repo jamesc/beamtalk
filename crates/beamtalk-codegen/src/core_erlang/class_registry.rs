@@ -92,7 +92,6 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_register_class(
         &mut self,
         module: &Module,
-        synthesize_supervision_spec: bool,
     ) -> Document<'static> {
         // Skip only if there are no class definitions AND no protocols.
         // Protocol-only files still need register_class/0 for protocol
@@ -147,12 +146,8 @@ impl CoreErlangGenerator {
             // ADR 0087 Phase 2: Per-method cross-reference index baked
             // into register_class/0. Forwarded to beamtalk_xref synchronously at
             // class-load time by beamtalk_class_facts:new/2.
-            let method_xref_doc = self.build_method_xref_list(
-                class,
-                &instance_methods,
-                &class_method_refs,
-                synthesize_supervision_spec,
-            );
+            let method_xref_doc =
+                self.build_method_xref_list(class, &instance_methods, &class_method_refs);
 
             // Per-instance-variable declaration-line index, the
             // state-var analogue of `method_xref_doc` above.
@@ -189,13 +184,7 @@ impl CoreErlangGenerator {
             // shows them uniformly — reusing the existing resolver, no new read path.
             // A no-op for non-`Value` classes and value classes with no auto-
             // accessors (returns empty entry lists).
-            let mut synth = Self::build_synthetic_value_accessor_metadata(class);
-            // An actor's synthesized `supervisionSpec` is documented the same way.
-            if synthesize_supervision_spec {
-                let (sig, doc) = Self::synthetic_supervision_spec_metadata(&class.name.name);
-                synth.class_sigs.push(sig);
-                synth.class_docs.push(doc);
-            }
+            let synth = Self::build_synthetic_value_accessor_metadata(class);
             let method_sigs_doc = Self::extend_selector_map_doc(
                 method_sigs_doc,
                 instance_methods.is_empty(),
@@ -241,7 +230,6 @@ impl CoreErlangGenerator {
                 class,
                 module,
                 true,
-                synthesize_supervision_spec,
                 package_name.as_deref(),
                 self.meta_provenance(),
             );
@@ -249,6 +237,7 @@ impl CoreErlangGenerator {
                 i,
                 &class.name.name,
                 class.superclass_name(),
+                self.superclass_package_entry_doc(class),
                 &self.module_name,
                 method_source_doc,
                 class_method_source_doc,
@@ -279,7 +268,11 @@ impl CoreErlangGenerator {
         // the class registration result through.
         let protocol_reg_doc = self.generate_protocol_registrations(module);
 
-        let of_clause = if module.protocols.is_empty() {
+        // BT-7120: what the code of this module relies on, given to the runtime while the code is
+        // not current yet.
+        let assumptions = self.take_assumptions_doc();
+
+        let of_clause = if module.protocols.is_empty() && assumptions.is_none() {
             Document::Str("of _ClassRegResult -> _ClassRegResult")
         } else {
             // ADR 0068 Phase 2c: After class registration succeeds, register
@@ -288,7 +281,10 @@ impl CoreErlangGenerator {
                 "of _ClassRegResult ->",
                 nest(
                     INDENT,
-                    Self::gate_on_registration_ok("_ClassRegResult", protocol_reg_doc)
+                    Self::gate_on_registration_ok(
+                        "_ClassRegResult",
+                        docvec![assumptions.unwrap_or(Document::Nil), protocol_reg_doc]
+                    )
                 ),
             ]
         };
@@ -398,6 +394,29 @@ impl CoreErlangGenerator {
         Document::Vec(parts)
     }
 
+    /// The `'superclassPackage'` entry of a registration, after the entry before
+    /// it, or nothing: the runtime checks the package of a superclass written
+    /// `pkg@Name` when the compiler does not know the class to be `pkg`'s
+    /// (BT-7134).
+    pub(in crate::core_erlang) fn superclass_package_entry_doc(
+        &self,
+        class: &ClassDefinition,
+    ) -> Document<'static> {
+        match &class.superclass_package {
+            Some(package)
+                if !self.is_known_class_of_package(class.superclass_name(), &package.name) =>
+            {
+                docvec![
+                    ",",
+                    line(),
+                    "'superclassPackage' => ",
+                    leaf::binary_lit(&package.name)
+                ]
+            }
+            _ => Document::Nil,
+        }
+    }
+
     /// Builds the `_BuilderState` map and register call block for a single class
     /// at position `idx` in the module.
     ///
@@ -409,6 +428,7 @@ impl CoreErlangGenerator {
     ///
     /// * `idx` — zero-based position of this class in the module (drives variable suffixes).
     /// * `class_name`, `superclass_name`, `module_name` — string identifiers for the class.
+    /// * `superclass_package_doc` — [`Self::superclass_package_entry_doc`].
     /// * `method_source_doc` … `meta_doc` — pre-built map / value documents for each field.
     /// * `is_non_constructible` — emits `'isConstructible' => 'false'` when true.
     /// * `stdlib_mode` — emits `'stdlibMode' => 'true'` for stdlib compilations.
@@ -417,6 +437,7 @@ impl CoreErlangGenerator {
         idx: usize,
         class_name: &str,
         superclass_name: &str,
+        superclass_package_doc: Document<'static>,
         module_name: &str,
         method_source_doc: Document<'static>,
         class_method_source_doc: Document<'static>,
@@ -504,6 +525,7 @@ impl CoreErlangGenerator {
                     } else {
                         Document::Nil
                     },
+                    superclass_package_doc,
                     // Emit stdlibMode flag for stdlib compilations so the
                     // runtime can bypass the sealed-superclass check in register/1.
                     // Character (extends sealed Integer) needs this to load correctly.

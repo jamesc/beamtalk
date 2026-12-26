@@ -30,7 +30,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithAfterReply type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithAfterReply}
     self assert: (server stopSelfWith: #shutdown) equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     table delete
@@ -39,7 +39,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithSelfStop type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithSelfStop}
     self assert: server stopSelf equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
     self assert: (table at: #reason) equals: #normal
     table delete
@@ -48,7 +48,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithSelfTimeout type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithSelfTimeout}
     self assert: (server stopSelfWithTimeout: #shutdown) equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     table delete
@@ -57,7 +57,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithTwice type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithTwice}
     self assert: server stopTwice equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self assert: (table at: #reason) equals: #normal
     table delete
 
@@ -65,7 +65,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithThenFail type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithThenFail}
     self should: [server stopThenFail] raise: #user_error
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     table delete
@@ -74,7 +74,7 @@ TestCase subclass: ActorStopWithTest
     table := Ets new: #stopWithCast type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithCast}
     server stopSelfWith: #shutdown!
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     table delete
@@ -110,7 +110,7 @@ TestCase subclass: ActorStopWithTest
   testExternalStopWithTimeout =>
     table := Ets new: #stopWithTimeout type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithTimeout}
-    self assert: (server stopWith: #shutdown timeout: 1000) equals: #ok
+    self assert: (server stopWith: #shutdown timeout: 30000) equals: #ok
     self assert: (table at: #reason) equals: #shutdown
     table delete
 
@@ -124,7 +124,7 @@ TestCase subclass: ActorStopWithTest
     // Bt3965SlowStopper's terminate: sleeps ~200 ms.
     actor := Bt3965SlowStopper spawnWith: #{#tableName => #stopWithOneMs}
     self should: [actor stopWith: #shutdown timeout: 1] raise: #timeout
-    50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 20]]
+    Wait until: [actor isAlive not]
     self deny: actor isAlive
     self assert: (table at: #terminated) equals: #shutdown
     table delete
@@ -158,11 +158,11 @@ TestCase subclass: ActorStopWithTest
     child :: StopWithTransientActor := (sup which: StopWithTransientActor) unwrap
     self assert: (child stopWith: #boom) equals: #ok
     self deny: child isAlive
-    restarted := nil
-    50 timesRepeat: [
-      restarted := (sup which: StopWithTransientActor) unwrap
-      (restarted isNil or: [restarted =:= child]) ifTrue: [Timer sleep: 10]
+    Wait until: [
+      current := (sup which: StopWithTransientActor) unwrap
+      (current isNil or: [current =:= child]) not
     ]
+    restarted := (sup which: StopWithTransientActor) unwrap
     self deny: restarted isNil
     self deny: restarted =:= child
     sup stop

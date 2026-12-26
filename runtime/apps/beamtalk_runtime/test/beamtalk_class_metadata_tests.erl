@@ -49,6 +49,56 @@ with_clean_tables(Fun) ->
 %% Table lifecycle
 %%====================================================================
 
+%% `new/0` asks for each of its tables on every call, also when they exist. The helpers that
+%% save, restore or drop the class tables have to know them all.
+the_helpers_know_every_table_that_new_makes_test() ->
+    beamtalk_class_metadata:new(),
+    MFA = {beamtalk_class_metadata, ensure_table, 2},
+    {Pid, Ref} = spawn_monitor(fun() ->
+        receive
+            go -> beamtalk_class_metadata:new()
+        end
+    end),
+    1 = erlang:trace(Pid, true, [call]),
+    1 = erlang:trace_pattern(MFA, true, [local]),
+    try
+        Pid ! go,
+        receive
+            {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+        end,
+        Delivered = erlang:trace_delivered(Pid),
+        receive
+            {trace_delivered, Pid, Delivered} -> ok
+        end
+    after
+        erlang:trace_pattern(MFA, false, [local])
+    end,
+    ?assertEqual(
+        lists:sort(beamtalk_test_class_row:class_tables()), lists:sort(traced_tables(Pid))
+    ).
+
+traced_tables(Pid) ->
+    receive
+        {trace, Pid, call, {beamtalk_class_metadata, ensure_table, [Table, _]}} ->
+            [Table | traced_tables(Pid)]
+    after 0 -> []
+    end.
+
+%% The tests here write and delete classes under the names of real ones. What hung off the
+%% real one has to come back with its row.
+the_helper_restores_the_method_records_of_a_class_test() ->
+    'bt@counter' = beamtalk_test_class:fixture('bt@counter'),
+    Records = beamtalk_class_metadata:lookup_method_records('Counter', instance),
+    ?assertMatch(#{increment := #{source := _}}, Records),
+    with_clean_table(fun() ->
+        ok = beamtalk_test_class_row:insert('Counter', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:delete('Counter')
+    end),
+    %% White-box: the delete marked `Counter` as removed, which no table holds.
+    _ = persistent_term:erase(beamtalk_superclass_module:key('Counter')),
+    ?assertEqual({ok, 'bt@counter'}, beamtalk_class_metadata:lookup_module('Counter')),
+    ?assertEqual(Records, beamtalk_class_metadata:lookup_method_records('Counter', instance)).
+
 new_is_idempotent_test() ->
     beamtalk_class_metadata:new(),
     ?assertNotEqual(undefined, ets:info(?TABLE, id)),
@@ -948,6 +998,7 @@ publish_facts(Tag) ->
         process_bound_selectors => [Sel("pb")],
         constant_class_methods => #{Sel("cm") => Tag},
         caller_safe_primitives => #{Sel("cm") => Sel("prim")},
+        slot_getters => [Sel("sg")],
         doc => list_to_binary("doc " ++ integer_to_list(Tag)),
         field_defaults => #{Sel("iv") => Tag},
         is_constructible => Tag rem 2 =:= 0,

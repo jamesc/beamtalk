@@ -102,6 +102,10 @@ main([]) ->
         %% spawns without UninitializedStateError and sys:get_state/1 shows
         %% no key for it until spawnWith: supplies one.
         "late_slot_actor",
+        %% Actors whose `initialize` fails: with an error, and by leaving a required
+        %% field unset.
+        "raising_initialize_actor",
+        "unset_field_actor",
         %% BT-3556 (ADR 0124 Section 8/B9) - reconcile_declared/7's `late`
         %% case: a typed and an untyped class each with one `late` (no
         %% default) and one eager-with-default field.

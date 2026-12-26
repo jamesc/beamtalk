@@ -22,7 +22,7 @@ use super::selector_mangler::safe_atom_name;
 use super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::{Document, leaf};
+use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     ClassDefinition, ClassKind, MethodDefinition, Module, SlotKind, StateDeclaration,
     TypeParamDecl, declared_shape_migrations,
@@ -60,8 +60,14 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 ///
 /// `7` is a class without a process (BT-6714). A module of ABI `6` asks
 /// `erlang:whereis/1` for one in its `on:do:` filters, `isKindOf:` tests and
-/// typed `class` sends, and would take every class for a missing one.
-pub(super) const MODULE_ABI: i64 = 7;
+/// typed `class` sends, and would take every class for a missing one. BT-7119
+/// changed what an actor's callbacks call and kept `7`: no release has `7`
+/// yet, and a development build is rebuilt when the compiler changes.
+///
+/// `8` asks a guard module of each class that it knows something about before it
+/// looks that up (BT-7120, `class_assumptions.rs`). A runtime of ABI `7` makes no
+/// such modules.
+pub(super) const MODULE_ABI: i64 = 8;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
@@ -196,7 +202,6 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_meta_function(
         &self,
         module: &Module,
-        synthesize_supervision_spec: bool,
     ) -> Document<'static> {
         let Some(class) = module.classes.first() else {
             return Document::Nil;
@@ -213,7 +218,6 @@ impl CoreErlangGenerator {
                 class,
                 module,
                 false,
-                synthesize_supervision_spec,
                 package_name.as_deref(),
                 self.meta_provenance(),
             ),
@@ -239,7 +243,6 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         module: &Module,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
         package_name: Option<&str>,
         provenance: MetaProvenance<'_>,
     ) -> Document<'static> {
@@ -247,7 +250,6 @@ impl CoreErlangGenerator {
             class,
             module,
             include_standalone,
-            synthesize_supervision_spec,
             class
                 .backing_module
                 .as_ref()
@@ -297,7 +299,6 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         module: &Module,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
         extra_entries: Document<'static>,
         package_name: Option<&str>,
         provenance: MetaProvenance<'_>,
@@ -352,8 +353,7 @@ impl CoreErlangGenerator {
         // definitely-assigned slot summary — a must-analysis
         // (`beamtalk-core`'s `analyze_initialize_assigns`), not the flattened
         // chain (that composition happens on read, via `ClassHierarchy::
-        // all_initialize_assigns`, exactly as `state_has_default`'s flattened
-        // read happens in `inherited_typed_no_default_fields`). Empty when
+        // all_initialize_assigns`). Empty when
         // the class declares no `initialize`.
         let initialize_assigns_doc = Self::meta_initialize_assigns_list(class);
 
@@ -370,7 +370,6 @@ impl CoreErlangGenerator {
             module,
             auto.as_ref(),
             include_standalone,
-            synthesize_supervision_spec,
         ));
 
         // ADR 0068: Emit type_params list for generic classes
@@ -514,6 +513,7 @@ impl CoreErlangGenerator {
             shape_version_doc,
             shape_migrations_doc,
             Self::meta_required_fields_entry(class, provenance.aliases),
+            Self::meta_init_required_fields_entry(class, provenance.aliases),
             Self::meta_secret_fields_entry(class, module),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
@@ -522,6 +522,7 @@ impl CoreErlangGenerator {
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
             Self::meta_direct_constructors_entry(provenance.direct_constructors),
+            Self::meta_slot_getters_entry(class),
             match provenance.defines_user_class_new1 {
                 Some(true) => Document::Str(",\n      'defines_user_class_new1' => 'true'"),
                 Some(false) => Document::Str(",\n      'defines_user_class_new1' => 'false'"),
@@ -578,6 +579,43 @@ impl CoreErlangGenerator {
         docvec![
             ",\n      'required_fields' => ",
             Self::meta_atom_list(&required)
+        ]
+    }
+
+    /// BT-7119: `'init_required_fields' => [{'x', #{"Integer"}#}, ...]`, including
+    /// its leading separator: the class's own fields that must have a value once
+    /// `initialize` has run (ADR 0124 §6), each with its type as text for the
+    /// error. `beamtalk_actor_chain` reads it, with those of the superclasses,
+    /// when an actor starts. A `Value` has no `initialize`; its counterpart is
+    /// [`Self::meta_required_fields_entry`]. Omitted when empty.
+    fn meta_init_required_fields_entry(
+        class: &ClassDefinition,
+        aliases: Option<&AliasRegistry>,
+    ) -> Document<'static> {
+        let Some(aliases) = aliases.filter(|_| class.class_kind != ClassKind::Value) else {
+            return Document::Nil;
+        };
+        let required: Vec<Document<'static>> = class
+            .state
+            .iter()
+            .filter(|decl| {
+                beamtalk_core::semantic_analysis::requires_definite_assignment(decl, aliases)
+            })
+            .filter_map(|decl| {
+                let type_text = decl.type_annotation.as_ref()?.type_name();
+                Some(form::tuple([
+                    leaf::atom(decl.name.name.to_string()),
+                    leaf::binary_lit(&type_text),
+                ]))
+            })
+            .collect();
+        if required.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'init_required_fields' => [",
+            join(required, &Document::Str(", ")),
+            "]"
         ]
     }
 
@@ -721,6 +759,20 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// BT-7120: `'slot_getters' => ['x', ...]`, the generated getters of the class: a send of one to
+    /// an instance answers that field and does nothing else. The runtime compares it with what the
+    /// loaded callers rely on (`beamtalk_class_assumptions`). Omitted when the class has none.
+    fn meta_slot_getters_entry(class: &ClassDefinition) -> Document<'static> {
+        let getters = compute_auto_slot_methods(class).map_or(Vec::new(), |auto| auto.getters);
+        if getters.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'slot_getters' => ",
+            Self::meta_atom_list(&getters)
+        ]
+    }
+
     /// emit `'direct_constructors' => ['new', ...]`, the
     /// constructors dynamic sends may build in the caller. Omitted when
     /// the class has none, so only eligible classes change.
@@ -826,8 +878,7 @@ impl CoreErlangGenerator {
     ///
     /// This is the class's *own* summary, not the flattened ADR 0078 chain —
     /// cross-file consumers compose it parent-first via
-    /// `ClassHierarchy::all_initialize_assigns` the same way `state_has_default`
-    /// is composed by `inherited_typed_no_default_fields`.
+    /// `ClassHierarchy::all_initialize_assigns`.
     ///
     /// Example: an `initialize` that unconditionally assigns `socket` →
     /// `['socket']`. A class with no `initialize` → `[]`.
@@ -941,7 +992,6 @@ impl CoreErlangGenerator {
         module: &Module,
         auto: Option<&AutoSlotMethods>,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
     ) -> Vec<MethodInfoEntry> {
         let sealed = class.seals_its_methods();
         let type_params = &class.type_params;
@@ -983,18 +1033,6 @@ impl CoreErlangGenerator {
                             })
                     })
                     .collect(),
-                sealed,
-                false,
-            ));
-        }
-        // Register the synthesized supervisionSpec so class dispatch finds it locally
-        // rather than walking the chain to Actor's version (which always returns #temporary).
-        if synthesize_supervision_spec {
-            entries.push((
-                super::value_accessors::SUPERVISION_SPEC.to_string(),
-                0,
-                MetaTypeRepr::Atom("SupervisionSpec".to_string()),
-                vec![],
                 sealed,
                 false,
             ));

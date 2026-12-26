@@ -135,6 +135,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     match_subclasses/1,
     foldl/2,
     foldl_modules/2,
+    foldl_code_modules/2,
     all_builtins/0,
     %% ADR 0084: runtime class-method fun retrieval store + gate flag.
     put_class_method_fun/3,
@@ -154,6 +155,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_constant_class_methods/1,
     %% BT-4493: certified caller-safe signal primitives (the raise key's row).
     lookup_caller_safe_primitives/1,
+    lookup_slot_getters/1,
     is_constant_value/1,
     lookup_direct_constructor/2,
     %% BT-4409: the per-class `new:` fact and its run-time chain walk.
@@ -303,6 +305,11 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% certified against this row of the defining class, not against the
     %% module's own `__beamtalk_meta/0` (the old code during `-on_load`).
     caller_safe_primitives = #{} :: #{selector() => atom()},
+    %% BT-7120: `slot_getters` from the compiled module's `__beamtalk_meta/0`: the selectors whose
+    %% method the compiler generated to answer the field of that name. Written only by `publish/3`;
+    %% `[]` for dynamic classes and modules compiled before the key existed. Loaded callers may read
+    %% the field instead (`beamtalk_class_assumptions`).
+    slot_getters = [] :: [selector()],
     %% BT-4262: the class doc (ADR 0033), like the reflection facts above. Written only by
     %% `publish/3` and `publish_update/2`.
     doc :: term(),
@@ -312,7 +319,10 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% (ADR 0153 §5), builds with them without a `gen_server:call` into the
     %% class. Written only by `publish/3`; `#{}` for a compiled
     %% class (its defaults are baked into its module's `new/0`).
-    field_defaults = #{} :: map()
+    field_defaults = #{} :: map(),
+    %% BT-7130: the module that a class without one had before `ClassBuilder` redefined it. Actors
+    %% started before that run it. `undefined` for a class that has a module or never had one.
+    left_module :: module() | undefined
 }).
 
 -type side() :: instance | class.
@@ -328,6 +338,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
 %% side tables ordered around it.
 -type publish_facts() :: #{
     module := module() | undefined,
+    %% The one a renamed class had (`left_module` of the row).
+    left_module => module() | undefined,
     selectors := [selector()],
     superclass := superclass(),
     is_abstract := boolean(),
@@ -345,6 +357,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     process_bound_selectors := [selector()] | undefined,
     constant_class_methods := #{selector() => constant_value()},
     caller_safe_primitives := #{selector() => atom()},
+    slot_getters := [selector()],
     doc := term(),
     field_defaults := map(),
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
@@ -497,6 +510,7 @@ publish(Name, Mode, Facts) ->
     %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
     ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     ok = beamtalk_superclass_chain:note_publish(Name, maps:get(superclass, Facts)),
+    ok = beamtalk_class_assumptions:getters_change(Name, maps:get(slot_getters, Facts)),
     %% The same for a class that moves to another module: until the row lands, the note only makes
     %% compiled code ask the runtime. A later load can't tell that it is missing.
     ok = beamtalk_superclass_module:note_publish(Name, OldModule, maps:get(module, Facts)),
@@ -540,13 +554,22 @@ publish_with(
 ) ->
     InstanceRecords = maps:get(instance, Records),
     ClassRecords = maps:get(class, Records),
+    HasFuns = map_size(Funs) > 0,
+    Row = BuildRow(HasFuns),
+    %% BT-7120: before anything can be seen. A class that has a fun already shows the next one as
+    %% soon as the table of the funs has it.
+    ok = beamtalk_class_assumptions:class_side_changes(Name, #{
+        module => Row#class_metadata.module,
+        superclass => Row#class_metadata.superclass,
+        selectors => Row#class_metadata.selectors,
+        funs => maps:keys(Funs),
+        process_bound => Row#class_metadata.process_bound_selectors
+    }),
     %% BT-6689: a method that compiled code stands in for is raised before its record can be seen.
     beamtalk_inlined_method:note_publish(Name, Records),
     ok = write_method_records(Name, instance, InstanceRecords),
     ok = write_method_records(Name, class, ClassRecords),
     maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
-    HasFuns = map_size(Funs) > 0,
-    Row = BuildRow(HasFuns),
     %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
     case HasFuns of
         true -> beamtalk_class_shadow_flags:set(runtime_fun, Name);
@@ -722,6 +745,7 @@ publish_row(Base, Facts, HasFuns) ->
     put_reflection_facts(
         Base#class_metadata{
             module = maps:get(module, Facts),
+            left_module = left_module(Base, Facts),
             superclass = maps:get(superclass, Facts),
             is_abstract = maps:get(is_abstract, Facts),
             direct_constructors = maps:get(direct_constructors, Facts),
@@ -730,12 +754,24 @@ publish_row(Base, Facts, HasFuns) ->
             process_bound_selectors = maps:get(process_bound_selectors, Facts),
             constant_class_methods = maps:get(constant_class_methods, Facts),
             caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
+            slot_getters = maps:get(slot_getters, Facts),
             field_defaults = maps:get(field_defaults, Facts),
             is_constructible = maps:get(is_constructible, Facts)
         },
         Facts,
         HasFuns
     ).
+
+-spec left_module(#class_metadata{}, publish_facts()) -> module() | undefined.
+left_module(_Base, #{left_module := Module}) when Module =/= undefined ->
+    Module;
+left_module(#class_metadata{name = Name, module = Old, left_module = Left}, #{module := Name}) ->
+    case Old of
+        _ when Old =:= Name; Old =:= undefined -> Left;
+        _ -> Old
+    end;
+left_module(_Base, _Facts) ->
+    undefined.
 
 %% The facts `publish/3` and `publish_update/2` both write: the class-method
 %% selectors, the runtime-fun gate, the reflection state, the flags and the doc.
@@ -840,12 +876,15 @@ again (`unfinished/0`).
 -spec delete(class_name()) -> boolean().
 delete(Name) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
-    %% Before the row goes: a set flag implies a row.
-    ok = beamtalk_class_exists_flag:clear(Name),
-    %% The same for its chain, and its subclasses lose a superclass.
+    %% The guards first, before anything can be seen (BT-7120), and those of its subclasses, which
+    %% lose a superclass, before the class is noted as gone: a guard that can't be changed ends the
+    %% registrar, and the class is still there then.
+    ok = beamtalk_class_assumptions:class_side_changes(Name, gone),
     ok = beamtalk_superclass_chain:clear(Name),
     %% Also when a removal that was cut short is finished, and the row is gone already.
     ok = beamtalk_superclass_module:note_gone(Name, removed),
+    %% Before the row goes: a set flag implies a row.
+    ok = beamtalk_class_exists_flag:clear(Name),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []
@@ -1313,6 +1352,7 @@ reparent(Name, OldSuper, NewSuper) ->
     end,
     Head = list_to_tuple([class_metadata | [Element(Pos, true) || Pos <- Positions]]),
     Body = list_to_tuple([class_metadata | [Element(Pos, false) || Pos <- Positions]]),
+    %% No guard for the class side: a renamed superclass answers as it did.
     ok = insert_subclass_edge(NewSuper, Name),
     ok = beamtalk_superclass_chain:clear(Name),
     Replaced =
@@ -1391,24 +1431,45 @@ foldl(Fun, Acc0) ->
 -doc """
 Fold over `{ClassName, Module}` pairs for every row with a known module.
 
-`beamtalk_class_registry:module_to_class_map/0` builds its map with it. Rows whose module field
-is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
+Rows whose module field is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
 """.
 -spec foldl_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
 foldl_modules(Fun, Acc0) ->
+    fold_rows(
+        fun
+            (#class_metadata{module = undefined}, Acc) -> Acc;
+            (#class_metadata{name = N, module = M}, Acc) -> Fun({N, M}, Acc)
+        end,
+        Acc0
+    ).
+
+-doc """
+`foldl_modules/2` with the module that the class's older actors run (BT-7130): for a class that
+`ClassBuilder` redefined, the one it had. `beamtalk_class_registry:module_to_class_map/0` builds
+its map with it.
+""".
+-spec foldl_code_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
+foldl_code_modules(Fun, Acc0) ->
+    fold_rows(
+        fun
+            (#class_metadata{module = undefined}, Acc) ->
+                Acc;
+            (#class_metadata{name = N, module = M, left_module = undefined}, Acc) ->
+                Fun({N, M}, Acc);
+            (#class_metadata{name = N, left_module = M}, Acc) ->
+                Fun({N, M}, Acc)
+        end,
+        Acc0
+    ).
+
+-spec fold_rows(fun((#class_metadata{}, Acc) -> Acc), Acc) -> Acc.
+fold_rows(Fun, Acc0) ->
     case ets:info(?TABLE) of
         undefined ->
             Acc0;
         _ ->
             try
-                ets:foldl(
-                    fun
-                        (#class_metadata{module = undefined}, Acc) -> Acc;
-                        (#class_metadata{name = N, module = M}, Acc) -> Fun({N, M}, Acc)
-                    end,
-                    Acc0,
-                    ?TABLE
-                )
+                ets:foldl(Fun, Acc0, ?TABLE)
             catch
                 error:badarg -> Acc0
             end
@@ -1476,6 +1537,14 @@ lookup_caller_safe_primitives(Name) ->
     case field(Name, #class_metadata.caller_safe_primitives) of
         Primitives when is_map(Primitives) -> Primitives;
         _ -> #{}
+    end.
+
+-doc "The generated getters of a class (`[]` when none or unknown).".
+-spec lookup_slot_getters(class_name()) -> [selector()].
+lookup_slot_getters(Name) ->
+    case field(Name, #class_metadata.slot_getters) of
+        Getters when is_list(Getters) -> Getters;
+        _ -> []
     end.
 
 -doc "A class's certified literal class-side bodies (`#{}` when none or unknown).".

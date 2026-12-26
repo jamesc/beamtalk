@@ -499,8 +499,9 @@ pub(in crate::core_erlang) enum VerifyError {
     /// of whatever the body ended with (BT-3839: a nested loop's raw value
     /// in place of the repacked tuple), and every write is silently lost
     /// (`erlc`-clean). `found` is the carry the body ended in, or `None`
-    /// when its last statement is not a fold accumulator at all. Checked
-    /// by [`verify_fold_locals_carried`].
+    /// when its last statement is not a fold accumulator at all. A map
+    /// accumulator never ends in a raw value, whatever `threads` holds
+    /// (BT-7181). Checked by [`verify_fold_locals_carried`].
     ///
     /// Scope: the check is on the accumulator's *shape*, not on which
     /// version of each local (or which `StateAcc`) it reads. In production
@@ -1113,7 +1114,8 @@ pub(in crate::core_erlang) fn verify_tuple_acc_no_family(
 
 /// BT-3863, [`VerifyError::FoldLocalsNotCarried`] over one fold lambda body
 /// (the statement list of a `Foldl*` `Threaded` node with `mode`, threading
-/// `threads`): when it threads any local, its last statement must be the
+/// `threads`): a map accumulator never ends in a raw value, and when the fold
+/// threads any local, its last statement must be the
 /// [`ThreadedStmt::FoldAccumulator`] whose carry has `mode`'s shape (see the
 /// variant's scope note: the shape, not the versions read). Needs no version
 /// history (like [`verify_fold_family_carried`]), so it runs
@@ -1125,7 +1127,17 @@ pub(in crate::core_erlang) fn verify_fold_locals_carried(
     threads: &[String],
     at: Span,
 ) -> Vec<VerifyError> {
-    if threads.is_empty() {
+    // BT-7181: the map of a map accumulator is read after the fold (and by the
+    // next iteration) even when the fold threads no local of its own.
+    let value_as_map = matches!(mode, ThreadingMode::StateAcc(_))
+        && matches!(
+            body.last(),
+            Some(ThreadedStmt::FoldAccumulator {
+                carry: FoldCarry::Value,
+                ..
+            })
+        );
+    if threads.is_empty() && !value_as_map {
         return Vec::new();
     }
     let (found, at) = match body.last() {
@@ -2495,28 +2507,38 @@ pub(in crate::core_erlang) fn verify_sibling_reads(
 /// [`ThreadedStmt::LocalRebind`]'s `value_var` must be what `lookup` (the
 /// generator's variable scope at the hand-off) answers for the local, so the
 /// frame's later code reads the rebound value. A rebind nested inside a frame
-/// node belongs to the inner frame, as in [`verify_sibling_reads`]. Reached in
+/// node belongs to the inner frame, as in [`verify_sibling_reads`]. At the REPL
+/// root a binding is read from the bindings map and held in no variable
+/// (`lower_local_assignment_producer`), so a rebind `Put` in the root frame's
+/// map is visible when `lookup` answers no variable for it. Reached in
 /// production through [`CoreErlangGenerator::report_rebinds_visible`].
 pub(in crate::core_erlang) fn verify_rebinds_visible<'a>(
     prelude: &[ThreadedStmt],
     lookup: impl Fn(&str) -> Option<&'a String>,
 ) -> Vec<VerifyError> {
-    let mut last: Vec<(&str, &str, Span)> = Vec::new();
+    let mut last: Vec<(&str, &str, bool, Span)> = Vec::new();
     for stmt in prelude {
         if let ThreadedStmt::LocalRebind {
             local,
             value_var,
+            frame,
+            lowering,
             span,
             ..
         } = stmt
         {
-            last.retain(|(l, _, _)| *l != local.as_str());
-            last.push((local.as_str(), value_var.as_str(), *span));
+            let in_root_map =
+                *frame == FrameId::ROOT && matches!(lowering, RebindLowering::MapPut { .. });
+            last.retain(|(l, ..)| *l != local.as_str());
+            last.push((local.as_str(), value_var.as_str(), in_root_map, *span));
         }
     }
     last.into_iter()
-        .filter_map(|(local, value_var, at)| {
+        .filter_map(|(local, value_var, in_root_map, at)| {
             let bound = lookup(local);
+            if bound.is_none() && in_root_map {
+                return None;
+            }
             (bound.map(String::as_str) != Some(value_var)).then(|| VerifyError::RebindNotVisible {
                 local: local.to_string(),
                 value_var: value_var.to_string(),

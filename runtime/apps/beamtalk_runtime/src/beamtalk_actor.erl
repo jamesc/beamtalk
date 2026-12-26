@@ -264,7 +264,7 @@ decode/encode helpers and the pending-action helpers.
 
 %% BT-3992: initialize acknowledgement, called from generated init/1 and
 %% handle_continue/2.
--export([take_init_ack/2, ack_initialized/2]).
+-export([take_init_ack/2, ack_initialized/2, ack_init_failed/1]).
 
 %% Message send helpers (lifecycle-aware wrappers)
 -export([sync_send/3, sync_send/4, cast_send/3]).
@@ -282,7 +282,7 @@ decode/encode helpers and the pending-action helpers.
 
 %% BT-3596: non-parent 'EXIT' interception for trapping actors — called
 %% from generated handle_info/2 (both Server-subclass and plain-Actor paths)
--export([handle_linked_exit/2, handle_linked_exit/3]).
+-export([handle_linked_exit/2]).
 
 %% Internal dispatch
 -export([make_self/1]).
@@ -476,11 +476,14 @@ the post-initialize uninitialized-state check passed, and no
 `self stopWith:` was requested — i.e. the result is a `{noreply, ...}`,
 possibly carrying the `{continue, _}` action for the continuations
 `initialize` requested. Those run after this callback returns, so the
-starter is released before them. A failing step sends nothing: the actor
-stops, and the starter sees its `'DOWN'`. The ack target is erased either
-way. Returns `Result` unchanged.
+starter is released before them. A step that stops the actor sends
+`{AckRef, {failed, Reason}}` (ack_init_failed/1). The ack target is erased
+either way. Returns `Result` unchanged.
 """.
 -spec ack_initialized(term(), Result) -> Result when Result :: term().
+ack_initialized(initialize, {stop, Reason, _State} = Result) ->
+    ok = ack_init_failed(Reason),
+    Result;
 ack_initialized(initialize, Result) ->
     case erase(?BT_INIT_ACK_KEY) of
         {From, AckRef} when
@@ -495,6 +498,22 @@ ack_initialized(initialize, Result) ->
     Result;
 ack_initialized(_Continue, Result) ->
     Result.
+
+-doc """
+Tell the starter that `initialize` failed and that this actor stops with `Reason`.
+
+Called as soon as that is known, before anything is logged. The starter's `'DOWN'`
+comes only after the actor has run `terminate:` and logged its crash, and either can
+take long: without this message the starter would then report that `initialize` did
+not return. The first call erases the ack target, so a later one does nothing.
+""".
+-spec ack_init_failed(term()) -> ok.
+ack_init_failed(Reason) ->
+    case erase(?BT_INIT_ACK_KEY) of
+        {From, AckRef} -> From ! {AckRef, {failed, Reason}};
+        undefined -> ok
+    end,
+    ok.
 
 -doc """
 Spawn an actor, with initialize synchronization.
@@ -1827,10 +1846,9 @@ handle_info(Msg, State) ->
 -doc """
 BT-3596: Non-parent `'EXIT'` handling for an actor that traps exits.
 
-Actors only trap exits (`erlang:process_flag(trap_exit, true)`, set in
-generated `init/1`) when their class, or an ancestor, overrides
-`terminate:` — see `beamtalk_codegen`'s
-`class_or_ancestor_overrides_terminate`. Without trapping, a supervisor's
+Actors only trap exits (`erlang:process_flag(trap_exit, true)`, set when they
+start) when their class, or an ancestor, overrides
+`terminate:` (`beamtalk_actor_chain:enter/1`). Without trapping, a supervisor's
 `exit(Pid, shutdown)` (used by both `supervisor:terminate_child/2` and a
 `rest_for_one`/`one_for_all` cascade) kills the actor immediately and
 `terminate/2` never runs.
@@ -1849,35 +1867,18 @@ trapping), while a `normal` exit is ignored, mirroring how a `normal`
 exit signal is never even delivered to a non-trapping linked process.
 
 Both the generated Server-subclass `handle_info/2` (dispatches
-`handleInfo:`) and the default ignore-all `handle_info/2` above call this
+`handleInfo:`; it comes here through `beamtalk_actor_chain:linked_exit/3`, which
+first looks for an `onLinkedExit:reason:`) and the default ignore-all `handle_info/2` above call this
 first and fall through to their own behavior on `pass` — this is the one
 place BT-3596's EXIT semantics are implemented, so neither codegen nor
 this module duplicates the reason-branching logic.
 """.
 -spec handle_linked_exit(term(), map()) -> {stop, term(), map()} | {noreply, map()} | pass.
-handle_linked_exit(Msg, State) ->
-    handle_linked_exit(Msg, State, false).
-
--doc """
-BT-4052: `handle_linked_exit/2` with a baked hook flag.
-
-`HasHook` is `true` only in a `Server` subclass whose class (or an ancestor
-other than `Server`) defines `onLinkedExit:reason:` — decided at codegen time
-and baked into the generated `handle_info/2`. With the flag set, *every*
-non-parent `'EXIT'` (normal and abnormal) returns `{hook, Pid, Reason}`; the
-generated code dispatches it to `onLinkedExit:reason:` (same error arms and
-state commit as `handleInfo:`) and the EXIT never reaches `handleInfo:`.
-With the flag clear this is exactly `handle_linked_exit/2`.
-""".
--spec handle_linked_exit(term(), map(), boolean()) ->
-    {stop, term(), map()} | {noreply, map()} | {hook, term(), term()} | pass.
-handle_linked_exit({'EXIT', From, Reason}, _State, true) ->
-    {hook, From, Reason};
-handle_linked_exit({'EXIT', _From, normal}, State, false) ->
+handle_linked_exit({'EXIT', _From, normal}, State) ->
     {noreply, State};
-handle_linked_exit({'EXIT', _From, Reason}, State, false) ->
+handle_linked_exit({'EXIT', _From, Reason}, State) ->
     {stop, Reason, State};
-handle_linked_exit(_Msg, _State, _HasHook) ->
+handle_linked_exit(_Msg, _State) ->
     pass.
 
 %%% Helper Functions

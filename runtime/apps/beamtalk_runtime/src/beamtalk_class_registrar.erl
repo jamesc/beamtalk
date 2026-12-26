@@ -93,6 +93,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     set_doc/2,
     set_method_doc/3,
     remove/1,
+    assume/1,
     sync/1,
     request_error/2
 ]).
@@ -115,6 +116,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     | {set_doc, class_name(), term()}
     | {set_method_doc, class_name(), selector(), term()}
     | {remove, class_name()}
+    | {assume, [beamtalk_class_assumptions:assumption()]}
     | sync.
 
 %%====================================================================
@@ -163,6 +165,9 @@ define(Operation, ClassName, ClassInfo) ->
                     {error, beamtalk_late_spawn:no_room_error(ClassName, register)}
             end;
         {error, _} = Refused ->
+            %% BT-7120: compiled code may call this module directly. It has to look the class up now,
+            %% to say that there is none, and why.
+            ok = beamtalk_class_guard:change(ClassName, refused),
             Refused
     end.
 
@@ -239,6 +244,14 @@ remove(ClassName) ->
     end.
 
 -doc """
+Keep what a module relies on (`beamtalk_class_assumptions:record/1`). A request, so that it is made
+before or after each change of a class and never during one.
+""".
+-spec assume([beamtalk_class_assumptions:assumption()]) -> ok | {error, term()}.
+assume(Assumptions) ->
+    call({assume, Assumptions}).
+
+-doc """
 Wait until the requests that were made before this one are done, for at most `Timeout` ms.
 """.
 -spec sync(timeout()) -> ok | {error, timeout | term()}.
@@ -303,6 +316,7 @@ init([]) ->
     ok = finish_unfinished(),
     ok = finish_definitions(),
     ok = beamtalk_class_shadow_flags:erase_all_static_call_keys(),
+    ok = beamtalk_class_assumptions:start(),
     ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 
@@ -326,6 +340,9 @@ finish_rename({OldName, NewName, Registrar}) ->
             {false, _} -> ok
         end
     catch
+        %% The comparison of all facts would end this registrar too. The mark stays.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Unfinished class rename could not be completed", #{
                 class => OldName,
@@ -369,12 +386,15 @@ handle_info(_Message, State) ->
     {noreply, State}.
 
 %% A request that raises (a definition that is not well formed) is its caller's error. It
-%% must not take the registrar down with the requests that wait behind it.
+%% must not take the registrar down with the requests that wait behind it. A guard that did not
+%% change must (BT-7120): compiled code would go on with what is no longer so.
 -spec handle(request()) -> term().
 handle(Request) ->
     try
         run(Request)
     catch
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Class registrar request failed", #{
                 request => request_name(Request),
@@ -441,6 +461,8 @@ run({remove, Name}) ->
         ok -> announce_removed(Name);
         gone -> gone
     end;
+run({assume, Assumptions}) ->
+    beamtalk_class_assumptions:recorded(Assumptions);
 run(sync) ->
     ok.
 
@@ -681,9 +703,15 @@ rename_class(OldName, NewName) ->
     ok = beamtalk_class_registry:mark_renaming(OldName, NewName, self()),
     try
         ok = move_class(OldName, NewName),
+        ok = beamtalk_class_registry:clear_renaming(OldName, self()),
         {ok, NewName}
-    after
-        ok = beamtalk_class_registry:clear_renaming(OldName, self())
+    catch
+        %% This ends the registrar, and the mark tells the next one to finish the rename.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
+        Class:Reason:Stacktrace ->
+            ok = beamtalk_class_registry:clear_renaming(OldName, self()),
+            erlang:raise(Class, Reason, Stacktrace)
     end.
 
 %% Every step can be made again: `finish_rename/1` starts from the first one. The old row
@@ -746,7 +774,8 @@ moved_meta(Row) ->
             direct_constructors => maps:get(direct_constructors, Row),
             defines_user_class_new1 => maps:get(defines_user_class_new1, Row),
             defines_user_class_new0 => maps:get(defines_user_class_new0, Row),
-            process_bound_class_selectors => maps:get(process_bound_selectors, Row)
+            process_bound_class_selectors => maps:get(process_bound_selectors, Row),
+            left_module => maps:get(left_module, Row)
         }
     ).
 

@@ -62,7 +62,8 @@ pub fn run_site(env: &Env, index: &str, output_dir: &str) -> Result<()> {
         .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
     let location = registry::classify_location(&cwd, index);
-    let index_root = registry::ensure_index(env, &location, &cwd, false)?;
+    // The site lists each package's latest release, so the index is refreshed.
+    let index_root = registry::ensure_index(env, &location, &cwd, true)?;
     let (_, entries) = registry::list_all_entries_recovering(env, &location, &cwd, index_root)?;
 
     // Validate the index before touching the file system: a failed command

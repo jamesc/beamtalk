@@ -395,6 +395,12 @@ pub struct ClassInfo {
     /// such a constructor goes to its constructor owner, so this is never inherited.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
+    /// The instance methods that the compiler generated to answer the slot of the same name (BT-7120).
+    /// Own-class only. Codegen reads such a slot of an instance of another class directly while
+    /// that class has not changed, so a getter that gives way to a written method is a change of the surface,
+    /// though the selector stays. Published as `'slot_getters'` in `__beamtalk_meta/0`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slot_getters: Vec<EcoString>,
     /// Whether this class has no compiled BEAM module (BT-4069).
     ///
     /// True for live `ClassBuilder` classes (whose methods are ADR 0084
@@ -435,9 +441,7 @@ pub struct ClassInfo {
     ///
     /// This is a per-class summary, not the flattened chain: use
     /// [`ClassHierarchy::all_initialize_assigns`](super::ClassHierarchy::all_initialize_assigns)
-    /// to compose it parent-first across the ADR 0078 inheritance chain the
-    /// same way [`Self::state_has_default`] is composed by
-    /// `inherited_typed_no_default_fields` (`beamtalk-codegen`).
+    /// to compose it parent-first across the ADR 0078 inheritance chain.
     pub initialize_assigns: BTreeSet<EcoString>,
     /// `true` when some instance method on this class (any method, not only
     /// `initialize`) sends `fieldAt:put:` or `perform:` anywhere in its
@@ -553,6 +557,7 @@ impl ClassInfo {
             handle_scope: None,
             surface_incomplete: false,
             in_caller_constructors: Vec::new(),
+            slot_getters: Vec::new(),
             is_module_less: false,
             state: Vec::new(),
             state_types: HashMap::new(),
@@ -643,6 +648,8 @@ impl ClassInfo {
             handle_scope: class.handle_scope.as_ref().map(|s| s.name.clone()),
             surface_incomplete: false,
             in_caller_constructors: ClassHierarchy::in_caller_constructor_shapes(class),
+            // Set below with the other generated methods.
+            slot_getters: Vec::new(),
             // AST-built classes always compile to a module.
             is_module_less: false,
             state: class.state.iter().map(|s| s.name.name.clone()).collect(),
@@ -711,12 +718,24 @@ impl ClassInfo {
     /// (direct `Value subclass:`) and `ClassHierarchy::propagate_class_kind`
     /// (indirect Value subclasses, once the chain is known).
     pub(super) fn synthesize_value_surface(&mut self, class: &ClassDefinition) {
+        let written = self.methods.len();
         let keyword_constructor = ClassHierarchy::add_value_auto_methods(
             class,
             &mut self.methods,
             &mut self.class_methods,
         );
+        self.record_slot_getters(written);
         self.record_constructor_anchor(keyword_constructor);
+    }
+
+    /// Record the getters among the methods from index `written` on, which were just generated.
+    pub(super) fn record_slot_getters(&mut self, written: usize) {
+        let state = &self.state;
+        let getters = self.methods[written..]
+            .iter()
+            .filter(|m| state.contains(&m.selector))
+            .map(|m| m.selector.clone());
+        self.slot_getters.extend(getters);
     }
 
     /// Record the constructor anchor for a class compiled as a Value: its

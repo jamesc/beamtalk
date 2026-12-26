@@ -132,7 +132,8 @@ impl CoreErlangGenerator {
             )));
         };
         let span = handlers[0].span;
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         // ADR 0137: the receiver's and the key's own preludes (a bracketed
         // call steps `State`) belong to the producer's frame, ahead of the
@@ -140,7 +141,7 @@ impl CoreErlangGenerator {
         let tuple_doc =
             self.generate_lookup_tuple(receiver, &selector, key, &arms, &handlers, scratch)?;
         let tv = self
-            .conditional_tuple_to_threaded_value(tuple_doc, frame, span, &handlers, tail, true)?;
+            .conditional_tuple_to_threaded_value(tuple_doc, entry, span, &handlers, tail, true)?;
         Ok(Some(tv))
     }
 

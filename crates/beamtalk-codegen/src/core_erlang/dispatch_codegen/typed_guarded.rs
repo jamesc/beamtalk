@@ -12,6 +12,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::carrier::Lowered;
+use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
@@ -926,12 +927,19 @@ impl CoreErlangGenerator {
                 )
             }
             TypedSendTarget::Builtin(route) => {
-                let direct_doc = self.annotate_current_send_call(Self::dispatch3_call_doc(
+                let send_doc = self.annotate_current_send_call(Self::dispatch3_call_doc(
                     route.target_module.to_string(),
                     selector_atom,
                     args_list_doc,
                     receiver_var,
                 ));
+                let direct_doc = self.read_in_place_doc(
+                    route.target_module,
+                    selector_atom,
+                    receiver_var,
+                    arg_vars,
+                    send_doc,
+                );
                 // BT-4510: a `Binary` receiver that is a `String` at run time
                 // misses the bare-binary guard and tries the `String` route
                 // before the dynamic send.
@@ -1034,8 +1042,11 @@ impl CoreErlangGenerator {
     /// this unit's, that is guarded by the note that the runtime keeps for a
     /// class that left its module (BT-7099): its old module would still answer,
     /// with the old code.
+    ///
+    /// A generated getter of another class is read from the instance while its class has
+    /// not changed ([`Self::slot_read_doc`]).
     fn tagged_direct_call(
-        &self,
+        &mut self,
         tagged: &TypedTaggedTarget,
         selector_atom: &str,
         receiver_var: &str,
@@ -1055,16 +1066,31 @@ impl CoreErlangGenerator {
         if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
             return direct;
         }
-        unless_class_moved(
-            &tagged.class_name,
-            &tagged.module_name,
-            direct,
-            runtime_send_doc(
-                leaf::var(receiver_var.to_string()),
-                leaf::atom(selector_atom.to_string()),
-                docvec!["[", args_list_doc.clone(), "]"],
-                None,
-            ),
+        let moved = runtime_send_doc(
+            leaf::var(receiver_var.to_string()),
+            leaf::atom(selector_atom.to_string()),
+            docvec!["[", args_list_doc.clone(), "]"],
+            None,
+        );
+        let (class, module) = (&tagged.class_name, &tagged.module_name);
+        let is_getter = arg_vars.is_empty()
+            && self
+                .class_hierarchy
+                .as_ref()
+                .is_some_and(|h| h.is_generated_getter(class, selector_atom));
+        if !is_getter {
+            let guard = self.class_module_guard(class, module);
+            return unless_class_moved(guard, class, module, direct, moved);
+        }
+        let read = self.slot_read_doc(selector_atom, receiver_var);
+        self.assume(
+            ClassAssumption::Getter {
+                class: class.clone(),
+                selector: selector_atom.to_string(),
+            },
+            read,
+            // The same guard, which has answered `true`.
+            unless_class_moved(None, class, module, direct, moved),
         )
     }
 

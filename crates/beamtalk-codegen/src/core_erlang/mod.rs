@@ -122,6 +122,7 @@ mod block_analysis;
 mod blocks;
 mod call_site_arg_checks;
 mod carrier;
+mod class_assumptions;
 mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;
@@ -148,6 +149,7 @@ mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
 mod guard_types;
+mod in_place_read;
 pub mod inlined_methods;
 mod intrinsics;
 mod late_assigned;
@@ -226,8 +228,84 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
-        self.lower_expression(expr)?
-            .into_value("generate_expression")
+        self.lower_value(expr, "generate_expression")
+    }
+
+    /// `expr` lowered as a value: in a method an internal error naming `what`
+    /// when it answers a carrier, at the prompt
+    /// [`Self::repl_value_expression`].
+    pub(in crate::core_erlang) fn lower_value(
+        &mut self,
+        expr: &Expression,
+        what: &str,
+    ) -> Result<Document<'static>> {
+        if self.is_repl_mode() {
+            return self.repl_value_expression(expr);
+        }
+        self.lower_expression(expr)?.into_value(what)
+    }
+
+    /// The document of `expr`, an operand or a segment whose value is read
+    /// where it stands: [`Self::repl_value_expression`] at the prompt, and in a
+    /// method whichever shape its lowering answers (BT-7135).
+    pub(in crate::core_erlang) fn operand_doc(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<Document<'static>> {
+        if self.is_repl_mode() {
+            return self.repl_value_expression(expr);
+        }
+        self.lower_expression(expr)
+            .map(carrier::Lowered::into_unwrapped_value)
+    }
+
+    /// `expr` where the REPL reads its value (BT-7135). Every name a block of
+    /// `expr` assigns is a key of the bindings map there, so a construct answers
+    /// its `{Value, Bindings}` tuple even when all it writes is its own
+    /// (`"{[w := 1. 3] value}"`); semantic analysis rejects one that writes a
+    /// binding from outside where no producer adopts the map. The tuple is taken
+    /// apart here, and its mark (`repl_loop_mutated`) goes with it: what encloses
+    /// `expr` is not a tuple because `expr` was. A write to a name that an earlier
+    /// statement of the input assigned would be dropped, so that is an error.
+    /// Semantic analysis rejects most of them first, and alone knows the names of
+    /// earlier inputs.
+    pub(in crate::core_erlang) fn repl_value_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<Document<'static>> {
+        let enclosing_mark = self.repl_loop_mutated();
+        self.set_repl_loop_mutated(false);
+        let version = self.state_version();
+        let lowered = self.lower_expression(expr);
+        // A bindings map bound inside `expr` is out of scope after it.
+        self.set_state_version(version);
+        let marked = self.repl_loop_mutated();
+        self.set_repl_loop_mutated(enclosing_mark);
+        let carrier = match lowered? {
+            carrier::Lowered::Value(doc) if !marked => return Ok(doc),
+            carrier::Lowered::Value(doc) => carrier::ThreadedCarrier::new(doc),
+            carrier::Lowered::Carrier(carrier) => carrier,
+        };
+        if let Some(name) = self.repl_assigned_name_written_by(expr) {
+            return Err(CodeGenError::UnsupportedFeature {
+                feature: format!(
+                    "assigning `{name}`, a variable of this input, in a block whose value is \
+                     read here; assign the value to a variable first ({})",
+                    carrier::CARRIER_IN_VALUE_POSITION
+                ),
+                span: Some(expr.span()),
+            });
+        }
+        if fault!(ReplValueKeepsTuple) {
+            self.set_repl_loop_mutated(marked);
+            self.report_threaded_ir_verify_errors(
+                &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
+                "a REPL expression read as a value answers a construct's tuple",
+                expr.span(),
+            );
+            return Ok(carrier.into_doc());
+        }
+        Ok(carrier.into_value_doc())
     }
 
     /// [`Self::generate_expression`] for a position that unpacks a threading
@@ -304,6 +382,9 @@ impl CoreErlangGenerator {
                     .into(),
                 })
             }
+            // BT-7177: a `match:` whose arms are threaded answers a carrier, as a
+            // conditional does.
+            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
     }
@@ -528,9 +609,7 @@ impl CoreErlangGenerator {
             // answers a `match:` in whichever shape it has (`into_doc`), as the
             // destructuring-assignment RHS needs; the typed answer is
             // `generate_match`'s `Lowered`, which the producers read.
-            Expression::Match { value, arms, .. } => self
-                .generate_match(value, arms)
-                .map(carrier::Lowered::into_doc),
+            Expression::Match { .. } => self.lower_expression_inner(expr)?.into_value("match:"),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)
             }
@@ -572,10 +651,11 @@ impl CoreErlangGenerator {
     /// so typing the name of a class that is not there raises
     /// `class_not_found` at the prompt.
     ///
-    /// A package-qualified reference (`pkg@Foo`, ADR 0070) compiles exactly
-    /// like `Foo`: the class object carries the bare name, so it compares equal
-    /// to every other class object for the same class (BT-4074). Package-aware
-    /// registry disambiguation is a future phase.
+    /// A package-qualified reference (`pkg@Foo`, ADR 0070) has the same value
+    /// as `Foo`: the class object carries the bare name, so it compares equal
+    /// to every other class object for the same class (BT-4074). The caller
+    /// puts the check that `Foo` is `pkg`'s in front of it
+    /// ([`Self::package_check_doc`]).
     pub(in crate::core_erlang) fn generate_class_reference(
         &mut self,
         class_name: &str,
@@ -658,8 +738,9 @@ impl CoreErlangGenerator {
     /// `class_not_found` when the `on:do:` is reached, not only when an
     /// exception has to be matched against it. Returns `None` for a REPL
     /// top-level expression, where a session binding may shadow the name
-    /// (ADR 0129 §7; [`Self::generate_class_reference`]). A package-qualified reference resolves by its bare name
-    /// like any other (BT-4074).
+    /// (ADR 0129 §7; [`Self::generate_class_reference`]). A package-qualified
+    /// reference resolves by its bare name (BT-4074), after the check that the
+    /// class is that package's ([`Self::package_check_doc`]).
     pub(in crate::core_erlang) fn class_name_only_reference(
         &mut self,
         expr: &Expression,
@@ -709,11 +790,7 @@ impl CoreErlangGenerator {
             return None;
         };
         let class_name = name.name.as_str();
-        let known_owner = self
-            .class_hierarchy
-            .as_ref()
-            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
-        if known_owner == Some(package.name.as_str()) && !self.is_shadowed_class(class_name) {
+        if self.is_known_class_of_package(class_name, &package.name) {
             return None;
         }
         let call = form::call(
@@ -726,6 +803,20 @@ impl CoreErlangGenerator {
             ],
         );
         Some(self.annotate_call_node_with_line(call, expr.span()))
+    }
+
+    /// Whether the compiler knows the class `class_name` to be `package`'s, so
+    /// that a name written `package@class_name` needs no check at run time.
+    pub(in crate::core_erlang) fn is_known_class_of_package(
+        &self,
+        class_name: &str,
+        package: &str,
+    ) -> bool {
+        let known_owner = self
+            .class_hierarchy
+            .as_ref()
+            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
+        known_owner == Some(package) && !self.is_shadowed_class(class_name)
     }
 
     /// `reference` behind its [`Self::package_check_doc`], if it needs one.

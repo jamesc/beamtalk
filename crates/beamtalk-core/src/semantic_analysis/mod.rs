@@ -112,10 +112,7 @@ pub use collision_checker::{
     check_stdlib_reservation, check_transitive_dep_usage, shadowed_class_names,
     shadowed_class_names_in_scope,
 };
-pub use definite_assignment::{
-    TypedNoDefaultField, is_nilable_type_annotation, requires_definite_assignment,
-    typed_no_default_fields,
-};
+pub use definite_assignment::{is_nilable_type_annotation, requires_definite_assignment};
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
@@ -137,7 +134,7 @@ pub use type_checker::{
     infer_types_and_returns, is_generic_type_param, type_keyword_class,
 };
 
-pub use validators::check_testcase_assertion_comments;
+pub use validators::{check_testcase_assertion_comments, dangling_expect_error};
 
 /// Warn when a user-defined class name shadows a stdlib built-in.
 ///
@@ -397,6 +394,8 @@ pub struct AnalysisContext<'a> {
     /// sessions, single-expression compiles) emit no unresolved-module
     /// warnings.
     pub known_erlang_modules: crate::ffi_type_specs::KnownErlangModules,
+    /// See [`crate::CompilerOptions::loaded_superclasses`].
+    pub loaded_superclasses: Option<&'a HashMap<String, String>>,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -412,7 +411,7 @@ impl<'a> AnalysisContext<'a> {
     /// Applies the subset of [`crate::CompilerOptions`] that semantic
     /// analysis cares about: `stdlib_mode`, `skip_module_expression_lint`,
     /// `current_package`, `knowledge_scope`,
-    /// `known_erlang_modules`, `known_packages`.
+    /// `known_erlang_modules`, `known_packages`, `loaded_superclasses`.
     #[must_use]
     pub fn with_options(mut self, options: &'a crate::CompilerOptions) -> Self {
         self.stdlib_mode = options.stdlib_mode;
@@ -422,6 +421,7 @@ impl<'a> AnalysisContext<'a> {
         self.known_erlang_modules
             .clone_from(&options.known_erlang_modules);
         self.known_packages.clone_from(&options.known_packages);
+        self.loaded_superclasses = options.loaded_superclasses.as_ref();
         self
     }
 
@@ -656,6 +656,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         knowledge_scope,
         is_stub_file,
         known_erlang_modules,
+        loaded_superclasses,
     } = ctx;
 
     let mut result = AnalysisResult::new();
@@ -769,6 +770,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
                 known_packages: known_packages.as_ref(),
                 current_package,
                 provision_packages: &provision_packages,
+                loaded_superclasses,
             },
             report_unknown_names,
         );
@@ -1733,6 +1735,8 @@ struct ValidatorContext<'a> {
     known_packages: Option<&'a std::collections::HashSet<String>>,
     current_package: Option<&'a str>,
     provision_packages: &'a HashMap<EcoString, EcoString>,
+    /// See [`crate::CompilerOptions::loaded_superclasses`].
+    loaded_superclasses: Option<&'a HashMap<String, String>>,
 }
 
 /// Runs every `validators::check_*` pass over `module` in phase order
@@ -2057,14 +2061,11 @@ fn run_native_and_match_validators(
     );
     result.merge_referenced_aliases(late_slot_aliases);
 
-    // Codegen's init-time nil check (`typed_no_default_fields`, the walk
-    // codegen shares with this pass) expands each default-less typed slot's alias to
-    // decide whether `init` checks it (BT-6370).
-    let init_nil_check_aliases = definite_assignment::init_nil_check_alias_deps(
-        module,
-        &result.class_hierarchy,
-        &result.alias_registry,
-    );
+    // Codegen's list of the fields an actor's start checks for a value
+    // (`requires_definite_assignment`) expands the alias of each default-less
+    // typed slot (BT-6370).
+    let init_nil_check_aliases =
+        definite_assignment::init_nil_check_alias_deps(module, &result.alias_registry);
     result.merge_referenced_aliases(init_nil_check_aliases);
 
     // Warn on an unguarded `late`-slot read reachable from
@@ -2134,6 +2135,17 @@ fn run_structural_validators(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
+            &mut result.diagnostics,
+        );
+    }
+    // BT-7127: warn when a class is compiled as an actor only because its
+    // superclass is unknown. What a workspace has loaded is known exactly, so
+    // such a compile needs no other knowledge.
+    if report_unknown_names || cx.loaded_superclasses.is_some() {
+        validators::check_superclass_known(
+            module,
+            &result.class_hierarchy,
+            cx.loaded_superclasses,
             &mut result.diagnostics,
         );
     }

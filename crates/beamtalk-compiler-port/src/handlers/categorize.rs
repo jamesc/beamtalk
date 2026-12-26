@@ -3,7 +3,7 @@
 
 //! `categorize_methods` request handler.
 
-use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_string};
+use beamtalk_etf::{atom, binary_from_str as binary, int_term, map_get, term_to_string};
 use eetf::{List, Map, Term};
 
 use crate::respond::error_response;
@@ -11,7 +11,7 @@ use crate::respond::error_response;
 use super::class_span::span_term;
 
 /// Builds a `#{selector => <<...>>, side => instance | class, span =>
-/// #{start, end}}` map term for one [`CategorizedMethod`](beamtalk_core::source_analysis::CategorizedMethod).
+/// #{start, end}, divider_start => Offset | undefined}` map term for one [`CategorizedMethod`](beamtalk_core::source_analysis::CategorizedMethod).
 pub(crate) fn categorized_method_term(
     method: &beamtalk_core::source_analysis::CategorizedMethod,
 ) -> Term {
@@ -24,6 +24,13 @@ pub(crate) fn categorized_method_term(
         (atom("selector"), binary(&method.selector)),
         (atom("side"), atom(side)),
         (atom("span"), span_term(method.span)),
+        (
+            atom("divider_start"),
+            method.divider_start.map_or_else(
+                || atom("undefined"),
+                |start| int_term(i32::try_from(start).unwrap_or(i32::MAX)),
+            ),
+        ),
     ]))
 }
 
@@ -89,7 +96,7 @@ pub(crate) fn category_term(category: &beamtalk_core::source_analysis::MethodCat
 /// each `CategoryMap` shaped `#{name => <<...>> | undefined, divider_span =>
 /// #{start, end} | undefined, methods => [MethodMap, ...]}` and each
 /// `MethodMap` shaped `#{selector => <<...>>, side => instance | class, span
-/// => #{start, end}}`, all in source order. A class with no dividers comes
+/// => #{start, end}, divider_start => Offset | undefined}`, all in source order. A class with no dividers comes
 /// back as a single category with `name => undefined` — callers gate on this
 /// (`has_dividers`, mirroring `document_symbols_provider.rs`) to fall back to
 /// their flat rendering. Failure (class not found, or the class

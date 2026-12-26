@@ -16,6 +16,8 @@ and reports that with `erlang:display_string/1`, which writes to the same closed
 stderr and raises `badarg`, now out of `logger:log/4`: a `Logger warning:` in the
 program failed. `log/2` here removes the handler itself and returns.
 
+`divert/1` lets `beamtalk test` keep events that belong to a test.
+
 Everything else is `logger_std_h`'s: its process, its registered name and its
 configuration.
 """.
@@ -23,10 +25,49 @@ configuration.
 -behaviour(logger_handler).
 
 -export([log/2, adding_handler/1, changing_config/3, removing_handler/1, filter_config/1]).
--export([filesync/1]).
+-export([filesync/1, divert/1]).
+
+-define(DIVERSION_KEY, {?MODULE, diversion}).
+
+-type diversion() :: fun((logger:log_event(), unicode:chardata()) -> boolean()).
+
+-doc """
+Ask `Diversion` first where each event goes: it gets the event and its text, as
+the handler's formatter writes it, in the process that logs. `true` means it took
+the event; `false` leaves it to stderr. The node's log level, filters and format
+apply to both. `beamtalk test` keeps the log of a test this way
+(`beamtalk_test_report`). `none` ends it.
+""".
+-spec divert(diversion() | none) -> ok.
+divert(none) ->
+    _ = persistent_term:erase(?DIVERSION_KEY),
+    ok;
+divert(Diversion) when is_function(Diversion, 2) ->
+    persistent_term:put(?DIVERSION_KEY, Diversion).
 
 -spec log(logger:log_event(), logger:handler_config()) -> ok.
-log(Event, #{id := Id} = Config) ->
+log(Event, Config) ->
+    case diverted(Event, Config) of
+        true -> ok;
+        false -> write(Event, Config)
+    end.
+
+%% A diversion that fails must not lose the event.
+diverted(Event, #{formatter := {Formatter, FormatterConfig}}) ->
+    case persistent_term:get(?DIVERSION_KEY, undefined) of
+        undefined ->
+            false;
+        Diversion ->
+            try
+                Diversion(Event, Formatter:format(Event, FormatterConfig))
+            catch
+                _:_ -> false
+            end
+    end;
+diverted(_Event, _Config) ->
+    false.
+
+write(Event, #{id := Id} = Config) ->
     try
         _ = logger_std_h:log(Event, Config),
         ok

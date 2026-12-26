@@ -59,19 +59,13 @@ TestCase subclass: NativeActorSupervisedTest
     self assert: after getValue equals: 7
     sup stop
 
-  // Poll until `sup` runs a live Bt4577NativeCounter other than `before`.
+  // Wait until `sup` runs a live Bt4577NativeCounter other than `before`.
   restartedChildOf: sup replacing: before =>
-    found := nil
-    50 timesRepeat: [
-      found isNil ifTrue: [
-        c := (sup which: Bt4577NativeCounter) unwrap
-        (c notNil and: [c =/= before and: [c isAlive]])
-          ifTrue: [found := c]
-          ifFalse: [Timer sleep: 20]
-      ]
+    Wait until: [
+      c := (sup which: Bt4577NativeCounter) unwrap
+      c notNil and: [c =/= before and: [c isAlive]]
     ]
-    self deny: found isNil
-    found
+    (sup which: Bt4577NativeCounter) unwrap
 
   testNativePoolChildStartsWithArgs =>
     pool := Bt4577NativePool supervise unwrap

@@ -37,6 +37,7 @@ source text) are handled via the `on_activate` callback in activation options.
     activate_module/1,
     activate_module/2,
     activate_modules/2,
+    activate_loaded/1,
     collect_loaded_app_modules/0,
     find_bt_modules_in_dir/1,
     sort_modules_by_dependency/2,
@@ -59,10 +60,6 @@ source text) are handled via the `on_activate` callback in activation options.
 %% `bt@stdlib@*`-exclusion predicate, not a second copy of the string prefix
 %% check (AGENTS.md's no-duplicate-implementations rule).
 -export([is_release_class_module/1]).
-
-%% Maximum number of modules activated per ebin directory.
-%% Prevents atom table exhaustion if the directory contains excessive files.
--define(MAX_MODULES, 1000).
 
 %%% ============================================================================
 %%% Types
@@ -235,6 +232,35 @@ activate_modules(Modules, Opts) ->
     {ok, do_activate_all(Sorted, Opts)}.
 
 -doc """
+Register the compiled classes and protocols whose modules are loaded already while the
+runtime starts, the standard library's apart.
+
+A module registers what it defines when it is loaded, which needs a running runtime. A
+host that loads the modules before it starts the runtime, or that starts the runtime
+again in the same VM, has them loaded but unregistered:
+their actors would run without `initialize`, and a send would not find the class. A
+class that has a row is left alone, whichever module it is from. Of a class that was
+loaded into another module since, only the module it was in last is registered, and a
+class that was removed or renamed stays so.
+""".
+-spec activate_loaded(opts()) -> {ok, [{module(), term()}]}.
+activate_loaded(Opts) ->
+    activate_modules(
+        [M || {M, _File} <- code:all_loaded(), is_release_class_module(M), unregistered(M)], Opts
+    ).
+
+%% A module without a class defines protocols: registering one again changes nothing.
+-spec unregistered(module()) -> boolean().
+unregistered(Module) ->
+    lists:all(
+        fun(Name) ->
+            beamtalk_class_metadata:lookup_module(Name) =:= not_found andalso
+                not beamtalk_superclass_module:has_left(Name, Module)
+        end,
+        extract_class_names(Module)
+    ).
+
+-doc """
 Collect `bt@*` class modules (excluding `bt@stdlib@*`) from every currently
 *loaded* OTP application's `{modules, …}` key (ADR 0125 §1.4 release mode).
 
@@ -356,33 +382,17 @@ activate_module(Module, Opts) ->
 -doc """
 Scan a directory for `bt@*.beam` files, excluding `bt@stdlib@*`.
 
-Returns a list of module atoms.  Returns `[]` for missing or unreadable
-directories.  Capped at 1000 modules to guard against atom table
-exhaustion.
+Returns every such module, in name order. Returns `[]` for missing or
+unreadable directories. There is no limit on the number of modules (BT-7151):
+a class left out is a class the program cannot find. A name is turned into an
+atom only if it passes `is_valid_module_name/1`, and each one is a module the
+compiler wrote to this directory, whose load creates many more atoms.
 """.
 -spec find_bt_modules_in_dir(file:filename()) -> [module()].
 find_bt_modules_in_dir(Dir) ->
     case file:list_dir(Dir) of
         {ok, Files} ->
-            Eligible = lists:sort(lists:filter(fun is_project_beam_file/1, Files)),
-            Count = length(Eligible),
-            Capped =
-                case Count > ?MAX_MODULES of
-                    true ->
-                        ?LOG_WARNING(
-                            "Too many project modules, capping at limit",
-                            #{
-                                found => Count,
-                                limit => ?MAX_MODULES,
-                                dir => Dir,
-                                domain => [beamtalk, runtime]
-                            }
-                        ),
-                        lists:sublist(Eligible, ?MAX_MODULES);
-                    false ->
-                        Eligible
-                end,
-            lists:filtermap(fun beam_file_to_module/1, Capped);
+            lists:filtermap(fun beam_file_to_module/1, lists:sort(Files));
         {error, _} ->
             []
     end.
@@ -645,21 +655,6 @@ entry_parent(#{parent := Parent}) -> Parent;
 entry_parent({_Mod, _Name, Parent}) -> Parent.
 
 -doc """
-Check if a filename is a candidate project beam file (bt@* but not bt@stdlib@*).
-Does NOT validate the module name — that is deferred to beam_file_to_module/1 so
-invalid names trigger a warning rather than being silently filtered out.
-""".
--spec is_project_beam_file(string()) -> boolean().
-is_project_beam_file(File) ->
-    case filename:extension(File) of
-        ".beam" ->
-            ModName = filename:rootname(filename:basename(File)),
-            is_user_class_module(ModName);
-        _ ->
-            false
-    end.
-
--doc """
 Map a filename to a module atom, or false to skip.
 Logs a warning for user-class modules with invalid names (e.g. containing
 dots or spaces) so corrupted .beam files are not silently ignored.
@@ -740,10 +735,10 @@ sort_loaded_modules_by_dependency(Modules) ->
     lists:reverse(WithoutClass, [Mod || {Mod, _, _} <- Sorted]).
 
 -doc """
-Read a module's `beamtalk_class` attribute from its object code
-(escript-friendly).
+Read a module's `beamtalk_class` attribute: from the loaded code, which may have no
+file or an older one, or else from its object code (escript-friendly).
 
-Uses `code:get_object_code/1` (which resolves through the code path, including
+For the object code this uses `code:get_object_code/1` (which resolves through the code path, including
 an escript archive) + `beam_lib`, rather than `Module:module_info/1`. A `bt@`
 class module has an `on_load` (its `register_class/0`); querying it via
 `module_info` before activation would force an early load mid-`on_load`, so we
@@ -751,19 +746,29 @@ read the BEAM binary directly here and let `activate_module/2` do the real load.
 """.
 -spec extract_class_info_from_loaded(module()) -> {ok, atom(), atom()} | error.
 extract_class_info_from_loaded(Module) ->
+    try erlang:get_module_info(Module, attributes) of
+        Attrs -> class_info(Attrs)
+    catch
+        error:badarg -> extract_class_info_from_object_code(Module)
+    end.
+
+-spec extract_class_info_from_object_code(module()) -> {ok, atom(), atom()} | error.
+extract_class_info_from_object_code(Module) ->
     case code:get_object_code(Module) of
         {Module, Beam, _Filename} ->
             case beam_lib:chunks(Beam, [attributes]) of
-                {ok, {_, [{attributes, Attrs}]}} ->
-                    case proplists:get_value(beamtalk_class, Attrs) of
-                        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
-                        _ -> error
-                    end;
-                _ ->
-                    error
+                {ok, {_, [{attributes, Attrs}]}} -> class_info(Attrs);
+                _ -> error
             end;
         error ->
             error
+    end.
+
+-spec class_info([{atom(), term()}]) -> {ok, atom(), atom()} | error.
+class_info(Attrs) ->
+    case proplists:get_value(beamtalk_class, Attrs) of
+        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
+        _ -> error
     end.
 
 -doc "Extract class name and superclass from a BEAM file's attributes.".

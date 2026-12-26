@@ -452,9 +452,20 @@ pub(crate) fn assert_parses(src: &str) {
     );
 }
 
-/// The module of `class` as compiled code reads it for a spawn: `module` while the class is in it
-/// (BT-7099).
+/// The module of `class` as the code of a class reads it for a spawn: `module` while the class is
+/// in it (BT-7099), which its guard says first (BT-7120).
 pub(crate) fn guarded_module(class: &str, module: &str) -> String {
+    format!(
+        "case case call 'bt_class_guard@{class}':'changed'() of \
+         <'false'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') end of \
+         <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'beamtalk_class_instantiation':"
+    )
+}
+
+/// [`guarded_module`] in code that has no `-on_load` to say what it relies on, as at the prompt.
+pub(crate) fn module_read(class: &str, module: &str) -> String {
     format!(
         "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
          <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
@@ -603,11 +614,14 @@ mod binary_construction;
 mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
+mod carrier_value_corpus;
 mod cascade_operand_state_corpus;
+mod class_assumptions;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
 mod closure_self_send_state_guard_corpus;
+mod conditional_step_corpus;
 mod constant_class_methods;
 mod constructor_check;
 mod control_flow;
@@ -650,8 +664,10 @@ mod local_rebind_verifier_corpus;
 mod loop_body_conditional_receiver_corpus;
 mod loop_body_self_send_operand_corpus;
 mod loop_cell_mode;
+mod loop_operand_assignment_corpus;
 mod match_fallthrough_goto;
 mod match_fallthrough_sharing;
+mod match_repeated_string;
 mod match_scrutinee_frame_corpus;
 mod match_scrutinee_state_corpus;
 mod module_info;
@@ -675,6 +691,7 @@ mod primitives;
 mod protocol_registration_conformance;
 mod racing_operand_corpus;
 mod recv_type;
+mod repl_block_captures;
 mod repl_cached_binding_corpus;
 mod residual_dynamic_sends;
 mod return_threading_construct;

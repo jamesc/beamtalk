@@ -59,7 +59,6 @@ fn test_meta_type_params_in_meta_map() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -89,7 +88,6 @@ fn test_meta_superclass_type_args_in_meta_map() {
     let output = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -127,7 +125,6 @@ fn test_meta_provenance_keys_emitted_when_supplied() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         provenance,
     )
@@ -163,7 +160,6 @@ fn test_meta_provenance_keys_absent_by_default() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     )
@@ -191,7 +187,6 @@ fn test_meta_provenance_version_only_when_otp_unknown() {
     let output = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         provenance,
@@ -222,7 +217,6 @@ fn test_meta_type_params_empty_for_non_generic() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -246,7 +240,6 @@ fn test_meta_map_includes_package_name() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         Some("my_counter"),
         MetaProvenance::default(),
@@ -272,7 +265,6 @@ fn test_meta_map_package_none_without_package() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -296,7 +288,6 @@ fn test_meta_map_includes_kind_actor() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -322,7 +313,6 @@ fn test_meta_map_includes_kind_value() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -367,7 +357,6 @@ fn test_meta_map_visibility_public_by_default() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -392,7 +381,6 @@ fn test_meta_map_visibility_internal() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -658,7 +646,6 @@ fn test_meta_omits_shape_version_when_undeclared() {
         &class,
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -685,7 +672,6 @@ fn test_meta_emits_declared_shape_version() {
         &class,
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -709,7 +695,6 @@ fn test_meta_emits_shape_migrations_table_sorted_by_version() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         &class,
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -740,7 +725,6 @@ fn test_meta_shape_migrations_excludes_non_matching_class_methods() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         &class,
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -778,7 +762,6 @@ fn test_meta_map_emits_initialize_assigns() {
         class,
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -796,7 +779,6 @@ fn test_meta_map_initialize_assigns_empty_without_initialize() {
     let doc = CoreErlangGenerator::build_meta_map_doc(
         &class,
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -823,7 +805,6 @@ fn test_meta_map_initialize_assigns_excludes_conditionally_assigned_slot() {
         class,
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     );
@@ -843,7 +824,6 @@ fn test_meta_process_bound_class_selectors_emitted_from_the_rust_list() {
     let output = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -867,7 +847,6 @@ fn test_meta_carries_no_tier2_keys() {
     let output = CoreErlangGenerator::build_meta_map_doc(
         module.classes.first().unwrap(),
         &module,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -896,7 +875,6 @@ fn test_meta_caller_safe_class_primitives_lists_only_primitive_signal_bodies() {
         module.classes.first().unwrap(),
         &module,
         false,
-        false,
         None,
         MetaProvenance::default(),
     )
@@ -918,7 +896,6 @@ fn test_meta_caller_safe_class_primitives_lists_only_primitive_signal_bodies() {
         other.classes.first().unwrap(),
         &other,
         false,
-        false,
         None,
         MetaProvenance::default(),
     )
@@ -932,7 +909,6 @@ fn test_meta_caller_safe_class_primitives_lists_only_primitive_signal_bodies() {
     let output = CoreErlangGenerator::build_meta_map_doc(
         plain.classes.first().unwrap(),
         &plain,
-        false,
         false,
         None,
         MetaProvenance::default(),
@@ -968,13 +944,8 @@ fn test_meta_synthesized_value_methods_agree_with_hierarchy() {
         let auto = compute_auto_slot_methods(class);
         let instance =
             CoreErlangGenerator::meta_instance_method_entries(class, &module, auto.as_ref(), false);
-        let class_side = CoreErlangGenerator::meta_class_method_entries(
-            class,
-            &module,
-            auto.as_ref(),
-            false,
-            false,
-        );
+        let class_side =
+            CoreErlangGenerator::meta_class_method_entries(class, &module, auto.as_ref(), false);
         let check =
             |methods: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo],
              entries: &[MethodInfoEntry]| {
@@ -1051,7 +1022,6 @@ fn test_meta_map_emits_has_dynamic_field_writer() {
         CoreErlangGenerator::build_meta_map_doc(
             class,
             &module,
-            false,
             false,
             None,
             MetaProvenance::default(),

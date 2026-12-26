@@ -921,6 +921,24 @@ fn collect_method_directives(
     collect_directives_from_exprs(&method.body, directives);
 }
 
+/// Collects the `@expect` above each `uses:` line, which targets that line.
+fn collect_use_directives(
+    uses: &[crate::ast::ProtocolUse],
+    directives: &mut Vec<ExpectDirectiveEntry>,
+) {
+    for use_line in uses {
+        if let Some((ref cats, ref reason, expect_span)) = use_line.expect {
+            directives.push((
+                cats.clone(),
+                reason.clone(),
+                expect_span,
+                use_line.span,
+                false,
+            ));
+        }
+    }
+}
+
 /// Applies the `@expect` directives written inside the provided methods of
 /// `protocols` to the flattened-provision diagnostics of those protocols.
 ///
@@ -1006,6 +1024,7 @@ fn apply_expect_directives_impl(
                 ));
             }
         }
+        collect_use_directives(&class.uses, &mut directives);
         for method in class.methods.iter().chain(class.class_methods.iter()) {
             collect_method_directives(method, &mut directives);
         }
@@ -1310,6 +1329,20 @@ mod tests {
             ),
         );
         assert!(out.is_empty(), "{out:?}");
+    }
+
+    /// An `@expect` above a `uses:` line applies to it (BT-7123).
+    #[test]
+    fn an_expect_above_a_uses_line_suppresses_its_diagnostics() {
+        let source = "Object subclass: A\n  @expect dnu\n  uses: P\n";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let mut diagnostics = vec![Diagnostic {
+            span: module.classes[0].uses[0].span,
+            ..dnu_diagnostic(Severity::Hint)
+        }];
+        apply_expect_directives(&module, &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     /// Without the types of Erlang functions, a directive that a type-derived

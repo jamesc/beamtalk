@@ -5,6 +5,9 @@
 // migrated like any other. The option is read when an actor starts, so a reload
 // that changes it applies to the actors started after the reload.
 
+:load stdlib/test/fixtures/wait.bt
+// => Loaded: Wait
+
 :load stdlib/test/fixtures/hibernate_probe.bt
 // => Loaded: HibernateProbe
 

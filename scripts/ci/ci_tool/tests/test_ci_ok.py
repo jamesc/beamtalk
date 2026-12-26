@@ -177,7 +177,10 @@ class Structure(unittest.TestCase):
 
 
 class BuildOnce(unittest.TestCase):
-    """BT-6090 (ADR 0159 step B): one `build` job, and every job that tests a download needs it."""
+    """BT-6090 (ADR 0159 step B): `build`, and every job that tests a download needs it.
+
+    BT-6158: `build-rust-tests` makes the nextest archive beside it, for the jobs that run it.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -185,16 +188,20 @@ class BuildOnce(unittest.TestCase):
         cls.consumers = sorted(
             n for n, j in cls.jobs.items() if "build" in c.needs_of(j) and n not in ("ci-ok",)
         )
+        cls.rust_consumers = [n for n in cls.consumers if "build-rust-tests" in c.needs_of(cls.jobs[n])]
 
     def test_build_is_needed_by_ci_ok_and_gated_on_code(self):
-        self.assertIn("build", c.needs_of(self.jobs["ci-ok"]))
-        self.assertEqual(self.jobs["build"]["if"], "needs.changes.outputs.code == 'true'")
-        self.assertEqual(c.needs_of(self.jobs["build"]), ["changes"])
+        for name in ("build", "build-rust-tests"):
+            self.assertIn(name, c.needs_of(self.jobs["ci-ok"]))
+            self.assertEqual(self.jobs[name]["if"], "needs.changes.outputs.code == 'true'")
+            self.assertEqual(c.needs_of(self.jobs[name]), ["changes"])
 
     def test_the_jobs_that_test_a_download_are_the_expected_ones_and_ci_ok_needs_each(self):
         self.assertEqual(self.consumers, [
             "test-beam", "test-integration-a", "test-integration-b", "test-runtime", "test-rust",
         ])
+        # The BEAM suites, the longest chain, do not wait for the Rust test targets.
+        self.assertEqual(self.rust_consumers, ["test-integration-a", "test-integration-b", "test-rust"])
         for name in self.consumers:
             self.assertIn(name, c.needs_of(self.jobs["ci-ok"]), name)
 
@@ -214,6 +221,13 @@ class BuildOnce(unittest.TestCase):
             run[name]["result"] = "skipped"
         red = ["build: failure"] + [f"{n}: skipped" for n in self.consumers]
         self.assertEqual(c.verdict(run, self.jobs), sorted(red))
+        # Only the Rust test build failed: the BEAM suites ran, and the run is red all the same.
+        half = {**run, "build": {"result": "success"}, "build-rust-tests": {"result": "failure"}}
+        half.update({n: {"result": "skipped" if n in self.rust_consumers else "success"} for n in self.consumers})
+        self.assertEqual(
+            c.verdict(half, self.jobs),
+            sorted(["build-rust-tests: failure"] + [f"{n}: skipped" for n in self.rust_consumers]),
+        )
         # A cancelled build (a superseded run) is red the same way.
         run["build"]["result"] = "cancelled"
         self.assertIn("build: cancelled", c.verdict(run, self.jobs))

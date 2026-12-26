@@ -70,6 +70,7 @@ impl CoreErlangGenerator {
             CodeGenError::Internal("supervisor module must have a class".to_string())
         })?;
         self.set_class_identity(Some(ClassIdentity::new(&class.name.name)));
+        self.start_assumptions();
         // Record field declared types so `self.<field>`
         // comparisons/arithmetic on object-typed fields dispatch here too,
         // consistent with value-type and actor modules.
@@ -161,8 +162,8 @@ impl CoreErlangGenerator {
         // superclass/0, __beamtalk_meta/0, register_class/0
         docs.push(self.generate_superclass_function(module));
         docs.push(Document::Str("\n"));
-        docs.push(self.generate_meta_function(module, false));
-        docs.push(self.generate_register_class(module, false));
+        docs.push(self.generate_meta_function(module));
+        docs.push(self.generate_register_class(module));
 
         Ok(super::module_shell::core_module(
             module_name.to_string(),

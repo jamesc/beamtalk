@@ -18,6 +18,20 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 
 %% logger handler callback (the capture handler below)
 -export([log/2]).
+%% run in the peer node of `stdout_test_/0`
+-export([print_many/1, print_past_failures/0]).
+%% run in the peers of `remote_leader_test_/0`
+-export([
+    start_leader/0,
+    start_mute_leader/0,
+    print_under/2,
+    led_from_beside_others/1,
+    print_with_no_room_to_spawn/1,
+    led_from/2,
+    print_each/1,
+    print_in_order/1,
+    print_unicode/1
+]).
 
 -define(CAPTURE, beamtalk_transcript_facade_capture).
 
@@ -233,8 +247,7 @@ dead_stream_falls_back() ->
 
 handler_installed() ->
     {ok, Config} = logger:get_handler_config(beamtalk_transcript_log),
-    ?assertEqual(logger_std_h, maps:get(module, Config)),
-    ?assertEqual(#{type => standard_io}, maps:with([type], maps:get(config, Config))),
+    ?assertEqual(beamtalk_transcript_handler, maps:get(module, Config)),
     ?assertEqual(stop, maps:get(filter_default, Config)),
     ?assertMatch(
         {logger_formatter, #{template := [msg, "\n"]}}, maps:get(formatter, Config)
@@ -259,3 +272,347 @@ flush_returns_ok() ->
     %% The harness flushes every std handler, including the transcript one,
     %% before it halts the node.
     ?assertEqual(ok, beamtalk_script_harness:flush_loggers()).
+
+%%% ============================================================================
+%%% What reaches stdout (BT-7140)
+%%%
+%%% In a node of its own, where a process of the test takes the place of `user`:
+%%% it decides when a write is answered and how, on every platform.
+%%% ============================================================================
+
+-define(LINES, 3000).
+
+stdout_test_() ->
+    {setup, fun start_peer/0, fun peer:stop/1, fun(Peer) ->
+        [
+            {"every line arrives in order, each written before the next is printed", fun() ->
+                Expected = [line(N) || N <- lists:seq(1, ?LINES)],
+                ?assertEqual({Expected, 0}, peer:call(Peer, ?MODULE, print_many, [?LINES]))
+            end},
+            {"a write that fails loses only its own line", fun() ->
+                ?assertEqual(
+                    [<<"refused\n">>, <<"unanswered\n">>, <<"after\n">>],
+                    peer:call(Peer, ?MODULE, print_past_failures, [])
+                )
+            end},
+            {"ordinary log messages keep their overload protection", fun() ->
+                {ok, #{module := Module, config := Config}} =
+                    peer:call(Peer, logger, get_handler_config, [default]),
+                ?assertEqual(logger_std_h, Module),
+                ?assertMatch(#{burst_limit_enable := true, drop_mode_qlen := 200}, Config)
+            end}
+        ]
+    end}.
+
+start_peer() ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        name => peer:random_name("bt7140"),
+        connection => standard_io,
+        args => lists:append([["-pa", P] || P <- code:get_path()]),
+        wait_boot => 60000
+    }),
+    ok = peer:call(Peer, beamtalk_logging_config, install_transcript_handler, []),
+    Peer.
+
+line(N) ->
+    <<"line ", (integer_to_binary(N))/binary, "\n">>.
+
+%% Prints `Count` lines from another process. Answers what `user` was asked to
+%% write, and the most requests that waited behind the one it was answering.
+print_many(Count) ->
+    as_user(fun() ->
+        {_, Ref} = spawn_monitor(fun() ->
+            [beamtalk_transcript_facade:showCr(string:trim(line(N))) || N <- lists:seq(1, Count)]
+        end),
+        answer_until_down(Ref, [], 0)
+    end).
+
+answer_until_down(Ref, Written, MaxWaiting) ->
+    receive
+        {io_request, From, ReplyAs, Request} ->
+            {message_queue_len, Waiting} = process_info(self(), message_queue_len),
+            From ! {io_reply, ReplyAs, ok},
+            answer_until_down(Ref, [text(Request) | Written], max(Waiting, MaxWaiting));
+        {'DOWN', Ref, process, _, normal} ->
+            {lists:reverse(Written), MaxWaiting}
+    end.
+
+%% One line for each way a write can fail, then one that can be written.
+print_past_failures() ->
+    %% There is no `user`.
+    as_user(fun() ->
+        unregister(user),
+        nil = beamtalk_transcript_facade:showCr(<<"nowhere">>)
+    end),
+    [
+        %% It refuses the text.
+        show_to_user({error, {no_translation, unicode, latin1}}, <<"refused">>),
+        %% It ends before it answers.
+        show_to_user(none, <<"unanswered">>),
+        show_to_user(ok, <<"after">>)
+    ].
+
+%% Prints `Text` while `user` is a process that handles one write with `Reply`.
+%% Answers what that process was asked to write.
+show_to_user(Reply, Text) ->
+    as_user(fun() ->
+        {_, Ref} = spawn_monitor(fun() -> nil = beamtalk_transcript_facade:showCr(Text) end),
+        receive
+            {io_request, _From, _ReplyAs, Request} when Reply =:= none ->
+                text(Request);
+            {io_request, From, ReplyAs, Request} ->
+                From ! {io_reply, ReplyAs, Reply},
+                receive
+                    {'DOWN', Ref, process, _, normal} -> text(Request)
+                end;
+            {'DOWN', Ref, process, _, _} ->
+                nothing_written
+        end
+    end).
+
+text({put_chars, unicode, Chars}) ->
+    unicode:characters_to_binary(Chars).
+
+%% Runs `Fun` in a process that is registered as `user` meanwhile.
+as_user(Fun) ->
+    Self = self(),
+    User = whereis(user),
+    unregister(user),
+    {Pid, Ref} = spawn_monitor(fun() ->
+        register(user, self()),
+        Self ! {self(), Fun()}
+    end),
+    Result =
+        receive
+            {Pid, Answer} ->
+                erlang:demonitor(Ref, [flush]),
+                {ok, Answer};
+            {'DOWN', Ref, process, _, Reason} ->
+                {error, Reason}
+        end,
+    beamtalk_test_wait:until(fun() -> whereis(user) =:= undefined end),
+    register(user, User),
+    {ok, Value} = Result,
+    Value.
+
+%%% ============================================================================
+%%% A process whose group leader is on another node (BT-7143)
+%%%
+%%% The program's node and the leader's are peers. The leader is a process that
+%%% records what it is asked to write. `logger_proxy`, OTP's route between the
+%%% two, drops events once very many wait, so the lines must not take it.
+%%%
+%%% The two are connected first, as they are for any program: a process has a
+%%% leader on another node because that node started it. They come from
+%%% `beamtalk_dist_test_helper`, which names them on `localhost` with a shared
+%%% cookie: the machine's own host name need not resolve.
+%%% ============================================================================
+
+remote_leader_test_() ->
+    %% Every peer is booted here: a boot can outlast a test's own time limit.
+    {setup,
+        fun() ->
+            {Program, _} = start_dist_peer(),
+            {Leader, LeaderNode} = start_dist_peer(),
+            {Small, _} = start_dist_peer(beamtalk_test_process_limit:peer_args()),
+            {Gone, _} = start_dist_peer(),
+            true = peer:call(Program, net_kernel, connect_node, [LeaderNode]),
+            true = peer:call(Small, net_kernel, connect_node, [LeaderNode]),
+            {Program, Leader, Small, Gone}
+        end,
+        fun({Program, Leader, Small, Gone}) ->
+            %% `Gone` was stopped by its test; stopping it again does nothing.
+            [beamtalk_dist_test_helper:stop_peer(Peer) || Peer <- [Program, Leader, Small, Gone]]
+        end,
+        fun({Program, Leader, Small, Gone}) ->
+            Expected = [line(N) || N <- lists:seq(1, ?LINES)],
+            LedFrom = fun(Printer) ->
+                Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                peer:call(Program, ?MODULE, led_from, [Pid, Printer])
+            end,
+            [
+                {"every line of many processes at once reaches the leader", fun() ->
+                    ?assertEqual(lists:sort(Expected), lists:sort(LedFrom(print_each)))
+                end},
+                {"the lines of one process reach the leader in order", fun() ->
+                    ?assertEqual(Expected, LedFrom(print_in_order))
+                end},
+                {"text outside latin-1 arrives as printed", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    ?assertEqual(
+                        [<<"é λ 🙂\n"/utf8>>],
+                        peer:call(Program, ?MODULE, led_from, [Pid, print_unicode])
+                    )
+                end},
+                {"a leader that does not answer does not hold the printing process", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_mute_leader, []),
+                    ?assertEqual(
+                        printed, peer:call(Program, ?MODULE, print_under, [Pid, print_unicode])
+                    )
+                end},
+                {"a line that cannot be sent leaves the handler installed", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    ?assertMatch(
+                        {ok, _}, peer:call(Small, ?MODULE, print_with_no_room_to_spawn, [Pid])
+                    )
+                end},
+                {"only the lines of processes the leader leads reach it", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    ?assertEqual(
+                        [<<"é λ 🙂\n"/utf8>>],
+                        peer:call(Program, ?MODULE, led_from_beside_others, [Pid])
+                    )
+                end},
+                {"with another module as transcript handler OTP's route is kept", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    Metadata = peer:call(Program, erlang, apply, [
+                        fun() ->
+                            true = group_leader(Pid, self()),
+                            ok = logger:remove_handler(beamtalk_transcript_log),
+                            ok = logger:add_handler(beamtalk_transcript_log, logger_std_h, #{}),
+                            try
+                                beamtalk_logging_config:transcript_leader_metadata()
+                            after
+                                ok = logger:remove_handler(beamtalk_transcript_log),
+                                ok = beamtalk_logging_config:install_transcript_handler()
+                            end
+                        end,
+                        []
+                    ]),
+                    ?assertEqual(#{}, Metadata)
+                end},
+                {"a leader whose node is gone is not written to", fun() ->
+                    Pid = peer:call(Gone, ?MODULE, start_leader, []),
+                    GoneNode = node(Pid),
+                    true = peer:call(Program, net_kernel, connect_node, [GoneNode]),
+                    beamtalk_dist_test_helper:stop_peer(Gone),
+                    %% A process that lives on keeps that leader, and prints.
+                    ?assertEqual(
+                        printed, peer:call(Program, ?MODULE, print_under, [Pid, print_unicode])
+                    ),
+                    Metadata = peer:call(Program, erlang, apply, [
+                        fun() ->
+                            beamtalk_test_wait:until(fun() ->
+                                not lists:member(GoneNode, nodes(connected))
+                            end),
+                            true = group_leader(Pid, self()),
+                            beamtalk_logging_config:transcript_leader_metadata()
+                        end,
+                        []
+                    ]),
+                    ?assertEqual(#{}, Metadata)
+                end}
+            ]
+        end}.
+
+%% A node other peers can connect to, with the transcript handler installed.
+%% The helper's peers log from `warning` up; `Transcript` logs at `notice`.
+start_dist_peer() ->
+    start_dist_peer([]).
+
+start_dist_peer(ErlArgs) ->
+    {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt7143", #{extra_args => ErlArgs}),
+    ok = peer:call(Peer, logger, set_primary_config, [level, notice]),
+    ok = peer:call(Peer, beamtalk_logging_config, install_transcript_handler, []),
+    {Peer, Node}.
+
+%% An io server that records each write until it is asked for them.
+start_leader() ->
+    spawn(fun() -> record_writes([]) end).
+
+record_writes(Written) ->
+    receive
+        {io_request, From, ReplyAs, Request} ->
+            From ! {io_reply, ReplyAs, ok},
+            record_writes([text(Request) | Written]);
+        {written, From} ->
+            From ! {written, lists:reverse(Written)}
+    end.
+
+%% An io server that takes requests and answers none, as one does whose own
+%% reader has stopped reading.
+start_mute_leader() ->
+    spawn(fun Mute() ->
+        receive
+            {io_request, _, _, _} -> Mute()
+        end
+    end).
+
+%% Runs `Printer` in a process that `Leader` leads, and waits for it to end.
+print_under(Leader, Printer) ->
+    {_, Ref} = spawn_monitor(fun() ->
+        true = group_leader(Leader, self()),
+        ?MODULE:Printer(?LINES)
+    end),
+    receive
+        {'DOWN', Ref, process, _, normal} -> printed
+    end.
+
+%% Prints one line that `Leader` leads while the process table is full, and
+%% answers the transcript handler's configuration afterwards.
+print_with_no_room_to_spawn(Leader) ->
+    Own = group_leader(),
+    true = group_leader(Leader, self()),
+    try
+        {none, Config} = beamtalk_test_process_limit:at_limit(0, fun() -> none end, fun(none) ->
+            nil = show_line(1),
+            logger:get_handler_config(beamtalk_transcript_log)
+        end),
+        Config
+    after
+        true = group_leader(Own, self())
+    end.
+
+%% `led_from/2` while a process that `Leader` does not lead prints as well.
+led_from_beside_others(Leader) ->
+    nil = show_line(1),
+    led_from(Leader, print_unicode).
+
+%% Prints with `Printer`, in processes that `Leader` leads, and answers what the
+%% leader was asked to write. This node's own copy goes to a `user` that only
+%% records it.
+led_from(Leader, Printer) ->
+    User = whereis(user),
+    true = unregister(user),
+    true = register(user, start_leader()),
+    try
+        {_, Ref} = spawn_monitor(fun() ->
+            true = group_leader(Leader, self()),
+            ?MODULE:Printer(?LINES)
+        end),
+        receive
+            {'DOWN', Ref, process, _, Reason} -> normal = Reason
+        end,
+        LeaderRef = monitor(process, Leader),
+        Leader ! {written, self()},
+        receive
+            {written, Written} -> Written;
+            {'DOWN', LeaderRef, process, _, Down} -> error({leader_ended, Down})
+        end
+    after
+        true = unregister(user),
+        true = register(user, User)
+    end.
+
+print_each(Count) ->
+    Refs = [
+        element(2, spawn_monitor(fun() -> nil = show_line(N) end))
+     || N <- lists:seq(1, Count)
+    ],
+    lists:foreach(
+        fun(Ref) ->
+            receive
+                {'DOWN', Ref, process, _, normal} -> ok
+            end
+        end,
+        Refs
+    ).
+
+print_in_order(Count) ->
+    lists:foreach(fun(N) -> nil = show_line(N) end, lists:seq(1, Count)).
+
+show_line(N) ->
+    beamtalk_transcript_facade:showCr(string:trim(line(N))).
+
+print_unicode(_Count) ->
+    nil = beamtalk_transcript_facade:showCr(<<"é λ 🙂"/utf8>>).

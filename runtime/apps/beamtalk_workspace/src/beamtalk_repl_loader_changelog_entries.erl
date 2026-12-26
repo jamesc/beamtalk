@@ -45,13 +45,14 @@ fails. Each entry kind passes its own span resolver as a fun.
     %% the loader's exports).
     class_source_file/1,
     classify_source_file/1,
+    loading_from_file/3,
     no_source_reason/1,
     class_module/1,
     %% Shared helpers the loader also uses outside ChangeLog emission.
     method_selector_binary/1,
     method_source_binary/1,
     patch_side/1,
-    match_trailing_newline/2,
+    drop_in/5,
     sibling_method_indent/1,
     sibling_method_indent/2
 ]).
@@ -367,6 +368,114 @@ method_text_before(ClassNameBin, Selector, Side, ClassSource) ->
         "Could not read the text of a method before its edit (the edit goes on)",
         #{class => ClassNameBin, selector => SelectorBin}
     ).
+
+-doc """
+Run `Load`, which loads the file at `Path` as it is on disk, and retire the unsaved edits
+that this replaced, when a flush never writes that file (BT-7089): it is outside the
+project. They say nothing about the class any more, and an undo must not go back to them.
+The user is told which. They stay in the log.
+
+An edit that a flush can still write to a file of the project stays pending. So does a
+rename: it changed other classes too, which this load leaves as they are.
+
+The loaded classes also get the new names of renamed classes
+(`beamtalk_repl_loader_renamed`, BT-7146). `Author` is who loads the file.
+
+To be called inside the edit that loads the file, so that no edit made after the load is
+retired.
+""".
+-spec loading_from_file(string(), beamtalk_refactor_support:author(), fun(() -> Result)) ->
+    Result.
+loading_from_file(Path, Author, Load) ->
+    Result = Load(),
+    File = beamtalk_native_text:from_native(Path),
+    maybe
+        ok ?= element(1, Result),
+        Names = [
+            Name
+         || #{name := ClassName} <- element(2, Result),
+            Name <- [unicode:characters_to_binary(ClassName)],
+            %% The load of a protocol also answers its users, from other files.
+            is_class_of_file(Name, Path)
+        ],
+        ok = beamtalk_repl_loader_renamed:after_load(Names, Author),
+        {not_flushable, _} ?= classify_source_file(File),
+        ok = retire_replaced_edits(Names, Path)
+    else
+        _ -> ok
+    end,
+    Result.
+
+-spec is_class_of_file(binary(), string()) -> boolean().
+is_class_of_file(Name, Path) ->
+    case class_source_file(Name) of
+        nil ->
+            false;
+        File ->
+            beamtalk_workspace_file:same_file(beamtalk_native_text:to_native(File), Path) =:= true
+    end.
+
+-spec retire_replaced_edits([binary()], string()) -> ok.
+retire_replaced_edits(Names, Path) ->
+    Replaced = [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        lists:member(beamtalk_workspace_changelog:entry_class(E), Names),
+        not beamtalk_workspace_changelog:entry_flushable(E),
+        not lists:member(
+            beamtalk_workspace_changelog:entry_kind(E), ['rename-class', 'rename-method']
+        )
+    ],
+    Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Replaced],
+    case beamtalk_workspace_changelog:retire_entries(Seqs) of
+        ok when Replaced =:= [] ->
+            ok;
+        ok ->
+            note_replaced(Replaced, Path, <<"They are no longer in `Workspace changes`">>);
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "The edits that a load replaced could not be retired",
+                #{seqs => Seqs, reason => Reason, domain => [beamtalk, runtime]}
+            ),
+            note_replaced(
+                Replaced,
+                Path,
+                <<
+                    "The ChangeLog could not be written, so they still show in "
+                    "`Workspace changes`: load the file again"
+                >>
+            )
+    end.
+
+-spec note_replaced([beamtalk_workspace_changelog:entry()], string(), binary()) -> ok.
+note_replaced(Replaced, Path, Outcome) ->
+    %% The newest edit of each method or class says what there was.
+    Newest = maps:from_list([{beamtalk_workspace_changelog:shadow_key(E), E} || E <- Replaced]),
+    Names = lists:usort([
+        beamtalk_workspace_changelog:entry_name(E)
+     || E <- maps:values(Newest), not is_undone(E)
+    ]),
+    beamtalk_refactor_support:note_warnings([
+        iolist_to_binary([
+            <<"Loading ">>,
+            beamtalk_native_text:from_native(Path),
+            <<" replaced these unsaved edits: ">>,
+            lists:join(<<", ">>, Names),
+            <<". ">>,
+            Outcome
+        ])
+     || Names =/= []
+    ]).
+
+%% Whether an entry changed nothing: an undo is an edit too.
+-spec is_undone(beamtalk_workspace_changelog:entry()) -> boolean().
+is_undone(Entry) ->
+    case beamtalk_workspace_changelog:edit_bodies(Entry) of
+        {ok, Before, After} ->
+            element(1, beamtalk_workspace_changelog_views:body_delta(Before, After));
+        error ->
+            false
+    end.
 
 -doc "Whether a project file, which a flush can write, holds the class now.".
 -spec has_project_file(binary()) -> boolean().
@@ -801,7 +910,7 @@ class_module(ClassNameBin) ->
 resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource) ->
     case beamtalk_compiler:resolve_method_span(DiskSource, ClassNameBin, SelectorBin, Side) of
         {ok, Span, PrevSource} ->
-            store_disk_shaped_entry(Base, SourceFile, Span, PrevSource);
+            store_disk_shaped_entry(Base, SourceFile, DiskSource, Span, PrevSource);
         {error, selector_not_found, _Message} ->
             %% Selector absent on disk (a brand-new method added live) is normal:
             %% record a flushable entry with no prev span — a later flush inserts
@@ -913,22 +1022,18 @@ strip_leading_ws(Bin) ->
 %% downgrade to memory-only rather than store a column-0 body that flush would
 %% splice into an indented region and corrupt the file.
 -spec store_disk_shaped_entry(
-    map(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
+    map(), binary(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
 ) -> map().
-store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSource) ->
+store_disk_shaped_entry(
+    #{source := Canonical} = Base, SourceFile, DiskSource, Span, PrevSource
+) ->
     %% Reshape via the compiler port (re-layout in the shape of the replaced text),
     %% so `source_ref == disk[span]' even for width-sensitive methods a pure shift
     %% would reformat. The port is already up (the patch was just compiled through
     %% it); a transient failure downgrades to memory-only rather than store a
     %% column-0 body flush would splice into an indented region and corrupt it.
-    case beamtalk_compiler:reshape_method_source(Canonical, PrevSource, SourceFile) of
-        {ok, Reindented} ->
-            %% The disk byte-span ends in a trailing newline unless the method is
-            %% the last line of the file with no terminator (ADR 0082). Match that
-            %% trailing-newline state on the reshaped body — regardless of whether
-            %% the canonical body carries its own — so the splice is a true drop-in
-            %% and never glues the next line or leaves a stray blank one.
-            DiskShaped = match_trailing_newline(Reindented, PrevSource),
+    case drop_in(Canonical, DiskSource, Span, PrevSource, SourceFile) of
+        {ok, DiskShaped} ->
             Base#{
                 source => DiskShaped,
                 flushable => true,
@@ -952,16 +1057,109 @@ store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSou
             Base#{flushable => false, not_flushable_reason => <<"reindent_failed">>}
     end.
 
-%% Make `Source''s trailing-newline state match `Reference''s: append a single
-%% `\n' when the reference ends in one and the source does not; strip trailing
-%% `\n's when the reference has none (the clamped-at-EOF last-method case). Keeps
-%% the reshaped body a true drop-in for the disk slice it replaces.
--spec match_trailing_newline(binary(), binary()) -> binary().
-match_trailing_newline(Source, Reference) ->
-    case ends_with_newline(Reference) of
-        true -> beamtalk_workspace_reshape:ensure_trailing_newline(Source);
-        false -> beamtalk_workspace_reshape:strip_trailing_newlines(Source)
+-doc """
+The method in `MethodSource`, laid out to take the place of `Replaced`, the text of the
+definition at `Span` of `Text`: with its indentation, its `Thing >>` header if it has one,
+and its trailing newline, which only the last line of a file can lack (ADR 0082).
+
+A definition that shares its line with others gets lines of its own (BT-7141). A comment in
+the new text would otherwise take in what follows, or not belong to the method. What follows
+it goes on in a line with the same indentation: with less, the parser would take the line
+after that for a part of it.
+""".
+-spec drop_in(
+    binary(),
+    binary(),
+    #{start := non_neg_integer(), 'end' := non_neg_integer()},
+    binary(),
+    binary() | undefined
+) -> {ok, binary()} | {error, atom(), binary()}.
+drop_in(MethodSource, Text, #{start := Start, 'end' := End}, Replaced, SourceFile) ->
+    <<Before:Start/binary, _:(End - Start)/binary, After/binary>> = Text,
+    LineBefore = lists:last(binary:split(Before, <<"\n">>, [global])),
+    IsFirst = strip_leading_ws(LineBefore) =:= <<>>,
+    Indent =
+        case IsFirst of
+            true -> <<LineBefore/binary, (beamtalk_workspace_reshape:leading_ws(Replaced))/binary>>;
+            false -> shared_line_indent(Before, Replaced, After)
+        end,
+    Shape = <<Indent/binary, (strip_leading_ws(Replaced))/binary>>,
+    IsShared = not IsFirst orelse not (ends_with_newline(Replaced) orelse at_line_end(After)),
+    maybe
+        {ok, Shaped} ?= beamtalk_compiler:reshape_method_source(MethodSource, Shape, SourceFile),
+        %% An undone change leaves the line as it is.
+        false ?= IsShared andalso is_same_method(Shaped, Shape, SourceFile) andalso {ok, Replaced},
+        Own =
+            case IsFirst of
+                true ->
+                    binary:part(
+                        Shaped, byte_size(LineBefore), byte_size(Shaped) - byte_size(LineBefore)
+                    );
+                false ->
+                    <<"\n", Shaped/binary>>
+            end,
+        {ok,
+            case {ends_with_newline(Replaced), at_line_end(After)} of
+                {true, _} ->
+                    beamtalk_workspace_reshape:ensure_trailing_newline(Own);
+                {false, true} ->
+                    beamtalk_workspace_reshape:strip_trailing_newlines(Own);
+                {false, false} ->
+                    <<
+                        (beamtalk_workspace_reshape:ensure_trailing_newline(Own))/binary,
+                        Indent/binary
+                    >>
+            end}
     end.
+
+%% Whether two texts of a method differ only in layout.
+-spec is_same_method(binary(), binary(), binary() | undefined) -> boolean().
+is_same_method(A, B, SourceFile) ->
+    case
+        {
+            beamtalk_compiler:reshape_method_source(A, <<>>, SourceFile),
+            beamtalk_compiler:reshape_method_source(B, <<>>, SourceFile)
+        }
+    of
+        {{ok, BareA}, {ok, BareB}} -> string:trim(BareA) =:= string:trim(BareB);
+        _ -> false
+    end.
+
+%% The indentation of a definition that gets a line of its own between `Before` and `After`:
+%% that of the members of its class. The line that it stood on can be one of a long body,
+%% which is indented deeper, and there the parser takes an `@expect` for a part of the body.
+%% So it is the least indented line with a `=>` since the last line without indentation (a
+%% header). When the members before it are all on the header's line, the lines below have it.
+%% A definition written outside its class (`Thing >> size => ...`) has none.
+-spec shared_line_indent(binary(), binary(), binary()) -> binary().
+shared_line_indent(_Before, <<C, _/binary>>, _After) when C >= $A, C =< $Z ->
+    <<>>;
+shared_line_indent(Before, _Replaced, After) ->
+    Lines = [
+        Line
+     || Line <- lists:reverse(binary:split(Before, <<"\n">>, [global])),
+        not is_comment_or_blank(string:trim(Line))
+    ],
+    Indents = [
+        beamtalk_workspace_reshape:leading_ws(Line)
+     || Line <- lists:takewhile(
+            fun(Line) -> beamtalk_workspace_reshape:leading_ws(Line) =/= <<>> end, Lines
+        ),
+        binary:match(Line, <<"=>">>) =/= nomatch
+    ],
+    case lists:sort(fun(A, B) -> byte_size(A) =< byte_size(B) end, Indents) of
+        [Least | _] ->
+            Least;
+        [] ->
+            [_RestOfLine | Below] = binary:split(After, <<"\n">>),
+            sibling_method_indent(iolist_to_binary(Below))
+    end.
+
+-spec at_line_end(binary()) -> boolean().
+at_line_end(<<>>) -> true;
+at_line_end(<<"\n", _/binary>>) -> true;
+at_line_end(<<"\r\n", _/binary>>) -> true;
+at_line_end(_) -> false.
 
 -spec ends_with_newline(binary()) -> boolean().
 ends_with_newline(<<>>) -> false;

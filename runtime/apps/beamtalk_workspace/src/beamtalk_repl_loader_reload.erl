@@ -92,8 +92,25 @@ reload_class_file_impl(Path, ExpectedClassName, BatchOpts) ->
                     {error, {read_error, Reason}};
                 {ok, SourceBin} ->
                     case beamtalk_repl_loader_support:decode_source(SourceBin) of
-                        {ok, Source} -> reload_source(Source, Path, ExpectedClassName, BatchOpts);
-                        {error, Reason} -> {error, {read_error, Reason}}
+                        {ok, Source} ->
+                            Author = beamtalk_refactor_support:current_author_context(),
+                            beamtalk_repl_loader_support:run_edit_of(
+                                reload_subject(ExpectedClassName, Path),
+                                fun() ->
+                                    beamtalk_repl_loader_changelog_entries:loading_from_file(
+                                        Path,
+                                        Author,
+                                        fun() ->
+                                            reload_source(
+                                                Source, Path, ExpectedClassName, BatchOpts
+                                            )
+                                        end
+                                    )
+                                end,
+                                fun(Refusal) -> {error, Refusal} end
+                            );
+                        {error, Reason} ->
+                            {error, {read_error, Reason}}
                     end
             end
     end.

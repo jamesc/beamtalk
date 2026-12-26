@@ -858,6 +858,7 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     make_releasable(project.path());
     add_exiter_class(project.path());
     cli_common::add_log_main_class(project.path());
+    cli_common::add_many_lines_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -885,6 +886,13 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_output(&logged);
+
+    // BT-7140
+    let many = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1many")
+        .args(["eval", "ManyLines go"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_many_lines(&many);
 
     // BT-7004: with no stdin the entry reads end of input, and what it prints
     // after that is not lost.
@@ -1535,9 +1543,11 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
 
     // BT-6934: what the entry logs is in the node's log, redacted, and not
     // among the entry's output (`crash` ends when it reads the end of stdin).
+    // What it prints is output, through `Console` (`go`) or `Transcript`
+    // (`goTraced`, BT-7143).
     assert_eq!(rpc_out("LogMain go"), "done\nnil");
     assert_eq!(rpc_out("LogMain crash"), "nil");
-    assert_eq!(rpc_out("LogMain goTraced"), "nil");
+    assert_eq!(rpc_out("LogMain goTraced"), "done\nnil");
 
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
     // private cookie home and restores `HOME` before the shell connects. Feed

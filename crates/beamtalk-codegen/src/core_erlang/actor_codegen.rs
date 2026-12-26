@@ -73,6 +73,9 @@ impl CoreErlangGenerator {
         // Set context to Actor for this module
         self.context = CodeGenContext::Actor;
         self.setup_class_identity(module);
+        if !module.classes.is_empty() {
+            self.start_assumptions();
+        }
 
         // Check if module has class definitions for registration
         let has_classes = !module.classes.is_empty();
@@ -80,13 +83,6 @@ impl CoreErlangGenerator {
         let sealed_export_doc = self.build_sealed_export_doc(module);
         // Build class method exports
         let class_method_export_doc = Self::build_class_method_export_doc(module);
-        // Synthesize class_supervisionSpec for Actor subclasses that don't define it
-        let needs_spec_synthesis = self.needs_supervision_spec_synthesis(module);
-        let supervision_spec_export: Document<'static> = if needs_spec_synthesis {
-            Document::Str(", 'class_supervisionSpec'/1")
-        } else {
-            Document::Nil
-        };
         // Check if class is abstract
         let is_abstract = module.classes.first().is_some_and(|c| c.is_abstract);
 
@@ -202,7 +198,6 @@ impl CoreErlangGenerator {
                     base_exports,
                     sealed_export_doc,
                     class_method_export_doc,
-                    supervision_spec_export,
                     protocol_source_export,
                     ", 'register_class'/0",
                 ],
@@ -217,12 +212,7 @@ impl CoreErlangGenerator {
             )
         } else {
             (
-                docvec![
-                    base_exports,
-                    sealed_export_doc,
-                    class_method_export_doc,
-                    supervision_spec_export,
-                ],
+                docvec![base_exports, sealed_export_doc, class_method_export_doc,],
                 docvec![
                     "'behaviour' = ['gen_server']",
                     file_attr,
@@ -297,30 +287,13 @@ impl CoreErlangGenerator {
             docs.push(self.generate_class_method_functions(class)?);
         }
 
-        // Synthesize class_supervisionSpec for Actor subclasses
-        if needs_spec_synthesis {
-            docs.push(Document::Str("\n"));
-            // Determine which module's class_supervisionPolicy to call.
-            // We check within the current file's AST (same-file `>>` methods are
-            // folded into the class); cross-file inherited overrides are not
-            // resolved here (a Phase 1 limitation — see the doc comment on
-            // generate_supervision_spec_synthesis).
-            let has_local_policy_override = module.classes.first().is_some_and(|c| {
-                let class_name = &c.name.name;
-                self.semantic_facts
-                    .class_facts(class_name)
-                    .is_some_and(|cf| cf.has_class_method("supervisionPolicy"))
-            });
-            docs.push(self.generate_supervision_spec_synthesis(has_local_policy_override));
-        }
-
         // Generate class registration and metadata functions
         if !module.classes.is_empty() {
             // Generate __beamtalk_meta/0 for zero-process reflection
             docs.push(Document::Str("\n"));
-            docs.push(self.generate_meta_function(module, needs_spec_synthesis));
+            docs.push(self.generate_meta_function(module));
             // Generate register_class/0 for class system registration
-            docs.push(self.generate_register_class(module, needs_spec_synthesis));
+            docs.push(self.generate_register_class(module));
         }
 
         docs.extend(protocol_source);
@@ -480,81 +453,6 @@ impl CoreErlangGenerator {
                 ]
             ),
             "\n\n",
-        ]
-    }
-
-    /// Returns true if this actor module needs a synthesized `class_supervisionSpec/1`.
-    ///
-    /// Synthesis is skipped when the class already defines `class supervisionSpec`
-    /// explicitly (e.g. the `Actor` base class itself), either as an inline class
-    /// method or as a standalone class-side method definition.
-    pub(in crate::core_erlang) fn needs_supervision_spec_synthesis(&self, module: &Module) -> bool {
-        let Some(class) = module.classes.first() else {
-            return false;
-        };
-        let class_name = &class.name.name;
-        // Skip if supervisionSpec is defined as a class method
-        !self
-            .semantic_facts
-            .class_facts(class_name)
-            .is_some_and(|cf| cf.has_class_method("supervisionSpec"))
-    }
-
-    /// Generates the synthesized `class_supervisionSpec/1` function.
-    ///
-    /// Calls `class_supervisionPolicy` **directly** to avoid a `gen_server` re-entrant
-    /// deadlock: class methods execute inside a `gen_server:call` handler, so routing
-    /// back through `class_send` would block the process waiting for itself.
-    ///
-    /// When `has_local_policy_override` is true, calls the current module's own
-    /// `class_supervisionPolicy` (the subclass override). When false, the subclass
-    /// has no local override, so we call Actor's `class_supervisionPolicy` directly
-    /// which returns `#temporary`.
-    ///
-    /// **Phase 1 limitation**: Only local (same-file) `class supervisionPolicy`
-    /// overrides are detected. If an intermediate superclass in another file defines
-    /// `supervisionPolicy`, the synthesized `class_supervisionSpec` will call Actor's
-    /// default and return `#temporary` instead of the inherited policy. This affects
-    /// multi-level inheritance hierarchies where the intermediate class is compiled
-    /// separately. A future phase should resolve the defining class via the full
-    /// cross-module class hierarchy and call the correct module directly.
-    ///
-    /// ```erlang
-    /// %% With local override (has_local_policy_override = true):
-    /// 'class_supervisionSpec'/1 = fun (ClassSelf) ->
-    ///     let Policy = call 'bt@my_actor':'class_supervisionPolicy'(ClassSelf) in
-    ///     ...
-    ///
-    /// %% Without local override (has_local_policy_override = false):
-    /// 'class_supervisionSpec'/1 = fun (ClassSelf) ->
-    ///     let Policy = call 'bt@stdlib@actor':'class_supervisionPolicy'(ClassSelf) in
-    ///     ...
-    /// ```
-    fn generate_supervision_spec_synthesis(
-        &self,
-        has_local_policy_override: bool,
-    ) -> Document<'static> {
-        let spec_mod = self.compiled_module_name("SupervisionSpec");
-        let policy_mod: Document<'static> = if has_local_policy_override {
-            atom(self.module_name.to_string())
-        } else {
-            atom(self.compiled_module_name("Actor"))
-        };
-        // ADR 0130 §3: `class_supervisionPolicy` returns its bare result.
-        docvec![
-            "'class_supervisionSpec'/1 = fun (ClassSelf) ->\n",
-            "    let Policy = call ",
-            policy_mod,
-            ":'class_supervisionPolicy'(ClassSelf) in\n",
-            "    let Spec0 = call ",
-            atom(spec_mod.clone()),
-            ":'new'() in\n",
-            "    let Spec1 = call ",
-            atom(spec_mod.clone()),
-            ":'withActorClass:'(Spec0, ClassSelf) in\n",
-            "    call ",
-            atom(spec_mod),
-            ":'withRestart:'(Spec1, Policy)\n",
         ]
     }
 }

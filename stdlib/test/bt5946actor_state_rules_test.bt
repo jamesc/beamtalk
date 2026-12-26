@@ -126,6 +126,13 @@ TestCase subclass: Bt5946ActorStateRulesTest
   testTryDoDiscardsTheBlocksFieldWrites =>
     self assert: Bt5946Pin spawn tryDoDiscardsFieldWrites equals: 0
 
+  // BT-7175: the block also assigns a local, so it runs through `tryDo/2`.
+  testTryDoWithALocalWriteDiscardsTheFieldWrites =>
+    self assert: Bt5946Pin spawn tryDoWithLocalWrite equals: #[0, 0, true]
+    self assert: Bt5946Pin spawn tryDoWithLocalWriteInLoop equals: #[1, 1]
+    self assert: Bt5946Pin spawn tryDoWithLocalWriteInArm equals: #[0, 0]
+    self assert: Bt5946Pin spawn tryDoWithLocalWriteNested equals: #[1, 1]
+
   testTryDoLetsACallerReturnThrough =>
     a := Bt5946Pin spawn
     self assert: a tryDoPassesCallerReturnThrough equals: 7

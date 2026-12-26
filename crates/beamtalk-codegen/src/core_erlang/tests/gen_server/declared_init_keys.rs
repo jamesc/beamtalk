@@ -148,7 +148,9 @@ const THREE_LEVELS: &str = concat!(
 
 /// The parent's module is asked while the parent is in it (BT-7099).
 const PARENT_NEW: &str = "let ParentState = \
-     case call 'persistent_term':'get'('$bt_superclass_module:Shape', 'bt@shape') of \
+     case case call 'bt_class_guard@Shape':'changed'() of \
+     <'false'> when 'true' -> 'bt@shape' <_> when 'true' -> \
+     call 'persistent_term':'get'('$bt_superclass_module:Shape', 'bt@shape') end of \
      <'bt@shape'> when 'true' -> call 'bt@shape':'new'() \
      <_> when 'true' -> call 'beamtalk_class_instantiation':'parent_new'('Circle') end in";
 

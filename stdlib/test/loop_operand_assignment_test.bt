@@ -1,0 +1,127 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: a loop or fold statement with an assignment in its receiver or an
+// argument keeps what its block writes to a local. In a class or value method
+// (a TestCase's own methods are such methods too) the write was dropped: `t`
+// kept its value from before the loop.
+
+TestCase subclass: LoopOperandAssignmentTest
+  field: total = 0
+
+  class keep: x => x
+
+  // One case per loop, each with the assignment as the operand itself or deeper
+  // in it.
+  class answers =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e | t := t + e]
+    a := t
+    1 to: (w := 3) do: [:i | t := t + i]
+    b := t
+    (w := 2) timesRepeat: [t := t + 1]
+    c := t
+    #(1, 2)
+      inject: (w := 3)
+      into: [:acc :e |
+        t := t + e
+        acc + e
+      ]
+    d := t
+    (#(1) ++ (w := #(2))) do: [:e | t := t + e]
+    e := t
+    (self keep: (w := #(1, 2))) eachWithIndex: [:x :i | t := t + x + i]
+    f := t
+    (w := #(1, 2))
+      detect: [:x |
+        t := t + x
+        false
+      ]
+      ifNone: [0]
+    g := t
+    (w := #(1, 2)) do: [:x | t := t + x] separatedBy: [t := t + 10]
+    #[a, b, c, d, e, f, g, t, w]
+
+  // A destructuring whose value holds an assignment; it did not compile.
+  class destructured =>
+    x := 0
+    {a, b} := {x, (x := 2)}
+    #(c, d) := (x := #(x, 7))
+    #[a, b, c, d, x]
+
+  // `n` kept its old value in a class method and in an actor's method.
+  class chainedInAKeptBlock =>
+    b := [
+      n := 0
+      m := n := 5
+      s := "a{(n := n + 1)}"
+      #[n, m, s]
+    ]
+    b value
+
+  testClassMethod =>
+    self assert: LoopOperandAssignmentTest answers equals: #[3, 9, 11, 14, 17, 23, 26, 39, #(1, 2)]
+
+  testInstanceMethod =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e | t := t + e]
+    self assert: t equals: 3
+    1 to: (w := 3) do: [:i | t := t + i]
+    self assert: t equals: 9
+    (#(1) ++ (w := #(2))) count: [:e |
+      t := t + e
+      true
+    ]
+    self assert: t equals: 12
+    self assert: w equals: #(2)
+
+  testDestructuring =>
+    self assert: LoopOperandAssignmentTest destructured equals: #[0, 2, 2, 7, #(2, 7)]
+    x := 0
+    {a, b} := {x, (x := 2)}
+    self assert: #[a, b, x] equals: #[0, 2, 2]
+
+  // The write was dropped (`n` answered 0), or the block did not compile.
+  testDestructuringInAKeptBlock =>
+    whole := [
+      n := 0
+      {v, w} := (n := {1, 2})
+      #[n, v, w]
+    ]
+    self assert: whole value equals: #[{1, 2}, 1, 2]
+    part := [:start |
+      n := start
+      {v, w} := {n, (n := 2)}
+      #[n, v, w]
+    ]
+    self assert: (part value: 5) equals: #[2, 5, 2]
+    last := [
+      n := 0
+      {_, _} := {n, (n := 2)}
+    ]
+    self assert: last value equals: {0, 2}
+
+  testChainedAssignmentInAKeptBlock =>
+    expected := #[6, 5, "a6"]
+    self assert: LoopOperandAssignmentTest chainedInAKeptBlock equals: expected
+    self assert: LoopOperandAssignmentActor spawn chainedInAKeptBlock equals: expected
+    b := [
+      n := 0
+      m := n := 5
+      s := "a{(n := n + 1)}"
+      #[n, m, s]
+    ]
+    self assert: b value equals: expected
+
+  testFieldAndLocalWrittenInTheLoop =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e |
+      self.total := self.total + e
+      t := t + 1
+    ]
+    self assert: t equals: 2
+    self assert: self.total equals: 3
+    self assert: w equals: #(1, 2)

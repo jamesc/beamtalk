@@ -495,11 +495,13 @@ impl ClassHierarchy {
                     if anchored {
                         info.synthesize_value_surface(class);
                     } else {
+                        let written = info.methods.len();
                         let _ = Self::add_value_auto_methods(
                             class,
                             &mut info.methods,
                             &mut info.class_methods,
                         );
+                        info.record_slot_getters(written);
                     }
                 }
             }
@@ -575,6 +577,7 @@ impl ClassHierarchy {
                 (slot_data, existing_instance, existing_class)
             {
                 let info = self.classes.get_mut(class_name.as_str()).unwrap();
+                let written = info.methods.len();
                 let keyword_decision = Self::synthesize_auto_methods_from_state(
                     class_name,
                     &slots,
@@ -583,6 +586,7 @@ impl ClassHierarchy {
                     &mut info.methods,
                     &mut info.class_methods,
                 );
+                info.record_slot_getters(written);
                 // BT-4132: anchor only where the stored state determines the
                 // keyword decision, and never over an anchor the info already
                 // carries (e.g. a generated stdlib builtin's, decided from its
@@ -1013,6 +1017,14 @@ impl ClassHierarchy {
         })
     }
 
+    /// Whether `selector` is a getter that the compiler generated for a slot of `class` itself
+    /// ([`ClassInfo::slot_getters`]).
+    #[must_use]
+    pub fn is_generated_getter(&self, class: &str, selector: &str) -> bool {
+        self.get_class(class)
+            .is_some_and(|info| info.slot_getters.iter().any(|slot| slot == selector))
+    }
+
     /// Synthesize auto-generated slot methods from `ClassInfo` state fields.
     ///
     /// This is the `ClassInfo`-only equivalent of `add_value_auto_methods` which
@@ -1173,9 +1185,7 @@ impl ClassHierarchy {
     /// Missing metadata for a known field (an older cross-file
     /// `__beamtalk_meta/0` predating `state_has_default`) degrades to `true`
     /// — conservative, so stale metadata never produces a false
-    /// definite-assignment diagnostic — mirroring
-    /// `beamtalk-codegen`'s `inherited_typed_no_default_fields` cross-file
-    /// arm (ADR 0124 §6, §7). An unknown class/field also degrades to `true`
+    /// definite-assignment diagnostic (ADR 0124 §6, §7). An unknown class/field also degrades to `true`
     /// for the same reason.
     #[must_use]
     pub fn state_field_has_default(&self, class_name: &str, field_name: &str) -> bool {
@@ -1219,9 +1229,7 @@ impl ClassHierarchy {
     /// Composed "`initialize` definitely assigns" summary for a class,
     /// flattened parent-first over the ADR 0078 chain (ADR 0124 A2a) —
     /// unions each chain link's own [`ClassInfo::initialize_assigns`], the
-    /// same walk [`Self::superclass_chain`]-based accessors already use and
-    /// the same composition `inherited_typed_no_default_fields`
-    /// (`beamtalk-codegen`) already performs for `state_has_default`.
+    /// same walk [`Self::superclass_chain`]-based accessors already use.
     ///
     /// Union, not intersection: each class's own summary only covers what
     /// *its own* `initialize` assigns, but ADR 0078 auto-chains every

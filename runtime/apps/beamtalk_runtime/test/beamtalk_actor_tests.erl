@@ -1532,6 +1532,33 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
         ]
     ].
 
+%% A failed `initialize` is reported as what it is, also when the process then takes
+%% longer than the initialize timeout to exit. The start still answers only when the
+%% process is gone.
+slow_exit_after_failed_initialize_keeps_the_reason_test_() ->
+    Args = #{mode => crash_slow_exit, delay => ?SLOW_INIT_MS},
+    Starts = [
+        {"safe_spawn", fun() -> beamtalk_actor:safe_spawn(test_init_ack_actor, Args) end},
+        {"safe_spawn_monitored", fun() ->
+            beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+        end},
+        {"safe_spawn_named", fun() ->
+            beamtalk_actor_start:safe_spawn_named(
+                local, linked, bt_slow_exit, test_init_ack_actor, Args
+            )
+        end}
+    ],
+    [
+        {Label, fun() ->
+            with_short_initialize_timeout(fun() ->
+                ?assertEqual({error, {error, function_clause}}, Start()),
+                ?assertEqual(undefined, whereis(bt_slow_exit)),
+                ?assertEqual(no_stray_ack, stray_ack())
+            end)
+        end}
+     || {Label, Start} <- Starts
+    ].
+
 %% BT-6081: the initialize timeout is 5 s in production. A test of its timeout
 %% path shortens it and uses an `initialize` that outlasts the short one.
 with_short_initialize_timeout(Fun) ->
@@ -1619,9 +1646,17 @@ take_init_ack_test() ->
         end
     ),
     ?assertEqual({self(), Ref}, get('$bt_init_ack')),
-    %% A failed initialize step erases the target without acking.
+    %% A failed initialize step erases the target and tells the starter why, once.
     Stop = {stop, boom, #{}},
     ?assertEqual(Stop, beamtalk_actor:ack_initialized(initialize, Stop)),
+    ?assertEqual(Stop, beamtalk_actor:ack_initialized(initialize, Stop)),
+    ?assertEqual(
+        {failed, boom},
+        receive
+            {Ref, Failed} -> Failed
+        after 0 -> missing
+        end
+    ),
     ?assertEqual(undefined, get('$bt_init_ack')),
     ?assertEqual(no_stray_ack, stray_ack()),
     %% A successful one acks once; later steps are no-ops.
@@ -1648,12 +1683,14 @@ take_init_ack_test() ->
     ?assertEqual(#{value => 1}, beamtalk_actor:take_init_ack(#{value => 1}, initialized)),
     ?assertEqual(no_stray_ack, stray_ack()).
 
-%% Any `{Ref, initializing | initialized}` ack left in the test process's
+%% Any `{Ref, initializing | initialized | {failed, _}}` ack left in the test process's
 %% mailbox.
 stray_ack() ->
     receive
         {Ref, Phase} = Msg when
-            is_reference(Ref), (Phase =:= initializing orelse Phase =:= initialized)
+            is_reference(Ref),
+            (Phase =:= initializing orelse Phase =:= initialized orelse
+                (is_tuple(Phase) andalso element(1, Phase) =:= failed))
         ->
             {stray_ack, Msg}
     after 0 -> no_stray_ack
@@ -3591,43 +3628,6 @@ bt3596_handle_linked_exit_non_exit_message_passes_through_test() ->
     State = #{value => 0},
     ?assertEqual(pass, beamtalk_actor:handle_linked_exit({some, other, msg}, State)),
     ?assertEqual(pass, beamtalk_actor:handle_linked_exit(tick, State)).
-
-bt4052_handle_linked_exit_3_flag_true_returns_hook_marker_test() ->
-    State = #{value => 0},
-    Pid = self(),
-    ?assertEqual(
-        {hook, Pid, normal},
-        beamtalk_actor:handle_linked_exit({'EXIT', Pid, normal}, State, true)
-    ),
-    ?assertEqual(
-        {hook, Pid, boom},
-        beamtalk_actor:handle_linked_exit({'EXIT', Pid, boom}, State, true)
-    ).
-
-bt4052_handle_linked_exit_3_flag_true_non_exit_passes_test() ->
-    ?assertEqual(pass, beamtalk_actor:handle_linked_exit(tick, #{}, true)).
-
-bt4052_handle_linked_exit_3_flag_false_matches_default_test() ->
-    State = #{value => 0},
-    ?assertEqual(
-        {noreply, State},
-        beamtalk_actor:handle_linked_exit({'EXIT', self(), normal}, State, false)
-    ),
-    ?assertEqual(
-        {stop, boom, State},
-        beamtalk_actor:handle_linked_exit({'EXIT', self(), boom}, State, false)
-    ),
-    ?assertEqual(pass, beamtalk_actor:handle_linked_exit(tick, State, false)).
-
-bt4052_handle_linked_exit_3_flag_true_port_source_test() ->
-    %% A trapping process also receives 'EXIT' from linked ports.
-    Port = open_port({spawn, "cat"}, []),
-    ?assert(is_port(Port)),
-    ?assertEqual(
-        {hook, Port, normal},
-        beamtalk_actor:handle_linked_exit({'EXIT', Port, normal}, #{}, true)
-    ),
-    port_close(Port).
 
 bt3596_default_handle_info_stops_on_non_parent_abnormal_exit_test() ->
     %% The default ignore-all handle_info/2 (used by every plain Actor

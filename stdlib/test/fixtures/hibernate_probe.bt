@@ -9,7 +9,7 @@ Object subclass: HibernateProbe
   /// empty mailbox. A class with `hibernateAfter` 0 never waits in any other
   /// way, so this needs no sleep.
   class isHibernating: actor :: Actor -> Boolean =>
-    self waitUntil: [(self stateOf: actor) first =:= #waiting]
+    Wait until: [(self stateOf: actor) first =:= #waiting]
     (self stateOf: actor) last =:= #loop_hibernate
 
   /// `{status, function}` of an idle process; the status is `#busy` while messages wait.
@@ -20,11 +20,3 @@ Object subclass: HibernateProbe
     idle := (items at: 2) =:= {#message_queue_len, 0}
     status := idle ifTrue: [(items at: 1) at: 2] ifFalse: [#busy]
     #(status, ((items at: 3) at: 2) at: 2)
-
-  /// Return once `aBlock` answers `true`. Raises after 5 s.
-  class waitUntil: aBlock :: Block(Boolean) -> Nil =>
-    deadline := (Time monotonic: #millisecond) + 5000
-    [aBlock value] whileFalse: [
-      (Time monotonic: #millisecond) > deadline ifTrue: [self error: "gave up waiting"]
-      (Erlang erlang) yield
-    ]

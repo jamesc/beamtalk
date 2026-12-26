@@ -236,21 +236,7 @@ Result tryDo: [1 / 0]                           // => Result error: <RuntimeErro
 """.
 -spec tryDo(function()) -> t() | no_return().
 tryDo(Block) when is_function(Block, 0) ->
-    %% ADR 0156 C1: `Result error:` carries on after the failure, so the block's
-    %% partial writes to the actor-state cell are discarded, as `on:do:` does
-    %% (`protect/1` restores the cell; `^` passes through).
-    try beamtalk_actor_state:protect(Block) of
-        Value ->
-            from_tagged_tuple({ok, Value})
-    catch
-        %% Non-local returns (^ inside blocks) use throw({'$bt_nlr', ...}).
-        %% Re-raise so the enclosing method's NLR handler can intercept them.
-        throw:NLR when ?IS_NLR(NLR) ->
-            throw(NLR);
-        Class:Reason:Stack ->
-            ExObj = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack),
-            from_tagged_tuple({error, ExObj})
-    end;
+    from_tagged_tuple(attempt(Block));
 tryDo(Block) ->
     %% Block is not a zero-arity fun — raise a structured type error rather than crashing
     %% with a bare `badfun` exception.
@@ -284,7 +270,7 @@ it rather than a copy across the Rust/Erlang line.
   writes are kept.
 - On a raise the answer is `{Result error: Exception, StateAcc}` with the
   **entry** `StateAcc`: the block's local writes are discarded, as `on:do:`
-  does.
+  does, and so are its writes to the actor's fields.
 
 ## Examples (Erlang)
 ```erlang
@@ -294,16 +280,30 @@ it rather than a copy across the Rust/Erlang line.
 """.
 -spec tryDo(fun((map()) -> {term(), map()}), map()) -> {t(), map()}.
 tryDo(Block, StateAcc) ->
-    try Block(StateAcc) of
-        {Value, StateAcc1} ->
-            {from_tagged_tuple({ok, Value}), StateAcc1}
+    case attempt(fun() -> Block(StateAcc) end) of
+        {ok, {Value, StateAcc1}} -> {from_tagged_tuple({ok, Value}), StateAcc1};
+        {error, _} = Error -> {from_tagged_tuple(Error), StateAcc}
+    end.
+
+-doc """
+The catch boundary of `Result tryDo:`, shared by both arities: runs `Fun` and answers
+`{error, Exception}` when it raises.
+""".
+-spec attempt(fun(() -> T)) -> {ok, T} | {error, map()} when T :: term().
+attempt(Fun) ->
+    %% ADR 0156 C1: `Result error:` carries on after the failure, so the block's
+    %% partial writes to the actor-state cell are discarded, as `on:do:` does
+    %% (`protect/1` restores the cell; `^` passes through).
+    try beamtalk_actor_state:protect(Fun) of
+        Value ->
+            {ok, Value}
     catch
         %% Non-local returns (^ inside blocks) use throw({'$bt_nlr', ...}).
+        %% Re-raise so the enclosing method's NLR handler can intercept them.
         throw:NLR when ?IS_NLR(NLR) ->
             throw(NLR);
         Class:Reason:Stack ->
-            ExObj = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack),
-            {from_tagged_tuple({error, ExObj}), StateAcc}
+            {error, beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack)}
     end.
 
 -doc """

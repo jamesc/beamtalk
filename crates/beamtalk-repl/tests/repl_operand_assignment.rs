@@ -1,0 +1,359 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7135: shapes the prompt lowers unlike a method.
+//!
+//! * A construct with an assignment in an operand, `(w := nil) ifNil: [x := 1]`,
+//!   or one that is itself assigned in value position, `#[(y := xs count: [:e |
+//!   x := e. true]), x]`. **Invariant**: a construct's `{Value, Bindings}` tuple
+//!   is unpacked once, by the prelude or by the REPL's assembler. A nil test's
+//!   was unpacked by both, and an assigned loop's by neither.
+//!   A `match:`'s was marked for neither when an arm's value was a construct.
+//! * `{v, w} := {1, (x := 2)}`: the value's prelude was closed in it, so `x` was
+//!   dropped or unbound.
+//! * A `match:` guard that names a session variable: the variable lives in the
+//!   bindings map, and the guard named a Core variable that nothing binds.
+//!
+//! `tests/repl-protocol/cases/` checks the answers.
+
+use crate::common::{erlc_batched_in_temp_dir, generate};
+use beamtalk_codegen::core_erlang::fault::{Fault, with as with_fault};
+
+/// Constructs that write the binding `x`, with an assignment to `w` in an
+/// operand.
+const CONSTRUCTS: &[&str] = &[
+    "(w := nil) ifNil: [x := 1]",
+    "(w := 3) ifNotNil: [:e | x := e]",
+    "(w := nil) ifNil: [x := 1] ifNotNil: [:e | x := e]",
+    "(w := true) ifTrue: [x := 1]",
+    "(w := true) ifTrue: [x := 1] ifFalse: [x := 2]",
+    "(w := true) and: [x := 1. true]",
+    "(w := #(1, 2)) do: [:e | x := e]",
+    "(w := #(1, 2)) collect: [:e | x := e]",
+    "(w := #(1, 2)) detect: [:e | x := e. false] ifNone: [0]",
+    "#(1, 2) inject: (w := 3) into: [:a :e | x := e. a + e]",
+    "1 to: (w := 3) do: [:e | x := e]",
+    "(w := 3) timesRepeat: [x := 1]",
+    "(w := 3) match: [3 -> x := 1; _ -> x := 2]",
+];
+
+/// `match:`es whose arms write `x` through a construct of their own.
+const MATCHES: &[&str] = &[
+    "3 match: [3 -> [x := 2. x := x + 1] value; _ -> 0]",
+    "3 match: [3 -> [:k | x := k] value: 4; _ -> 0]",
+    "3 match: [3 -> (#(1) do: [:e | x := e]); _ -> 0]",
+    "3 match: [3 -> (#(1) inject: 0 into: [:a :e | x := e. a + e]); _ -> 0]",
+    "3 match: [3 -> (1 to: 3 do: [:e | x := e]); _ -> 0]",
+    "3 match: [3 -> (true ifTrue: [x := 2]); _ -> 0]",
+    "3 match: [3 -> (nil ifNil: [x := 2]); _ -> 0]",
+    "3 match: [3 -> ([x := 2] on: Error do: [:e | 1]); _ -> 0]",
+    "3 match: [3 -> (4 match: [4 -> x := 2; _ -> 0]); _ -> 0]",
+    "3 match: [v :: Integer -> (#(1) do: [:e | x := e]); _ -> 0]",
+    "#[3] match: [#[v] -> (#(1) do: [:e | x := v]); _ -> 0]",
+];
+
+/// Positions that read a construct's value (`#`) and are not producer sites: the
+/// construct answers its value there, not its `{Value, Bindings}` tuple.
+const VALUE_POSITIONS: &[&str] = &[
+    "(3 =:= #) ifFalse: [2]",
+    "(3 =:= #) and: [true]",
+    "(3 =:= #) ifFalse: [^2]",
+    "(# =:= 3) ifTrue: [x := 5]",
+    "(# =:= 3) ifTrue: [5] ifFalse: [6]",
+    "\"{#}\"",
+    "\"{# + 1}\"",
+    "(nil ifNil: [#]) + 1",
+    "(4 - 1) max: #",
+];
+
+/// List operations core's producer table does not list, writing `x`: a producer
+/// as the value of an assignment like any other construct.
+const LIST_OPS: &[&str] = &[
+    "#(1, 2) dropWhile: [:e | x := e. false]",
+    "#(1, 2) takeWhile: [:e | x := e. true]",
+    "#(1, 2) partition: [:e | x := e. true]",
+    "#(1, 2) flatMap: [:e | x := e. #(e)]",
+];
+
+/// Where a list operation (`#`) is assigned within an expression.
+const LIST_OP_ASSIGNMENTS: &[&str] = &[
+    "a := b := #",
+    "a := (b := #)",
+    "a := b := (#)",
+    "{(a := #) size, x}",
+];
+
+/// Constructs that answer 3 and write a name of their own, `n`.
+const OWN_WRITES: &[&str] = &[
+    "([n := 1. 3] value)",
+    "(#(1) inject: 3 into: [:u :e | n := 1. u])",
+    "(#(3) detect: [:e | n := 1. true])",
+    "(true ifTrue: [n := 1. 3])",
+    "([n := 1. 3] on: Error do: [:e | 1])",
+    "([n := 1. 3] ensure: [nil])",
+    "(4 match: [4 -> [n := 1. 3] value; _ -> 0])",
+];
+
+/// Kept blocks with a construct in them: the block is a function, not the
+/// construct's tuple.
+const KEPT_BLOCKS: &[&str] = &[
+    "[#(1) do: [:c | v := c]]",
+    "[#(1) do: [:c | v := c]. 5]",
+    "[:e | #(1) inject: e into: [:a :c | v := c. a]]",
+    "[1 to: 2 do: [:i | v := i]. 5]",
+    "[true ifTrue: [v := 1]. 2]",
+    "[4 match: [4 -> [v := 1. v] value; _ -> 0]]",
+    "[[v := 1] on: Error do: [:e | v := 2]]",
+    "[[v := 1. v] value]",
+    "[n := 0. {v, z} := (n := {1, 2}). n]",
+    "[n := 0. m := #[n, (n := 2)]. #[m, n]]",
+    "[n := 0. #[n, (n := 2)]. n]",
+    "[:n | #[n, (n := 2)]. n]",
+    "[#[1, (n := 2)]. n]",
+    "[n := 0. #(1) do: [:e | n := e]. m := #[(n := n + 1), n]. n]",
+    "[n := 0. m := #[(n := 3)]. #(1) do: [:e | n := n + e]. n]",
+    "[n := 0. h := [m := 1. #[(m := 3)]. m]. #[(n := h value)]. n]",
+    "[n := 0. {v, z} := {n, (n := 2)}. n]",
+    "[:e | n := e. #[v, z] := #[n, (n := 2)]]",
+];
+
+/// Kept blocks in which a construct writes the block's own local `n`.
+const KEPT_BLOCKS_WITH_A_WRITTEN_LOCAL: &[&str] = &[
+    "[n := 0. #(1, 2) do: [:e | n := n + e]. n]",
+    "[:n | #(1, 2) do: [:e | n := n + e]. n]",
+    "[n := 0. 1 to: 3 do: [:i | n := n + i]. n]",
+    "[n := 0. [n < 3] whileTrue: [n := n + 1]. n]",
+    "[n := 0. true ifTrue: [n := 2]. n]",
+    "[n := 0. true ifTrue: [#[(n := 3)]]. n]",
+    "[n := 0. [n := 2] on: Error do: [:e | n := 3]. n]",
+    "[n := 0. [n := 2. n] value. n]",
+    "[n := 0. #(1, 2) do: [:e | n := n + e]. #(1) do: [:e | n := n * 2]. n]",
+];
+
+/// What tells the `DESTRUCTURES` that hold a construct from the others.
+const CONSTRUCT_SELECTORS: &[&str] = &[
+    "count:", "inject:", " value)", "ifTrue:", "on:", "match:", "ifNil:",
+];
+
+/// Destructurings with an assignment in the right-hand side: to `x`, or to a name of
+/// its own (`n`) in the block of a construct there.
+const DESTRUCTURES: &[&str] = &[
+    "{v, w} := {1, (x := 2)}",
+    "{v, w} := {x, (x := 2)}",
+    "#(v, w) := #(1, (x := 2))",
+    "#[v, w] := #[1, (x := 2)]",
+    "#{#k => v} := #{#k => (x := 2)}",
+    "{v, w} := (x := {1, 2})",
+    "{v, x} := {(x := 4), 5}",
+    "{v, w} := {(x := #(1) count: [:e | w := e. true]), w}",
+    "{v, w} := {(#(1) inject: 0 into: [:a :e | n := e. a + e]), x}",
+    "{v, w} := {([n := 1. 3] value), x}",
+    "#[v] := #[(true ifTrue: [n := 1. 3])]",
+    "#[v] := #[([4] on: Error do: [:e | n := 1. 3]) - 2]",
+    "#(v) := #((4 match: [4 -> [n := 2. n] value; _ -> 0]))",
+    "#{#k => v} := #{#k => (nil ifNil: [n := 2])}",
+];
+
+/// Guards over every way a `match:` lowers its arms, each reading `x`.
+const GUARDS: &[&str] = &[
+    "12 match: [v when: [v > x] -> 1; _ -> 0]",
+    "12 match: [v when: [(v - 1) > (x + 2)] -> 1; _ -> 0]",
+    "{12, 1} match: [{v, 0} -> v; {v, w} when: [v > x] -> 1; _ -> 0]",
+    "12 match: [v :: Integer when: [v > x] -> 1; _ -> 0]",
+    "{12, 1} match: [{v :: Integer, w} when: [v > x] -> 1; _ -> 0]",
+    "#[12] match: [#[v] when: [v > x] -> 1; _ -> 0]",
+    "#(12) match: [#(v) when: [v > x] -> 1; _ -> 0]",
+    "#{#a => 12} match: [#{#a => v} when: [v > x] -> 1; _ -> 0]",
+    "\"abc\" match: [<<b:8, _/binary>> when: [b > x] -> 1; _ -> 0]",
+    "1 match: [v when: [v =:= 1] -> (12 match: [w when: [w > x] -> 1; _ -> 0]); _ -> 5]",
+    "#(9, 11) collect: [:e | e match: [v when: [v > x] -> 1; _ -> 0]]",
+    "(x := 20) match: [v when: [v > x] -> 1; v when: [v =:= x] -> x := 30; _ -> 0]",
+];
+
+/// Generates each input with the debug verifier on (a finding panics) and
+/// compiles the modules through `erlc`.
+fn check(name: &str, inputs: &[String]) {
+    let mut failures = Vec::new();
+    let mut compiled = Vec::new();
+    for (i, src) in inputs.iter().enumerate() {
+        let module = format!("bt7135_{name}_{i}");
+        match generate(src, &module, &["w", "x", "y"]) {
+            Ok(Some(code)) => compiled.push((module, code)),
+            Ok(None) => failures.push(format!("{src}\n: rejected")),
+            Err(e) => failures.push(format!("{src}\n: {e}")),
+        }
+    }
+    if let Err(e) = erlc_batched_in_temp_dir(&format!("bt7135_{name}"), &compiled) {
+        failures.push(format!("erlc: {e}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn constructs_with_an_assignment_in_an_operand_compile() {
+    let inputs: Vec<String> = CONSTRUCTS
+        .iter()
+        .flat_map(|c| {
+            [
+                format!("{c}\n"),
+                format!("({c})\n"),
+                format!("y := {c}\n"),
+                format!("#[(y := {c}), x, w]\n"),
+                format!("(y := {c}) printString\n"),
+                format!("x := 5\nw := 0\n{c}\n#[x, w]\n"),
+                format!("x := 5\nw := 0\ny := {c}\n#[x, y, w]\n"),
+            ]
+        })
+        .collect();
+    check("construct", &inputs);
+}
+
+#[test]
+fn matches_whose_arms_write_through_a_construct_compile() {
+    let inputs: Vec<String> = MATCHES
+        .iter()
+        .flat_map(|m| {
+            [
+                format!("{m}\n"),
+                format!("y := {m}\n"),
+                format!("x := 0\n{m}\nx\n"),
+                format!("x := 0\ny := {m}\n#[y, x]\n"),
+                format!("#[({m}), x]\n"),
+            ]
+        })
+        .collect();
+    check("match", &inputs);
+}
+
+#[test]
+fn destructurings_with_an_assignment_in_the_value_compile() {
+    let inputs: Vec<String> = DESTRUCTURES
+        .iter()
+        .flat_map(|d| {
+            let mut rows = vec![format!("{d}\n"), format!("x := 0\n{d}\nx\n")];
+            // In a block a construct's write there is rejected (BT-3913).
+            if !CONSTRUCT_SELECTORS.iter().any(|c| d.contains(c)) {
+                rows.push(format!("true ifTrue: [{d}. x := v]\n"));
+                rows.push(format!("#(1, 2) do: [:e | {d}. x := v]\n"));
+            }
+            rows
+        })
+        .collect();
+    check("destructure", &inputs);
+}
+
+#[test]
+fn constructs_read_as_values_compile() {
+    let inputs: Vec<String> = VALUE_POSITIONS
+        .iter()
+        .flat_map(|p| {
+            OWN_WRITES.iter().flat_map(move |c| {
+                let input = p.replace('#', c);
+                [format!("{input}\n"), format!("y := {input}\n")]
+            })
+        })
+        // The assignment never completes: rejected (BT-4288).
+        .filter(|input| !(input.starts_with("y := ") && input.contains('^')))
+        .collect();
+    check("value", &inputs);
+}
+
+#[test]
+fn kept_blocks_with_a_construct_in_them_compile() {
+    let inputs: Vec<String> = KEPT_BLOCKS
+        .iter()
+        .chain(KEPT_BLOCKS_WITH_A_WRITTEN_LOCAL)
+        .flat_map(|b| {
+            [
+                format!("{b}\n"),
+                format!("f := {b}\n"),
+                format!("f := {b}\ng := {b}\n7\n"),
+                format!("#[{b}, 1]\n"),
+            ]
+        })
+        .collect();
+    check("kept", &inputs);
+}
+
+fn assigned_list_ops() -> impl Iterator<Item = String> {
+    LIST_OP_ASSIGNMENTS
+        .iter()
+        .flat_map(|shape| LIST_OPS.iter().map(move |op| shape.replacen('#', op, 1)))
+}
+
+#[test]
+fn assigned_list_operations_compile() {
+    let inputs: Vec<String> = assigned_list_ops()
+        .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
+        .collect();
+    check("list_op", &inputs);
+}
+
+/// The verifier, not only a wrong answer, catches the lowerings from before the
+/// fix.
+#[cfg(debug_assertions)]
+#[test]
+fn the_verifier_reports_the_pre_fix_lowerings() {
+    let marked = CONSTRUCTS.iter().filter(|c| c.contains("il"));
+    let assigned = CONSTRUCTS
+        .iter()
+        .filter(|c| c.contains("[:e | x := e") && !c.contains("il"))
+        .map(|c| format!("#[(y := {c}), x]"))
+        .chain(assigned_list_ops());
+    let rows = marked
+        .map(|c| (Fault::ReplTupleMarkKept, (*c).to_string()))
+        .chain(assigned.map(|c| (Fault::ReplAssignedConstructNotASite, c)))
+        .chain(
+            MATCHES
+                .iter()
+                .filter(|m| m.contains("do:") && !m.contains("on:"))
+                .map(|m| (Fault::ReplMatchTupleUnmarked, (*m).to_string())),
+        )
+        .chain(
+            KEPT_BLOCKS_WITH_A_WRITTEN_LOCAL
+                .iter()
+                // (A block evaluated in place is a producer without a site.)
+                .filter(|b| !b.contains("] value"))
+                .map(|b| (Fault::ReplClosureSitesNotRegistered, format!("f := {b}"))),
+        )
+        // (A conditional and a `match:` were unpacked there before, too.)
+        .chain(
+            OWN_WRITES
+                .iter()
+                .filter(|c| !c.contains("ifTrue:") && !c.contains("match:"))
+                .map(|c| {
+                    (
+                        Fault::ReplValueKeepsTuple,
+                        VALUE_POSITIONS[0].replace('#', c),
+                    )
+                }),
+        );
+    let mut checked = 0;
+    for (fault, input) in rows {
+        let errors: &[&str] = match fault {
+            // Some constructs are an internal error of the block lowering first.
+            Fault::ReplClosureSitesNotRegistered => {
+                &["ReplCachedBindingStale", "not a local-threading producer"]
+            }
+            _ => &["ConstructCarrierInPlace"],
+        };
+        let report = with_fault(fault, || {
+            generate(&format!("{input}\n"), "bt7135_fault", &["w", "x", "y"])
+        });
+        assert!(
+            matches!(&report, Err(e) if errors.iter().any(|error| e.contains(error))),
+            "{input}: {report:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 24, "only {checked} row(s) checked");
+}
+
+#[test]
+fn guards_that_read_a_session_variable_compile() {
+    let inputs: Vec<String> = GUARDS
+        .iter()
+        .flat_map(|g| [format!("{g}\n"), format!("x := 10\n{g}\n")])
+        .collect();
+    check("guard", &inputs);
+}

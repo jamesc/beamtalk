@@ -87,6 +87,106 @@ p3 untyped receiver getter: o x                      x1 class-side self-send: se
 
 In s1 to s3 the check is in the typed send that calls the method; the `self` sends in it have none. A layout in which the key shares its hash bucket with others costs more: up to 20 ns more in the worst of the 20.
 
+### With one function for all classes (BT-7120)
+
+An earlier stage, before each class had a guard of its own. One function for the node is asked first, and the key is read only on a node on which a class has moved. Same programs and machine as "Reads in place" below, which is what "Before" already has; medians of 13 code layouts, ns per Lox call.
+
+| Program | Before | After |
+|---|--:|--:|
+| Bytecode VM | 930 | 868 |
+| Tree-walker | 1445 | 1220 |
+
+The other programs of that section don't change beyond the noise. On a node on which a class has moved, the VM took 1004 and the tree-walker 1429, against 1012 and 1428 without both changes (2 layouts, an earlier build).
+
+## Reads in place (BT-7120)
+
+`first`, `rest`, `isEmpty` and `size` of a `List`, `at:` and `size` of a `Tuple`, read in the caller behind the class test instead of through the class's `dispatch/3`. Whole builds of beamtalk-examples' programs against `main` at 4e0d8a0, on one 4-core cloud machine; medians of 2 to 13 code layouts (`scripts/perf/lox-breakdown/run.py`, all runs in its `results/g2.txt`). The machine was noisy, so a difference of 3 % or less is not one.
+
+| Program | Before | After | |
+|---|--:|--:|--:|
+| Lox, bytecode VM (ns per call) | 1005 | 930 | -7 % |
+| Lox, tree-walker (ns per call) | 1401 | 1445 | within the spread of the layouts (1348 to 1574) |
+| fasta (µs) | 9720 | 6265 | -36 % |
+| binary trees (µs) | 2133 | 1613 | about -25 % |
+| mal, nbody, spectral norm, fannkuch | | | none |
+
+## Facts about other classes (BT-7120)
+
+Decision 6b, with a guard for each class: the module of a class, the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while the class has not changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 7 code layouts, ns per Lox call. "Changed" is what the runtime does when a fact breaks, done to that class before the run.
+
+| Build | Bytecode VM | Tree-walker |
+|---|--:|--:|
+| `main` at 4e0d8a0 | 1020 | 1427 |
+| Reads in place | 923 (-10 %) | 1385 (-3 %, within the spread of the layouts) |
+| and the facts | **713 (-30 %)** | **821 (-42 %)** |
+| A little-used class has changed (`LoxCell`) | 722 (-29 %) | 837 (-41 %) |
+| The most used class of each engine has changed | 762 (-25 %) | 973 (-32 %) |
+| All 61 classes of the program have changed | 970 (-5 %) | 1525 (+7 %) |
+
+Asking for the look-up arm before the direct one makes a site no faster once its class has changed (976 against 975 and 1524 against 1518), and 2 % slower before that.
+
+`just bench-dispatch time`, against reads in place: the rows that differ by more than 5 % and 1 ns. No row got slower by that much. The lowest of 8 values, 4 layouts in 2 runs. ns per operation.
+
+| Row | Operation | Before | After |
+|---|---|--:|--:|
+| p1 | typed sealed Value getter `p x` | 12.2 | 8.3 |
+| p2 | typed open Value getter `p x` | 12.2 | 8.3 |
+| c1 | `class sealed` method on a sealed class | 15.6 | 7.5 |
+| c2 | class method on a sealed class | 19.4 | 7.4 |
+| c3 | class method on an open class | 15.7 | 7.3 |
+| m2 | `match:` with five class arms, the second | 25.0 | 12.2 |
+| m3 | `match:` with five class arms, the fifth | 24.7 | 11.8 |
+| s1 | sealed Value: `self x + self x` | 22.4 | 20.1 |
+| s2 | sealed Value: `self helper` | 15.2 | 12.3 |
+| s3 | open Value: `self helper` | 14.7 | 12.4 |
+| x2 | a class method that does `super double:` | 103.6 | 94.3 |
+
+What loading and changing classes costs, against reads in place, on fresh nodes in turn. In the packages each class relies on up to four others.
+
+| | Before | After |
+|---|--:|--:|
+| Start of the runtime and the standard library (ms) | 267 | 282 |
+| Load of a package of 200 classes (ms) | 374 | 412 (+10 %) |
+| Load of a package of 2,000 classes (ms) | 8248 | 9599 (+16 %) |
+| Memory for 200 / 2,000 classes (MB) | 11.1 / 128.2 | 12.1 / 136.4 |
+| Reload of a class (ms) | 4.0 | 4.2 |
+| `ClassBuilder`: define / redefine / remove (µs) | 43 / 811 / 52 | 47 / 838 / 58 |
+
+Three real packages, medians of 11 fresh nodes. The start is the same code in each, so its difference, 11 to 21 ms here, is noise around the 15 ms above.
+
+| Package | Classes | Load before (ms) | After | Memory before (MB) | After |
+|---|--:|--:|--:|--:|--:|
+| Benchmarks game | 15 | 37 | 40 | 5.1 | 6.5 |
+| MAL | 28 | 62 | 69 | 6.2 | 7.3 |
+| Lox | 67 | 142 | 153 | 10.1 | 10.6 |
+
+The guards themselves are 0.2 of the 1.4 s that 2,000 classes take longer. The rest is each class's own load, which costs more with more modules on the node, and there are now twice as many. If each guard is loaded on its own instead of all of a package in one batch, 200 classes take 492 ms and 2,000 take 13.2 s.
+
+### One guard per class instead of one per node
+
+A prototype that came before the build above, against one guard for the node. The "two steps" build keeps the one guard and, once it has switched, reads a `persistent_term` for the class before it makes the look-up. ns per Lox call against reads in place, medians of 9 code layouts (first row) and 5 (the others).
+
+| What has changed on the node | Guard | Bytecode VM | Tree-walker |
+|---|---|--:|--:|
+| Nothing | one per node / per class / two steps | -22 % / -21 % / -22 % | -44 % / -43 % / -43 % |
+| One little-used class (`LoxCell`) | one per node | +7 % | +6 % |
+| | per class | **-22 %** | **-42 %** |
+| | two steps | -6 % | -15 % |
+| The most used class of each engine | per class | -18 % | -31 % |
+| | two steps | 0 % | -6 % |
+| All classes of the package (what one guard per package, or the standard library apart, comes to) | per class | +5 % | +3 % |
+| | two steps | +22 % | +31 % |
+
+Guard modules of 272 bytes, made from a template by replacing the module's name:
+
+| | 200 classes | 2,000 classes |
+|---|--:|--:|
+| Load, one at a time (ms) | 36 to 58 | 640 to 710 |
+| Load in one batch (ms) | 3 to 4 | 33 to 38 |
+| Code memory (batch / one at a time) | 0.3 / 0.4 MB | 2.9 / 3.9 MB |
+
+Swapping one guard takes 0.7 to 0.8 ms, 1.1 ms with 8 busy callers, and 200 guards in one batch 27 ms. The first swap can't stop a caller, because the version before it is only made old. A second swap purges that version. 8,000 such swaps under 8 callers killed none, but a process that was suspended at the entry of the guard was killed; `code:soft_purge/1` refuses there. So a guard may be swapped once, and not back.
+
 ## The type checker already flows element types
 
 Compiling these into the harness package and reading the `.core`:

@@ -135,7 +135,8 @@ jobs:
   build:
     name: Build IDE release (${{ matrix.platform }})
     # A publish-only call checks what is attached; it never rebuilds.
-    if: ${{ !inputs.publish || inputs.attach }}
+    # `!cancelled()`: release.yml calls this after a job it may skip (test_skipped_ancestors.py).
+    if: ${{ !cancelled() && (!inputs.publish || inputs.attach) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions:

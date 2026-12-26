@@ -167,6 +167,16 @@ pub struct CoreErlangGenerator {
     /// loop or arm the closure is *written* in). [`Self::current_frame`] answers
     /// it first; entering a branch context hides it until that context exits.
     pub(in crate::core_erlang) closure_frame: Option<super::threaded_ir::FrameId>,
+    /// BT-7135: at the prompt, the frame around the plain closure body being
+    /// lowered, which such a body keeps
+    /// ([`Self::with_closure_body_frame`]). An assignment in that frame is to a
+    /// local of the closure.
+    pub(in crate::core_erlang) repl_closure_frame: Option<super::threaded_ir::FrameId>,
+    /// BT-7135: the producer sites of the statement of that body being lowered,
+    /// with the closure's locals each must thread, until the statement's
+    /// prelude is checked against them.
+    pub(in crate::core_erlang) repl_closure_sites:
+        Vec<(beamtalk_core::source_analysis::Span, Vec<String>)>,
     /// The generator's loop-body context — the fields (direct-params
     /// mode flags and side channels) that only have meaning while compiling a loop body,
     /// grouped into one `control_flow`-owned value. See [`LoopMode`].
@@ -234,6 +244,10 @@ pub struct CoreErlangGenerator {
     /// The bindings of the large literals in the `when:` guards of the `match:`
     /// being lowered ([`Self::with_hoisted_guard_literals`]); `None` outside one.
     pub(in crate::core_erlang) hoisted_guard_literals: Option<Vec<Document<'static>>>,
+    /// The Core variables holding the session variables that the `when:` guards
+    /// of the `match:` being lowered read (`hoist_guard_session_reads`).
+    /// Empty outside the REPL.
+    pub(in crate::core_erlang) guard_session_reads: std::collections::HashMap<String, String>,
     /// Whether the module being generated has a cell-mode self-send, so needs the
     /// function its error path calls ([`Self::take_self_send_failed_function`]).
     pub(in crate::core_erlang) uses_self_send_failed: bool,
@@ -482,6 +496,11 @@ pub struct CoreErlangGenerator {
     /// class arms, by the variable that holds the scrutinee.
     pub(in crate::core_erlang) known_classes:
         std::collections::HashMap<String, super::patterns::known_class::KnownClass>,
+    /// BT-7120: the facts about other classes that the module gives to the runtime when it loads.
+    /// `None` when it gives none, and so may rely on none (`class_assumptions`).
+    pub(in crate::core_erlang) class_assumptions: Option<
+        std::cell::RefCell<std::collections::BTreeSet<super::class_assumptions::ClassAssumption>>,
+    >,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
@@ -700,6 +719,8 @@ impl CoreErlangGenerator {
             branch_frame_counter: 0,
             active_branch_frame: 0,
             closure_frame: None,
+            repl_closure_frame: None,
+            repl_closure_sites: Vec::new(),
             loop_mode: LoopMode::new(),
             context: CodeGenContext::Actor, // Default to Actor for backward compatibility
             block_depth: 0,
@@ -714,6 +735,7 @@ impl CoreErlangGenerator {
             current_class_field_types: std::collections::HashMap::new(),
             precompiled_subexprs: std::collections::HashMap::new(),
             hoisted_guard_literals: None,
+            guard_session_reads: std::collections::HashMap::new(),
             uses_self_send_failed: false,
             current_send_span: None,
             local_producer_sites: std::collections::HashSet::new(),
@@ -756,6 +778,7 @@ impl CoreErlangGenerator {
             class_hierarchy: None,
             repl_pattern_hierarchy: None,
             known_classes: std::collections::HashMap::new(),
+            class_assumptions: None,
             protocol_registry: None,
             protocol_conformers_memo: std::cell::RefCell::default(),
             beamtalk_version: None,
