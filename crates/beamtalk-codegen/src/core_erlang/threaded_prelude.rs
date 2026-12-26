@@ -440,22 +440,44 @@ impl CoreErlangGenerator {
         prelude: &mut Vec<ThreadedStmt>,
     ) -> Result<ValueRef> {
         self.loop_mode.direct_params_do_open_chain = false;
+        let version = self.state_version();
         // BT-7135: only the input itself is left for the REPL's assembler to
         // unpack.
-        let doc = if self.is_repl_mode() && self.is_repl_unpack_site(Self::repl_unpack_span(expr)) {
-            match self.lower_expression(expr)? {
-                Lowered::Value(doc) => doc,
+        let lowered = if !self.is_repl_mode() {
+            self.lower_dropping_state(expr)?
+        } else if self.is_repl_unpack_site(Self::repl_unpack_span(expr)) {
+            // Closed (BT-7162): a bindings map bound inside the document ends with
+            // it, for a plain value (`([n := 1. true] value) ifTrue: []`) as for
+            // a tuple, whose map the assembler takes from the tuple.
+            match self.lower_closed(expr)? {
                 carrier @ Lowered::Carrier(_) => return Ok(carrier.into()),
+                value @ Lowered::Value(_) => value,
             }
         } else {
-            self.operand_doc(expr)?
+            Lowered::Value(self.repl_value_expression(expr)?)
         };
+        // Invariant (every frame): the frame goes on from the version it had. One
+        // bound inside the document is not bound after it.
+        if self.state_version() != version {
+            let var = super::threaded_ir::VersionedVar::new(
+                super::threaded_ir::VersionPrefix::Bindings,
+                self.state_version(),
+                self.current_frame(),
+            );
+            self.report_threaded_ir_verify_errors(
+                &[super::threaded_ir::VerifyError::UnboundVersion { var, at: span }],
+                "a state version bound inside a value is live after it",
+                span,
+            );
+        }
+        // Asked before the value is taken: an open chain has no value slot to
+        // unwrap, whatever `Lowered` holds it.
         if self.loop_mode.direct_params_do_open_chain {
             self.loop_mode.direct_params_do_open_chain = false;
-            prelude.push(ThreadedStmt::Statement(doc, span));
+            prelude.push(ThreadedStmt::Statement(lowered.into_discarded(), span));
             return Ok(ValueRef::Literal("'nil'"));
         }
-        Ok(ValueRef::Doc(doc))
+        Ok(ValueRef::Doc(lowered.into_unwrapped_value()))
     }
 
     /// The children of a literal-container parent the sequencing rule

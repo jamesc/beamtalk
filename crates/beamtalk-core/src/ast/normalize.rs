@@ -414,7 +414,7 @@ fn peel_in_scope(expr: &mut Expression, scope: PeelScope, record: &mut PeeledPar
     visit_operands_mut(expr, &mut |operand| peel_operand(operand, scope, record));
     // After the peel, so `([c]) whileTrue` has its literal receiver.
     desugar_unary_loops(expr);
-    // Before the swap, which takes two literal blocks.
+    // Before the swap, which marks the arms of the send as it then stands.
     desugar_block_value_arms(expr);
     desugar_if_false_if_true(expr);
 }
@@ -516,9 +516,9 @@ pub fn receiver_takes_inline_conditional(receiver: &Expression) -> bool {
 /// which the caller excludes): at least one literal block, and none with
 /// parameters (a block with parameters keeps today's run-time arity error, which
 /// the inline lowering leaves to dynamic dispatch), sent to a receiver that can
-/// take the inline lowering ([`receiver_takes_inline_conditional`]). Not the
-/// send [`desugar_block_value_arms`] added for a block value
-/// ([`is_added_conditional`]): it runs that value as an ordinary send.
+/// take the inline lowering ([`receiver_takes_inline_conditional`]). So is the
+/// send [`desugar_block_value_arms`] added for a block value, which copies the
+/// written order.
 fn is_literal_if_false_if_true(node: &Expression) -> bool {
     let Expression::MessageSend {
         receiver,
@@ -535,7 +535,6 @@ fn is_literal_if_false_if_true(node: &Expression) -> bool {
             arguments.as_slice(),
             [f, t] if literal_blocks_all(f, t, |b| b.parameters.is_empty())
         )
-        && !is_added_conditional(node)
         && receiver_takes_inline_conditional(receiver)
 }
 
@@ -2566,7 +2565,7 @@ Protocol define: P
             ),
             (
                 "c ifFalse: b ifTrue: [x := 1]",
-                "c ifTrue: [x := 1] ifFalse: [false ifFalse: b ifTrue: [nil]]",
+                "c ifTrue: [x := 1] ifFalse: [false ifTrue: [nil] ifFalse: b]",
             ),
             (
                 "c ifNil: b ifNotNil: [x := 1]",

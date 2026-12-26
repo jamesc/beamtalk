@@ -31,6 +31,13 @@ g value: 1
 [(true or: [wc := "ab". true]) ifTrue: [0]] value
 // => 0
 
+// The operand writes a variable of its own, the construct over it writes none.
+([wd := 1. true] value) ifTrue: []
+// => nil
+
+([wd := 1. true] value) match: [true -> 8; _ -> 0]
+// => 8
+
 // List operations whose block writes, as an assigned value and nested.
 z := 5. #(1) flatMap: [:e | #(2) flatMap: [:f | z := f. #(f)]]. z
 // => 2

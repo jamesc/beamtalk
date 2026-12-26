@@ -188,13 +188,18 @@ const GUARDS: &[&str] = &[
 ];
 
 /// Generates each input with the debug verifier on (a finding panics) and
-/// compiles the modules through `erlc`.
+/// compiles the modules through `erlc`. `w`, `x` and `y` are session variables.
 fn check(name: &str, inputs: &[String]) {
+    check_with(name, &["w", "x", "y"], inputs);
+}
+
+/// [`check`] with `known` as the session's variables.
+fn check_with(name: &str, known: &[&str], inputs: &[String]) {
     let mut failures = Vec::new();
     let mut compiled = Vec::new();
     for (i, src) in inputs.iter().enumerate() {
         let module = format!("bt7135_{name}_{i}");
-        match generate(src, &module, &["w", "x", "y"]) {
+        match generate(src, &module, known) {
             Ok(Some(code)) => compiled.push((module, code)),
             Ok(None) => failures.push(format!("{src}\n: rejected")),
             Err(e) => failures.push(format!("{src}\n: {e}")),
@@ -452,6 +457,22 @@ fn constructs_over_an_operand_that_writes_a_binding_compile() {
     check("operand", &inputs);
 }
 
+/// BT-7162: the bindings map of an operand inside a construct that writes nothing
+/// itself ends with the construct's value.
+#[test]
+fn the_verifier_reports_a_version_kept_from_an_operand() {
+    for over in ["(#) ifTrue: []", "(#) match: [1 -> 1; _ -> 0]"] {
+        let input = format!("{}\n", over.replace('#', "[n := 1. true] value"));
+        let report = with_fault(Fault::ClosedDocumentKeepsVersion, || {
+            generate(&input, "kept", &["w", "x", "y"])
+        });
+        assert!(
+            matches!(&report, Err(e) if e.contains("UnboundVersion")),
+            "{input}: {report:?}"
+        );
+    }
+}
+
 /// Statements that are no producer and hold a send with such an operand (`#`) where no
 /// operand site is.
 const OVER_A_CASCADE: &[&str] = &[
@@ -460,23 +481,25 @@ const OVER_A_CASCADE: &[&str] = &[
     "y := (#) printString size; negated",
     "5 max: 1; min: (#) printString size",
     "y := 5 negated; min: (#) printString size",
-    "\"{(#) printString size; negated}\"",
 ];
 
 /// BT-7152, BT-7182: what an operand of a cascade writes is there after the cascade,
 /// in the statement, in the value of an assignment and in a list operation's body.
 #[test]
 fn cascades_over_an_operand_that_writes_a_binding_compile() {
+    // `x` is new: a construct that writes a session variable is refused as the
+    // receiver of `printString` (BT-3913).
+    let known = &["w", "y"];
     let mut inputs = Vec::new();
     let mut reported = 0;
     for over in OVER_A_CASCADE {
         for operand in WRITING_OPERANDS {
             let input = format!("{}\n", over.replacen('#', operand, 1));
-            if generate(&input, "accepted", &["w", "y"]) == Ok(None) {
+            if generate(&input, "accepted", known) == Ok(None) {
                 continue;
             }
             let closed = with_fault(Fault::ReplCascadeClosed, || {
-                generate(&input, "closed", &["w", "y"])
+                generate(&input, "closed", known)
             });
             reported +=
                 usize::from(matches!(closed, Err(e) if e.contains("StateEffectEscapesExpression")));
@@ -487,27 +510,49 @@ fn cascades_over_an_operand_that_writes_a_binding_compile() {
     if cfg!(debug_assertions) {
         assert!(reported >= 10, "only {reported} are reported");
     }
-    check("cascade", &inputs);
+    check_with("cascade", known, &inputs);
 }
 
 /// Reduced programs of BT-7152, BT-7182 and BT-7193, whose lowering the verifier
-/// reported.
-const REDUCED: &[&str] = &[
-    "[(true or: [w := \"ab\". true]) ifTrue: [0]] value",
-    "x ifNotNil: [(x and: [w := x. w]) ifTrue: [y := 2]. y := 3]",
-    "1 to: 3 do: [:e | (nil ifNotNil: [:f | w := 3. x]) ifNil: [7]]",
-    "[:e | v := 9223372036854775808. x ifNotNil: [:f | v := 0. -2] ifNil: [v := 1. 2]]",
-    "#(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
-    "y := #(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
-    "#(1) collect: [:e | #(2) partition: [:f | x := f. true]]",
-    "#(1) do: [:e | (#(2) takeWhile: [:f | x := f. true]) size]",
+/// reported, and the session's variables. The others are new: a construct that
+/// writes a session variable is refused as the receiver of a message (BT-3913).
+const REDUCED: &[(&[&str], &str)] = &[
+    (&["x"], "[(true or: [w := \"ab\". true]) ifTrue: [0]] value"),
+    (
+        &["y", "x"],
+        "x ifNotNil: [(x and: [w := x. w]) ifTrue: [y := 2]. y := 3]",
+    ),
+    (
+        &["x"],
+        "1 to: 3 do: [:e | (nil ifNotNil: [:f | w := 3. x]) ifNil: [7]]",
+    ),
+    (
+        &["x"],
+        "[:e | v := 9223372036854775808. x ifNotNil: [:f | v := 0. -2] ifNil: [v := 1. 2]]",
+    ),
+    (
+        &["x"],
+        "#(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    ),
+    (
+        &["y", "x"],
+        "y := #(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    ),
+    (
+        &["x"],
+        "#(1) collect: [:e | #(2) partition: [:f | x := f. true]]",
+    ),
+    (
+        &["y"],
+        "#(1) do: [:e | (#(2) takeWhile: [:f | x := f. true]) size]",
+    ),
 ];
 
 #[test]
 fn reduced_random_programs_compile() {
-    let inputs: Vec<String> = REDUCED
-        .iter()
-        .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
-        .collect();
-    check("reduced", &inputs);
+    for (i, (known, input)) in REDUCED.iter().enumerate() {
+        let read = known.last().expect("each names one to read");
+        let inputs = [format!("{input}\n"), format!("{input}. {read}\n")];
+        check_with(&format!("reduced_{i}"), known, &inputs);
+    }
 }
