@@ -1,7 +1,7 @@
 # ADR 0165: SSH Transport for Remote Workspaces
 
 ## Status
-Accepted (2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Phase 0 (BT-6549) observed the behaviours that were marked *(to confirm in phase 0)* on Linux and found none that contradicts the Decision ([evidence](0165-ssh-wire-check-evidence.md)); the macOS, Windows and VS Code Remote-SSH checks there are left for a person.
+Implemented (2026-12-26; accepted 2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Phase 0 (BT-6549) observed the behaviours that were marked *(to confirm in phase 0)* on Linux and found none that contradicts the Decision ([evidence](0165-ssh-wire-check-evidence.md)). The checks it left open confirmed it too: a macOS client and VS Code Remote-SSH (2026-12-21) and a Windows client (2026-12-26, which found one bug, fixed: a dropped link's exit status on Windows). The Windows check ran on Windows Server 2022 in a pseudo-console; Windows 10 and 11 themselves and the legacy console were not checked.
 
 ## Context
 
@@ -91,7 +91,7 @@ An agent's `.mcp.json` names the remote server the same way:
 
 ### 2. What runs
 
-The local `beamtalk` (or `beamtalk-mcp`) parses the address, runs one `ssh` child with inherited stdin, stdout and stderr, waits for it, and exits with its status, on every platform. It does not `exec`, so that it can add a hint after ssh exits with 127 or 255; ssh's own message has already gone to stderr and is neither captured nor repeated. While it waits, the parent catches `SIGINT` (console Ctrl-C on Windows) and only records it, so Ctrl-C ends or reaches ssh and the parent stays to exit with ssh's status; a caught signal, unlike an ignored one, is not inherited by the ssh child *(confirmed in phase 3 on Linux, [evidence](0165-ssh-wire-check-evidence.md#6-phase-3-ctrl-c-while-the-parent-waits); the Windows child is [still to run](0165-ssh-wire-check-evidence.md#7-phase-3-the-windows-child))*. `beamtalk-mcp` disinherits its startup handles first thing (`main.rs:82`, BT-5376), so its `--remote` branch hands stdio to ssh explicitly. In stdio mode `beamtalk-mcp` does not hand over stdin and stdout (amended, BT-6655): both are pipes it relays, so that the guard can see the client's `initialize` request and answer it with a JSON-RPC error when the remote side fails.
+The local `beamtalk` (or `beamtalk-mcp`) parses the address, runs one `ssh` child with inherited stdin, stdout and stderr, waits for it, and exits with its status, on every platform. It does not `exec`, so that it can add a hint after ssh exits with 127 or 255; ssh's own message has already gone to stderr and is neither captured nor repeated. While it waits, the parent catches `SIGINT` (console Ctrl-C on Windows) and only records it, so Ctrl-C ends or reaches ssh and the parent stays to exit with ssh's status; a caught signal, unlike an ignored one, is not inherited by the ssh child *(confirmed in phase 3 on Linux, [evidence](0165-ssh-wire-check-evidence.md#6-phase-3-ctrl-c-while-the-parent-waits), and on Windows on 2026-12-26, [evidence](0165-ssh-wire-check-evidence.md#9-windows-client-2026-12-26))*. ssh's own `-1`, which it ends with when the connection drops, is reported as 255 on every platform: Unix cuts it to that, and the OpenSSH client of Windows does not (amended, BT-6621). `beamtalk-mcp` disinherits its startup handles first thing (`main.rs:82`, BT-5376), so its `--remote` branch hands stdio to ssh explicitly. In stdio mode `beamtalk-mcp` does not hand over stdin and stdout (amended, BT-6655): both are pipes it relays, so that the guard can see the client's `initialize` request and answer it with a JSON-RPC error when the remote side fails.
 
 ```text
 beamtalk repl ssh://u@h:2222/src/sicp
@@ -254,7 +254,7 @@ Affected components: `beamtalk-cli` (`repl`, `workspace attach`, `-C`), `beamtal
 
 **Epic:** BT-6548
 **Issues:** BT-6549 (phase 0, wire check), BT-6550 (phase 1, `-C`), BT-6551 (phase 2, address parser and argv builder; shares the option-like host check with git URLs, BT-5425), BT-6552 (phase 3, `ssh://` on `repl`, `attach` and `beamtalk-mcp --remote`), BT-6553 (phase 4, docs)
-**Status:** Phases 0–4 implemented (BT-6549 to BT-6553). Not yet verified: a Windows client and VS Code Remote-SSH (BT-6556).
+**Status:** Phases 0–4 implemented (BT-6549 to BT-6553). Verified by hand or by script from Linux (phase 0), macOS and VS Code Remote-SSH (BT-6556) and Windows (BT-6621). Not verified: Windows 10 and 11 themselves (the check ran on Windows Server 2022) and the legacy Windows console.
 
 ## Future Work: the local-client bridge
 

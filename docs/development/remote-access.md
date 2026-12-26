@@ -120,9 +120,9 @@ This stops the key being used for a shell, a port forward or a different project
 
 Use [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh) for editor use. The editor server, the Beamtalk extension and the language server then run on the host and reach the workspace on its loopback; nothing here is needed. A local VS Code or language server against a remote workspace is not supported yet (see Future Work in the ADR).
 
-### Not yet verified
+### What has been verified
 
-A **Windows client** (the ssh child is built and lint-clean but has not been run on Windows) and **VS Code Remote-SSH with the Beamtalk extension** have not been verified: BT-6556 tracks them. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported.
+The REPL and MCP over `ssh://` have been checked from Linux, macOS and Windows clients (Windows with its own OpenSSH client, in a pseudo-console as Windows Terminal uses), and VS Code Remote-SSH with the Beamtalk extension from macOS ([evidence](../ADR/0165-ssh-wire-check-evidence.md)). The Windows check ran on Windows Server 2022; Windows 10 and 11 themselves and the legacy console have not been checked. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported.
 
 ## Fallback: a manual SSH tunnel
 

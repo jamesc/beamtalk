@@ -1,6 +1,6 @@
 # ADR 0165 Evidence: Wire-Checking the SSH Remote Run by Hand
 
-This file holds the phase 0 results behind [ADR 0165](0165-ssh-transport-for-remote-workspaces.md) (BT-6549). It is a snapshot. It is not kept up to date.
+This file holds the phase 0 results behind [ADR 0165](0165-ssh-transport-for-remote-workspaces.md) (BT-6549). It is a snapshot. It is not kept up to date. The checks that phase 0 left open were run later: macOS and VS Code Remote-SSH on 2026-12-21 ([§8](#8-macos-client-and-vs-code-remote-ssh-2026-12-21)) and Windows on 2026-12-26 ([§9](#9-windows-client-2026-12-26)).
 
 Phase 0 runs today's tools by hand over the system `ssh`, before any `ssh://` code exists, to check the behaviours the ADR marked *(to confirm in phase 0)*. Because `-C` does not exist yet (phase 1), the remote command is `cd proj && beamtalk …`, as the issue specifies.
 
@@ -19,11 +19,11 @@ Every item that could run on Linux behaved as the ADR expects. **No result contr
 | Noisy login script | A newline-terminated line is skipped by the MCP SDK (an `onerror`, then normal operation); output with no newline merges with the `initialize` response and the host times out | Not in the Decision; recorded for the phase 4 docs |
 | `beamtalk` not on the remote `PATH` | Exit 127, `bash: line 1: beamtalk-mcp: command not found` (dash: `sh: 1: beamtalk-mcp: not found`) | Confirmed |
 | Unknown host key under `BatchMode=yes` | Exit 255, `Host key verification failed.` | Confirmed |
-| VS Code Remote-SSH | Not run here, needs a human | Open |
-| macOS client | Not run here, needs a human | Open |
-| Windows client (Windows OpenSSH), including Ctrl-C | Not run here, needs a human | Open |
+| VS Code Remote-SSH | Language server and workspace features work, no difference from a local window seen | Confirmed ([§8](#8-macos-client-and-vs-code-remote-ssh-2026-12-21)) |
+| macOS client | REPL, Ctrl-C, closing the window, MCP in Claude Code and the noisy login behave as on Linux; a network drop was not repeated | Confirmed ([§8](#8-macos-client-and-vs-code-remote-ssh-2026-12-21)) |
+| Windows client (Windows OpenSSH), including Ctrl-C | REPL, Ctrl-C, closing the terminal and MCP work in a pseudo-console; a dropped link gave status 4294967295 and no hint, now 255 with the hint. The legacy console was not covered | Confirmed after that fix ([§9](#9-windows-client-2026-12-26)) |
 | Phase 3: Ctrl-C reaching `ssh` while `beamtalk` waits | Under `-t`, Ctrl-C reaches the remote program as `SIGINT` and `beamtalk` exits with ssh's 130; under `-T`, the local ssh ends (255) and `beamtalk` exits 255 with no hint; a `SIGINT` to the parent alone leaves it waiting | Confirmed on Linux ([§6](#6-phase-3-ctrl-c-while-the-parent-waits)) |
-| Phase 3: the Windows ssh child | Builds and passes clippy for `x86_64-pc-windows-gnu`; not run on Windows | Open ([§7](#7-phase-3-the-windows-child)) |
+| Phase 3: the Windows ssh child | Run on Windows: ssh gets the terminal or the MCP client's pipes, and its status is passed on | Confirmed ([§7](#7-phase-3-the-windows-child), [§9](#9-windows-client-2026-12-26)) |
 
 ## Setup
 
@@ -169,25 +169,72 @@ One change from the ADR's wording came out of this. The ADR said the parent *ign
 
 ### 7. Phase 3: the Windows child
 
-Not run on Windows here (no Windows host; the PR CI has no Windows leg for these crates). What the code does there, checked by building and running clippy for `x86_64-pc-windows-gnu`:
+Phase 3 itself did not run it on Windows (no Windows host; the PR CI has no Windows leg for these crates); [§9](#9-windows-client-2026-12-26) did, later. What the code does there, checked in phase 3 by building and running clippy for `x86_64-pc-windows-gnu`:
 
-- `ssh` is spawned with `Stdio::inherit()` set explicitly for all three handles. `beamtalk-mcp` has cleared the inherit flag on its startup handles (BT-5376); `Stdio::inherit()` duplicates each into a fresh inheritable handle for this one child, so ssh gets the MCP client's pipes and nothing else does.
+- `ssh` is spawned with `Stdio::inherit()` set explicitly for all three handles (since BT-6655, `beamtalk-mcp` relays stdin and stdout through pipes instead, on every platform). `beamtalk-mcp` has cleared the inherit flag on its startup handles (BT-5376); `Stdio::inherit()` duplicates each into a fresh inheritable handle for this one child, so ssh gets the MCP client's pipes and nothing else does.
 - The parent waits on the child and exits with its code; no `exec`.
 - Ctrl-C: `SetConsoleCtrlHandler` registers a routine that records `CTRL_C_EVENT` / `CTRL_BREAK_EVENT` and returns `TRUE`, so the parent survives while the console delivers the event to ssh too. Handler routines are not inherited by a child (only the ignore attribute is, which is not set).
 
-Still open, for a human on Windows: H3 below with `beamtalk repl ssh://host/src/proj` in place of the hand-written ssh command, plus `beamtalk-mcp --remote ssh://host/src/proj --start` from an MCP client.
+### 8. macOS client and VS Code Remote-SSH (2026-12-21)
 
-## Not run here: needs a human
+Run by a maintainer, by the steps under H1 and H2 below, from macOS to `ssh://localhost` on the same Mac, with an edge build (2949d08) and the phase 3 commands (`beamtalk repl ssh://…`, `beamtalk-mcp --remote ssh://… --start`) in place of the hand-written ones.
 
-These need a machine the agent did not have. Each is independent; run them against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`), and record the results in this file under a dated heading.
+| Step | Result |
+|---|---|
+| H1.1 REPL | Connects; Ctrl-C, Ctrl-D and the prompt behave as expected; the workspace still runs after the exit |
+| H1.2 close the Terminal window | No `beamtalk repl` left on the host; the workspace keeps running |
+| H1.3 network drop | Not repeated on macOS, and closed with the Linux result (§2). The local side's timing comes from ssh's own `ServerAliveInterval=15`, which Beamtalk sets the same everywhere, and macOS's client is OpenSSH too; the remote side depends on the host's `sshd`, not on the client. So no difference is expected |
+| H1.4 MCP in Claude Code | `3 + 4` → `7` through the Beamtalk tool; after quitting Claude Code no `beamtalk-mcp` is left on the host, and the workspace keeps running |
+| H1.5 noisy login (`~/.zshenv`) | `echo hello`: MCP connects. `printf hello` (no newline): Claude Code hung on connecting, with no message, as §4 predicts. `beamtalk-mcp --remote` has since learned to stop with an error instead (BT-6620) |
+| H2 VS Code Remote-SSH | With the Beamtalk extension installed on the remote side (from a checkout), the language server and the workspace features work; no difference from a local window was seen |
+
+One setup snag: a non-interactive zsh login does not read `~/.zshrc`, so `erl` and `erlc` from a version manager were not on `PATH`, and the first start failed with "Is Erlang/OTP installed?". Putting the version manager's shims on `PATH` in `~/.zshenv` fixed it, and the error now names the cause (BT-6617).
+
+### 9. Windows client (2026-12-26)
+
+Run by a script on a GitHub-hosted `windows-2022` runner (BT-6621), from a temporary branch that was not merged.
+
+- **Client:** Windows Server 2022 (10.0.20348), Windows' own OpenSSH client (`OpenSSH_for_Windows_9.5p2`), no Erlang/OTP set up for it. The first full run used the released `beamtalk.exe` and `beamtalk-mcp.exe` (nightly ab4c309); the second used a build with the fix below.
+- **Terminal:** a pseudo-console (ConPTY), the layer Windows Terminal is built on. The script wrote the keys into it and read what it drew. "Closing the window" is `ClosePseudoConsole`, which is what a terminal calls when its window or tab closes.
+- **Host:** Ubuntu 24.04 in WSL 1 on the same runner, with its own `sshd` (OpenSSH 9.6p1), Erlang/OTP 28.5 and the Linux nightly of the same commit.
+- **MCP client:** a line-oriented JSON-RPC client over pipes, as in §3.
+
+| Check | Result |
+|---|---|
+| Ctrl-C 3 s into `Timer sleep: 30000` | `Interrupted` within 0.1 s; `6 * 7` → `42` afterwards |
+| Ctrl-C at the prompt | No exit; the prompt goes on working |
+| Ctrl-D | `Goodbye!`, exit status 0 |
+| Line editing | Up recalls the last line, Left moves the cursor (`12`, Left, `5` gives `152`), Backspace deletes, `é` and `✓` arrive intact |
+| Colour | The REPL's colour codes reach the terminal |
+| Close the terminal, at the prompt and during an evaluation | The remote REPL is gone at the first look (0.1 s), no local `ssh.exe` or `beamtalk.exe` stays, and the workspace keeps running |
+| `beamtalk-mcp --remote … --start`, workspace stopped | `initialize` after 1.6 s, `evaluate` `3 + 4` → `7` |
+| The MCP client closes its pipes | `beamtalk-mcp` exits 0 at once |
+| The MCP client kills `beamtalk-mcp`, or dies itself | Nothing hangs: no local `ssh.exe` or `beamtalk-mcp.exe` and no remote `beamtalk-mcp` stays, and the workspace keeps running |
+| Exit status 127 (no such remote program) | Status 127 and the hint, for the REPL and for MCP |
+| Exit status 255 (connection refused; unknown host key under `BatchMode`) | Status 255 and the hint |
+| Ctrl-C under `-T` (stdin a pipe) | `ssh` and `beamtalk` end in 0.1 s with no hint, as on Linux (§6) |
+| The server side of the connection is killed | **Bug:** status 4294967295 and no hint, for the REPL and for MCP. Fixed: status 255 and the hint |
+
+The same REPL steps with a hand-written `ssh -t host 'beamtalk -C … repl'` gave the same results.
+
+**The bug.** When the connection ends without a remote exit status, ssh exits with `-1`. Unix cuts an exit status to 8 bits, so everything else sees 255. The Windows client hands over the whole value, so `beamtalk` missed the hint for 255 and exited with 4294967295 itself. Ctrl-C under `-T` ended with the same number. `ssh_run` now reads `-1` as 255; `a_dropped_connection_status_is_255_and_others_are_kept` pins that on every platform and `a_dropped_connection_is_255_on_windows` with a real child process on Windows.
+
+**Not covered:**
+
+- the legacy console (`conhost` with its own window), and how the REPL looks to a person, in it or in Windows Terminal: the script checked the text and the codes, not the picture;
+- Windows 10 and 11 themselves (the runner is Server 2022), and a host across a real network: the host was on the same machine, so a silent network drop was not tried. Its timing comes from `ServerAliveInterval`, as in §2.
+
+## The steps for a person (H1–H3)
+
+These were written in phase 0 for machines the agent did not have. H1 and H2 were run on 2026-12-21 (§8), except H1.3, and H3 by a script on 2026-12-26 (§9), on Windows Server 2022: Windows 10 and 11 themselves and the legacy console were not covered. They stay here for anyone who repeats them: against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`).
 
 ### H1. macOS client
 
 From macOS Terminal (and iTerm2 if available), with the system `/usr/bin/ssh`:
 
 1. `ssh -t -o ServerAliveInterval=15 host 'cd src/proj && beamtalk repl'`. Evaluate `Timer sleep: 30000`, press Ctrl-C after a few seconds: expect `Interrupted` at once and a working prompt (`6 * 7` → `42`). Press Ctrl-C at the empty prompt: expect a new line, no exit. Exit with Ctrl-D: expect `Goodbye!` and ssh status 0.
-2. Repeat 1, and instead of exiting, close the Terminal window. On the host, `pgrep -af 'beamtalk repl'` should show nothing within a few seconds; `beamtalk workspace list` should still show the workspace running.
-3. Repeat 1, and turn Wi-Fi off. Record how long the local ssh takes to exit (expect under a minute) and, from another route to the host, how long the remote `beamtalk repl` lingers (depends on the host's sshd `ClientAliveInterval`).
+2. Repeat 1, and instead of exiting, close the Terminal window. On the host, `pgrep -lf 'beamtalk repl'` should show nothing within a few seconds (over ssh, write `ssh host "pgrep -lf 'beamtalk repl'"`: with single quotes only, the local shell strips them and `pgrep` matches every `beamtalk` process; and macOS's `pgrep -a` also lists the process's ancestors); `beamtalk workspace list` should still show the workspace running.
+3. *(Closed with the Linux result, §2; see §8.)* Repeat 1, and turn Wi-Fi off. Record how long the local ssh takes to exit (expect under a minute) and, from another route to the host, how long the remote `beamtalk repl` lingers (depends on the host's sshd `ClientAliveInterval`).
 4. In Claude Code on the Mac, add to the project's `.mcp.json`:
    `{ "mcpServers": { "beamtalk": { "command": "ssh", "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "host", "cd src/proj && beamtalk-mcp --start"] } } }`.
    Ask it to evaluate `3 + 4` with the beamtalk tool: expect `7`. Quit Claude Code: on the host, `beamtalk-mcp` should be gone and the workspace still running.
@@ -207,9 +254,8 @@ From Windows 10/11 with the built-in OpenSSH client, in Windows Terminal and the
 1. `ssh -t -o ServerAliveInterval=15 host "cd src/proj && beamtalk repl"` (double quotes, as `cmd.exe` and PowerShell pass them). Repeat the steps of H1.1: Ctrl-C during `Timer sleep: 30000` interrupts and leaves the REPL running; Ctrl-C at the prompt does not exit; Ctrl-D exits. Check that line editing (arrows, history) and colour work.
 2. Close the terminal window and check on the host that `beamtalk repl` is gone and the workspace runs.
 
-The parent's own `SIGINT` handling was confirmed on Linux with the phase 3 code (§6); the Windows ssh child is built but not yet run on Windows (§7).
-
 ## Leftovers
 
+- The legacy Windows console (`conhost` with its own window), and how the REPL looks to a person on Windows, were not checked, nor were Windows 10 and 11 themselves (§9).
 - The silent-drop rows with sshd's defaults were not waited out (about 2 h 11 min by the kernel's keepalive). They show only that the remote processes outlive the 100 s observed.
 - A REPL or `beamtalk-mcp` orphaned by a silent drop holds its workspace connection until sshd notices. Whether such a connection keeps the workspace from reaching its idle timeout was not checked.

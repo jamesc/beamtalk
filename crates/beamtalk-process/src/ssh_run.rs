@@ -34,7 +34,7 @@ use crate::ssh_stdout_guard::{Fed, InitializeWatch, JUNK_TIMEOUT, LoginOutput, S
 use beamtalk_env::Env;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
@@ -158,6 +158,22 @@ fn spawn_failure_message(program: &str, e: &io::Error, env: &Env) -> (String, St
     (error, hint)
 }
 
+/// The status ssh ended with: [`shell_exit_code`], with ssh's "the connection
+/// ended without a remote status" read as 255 on every platform.
+///
+/// ssh exits with `-1` then (the link dropped, or a signal ended the remote
+/// program). Unix cuts an exit status to 8 bits, so it arrives as 255; the
+/// OpenSSH client of Windows hands over the whole `-1`, which would miss the
+/// 255 hint and end this process with 4294967295 (BT-6621).
+fn ssh_exit_code(status: ExitStatus) -> i32 {
+    uncut_ssh_status(shell_exit_code(status))
+}
+
+/// `-1`, which only the Windows client hands over uncut, as 255.
+fn uncut_ssh_status(code: i32) -> i32 {
+    if code == -1 { 255 } else { code }
+}
+
 /// Spawn `argv` with this process's stdio handed over explicitly, and wait
 /// for it with Ctrl-C caught (and only recorded) in this process. Returns
 /// the child's status and whether Ctrl-C arrived meanwhile.
@@ -174,7 +190,7 @@ fn spawn_and_wait(argv: &[OsString]) -> io::Result<Waited> {
     let watch = InterruptWatch::install();
     let mut child = crate::spawn_gate::spawn(&mut command)?;
     let status = child.wait()?;
-    Ok(Waited::Exited(shell_exit_code(status), watch.interrupted()))
+    Ok(Waited::Exited(ssh_exit_code(status), watch.interrupted()))
 }
 
 /// Like [`spawn_and_wait`], but `ssh`'s stdout goes through a [`StdoutGuard`]
@@ -274,7 +290,7 @@ fn spawn_and_wait_guarded(
     drop(reader);
     Ok(match failure {
         Some(output) => Waited::LoginOutput(output),
-        None => Waited::Exited(shell_exit_code(status), watch.interrupted()),
+        None => Waited::Exited(ssh_exit_code(status), watch.interrupted()),
     })
 }
 
@@ -472,6 +488,27 @@ mod tests {
             |a| Ok(change_dir_args(a)),
         );
         assert_eq!(code, 7);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_dropped_connection_is_255_on_windows() {
+        // The Windows ssh client exits with the whole -1; both ways of running
+        // it must report 255. `cmd` stands in for it.
+        let argv: Vec<OsString> = ["cmd", "/d", "/c", "exit", "-1"].map(Into::into).into();
+        let plain = spawn_and_wait(&argv).unwrap();
+        assert!(matches!(plain, Waited::Exited(255, false)));
+        let guarded =
+            spawn_and_wait_guarded(&argv, Duration::from_hours(1), io::empty(), &mut Vec::new())
+                .unwrap();
+        assert!(matches!(guarded, Waited::Exited(255, false)));
+    }
+
+    #[test]
+    fn a_dropped_connection_status_is_255_and_others_are_kept() {
+        for (exited, reported) in [(-1, 255), (255, 255), (127, 127), (1, 1), (0, 0)] {
+            assert_eq!(uncut_ssh_status(exited), reported);
+        }
     }
 
     /// A stub `ssh` that runs `body` as a shell script, ignoring ssh's args.
