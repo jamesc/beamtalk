@@ -31,6 +31,7 @@ mod cli_compiler_missing;
 mod cli_console_terminal;
 mod cli_contract;
 mod cli_dep_without_sources;
+mod cli_deps_add;
 mod cli_deps_build;
 mod cli_deps_outdated;
 mod cli_doc;

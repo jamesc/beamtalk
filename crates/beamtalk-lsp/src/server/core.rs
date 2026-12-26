@@ -1040,8 +1040,8 @@ impl Backend {
         if exhausted {
             let message = format!(
                 "Beamtalk: the language server has reached its limit of {PRELOAD_MAX_FILES} \
-                 source files (project, dependencies and standard library). Files beyond it \
-                 are not indexed until they are opened."
+                 source files (project, dependencies and standard library). Any files beyond it \
+                 are not indexed until they are opened or changed."
             );
             tracing::warn!("{message}");
             self.client

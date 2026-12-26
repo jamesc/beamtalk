@@ -30,6 +30,8 @@ includes no PropEr header. Optional callbacks:
   real-time order as well (BT-6436, see below).
 - `midway/3` and `finish/3` describe a command that readers may see half done (see "Real-time
   order").
+- `soak_divisor/0` returns `N` for a model whose cases take long: the nightly runs
+  one case of it for `N` of another model.
 - `pull_request_enabled/0` returns `true` once the model's sequential property
   may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
   skips and says so.
@@ -472,11 +474,13 @@ soak(Kinds, Module, Setup, Teardown) ->
     case cases_from_env() of
         undefined ->
             [];
-        Cases ->
+        AllCases ->
+            Cases = max(1, AllCases div soak_divisor(Module)),
             Seed = seed_from_env(),
             io:format(
                 "~p: model soak, ~b cases per property, seed ~w; rerun with ~s=~b,~b,~b ~s=~b~n",
-                [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++ [?CASES_ENV, Cases]
+                [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++
+                    [?CASES_ENV, AllCases]
             ),
             {setup, Setup, Teardown, [
                 {
@@ -485,6 +489,15 @@ soak(Kinds, Module, Setup, Teardown) ->
                 }
              || Kind <- Kinds
             ]}
+    end.
+
+%% The printed line to rerun a failure names all cases, so it takes the divisor back.
+-spec soak_divisor(module()) -> pos_integer().
+soak_divisor(Module) ->
+    _ = code:ensure_loaded(Module),
+    case erlang:function_exported(Module, soak_divisor, 0) of
+        true -> Module:soak_divisor();
+        false -> 1
     end.
 
 %% EUnit applies a group's timeout to the group and gives each test inside its own

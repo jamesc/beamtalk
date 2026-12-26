@@ -54,4 +54,7 @@
 %% subclasses were compiled against (BT-7099).
 -define(BT_SUPERCLASS_MODULE_PREFIX, '$bt_superclass_module:').
 
+%% Start of the name of the guard module of a class (BT-7120).
+-define(BT_CLASS_GUARD_PREFIX, 'bt_class_guard@').
+
 -endif.

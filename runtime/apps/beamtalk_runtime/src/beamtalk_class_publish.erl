@@ -324,6 +324,7 @@ publish_class(
         process_bound_selectors => process_bound_selectors_fact(Meta),
         constant_class_methods => constant_class_methods_fact(Meta),
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
+        slot_getters => slot_getters_fact(Meta),
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
         is_constructible => ExplicitConstructible,
@@ -376,6 +377,14 @@ constant_class_methods_fact(Meta) ->
             );
         _ ->
             #{}
+    end.
+
+%% The class's generated getters (BT-7120), `[]` when absent.
+-spec slot_getters_fact(map()) -> [selector()].
+slot_getters_fact(Meta) ->
+    case maps:get(slot_getters, Meta, []) of
+        L when is_list(L) -> [S || S <- L, is_atom(S)];
+        _ -> []
     end.
 
 %% The class's caller-safe signal primitives (BT-4493): only `Selector =>

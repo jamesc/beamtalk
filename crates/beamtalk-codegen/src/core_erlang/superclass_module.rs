@@ -13,11 +13,13 @@
 //! redefined with `ClassBuilder` or loaded into another module leaves its old
 //! code behind. So each such call is guarded by the note that the runtime keeps
 //! for a class that moved (`beamtalk_superclass_module`), and asks the runtime
-//! instead when the note names another module.
+//! instead when the note names another module. While the class has not moved there
+//! is no note to read, which its guard module answers (BT-7120, `class_assumptions`).
 
 use beamtalk_core::ast::ClassDefinition;
 
 use super::CoreErlangGenerator;
+use super::class_assumptions::{ClassAssumption, unless_class_changed};
 use super::sentinel_tags::SUPERCLASS_MODULE_PREFIX;
 use beamtalk_cerl_doc::{Document, form, leaf};
 
@@ -30,7 +32,13 @@ fn is_fixed_module(module: &str) -> bool {
 }
 
 /// `direct` while `class` is in `module`, else `moved`. See [`SuperclassModule::unless_moved`].
+///
+/// Until the class moves it has no key. `guard` is its guard module, if this code may rely on one
+/// ([`CoreErlangGenerator::rely_on`]): asking that costs less than half of the read, so it comes
+/// first. The answer is `module` itself on that path, so `erlc` goes from it straight to the
+/// direct call.
 pub(in crate::core_erlang) fn unless_class_moved(
+    guard: Option<String>,
     class: &str,
     module: &str,
     direct: Document<'static>,
@@ -45,12 +53,13 @@ pub(in crate::core_erlang) fn unless_class_moved(
         // The runtime keeps no note for such a name (`beamtalk_superclass_module:key/1`).
         return moved;
     }
+    let read = form::call(
+        "persistent_term",
+        "get",
+        [leaf::atom(key), leaf::atom(module.to_string())],
+    );
     form::case_of(
-        form::call(
-            "persistent_term",
-            "get",
-            [leaf::atom(key), leaf::atom(module.to_string())],
-        ),
+        unless_class_changed(guard, leaf::atom(module.to_string()), read),
         [
             form::clause(
                 [leaf::atom(module.to_string())],
@@ -72,13 +81,19 @@ pub(in crate::core_erlang) struct SuperclassModule {
     pub(in crate::core_erlang) superclass: String,
     /// The module the superclass is in now.
     pub(in crate::core_erlang) module: String,
+    /// The superclass's guard module, if this code may rely on it.
+    pub(in crate::core_erlang) guard: Option<String>,
 }
 
 impl SuperclassModule {
     /// `direct` while the superclass is in `module`, else `moved`.
     ///
     /// ```erlang
-    /// case call 'persistent_term':'get'('$bt_superclass_module:Counter', 'bt@app@counter') of
+    /// case case call 'bt_class_guard@Counter':'changed'() of
+    ///        <'false'> when 'true' -> 'bt@app@counter'
+    ///        <_> when 'true' ->
+    ///          call 'persistent_term':'get'('$bt_superclass_module:Counter', 'bt@app@counter')
+    ///      end of
     ///   <'bt@app@counter'> when 'true' -> Direct
     ///   <_> when 'true' -> Moved
     /// end
@@ -90,7 +105,13 @@ impl SuperclassModule {
         direct: Document<'static>,
         moved: Document<'static>,
     ) -> Document<'static> {
-        unless_class_moved(&self.superclass, &self.module, direct, moved)
+        unless_class_moved(
+            self.guard.clone(),
+            &self.superclass,
+            &self.module,
+            direct,
+            moved,
+        )
     }
 
     /// The instance that the superclass's `new/0` answers.
@@ -191,16 +212,32 @@ impl CoreErlangGenerator {
         !is_fixed_module(module) && self.own_class_module(class).is_none()
     }
 
+    /// The guard module to ask before `class` is taken to be in `module`.
+    pub(in crate::core_erlang) fn class_module_guard(
+        &self,
+        class: &str,
+        module: &str,
+    ) -> Option<String> {
+        if is_fixed_module(module) {
+            return None;
+        }
+        self.rely_on(ClassAssumption::Module {
+            class: class.to_string(),
+        })
+    }
+
     /// The superclass of `class`; `None` for `ProtoObject`, which has none.
     pub(in crate::core_erlang) fn superclass_module(
         &self,
         class: &ClassDefinition,
     ) -> Option<SuperclassModule> {
         let superclass = class.superclass_name();
+        let module = self.superclass_module_name(superclass)?;
         Some(SuperclassModule {
             class_name: class.name.name.to_string(),
             superclass: superclass.to_string(),
-            module: self.superclass_module_name(superclass)?,
+            guard: self.class_module_guard(superclass, &module),
+            module,
         })
     }
 }
@@ -214,6 +251,7 @@ mod tests {
             class_name: "Sub".to_string(),
             superclass: superclass.to_string(),
             module: module.to_string(),
+            guard: Some("bt_class_guard@Base".to_string()),
         }
         .new_call()
         .to_pretty_string()

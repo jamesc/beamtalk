@@ -321,6 +321,7 @@ impl CoreErlangGenerator {
             class.is_sealed,
             class.is_abstract,
         )));
+        self.start_assumptions();
         // record field declared types so `self.<field>`
         // comparisons/arithmetic on object-typed fields route through the guard.
         self.set_class_field_types(class);

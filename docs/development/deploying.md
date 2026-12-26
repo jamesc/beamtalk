@@ -113,7 +113,7 @@ alongside the release and carry the same verbs (ADR 0027 tier 1):
 | `ping` | Liveness check, via distribution. |
 | `remote_console` | Attach an *Erlang* shell to the running node, from the same host (ADR 0091), or over TLS with [`RELEASE_DISTRIBUTION=tls`](#clustering-across-hosts). A Beamtalk `eval` inside it needs `include-compiler`. |
 | `eval "Class selector [args]"` | Start a **separate** throwaway VM — the runtime closure only, no distribution, not the project's own application — dispatch one entry, halt with its exit code. |
-| `rpc "Class selector [args]"` | Dispatch one entry **into the running node** over distribution and print the result. |
+| `rpc "Class selector [args]"` | Dispatch one entry **into the running node** over distribution and print the result. Stdout also carries what the entry, and the processes it starts, print through `Transcript` and `Console`; what they log, and what the rest of the running node prints, is not there. |
 | `version` | Print the release name, version, `beamtalk`/`otp` toolchain versions and platform. |
 
 `eval` and `rpc` take a class, a selector and arguments — never a source

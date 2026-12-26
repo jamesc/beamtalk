@@ -63,7 +63,11 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// typed `class` sends, and would take every class for a missing one. BT-7119
 /// changed what an actor's callbacks call and kept `7`: no release has `7`
 /// yet, and a development build is rebuilt when the compiler changes.
-pub(super) const MODULE_ABI: i64 = 7;
+///
+/// `8` asks a guard module of each class that it knows something about before it
+/// looks that up (BT-7120, `class_assumptions.rs`). A runtime of ABI `7` makes no
+/// such modules.
+pub(super) const MODULE_ABI: i64 = 8;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
@@ -521,6 +525,7 @@ impl CoreErlangGenerator {
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
             Self::meta_direct_constructors_entry(provenance.direct_constructors),
+            Self::meta_slot_getters_entry(class),
             match provenance.defines_user_class_new1 {
                 Some(true) => Document::Str(",\n      'defines_user_class_new1' => 'true'"),
                 Some(false) => Document::Str(",\n      'defines_user_class_new1' => 'false'"),
@@ -754,6 +759,20 @@ impl CoreErlangGenerator {
         docvec![
             ",\n      'stdlib_trait_methods' => ",
             Self::meta_atom_list(selectors)
+        ]
+    }
+
+    /// BT-7120: `'slot_getters' => ['x', ...]`, the generated getters of the class: a send of one to
+    /// an instance answers that field and does nothing else. The runtime compares it with what the
+    /// loaded callers rely on (`beamtalk_class_assumptions`). Omitted when the class has none.
+    fn meta_slot_getters_entry(class: &ClassDefinition) -> Document<'static> {
+        let getters = compute_auto_slot_methods(class).map_or(Vec::new(), |auto| auto.getters);
+        if getters.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'slot_getters' => ",
+            Self::meta_atom_list(&getters)
         ]
     }
 
