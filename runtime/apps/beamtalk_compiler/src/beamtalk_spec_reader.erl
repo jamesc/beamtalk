@@ -45,7 +45,7 @@ across all clauses (BT-4457).
     map_return_type/1,
     parallel_map/3,
     process_calls_of_forms/1,
-    traced_calls/0
+    given_up_by/0
 ]).
 -endif.
 
@@ -173,8 +173,9 @@ add_export_only_entries(BeamFile, Specs) ->
 Add `process_calls => [<<"ets:new/2">>, ...]` to the entry of every function of `BeamFile`
 that makes such a call itself or through functions of the same module (BT-7199).
 
-The calls are those of `traced_calls/0`: they create something tied to the process that runs
-them, or give it up again. This only reports them; the compiler's `class-method-process-resource`
+The calls are those of `given_up_by/0`: they create something tied to the process that runs
+them, or give it up again. A function that does both adds neither, also not to the functions that
+call it (BT-7211). This only reports the calls; the compiler's `class-method-process-resource`
 lint judges them (`crates/beamtalk-core/src/semantic_analysis/validators/`). A call inside a
 `fun` is left out, because another process may run it.
 
@@ -201,14 +202,12 @@ is_otp_beam(BeamFile) ->
     Otp = filename:split(code:lib_dir()),
     lists:prefix(Otp, filename:split(unicode:characters_to_list(filename:absname(BeamFile)))).
 
-%% The `imports` chunk is small, so a module that makes no such call is not decoded.
+%% The `imports` chunk is small, so a module that creates and ends nothing is not decoded.
 -spec imports_traced_call(file:filename_all()) -> boolean().
 imports_traced_call(BeamFile) ->
     case beam_lib:chunks(BeamFile, [imports]) of
-        {ok, {_Module, [{imports, Imports}]}} ->
-            lists:any(fun({M, F, _A}) -> lists:member({M, F}, traced_calls()) end, Imports);
-        {error, beam_lib, _Reason} ->
-            false
+        {ok, {_Module, [{imports, Imports}]}} -> lists:any(fun is_traced/1, Imports);
+        {error, beam_lib, _Reason} -> false
     end.
 
 -spec with_process_calls(map(), #{{binary(), arity()} => [binary()]}) -> map().
@@ -218,82 +217,125 @@ with_process_calls(#{name := Name, arity := Arity} = Entry, ByFunction) ->
         #{} -> Entry
     end.
 
-%% The calls that `add_process_calls/2` reports. The compiler's table of them and this list are
-%% held together by `test/fixtures/process_calls_conformance.json`.
--spec traced_calls() -> [{module(), atom()}].
-traced_calls() ->
-    [
-        {erlang, cancel_timer},
-        {erlang, demonitor},
-        {erlang, link},
-        {erlang, monitor},
-        {erlang, open_port},
-        {erlang, port_close},
-        {erlang, register},
-        {erlang, send_after},
-        {erlang, spawn_link},
-        {erlang, start_timer},
-        {erlang, unlink},
-        {erlang, unregister},
-        {ets, delete},
-        {ets, give_away},
-        {ets, new},
-        {timer, apply_interval},
-        {timer, apply_repeatedly},
-        {timer, cancel},
-        {timer, send_after},
-        {timer, send_interval}
-    ].
+%% Each function that creates something tied to its process, with the calls that give it up: of one
+%% arity, or of `any`. The compiler's table (`given_up_by` in `class_process_ffi_validators.rs`) and
+%% this one are held together by `test/fixtures/process_calls_conformance.json`.
+-spec given_up_by() -> #{{module(), atom()} => [{module(), atom(), arity() | any}]}.
+given_up_by() ->
+    #{
+        {erlang, link} => [{erlang, unlink, any}],
+        {erlang, monitor} => [{erlang, demonitor, any}],
+        {erlang, open_port} => [{erlang, port_close, any}],
+        {erlang, register} => [{erlang, unregister, any}],
+        {erlang, send_after} => [{erlang, cancel_timer, any}],
+        {erlang, spawn_link} => [{erlang, unlink, any}],
+        {erlang, start_timer} => [{erlang, cancel_timer, any}],
+        {ets, new} => [{ets, delete, 1}, {ets, give_away, any}],
+        {timer, apply_interval} => [{timer, cancel, any}],
+        {timer, apply_repeatedly} => [{timer, cancel, any}],
+        {timer, send_after} => [{timer, cancel, any}],
+        {timer, send_interval} => [{timer, cancel, any}]
+    }.
 
-%% Every function that reaches a traced call, with the calls it reaches, sorted.
+-spec is_traced(mfa()) -> boolean().
+is_traced({Module, Name, _Arity} = Call) ->
+    Table = given_up_by(),
+    is_map_key({Module, Name}, Table) orelse
+        lists:any(fun(Enders) -> ends_any(Call, Enders) end, maps:values(Table)).
+
+%% Whether the first call gives up what the second one creates.
+-spec gives_up(mfa(), mfa()) -> boolean().
+gives_up(Call, {Module, Name, _Arity}) ->
+    ends_any(Call, maps:get({Module, Name}, given_up_by(), [])).
+
+ends_any({Module, Name, Arity}, Enders) ->
+    lists:member({Module, Name, Arity}, Enders) orelse lists:member({Module, Name, any}, Enders).
+
+%% Every function that keeps something it creates or gives up something of another, with those
+%% calls, sorted.
 -spec process_calls_of_forms([term()]) -> #{{binary(), arity()} => [binary()]}.
 process_calls_of_forms(Forms) ->
     Own = [Module || {attribute, _, module, Module} <- Forms],
-    Direct =
+    Calls =
         #{
             {Name, Arity} => [own_call(Call, Own) || Call <- calls_in(Clauses, [])]
          || {function, _, Name, Arity, Clauses} <- Forms
         },
-    maps:from_list([
-        {{atom_to_binary(Name, utf8), Arity}, Calls}
-     || {Name, Arity} <- maps:keys(Direct),
-        [_ | _] = Calls <- [traced_from([{Name, Arity}], Direct, #{}, [])]
-    ]).
+    Relevant = maps:map(
+        fun(_Function, Made) ->
+            lists:usort(lists:flatmap(fun(C) -> relevant(C, Calls) end, Made))
+        end,
+        Calls
+    ),
+    #{
+        {atom_to_binary(Name, utf8), Arity} => [call_text(Call) || Call <- Kept]
+     || {Name, Arity} := [_ | _] = Kept <- settle(Relevant)
+    }.
 
 %% `?MODULE:open()` runs the module's own `open/0`.
 own_call({Module, Name, Arity}, [Module]) -> {Name, Arity};
 own_call(Call, _Own) -> Call.
 
-%% Follow calls within the module from the functions in the first argument.
-traced_from([], _Direct, _Seen, Found) ->
-    lists:usort(Found);
-traced_from([Function | Rest], Direct, Seen, Found) when is_map_key(Function, Seen) ->
-    traced_from(Rest, Direct, Seen, Found);
-traced_from([Function | Rest], Direct, Seen, Found) ->
-    {Local, Remote} = lists:partition(
-        fun(Call) -> is_map_key(Call, Direct) end, maps:get(Function, Direct)
-    ),
-    Traced = [traced_call(Call) || Call <- Remote],
-    traced_from(Local ++ Rest, Direct, Seen#{Function => true}, lists:append(Traced) ++ Found).
+%% A call within the module stays, and so does a traced one. A bare call of a function that the
+%% module does not define is an auto-imported BIF.
+relevant({Name, Arity} = Call, Calls) when not is_map_key(Call, Calls) ->
+    relevant({erlang, Name, Arity}, Calls);
+relevant({_Name, _Arity} = Call, _Calls) ->
+    [Call];
+relevant(Call, _Calls) ->
+    [Call || is_traced(Call)].
 
-%% A bare call of a function that the module does not define is an auto-imported BIF.
-traced_call({Name, Arity}) ->
-    traced_call({erlang, Name, Arity});
-traced_call({Module, Name, Arity}) ->
-    case lists:member({Module, Name}, traced_calls()) of
-        true ->
-            [
-                iolist_to_binary([
-                    atom_to_binary(Module, utf8),
-                    $:,
-                    atom_to_binary(Name, utf8),
-                    $/,
-                    integer_to_binary(Arity)
-                ])
-            ];
-        false ->
-            []
+%% What each function does, with what the functions of the module that it calls do, each judged on
+%% its own first. Functions that call each other are judged as one: which of them runs last is not
+%% known.
+settle(Calls) ->
+    Graph = digraph:new(),
+    try
+        [digraph:add_vertex(Graph, Function) || Function := _ <- Calls],
+        [
+            digraph:add_edge(Graph, Function, Called)
+         || Function := Made <- Calls, {_, _} = Called <- Made
+        ],
+        Units = digraph_utils:condensation(Graph),
+        try
+            %% A postorder has the functions that a unit calls before the unit.
+            lists:foldl(
+                fun(Unit, Settled) -> settle_unit(Unit, Calls, Settled) end,
+                #{},
+                digraph_utils:postorder(Units)
+            )
+        after
+            digraph:delete(Units)
+        end
+    after
+        digraph:delete(Graph)
     end.
+
+%% A call of a function of the unit itself is not settled yet and adds nothing.
+settle_unit(Unit, Calls, Settled) ->
+    Made = net([
+        Call
+     || Function <- Unit,
+        Direct <- maps:get(Function, Calls),
+        Call <- settled_calls(Direct, Settled)
+    ]),
+    maps:merge(Settled, #{Function => Made || Function <- Unit}).
+
+settled_calls({_Name, _Arity} = Function, Settled) -> maps:get(Function, Settled, []);
+settled_calls(Call, _Settled) -> [Call].
+
+%% The calls without those that are given up again and those that give them up.
+net(Calls) ->
+    lists:usort([
+        Call
+     || Call <- Calls,
+        not lists:any(fun(Other) -> gives_up(Other, Call) orelse gives_up(Call, Other) end, Calls)
+    ]).
+
+call_text({Module, Name, Arity}) ->
+    iolist_to_binary([
+        atom_to_binary(Module, utf8), $:, atom_to_binary(Name, utf8), $/, integer_to_binary(Arity)
+    ]).
 
 %% The calls in a piece of abstract code: `{Name, Arity}` or `{Module, Name, Arity}`.
 calls_in({'fun', _, _}, Acc) ->

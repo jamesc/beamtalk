@@ -1761,7 +1761,7 @@ Common uses:
   **What the lint can't see.** It stays silent when it cannot decide, so no warning is no proof:
     - a receiver whose type the compiler doesn't know, or a method, or one that it sends to `self`, that a subclass overrides;
     - a block that is stored or passed to a method of your own. It may run in another process;
-    - a helper of one class that reaches the resource only through another class, or, in another file, through a native function or a method defined outside its class body (`Helper >> open => …`);
+    - a helper of one class that reaches the resource only through another class, or, in another file, through a native function or a method defined outside its class body (`Helper >> open => …`), or that also sends `delete` to some other object;
     - calls to other packages and to OTP modules (`gen_tcp`, `file`, `digraph`), and an Erlang `fun`;
     - in the REPL, helpers of a class that was compiled earlier;
     - `ClassBuilder classMethods:` blocks.

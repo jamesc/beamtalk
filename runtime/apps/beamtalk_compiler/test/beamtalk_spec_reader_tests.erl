@@ -2181,8 +2181,8 @@ otp_handle_specs_are_named_types_test_() ->
 
 %%% Process-tied calls (BT-7199)
 
-%% The compiler's half is `traced_calls_match_the_spec_reader` (`class_process_ffi_validators.rs`).
-traced_calls_conformance_test() ->
+%% The compiler's half is `given_up_by_matches_the_spec_reader` (`class_process_ffi_validators.rs`).
+given_up_by_conformance_test() ->
     Shared = beamtalk_test_corpus:load_json_fixture([
         "runtime",
         "apps",
@@ -2191,11 +2191,16 @@ traced_calls_conformance_test() ->
         "fixtures",
         "process_calls_conformance.json"
     ]),
-    Mine = [
-        iolist_to_binary([atom_to_binary(M), ":", atom_to_binary(F)])
-     || {M, F} <- beamtalk_spec_reader:traced_calls()
-    ],
-    ?assertEqual(Shared, lists:sort(Mine)).
+    Text = fun
+        ({M, F, any}) -> <<(atom_to_binary(M))/binary, ":", (atom_to_binary(F))/binary>>;
+        ({M, F, A}) -> iolist_to_binary(io_lib:format("~ts:~ts/~b", [M, F, A]))
+    end,
+    Mine =
+        #{
+            Text({M, F, any}) => [Text(Ender) || Ender <- Enders]
+         || {M, F} := Enders <- beamtalk_spec_reader:given_up_by()
+        },
+    ?assertEqual(Shared, Mine).
 
 process_calls_follow_the_module_and_skip_funs_test() ->
     Forms = forms_of(
@@ -2216,8 +2221,35 @@ process_calls_follow_the_module_and_skip_funs_test() ->
             {<<"direct">>, 0} => [<<"ets:new/2">>],
             {<<"qualified">>, 0} => [<<"ets:new/2">>],
             {<<"through">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
-            {<<"helper">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
-            {<<"temporary">>, 0} => [<<"ets:delete/1">>, <<"ets:new/2">>]
+            {<<"helper">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>]
+        },
+        beamtalk_spec_reader:process_calls_of_forms(Forms)
+    ).
+
+%% A function that ends what it creates hides nothing of its caller (BT-7211).
+process_calls_judge_each_function_on_its_own_test() ->
+    Forms = forms_of(
+        "-module(m).\n"
+        "keeps(X) -> temporary(), ets:new(X, []).\n"
+        "temporary() -> T = ets:new(t, []), ets:delete(T).\n"
+        "ends_through_helper(X) -> T = ets:new(X, []), close(T).\n"
+        "close(T) -> ets:delete(T).\n"
+        "deletes_a_key(X) -> T = ets:new(X, []), ets:delete(T, k), T.\n"
+        "ping(X) -> ets:new(X, []), pong(X).\n"
+        "pong(X) -> ets:delete(X), ping(X).\n"
+        "calls_ping(X) -> ping(X).\n"
+        "odd(X) -> ets:new(X, []), even(X).\n"
+        "even(X) -> odd(X).\n"
+        "calls_even(X) -> even(X).\n"
+    ),
+    ?assertEqual(
+        #{
+            {<<"keeps">>, 1} => [<<"ets:new/2">>],
+            {<<"close">>, 1} => [<<"ets:delete/1">>],
+            {<<"deletes_a_key">>, 1} => [<<"ets:new/2">>],
+            {<<"odd">>, 1} => [<<"ets:new/2">>],
+            {<<"even">>, 1} => [<<"ets:new/2">>],
+            {<<"calls_even">>, 1} => [<<"ets:new/2">>]
         },
         beamtalk_spec_reader:process_calls_of_forms(Forms)
     ).

@@ -63,6 +63,8 @@ const ETS_DELETE: &str = "Ets delete";
 struct Body<'a> {
     class: Option<&'a ClassDefinition>,
     native: Option<&'a NativeTypeRegistry>,
+    /// Absent where a class is read on its own, before its types are known.
+    types: Option<(&'a ClassHierarchy, &'a TypeMap)>,
 }
 
 impl Body<'_> {
@@ -94,22 +96,46 @@ impl Body<'_> {
         if is_ets_reference(receiver) && ETS_CONSTRUCTORS.contains(&name.as_str()) {
             return vec![eco_format!("Ets {name}")];
         }
-        if name == "delete" {
+        if name == "delete" && self.may_be_a_table(receiver) {
             return vec![ETS_DELETE.into()];
         }
         Vec::new()
+    }
+
+    /// Whether `receiver` can be an `Ets`: anything whose type does not rule it out.
+    /// A protocol does not, whatever it requires.
+    fn may_be_a_table(self, receiver: &Expression) -> bool {
+        if receiver.is_self()
+            || matches!(
+                receiver,
+                Expression::Super(_) | Expression::ClassReference { .. }
+            )
+        {
+            return false;
+        }
+        let Some((hierarchy, types)) = self.types else {
+            return true;
+        };
+        match types.get(receiver.span()) {
+            Some(InferredType::Known { class_name, .. })
+                if hierarchy.has_class(class_name) && !hierarchy.is_protocol_class(class_name) =>
+            {
+                hierarchy.is_subclass_of(class_name, "Ets")
+                    || hierarchy.is_subclass_of("Ets", class_name)
+            }
+            _ => true,
+        }
     }
 
     fn native_calls(self, module: &str, function: &str, arity: usize) -> Vec<EcoString> {
         let (Some(native), Ok(arity)) = (self.native, u8::try_from(arity)) else {
             return Vec::new();
         };
-        let calls: Vec<EcoString> = native
+        native
             .process_calls(module, function, arity)
             .iter()
             .map(EcoString::from)
-            .collect();
-        net(&calls)
+            .collect()
     }
 
     /// The calls of a `self delegate` body: those of the backing function.
@@ -206,19 +232,21 @@ struct Scan {
 /// The methods of `class` that create something tied to the process that runs
 /// them, or give it up, as far as `class` alone decides it.
 pub(crate) fn resource_methods_of(class: &ClassDefinition) -> Vec<ResourceMethod> {
-    resource_methods_with(class, &[], None)
+    resource_methods_with(class, &[], None, None)
 }
 
 /// [`resource_methods_of`] with the methods of `class` that its file defines
-/// outside the class body, and the native functions.
-fn resource_methods_with(
-    class: &ClassDefinition,
-    standalone: &[StandaloneMethodDefinition],
-    native: Option<&NativeTypeRegistry>,
+/// outside the class body, the native functions and the types.
+fn resource_methods_with<'a>(
+    class: &'a ClassDefinition,
+    standalone: &'a [StandaloneMethodDefinition],
+    native: Option<&'a NativeTypeRegistry>,
+    types: Option<(&'a ClassHierarchy, &'a TypeMap)>,
 ) -> Vec<ResourceMethod> {
     let body = Body {
         class: Some(class),
         native,
+        types,
     };
     let own = standalone
         .iter()
@@ -252,27 +280,54 @@ fn resource_methods_with(
         .collect()
 }
 
-/// What each method does, with what the methods of its class that it runs do
-/// ([`net`] of both). A cycle of methods is followed until nothing changes; the
-/// bound ends one that never settles.
+/// What each method does, with what the methods of its class that it runs do, each
+/// judged on its own first ([`net`]). Methods that call each other are judged as
+/// one: which of them runs last is not known.
 fn settle(scans: &BTreeMap<MethodKey, Scan>) -> BTreeMap<MethodKey, Vec<EcoString>> {
-    let mut settled = BTreeMap::new();
-    for _ in 0..=scans.len() {
-        let next = scans
+    let reach: BTreeMap<&MethodKey, BTreeSet<&MethodKey>> = scans
+        .keys()
+        .map(|key| (key, reach_of(key, scans)))
+        .collect();
+    // A method outside the cycle of its caller reaches fewer methods than the
+    // caller does, so this order settles it first.
+    let mut order: Vec<&MethodKey> = scans.keys().collect();
+    order.sort_by_key(|key| reach[key].len());
+    let mut settled: BTreeMap<MethodKey, Vec<EcoString>> = BTreeMap::new();
+    for key in order {
+        let calls: Vec<EcoString> = reach[key]
             .iter()
-            .map(|(key, scan)| {
-                let sent = scan.sends.iter().filter_map(|send| settled.get(send));
-                let calls: Vec<EcoString> =
-                    scan.calls.iter().chain(sent.flatten()).cloned().collect();
-                (key.clone(), net(&calls))
+            .filter(|member| reach[*member].contains(key))
+            .flat_map(|member| {
+                let scan = &scans[*member];
+                let sent = scan
+                    .sends
+                    .iter()
+                    .filter(|send| reach.get(send).is_some_and(|sent| !sent.contains(key)))
+                    .filter_map(|send| settled.get(send));
+                scan.calls.iter().chain(sent.flatten())
             })
+            .cloned()
             .collect();
-        if next == settled {
-            break;
-        }
-        settled = next;
+        settled.insert(key.clone(), net(&calls));
     }
     settled
+}
+
+/// `start` and every method of the class that it runs, directly or not.
+fn reach_of<'a>(
+    start: &'a MethodKey,
+    scans: &'a BTreeMap<MethodKey, Scan>,
+) -> BTreeSet<&'a MethodKey> {
+    let mut seen = BTreeSet::from([start]);
+    let mut open = vec![start];
+    while let Some(key) = open.pop() {
+        for send in &scans[key].sends {
+            if scans.contains_key(send) && seen.insert(send) {
+                open.push(send);
+            }
+        }
+    }
+    seen
 }
 
 /// The methods other than `start` that its calls are reached through.
@@ -302,13 +357,15 @@ fn scan(method: &MethodDefinition, class_side: bool, class: &ClassDefinition, bo
     };
     for statement in &method.body {
         walk_in_place(&statement.expression, &mut |expr| {
-            scan.calls.extend(body.calls_of(expr));
             if let Expression::MessageSend {
                 receiver, selector, ..
             } = expr
                 && let Some(side) = own_side(receiver, class_side, class)
             {
+                // Not also a call: a `delete` of this class is no `Ets delete`.
                 scan.sends.push((side, selector.name()));
+            } else {
+                scan.calls.extend(body.calls_of(expr));
             }
         });
     }
@@ -376,7 +433,12 @@ impl<'a> ConstructorCheck<'a> {
             .classes
             .iter()
             .map(|class| {
-                let methods = resource_methods_with(class, &module.method_definitions, native);
+                let methods = resource_methods_with(
+                    class,
+                    &module.method_definitions,
+                    native,
+                    Some((hierarchy, types)),
+                );
                 (class.name.name.as_str(), (class, methods))
             })
             .collect();
@@ -399,6 +461,7 @@ impl<'a> ConstructorCheck<'a> {
         let body = Body {
             class: self.in_file.get(class_name).map(|(class, _)| *class),
             native: self.native,
+            types: Some((self.hierarchy, self.types)),
         };
         let mut findings: Vec<Finding<'_>> = Vec::new();
         for statement in &method.body {
