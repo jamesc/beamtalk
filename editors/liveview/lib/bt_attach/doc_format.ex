@@ -58,9 +58,17 @@ defmodule BtAttach.DocFormat do
     if blank?(doc) do
       nil
     else
-      {:safe, doc |> String.split(~r/\r\n|\r|\n/) |> blocks([]) |> render(opts[:control])}
+      {:safe, doc |> lines() |> blocks([]) |> render(opts[:control])}
     end
   end
+
+  # Before a line that is known to go on with a paragraph, whatever it looks like: one
+  # that a list item or a quote took without its indent or marker. So the levels
+  # inside don't find it out again, each by parsing. `to_html/2` takes the character
+  # out of the author's text.
+  @lazy "\0"
+
+  defp lines(doc), do: doc |> String.replace(@lazy, "\uFFFD") |> String.split(~r/\r\n|\r|\n/)
 
   # ── Block parsing ──────────────────────────────────────────────────────────
 
@@ -72,6 +80,11 @@ defmodule BtAttach.DocFormat do
     cond do
       blank?(line) ->
         blocks(rest, acc)
+
+      # The start of its paragraph was in a comment that ends only now.
+      lazy?(line) ->
+        {block, rest} = take_paragraph(lines, [])
+        blocks(rest, [block | acc])
 
       fence = fence(line) ->
         {code, rest} = take_fenced(rest, fence, [])
@@ -159,10 +172,11 @@ defmodule BtAttach.DocFormat do
   defp same_list?(line, kind), do: not rule?(line) and match?(%{kind: ^kind}, marker(line))
 
   # The lines of one item: those indented to its text, and a line that is not but
-  # goes on with its paragraph. `lazy` is whether the line before was such a line.
-  defp take_item([], _width, _lazy, acc), do: {Enum.reverse(acc), []}
+  # goes on with its paragraph. `open` is whether the lines so far are known to end
+  # in a paragraph.
+  defp take_item([], _width, _open, acc), do: {Enum.reverse(acc), []}
 
-  defp take_item([line | rest] = lines, width, lazy, acc) do
+  defp take_item([line | rest] = lines, width, open, acc) do
     cond do
       blank?(line) ->
         next = Enum.find(rest, &(not blank?(&1)))
@@ -172,35 +186,51 @@ defmodule BtAttach.DocFormat do
           else: {Enum.reverse(acc), lines}
 
       indent(line) >= width ->
-        take_item(rest, width, false, [unindent(line, width) | acc])
+        line = unindent(line, width)
+        take_item(rest, width, open and plain?([line | rest]), [line | acc])
 
       rest = after_comment(lines) ->
-        take_item(rest, width, lazy, acc)
+        take_item(rest, width, open, acc)
+
+      lazy?(line) ->
+        take_item(rest, width, true, [line | acc])
 
       # Any number is the next item's here, not only 1.
-      marker(line) == nil and not starts_block?(lines) and (lazy or open?(acc)) ->
-        take_item(rest, width, true, [String.trim_leading(line) | acc])
+      marker(line) == nil and not starts_block?(lines) and (open or open?(acc)) ->
+        take_item(rest, width, true, [@lazy <> line | acc])
 
       true ->
         {Enum.reverse(acc), lines}
     end
   end
 
-  # `lazy` is as for `take_item/4`.
-  defp take_quote([], _lazy, acc), do: {Enum.reverse(acc), []}
+  # `open` is as for `take_item/4`.
+  defp take_quote([], _open, acc), do: {Enum.reverse(acc), []}
 
-  defp take_quote([line | rest] = lines, lazy, acc) do
+  defp take_quote([line | rest] = lines, open, acc) do
     cond do
       quote?(line) ->
-        take_quote(rest, false, [String.replace(line, ~r/^\s*> ?/, "") | acc])
+        line = String.replace(line, ~r/^\s*> ?/, "")
+        take_quote(rest, open and plain?([line | rest]), [line | acc])
 
-      not blank?(line) and not starts_block?(lines) and (lazy or open?(acc)) ->
+      lazy?(line) ->
         take_quote(rest, true, [line | acc])
+
+      not blank?(line) and not starts_block?(lines) and (open or open?(acc)) ->
+        take_quote(rest, true, [@lazy <> line | acc])
 
       true ->
         {Enum.reverse(acc), lines}
     end
   end
+
+  # Whether the first of the lines goes on with an open paragraph and leaves it open.
+  defp plain?([line | _] = lines) do
+    not (blank?(line) or line =~ ~r/^\s*(=+|-+)\s*$/ or marker(line) != nil or
+           starts_block?(lines) or after_comment(lines) != nil)
+  end
+
+  defp lazy?(line), do: String.starts_with?(line, @lazy)
 
   # Whether lines, the last one first, end in a paragraph that can go on.
   defp open?([last | _] = lines),
@@ -221,7 +251,8 @@ defmodule BtAttach.DocFormat do
 
   defp take_paragraph([line | rest] = lines, acc) do
     cond do
-      # First, so that a fence in a comment does not end the paragraph.
+      lazy?(line) -> take_paragraph(rest, [String.trim_leading(line, @lazy) | acc])
+      # Before the others, so that a fence in a comment does not end the paragraph.
       rest = after_comment(lines) -> take_paragraph(rest, acc)
       line =~ ~r/^ {0,3}=+\s*$/ -> {{:heading, 1, text(acc)}, rest}
       line =~ ~r/^ {0,3}-+\s*$/ -> {{:heading, 2, text(acc)}, rest}
@@ -272,7 +303,7 @@ defmodule BtAttach.DocFormat do
   end
 
   defp take_rows([line | rest] = lines, acc) do
-    if (blank?(line) or after_comment(lines)) || starts_other?(line),
+    if (blank?(line) or lazy?(line) or after_comment(lines)) || starts_other?(line),
       do: {Enum.reverse(acc), lines},
       else: take_rows(rest, [line | acc])
   end

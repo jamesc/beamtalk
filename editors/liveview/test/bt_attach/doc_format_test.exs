@@ -267,6 +267,19 @@ defmodule BtAttach.DocFormatTest do
       assert html("- a\n  - b\n    - c\n\n      more\nText") =~ ~s(<p class="doc-p">more Text</p>)
     end
 
+    test "a line without the indent is text of the paragraph, even one like an underline" do
+      assert html("- a\n===") =~ "<li>a ===</li>"
+      assert html("> - a\n===\nb") =~ "<li>a === b</li>"
+      refute html("> <!--a\nb | c- 1. \n    #  ---> \n<!--\nb | c\n#  ") =~ "\0"
+      assert html("- a\0\n\0b") =~ "<li>a\uFFFD \uFFFDb</li>"
+    end
+
+    test "with ragged lines in one paragraph are quick at any depth" do
+      doc = "- a\n  - a\n    - a\n" <> String.duplicate("b\n      c\n  d\n", 60)
+      {time, _} = :timer.tc(fn -> html(doc) end)
+      assert time < 2_000_000
+    end
+
     test "code in an item ends with the item" do
       assert html("- a\n\n      x\nText") =~
                ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
