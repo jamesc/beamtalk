@@ -2511,6 +2511,26 @@ save_section_puts_the_divider_above_the_line_test_() ->
                 ?assertEqual(
                     {ok, <<Header/binary, Above/binary, New/binary, Below/binary>>},
                     file:read_file(Path)
+                ),
+                %% The file still parses, and the method is in the section.
+                {ok, Written} = file:read_file(Path),
+                {ok, Categories} = beamtalk_compiler:categorize_methods(
+                    Written, 'BtSectionSharedClass'
+                ),
+                ?assert(
+                    lists:member(Selector, [
+                        S
+                     || #{name := <<"Mine">>, methods := Methods} <- Categories,
+                        #{selector := S} <- Methods
+                    ])
+                ),
+                ?assertMatch(
+                    {ok, _, _},
+                    beamtalk_repl_loader:handle_load(
+                        Path,
+                        beamtalk_repl_state:new(),
+                        beamtalk_repl_compiler:build_class_indexes()
+                    )
                 )
             after
                 teardown_project_class(Proj)
