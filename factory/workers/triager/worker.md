@@ -23,7 +23,8 @@ Another worker writes to Linear after you, and sees only what you say. Propose f
 - **Labels:** all it has and all it should have. `docs/agents/expanded.md`, "Work Tracking", lists them:
   one each for state, area, type and size. Keep one that fits, and any that isn't in those lists.
 - **Duplicate:** only if the other issue asks for the same, so that doing one does all of both. One that
-  is related or covers a part is none: name it and go on. Give the number and title of both, why they are
+  is only related, or smaller, is none: name it. A larger one that covers this one is none either, but the
+  owner has to say whether to go on: say so. Give the number and title of both, why they are
   the same, and what this issue says that the other doesn't. The owner decides, and sees only the reason
   you give when you choose that gate: put all of this in there.
 

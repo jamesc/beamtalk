@@ -13,7 +13,8 @@ workers:
   # Claude Code refuses even `git log` in the clone unless it is listed. But `git log`, `git diff` and
   # `git show` can write any text to any file with `--output=`, also one that git or the coder runs later.
   # So an agent that is talked into it can run anything with these entries. The format can't exclude an
-  # option. Leave the three out if that is too much; the agents then only see the files as they are now.
+  # option. Leave the three out if that is too much. But then the agents only see the files as they are
+  # now, and the reviewer can't see what the commits changed.
   #
   # Reads issues. The definition connects to Linear's address for reading only, so all tools of that
   # server are allowed; give it a key that can only read, too.

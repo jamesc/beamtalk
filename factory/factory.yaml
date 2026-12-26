@@ -50,7 +50,9 @@ blueprint:
                 closed in Linear as a duplicate of the other. If you say no, the work goes on.
               outputs: Yes, or no and what is different.
             clarify:
-              when: It is unclear what is wanted, or the task is too large for one pull request.
+              when: >-
+                It is unclear what is wanted, the task is too large for one pull request, or a larger
+                issue covers it.
               prompt: The task needs an answer before the work can start.
               outputs: The answers, or that the task is dropped or split.
           to:

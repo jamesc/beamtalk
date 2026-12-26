@@ -6,7 +6,7 @@ repository:
 
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
-| triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, or is too large |
+| triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
 | build | coder, then the service | Code and tests, the checks, a commit. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
