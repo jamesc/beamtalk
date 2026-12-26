@@ -71,6 +71,9 @@ pub struct Row {
     /// The highest version in the index (registry dependencies only).
     pub latest: Option<String>,
     pub status: Status,
+    /// Whether `[overrides]` says where it comes from. Then it is not checked:
+    /// its line in `[dependencies]` has no effect.
+    pub overridden: bool,
     /// What `deps upgrade` would do; `None` when nothing is outdated or it
     /// could not be found out ([`run`] fills it in).
     pub(super) step: Option<Step>,
@@ -80,7 +83,10 @@ impl Row {
     /// The version `deps upgrade` would take, if any.
     fn available(&self) -> Option<&str> {
         let step = self.step.as_ref()?;
-        (step.to != step.from).then_some(step.to.as_str())
+        // Not one that another package already raised it to.
+        let in_use = self.in_use.as_deref().unwrap_or(&step.from);
+        let higher = registry::compare_versions(&step.to, in_use) == Ordering::Greater;
+        higher.then_some(step.to.as_str())
     }
 
     fn held(&self) -> Option<&Held> {
@@ -102,8 +108,9 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     let manifest = manifest::parse_manifest_full(&project_root.join("beamtalk.toml"))?;
     let has_registry_dep = manifest
         .dependencies
-        .values()
-        .any(|spec| matches!(spec.source, DependencySource::Registry { .. }));
+        .iter()
+        .filter(|(name, _)| manifest.overrides.get(name).is_none())
+        .any(|(_, spec)| matches!(spec.source, DependencySource::Registry { .. }));
 
     let location =
         registry::resolve_registry_location(env, project_root, manifest.registry.as_ref());
@@ -121,8 +128,20 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     };
 
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let graph = super::discover_all_dep_roots(project_root, &manifest)?;
+    // Whether every manifest is there to say which versions it names.
+    let all_read = graph
+        .iter()
+        .all(|dep| dep.root.join("beamtalk.toml").is_file());
     let mut rows = Vec::new();
     for (name, spec) in &manifest.dependencies {
+        if let Some(source) = manifest.overrides.get(name) {
+            rows.push(Row {
+                overridden: true,
+                ..not_checked(name, upgrade::source_kind(source))
+            });
+            continue;
+        }
         let row = match &spec.source {
             DependencySource::Path { .. } => not_checked(name, "path"),
             DependencySource::Git { .. } => not_checked(name, "git"),
@@ -143,7 +162,17 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                              ({location}), so its latest version cannot be determined."
                         )
                     })?;
-                let in_use = in_use(version, lockfile.get(name));
+                let named = |locked: &str| {
+                    graph
+                        .iter()
+                        .filter(|dep| dep.name == *name)
+                        .flat_map(|dep| &dep.named_by)
+                        .any(|by| {
+                            matches!(&by.source, DependencySource::Registry { version }
+                                if version == locked)
+                        })
+                };
+                let in_use = in_use(version, lockfile.get(name), |v| !all_read || named(v));
                 let status = if registry::compare_versions(&latest, in_use) == Ordering::Greater {
                     Status::Outdated
                 } else {
@@ -156,6 +185,7 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                     in_use: Some(in_use.to_string()),
                     latest: Some(latest),
                     status,
+                    overridden: false,
                     step: None,
                 }
             }
@@ -167,12 +197,16 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
 
 /// The version in use of a package that `beamtalk.toml` names in version
 /// `pinned`: the locked one when that is higher and in the same series, so that
-/// the pin allows it.
-fn in_use<'a>(pinned: &'a str, locked: Option<&'a LockEntry>) -> &'a str {
+/// the pin allows it, and still `named` by a package.
+fn in_use<'a>(
+    pinned: &'a str,
+    locked: Option<&'a LockEntry>,
+    named: impl Fn(&str) -> bool,
+) -> &'a str {
     locked
         .and_then(|entry| entry.registry_version.as_ref())
         .map(|locked| locked.version.as_str())
-        .filter(|locked| fit::series(locked) == fit::series(pinned))
+        .filter(|locked| fit::series(locked) == fit::series(pinned) && named(locked))
         .and_then(|locked| fit::highest([pinned, locked]))
         .unwrap_or(pinned)
 }
@@ -185,6 +219,7 @@ fn not_checked(name: &str, source: &'static str) -> Row {
         in_use: None,
         latest: None,
         status: Status::NotChecked,
+        overridden: false,
         step: None,
     }
 }
@@ -197,7 +232,7 @@ fn add_steps(env: &Env, project_root: &Utf8Path, rows: &mut [Row]) {
         manifest::parse_manifest_full(&project_root.join("beamtalk.toml")).and_then(|root| {
             let selected = rows
                 .iter()
-                .filter(|row| row.source == "registry")
+                .filter(|row| row.status != Status::NotChecked)
                 .map(|row| row.name.clone())
                 .collect();
             upgrade::plan(
@@ -246,6 +281,7 @@ pub fn to_json(rows: &[Row]) -> serde_json::Value {
                     "in_use": r.in_use,
                     "latest": r.latest,
                     "status": r.status.as_str(),
+                    "overridden": r.overridden,
                     "available": r.available(),
                     "held_by": r.held().and_then(|h| h.by.as_ref()),
                     "held_reason": r.held().map(|h| &h.reason),
@@ -285,6 +321,7 @@ pub fn to_text(rows: &[Row]) -> String {
                     }
                     _ => format!("{p}  (up to date)"),
                 },
+                _ if r.overridden => "not checked (override)".to_string(),
                 _ => format!("not checked ({} dependency)", r.source),
             };
             format!("  {:<width$}  {detail}", r.name)

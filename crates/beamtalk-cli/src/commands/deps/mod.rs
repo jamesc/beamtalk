@@ -91,6 +91,7 @@ pub fn ensure_deps_resolved(
 
     let parsed = manifest::parse_manifest_full(&manifest_path)?;
     if parsed.dependencies.is_empty() {
+        graph::check_overrides_used(&parsed.overrides, |_| false)?;
         toolchain::check_on_disk(env, project_root, parsed.registry.as_ref())?;
         clean_all_stale_deps(project_root)?;
         return Ok(Vec::new());
@@ -225,6 +226,8 @@ struct DiscoveredDep {
     /// commonly declares only a path dependency, with the git/registry dep
     /// whose version actually matters appearing several levels down.
     source: beamtalk_core::compilation::DependencySource,
+    /// Whether `source` is from the project's `[overrides]`.
+    overridden: bool,
     /// Everyone who names this dependency, `source`'s manifest first.
     named_by: Vec<beamtalk_project::dependency_graph::NamedBy>,
     /// This dependency's own package-bundled FFI type stubs directory (ADR
@@ -329,6 +332,7 @@ fn discover_all_dep_roots(
             is_direct: dep.is_direct,
             via_chain: dep.via_chain,
             source: dep.source,
+            overridden: dep.overridden,
             named_by: dep.named_by,
         })
         .collect())
@@ -413,13 +417,16 @@ fn collect_fresh_deps(
     Ok(resolved)
 }
 
-/// The version to use of a package that `named_by` name, or `None` when they do
-/// not all name it from the registry and in one compatible series: resolving
+/// The version to use of `dep`, or `None` when those who name it do not all name it from the registry and in one compatible series: resolving
 /// again then says what is wrong.
-fn chosen_version(named_by: &[beamtalk_project::dependency_graph::NamedBy]) -> Option<&str> {
+fn chosen_version(dep: &DiscoveredDep) -> Option<&str> {
     use beamtalk_core::compilation::DependencySource;
 
-    let versions: Vec<&str> = named_by
+    if let (true, DependencySource::Registry { version }) = (dep.overridden, &dep.source) {
+        return Some(version);
+    }
+    let versions: Vec<&str> = dep
+        .named_by
         .iter()
         .map(|by| match &by.source {
             DependencySource::Registry { version } => Some(version.as_str()),
@@ -520,7 +527,7 @@ fn locked_deps_match(
             DependencySource::Registry { .. } => match lock.get(&dep.name) {
                 Some(entry)
                     if entry.registry_version.as_ref().is_some_and(|rv| {
-                        chosen_version(&dep.named_by) == Some(rv.version.as_str())
+                        chosen_version(dep) == Some(rv.version.as_str())
                             && rv.registry.as_deref() == Some(current_registry.as_str())
                     }) => {}
                 Some(_) => {
@@ -593,6 +600,15 @@ fn deps_are_fresh(
             return false;
         }
     };
+
+    // The resolve says what is wrong with an override that nothing uses.
+    if graph::check_overrides_used(&manifest.overrides, |name| {
+        all_deps.iter().any(|dep| dep.name == name)
+    })
+    .is_err()
+    {
+        return false;
+    }
 
     // Structural check: compare the graph's *shape* — every dep's
     // name, declaring chain, and declared source — against what the last

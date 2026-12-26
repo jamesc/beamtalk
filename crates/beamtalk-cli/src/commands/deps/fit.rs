@@ -15,6 +15,7 @@
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::compilation::{DependencyMap, DependencySource, GitReference};
+use beamtalk_project::dependencies::Overrides;
 use beamtalk_project::dependency_graph::path_dep_within_checkout;
 use beamtalk_project::min_beamtalk;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -132,6 +133,7 @@ pub(super) struct Project<'a> {
     pub name: &'a str,
     pub root: &'a Utf8Path,
     pub dependencies: &'a DependencyMap,
+    pub overrides: &'a Overrides,
     /// The running Beamtalk, or `None` to not check `min-beamtalk`.
     pub beamtalk: Option<&'a str>,
 }
@@ -301,6 +303,11 @@ struct Round {
 }
 
 impl Round {
+    fn note_need(&mut self, release: &(String, Option<String>), name: &str, by: &Requirer) {
+        let needs = self.needs.entry(release.clone()).or_default();
+        needs.insert(name.to_string(), by.clone());
+    }
+
     /// A version that does not work is the doing of whoever names that version.
     fn blame_who_named_the_version(&mut self) {
         for clash in &mut self.clashes {
@@ -345,13 +352,20 @@ fn walk(
             None => (project.name.to_string(), None),
         };
         for (name, spec) in &dependencies {
-            let mut source = match pins.get(name) {
-                Some(version) if chain.is_empty() => DependencySource::Registry {
+            let overridden = project.overrides.get(name);
+            let (declaring_root, scope) = match overridden {
+                Some(_) => (project.root, None),
+                None => (declaring_root.as_path(), scope.as_ref()),
+            };
+            let pin = pins.get(name).filter(|_| chain.is_empty());
+            let mut source = match (overridden, pin) {
+                (Some(source), _) => source.clone(),
+                (None, Some(version)) => DependencySource::Registry {
                     version: version.clone(),
                 },
-                _ => spec.source.clone(),
+                (None, None) => spec.source.clone(),
             };
-            let names = source_id(&declaring_root, &source);
+            let names = source_id(declaring_root, &source);
             if let (DependencySource::Registry { version }, Some(better)) =
                 (&mut source, chosen.get(name))
             {
@@ -361,11 +375,7 @@ fn walk(
                 chain: chain.clone(),
                 names,
             };
-            round
-                .needs
-                .entry(release.clone())
-                .or_default()
-                .insert(name.clone(), requirer.clone());
+            round.note_need(&release, name, &requirer);
             let requirers = round.named.entry(name.clone()).or_default();
             requirers.push(requirer.clone());
             if requirers.len() > 1 {
@@ -382,7 +392,7 @@ fn walk(
                 location,
                 root,
                 scope: child_scope,
-            } = place(&layout, name, &source, &declaring_root, scope.as_ref());
+            } = place(&layout, name, &source, declaring_root, scope);
             let mut found = |kind| {
                 round.clashes.push(Clash {
                     package: name.clone(),
@@ -390,7 +400,7 @@ fn walk(
                     kind,
                 });
             };
-            if let (DependencySource::Path { .. }, Some(scope)) = (&source, &scope)
+            if let (DependencySource::Path { .. }, Some(scope)) = (&source, scope)
                 && !path_dep_within_checkout(&scope.checkout, &root)
             {
                 found(ClashKind::Unusable(

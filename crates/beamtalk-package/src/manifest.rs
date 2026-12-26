@@ -41,8 +41,9 @@ use std::path::PathBuf;
 // `beamtalk-project` so the LSP shares them (BT-4611); re-exported so
 // existing `manifest::…` call sites are unchanged.
 pub use beamtalk_project::dependencies::{
-    TomlDependency, git_reference_from_fields, parse_dependencies, read_manifest_dependencies,
-    validate_exact_version, validate_registry_dependency, value_type_name,
+    Overrides, TomlDependency, git_reference_from_fields, parse_dependencies,
+    read_manifest_dependencies, validate_exact_version, validate_registry_dependency,
+    value_type_name,
 };
 #[cfg(test)]
 use beamtalk_project::package_name::{ERLANG_APPS, RESERVED_NAMES};
@@ -68,6 +69,11 @@ pub struct Manifest {
     /// Use [`parse_manifest_full`] to get validated [`DependencySpec`] values.
     #[serde(default)]
     dependencies: Option<toml::Value>,
+    /// The optional `[overrides]` section (ADR 0171), stored as raw TOML for
+    /// lazy parsing: only the project's own counts, so a dependency's is not
+    /// even checked.
+    #[serde(default)]
+    overrides: Option<toml::Value>,
     /// The optional `[native]` section containing `dependencies` for hex packages.
     #[serde(default)]
     native: Option<NativeSection>,
@@ -550,6 +556,9 @@ pub struct ParsedManifest {
     pub application: Option<ApplicationConfig>,
     /// The parsed and validated dependencies (empty if `[dependencies]` is absent).
     pub dependencies: DependencyMap,
+    /// The packages that `[overrides]` replaces in the whole graph; empty in a
+    /// dependency's manifest, where the section has no effect.
+    pub overrides: Overrides,
     /// The parsed and validated native (hex or git) dependencies (empty if
     /// `[native.dependencies]` is absent).
     pub native_dependencies: NativeDependencyMap,
@@ -836,6 +845,13 @@ fn parsed_from_raw(
     let dependencies = parse_dependencies(manifest.dependencies.as_ref())
         .wrap_err_with(|| format!("Failed to parse [dependencies] in '{path}'"))?;
 
+    let overrides = if dependency {
+        Overrides::default()
+    } else {
+        Overrides::parse(manifest.overrides.as_ref())
+            .wrap_err_with(|| format!("Failed to parse [overrides] in '{path}'"))?
+    };
+
     let native_dependencies = parse_native_dependencies(manifest.native.as_ref())
         .wrap_err_with(|| format!("Failed to parse [native.dependencies] in '{path}'"))?;
     if native_dependencies.contains_key(&manifest.package.name) {
@@ -872,6 +888,7 @@ fn parsed_from_raw(
         package: manifest.package,
         application: manifest.application,
         dependencies,
+        overrides,
         native_dependencies,
         native_overrides,
         diagnostics,

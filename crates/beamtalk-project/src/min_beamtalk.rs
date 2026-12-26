@@ -185,14 +185,18 @@ pub fn too_new_on_disk(running: &str, project_root: &Utf8Path) -> Vec<TooNew> {
         .into_iter()
         .map(|d| CheckedDependency {
             from_registry: matches!(d.source, DependencySource::Registry { .. }),
-            named_by: d
-                .named_by
-                .into_iter()
-                .map(|by| match by.source {
-                    DependencySource::Registry { version } => (by.package, Some(version)),
-                    _ => (by.package, None),
-                })
-                .collect(),
+            // An override is the project's own doing, whoever else names it.
+            named_by: if d.overridden {
+                vec![(None, None)]
+            } else {
+                d.named_by
+                    .into_iter()
+                    .map(|by| match by.source {
+                        DependencySource::Registry { version } => (by.package, Some(version)),
+                        _ => (by.package, None),
+                    })
+                    .collect()
+            },
             name: d.name,
             root: d.root,
         })

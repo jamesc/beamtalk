@@ -43,22 +43,22 @@ answers_what_was_raised(Dir) ->
     ).
 
 %% `deps/graph.rs` checks that the command prints these lines.
-raised_conformance_test_() ->
+version_notes_conformance_test_() ->
     Cases = beamtalk_test_corpus:load_json_fixture([
         "runtime",
         "apps",
         "beamtalk_runtime",
         "test",
         "fixtures",
-        "dependency_raised_conformance.json"
+        "dependency_version_notes_conformance.json"
     ]),
     [
         {binary_to_list(Line), fun() ->
-            Expected = [string:trim(Line) || Raised],
+            Expected = [string:trim(Line) || Shown],
             Output = <<"Building\n", Line/binary, "\n">>,
-            ?assertEqual(Expected, beamtalk_workspace_dependency_build:raised(Output))
+            ?assertEqual(Expected, beamtalk_workspace_dependency_build:version_notes(Output))
         end}
-     || #{<<"line">> := Line, <<"raised">> := Raised} <- Cases
+     || #{<<"line">> := Line, <<"shown">> := Shown} <- Cases
     ].
 
 succeeds(Dir) ->

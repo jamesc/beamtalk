@@ -279,6 +279,50 @@ pub fn parse_dependencies(deps: Option<&toml::Value>) -> Result<DependencyMap> {
     Ok(result)
 }
 
+/// The `[overrides]` table of the project being built (ADR 0171): packages that
+/// are taken from here, whatever any manifest in the graph says about them. The
+/// table of a dependency has no effect.
+///
+/// A path in it starts at the project's directory, whoever depends on the
+/// package, and may lead anywhere, as a path dependency of the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Overrides(DependencyMap);
+
+impl Overrides {
+    /// Parse the table; an entry is written like one in `[dependencies]`.
+    ///
+    /// # Errors
+    ///
+    /// As [`parse_dependencies`].
+    pub fn parse(raw: Option<&toml::Value>) -> Result<Self> {
+        parse_dependencies(raw).map(Self)
+    }
+
+    /// Read the table of the project at `project_root`. Without a readable one
+    /// there are no overrides; parsing the whole manifest says what is wrong.
+    #[must_use]
+    pub fn read(project_root: &Utf8Path) -> Self {
+        std::fs::read_to_string(project_root.join("beamtalk.toml"))
+            .ok()
+            .and_then(|content| toml::from_str::<toml::Table>(&content).ok())
+            .and_then(|document| Self::parse(document.get("overrides")).ok())
+            .unwrap_or_default()
+    }
+
+    /// Where `name` is taken from, if it is overridden.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&DependencySource> {
+        self.0.get(name).map(|spec| &spec.source)
+    }
+
+    /// Every overridden package, by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &DependencySource)> {
+        self.0
+            .iter()
+            .map(|(name, spec)| (name.as_str(), &spec.source))
+    }
+}
+
 /// Read only the `[dependencies]` table of the manifest at `manifest_path`.
 ///
 /// The other sections are not validated: a tool that only needs the

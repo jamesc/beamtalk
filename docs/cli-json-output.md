@@ -164,21 +164,23 @@ smaller `summary`. `diagnostics` has exactly the record shape documented for
 ## `beamtalk deps list --format json`
 
 One array, one object per declared dependency, in manifest order, and after them
-one per package that the project does not name and that is used in a higher
-version than another package asked for (`direct` is then `false`); `[]` when there
-are none.
+one per package that the project does not name and that is overridden, or used in
+a higher version than another package asked for (`direct` is then `false`); `[]`
+when there are none.
 
 ```json
 [
   { "name": "dep1", "version": "0.1.0", "source": "path",
     "path": "../dep1", "url": null, "tag": null, "branch": null, "rev": null,
     "requested_version": null, "locked_sha": null,
-    "direct": true, "raised_by": null, "also_needed_by": null },
+    "direct": true, "raised_by": null, "also_needed_by": null,
+    "overridden": false },
   { "name": "json", "version": "0.2.2", "source": "registry",
     "path": null, "url": "https://github.com/acme/json.git",
     "tag": "v0.2.2", "branch": null, "rev": null,
     "requested_version": "0.2.1", "locked_sha": "9f1c…full 40-hex sha",
-    "direct": true, "raised_by": "http", "also_needed_by": null }
+    "direct": true, "raised_by": "http", "also_needed_by": null,
+    "overridden": false }
 ]
 ```
 
@@ -195,6 +197,7 @@ are none.
 | `direct` | boolean | Whether `beamtalk.toml` names it |
 | `raised_by` | string \| null | The package that needs `version`, when that is higher than `requested_version` |
 | `also_needed_by` | string \| null | Another package that needs the version in `beamtalk.toml`, so that the line there does not change which version is used |
+| `overridden` | boolean | `[overrides]` says where the package comes from; `source` and `version` are then those |
 
 ## `beamtalk deps outdated --format json`
 
@@ -206,10 +209,10 @@ read (stdout is then empty).
 ```json
 [
   { "name": "utils", "source": "path", "pinned": null, "in_use": null,
-    "latest": null, "status": "not_checked",
+    "latest": null, "status": "not_checked", "overridden": false,
     "available": null, "held_by": null, "held_reason": null },
   { "name": "http", "source": "registry", "pinned": "0.3.6", "in_use": "0.3.6",
-    "latest": "0.5.0", "status": "outdated",
+    "latest": "0.5.0", "status": "outdated", "overridden": false,
     "available": "0.4.1", "held_by": "linear",
     "held_reason": "linear 0.1.5 needs 0.4.0" }
 ]
@@ -222,8 +225,9 @@ read (stdout is then empty).
 | `pinned` | string \| null | `registry` sources: the exact version in `beamtalk.toml` |
 | `in_use` | string \| null | `registry` sources: `pinned`, or the locked version when another package needs a higher one. `status` compares this one with `latest` |
 | `latest` | string \| null | `registry` sources: the highest version in the refreshed index |
-| `status` | `"up_to_date"` \| `"outdated"` \| `"not_checked"` | `not_checked` for git and path sources; a version above the index's latest is `up_to_date` |
-| `available` | string \| null | `outdated` only: the version `deps upgrade` would take; `null` if none, or if a package's repository could not be read (stderr says so) |
+| `status` | `"up_to_date"` \| `"outdated"` \| `"not_checked"` | `not_checked` for git, path and overridden sources; a version above the index's latest is `up_to_date` |
+| `overridden` | boolean | `[overrides]` says where the package comes from; `source` is then that one |
+| `available` | string \| null | `outdated` only: the version higher than `in_use` that `deps upgrade` would take; `null` if none, or if a package's repository could not be read (stderr says so) |
 | `held_by` | string \| null | The package because of which a newer version cannot be taken yet |
 | `held_reason` | string \| null | The same in words; also set without `held_by`, for example when a release needs a newer Beamtalk |
 
@@ -237,10 +241,10 @@ changed); `2` for a usage error.
 ```json
 [
   { "name": "http", "source": "registry", "from": "0.3.6", "to": "0.4.1",
-    "latest": "0.5.0", "status": "upgraded", "new_series": true,
+    "latest": "0.5.0", "status": "upgraded", "overridden": false, "new_series": true,
     "held_by": "linear", "held_reason": "linear 0.1.5 needs 0.4.0" },
   { "name": "liquid", "source": "git", "from": null, "to": null,
-    "latest": null, "status": "not_checked", "new_series": false,
+    "latest": null, "status": "not_checked", "overridden": false, "new_series": false,
     "held_by": null, "held_reason": null }
 ]
 ```
@@ -251,7 +255,8 @@ changed); `2` for a usage error.
 | `source` | `"registry"` \| `"git"` \| `"path"` | |
 | `from`, `to` | string \| null | `registry` sources: the version before and after; equal when it does not move |
 | `latest` | string \| null | `registry` sources: the highest version in the refreshed index |
-| `status` | `"upgraded"` \| `"held_back"` \| `"up_to_date"` \| `"not_checked"` | `held_back`: a newer version exists and none can be taken. `not_checked` for git and path sources |
+| `status` | `"upgraded"` \| `"held_back"` \| `"up_to_date"` \| `"not_checked"` | `held_back`: a newer version exists and none can be taken. `not_checked` for git, path and overridden sources |
+| `overridden` | boolean | `[overrides]` says where the package comes from, so its line in `[dependencies]` is left alone |
 | `new_series` | boolean | `to` starts a new series (0.3 to 0.4, 1 to 2) and may break its users |
 | `held_by`, `held_reason` | string \| null | Why `to` is not `latest`, as in `deps outdated` |
 

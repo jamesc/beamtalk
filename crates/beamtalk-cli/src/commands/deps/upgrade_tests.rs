@@ -8,6 +8,7 @@
 use super::super::shelf::{Shelf, dependencies};
 use super::super::update_tests::{Registry, lock, locked_version, project as real_project};
 use super::*;
+use beamtalk_project::dependencies::Overrides;
 use camino::Utf8PathBuf;
 use std::fs;
 
@@ -30,6 +31,7 @@ fn search(shelf: Shelf, needs: &[&str], names: &[&str]) -> Result<Vec<String>, S
         name: "app",
         root: Utf8Path::new("project"),
         dependencies: &dependencies,
+        overrides: &Overrides::default(),
         beamtalk: Some("0.11.0"),
     };
     let chosen = newest_fitting(&project, &pins, &candidates, &mut shelf)

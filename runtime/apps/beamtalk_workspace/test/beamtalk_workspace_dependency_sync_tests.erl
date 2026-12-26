@@ -700,10 +700,10 @@ a_raised_dependency_is_in_the_warnings(Dir) ->
     end),
     {ok, #{warnings := Warnings}} = sync(Dir),
     ?assert(
-        lists:member(<<"Dependency raised: b 0.1.0 -> 0.1.1 (a 0.1.0 needs 0.1.1)">>, Warnings)
+        lists:member(<<"Dependency versions: b 0.1.0 -> 0.1.1 (a 0.1.0 needs 0.1.1)">>, Warnings)
     ),
     {ok, #{warnings := Later}} = sync(Dir),
-    ?assertEqual([], [W || <<"Dependency raised", _/binary>> = W <- Later]).
+    ?assertEqual([], [W || <<"Dependency versions", _/binary>> = W <- Later]).
 
 %% `Build` in place of `beamtalk deps build`.
 building(Build) ->
