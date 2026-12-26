@@ -238,6 +238,7 @@ revert_e2e_test_() ->
             fun a_removal_that_is_not_written_keeps_the_edits/1,
             fun a_written_removal_leaves_the_rest_of_a_rename/1,
             fun a_written_removal_after_a_class_rename/1,
+            fun a_written_removal_with_a_user_without_a_file/1,
             fun the_rest_of_a_rename_is_undone_or_known_as_written/1,
             fun undoing_a_creation_leaves_the_removed_class_before_it/1,
             fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1,
@@ -1837,6 +1838,52 @@ a_written_removal_after_a_class_rename(#{tmp := Tmp, unique := U}) ->
             end
         }
      || Edit <- [{save, f, 9}, {try_it, f, 9}, {remove, f}], WithUser <- [false, true]
+    ].
+
+%% A class typed at the prompt is in no file, so a flush does not write the rename at all.
+a_written_removal_with_a_user_without_a_file(#{tmp := Tmp, unique := U}) ->
+    [
+        {atom_to_list(WithFile), fun() ->
+            with_edit_servers(fun() ->
+                beamtalk_workspace_changelog:clear(),
+                Tag = lists:concat([WithFile, U]),
+                {Name, Path, _} = saved_class(Tmp, "BeforeTyped" ++ Tag),
+                New = list_to_binary("AfterTyped" ++ Tag),
+                Uses = <<"  go => ", Name/binary, " new\n">>,
+                _ = typed_class("TypedUser" ++ Tag, Uses),
+                _ =
+                    WithFile andalso
+                        define_project_class(Tmp, list_to_binary("FiledUser" ++ Tag), Uses),
+                _ = beamtalk_class_refactor:classRenameTo(
+                    instance_self(Name), binary_to_atom(New)
+                ),
+                ok = remove_class(New),
+                {ok, #{removedClasses := 1}} = beamtalk_workspace_flush:flush_including_destructive(),
+                ?assertNot(filelib:is_file(Path)),
+                {ok, #{reverted := 0, left := [#{reason := Reason}]}} =
+                    beamtalk_workspace_revert_set:revert_entries(pending_seqs()),
+                ?assertNotEqual(nomatch, binary:match(Reason, <<"its file is deleted">>)),
+                ?assertBtErrorMatch(
+                    #beamtalk_error{message = {beamtalk_string, Reason}},
+                    revert_row(New, 'rename-class')
+                ),
+                Hint =
+                    case WithFile of
+                        false ->
+                            undefined;
+                        true ->
+                            File = project_class_path(Tmp, list_to_binary("FiledUser" ++ Tag)),
+                            {beamtalk_string,
+                                iolist_to_binary([
+                                    <<"A flush does not write what is left of the rename. ">>,
+                                    <<"Change the code that uses the removed class in ">>,
+                                    File
+                                ])}
+                    end,
+                ?assertBtErrorHint(_, _, _, Hint, revert_row(New, 'rename-class'))
+            end)
+        end}
+     || WithFile <- [false, true]
     ].
 
 %% The removal can't be undone any more, so neither refusal says to do that (BT-7104).

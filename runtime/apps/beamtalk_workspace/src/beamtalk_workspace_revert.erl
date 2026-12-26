@@ -543,10 +543,6 @@ files_since([File | Files], Renames, Found) ->
 %% the other files that it changed (BT-7104).
 -spec removal_was_written_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
 removal_was_written_error(Entry) ->
-    Files = lists:usort([
-        File
-     || #{source_file := File} <- beamtalk_workspace_changelog:entry_open_sites(Entry)
-    ]),
     Error = revert_state_error(
         iolist_to_binary([
             <<"revert: cannot undo the change of ">>,
@@ -556,19 +552,38 @@ removal_was_written_error(Entry) ->
             <<" was removed, and its file is deleted">>
         ])
     ),
-    case Files of
-        [] ->
+    %% A class typed at the prompt has no file. With one of those, a flush writes nothing of
+    %% the rename.
+    Files = lists:usort([
+        File
+     || #{source_file := File} <- beamtalk_workspace_changelog:entry_open_sites(Entry),
+        is_binary(File)
+    ]),
+    Named = lists:join(<<", ">>, Files),
+    case beamtalk_workspace_changelog:entry_flushable(Entry) of
+        _ when Files =:= [] ->
             Error;
-        [_ | _] ->
+        true ->
             beamtalk_error:with_hint(
                 Error,
                 iolist_to_binary([
                     <<"What is left of the rename is in ">>,
-                    lists:join(<<", ">>, Files),
+                    Named,
                     <<
                         ". Write it with `Workspace flushIncludingDestructive`, and then change "
                         "the code there that uses the removed class"
                     >>
+                ])
+            );
+        false ->
+            beamtalk_error:with_hint(
+                Error,
+                iolist_to_binary([
+                    <<
+                        "A flush does not write what is left of the rename. Change the code that "
+                        "uses the removed class in "
+                    >>,
+                    Named
                 ])
             )
     end.
