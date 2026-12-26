@@ -37,7 +37,6 @@ plain map of the class fields they read, which `beamtalk_class_facts` builds.
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
     publish_class/5,
-    warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
     publish_reflection/1,
     method_record/4,
@@ -406,59 +405,6 @@ process_bound_selectors_fact(Meta) ->
     case maps:get(process_bound_class_selectors, Meta, undefined) of
         L when is_list(L) -> [S || S <- L, is_atom(S)];
         _ -> undefined
-    end.
-
--doc """
-Warn when `ClassName` has just gained a class-side `new:` that its subclasses'
-baked `direct_constructors` verdicts do not know about (BT-4126).
-
-A subclass's `new:` verdict is baked only when no ancestor defined a
-class-side `new:` at its compile time (Rust's `chain_has_user_new_init`).
-Since BT-4409 the chain is also decided at run time: a dynamic `new:` builds
-in the caller only while the look-up of `new:` finds no user's method
-(`beamtalk_class_dispatch:constructor_answer/2`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
-runtime fun), its subclasses route through it at once, without being
-recompiled. This warning is therefore informational: it names the subclasses
-whose baked verdict no longer matches their ancestors, which a recompile
-brings back in line. Losing a `new:` needs no warning.
-
-"Has a class-side `new:`" is read from the class-method map, which for a
-compiled class is the module's `class_method_info` (user primary methods only,
-no synthesized `new:`) and for a ClassBuilder class includes the installed fun.
-`class_new:/2` exports cannot be used because `erlang:function_exported/3`
-answers `false` while a reloading module's `on_load` is still running, which
-is when a reload arrives.
-""".
--spec warn_stale_subclass_constructors(class_name(), map(), map()) -> ok.
-warn_stale_subclass_constructors(ClassName, OldClassMethods, NewClassMethods) ->
-    GainedNew =
-        not maps:is_key('new:', OldClassMethods) andalso maps:is_key('new:', NewClassMethods),
-    Stale =
-        case GainedNew of
-            true ->
-                [
-                    Sub
-                 || Sub <- beamtalk_class_registry:all_subclasses(ClassName),
-                    lists:member('new:', beamtalk_class_metadata:lookup_direct_constructors(Sub))
-                ];
-            false ->
-                []
-        end,
-    case Stale of
-        [] ->
-            ok;
-        _ ->
-            ?LOG_WARNING(
-                "Class ~p gained a class-side new:, but subclasses ~p "
-                "were compiled without it and still build new: directly, "
-                "bypassing the override. Recompile them.",
-                [ClassName, Stale],
-                #{
-                    class => ClassName,
-                    stale_direct_constructors => Stale,
-                    domain => [beamtalk, runtime]
-                }
-            )
     end.
 
 -spec is_runtime_fun_info(term()) -> boolean().
