@@ -291,5 +291,26 @@ class CheckMessages(unittest.TestCase):
         self.assertEqual(c.windows_ci_roots("[unix]\nci: build\n"), [])
 
 
+class OneSystemRecipes(unittest.TestCase):
+    """BT-7246: a `[linux]` recipe is missing from `just --dump` on a Mac, which failed this check there."""
+
+    def names(self, text):
+        return [e.split("`")[1] for e in c.one_system_errors({"Justfile": text})]
+
+    def test_a_recipe_for_linux_or_macos_alone_is_named(self):
+        text = "[linux]\na OUT=\"x\":\n    true\n\n[private]\n[macos]\nb: a\n\n[linux, private]\n# why\n@c:\n"
+        self.assertEqual(self.names(text), ["a", "b", "c"])
+
+    def test_unix_windows_unmarked_and_twins_pass(self):
+        text = ("[unix]\na:\n\n[windows]\na:\n\nb:\n\n[linux]\nc:\n\n[macos]\nc:\n\n[linux]\n[macos]\nd:\n"
+                "\n[windows]\ne:\n")
+        self.assertEqual(self.names(text), [])
+
+    def test_the_message_names_the_file_and_the_remedy(self):
+        self.assertEqual(c.one_system_errors({"x.just": "[linux]\na:\n"}), [
+            "x.just: `a` is a recipe on linux only: mark it `[unix]`, or add a twin for the other system "
+            "(`just --dump` leaves it out there, so this check fails)"])
+
+
 if __name__ == "__main__":
     unittest.main()

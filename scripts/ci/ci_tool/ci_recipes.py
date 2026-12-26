@@ -25,7 +25,10 @@ This check fails when:
   * `ci-changed` does not name every recipe `ci` reaches (it may skip some by
     path, but a recipe added to `ci` has to be added there too). The `ci-*`
     orchestration recipes are exempt, and so is anything under
-    [ci_changed_skips] with a reason.
+    [ci_changed_skips] with a reason;
+  * (BT-7246) a recipe exists on Linux or on macOS only. `just --dump` and `--summary`
+    leave out the recipes of another system, so this check and `lint-docs-refs` would call
+    it missing on the other one, and a `[unix]` recipe that runs it would fail there.
 
 Run as `python3 scripts/ci/bt-ci ci-recipes`; `just check-ci-recipes` does.
 """
@@ -227,6 +230,36 @@ def windows_ci_roots(justfile_text: str) -> list[str]:
     return m.group(1).split() if m else []
 
 
+_ATTRIBUTE = re.compile(r"^\[([^\]\n]*)\]\s*$")
+_RECIPE_NAME = re.compile(r"^@?([A-Za-z_][\w-]*)\b.*:(?!=)")
+
+
+def one_system_errors(just_files: dict[str, str]) -> list[str]:
+    """Recipes marked `[linux]` without a `[macos]` twin, or the other way round (BT-7246).
+
+    Read from the text, because `just --dump` shows only the recipes of the system it runs on.
+    """
+    systems: dict[str, set[str]] = {}
+    where: dict[str, str] = {}
+    for file, text in just_files.items():
+        marks: set[str] = set()
+        for line in text.splitlines():
+            if m := _ATTRIBUTE.match(line):
+                marks |= {word.strip() for word in m.group(1).split(",")}
+            elif (m := _RECIPE_NAME.match(line)) and marks:
+                systems.setdefault(m.group(1), set()).update(marks & {"linux", "macos", "unix"})
+                where[m.group(1)] = file
+                marks = set()
+            elif not line.startswith("#"):
+                marks = set()
+    return [
+        f"{where[name]}: `{name}` is a recipe on {next(iter(found))} only: mark it `[unix]`, or add a twin "
+        f"for the other system (`just --dump` leaves it out there, so this check fails)"
+        for name, found in sorted(systems.items())
+        if found in ({"linux"}, {"macos"})
+    ]
+
+
 def windows_ci_errors(recipes: dict[str, Any], roots: list[str], table: dict[str, Any], unix_reach: set[str]) -> list[str]:
     """Differences between the Unix and Windows `ci` that nobody wrote down (BT-6048)."""
     errors: list[str] = []
@@ -357,6 +390,8 @@ def run(args: argparse.Namespace) -> int:
         if isinstance(doc := core.load_yaml(path), dict)
     }
     errors += unknown_recipe_errors(recipes, docs)
+    just_files = [ROOT / "Justfile", *sorted((ROOT / "scripts/ci").glob("*.just"))]
+    errors += one_system_errors({str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in just_files})
     for e in errors:
         core.err(f"❌ {e}")
     if errors:
