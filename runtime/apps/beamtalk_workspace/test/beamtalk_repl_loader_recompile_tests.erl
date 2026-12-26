@@ -28,7 +28,8 @@ recompile_test_() ->
             fun failed_subclass_is_tried_by_a_sync/1,
             fun other_load_only_logs/1,
             fun release_activation_leaves_gone_classes/1,
-            fun unknown_superclass_arrives/1
+            fun unknown_superclass_arrives/1,
+            fun superclass_of_a_class_builder_is_loaded/1
         ]}}.
 
 suite_setup() ->
@@ -316,6 +317,38 @@ unknown_superclass_arrives(Ctx = #{a := A, b := B, c := C}) ->
         PathA = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
         ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
         ?assertEqual(1, answer(C))
+    end}.
+
+%% `ClassBuilder` only logs that the subclasses were compiled for something else. The load of a
+%% file that then changes nothing more compiles them: of the same class, or of one between.
+superclass_of_a_class_builder_is_loaded(Ctx = #{a := A, b := B, c := C}) ->
+    Build = fun() ->
+        beamtalk_test_log:quietly(fun() ->
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => list_to_atom(A), superclassRef => 'Value'
+            })
+        end)
+    end,
+    {"a class of ClassBuilder, then its file", fun() ->
+        [{_, TextA}, {_, TextB}, {_, TextC}] = chain(Ctx, "Value"),
+        {ok, _} = load_file(write(Ctx, B, TextB)),
+        {ok, _} = load_file(write(Ctx, C, TextC)),
+        _ = Build(),
+        PathA = write(Ctx, A, TextA),
+        ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        ?assertEqual(1, answer(C)),
+        %% That is made up for now.
+        ?assertEqual([A], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"])),
+        _ = Build(),
+        PathB = source(Ctx, B),
+        ?assertEqual([B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathB) end)),
+        %% A sync makes up for it too.
+        {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"])),
+        ?assertEqual([], sync(Ctx)),
+        _ = Build(),
+        Loads = loads_during([A, B, C], fun() -> ?assertEqual([], sync(Ctx)) end),
+        ?assertEqual([B, C], Loads)
     end}.
 
 %%% Helpers

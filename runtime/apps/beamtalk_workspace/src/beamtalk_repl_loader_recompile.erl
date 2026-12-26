@@ -20,6 +20,10 @@ it. The one install of a class (`beamtalk_repl_loader_support:install_step/2`) r
 loaded subclasses are compiled again, superclasses first and each module once. A load that
 changes nothing of it costs two walks up the chain, however many subclasses there are.
 
+A class that something else changed, such as `ClassBuilder`, is compared with what it handed down
+before that (`beamtalk_workspace_meta:superclass_changed/2`), by the next load of it or of a class
+below it.
+
 A project load does this once at its end (`subclasses_of_batch/1`), for the subclasses that it
 has not loaded itself. One that is stopped before leaves it to the next.
 
@@ -106,12 +110,16 @@ Inside a project load that is put off to its end.
 -spec with_subclasses([class_name()], fun(() -> Result)) -> Result when
     Result :: {ok, term()} | {error, term()}.
 with_subclasses(Classes, Install) ->
-    Before = [
-        {Class, Heritage}
-     || Class <- Classes,
-        Heritage <- [beamtalk_class_heritage:before_change(Class)],
-        Heritage =/= no_subclasses
-    ],
+    Earlier = changed_earlier(Classes),
+    Before =
+        Earlier ++
+            [
+                {Class, Heritage}
+             || Class <- Classes,
+                not lists:keymember(Class, 1, Earlier),
+                Heritage <- [beamtalk_class_heritage:before_change(Class)],
+                Heritage =/= no_subclasses
+            ],
     case {Install(), Before} of
         {{ok, _} = Installed, [_ | _]} ->
             PutOff =
@@ -122,12 +130,25 @@ with_subclasses(Classes, Install) ->
                     ok;
                 false ->
                     Changed = changed(Before),
+                    %% First, as each subclass is a load too, which would find them again.
+                    ok = beamtalk_workspace_meta:subclasses_done([Class || {Class, _} <- Before]),
                     ok = warn(not_recompiled(Changed, recompile_all(Changed, Classes, stop_at())))
             end,
             Installed;
         {Result, _} ->
             Result
     end.
+
+%% Those of `Classes`, and of the classes above them, whose subclasses are still to be compiled
+%% again. There are hardly ever any.
+-spec changed_earlier([class_name()]) -> [{class_name(), beamtalk_class_heritage:heritage()}].
+changed_earlier(Classes) ->
+    [
+        Entry
+     || {Changed, _} = Entry <- beamtalk_workspace_meta:superclasses_before(),
+        Below <- [[Changed | beamtalk_class_registry:all_subclasses(Changed)]],
+        lists:any(fun(Class) -> lists:member(Class, Below) end, Classes)
+    ].
 
 -spec stop_at() -> integer() | infinity.
 stop_at() ->

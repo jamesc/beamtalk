@@ -19,7 +19,8 @@ loaded again without them. Two things decide what code is generated for it:
 
 `of_class/1` answers both for the subclasses of a class. When a load changes the answer, the
 subclasses have to be compiled again: the workspace does (`beamtalk_repl_loader_recompile`),
-and for a load that is not the workspace's `warn_changed/3` logs which.
+and for a load that is not the workspace's `warn_changed/3` logs which. The workspace, if there
+is one, compiles those with its next load that concerns them.
 """.
 
 -export([of_class/1, of_class/2, subclasses/1, before_change/1, warn_changed/3]).
@@ -156,6 +157,7 @@ warn_changed(Class, #{base := Base} = Before, Meta) ->
 
 -spec log_changed(class_name(), heritage(), heritage()) -> ok.
 log_changed(Class, Before, After) ->
+    _ = beamtalk_workspace_callback:superclass_changed(Class, Before),
     Subclasses = subclasses([Class]),
     ?LOG_WARNING(
         "~ts has changed in a way that its loaded subclasses were not compiled "

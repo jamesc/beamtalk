@@ -47,6 +47,7 @@ and can be queried by other components (e.g., idle monitor).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
+-export([superclass_changed/2]).
 -export([put_off_subclasses/1, superclasses_before/0, subclasses_done/1, load_file_again/1]).
 -export([protocol_removed/2, removed_protocols/0, forget_removed_protocols/1]).
 -export([get_package_name/0]).
@@ -484,7 +485,18 @@ stopped. `false` when there is nobody to remember it.
 put_off_subclasses(Before) ->
     sync_call({put_off_subclasses, maps:from_list(Before)}, false).
 
--doc "The classes of `put_off_subclasses/1`, each with what it handed down before the first load.".
+-doc """
+`put_off_subclasses/1` for a class that something else than the workspace has changed. The caller
+is the class registrar, so it does not wait.
+""".
+-spec superclass_changed(atom(), beamtalk_class_heritage:heritage()) -> ok.
+superclass_changed(Class, Before) ->
+    gen_server:cast(?MODULE, {superclass_changed, Class, Before}).
+
+-doc """
+The classes of `put_off_subclasses/1` and `superclass_changed/2`, each with what it handed down
+before the first change.
+""".
 -spec superclasses_before() -> [{atom(), beamtalk_class_heritage:heritage()}].
 superclasses_before() ->
     maps:to_list(sync_call(superclasses_before, #{})).
@@ -506,6 +518,11 @@ sync_call(Request, Default) ->
     catch
         exit:{noproc, _} -> Default
     end.
+
+%% What a class handed down first is what its subclasses were compiled for.
+-spec put_off(#{atom() => beamtalk_class_heritage:heritage()}, #state{}) -> #state{}.
+put_off(New, State) ->
+    State#state{superclasses_before = maps:merge(New, State#state.superclasses_before)}.
 
 -spec load_again(term(), file_mtimes()) -> file_mtimes().
 load_again(File, Mtimes) ->
@@ -1068,8 +1085,7 @@ handle_call({changed_protocols, Project}, _From, State) ->
     #state{protocols_before = Before, protocol_sources = Now} = State,
     {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
 handle_call({put_off_subclasses, New}, _From, State) ->
-    Before = maps:merge(New, State#state.superclasses_before),
-    {reply, true, State#state{superclasses_before = Before}};
+    {reply, true, put_off(New, State)};
 handle_call(superclasses_before, _From, State) ->
     {reply, State#state.superclasses_before, State};
 handle_call({subclasses_done, Classes}, _From, State) ->
@@ -1107,6 +1123,8 @@ handle_call({set_setting, Key, Value}, _From, State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+handle_cast({superclass_changed, Class, Before}, State) ->
+    {noreply, put_off(#{Class => Before}, State)};
 handle_cast(update_activity, State) ->
     Now = erlang:system_time(second),
     State2 = State#state{last_activity = Now},
