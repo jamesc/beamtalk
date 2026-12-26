@@ -403,8 +403,16 @@ impl TypeChecker {
                     protocol_registry,
                 );
             }
-            // A `Negation` (`Symbol \ #foo`) is a narrowed `Symbol`; skip like
-            // `Never` (ADR 0102). An `Intersection` (`P1 & P2`, ADR
+            // What is left of a class (`Symbol \ #foo`) conforms as the class
+            // does (`conformance_class`).
+            InferredType::Negation { base, .. } => self.check_protocol_argument_conformance(
+                base,
+                expected_protocol,
+                span,
+                hierarchy,
+                protocol_registry,
+            ),
+            // An `Intersection` (`P1 & P2`, ADR
             // 0102) as the *argument's own* inferred type is a rarer,
             // deeper case (the value's declared type is itself a stored
             // intersection) — skip conservatively rather than guess which
@@ -436,7 +444,6 @@ impl TypeChecker {
             | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::ProtocolMeta { .. }
-            | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
             | InferredType::Shape { .. }
             | InferredType::AliasRef { .. } => {}

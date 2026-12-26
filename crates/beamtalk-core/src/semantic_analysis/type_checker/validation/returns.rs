@@ -215,19 +215,24 @@ impl TypeChecker {
             return;
         }
 
-        let singleton_text;
+        let body_text;
         let actual_ty: &EcoString = match body_type {
             InferredType::Known { class_name, .. } => class_name,
             InferredType::Singleton { name, .. } => {
-                singleton_text = eco_format!("#{name}");
-                &singleton_text
+                body_text = eco_format!("#{name}");
+                &body_text
+            }
+            // What is left of a class (`Symbol \ #a`) is judged like it.
+            InferredType::Negation { .. } => {
+                body_text = body_type.display_annotation();
+                &body_text
             }
             _ => {
                 // `Union` and `Dynamic` bodies must not bail out of return-type
                 // checking entirely here, even against a concrete declared return
                 // type — silently skipping them would hide real return-type
                 // mismatches. Route those through dedicated checks (Parts A and B);
-                // `Never`/`Meta`/`Negation`/`Intersection` bodies still can't be
+                // `Never`/`Meta`/`Intersection` bodies still can't be
                 // reliably compared against `expected` here, so they keep bailing
                 // silently as before.
                 match body_type {

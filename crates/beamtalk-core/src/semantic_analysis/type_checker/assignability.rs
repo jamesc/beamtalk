@@ -457,6 +457,14 @@ pub(super) fn class_only(ty: &InferredType) -> InferredType {
     }
 }
 
+/// How a value judged as one class is named: its own name, or for what is left
+/// of a class (`Symbol \ #a`), which is judged like the class, the type as
+/// written. `None` for a type that is no single class.
+pub(super) fn judged_name(ty: &InferredType) -> Option<EcoString> {
+    ty.source_name()
+        .or_else(|| matches!(ty, InferredType::Negation { .. }).then(|| ty.display_annotation()))
+}
+
 /// The class slot of a shape judgement: is an instance of the class named
 /// `actual` accepted where the class named `expected` is declared, leniently?
 /// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a
@@ -501,10 +509,11 @@ pub(super) fn argument_slot_assignable(
 /// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
 /// symbol-union alias) widened to `Symbol` where the matching type argument of
 /// an `actuals` member is `Symbol`, or what an arm left of it (D13). Only a
-/// call's argument check asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
-/// declared, as a bare `Symbol` is for a symbol-union parameter, while a
-/// declared return, a local or a shape slot judge the slots as written, and a
-/// slot that is itself a wrong literal (`List(#c)`) is still judged.
+/// call's argument check asks for it: a `List(Symbol)` value may be passed
+/// where a `List(#a | #b)` is declared, as a bare `Symbol` is for a
+/// symbol-union parameter, while a declared return, a local or a shape slot
+/// judge the slots as written, and a slot that is itself a wrong literal
+/// (`List(#c)`) is still judged.
 pub(super) fn widen_symbol_literal_slots(
     expected: &InferredType,
     actuals: &[&InferredType],

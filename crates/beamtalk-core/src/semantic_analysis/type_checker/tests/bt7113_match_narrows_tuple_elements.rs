@@ -6,7 +6,9 @@
 //! what the arm matched: `{e, path}` after `{e, nil}` binds no `Nil`. An arm
 //! with a guard, or with two elements that decide, narrows nothing.
 
-use super::bt7111_package_protocol_conformance::{assert_marked_lines, diags_beside};
+use super::bt7111_package_protocol_conformance::{
+    assert_marked_lines, diags_beside, diags_with_natives, natives,
+};
 use super::common::*;
 
 /// The messages about `t match: [arms]` for `t :: scrutinee`.
@@ -214,4 +216,61 @@ fn a_symbol_slot_narrowed_by_an_arm_still_fits_symbol_literals() {
            none: p :: Tuple(Symbol, Integer) -> Integer =>\n    \
              p match: [{#a, _} -> 0; _ -> self only: p] // reported\n";
     assert_marked_lines(source, &diags_beside(&[], source, false));
+}
+
+/// What an arm leaves of a `Symbol` is a symbol still: it is reported wherever
+/// a plain `Symbol` is, and nowhere else.
+#[test]
+fn what_is_left_of_a_symbol_is_checked_in_every_position() {
+    let stub = "declare native: my_native\n  \
+                  str: s :: String -> Integer\n  \
+                  sym: s :: Symbol | Nil -> Integer\n";
+    let engine = "Protocol define: Engine\n  start: n :: Integer -> Integer\n";
+    let shown = "Protocol define: Shown\n  printString -> String\n";
+    let source = |arm: &str| {
+        format!(
+            "typed Actor subclass: User\n  \
+               state: text :: String = \"\"\n  \
+               state: sym :: Symbol = #x\n  \
+               str: s :: String -> Integer => 1\n  \
+               sym: s :: Symbol -> Integer => 1\n  \
+               some: s :: Symbol | Nil -> Integer => 1\n  \
+               object: s :: Object -> Integer => 1\n  \
+               engine: s :: Engine -> Integer => 1\n  \
+               shown: s :: Shown -> Integer => 1\n  \
+               a: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self str: e] // reported\n  \
+               b: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self engine: e] // reported\n  \
+               c: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> Erlang my_native str: e] // reported\n  \
+               d: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [self.text := e. 1] value] // reported\n  \
+               e: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [x :: String := e. 1] value] // reported\n  \
+               f: t :: Tuple(Symbol, Integer) -> String =>\n    \
+                 t match: [{arm}{{e, _}} -> ^e] // reported\n    \
+                 \"\"\n  \
+               g: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self sym: e]\n  \
+               h: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self some: e]\n  \
+               i: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self object: e]\n  \
+               j: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self shown: e]\n  \
+               k: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> Erlang my_native sym: e]\n  \
+               l: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [self.sym := e. 1] value]\n  \
+               m: t :: Tuple(Symbol, Integer) -> Symbol =>\n    \
+                 t match: [{arm}{{e, _}} -> ^e]\n    \
+                 #x\n"
+        )
+    };
+    for arm in ["", "{#a, _} -> 0; "] {
+        let source = source(arm);
+        let diags = diags_with_natives(&[engine, shown], natives(stub), &source, false);
+        assert_marked_lines(&source, &diags);
+    }
 }

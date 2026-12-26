@@ -390,10 +390,9 @@ impl TypeChecker {
             );
 
             let diag = match arg_ty {
-                InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                    let Some(actual) = &arg_ty.source_name() else {
-                        continue;
-                    };
+                InferredType::Known { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Negation { .. } => {
                     // Use the same subtyping rule the `Union` arm
                     // below already uses, rather than bare name equality — a
                     // lone singleton `#first` is a subtype of a `Symbol` param
@@ -411,9 +410,9 @@ impl TypeChecker {
                     // Show the type arguments: `expects List, got List` hides
                     // which element type the spec wants and what the call
                     // passes (BT-6355).
-                    let actual_display = arg_ty.display_for_diagnostic().unwrap_or_else(|| {
-                        InferredType::class_name_for_diagnostic(actual.as_str())
-                    });
+                    let Some(actual_display) = arg_ty.display_for_diagnostic() else {
+                        continue;
+                    };
                     Diagnostic::warning(
                         format!("{subject} expects {expected_display}, got {actual_display}"),
                         span,
@@ -462,7 +461,7 @@ impl TypeChecker {
                         ))
                     }
                 }
-                // Meta/Negation/Intersection/Never argument shapes are not
+                // Meta/Intersection/Never argument shapes are not
                 // handled by this check — same conservative skip as before.
                 _ => continue,
             };
