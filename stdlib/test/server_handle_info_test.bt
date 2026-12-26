@@ -56,7 +56,7 @@ TestCase subclass: ServerHandleInfoTest
     server := FailingHandleInfoServer spawnWith: #{#tableName => #handleInfoCrash}
     server onExit: [:reason | table at: #exitReason put: reason]
     server pid send: #crash
-    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(table at: #exitReason) notNil]
     self deny: server isAlive
     // gen_server exits with {Error, Stacktrace}; the error is the one raised.
     exitReason := table at: #exitReason
@@ -72,7 +72,7 @@ TestCase subclass: ServerHandleInfoTest
     server := FailingPlainHandleInfoServer spawn
     server onExit: [:reason | table at: #exitReason put: reason]
     server pid send: #anything
-    500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(table at: #exitReason) notNil]
     self deny: server isAlive
     self
       assert: ((table at: #exitReason) at: 1) message
@@ -83,14 +83,11 @@ TestCase subclass: ServerHandleInfoTest
     sup := (FailingHandleInfoSup supervise) unwrap
     server :: FailingHandleInfoServer := (sup which: FailingHandleInfoServer) unwrap
     server pid send: #crash
-    500 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [server isAlive not]
     self deny: server isAlive
-    restarted := (sup which: FailingHandleInfoServer) unwrap
-    500 timesRepeat: [
-      (restarted isNil or: [restarted =:= server]) ifTrue: [
-        Timer sleep: 10
-        restarted := (sup which: FailingHandleInfoServer) unwrap
-      ]
+    Wait until: [
+      restarted := (sup which: FailingHandleInfoServer) unwrap
+      (restarted isNil or: [restarted =:= server]) not
     ]
     fresh :: FailingHandleInfoServer := (sup which: FailingHandleInfoServer) unwrap
     self deny: fresh =:= server

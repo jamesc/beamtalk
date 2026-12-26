@@ -257,11 +257,9 @@ TestCase subclass: FileHandleIoTest
     self assert: (entry at: 3) equals: actor pid
     Erlang erlang unlink: actor pid
     actor kill
-    50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [actor isAlive not]
     self deny: actor isAlive
-    50 timesRepeat: [
-      (File openHandles anySatisfy: [:e | (e at: 1) =:= path]) ifTrue: [Timer sleep: 10]
-    ]
+    Wait until: [(File openHandles anySatisfy: [:e | (e at: 1) =:= path]) not]
     self deny: (File openHandles anySatisfy: [:e | (e at: 1) =:= path])
 
   // === closed-handle errors ===

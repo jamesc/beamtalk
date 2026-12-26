@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// LoxBench — the parsed program and a run of it, apart, for timing.
+sealed typed Object subclass: LoxBench
+  class program: source :: String -> List(Stmt) =>
+    {tokens, _} := Scanner check: source
+    {program, _} := Resolver resolve: (Parser parse: tokens)
+    program
+
+  class vm: program :: List(Stmt) -> List(LoxError) =>
+    (VirtualMachine printing: [:_l | nil]) run: program
+
+  class walker: program :: List(Stmt) -> List(LoxError) =>
+    (Interpreter printing: [:_l | nil]) run: program

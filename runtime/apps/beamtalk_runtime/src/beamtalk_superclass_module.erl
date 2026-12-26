@@ -32,7 +32,7 @@ A key is never erased.
 
 -include("beamtalk_sentinel_tags.hrl").
 
--export([key/1, note_publish/3, note_gone/2]).
+-export([key/1, note_publish/3, note_gone/2, has_left/2]).
 
 -define(MAX_ATOM_CHARS, 255).
 
@@ -68,6 +68,20 @@ note_publish(Name, _OldModule, Module) ->
 -spec note_gone(atom(), renamed | removed) -> ok.
 note_gone(Name, Why) ->
     put_value(Name, Why).
+
+-doc """
+Whether `Module` no longer has the class `Name`: it was removed or renamed, or it was last in
+another module, which is loaded still. It holds when the class table is gone too, after a
+stop of the runtime.
+""".
+-spec has_left(atom(), module()) -> boolean().
+has_left(Name, Module) ->
+    case persistent_term:get(key(Name), Module) of
+        Module -> false;
+        removed -> true;
+        renamed -> true;
+        Current -> erlang:module_loaded(Current)
+    end.
 
 -spec put_value(atom(), atom()) -> ok.
 put_value(Name, Value) ->

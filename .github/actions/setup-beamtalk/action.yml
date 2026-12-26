@@ -67,10 +67,11 @@ inputs:
     default: 'false'
   from-build:
     description: >-
-      Download the `build` job's artifacts of this workflow run and unpack them into the
+      Download the artifacts of the build jobs of this workflow run and unpack them into the
       checkout (`just unpack-build`, BT-6090, ADR 0159 step B): the job then runs the
       run-only recipes and never builds. Callers leave the Rust and Erlang caches off. Only
-      ci.yml's `build` job publishes them; the checkout must be at the path it built at.
+      ci.yml's `build` (binaries, BEAM build) and `build-rust-tests` (nextest archive) jobs
+      publish them; the checkout must be at the path they built at.
     default: 'false'
   build-rust-tests:
     description: With from-build, also download the nextest archive (349 MB; only the jobs that run Rust test binaries need it)

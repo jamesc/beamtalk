@@ -4,6 +4,8 @@
 // BT-3992 fixture: an Actor whose `initialize` requests a slow continuation
 // (`stepDelay` ms). `spawn` returns as soon as `initialize` has returned; the
 // continuation runs afterwards, still before any message sent after `spawn`.
+// With `gate`, the name of an Ets table, a continuation does not go on until
+// the table holds `#open` (BT-7174).
 // With `failFirst`, a continuation that raises is queued first — it crashes
 // the actor after `spawn` has returned (ADR 0134), not the spawn; with
 // `stopInInit`, `initialize` also stops the actor, which fails the spawn. See
@@ -12,6 +14,7 @@
 Actor subclass: SlowContinueActor
   state: log = #()
   state: stepDelay = 0
+  state: gate = nil
   state: failFirst = false
   state: stopInInit = false
 
@@ -22,13 +25,16 @@ Actor subclass: SlowContinueActor
     self.stopInInit ifTrue: [self stopWith: #badConfig]
 
   slowStep =>
+    self awaitGate
     Timer sleep: self.stepDelay
     self.log := self.log add: #slowStep
 
-  // Waits `stepDelay` first, so a test can register onExit: in time.
   explode =>
-    Timer sleep: self.stepDelay
+    self awaitGate
     self error: "boom in initialize continuation"
+
+  awaitGate =>
+    self.gate ifNotNil: [:name | Wait until: [((Ets named: name) at: #open) notNil]]
 
   mark => self.log := self.log add: #mark
 

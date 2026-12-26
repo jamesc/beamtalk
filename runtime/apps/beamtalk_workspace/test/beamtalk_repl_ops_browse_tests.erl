@@ -161,6 +161,30 @@ clause_selector_corpus_test() ->
         Cases
     ).
 
+%% The LSP finds the function of a delegate by its line too; both sides read the
+%% same cases (`definition_provider::tests::function_line_matches_shared_corpus`).
+native_function_corpus_test() ->
+    Cases = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_workspace",
+        "test",
+        "fixtures",
+        "native_function_line_corpus.json"
+    ]),
+    ?assert(length(Cases) > 0),
+    lists:foreach(
+        fun(#{<<"source">> := Source, <<"name">> := Name, <<"arity">> := Arity} = Case) ->
+            Line =
+                case beamtalk_native_function:function(Source, Name, Arity) of
+                    none -> null;
+                    #{line := Found} -> Found
+                end,
+            ?assertEqual(maps:get(<<"line">>, Case), Line, {corpus_mismatch, Source})
+        end,
+        Cases
+    ).
+
 %% Load the shared selector-conformance corpus from the repo tree.
 %% `beamtalk_test_corpus` walks up from the test CWD to the
 %% project root (the dir holding `Cargo.toml`), then reads the fixture both

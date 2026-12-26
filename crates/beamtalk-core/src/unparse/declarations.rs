@@ -4,31 +4,33 @@
 //! Declaration unparsing: classes, methods, protocols, type aliases, native declarations and `@expect` categories.
 //! Split from `mod.rs`; see the module docs there.
 
+use ecow::EcoString;
+
 use super::layout::{joined_body_limit, render, render_flat};
 use super::{
-    ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
-    LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
-    ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
-    StateDeclaration, TypeAliasDefinition, TypeAnnotation, TypeParamDecl, break_, concat, docvec,
-    fill, fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf,
-    line, nest, nil, signature_parts, statement_expression_docs, unparse_comment,
-    unparse_comment_attachment_leading, unparse_declaration_signature, unparse_doc_comment,
-    unparse_expression, unparse_expression_statement, unparse_literal, unparse_literal_at,
+    ClassDefinition, Document, ExpectCategory, Expression, ExpressionStatement, Identifier,
+    KeywordPart, Literal, LiteralCommentScope, MethodDefinition, Module, NativeDeclaration,
+    PipelineScope, ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind,
+    StandaloneMethodDefinition, StateDeclaration, TypeAliasDefinition, TypeAnnotation,
+    TypeParamDecl, break_, concat, docvec, fill, fits_within, group, if_broken, join_docs,
+    leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, signature_parts,
+    statement_expression_docs, unparse_comment, unparse_comment_attachment_leading,
+    unparse_declaration_signature, unparse_doc_comment, unparse_expression,
+    unparse_expression_statement, unparse_literal, unparse_literal_at,
     unparse_type_annotation_wrapping, value_with_separator,
 };
 
-/// One of the four top-level declaration kinds that can appear in a
-/// [`Module`] outside of standalone methods and expressions.
+/// One item at the top level of a [`Module`]: a declaration or a statement.
 ///
-/// Used only by [`unparse_module_doc`] to interleave classes, protocols,
-/// type aliases, and native declarations back into their original source
-/// order rather than grouping them by kind.
+/// Used only by [`unparse_module_doc`] to interleave them back into their
+/// original source order rather than grouping them by kind.
 enum TopLevelDecl<'a> {
     Class(&'a ClassDefinition),
     Protocol(&'a ProtocolDefinition),
     TypeAlias(&'a TypeAliasDefinition),
     Native(&'a NativeDeclaration),
     Method(&'a StandaloneMethodDefinition),
+    Statement(&'a ExpressionStatement),
 }
 
 impl TopLevelDecl<'_> {
@@ -40,6 +42,7 @@ impl TopLevelDecl<'_> {
             Self::TypeAlias(type_alias) => type_alias.comments.leading_blank_line,
             Self::Native(native) => native.comments.leading_blank_line,
             Self::Method(smd) => smd.method.comments.leading_blank_line,
+            Self::Statement(stmt) => stmt.preceding_blank_line,
         }
     }
 
@@ -51,8 +54,27 @@ impl TopLevelDecl<'_> {
             Self::TypeAlias(type_alias) => type_alias.span.start(),
             Self::Native(native) => native.span.start(),
             Self::Method(smd) => smd.span.start(),
+            Self::Statement(stmt) => stmt.expression.span().start(),
         }
     }
+}
+
+/// A top-level statement with a `Class >> selector` definition next below it.
+///
+/// An `@expect` alone on its line there belongs to the method (BT-7103), so a
+/// directive that is a statement keeps the `.` that says so.
+fn unparse_statement_above_method(stmt: &ExpressionStatement) -> Document<'static> {
+    if !matches!(stmt.expression, Expression::ExpectDirective { .. }) {
+        return unparse_expression_statement(stmt);
+    }
+    let mut stmt = stmt.clone();
+    let trailing = stmt.comments.trailing.take();
+    let mut docs = vec![unparse_expression_statement(&stmt), Document::Str(".")];
+    if let Some(comment) = trailing {
+        docs.push(Document::Str("  "));
+        docs.push(unparse_comment(&comment));
+    }
+    concat(docs)
 }
 
 /// Builds a [`Document`] for a [`Module`].
@@ -71,31 +93,40 @@ pub(crate) fn unparse_module_doc(module: &Module) -> Document<'static> {
     }
 
     // Classes, protocols, type aliases, native declarations (ADR 0068
-    // Phase 2a, ADR 0108 Phase 1) and standalone/extension methods are
-    // interleaved back into their original source order rather than grouped
-    // by kind — a `type` alias declared after a class must stay after that
-    // class, and a leading `Port >> foo` extension (with the license header
-    // attached to it) must stay ahead of the class that follows it
-    // (BT-4488). `sort_by_key` is a stable sort, so declarations that
-    // legitimately share a start offset (shouldn't happen for top-level
-    // decls) keep this append order.
-    let mut top_level_decls: Vec<TopLevelDecl<'_>> = Vec::new();
-    top_level_decls.extend(module.classes.iter().map(TopLevelDecl::Class));
-    top_level_decls.extend(module.protocols.iter().map(TopLevelDecl::Protocol));
-    top_level_decls.extend(module.type_aliases.iter().map(TopLevelDecl::TypeAlias));
-    top_level_decls.extend(module.native_declarations.iter().map(TopLevelDecl::Native));
-    top_level_decls.extend(module.method_definitions.iter().map(TopLevelDecl::Method));
-    top_level_decls.sort_by_key(TopLevelDecl::start);
+    // Phase 2a, ADR 0108 Phase 1), standalone/extension methods and top-level
+    // statements are interleaved back into their original source order rather
+    // than grouped by kind — a `type` alias declared after a class must stay
+    // after that class, a leading `Port >> foo` extension (with the license
+    // header attached to it) must stay ahead of the class that follows it
+    // (BT-4488), and an `@expect` above a definition must stay above it: after
+    // a class it would be read as part of the class body (BT-7123).
+    // `sort_by_key` is a stable sort, so items that share a start offset (a
+    // synthesized module) keep this append order.
+    let mut items: Vec<TopLevelDecl<'_>> = Vec::new();
+    items.extend(module.classes.iter().map(TopLevelDecl::Class));
+    items.extend(module.protocols.iter().map(TopLevelDecl::Protocol));
+    items.extend(module.type_aliases.iter().map(TopLevelDecl::TypeAlias));
+    items.extend(module.native_declarations.iter().map(TopLevelDecl::Native));
+    items.extend(module.method_definitions.iter().map(TopLevelDecl::Method));
+    items.extend(module.expressions.iter().map(TopLevelDecl::Statement));
+    items.sort_by_key(TopLevelDecl::start);
 
-    for decl in top_level_decls {
-        // Re-emit the blank line the author placed between this
-        // declaration and whatever precedes it. Dropped when nothing
-        // precedes it — a blank line before the very first top-level
-        // declaration is not preserved; we only preserve inter-item gaps.
-        if !docs.is_empty() && decl.preceding_blank_line() {
+    // A declaration ends its own line; a statement leaves that to what follows.
+    let mut after_statement = false;
+    let mut items = items.into_iter().peekable();
+    while let Some(item) = items.next() {
+        if after_statement {
             docs.push(line());
         }
-        match decl {
+        // Re-emit the blank line the author placed between this item and
+        // whatever precedes it. Dropped when nothing precedes it — a blank
+        // line before the very first item is not preserved; we only preserve
+        // inter-item gaps.
+        if !docs.is_empty() && item.preceding_blank_line() {
+            docs.push(line());
+        }
+        after_statement = matches!(item, TopLevelDecl::Statement(_));
+        match item {
             TopLevelDecl::Class(class) => docs.push(unparse_class_definition(class)),
             TopLevelDecl::Protocol(protocol) => docs.push(unparse_protocol_definition(protocol)),
             TopLevelDecl::TypeAlias(type_alias) => {
@@ -107,28 +138,17 @@ pub(crate) fn unparse_module_doc(module: &Module) -> Document<'static> {
             TopLevelDecl::Method(smd) => {
                 docs.push(unparse_standalone_method_definition(smd));
             }
-        }
-        docs.push(line());
-    }
-
-    // Top-level expressions (script / REPL)
-    for (i, stmt) in module.expressions.iter().enumerate() {
-        if i > 0 {
-            // Emit an extra blank line if present in source
-            if stmt.preceding_blank_line {
-                docs.push(line());
+            TopLevelDecl::Statement(stmt) => {
+                docs.push(if matches!(items.peek(), Some(TopLevelDecl::Method(_))) {
+                    unparse_statement_above_method(stmt)
+                } else {
+                    unparse_expression_statement(stmt)
+                });
             }
-            docs.push(line());
-        } else if !docs.is_empty() && stmt.preceding_blank_line {
-            // Preserve a blank line separating the first top-level
-            // expression from the declarations/standalone-methods section(s)
-            // above it. The i > 0 branch above already provides its own
-            // separator `line()` between expressions; here, the previous
-            // section's trailing `line()` already plays that role, so a
-            // single extra `line()` is enough to open up the blank line.
+        }
+        if !after_statement {
             docs.push(line());
         }
-        docs.push(unparse_expression_statement(stmt));
     }
 
     // File-level trailing comments (after the last class/method/expression)
@@ -136,7 +156,7 @@ pub(crate) fn unparse_module_doc(module: &Module) -> Document<'static> {
         // Top-level expressions end without a line break, so the first
         // trailing comment must start on a fresh line rather than being
         // glued onto the last statement's own trailing comment (BT-4790).
-        if i == 0 && !module.expressions.is_empty() {
+        if i == 0 && after_statement {
             docs.push(line());
         }
         if comment.preceding_blank_line {
@@ -775,13 +795,7 @@ pub(super) fn unparse_method_definition_inner(
 
     // Emit @expect directive before the method declaration
     if let Some((ref cats, ref reason, _)) = method.expect {
-        let base = docvec!["@expect ", unparse_expect_categories(cats)];
-        if let Some(reason) = reason {
-            docs.push(docvec![base, " \"", leaf::string_content(reason), "\""]);
-        } else {
-            docs.push(base);
-        }
-        docs.push(line());
+        docs.push(unparse_declaration_expect(cats, reason.as_ref()));
     }
 
     // Optional prefix (e.g. "class ") then method signature. The signature
@@ -1048,18 +1062,7 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 
     // Emit @expect directive before the declaration
     if let Some((ref cats, ref reason, _)) = state.expect {
-        if let Some(reason) = reason {
-            docs.push(docvec![
-                "@expect ",
-                unparse_expect_categories(cats),
-                " \"",
-                leaf::string_content(reason),
-                "\""
-            ]);
-        } else {
-            docs.push(docvec!["@expect ", unparse_expect_categories(cats)]);
-        }
-        docs.push(line());
+        docs.push(unparse_declaration_expect(cats, reason.as_ref()));
     }
 
     let keyword = state.declared_keyword.as_str();
@@ -1100,6 +1103,9 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 /// but not stored on this node (not yet supported in v1).
 fn unparse_protocol_use(use_line: &ProtocolUse) -> Document<'static> {
     let mut decl: Vec<Document<'static>> = unparse_comment_attachment_leading(&use_line.comments);
+    if let Some((ref cats, ref reason, _)) = use_line.expect {
+        decl.push(unparse_declaration_expect(cats, reason.as_ref()));
+    }
     decl.push(Document::Str("uses: "));
 
     if let Some(pkg) = &use_line.package {
@@ -1156,6 +1162,19 @@ fn unparse_selector_symbol_list(selectors: &[Identifier]) -> Document<'static> {
 }
 
 // --- Expect category unparsing ---
+
+/// The `@expect` line above a declaration, with its line break.
+fn unparse_declaration_expect(
+    cats: &[ExpectCategory],
+    reason: Option<&EcoString>,
+) -> Document<'static> {
+    let mut docs = vec![Document::Str("@expect "), unparse_expect_categories(cats)];
+    if let Some(reason) = reason {
+        docs.push(docvec![" \"", leaf::string_content(reason), "\""]);
+    }
+    docs.push(line());
+    concat(docs)
+}
 
 fn unparse_expect_category(cat: ExpectCategory) -> Document<'static> {
     Document::Str(cat.as_str())

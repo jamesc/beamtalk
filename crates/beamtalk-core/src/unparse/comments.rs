@@ -93,7 +93,8 @@ pub(super) fn leading_ends_with_orphaned_doc_comment(comments: &CommentAttachmen
 /// `indent` is the column the declaration sits at, so a paragraph that is
 /// over the limit can be re-filled to it (BT-6345): see [`reflow`].
 pub(super) fn unparse_doc_comment(doc: &str, indent: usize) -> Vec<Document<'static>> {
-    let texts: Vec<&str> = doc.lines().collect();
+    // Not `lines()`, which drops a blank last line.
+    let texts: Vec<&str> = doc.split('\n').collect();
     let limit = current_line_length().get();
     // The marker `/// ` takes four columns after the indent.
     let reflowed = reflow(&texts, limit.saturating_sub(indent + 4));

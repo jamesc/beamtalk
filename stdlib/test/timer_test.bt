@@ -48,7 +48,8 @@ TestCase subclass: TimerTest
 
   testCancelPreventsExecution =>
     // Cancelled after: timer process is dead (block never ran)
-    t := Timer after: 50 do: []
+    // The block never ends, so the timer is active however late the check is.
+    t := Timer after: 50 do: [(Erlang timer) sleep: #infinity]
     self assert: t isActive
     t cancel
     // after cancel, process is immediately dead — block never ran
@@ -56,10 +57,15 @@ TestCase subclass: TimerTest
 
   testAfterFiresAndBecomesInactive =>
     // after: block fires after delay; process exits, so isActive becomes false
-    t := Timer after: 20 do: []
-    self assert: t isActive
-    Timer sleep: 100
-    self deny: t isActive
+    // The block is held at a gate, so the timer is active however late the check is.
+    gate := Ets new: #timerAfterGate type: #set
+    [
+      t := Timer after: 20 do: [Wait until: [(gate at: #open) notNil]]
+      self assert: t isActive
+      gate at: #open put: true
+      Wait until: [t isActive not]
+      self deny: t isActive
+    ] ensure: [gate delete]
 
   testEveryStaysActiveAcrossMultipleIntervals =>
     // every: process stays alive across multiple intervals (repeating behaviour)
@@ -98,7 +104,7 @@ TestCase subclass: TimerTest
   testIsActiveAfterFired =>
     // isActive returns false after a one-shot timer fires
     t := Timer after: 10 do: []
-    Timer sleep: 100
+    Wait until: [t isActive not]
     self deny: t isActive
 
   testPrintString =>

@@ -231,6 +231,9 @@ mod registry {
         /// `case`, where erlc may let the later arm win over an earlier one that
         /// always matches.
         TyingArmsShareCase,
+        /// BT-7153: a block at the prompt closes over the whole bindings map, as
+        /// before BT-7153, so each stored block keeps all the earlier ones.
+        ReplBlockKeepsAllBindings,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).

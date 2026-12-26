@@ -87,6 +87,18 @@ p3 untyped receiver getter: o x                      x1 class-side self-send: se
 
 In s1 to s3 the check is in the typed send that calls the method; the `self` sends in it have none. A layout in which the key shares its hash bucket with others costs more: up to 20 ns more in the worst of the 20.
 
+## Reads in place (BT-7120)
+
+`first`, `rest`, `isEmpty` and `size` of a `List`, `at:` and `size` of a `Tuple`, read in the caller behind the class test instead of through the class's `dispatch/3`. Whole builds of beamtalk-examples' programs against `main` at 4e0d8a0, on one 4-core cloud machine; medians of 2 to 13 code layouts (`scripts/perf/lox-breakdown/run.py`, all runs in its `results/g2.txt`). The machine was noisy, so a difference of 3 % or less is not one.
+
+| Program | Before | After | |
+|---|--:|--:|--:|
+| Lox, bytecode VM (ns per call) | 1005 | 930 | -7 % |
+| Lox, tree-walker (ns per call) | 1401 | 1445 | within the spread of the layouts (1348 to 1574) |
+| fasta (µs) | 9720 | 6265 | -36 % |
+| binary trees (µs) | 2133 | 1613 | about -25 % |
+| mal, nbody, spectral norm, fannkuch | | | none |
+
 ## The type checker already flows element types
 
 Compiling these into the harness package and reading the `.core`:
