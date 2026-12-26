@@ -2297,6 +2297,8 @@ loader_integration_test_() ->
                 {timeout, 60, fun() -> t_interrupt_registration() end}},
             {"a class whose code still runs is removed all the same (BT-7208)",
                 {timeout, 60, fun() -> t_remove_class_with_running_code(Proj) end}},
+            {"a sync that removes a class whose code still runs is not refused (BT-7208)",
+                {timeout, 60, fun() -> t_sync_removes_class_with_running_code(Proj) end}},
             {"a caller killed before the source store cannot lose it at any store site (BT-5923)",
                 {timeout, 300, fun() -> t_kill_before_store_each_site(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
@@ -2980,7 +2982,6 @@ t_interrupt_built_class_rename() ->
         }
     ).
 
-%% BT-7208: and for a registration with `ClassBuilder`.
 %% BT-7208: the same for the undo of such a rename, which moves the row back, without and with a
 %% class that names it.
 t_interrupt_built_class_rename_undo(Proj, Point, Uses) ->
@@ -3030,6 +3031,7 @@ interrupted_undo_user(Proj, Used) ->
     ),
     NameBin.
 
+%% BT-7208: and for a registration with `ClassBuilder`.
 t_interrupt_registration() ->
     Name = "IntrRegister" ++ beamtalk_test_unique:id(),
     Class = list_to_atom(Name),
@@ -3097,6 +3099,28 @@ interrupt_at(Point, NameBin, NameAtom, Edit) ->
 %% the module cannot be unloaded. The class is removed all the same: the error says what is
 %% left, and the source and the ChangeLog agree with the image.
 t_remove_class_with_running_code(Proj) ->
+    with_running_code(Proj, fun(NameBin, NameAtom) ->
+        ?assertBtError(
+            runtime_error, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
+        ),
+        ?assertEqual({false, [], undefined}, edit_state(NameBin, [])),
+        ?assertEqual(
+            ['remove-class'],
+            [beamtalk_workspace_changelog:entry_kind(E) || E <- class_changelog_entries(NameBin)]
+        )
+    end).
+
+%% The same when a sync removes the class, whose file is gone: that is no refusal.
+t_sync_removes_class_with_running_code(Proj) ->
+    with_running_code(Proj, fun(NameBin, NameAtom) ->
+        Module = beamtalk_object_class:module_name(NameAtom),
+        ?assertEqual(
+            ok, beamtalk_workspace_module_removal:remove_class(Module, #{Module => NameBin})
+        ),
+        ?assertEqual({false, [], undefined}, edit_state(NameBin, []))
+    end).
+
+with_running_code(Proj, Check) ->
     {_Name, NameBin, _Path, _State} = kill_class(
         Proj, "RemoveRunning", "  run: aBlock =>\n    aBlock value.\n    1\n"
     ),
@@ -3114,16 +3138,7 @@ t_remove_class_with_running_code(Proj) ->
     after 5000 -> error(method_did_not_start)
     end,
     try
-        with_workspace(fun() ->
-            ?assertBtError(
-                runtime_error, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
-            )
-        end),
-        ?assertEqual({false, [], undefined}, edit_state(NameBin, [])),
-        ?assertEqual(
-            ['remove-class'],
-            [beamtalk_workspace_changelog:entry_kind(E) || E <- class_changelog_entries(NameBin)]
-        )
+        with_workspace(fun() -> Check(NameBin, NameAtom) end)
     after
         beamtalk_test_proc:kill_and_wait(Runner)
     end.

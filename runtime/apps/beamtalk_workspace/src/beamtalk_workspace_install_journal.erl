@@ -50,6 +50,10 @@ that dies between two of them leaves the ones before it changed and the ones aft
 not, with no ChangeLog entry for the whole. Nothing a user does ends a job there: an
 interrupt after the first load lets it finish. Only the job's deadline and memory
 bound (`beamtalk_workspace_install_job`) or a kill do.
+
+Nor is the undo of an added method (`beamtalk_workspace_revert`): a job that dies after the
+method is removed and before its entries are retired leaves them pending, and a flush would
+write the method. To undo it again finishes the job.
 """.
 
 -include_lib("kernel/include/logger.hrl").
