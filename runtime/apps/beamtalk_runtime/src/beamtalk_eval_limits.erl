@@ -55,8 +55,7 @@ but an evaluation worker) is never charged.
     output_limit_error/1,
     mb_to_bytes/1,
     check_copies/1,
-    try_copies/1,
-    check_variables/2
+    try_copies/1
 ]).
 
 %% What `check_copies/1` lets a term take once it is copied. Past that, it may take
@@ -296,55 +295,6 @@ copies_error() ->
             "earlier ones double in size with each step. Write them as methods of a class."
         >>
     ).
-
--doc """
-`check_copies/1` for the variables of a session after an input: `Changed` are those that the
-input has set, `Kept` the others. Each of `Changed` is checked alone, and what blocks hold in
-other blocks is counted for all together. If only `Kept` makes that too much, the error names
-those that take the most: the session could not set any variable otherwise, and not say why.
-""".
--spec check_variables(Changed :: map(), Kept :: map()) -> ok.
-check_variables(Changed, _Kept) when map_size(Changed) =:= 0 ->
-    ok;
-check_variables(Changed, Kept) ->
-    lists:foreach(fun check_copies/1, maps:values(Changed)),
-    Limit = mb_to_bytes(?COPIES_MB) div erlang:system_info(wordsize),
-    IsTooLarge = fun(Term) -> is_larger(fun in_nested_blocks/2, Term, Limit) end,
-    case IsTooLarge(Changed) of
-        true ->
-            beamtalk_error:raise(copies_error());
-        false ->
-            IsTooLarge([Changed, Kept]) andalso beamtalk_error:raise(kept_error(Kept, Limit)),
-            ok
-    end.
-
--spec kept_error(map(), pos_integer()) -> #beamtalk_error{}.
-kept_error(Kept, Limit) ->
-    Sizes = [{nested_words(Value, Limit), Name} || {Name, Value} <- maps:to_list(Kept)],
-    Largest = [atom_to_binary(N) || {Size, N} <- lists:reverse(lists:sort(Sizes)), Size > 0],
-    Err = beamtalk_error:with_message(
-        beamtalk_error:new(resource_limit, 'Workspace'),
-        beamtalk_error:format_text(
-            "The session's variables hold the same values so many times that they would take more "
-            "than ~B MB. These take the most: ~ts",
-            [?COPIES_MB, lists:join(<<", ">>, lists:sublist(Largest, 3))]
-        )
-    ),
-    beamtalk_error:with_hint(
-        Err,
-        <<
-            "The variables are as they were before the input. Set those that are named to nil "
-            "first. A stored block keeps a copy of the variables it reads, other stored blocks too."
-        >>
-    ).
-
--spec nested_words(term(), pos_integer()) -> non_neg_integer().
-nested_words(Term, Limit) ->
-    try
-        Limit - in_nested_blocks(Term, Limit)
-    catch
-        throw:copy_is_larger -> Limit
-    end.
 
 -doc "`Mb` megabytes (MiB) in bytes.".
 -spec mb_to_bytes(mb()) -> non_neg_integer().

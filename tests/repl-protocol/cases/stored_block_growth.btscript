@@ -50,15 +50,12 @@ x := 3
 h12 value
 // => 233
 
-// Each fits alone. The session can go on once one of them is gone.
-Session current bindings at: #one put: (make value: 25). Session current bindings at: #two put: (make value: 25)
-// => _
+// Each value counts alone, so a session with large ones can still set a variable.
+Session current bindings at: #one put: (make value: 24). Session current bindings at: #two put: (make value: 24). Session current bindings at: #three put: (make value: 24). 1
+// => 1
 
-y := 1
-// => ERROR: These take the most: two, one
+y := 1. z := 2
+// => 2
 
-one := nil
-// => nil
-
-y := 1
+y
 // => 1

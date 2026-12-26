@@ -53,18 +53,20 @@ eval(Module, Bindings) ->
             raise_lost()
     end.
 
-%% Most inputs change no variable, and the ones the session has were checked before.
+%% Each value alone, so what a session has already never makes it refuse a new variable. The
+%% variables that it had were checked before.
 -spec check_copies(term(), map(), map()) -> ok.
 check_copies(Value, Answered, Bindings) ->
-    IsKept = fun(Name, New) ->
+    IsNew = fun(Name, New) ->
         case Bindings of
-            #{Name := Old} -> erts_debug:same(Old, New);
-            _ -> false
+            #{Name := Old} -> not erts_debug:same(Old, New);
+            _ -> true
         end
     end,
-    Kept = maps:filter(IsKept, Answered),
-    ok = beamtalk_eval_limits:check_copies(Value),
-    beamtalk_eval_limits:check_variables(maps:without(maps:keys(Kept), Answered), Kept).
+    lists:foreach(
+        fun beamtalk_eval_limits:check_copies/1,
+        [Value | maps:values(maps:filter(IsNew, Answered))]
+    ).
 
 -doc "Whether `Error` is the one `eval/2` raises, bare or wrapped as an exception object.".
 -spec is_lost(term()) -> boolean().
