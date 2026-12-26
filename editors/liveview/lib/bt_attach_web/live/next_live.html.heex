@@ -241,7 +241,7 @@
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             {Code.note(@edit_note, @page)}
           </p>
-          <.doc text={@page.doc} try={work?(@attached, @role)} />
+          <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
@@ -346,6 +346,7 @@
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
                 try={work?(@attached, @role)}
+                rows={@rows}
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
                 structure_error={@structure_error}
                 ours={@page.origin == "project"}

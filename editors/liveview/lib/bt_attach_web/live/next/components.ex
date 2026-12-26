@@ -29,15 +29,28 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
+  attr :rows, :list, required: true, doc: "the classes an `@see` line can link to"
 
   @doc "The documentation of a class or a method."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
-    assigns = assign(assigns, :html, DocFormat.to_html(assigns.text, control: control))
+    link = &class_link(assigns.rows, &1)
+    html = DocFormat.to_html(assigns.text, control: control, class_link: link)
+    assigns = assign(assigns, :html, html)
 
     ~H"""
     <div :if={@html} class="doc">{@html}</div>
     """
+  end
+
+  defp class_link(rows, name) do
+    if Enum.any?(rows, &(&1["name"] == name)) do
+      assigns = %{__changed__: nil, name: name}
+
+      ~H"""
+      <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      """
+    end
   end
 
   defp try_it(assigns) do

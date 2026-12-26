@@ -38,7 +38,7 @@ pub(super) fn class_link(name: &str, classes: &HashMap<String, &ClassInfo>) -> S
 ///
 /// HTML comments are still stripped, but other HTML is passed through.
 pub(super) fn render_doc_trusted(doc: &str) -> String {
-    render_doc_inner(doc, true)
+    render_doc_inner(doc, true, None)
 }
 
 /// Render markdown doc comment as HTML.
@@ -50,11 +50,27 @@ pub(super) fn render_doc_trusted(doc: &str) -> String {
 /// Block-level HTML comments (`<!-- … -->`) are silently dropped so that
 /// license headers in README files do not appear in rendered output.
 pub(super) fn render_doc(doc: &str) -> String {
-    render_doc_inner(doc, false)
+    render_doc_inner(doc, false, None)
 }
 
-/// Inner implementation shared by `render_doc` and `render_doc_trusted`.
-fn render_doc_inner(doc: &str, trusted: bool) -> String {
+/// Render the doc comment of a class or a method as HTML.
+///
+/// Like [`render_doc`], but each `@see` line starts on a line of its own, and the
+/// class it names is a link when it is one of `classes`.
+///
+/// The `LiveView` IDE has the same two rules (`BtAttach.DocFormat`);
+/// `tests/fixtures/doc_see_cases.json` has the cases both are tested with.
+pub(super) fn render_doc_comment(doc: &str, classes: &HashMap<String, &ClassInfo>) -> String {
+    render_doc_inner(doc, false, Some(classes))
+}
+
+/// Inner implementation shared by `render_doc`, `render_doc_comment` and
+/// `render_doc_trusted`.
+fn render_doc_inner(
+    doc: &str,
+    trusted: bool,
+    see_classes: Option<&HashMap<String, &ClassInfo>>,
+) -> String {
     use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 
     let options =
@@ -83,6 +99,11 @@ fn render_doc_inner(doc: &str, trusted: bool) -> String {
         add_heading_ids(&events)
     } else {
         events
+    };
+
+    let events = match see_classes {
+        Some(classes) => format_see_lines(events, classes),
+        None => events,
     };
 
     let events = events.into_iter().filter_map(|event| match event {
@@ -188,6 +209,56 @@ fn add_heading_ids<'a>(events: &[pulldown_cmark::Event<'a>]) -> Vec<pulldown_cma
         }
         i += 1;
     }
+    out
+}
+
+/// Start each `@see` line on a line of its own, with its class as a link.
+fn format_see_lines<'a>(
+    events: Vec<pulldown_cmark::Event<'a>>,
+    classes: &HashMap<String, &ClassInfo>,
+) -> Vec<pulldown_cmark::Event<'a>> {
+    use pulldown_cmark::{CowStr, Event, Tag, TextMergeStream};
+
+    let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
+
+    // A `_` in a name splits the text, so merge it first.
+    for event in TextMergeStream::new(events.into_iter()) {
+        let starts_line = matches!(
+            out.last(),
+            Some(Event::Start(Tag::Paragraph | Tag::Item) | Event::SoftBreak | Event::HardBreak)
+        );
+        let reference = match &event {
+            Event::Text(text) if starts_line => text
+                .strip_prefix("@see")
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+                .map(|rest| rest.trim_start().to_string()),
+            _ => None,
+        };
+        let Some(reference) = reference else {
+            out.push(event);
+            continue;
+        };
+
+        if matches!(out.last(), Some(Event::SoftBreak)) {
+            out.pop();
+            out.push(Event::HardBreak);
+        }
+        let end = reference
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(reference.len());
+        let (name, rest) = reference.split_at(end);
+        // Not the first part of a path.
+        let is_class =
+            classes.contains_key(name) && (rest.is_empty() || rest.starts_with([' ', '\t', '#']));
+        if is_class {
+            out.push(Event::Text(CowStr::Borrowed("@see ")));
+            out.push(Event::InlineHtml(CowStr::from(class_link(name, classes))));
+            out.push(Event::Text(CowStr::from(rest.to_string())));
+        } else {
+            out.push(event);
+        }
+    }
+
     out
 }
 
@@ -431,7 +502,7 @@ fn write_class_header(
 
     if let Some(ref doc) = class.doc_comment {
         html.push_str("<div class=\"class-doc\">\n");
-        html.push_str(&render_doc(doc));
+        html.push_str(&render_doc_comment(doc, all_classes));
         html.push_str("</div>\n");
     }
 }
@@ -466,7 +537,7 @@ fn write_class_toc(html: &mut String, class: &ClassInfo) {
 fn write_class_methods(
     html: &mut String,
     class: &ClassInfo,
-    _all_classes: &HashMap<String, &ClassInfo>,
+    all_classes: &HashMap<String, &ClassInfo>,
 ) {
     let source = class.source_file.as_deref();
     let root = class.source_root.as_deref();
@@ -474,14 +545,14 @@ fn write_class_methods(
     if !class.class_methods.is_empty() {
         html.push_str("<h2>Class Methods</h2>\n");
         for method in &class.class_methods {
-            write_method_html_with_source(html, method, source, root);
+            write_method_html_with_source(html, method, source, root, all_classes);
         }
     }
 
     if !class.methods.is_empty() {
         html.push_str("<h2>Instance Methods</h2>\n");
         for method in &class.methods {
-            write_method_html_with_source(html, method, source, root);
+            write_method_html_with_source(html, method, source, root, all_classes);
         }
     }
 }
@@ -514,9 +585,9 @@ fn write_inherited_methods(
 fn write_method_html(
     html: &mut String,
     method: &MethodInfo,
-    _all_classes: &HashMap<String, &ClassInfo>,
+    all_classes: &HashMap<String, &ClassInfo>,
 ) {
-    write_method_html_with_source(html, method, None, None);
+    write_method_html_with_source(html, method, None, None, all_classes);
 }
 
 /// Render a method with a source file link.
@@ -525,6 +596,7 @@ fn write_method_html_with_source(
     method: &MethodInfo,
     source_file: Option<&str>,
     source_root: Option<&str>,
+    all_classes: &HashMap<String, &ClassInfo>,
 ) {
     let anchor = method_anchor(&method.signature);
     let _ = writeln!(html, "<div class=\"method\" id=\"{anchor}\">");
@@ -553,7 +625,7 @@ fn write_method_html_with_source(
 
     if let Some(ref doc) = method.doc_comment {
         html.push_str("<div class=\"method-doc\">\n");
-        html.push_str(&render_doc(doc));
+        html.push_str(&render_doc_comment(doc, all_classes));
         html.push_str("</div>\n");
     }
 

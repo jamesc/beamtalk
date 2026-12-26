@@ -544,6 +544,8 @@ defmodule BtAttachWeb.NextLiveTest do
       assert_patch(view, @increment)
       assert code(view) == ["increment => self.value := self.value + 1"]
       assert has_element?(view, ".open .doc", "Increment the counter by one")
+      assert has_element?(view, ~s(.open .doc a[href="/next/code/Ledger"]), "Ledger")
+      refute has_element?(view, ".open .doc a", "Missing")
 
       view |> element(".sel", "increment") |> render_click()
       assert_patch(view, "/next/code/Counter")

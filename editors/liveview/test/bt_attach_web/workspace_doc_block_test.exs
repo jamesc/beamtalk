@@ -93,6 +93,11 @@ defmodule BtAttachWeb.WorkspaceDocBlockTest do
       assert html =~ "Increment the counter by one."
       assert html =~ ~s(<h4 class="doc-h">Examples</h4>)
       assert html =~ "<code>c increment</code>"
+
+      # An `@see` line opens the class it names, when there is one.
+      refute has_element?(view, "#doc-body-content a", "Missing")
+      view |> element("#doc-body-content a", "Ledger") |> render_click()
+      assert has_element?(view, ".tab.on", "Ledger")
     end
 
     test "a method with no doc-comment renders no doc block at all (BT-2604)", %{conn: conn} do

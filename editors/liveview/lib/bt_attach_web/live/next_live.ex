@@ -753,6 +753,7 @@ defmodule BtAttachWeb.NextLive do
   attr :draft, :boolean, required: true
   attr :owner, :boolean, required: true
   attr :try, :boolean, required: true, doc: "as of `doc/1`"
+  attr :rows, :list, required: true, doc: "as of `doc/1`"
   # The open form when it renames this method, and whether the method can be renamed.
   attr :form, :any, required: true
   attr :structure_error, :any, required: true
@@ -762,7 +763,7 @@ defmodule BtAttachWeb.NextLive do
   # and sends the same name.
   defp method(assigns) do
     ~H"""
-    <.doc :if={!@editing} text={@method.doc} try={@try} />
+    <.doc :if={!@editing} text={@method.doc} try={@try} rows={@rows} />
     <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}
