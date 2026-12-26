@@ -254,7 +254,7 @@ impl CoreErlangGenerator {
         // `list_var` is allocated before the body compiles, preserving the
         // gensym order the snapshot tests pin.
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
 
         // When the body is a literal block, mutation analysis is possible

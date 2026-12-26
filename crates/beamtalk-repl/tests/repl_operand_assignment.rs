@@ -73,6 +73,8 @@ const LIST_OPS: &[&str] = &[
     "#(1, 2) takeWhile: [:e | x := e. true]",
     "#(1, 2) partition: [:e | x := e. true]",
     "#(1, 2) flatMap: [:e | x := e. #(e)]",
+    "(y := #(1, 2)) dropWhile: [:e | x := e. false]",
+    "(y := #(1, 2)) flatMap: [:e | x := e. #(e)]",
 ];
 
 /// Where a list operation (`#`) is assigned within an expression.
@@ -81,6 +83,21 @@ const LIST_OP_ASSIGNMENTS: &[&str] = &[
     "a := (b := #)",
     "a := b := (#)",
     "{(a := #) size, x}",
+];
+
+/// Folds whose body writes `x` only in the value of a destructuring that binds no
+/// name (`P`).
+const NAMELESS_FOLDS: &[&str] = &[
+    "#(2) do: [:e | P. 0]",
+    "#(2) do: [:e | P]",
+    "#(2) collect: [:e | P. 0]",
+    "#(2) collect: [:e | P]",
+    "#(2) inject: 0 into: [:a :e | P. a]",
+    "#(2) select: [:e | P. true]",
+    "#(2) count: [:e | P. true]",
+    "#(2) detect: [:e | P. true] ifNone: [0]",
+    "#(2) anySatisfy: [:e | P. true]",
+    "#{1 => 2} keysAndValuesDo: [:k :e | P. 0]",
 ];
 
 /// Constructs that answer 3 and write a name of their own, `n`.
@@ -189,6 +206,24 @@ fn check(name: &str, inputs: &[String]) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// BT-7181: the fold hands on the bindings map with the write, not the one that
+/// its body got.
+#[test]
+fn a_fold_hands_on_the_bindings_that_a_nameless_destructuring_advanced() {
+    for fold in NAMELESS_FOLDS {
+        for pattern in ["{_, _} := {(x := 0), 2}", "#[_, _] := #[(x := 0), 2]"] {
+            let input = format!("{}\n", fold.replace('P', pattern));
+            let core = generate(&input, "bt7181_nameless", &["w", "x", "y"])
+                .unwrap_or_else(|e| panic!("{input}: {e}"))
+                .unwrap_or_else(|| panic!("{input}: rejected"));
+            assert!(
+                core.matches("StateAcc1").count() > 1,
+                "{input}: the advanced map is bound and never read:\n{core}"
+            );
+        }
+    }
+}
+
 #[test]
 fn constructs_with_an_assignment_in_an_operand_compile() {
     let inputs: Vec<String> = CONSTRUCTS
@@ -284,6 +319,7 @@ fn assigned_list_ops() -> impl Iterator<Item = String> {
 #[test]
 fn assigned_list_operations_compile() {
     let inputs: Vec<String> = assigned_list_ops()
+        .chain(LIST_OPS.iter().map(|op| format!("a := {op}")))
         .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
         .collect();
     check("list_op", &inputs);
