@@ -57,6 +57,9 @@ pub const REPL_RETURN_TAKEN: &str = "$bt_repl_return_taken";
 /// subclasses were compiled against (`beamtalk_superclass_module`, BT-7099);
 /// the class name follows.
 pub const SUPERCLASS_MODULE_PREFIX: &str = "$bt_superclass_module:";
+/// Start of the name of the module whose `changed/0` says whether compiled code still knows a class
+/// (`beamtalk_class_guard`, BT-7120); the class name follows.
+pub const CLASS_GUARD_PREFIX: &str = "bt_class_guard@";
 
 /// Content of `beamtalk_sentinel_tags.hrl`, generated from the constants above.
 #[must_use]
@@ -119,6 +122,9 @@ pub fn erlang_header() -> String {
          %% subclasses were compiled against (BT-7099).\n\
          -define(BT_SUPERCLASS_MODULE_PREFIX, '{SUPERCLASS_MODULE_PREFIX}').\n\
          \n\
+         %% Start of the name of the guard module of a class (BT-7120).\n\
+         -define(BT_CLASS_GUARD_PREFIX, '{CLASS_GUARD_PREFIX}').\n\
+         \n\
          -endif.\n"
     )
 }
@@ -145,6 +151,7 @@ mod tests {
             ("BT_SKIP_INITIALIZE_KEY", SKIP_INITIALIZE),
             ("BT_REPL_RETURN_TAKEN_KEY", REPL_RETURN_TAKEN),
             ("BT_SUPERCLASS_MODULE_PREFIX", SUPERCLASS_MODULE_PREFIX),
+            ("BT_CLASS_GUARD_PREFIX", CLASS_GUARD_PREFIX),
         ] {
             assert!(
                 h.contains(&format!("-define({macro_name}, '{atom}').")),

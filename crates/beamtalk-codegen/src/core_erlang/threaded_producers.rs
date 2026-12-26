@@ -701,7 +701,7 @@ impl CoreErlangGenerator {
             return None;
         }
         let inner = value.unwrap_parens();
-        self.repl_producer_locals(inner).map(|_| inner.span())
+        self.producer_locals_at_site(inner).map(|_| inner.span())
     }
 
     /// BT-7135: lowers `value`, the value of a value-position assignment, as a

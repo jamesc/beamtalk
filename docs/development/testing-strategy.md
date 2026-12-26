@@ -904,7 +904,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   start, 9.7 ms after 8,000), and 20,000 cases outran the 900 s per-module limit (BT-6507).
   A model whose two properties need too long for one node gives each a module of its own with
   `soak/4`: `beamtalk_class_side_parallel_model_tests` holds only the parallel soak of
-  `beamtalk_class_side_model_tests`.
+  `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
+  `beamtalk_class_guard_model_tests`.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
@@ -944,7 +945,7 @@ answer is not one the model allows.
 | Property | Runs | What it costs |
 |---|---|---|
 | Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
-| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The class-side model's parallel property runs through `soak/4` in a module of its own, `beamtalk_class_side_parallel_model_tests`, so that each of its two soaks has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
+| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The parallel properties of the class-side and the class-guard model run through `soak/4` in modules of their own (`beamtalk_class_side_parallel_model_tests`, `beamtalk_class_guard_parallel_model_tests`), so that each soak has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
 probability, so it is replayed before it is classified.

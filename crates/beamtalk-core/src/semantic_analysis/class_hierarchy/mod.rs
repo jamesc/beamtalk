@@ -292,6 +292,7 @@ impl ClassHierarchy {
                     surface_incomplete: false,
                     // Synthetic: no `.bt` `new:` to inspect.
                     in_caller_constructors: Vec::new(),
+                    slot_getters: Vec::new(),
                     // Synthetic entry: no compiled module exists.
                     is_module_less: true,
                     state: vec![],
@@ -720,6 +721,7 @@ impl ClassHierarchy {
                         surface_incomplete: true,
                         // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
+                        slot_getters: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,
                         state: Vec::new(),

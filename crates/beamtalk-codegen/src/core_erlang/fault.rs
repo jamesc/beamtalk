@@ -163,6 +163,9 @@ mod registry {
         /// last statement is such a construct then ends in its raw value
         /// instead of its accumulator (`FoldLocalsNotCarried`).
         SplitFoldStatementGate,
+        /// BT-7181: a `do:` body on a map accumulator that advances nothing ends
+        /// in its raw value instead of the map (`FoldLocalsNotCarried`).
+        FoldValueAsStateMap,
         /// BT-3911: an assignment to a local its arm frame does not carry is
         /// lowered with the scratch-map `Put` every assignment used to get,
         /// whatever the frame carries (`ArmLocalPutNotCarried`).
@@ -272,6 +275,10 @@ mod registry {
         /// list cell or map literal evaluates its later operand first
         /// (`operand_order_check`'s `RacingOperands`).
         OperandsInPlace,
+        // ── Facts about other classes (`class_assumptions.rs`) ──────────
+        /// The module's `-on_load` doesn't record the facts that its code relies on (BT-7120).
+        /// The check of the finished module must refuse it.
+        DropRecordedAssumptions,
     }
 
     thread_local! {

@@ -384,8 +384,9 @@ Module:'__beamtalk_meta'() ->
         },
         class_method_info     => #{},
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
+        slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
-        module_abi            => 7,
+        module_abi            => 8,
         beamtalk_version      => <<"0.10.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)

@@ -122,6 +122,7 @@ mod block_analysis;
 mod blocks;
 mod call_site_arg_checks;
 mod carrier;
+mod class_assumptions;
 mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;
@@ -254,7 +255,8 @@ impl CoreErlangGenerator {
         if self.is_repl_mode() {
             return self.repl_value_expression(expr);
         }
-        self.lower_expression(expr).map(carrier::Lowered::into_doc)
+        self.lower_expression(expr)
+            .map(carrier::Lowered::into_unwrapped_value)
     }
 
     /// `expr` where the REPL reads its value (BT-7135). Every name a block of
@@ -380,6 +382,9 @@ impl CoreErlangGenerator {
                     .into(),
                 })
             }
+            // BT-7177: a `match:` whose arms are threaded answers a carrier, as a
+            // conditional does.
+            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
     }
@@ -604,9 +609,7 @@ impl CoreErlangGenerator {
             // answers a `match:` in whichever shape it has (`into_doc`), as the
             // destructuring-assignment RHS needs; the typed answer is
             // `generate_match`'s `Lowered`, which the producers read.
-            Expression::Match { value, arms, .. } => self
-                .generate_match(value, arms)
-                .map(carrier::Lowered::into_doc),
+            Expression::Match { .. } => self.lower_expression_inner(expr)?.into_value("match:"),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)
             }

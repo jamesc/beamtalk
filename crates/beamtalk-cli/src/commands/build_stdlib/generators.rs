@@ -468,6 +468,7 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
          \x20           handle_scope: {handle_scope},\n\
          \x20           surface_incomplete: false,\n\
          \x20           in_caller_constructors: {in_caller_constructors},\n\
+         \x20           slot_getters: Vec::new(),\n\
          \x20           is_module_less: false,\n",
         func = class_info_fn_name(&meta.class_name),
         name = meta.class_name,

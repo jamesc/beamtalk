@@ -206,6 +206,7 @@ const HAND_WRITTEN: &[&str] = &[
     "_CellReply",
     "_ChainFacts",
     "_ClassRegResult",
+    "_GateErr",
     "_ClearStack",
     "_ClfBadArgs",
     "_ContDiscarded",

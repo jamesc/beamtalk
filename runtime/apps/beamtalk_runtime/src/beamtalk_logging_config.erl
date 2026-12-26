@@ -45,6 +45,7 @@ Every filter fun registered with `logger` is an external fun
     log/3,
     set_domain/1,
     transcript_domain/0,
+    transcript_leader_metadata/0,
     log_to_stderr/0,
     admit_beamtalk_events/0,
     ignore_forwarded_events/0,
@@ -223,6 +224,40 @@ transcript_domain() ->
     ?TRANSCRIPT_DOMAIN.
 
 -doc """
+What a `Transcript` event of the calling process needs, beside its domain, when
+the process's group leader is on another node (BT-7143); else an empty map.
+
+OTP sends every event of such a process to that node through `logger_proxy`,
+one process whose queue drops events when very many wait. So when
+`beamtalk_transcript_handler` prints the transcript, the event does not take
+that route: its `gl` is local, and it names the leader, to which the handler
+sends the line from the calling process. A transcript handler of another module, which a
+release's `sys.config` can define, leaves OTP's route as it is.
+
+So does a leader whose node is not connected (an actor can outlive the node that
+started it): there is nothing to send to, and OTP's route is what reaches a node
+that connects again.
+""".
+-spec transcript_leader_metadata() -> logger:metadata().
+transcript_leader_metadata() ->
+    Leader = group_leader(),
+    case
+        node(Leader) =/= node() andalso
+            lists:member(node(Leader), nodes(connected)) andalso
+            own_transcript_handler()
+    of
+        true -> #{gl => self(), beamtalk_transcript_leader => Leader};
+        false -> #{}
+    end.
+
+-spec own_transcript_handler() -> boolean().
+own_transcript_handler() ->
+    case logger:get_handler_config(?TRANSCRIPT_HANDLER) of
+        {ok, #{module := beamtalk_transcript_handler}} -> true;
+        _ -> false
+    end.
+
+-doc """
 Make `standard_error` the log of a program that runs in the foreground and
 ends with it: `beamtalk run Class method`, `beamtalk test`, an escript and a
 release's `eval` (BT-6934). Such a node has no log file, so an event that is
@@ -340,6 +375,9 @@ OTP also sends an event to the node of the process's group leader, and does so
 before the primary filters of the node it happened on have redacted it. The
 client's stdout is the entry's output, and the node it calls has the redacted
 event in its own log (`admit_beamtalk_events/0`).
+
+`Transcript` lines are output rather than log events, and do reach the client:
+`beamtalk_transcript_handler` writes them to the group leader itself (BT-7143).
 """.
 -spec ignore_forwarded_events() -> ok.
 ignore_forwarded_events() ->

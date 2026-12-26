@@ -4895,7 +4895,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are baked into 
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 | `restart_required` | The loader refuses a new version of a stdlib class that changes a method which compiled code runs in place of a send. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `8`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
 **Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, the messages of a `Block`, and reads of a receiver declared a `List` (`first`, `rest`, `isEmpty`, `size`) or a `Tuple` (`at:`, `size`). A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A change to comment lines only, or to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
 
@@ -7870,10 +7870,16 @@ Outside a workspace the Logger route prints plain text, one line per event, so t
 consecutive `show:` sends are two events, not one line. Each send writes to stdout
 before it returns, as `Console` does: no line is dropped, what one process prints
 through the two stays in order, and a reader that doesn't keep up slows the program
-down. A process started from another node prints here in the same way. Its lines are
-also sent to that node, through a queue that can drop some when very many wait.
-Silencing or redirecting the output is ordinary Logger configuration on the
-transcript domain.
+down. A process started from another node (from a remote shell, say) prints here in
+the same way, and also sends each line to that node, to the process's group leader, so
+it appears where `Console` output does. So `bin/<name> rpc` prints on its stdout what
+the entry, and the processes it starts, print through `Transcript`. The printing
+process does not wait for that node: a reader there that has stopped, or gone, does not
+hold up the program, and what it has not yet read waits on that node. Silencing or redirecting the output is
+ordinary Logger configuration on the transcript domain, on the node that prints; it
+covers both copies. (A release whose `sys.config` gives `beamtalk_transcript_log`
+another handler module sends the other node's copy through OTP's `logger_proxy`, whose
+queue drops events when very many wait.)
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
 `Logger` (structured logging, ADR 0064) for diagnostics and `Console` for plain

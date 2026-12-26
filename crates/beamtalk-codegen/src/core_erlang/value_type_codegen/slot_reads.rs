@@ -51,20 +51,35 @@ fn slot_pattern(slots: &[SlotVar]) -> Document<'static> {
     docvec!["~{", join(pairs, &Document::Str(", ")), "}~"]
 }
 
-/// `case Self of <~{…}~> -> hit <_> -> miss end`.
+/// `case <receiver> of <~{…}~> -> hit <_> -> miss end`.
 fn match_slots(
+    receiver: &str,
     slots: &[SlotVar],
     hit: Document<'static>,
     miss: Document<'static>,
 ) -> Document<'static> {
     form::case_of(
-        leaf::var("Self"),
+        leaf::var(receiver.to_string()),
         [
             form::clause([slot_pattern(slots)], None, hit, Layout::Block),
             form::clause([Document::Str("_")], None, miss, Layout::Block),
         ],
         Layout::Block,
     )
+}
+
+/// The field of `slot` in `receiver`, or what the runtime answers for one that it doesn't hold.
+fn read_slot(slot: SlotVar, receiver: &str) -> Document<'static> {
+    let value = leaf::var(slot.var.clone());
+    let missing = form::call(
+        VALUE_SHAPE_MODULE,
+        "missing_field",
+        [
+            leaf::atom(slot.field.clone()),
+            leaf::var(receiver.to_string()),
+        ],
+    );
+    match_slots(receiver, &[slot], value, missing)
 }
 
 impl CoreErlangGenerator {
@@ -167,7 +182,7 @@ impl CoreErlangGenerator {
             ],
             Layout::Block,
         );
-        docvec![match_slots(slots, body, retry), "\n"]
+        docvec![match_slots("Self", slots, body, retry), "\n"]
     }
 
     /// Generates an auto-getter function for a single slot.
@@ -187,16 +202,22 @@ impl CoreErlangGenerator {
         docvec![
             leaf::fname(field_name.to_string(), 1),
             " = fun (Self) ->\n",
-            match_slots(
-                &[slot],
-                leaf::var("SlotValue"),
-                form::call(
-                    VALUE_SHAPE_MODULE,
-                    "missing_field",
-                    [leaf::atom(field_name.to_string()), leaf::var("Self")],
-                ),
-            ),
+            read_slot(slot, "Self"),
             "\n\n",
         ]
+    }
+
+    /// What the generated getter of `field` does ([`Self::generate_slot_getter`]), at a send of it to
+    /// an instance of another class (BT-7120).
+    pub(in crate::core_erlang) fn slot_read_doc(
+        &mut self,
+        field: &str,
+        receiver_var: &str,
+    ) -> Document<'static> {
+        let slot = SlotVar {
+            field: field.to_string(),
+            var: self.fresh_temp_var("SlotValue"),
+        };
+        read_slot(slot, receiver_var)
     }
 }
