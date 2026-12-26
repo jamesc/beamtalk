@@ -66,7 +66,7 @@ A send to a class is answered from the class's table row. A send that overlaps a
 
 ### `new:` to an `Object` Class That Defines None
 
-When no class in the chain of an `Object` class defines `new:`, `cls new: #{}` through a variable still answers an instance. Any other argument is refused, and so is every argument if the class has a `class new` of its own. Don't rely on the instance: send `new`, or define `class new:`.
+When no class in the chain of an `Object` class defines `new:`, `cls new: #{}` through a variable still answers an instance. Any other argument is refused. If the class has a compiled `class new` of its own that answers something without fields (an array, say), `#{}` is refused too. Don't rely on the instance: send `new`, or define `class new:`.
 
 ### `isKindOf:` While a Superclass Is Not Loaded
 
