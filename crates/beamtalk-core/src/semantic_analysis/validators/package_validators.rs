@@ -575,6 +575,79 @@ mod tests {
         }
     }
 
+    /// BT-7188: the inherited rules of `pkg@Name subclass:` are `Name`'s only
+    /// when it is `pkg`'s. Otherwise the class is judged as one whose
+    /// superclass the compiler has never heard of.
+    #[test]
+    fn a_superclass_not_known_to_be_of_the_package_is_not_followed() {
+        let classes = parse_bt(
+            "sealed Object subclass: Late\nObject subclass: Open\n  \
+             sealed k => 1\n  class sealed c => 1\nActor subclass: Act\n\
+             Object subclass: Gen(T)\ninternal Object subclass: Hidden\n",
+        );
+        // Compiled as part of the package `app`.
+        let findings = |src: &str, package: Option<&str>, known: bool| {
+            let mut infos = if known {
+                ClassHierarchy::extract_class_infos(&classes)
+            } else {
+                ClassHierarchy::extract_class_infos(&parse_bt("Object subclass: Other\n"))
+            };
+            if let Some(package) = package {
+                ClassHierarchy::stamp_package_on_infos(&mut infos, package);
+            }
+            let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+            crate::semantic_analysis::analyse_full(
+                &parse_bt(src),
+                crate::semantic_analysis::AnalysisContext::default()
+                    .with_current_package("app")
+                    .with_package(&context),
+            )
+            .diagnostics
+            .iter()
+            // A message may name the superclass as it was written.
+            .map(|d| d.message.replace("json@", ""))
+            .filter(|m| !m.ends_with("' not found"))
+            .collect::<Vec<_>>()
+        };
+        for (superclass, rest) in [
+            ("Late", "X"),
+            ("Open", "X\n  k => 2"),
+            ("Open", "X\n  class c => 2"),
+            ("Act", "X\n  run => X new"),
+            ("Open", "X\n  run => self frobnicate"),
+            ("Gen", "X(E)"),
+            ("Hidden", "X"),
+        ] {
+            let bare = format!("{superclass} subclass: {rest}\n");
+            let qualified = format!("json@{bare}");
+            let unheard = findings(&qualified, None, false);
+            for package in [None, Some("dep")] {
+                assert_eq!(findings(&qualified, package, true), unheard, "{qualified}");
+            }
+            let of_json = findings(&qualified, Some("json"), true);
+            assert_eq!(of_json, findings(&bare, Some("json"), true), "{qualified}");
+            assert_ne!(of_json, unheard, "{qualified}");
+        }
+    }
+
+    /// The same for a superclass the compiler has from the start.
+    #[test]
+    fn a_builtin_is_not_the_superclass_of_another_package() {
+        let errors = |src: &str| {
+            crate::semantic_analysis::analyse(&parse_bt(src))
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(errors("stdlib@Integer subclass: X").len(), 1);
+        assert_eq!(
+            errors("json@Integer subclass: X"),
+            ["Class 'json@Integer' not found"]
+        );
+    }
+
     #[test]
     fn the_hint_names_the_package_the_class_is_from() {
         let mut diags = Vec::new();

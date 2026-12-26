@@ -1030,6 +1030,56 @@ impl ClassHierarchy {
             );
         }
     }
+    /// The name of `class`'s superclass in this hierarchy, which is what
+    /// inheritance follows. A check of what `class` inherits asks for this,
+    /// not for the name in the source.
+    pub(in crate::semantic_analysis) fn superclass_link(
+        &self,
+        class: &ClassDefinition,
+    ) -> Option<EcoString> {
+        self.get_class(&class.name.name)?.superclass.clone()
+    }
+
+    /// Unlinks each class of `module` whose superclass is written `pkg@Name`
+    /// from a `Name` not known to be `pkg`'s: it is linked to `pkg@Name`,
+    /// which names no class here, so nothing is inherited from `Name`
+    /// (BT-7188). The runtime checks the package when the class is registered.
+    /// The sealed-rule errors in `diagnostics` are reported again to match.
+    ///
+    /// Call once every class of the other files is in.
+    pub(in crate::semantic_analysis) fn unlink_superclasses_of_other_packages(
+        &mut self,
+        module: &Module,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for class in &module.classes {
+            let (Some(package), Some(superclass)) = (&class.superclass_package, &class.superclass)
+            else {
+                continue;
+            };
+            let name = superclass.name.as_str();
+            // A superclass-index stub says nothing of its package.
+            let describes = self.classes.get(name).is_none_or(|held| {
+                held.is_superclass_index_stub() || self.is_class_of_package(name, &package.name)
+            });
+            if describes {
+                continue;
+            }
+            let before = self.sealed_rule_errors(class, stdlib_mode);
+            let Some(info) = self.classes.get_mut(&class.name.name) else {
+                continue;
+            };
+            info.superclass = Some(format!("{}@{name}", package.name).into());
+            diagnostics.retain(|reported| {
+                !before
+                    .iter()
+                    .any(|old| old.span == reported.span && old.message == reported.message)
+            });
+            diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
+        }
+    }
+
     /// Check whether a class is allowed to subclass its declared superclass.
     ///
     /// Returns a diagnostic if the superclass is sealed and the subclass is not
@@ -1045,7 +1095,7 @@ impl ClassHierarchy {
         stdlib_mode: bool,
     ) -> Option<Diagnostic> {
         let superclass = class.superclass.as_ref()?;
-        let super_info = self.classes.get(superclass.name.as_str())?;
+        let super_info = self.classes.get(&self.superclass_link(class)?)?;
         if super_info.can_be_subclassed() {
             return None;
         }
@@ -1197,7 +1247,7 @@ impl ClassHierarchy {
         if let Some(diag) = self.check_sealed_superclass(class, stdlib_mode) {
             return vec![diag];
         }
-        let Some(ref superclass) = class.superclass else {
+        let Some(superclass) = self.superclass_link(class) else {
             return diagnostics;
         };
         // Built-in stdlib classes (e.g. Metaclass) may override sealed methods
@@ -1218,7 +1268,7 @@ impl ClassHierarchy {
                     continue;
                 }
                 if let Some((owner, _)) =
-                    self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
+                    self.find_sealed_method_in_ancestors(&superclass, &selector)
                 {
                     let mut error = self.sealed_override_error(&selector, &owner, false, method);
                     if let Some(protocol) = self.provision_of(&class.name.name, &selector) {
@@ -1231,7 +1281,7 @@ impl ClassHierarchy {
         for method in &class.class_methods {
             let selector = method.selector.name();
             if let Some((owner, _)) =
-                self.find_sealed_class_method_in_ancestors(superclass.name.as_str(), &selector)
+                self.find_sealed_class_method_in_ancestors(&superclass, &selector)
             {
                 diagnostics.push(self.sealed_override_error(&selector, &owner, true, method));
             }

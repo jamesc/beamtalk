@@ -1524,7 +1524,6 @@ mod tests {
         );
     }
 
-    /// An `@expect` above a `uses:` line applies to it (BT-7123).
     /// A compile of a file folds `Foo >> m` into `Foo` before this pass.
     #[test]
     fn a_stacked_expect_covers_a_method_folded_into_its_class() {
@@ -1547,6 +1546,7 @@ mod tests {
         }
     }
 
+    /// An `@expect` above a `uses:` line applies to it (BT-7123).
     #[test]
     fn an_expect_above_a_uses_line_suppresses_its_diagnostics() {
         let source = "Object subclass: A\n  @expect dnu\n  uses: P\n";

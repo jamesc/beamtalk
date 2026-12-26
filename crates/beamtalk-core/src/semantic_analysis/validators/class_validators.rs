@@ -104,7 +104,10 @@ pub(crate) fn check_generic_superclass_arguments(
         let Some(superclass) = &class.superclass else {
             continue;
         };
-        let Some(super_info) = hierarchy.get_class(&superclass.name) else {
+        let Some(super_info) = hierarchy
+            .superclass_link(class)
+            .and_then(|link| hierarchy.get_class(&link))
+        else {
             continue;
         };
         if super_info.type_params.is_empty() {

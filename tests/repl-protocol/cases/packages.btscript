@@ -246,6 +246,15 @@ json@Bt7134Old subclass: Bt7134RenamedKid
 Bt7134RenamedKid
 // => ERROR: Class 'Bt7134RenamedKid' not found
 
+// BT-7188: nor do the rules of a class typed at the prompt apply to it.
+sealed Object subclass: Bt7188Late
+  class k => 1
+// => _
+
+json@Bt7188Late subclass: Bt7188Kid
+  class j => 2
+// => ERROR: Class 'json@Bt7188Late' not found
+
 // A superclass that is not loaded yet may be json's.
 json@Bt7134Missing subclass: Bt7134Early
   class j => 5
