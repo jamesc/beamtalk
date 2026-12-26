@@ -1,9 +1,9 @@
 # ADR 0171: A Registry Pin Means "At Least This Version" Within a Compatible Series
 
 ## Status
-Proposed (2026-12-26), BT-7219. Nothing is built. The owner has answered the questions, see [Decisions](#decisions); one alternative came up afterwards and is [still open](#still-open).
+Accepted (2026-12-26), BT-7219. Not built yet: BT-7221.
 
-Would replace the version policy of [ADR 0070](0070-package-namespaces-and-dependencies.md) ("different versions … is a resolve error") for registry dependencies, and answer the question that [ADR 0073](0073-package-distribution-and-discovery.md)'s amendment left open, whether ranges are ever supported: no. Both get a note pointing here when this is accepted, not before.
+Replaces the version policy of [ADR 0070](0070-package-namespaces-and-dependencies.md) ("different versions … is a resolve error") for registry dependencies, and answers the question that [ADR 0073](0073-package-distribution-and-discovery.md)'s amendment left open, whether ranges are ever supported: no. Until it is built, today's rule applies.
 
 ## Context
 
@@ -54,9 +54,9 @@ With `linear = "0.1.5"`, which names `http` 0.4.0, it is still an error, because
   │   These series are not compatible. `beamtalk deps upgrade http` moves your own pin.
 ```
 
-So a fix in `catalina` reaches a user of `linear` once *somebody* in the graph names it. That can be the user, with one line for a package they do not use themselves (`catalina = "0.2.12"`), on the day of the release. Without that line they wait for the packages in between, as today. The line gets old: when `buccaneer` later moves to `catalina` 0.3, it causes a conflict. `deps upgrade` and `deps list` therefore say when a line no longer changes anything and the project does not use the package's classes.
+So a fix in `catalina` reaches a user of `linear` once *somebody* in the graph names it. That can be the user, with one line for a package they do not use themselves (`catalina = "0.2.12"`), on the day of the release. Without that line they wait for the packages in between, as today. The line gets old: when `buccaneer` later moves to `catalina` 0.3, it causes a conflict. `deps list` therefore says when another package in the graph names the same or a higher version, so that the line no longer changes anything: `catalina  0.2.12  (also needed by buccaneer 0.1.15)`. Whether to remove it is up to the user, who may use the package directly.
 
-**With a lockfile**, only the locked versions are read. If the highest version named for every package is the locked one, that is the answer. This keeps today's promise that a project with a complete lockfile builds without the index and, once the locked commits are there, without a network. A version that lost is not in the lockfile and is not needed: deleting its tag breaks no locked build.
+**With a lockfile**, only the locked versions are read. If the highest version named for every package is the locked one, that is the answer. This keeps today's promise that a project with a complete lockfile builds without the index and, once the locked commits are there, without a network. A version that lost is not in the lockfile and is not needed: deleting its tag breaks no locked build. The price is that a circle (see below) through a version that is not locked goes unnoticed until the project is resolved anew, for example by `deps update`, and is an error only then. That is accepted: the locked versions do meet every requirement.
 
 **Without one, or when it does not match**, start with the project's own versions. Walk the graph with the versions chosen so far, and for each package take the highest version named on that walk. Repeat, each time from scratch, until a walk gives the versions it started with, then check the series.
 
@@ -226,15 +226,15 @@ Where both resolve, the versions are the same. The other 777 pairs all resolve t
 
 ## Implementation
 
-If accepted, in this order. Each step can be merged on its own; steps 3 and 4 have to be in the same release.
+In this order (BT-7221). Each step can be merged on its own; steps 3 and 4 have to be in the same release.
 
 1. **Read a release's manifest without checking it out.** The resolver fetches a package into `_build/deps/<name>` and reads it there, so it cannot look at two versions of one package. `deps upgrade` (BT-7220) needs the same and is built first, under today's rule. Its check of whether versions fit together sits in one function that the resolver also uses. *Tests: with BT-7220.*
-2. **Choose versions before fetching.** The resolver computes all versions first, the lockfile first as described, then fetches each package once. The check for circles moves here. No visible change yet. *Tests: the existing resolver tests; a locked project builds without index and network, also when the tag of an unused version is gone.*
+2. **Choose versions before fetching.** The resolver computes all versions first, the lockfile first as described, then fetches each package once. The check for circles moves here. No visible change yet. *Tests: the existing resolver tests; a locked project builds without index and network, also when the tag of an unused version is gone, or when a fresh resolve would find a circle.*
 3. **Change the rule** in that one function, with the new error text and the line about a raised version. *Tests: own pin too low and too high; two libraries that disagree; another series; a version that lost and named something higher, lower, in another series, or for a newer Beamtalk; the circle above; the same result for every order of the walk, over generated graphs; the pairs of this ADR as a fixture.* What has to change with it:
    - The offline walk (`walk_dependencies` in `beamtalk-project`), which the CLI, the language server and the MCP server share, visits each name once, through the first manifest that names it. It has to collect every requirement.
    - Two places compare the lockfile with the version that a manifest names, and have to compare it with the chosen one: `locked_deps_match`, which would otherwise find every build with a raised version out of date, and the shortcut in `resolve_registry_dep`, which would otherwise drop the locked commit.
    - `deps add` fetches the version it was given and writes it to the lockfile; it has to take the chosen one. So does `deps update <name>`.
-   - `deps list`, `deps outdated` and their JSON, and the result of a sync, as described above. *Test: a sync that raises a package the project does not name, with a running actor of it.*
+   - `deps list`, `deps outdated` and their JSON, and the result of a sync, as described above, with the mark for a line that no longer changes anything. *Tests: each of them in text and JSON; a sync that raises a package the project does not name, with a running actor of it.*
 4. **`[overrides]`**, with its messages. *Tests: past a version, past a series, a path, an unused name, `min-beamtalk`, a dependency's own overrides are ignored, a sync after adding one.*
 5. **Checks in `publish`**: a patch that moves a dependency to a new series, a missing `min-beamtalk`, and the note about overrides. *Tests: one each.*
 
@@ -255,9 +255,7 @@ By the owner, on 2026-12-26:
 3. **The project's own pin may be raised** without stopping the build, if every place above says so.
 4. **`[overrides]` comes with the rule**, in the same release, and always wins, also over a series conflict.
 
-### Still open
-
-"Your own pin decides within its series" was not among the alternatives when the owner decided. *Suggestion: stay with the rule, because a library can then settle a disagreement once for all its users. Take the simpler one if no version should ever change without a line in the project.*
+5. **"Your own pin decides within its series" was considered and turned down**, with the numbers above, because a library cannot settle a disagreement for its users.
 
 ## References
 - Issues: BT-7219 (this), BT-7220 (`deps upgrade`), BT-2977 (registry), BT-6217 (bump workflow), BT-6837 (`min-beamtalk`)
