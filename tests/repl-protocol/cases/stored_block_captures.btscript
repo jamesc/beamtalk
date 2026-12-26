@@ -26,6 +26,25 @@ f6 := [x]
 (Erlang erts_debug flat_size: f6) =:= size
 // => true
 
+// A loop that writes only the block's own parameter keeps nothing either.
+c1 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+size := Erlang erts_debug flat_size: c1
+// => _
+
+c2 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+c3 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+(Erlang erts_debug flat_size: c3) =:= size
+// => true
+
+c3 value: 0
+// => 5
+
 x := 5
 // => 5
 

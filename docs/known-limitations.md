@@ -85,7 +85,7 @@ A class is compiled as a value or as an actor, and its superclass decides which.
 
 ### Stored Blocks That Use Each Other at the Prompt
 
-At the prompt, a block stored in a variable (`f := [x]`) keeps the values of the variables it reads, stored blocks included. If each block uses two or more earlier ones (`h := [f value + g value]`, then `i := [g value + h value]`, and so on), every step holds a copy of both, and a few dozen steps can use up all memory. Put such code in a class.
+At the prompt, a block stored in a variable (`f := [x]`) keeps the values of the variables it reads, stored blocks included. If each block uses two or more earlier ones (`h := [f value + g value]`, then `i := [g value + h value]`, and so on), every step holds a copy of both, and a few dozen steps can use up all memory. Put such code in a class. BT-7178 tracks this.
 
 ## Concurrency
 

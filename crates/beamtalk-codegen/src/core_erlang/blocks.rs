@@ -188,8 +188,9 @@ impl CoreErlangGenerator {
 
     /// At the prompt, binds the bindings map `block` reads to the part of it the
     /// block names, `let State = call 'maps':'with'(['x'], State) in `, so the
-    /// `fun` that follows closes over that part (BT-7153). Empty elsewhere, and
-    /// for a block that names nothing.
+    /// `fun` that follows closes over that part (BT-7153). Empty elsewhere.
+    /// A block that names nothing gets an empty map: a loop or fold in it reads
+    /// `State` even when it only touches the block's own variables.
     ///
     /// A `fun` that closes over the whole map also keeps every block stored
     /// before it. Storing it copies the map between processes, which loses the
@@ -232,24 +233,17 @@ impl CoreErlangGenerator {
             names.remove(&parameter.name);
         }
         names.retain(|name| Self::pseudo_variable_doc(name).is_none());
-        if ends_input || names.is_empty() {
+        if ends_input {
             return Document::Nil;
         }
         let names: Vec<String> = names.iter().map(ToString::to_string).collect();
-        // Inside some loops a read uses another version than a store; the body can use both.
-        let maps = BTreeSet::from([self.actor_state_read_var(), self.current_state_var()]);
-        Document::Vec(
-            maps.into_iter()
-                .map(|map| {
-                    let part = form::call(
-                        "maps",
-                        "with",
-                        [Self::meta_atom_list(&names), leaf::var(map.clone())],
-                    );
-                    form::let_prefix(leaf::var(map), part)
-                })
-                .collect(),
-        )
+        let state = self.actor_state_read_var();
+        let part = form::call(
+            "maps",
+            "with",
+            [Self::meta_atom_list(&names), leaf::var(state.clone())],
+        );
+        form::let_prefix(leaf::var(state), part)
     }
 
     /// BT-6094: lowers `expr`, the condition or body of a loop the method runs

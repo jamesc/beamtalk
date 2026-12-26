@@ -60,6 +60,7 @@ fn kept(code: &str) -> Option<BTreeSet<String>> {
     Some(
         names
             .split(", ")
+            .filter(|name| !name.is_empty())
             .map(|name| name.trim_matches('\'').to_string())
             .collect(),
     )
@@ -100,16 +101,32 @@ fn before_the_fix_a_stored_block_kept_the_whole_map() {
     }
 }
 
-/// A block that names nothing but its own parameters needs no map, and a block
-/// whose `^` ends the input hands on every binding.
+/// A loop or fold in a block reads the map even when it only touches the block's
+/// own variables, so a block that reads nothing of the session gets an empty map.
 #[test]
-fn blocks_that_keep_no_part_of_the_map() {
+fn a_block_that_reads_no_binding_keeps_none() {
     for input in [
         "f := [1 + 2]",
         "f := [:x | x + 1]",
-        "#(1) do: [:e | e > 0 ifTrue: [^x]]. 2",
+        "f := [:n | [n < 5] whileTrue: [n := n + 1]. n]",
+        "f := [:n | #(1, 2) do: [:e | n := n + 1]. n]",
+        "f := [:n | #(1, 2) inject: 0 into: [:a :b | n := a. a]]",
+        "f := [:n | true ifTrue: [n := 1]. n]",
     ] {
         let code = compile_repl(input).unwrap_or_else(|e| panic!("{input}: {e}"));
-        assert_eq!(kept(&code), None, "{input}\n{code}");
+        let kept = kept(&code).unwrap_or_else(|| panic!("{input}: keeps the whole map\n{code}"));
+        let session: Vec<_> = kept
+            .iter()
+            .filter(|name| !["e", "a", "b"].contains(&name.as_str()))
+            .collect();
+        assert!(session.is_empty(), "{input}: keeps {session:?}\n{code}");
     }
+}
+
+/// A block whose `^` ends the input runs in place and hands on every binding.
+#[test]
+fn a_block_that_ends_the_input_keeps_the_whole_map() {
+    let input = "#(1) do: [:e | e > 0 ifTrue: [^x]]. 2";
+    let code = compile_repl(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+    assert_eq!(kept(&code), None, "{input}\n{code}");
 }
