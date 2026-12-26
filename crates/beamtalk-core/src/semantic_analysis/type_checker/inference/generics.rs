@@ -702,14 +702,15 @@ impl TypeChecker {
     }
 
     /// Whether `ty` is a binding a method-local type parameter keeps against a
-    /// `Dynamic` one: a class, a type variable, a symbol singleton or a union of
-    /// them.
+    /// `Dynamic` one: a class or what is left of one, a type variable, a symbol
+    /// singleton or a union of them.
     fn is_concrete_binding(ty: &InferredType) -> bool {
         matches!(
             ty,
             InferredType::Known { .. }
                 | InferredType::TypeVar { .. }
                 | InferredType::Singleton { .. }
+                | InferredType::Negation { .. }
                 | InferredType::Union { .. }
         )
     }

@@ -86,7 +86,7 @@ typed Value subclass: SchemeEnv
     SchemeRef id: (self store: object) heap: self
 
   /// A new mutable variable holding `value`.
-  newCell: value :: SchemeValue | Symbol -> SchemeCell =>
+  newCell: value :: SchemeValue | #unassigned -> SchemeCell =>
     SchemeCell id: (self store: (SchemeBox value: value)) store: self
 
   /// A new pair, which `set-car!` and `set-cdr!` can change.
@@ -107,7 +107,7 @@ typed Value subclass: SchemeEnv
     self put: id value: object
     object
 
-  cellAt: id :: Integer -> SchemeValue | Symbol =>
+  cellAt: id :: Integer -> SchemeValue | #unassigned =>
     box :: SchemeBox := self objectAt: id
     box value
 

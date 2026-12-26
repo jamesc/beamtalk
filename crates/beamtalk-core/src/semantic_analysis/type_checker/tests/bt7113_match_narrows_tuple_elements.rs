@@ -307,3 +307,60 @@ fn what_is_left_of_a_generic_class_fits_a_field_as_the_class_does() {
         "not what is left of a class: {diags:?}"
     );
 }
+
+/// A send to a union asks each member. What is left of a class answers as the
+/// class, so the send is reported, and typed, with the arm as without it.
+#[test]
+fn what_is_left_of_a_class_answers_a_send_to_a_union() {
+    for arm in ["", "{#a, _} -> 0; "] {
+        let source = format!(
+            "typed Object subclass: User\n  \
+               int: i :: Integer -> Integer => i\n  \
+               str: s :: String -> Integer => 1\n  \
+               a: t :: Tuple(Symbol | Integer, Integer) -> Object =>\n    \
+                 t match: [{arm}{{e, _}} -> e + 1]\n  \
+               b: t :: Tuple(Symbol | Integer, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self int: e printString] // reported\n  \
+               c: t :: Tuple(Symbol | Integer, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self str: e printString]\n"
+        );
+        assert_marked_lines(&source, &diags_beside(&[], &source, false));
+        assert_eq!(
+            type_dnu_messages(&source),
+            [
+                "Symbol does not understand '+' (in union Symbol | Integer)",
+                "Argument 1 of 'int:' on User expects Integer, got String",
+            ],
+            "`{arm}`"
+        );
+    }
+}
+
+/// What a method without a declared return type answers, a type parameter's
+/// binding and a block's parameter keep what is left of a class, as they keep
+/// the class.
+#[test]
+fn what_is_left_of_a_class_is_inferred_as_the_class_is() {
+    for ty in ["Symbol", "Symbol \\ #a"] {
+        let source = format!(
+            "Object subclass: User\n  \
+               str: s :: String -> Integer => 1\n  \
+               pick: s :: {ty} => s\n  \
+               first: a :: A second: b :: A -> A => a\n  \
+               a: s :: {ty} => self str: (self pick: s) // reported\n  \
+               b: s :: {ty} with: any => self str: (self first: s second: any) // reported\n  \
+               c: s :: {ty} with: any => self str: (self first: any second: s) // reported\n"
+        );
+        assert_marked_lines(&source, &diags_beside(&[], &source, false));
+    }
+    for guard in ["", "(c isKindOf: Set) ifTrue: [^0]. "] {
+        let source = format!(
+            "typed Object subclass: User\n  \
+               str: s :: String -> Integer => 1\n  \
+               a: c :: Collection(Integer) | Integer -> Integer =>\n    \
+                 {guard}c do: [:each | self str: each]. // reported\n    \
+                 0\n"
+        );
+        assert_marked_lines(&source, &diags_beside(&[], &source, false));
+    }
+}

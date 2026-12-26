@@ -447,9 +447,10 @@ fn arguments_assignable(
 }
 
 /// `ty` judged by its class alone: a `Known`, or what is left of one, without
-/// its type arguments, any other type as it is. A list literal argument (BT-4385, judged element by
-/// element) and the slot sites of `construction.rs` compare this way; a bare
-/// argument's type arguments are compared (BT-6350).
+/// its type arguments, any other type as it is. A list literal argument
+/// (BT-4385, judged element by element) and the slot sites of
+/// `construction.rs` compare this way; a bare argument's type arguments are
+/// compared (BT-6350).
 pub(super) fn class_only(ty: &InferredType) -> InferredType {
     match ty {
         InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
