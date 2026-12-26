@@ -247,6 +247,8 @@ revert_e2e_test_() ->
             fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1,
             fun loading_a_file_of_no_flush_retires_the_edits_it_replaces/1,
             fun loading_a_file_keeps_the_edits_that_a_flush_can_write/1,
+            fun loading_a_file_retires_the_edits_with_nothing_to_write/1,
+            fun loading_a_file_keeps_an_edit_over_an_undone_one/1,
             fun loading_a_protocol_keeps_the_edits_of_its_users/1
         ]}}.
 
@@ -962,6 +964,101 @@ loading_a_file_keeps_the_edits_that_a_flush_can_write(#{tmp := Tmp, unique := U}
         ?_assertEqual([], OwnWarnings),
         ?_assertEqual([instance], OwnPending),
         ?_assertEqual([instance], Elsewhere)
+    ].
+
+%% BT-7191: the file changes again after an edit was undone, or after someone made the same edit
+%% in the file. The edit is over then, and a flush leaves the file alone. A trial made before it
+%% does not come back.
+loading_a_file_retires_the_edits_with_nothing_to_write(#{tmp := Tmp, unique := U}) ->
+    Text = fun(F, K, Rest) ->
+        <<"  f => ", F/binary, "\n\n  class k => ", K/binary, "\n", Rest/binary>>
+    end,
+    First = Text(<<"1">>, <<"1">>, <<>>),
+    Same = fun(Path, Name, Load, InFile) ->
+        ok = write_class(Path, Name, InFile),
+        [] = load_warnings(Load, Path)
+    end,
+    Undo = fun(Side, Selector) ->
+        fun(_Path, Name, _Load) -> {ok, _} = undo_one(Name, Selector, Side) end
+    end,
+    Edit = fun(Side, Selector) ->
+        fun(Name) -> ok = trial_edit(Name, Side, Selector, 9, durable) end
+    end,
+    Cases = [
+        {<<"UndoneF">>, Edit(instance, f), Undo(instance, f)},
+        {<<"UndoneK">>, Edit(class, k), Undo(class, k)},
+        {<<"UndoneOverTrial">>,
+            fun(Name) ->
+                ok = trial_edit(Name, instance, f, 8, ephemeral),
+                ok = trial_edit(Name, instance, f, 9, durable)
+            end,
+            Undo(instance, f)},
+        {<<"UndoneRemoval">>, fun(Name) -> ok = remove(Name, f) end, Undo(instance, f)},
+        {<<"InFileF">>, Edit(instance, f), fun(Path, Name, Load) ->
+            Same(Path, Name, Load, Text(<<"9">>, <<"1">>, <<>>))
+        end},
+        {<<"InFileK">>, Edit(class, k), fun(Path, Name, Load) ->
+            Same(Path, Name, Load, Text(<<"1">>, <<"9">>, <<>>))
+        end},
+        {<<"InFileAdded">>, Edit(instance, added), fun(Path, Name, Load) ->
+            Same(Path, Name, Load, Text(<<"1">>, <<"1">>, <<"\n  added => 9\n">>))
+        end},
+        {<<"InFileRemoval">>, fun(Name) -> ok = remove(Name, f) end, fun(Path, Name, Load) ->
+            Same(Path, Name, Load, <<"  class k => 1\n">>)
+        end},
+        {<<"InFileDefinition">>,
+            fun(Name) ->
+                {ok, _} = beamtalk_repl_loader_redefine:redefine(
+                    Name, <<"Value subclass: ", Name/binary, "\n  field: a = 1">>
+                )
+            end,
+            fun(Path, Name, Load) ->
+                Same(Path, Name, Load, <<"  field: a = 1\n\n", First/binary>>)
+            end}
+    ],
+    Changed = Text(<<"5">>, <<"5">>, <<"\n  added => 5\n">>),
+    [
+        begin
+            Name = <<"RevSettled", Tag/binary, LoadTag/binary, (list_to_binary(U))/binary>>,
+            {ok, _} = define_project_class(Tmp, Name, First),
+            Path = binary_to_list(project_class_path(Tmp, Name)),
+            _ = Change(Name),
+            _ = Settle(Path, Name, Load),
+            ok = write_class(Path, Name, Changed),
+            {ok, OnDisk} = file:read_file(Path),
+            Warnings = load_warnings(Load, Path),
+            Pending = pending_kinds(Name),
+            {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush(Name),
+            [
+                ?_assertEqual({Tag, LoadTag, []}, {Tag, LoadTag, Pending}),
+                ?_assertEqual({Tag, LoadTag, []}, {Tag, LoadTag, Warnings}),
+                ?_assertEqual({Tag, LoadTag, []}, {Tag, LoadTag, Conflicts}),
+                ?_assertEqual({ok, OnDisk}, file:read_file(Path)),
+                ?_assertEqual(<<"f => 5">>, method_now(tracked_source(Name), Name, f, instance))
+            ]
+        end
+     || {Tag, Change, Settle} <- Cases,
+        {LoadTag, Load} <- [{<<"Reload">>, fun reload/1}, {<<"Session">>, fun load_in_session/1}]
+    ].
+
+%% An edit made after the undo is not written yet, and the file has another text: the edit
+%% stays, and a flush refuses to replace what the file says.
+loading_a_file_keeps_an_edit_over_an_undone_one(#{tmp := Tmp, unique := U}) ->
+    Name = list_to_binary("RevSettledNot" ++ U),
+    {ok, _} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    Path = binary_to_list(project_class_path(Tmp, Name)),
+    ok = trial_edit(Name, instance, f, 8, durable),
+    {ok, _} = undo_one(Name, f, instance),
+    ok = trial_edit(Name, instance, f, 9, durable),
+    ok = write_class(Path, Name, <<"  f => 5\n">>),
+    {ok, OnDisk} = file:read_file(Path),
+    [] = load_warnings(fun reload/1, Path),
+    Pending = pending_kinds(Name),
+    {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush(Name),
+    [
+        ?_assertEqual([instance, instance, instance], Pending),
+        ?_assertMatch([#{reason := <<"external_edit">>}], Conflicts),
+        ?_assertEqual({ok, OnDisk}, file:read_file(Path))
     ].
 
 loading_a_protocol_keeps_the_edits_of_its_users(#{tmp := Tmp, unique := U}) ->

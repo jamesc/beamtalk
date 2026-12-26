@@ -23,7 +23,7 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 %% opacity does not apply; keep that by exempting exactly the functions that touch the record.
 -dialyzer({no_opaque, [entry_to_value/2, method_delta/1, dirtyMethods/0, dirty_selector/1]}).
 
--export([body_delta/2]).
+-export([body_delta/2, is_clean/1]).
 
 -doc """
 Whether a flush of the class named `ClassBin` can mean anything (BT-6713): the class is there, or
@@ -218,6 +218,11 @@ entry_to_value(#entry{} = E, Survivors) ->
 -spec diff_value(binary() | undefined) -> binary() | nil.
 diff_value(undefined) -> nil;
 diff_value(Diff) when is_binary(Diff) -> Diff.
+
+-doc "Whether the text of a pending edit is the one on disk, so that it is not listed.".
+-spec is_clean(beamtalk_workspace_changelog:entry()) -> boolean().
+is_clean(Entry) ->
+    element(1, method_delta(Entry)).
 
 %% Compute the net delta of a pending entry against the current on-disk body
 %% (ADR 0082 Phase 5+): `{Clean, Diff}` where `Clean` is true iff the
