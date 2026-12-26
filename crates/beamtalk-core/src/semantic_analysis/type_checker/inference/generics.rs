@@ -490,7 +490,8 @@ impl TypeChecker {
                     &stripped
                 } else {
                     arg_ty
-                };
+                }
+                .without_exclusion();
 
                 if WellKnownClass::Block.is(declared_base.as_str()) {
                     // A `Block(P1, ..., Pn, R)` param: the last declared slot

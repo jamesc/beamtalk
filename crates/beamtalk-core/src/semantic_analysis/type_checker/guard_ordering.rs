@@ -56,14 +56,14 @@ fn class_may_be_orderable(name: &str, hierarchy: &ClassHierarchy) -> bool {
 /// The display name of `ty` when no value of it can be ordered by a guard,
 /// else `None` (the operand is orderable, partly orderable or unknown).
 fn unorderable_display(ty: &InferredType, hierarchy: &ClassHierarchy) -> Option<EcoString> {
-    match ty {
+    match ty.without_exclusion() {
         InferredType::Known { class_name, .. } => {
             (!class_may_be_orderable(class_name, hierarchy)).then(|| ty.display_for_diagnostic())?
         }
         InferredType::Union { members, .. } => members
             .iter()
             .all(|m| {
-                matches!(m, InferredType::Known { class_name, .. }
+                matches!(m.without_exclusion(), InferredType::Known { class_name, .. }
                     if !class_may_be_orderable(class_name, hierarchy))
             })
             .then(|| ty.display_for_diagnostic())?,
@@ -75,7 +75,7 @@ fn unorderable_display(ty: &InferredType, hierarchy: &ClassHierarchy) -> Option<
 /// `Symbol`), or `None` for any other type (a union, an ancestor like
 /// `Object`, a non-class name).
 fn definite_kind(ty: &InferredType, hierarchy: &ClassHierarchy) -> Option<&'static str> {
-    let InferredType::Known { class_name, .. } = ty else {
+    let InferredType::Known { class_name, .. } = ty.without_exclusion() else {
         return None;
     };
     GUARD_ORDERABLE_ROOTS

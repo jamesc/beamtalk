@@ -77,7 +77,7 @@ impl TypeChecker {
         protocol_registry: &ProtocolRegistry,
     ) -> Option<Vec<Option<DeclaredType>>> {
         let sel_name = send.selector.name();
-        match self.type_map.get(send.receiver.span())? {
+        match self.type_map.get(send.receiver.span())?.without_exclusion() {
             InferredType::Known { class_name, .. }
                 if in_class_method && send.receiver.is_self_or_super() =>
             {
@@ -846,7 +846,7 @@ impl TypeChecker {
                 class_name,
                 type_args: ref receiver_type_args,
                 ..
-            } = receiver_type.clone()
+            } = receiver_type.without_exclusion().clone()
         {
             let sel_name = selector.name();
             // `self` in a class method is recorded as the instance type.
@@ -921,7 +921,7 @@ impl TypeChecker {
                             let expected_ty = expected_resolved.display_name();
                             // Only check when expected type is generic
                             if mentions_type_args(&expected_resolved)
-                                && let Some(arg_type) = self.type_map.get(arg.span())
+                                && let Some(arg_type) = self.type_map.get(arg.span()).map(InferredType::without_exclusion)
                                 && let InferredType::Known { type_args, .. } = arg_type
                                 && !type_args.is_empty()
                                 // A shape is judged by the shape rules at the

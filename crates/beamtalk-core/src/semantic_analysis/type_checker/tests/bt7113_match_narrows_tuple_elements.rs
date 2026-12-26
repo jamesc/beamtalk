@@ -355,12 +355,34 @@ fn what_is_left_of_a_class_is_inferred_as_the_class_is() {
     }
     for guard in ["", "(c isKindOf: Set) ifTrue: [^0]. "] {
         let source = format!(
-            "typed Object subclass: User\n  \
+            "typed Value subclass: Holder(E)\n  \
+               field: items :: Collection(E)\n  \
+               class of: c :: Collection(E) -> Self => self new: #{{#items => c}}\n  \
+               one -> E => self error: \"x\"\n\n\
+             typed Object subclass: User\n  \
                str: s :: String -> Integer => 1\n  \
+               firstOf: c :: Collection(A) -> A => self error: \"x\"\n  \
                a: c :: Collection(Integer) | Integer -> Integer =>\n    \
                  {guard}c do: [:each | self str: each]. // reported\n    \
-                 0\n"
+                 0\n  \
+               b: c :: Collection(Integer) -> Integer =>\n    \
+                 {guard}self str: (self firstOf: c) // reported\n  \
+               d: c :: Collection(Integer) -> Integer =>\n    \
+                 {guard}self str: (Holder of: c) one // reported\n"
         );
         assert_marked_lines(&source, &diags_beside(&[], &source, false));
+    }
+}
+
+/// An ordering guard that can never order its operands is reported for what is
+/// left of a class too, beside the operand of the wrong kind.
+#[test]
+fn what_is_left_of_a_class_is_judged_in_an_ordering_guard() {
+    for arm in ["", "{#a, _} -> 0; "] {
+        let found = messages(
+            "Tuple(Symbol, Integer)",
+            &format!("{arm}{{e, _}} when: [e < 1] -> 1; _ -> 2"),
+        );
+        assert_eq!(found.len(), 2, "`{arm}`: {found:?}");
     }
 }

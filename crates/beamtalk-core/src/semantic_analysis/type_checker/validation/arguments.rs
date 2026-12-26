@@ -1048,10 +1048,9 @@ impl TypeChecker {
     }
 
     /// A `Known` argument, or what is left of one (`Symbol \ #a`), against the
-    /// (alias-expanded) parameter type
-    /// `expected_structural`; `expected_display` is how the diagnostic names
-    /// the parameter type and `is_class_ref_arg` says the argument is a
-    /// class literal. One argument of
+    /// (alias-expanded) parameter type `expected`; `expected_display` is how
+    /// the diagnostic names the parameter type and `is_class_ref_arg` says the
+    /// argument is a class literal. One argument of
     /// [`Self::check_args_against_param_types`].
     fn check_known_arg(
         &mut self,
@@ -1578,9 +1577,9 @@ impl TypeChecker {
         arg_origin: Option<&(EcoString, Option<Span>)>,
     ) -> bool {
         // A `Known` class, an unbound type variable (hint severity: the
-        // variable may be the right type at runtime) or a symbol singleton
-        // (a `Symbol`), or what is left of one of
-        // them, judged like it. Anything else has no bespoke operand check.
+        // variable may be the right type at runtime), a symbol singleton (a
+        // `Symbol`), or what is left of one of them, judged like it. Anything
+        // else has no bespoke operand check.
         let (InferredType::Known { .. }
         | InferredType::TypeVar { .. }
         | InferredType::Negation { .. }
@@ -1593,10 +1592,7 @@ impl TypeChecker {
         else {
             return false;
         };
-        let is_generic = match arg {
-            InferredType::Negation { base, .. } => matches!(**base, InferredType::TypeVar { .. }),
-            other => matches!(other, InferredType::TypeVar { .. }),
-        };
+        let is_generic = matches!(arg.without_exclusion(), InferredType::TypeVar { .. });
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);
         let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/");
         let is_comparison = matches!(operator, "<" | ">" | "<=" | ">=");

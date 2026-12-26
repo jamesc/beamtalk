@@ -1400,10 +1400,7 @@ impl TypeChecker {
 
         for member in members {
             // What is left of a class answers as the class (ADR 0102 §5).
-            let member = match member {
-                InferredType::Negation { base, .. } => base.as_ref(),
-                other => other,
-            };
+            let member = member.without_exclusion();
             let (resolve_name, type_args): (&str, &[InferredType]) = match member {
                 InferredType::Known {
                     class_name,

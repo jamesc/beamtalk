@@ -2327,9 +2327,9 @@ impl TypeChecker {
         }) {
             viewed_members = members
                 .iter()
-                .map(|m| match m {
-                    InferredType::Negation { base, .. } => (**base).clone(),
-                    other => other.dictionary_view().unwrap_or_else(|| other.clone()),
+                .map(|m| {
+                    let m = m.without_exclusion();
+                    m.dictionary_view().unwrap_or_else(|| m.clone())
                 })
                 .collect();
             &viewed_members[..]

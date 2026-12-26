@@ -291,7 +291,7 @@ impl TypeChecker {
     /// (`Result(String, E)`, `Set(String)`, user objects) — those are Beamtalk objects, not
     /// collections an Erlang function compares against.
     pub(in crate::semantic_analysis::type_checker) fn nests_string(ty: &InferredType) -> bool {
-        match ty {
+        match ty.without_exclusion() {
             InferredType::Known {
                 class_name,
                 type_args,
@@ -511,7 +511,7 @@ impl TypeChecker {
         }
 
         let param = &params[0];
-        let arg_ty = &arg_types[0];
+        let arg_ty = arg_types[0].without_exclusion();
 
         let InferredType::Known {
             class_name: param_class,

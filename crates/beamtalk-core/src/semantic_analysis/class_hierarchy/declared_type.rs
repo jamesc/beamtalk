@@ -354,7 +354,9 @@ impl DeclaredType {
     /// - [`InferredType::Never`] → `Simple("Never")`.
     /// - [`InferredType::Union`] → `Union` of converted members (also via
     ///   `from_inferred_nested`), `None` if any member is unconvertible.
-    /// - Everything else (`Dynamic`, `Meta`, `Negation`, `Intersection`) →
+    /// - [`InferredType::Negation`] → its class: what is left of a class is
+    ///   declared as the class.
+    /// - Everything else (`Dynamic`, `Meta`, `Intersection`) →
     ///   `None` — these don't have a single canonical declared-type spelling
     ///   the writeback path should commit to. Note the top-level/nested
     ///   asymmetry for `Dynamic`: a bare `Dynamic` return is *not* written
@@ -363,10 +365,10 @@ impl DeclaredType {
     ///   partially-inferred generics like `List(Dynamic)` still write back —
     ///   matching the `display_name()` string path, which renders exactly
     ///   `"List(Dynamic)"`. Lossy cases that remain: a nested
-    ///   `Meta`/`Negation`/`Intersection` still aborts the whole conversion.
+    ///   `Meta`/`Intersection` still aborts the whole conversion.
     #[must_use]
     pub fn from_inferred(ty: &InferredType) -> Option<DeclaredType> {
-        match ty {
+        match ty.without_exclusion() {
             InferredType::Known {
                 class_name,
                 type_args,
