@@ -29,24 +29,40 @@ matter what made the change, `ClassBuilder` or a load, when it was made, or how 
 superclass is again what it was needs nothing, and one that has another superclass by now is
 compared with that one.
 
-A class has no row while nothing above it has changed since it was compiled. A row goes when the
-class is compiled again (`compiled/1`). That takes time, and a change can come meanwhile, which the
+A class without a row is up to date: nothing above it has changed since it was compiled. A row goes
+when the class is compiled again (`compiled/1`). That takes time, and a change can come meanwhile, which the
 compile has seen or not. So a compile starts with a `stamp/0`, a change has one too, and a class whose
 compile is older than the last change is to be compiled once more. A class that is new, or gets another
 superclass, was not below the changed one when that changed, so the time of the last change is kept for
 each changed class too, and `compiled/1` looks at those above.
+
+A class that a build has compiled has no such time. What it was compiled for follows from the other
+modules of the build (`built/2`).
 """.
 
 -export([of_class/1, of_class/2, subclasses/1, before_change/1, warn_changed/3]).
--export([ensure_table/0, stamp/0, arrived/3, compiled/1, given_up/2, renamed/2, removed/1, stale/0]).
+-export([
+    ensure_table/0,
+    stamp/0,
+    arrived/3,
+    compiled/1,
+    built/2,
+    given_up/2,
+    renamed/2,
+    removed/1,
+    stale/0
+]).
 
--export_type([heritage/0, stamp/0]).
+-export_type([heritage/0, stamp/0, built/0]).
 
 -include_lib("kernel/include/logger.hrl").
 
 -type class_name() :: beamtalk_object_class:class_name().
 -type heritage() :: #{base := class_name() | none | unknown, late := [atom()]}.
 -type stamp() :: integer().
+%% The classes of a build: the module of each, unless other code is loaded for it, and its
+%% superclass there.
+-type built() :: #{class_name() => {{ok, module()} | edited, class_name()}}.
 
 %% `{Class, CompiledFor, LastChange, Changed, GivenUp}`: `CompiledFor` is `outdated` when the class
 %% was compiled during a change, `Changed` the class above it that changed last, and `GivenUp` when
@@ -57,7 +73,7 @@ each changed class too, and `compiled/1` looks at those above.
 -doc "What `Class` hands down to its subclasses.".
 -spec of_class(class_name()) -> heritage().
 of_class(Class) ->
-    heritage({Class, #{}}).
+    heritage({Class, #{}}, #{}).
 
 -doc """
 `of_class/1` while the module of `Class` is being loaded, when its metadata can't be asked for
@@ -70,35 +86,48 @@ of_class(Class, Meta) ->
         false ?= beamtalk_module_name:is_stdlib_module(Module),
         {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(Class),
         true ?= Super =/= none,
-        heritage({Super, field_kinds(Meta)})
+        heritage({Super, field_kinds(Meta)}, #{})
     else
         _ -> of_class(Class)
     end.
 
-%% The kinds of a field that several classes declare are those of the lowest one.
--spec heritage({class_name(), #{atom() => eager | late}}) -> heritage().
-heritage(Start) ->
+%% The kinds of a field that several classes declare are those of the lowest one. `Built` goes
+%% before what is loaded; `outdated` when that can't be told, since a class of it was edited.
+-spec heritage({class_name(), #{atom() => eager | late}}, built()) -> heritage() | outdated.
+heritage(Start, Built) ->
     Step = fun({Name, Kinds}, _Depth) ->
-        case beamtalk_class_metadata:lookup_module(Name) of
-            not_found ->
-                {found, answer(unknown, Kinds)};
-            {ok, Module} ->
-                case beamtalk_module_name:is_stdlib_module(Module) of
-                    true ->
-                        {found, answer(Name, Kinds)};
-                    false ->
-                        All = maps:merge(own_field_kinds(Module), Kinds),
-                        case beamtalk_class_metadata:lookup_superclass(Name) of
-                            {ok, none} -> {found, answer(none, All)};
-                            {ok, Super} -> {next, {Super, All}};
-                            not_found -> {found, answer(unknown, All)}
-                        end
-                end
+        case Built of
+            #{Name := {edited, _Super}} ->
+                {found, outdated};
+            #{Name := {{ok, Module}, Super}} ->
+                {next, {Super, maps:merge(own_field_kinds(Module), Kinds)}};
+            _ ->
+                loaded_step(Name, Kinds)
         end
     end,
     case beamtalk_hierarchy:walk_or_warn(Start, Step, "beamtalk_class_heritage", #{}) of
         {found, Answer} -> Answer;
         {cycle, {_Name, Kinds}} -> answer(unknown, Kinds)
+    end.
+
+-spec loaded_step(class_name(), #{atom() => eager | late}) ->
+    {found, heritage()} | {next, {class_name(), #{atom() => eager | late}}}.
+loaded_step(Name, Kinds) ->
+    case beamtalk_class_metadata:lookup_module(Name) of
+        not_found ->
+            {found, answer(unknown, Kinds)};
+        {ok, Module} ->
+            case beamtalk_module_name:is_stdlib_module(Module) of
+                true ->
+                    {found, answer(Name, Kinds)};
+                false ->
+                    All = maps:merge(own_field_kinds(Module), Kinds),
+                    case beamtalk_class_metadata:lookup_superclass(Name) of
+                        {ok, none} -> {found, answer(none, All)};
+                        {ok, Super} -> {next, {Super, All}};
+                        not_found -> {found, answer(unknown, All)}
+                    end
+            end
     end.
 
 -spec answer(class_name() | none | unknown, #{atom() => eager | late}) -> heritage().
@@ -333,6 +362,30 @@ changed_above(Class, Started) ->
 -spec outdate(class_name()) -> boolean().
 outdate(Class) ->
     ets:update_element(?COMPILED_FOR, Class, {2, outdated}).
+
+-doc """
+These classes have the code of a build now, which has compiled them for the other classes in `Built`.
+So a change since the build is not lost, whenever it was made.
+""".
+-spec built([class_name()], built()) -> ok.
+built(Classes, Built) ->
+    lists:foreach(
+        fun(Class) ->
+            #{Class := {_Module, Super}} = Built,
+            CompiledFor = heritage({Super, #{}}, Built),
+            %% A row that is there knows which class has changed, and one can come meanwhile.
+            _ = ets:insert_new(?COMPILED_FOR, {Class, CompiledFor, stamp(), Super, never}),
+            _ = ets:update_element(?COMPILED_FOR, Class, [{2, CompiledFor}, {5, never}]),
+            %% It is up to date, unless something changes after the row was read.
+            [
+                ets:delete_object(?COMPILED_FOR, Row)
+             || Row <- ets:lookup(?COMPILED_FOR, Class),
+                {ok, Above} <- [beamtalk_class_metadata:lookup_superclass(Class)],
+                of_class(Above) =:= CompiledFor
+            ]
+        end,
+        Classes
+    ).
 
 -doc """
 These classes can't be compiled, as was found by an attempt that started at `Started`. They are not

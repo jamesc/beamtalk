@@ -41,7 +41,10 @@ dependency_sync_test_() ->
             with(fun rebuilt_subclass_moves_from_a_rebuilt_superclass/1),
             with(fun subclass_fits_the_superclass_that_a_failed_load_restores/1),
             with(fun subclass_rebuilt_without_its_changed_superclass/1),
+            with(fun rebuilt_classes_below_a_changed_superclass/1),
+            with(fun rebuilt_subclass_of_an_edited_superclass/1),
             with(fun superclass_changed_after_its_install/1),
+            with(fun superclass_changed_before_its_install_ends/1),
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
             with(fun a_registered_protocol_survives_a_failed_load/1),
@@ -121,6 +124,8 @@ cleanup({Dir, Owner}) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- [?CHILD, ?BASE]],
+    %% `ClassBuilder` may have made it (`build_base/1`): no module has it then.
+    ok = beamtalk_test_class:stop('Bt6888Base'),
     [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?EDIT, ?NATIVE, ?PACKAGE]],
     [application:stop(A) || A <- [bt6888_added, bt6888_hex]],
     [application:unload(A) || A <- [bt6888_added, bt6888_hex]],
@@ -370,6 +375,49 @@ subclass_rebuilt_without_its_changed_superclass(Dir) ->
     {ok, #{warnings := Warnings}} = sync(Dir),
     ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
 
+%% One that was there, one below it that was built with it, one that is new, and one that moves.
+rebuilt_classes_below_a_changed_superclass(Dir) ->
+    [Low, New, Moved] = Modules = ['bt@bt6888_b@low', 'bt@bt6888_b@new', 'bt@bt6888_b@moved'],
+    write_class(Dir, "bt6888_b", Low, 'Bt6888Low', 'Bt6888Child', 1),
+    write_class(Dir, "bt6888_b", Moved, 'Bt6888Moved', 'Object', 1),
+    {ok, _} = sync(Dir),
+    ?assertEqual([], beamtalk_class_heritage:stale()),
+    ok = build_base('Actor'),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    write_class(Dir, "bt6888_b", Low, 'Bt6888Low', 'Bt6888Child', 2),
+    write_class(Dir, "bt6888_b", New, 'Bt6888New', 'Bt6888Base', 1),
+    write_class(Dir, "bt6888_b", Moved, 'Bt6888Moved', 'Bt6888Base', 2),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    [
+        ?assertMatch([_], [W || W <- Warnings, string:find(W, Class) =/= nomatch])
+     || Class <- ["Bt6888Child", "Bt6888Low", "Bt6888New", "Bt6888Moved"]
+    ],
+    %% The superclass is again what all were built for.
+    ok = build_base('Object'),
+    ?assertEqual([], beamtalk_class_heritage:stale()),
+    ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
+    [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- Modules],
+    [beamtalk_test_module:unload(M) || M <- Modules].
+
+%% The superclass has a late field now, which the build did not know.
+rebuilt_subclass_of_an_edited_superclass(Dir) ->
+    Meta = #{
+        class => 'Bt6888Base',
+        superclass => 'Object',
+        kind => object,
+        module_abi => ?BT_MODULE_ABI,
+        field_kinds => #{proc => late}
+    },
+    {ok, ?BASE, Binary} = compile:forms([
+        {attribute, 1, module, ?BASE},
+        {attribute, 1, export, [{'__beamtalk_meta', 0}]},
+        {function, 1, '__beamtalk_meta', 0, [{clause, 1, [], [], [erl_parse:abstract(Meta)]}]}
+    ]),
+    {module, ?BASE} = code:load_binary(?BASE, "edited", Binary),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
+
 %% `ClassBuilder` changes the superclass when the sync has installed that and not the subclass yet.
 superclass_changed_after_its_install(Dir) ->
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
@@ -378,6 +426,18 @@ superclass_changed_after_its_install(Dir) ->
     meck:expect(beamtalk_repl_loader_recheck, prime_shape_capture, fun(Classes) ->
         [ok = build_base('Value') || #{name := "Bt6888Child"} <- Classes],
         meck:passthrough([Classes])
+    end),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
+
+%% The class is there as soon as its module is loaded.
+superclass_changed_before_its_install_ends(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    meck:expect(beamtalk_repl_loader_support, module_protocols, fun(Module) ->
+        [ok = build_base('Value') || Module =:= ?BASE],
+        meck:passthrough([Module])
     end),
     {ok, #{warnings := Warnings}} = sync(Dir),
     ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).

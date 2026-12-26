@@ -78,8 +78,6 @@ the whole sync is refused instead, before anything is loaded.
     binary :: binary() | undefined,
     %% The protocols the module defines.
     protocols = [] :: [binary()],
-    %% When this sync installed it.
-    installed :: beamtalk_class_heritage:stamp() | undefined,
     %% Why the module could not be loaded.
     error :: term()
 }).
@@ -345,13 +343,13 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
         %% stopped at any point, and the project's files must be compiled then too.
         true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
         ok ?= load_packages(Packages, Prepared, New, LoadWait),
-        ok = built_for_each_other(Installed),
         Gone = [
             Row
          || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
         ],
         lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, Installed),
         {Removed, Warnings} = remove_all(Gone),
+        ok = built_for_each_other(BuildDir, Installed),
         ok = bring_back(still_tracked(Protocols)),
         Changed = lists:usort([D || {#code{dependency = D}, _} <- New] ++ owners(Removed)),
         Reloaded =
@@ -627,12 +625,7 @@ install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
         ok ->
             %% Before the next package can register a protocol of the same name.
             Protocols = beamtalk_repl_loader_support:module_protocols(Code#code.module),
-            New = {
-                Code#code{
-                    protocols = Protocols, installed = beamtalk_class_heritage:stamp()
-                },
-                Previous
-            },
+            New = {Code#code{protocols = Protocols}, Previous},
             install_all(Rest, LoadWait, [New | Installed]);
         {error, Reason} ->
             %% The failed module too: it can fail after it was loaded.
@@ -640,48 +633,35 @@ install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
             {error, load_error(Code, Reason, Lost)}
     end.
 
-%% The build has compiled these classes for each other. So a class counts as compiled when the
-%% nearest class above it was installed: what changed there since then, it was not compiled for.
-%% With none of them above it, it was compiled for what its previous code was, unless it has
-%% another superclass now. Only when all are installed: until then the previous code can come back.
--spec built_for_each_other([{#code{}, #code{} | undefined}]) -> ok.
-built_for_each_other(Installed) ->
-    Classes = [
-        {Class, Super, Code#code.installed, previous_superclass(Class, Previous)}
-     || {#code{kind = class, binary = Binary} = Code, Previous} <- Installed,
-        {Class, Super} <- superclasses(Binary)
-    ],
-    Times = #{Class => Time || {Class, _, Time, _} <- Classes},
-    beamtalk_class_heritage:compiled(
-        lists:flatmap(
-            fun({Class, Super, Time, PreviousSuper}) ->
-                case installed_above(Class, Times) of
-                    {found, Above} -> [{Class, Above}];
-                    _ when Super =:= PreviousSuper -> [];
-                    _ -> [{Class, Time}]
-                end
-            end,
-            Classes
-        )
+%% The build has compiled these classes for the other code that it has made, whatever became of
+%% that here: `ClassBuilder` or an edit can have changed a class above. Only when all are
+%% installed, since until then the previous code can come back.
+-spec built_for_each_other(file:filename(), [{#code{}, #code{} | undefined}]) -> ok.
+built_for_each_other(BuildDir, Installed) ->
+    Built =
+        #{
+            Class => {built_module(Module, Md5), Super}
+         || #code{kind = class, module = Module, md5 = Md5, binary = Binary} <- rows(BuildDir),
+            is_binary(Binary),
+            {Class, Super} <- superclasses(Binary)
+        },
+    beamtalk_class_heritage:built(
+        [
+            Class
+         || {#code{kind = class, module = Module, md5 = Md5, binary = Binary}, _} <- Installed,
+            built_module(Module, Md5) =/= edited,
+            {Class, _} <- superclasses(Binary)
+        ],
+        Built
     ).
 
--spec installed_above(atom(), #{atom() => beamtalk_class_heritage:stamp()}) ->
-    {found, beamtalk_class_heritage:stamp()} | none | {cycle, atom()}.
-installed_above(Class, Times) ->
-    Step = fun(Name, _Depth) ->
-        case beamtalk_class_metadata:lookup_superclass(Name) of
-            {ok, Super} when is_map_key(Super, Times) -> {found, map_get(Super, Times)};
-            {ok, Super} when Super =/= none -> {next, Super};
-            _ -> {next, none}
-        end
-    end,
-    beamtalk_hierarchy:walk_or_warn(Class, Step, ?MODULE_STRING, #{}).
-
--spec previous_superclass(atom(), #code{} | undefined) -> atom().
-previous_superclass(Class, #code{binary = Binary}) when is_binary(Binary) ->
-    proplists:get_value(Class, superclasses(Binary));
-previous_superclass(_Class, _Previous) ->
-    undefined.
+%% The code of the build, unless the class was edited since.
+-spec built_module(module(), binary()) -> {ok, module()} | edited.
+built_module(Module, Md5) ->
+    case loaded_md5(Module) of
+        Md5 -> {ok, Module};
+        _ -> edited
+    end.
 
 %% Undo these installs, the last one first. Answers the modules whose previous code
 %% did not come back.
