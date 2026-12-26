@@ -352,7 +352,7 @@ pub fn start_detached_node(
     // ADR 0125 §3.1: the workspace node loads the toolchain's `.beam` files,
     // which do not load below the support window's floor — fail fast with
     // `beamtalk doctor`'s message instead of a detached-node boot crash.
-    crate::commands::build_stamp::require_supported_otp()?;
+    crate::commands::build_stamp::require_usable_toolchain()?;
 
     let node_name = beamtalk_workspace::workspace_node_name(workspace_id);
     // BT-5431: each node start gets a fresh random cookie. It is written to the

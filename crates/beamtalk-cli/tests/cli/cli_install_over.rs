@@ -101,6 +101,11 @@ fn an_old_module_that_cannot_be_removed_stops_with_the_repair() {
     std::fs::create_dir(dir.path().join("src")).unwrap();
     let source = "Object subclass: Hello\n  class run => 42\n";
     std::fs::write(dir.path().join("src/hello.bt"), source).unwrap();
+    // Compiled before anything of Beamtalk's, and needs only the include path.
+    std::fs::create_dir(dir.path().join("native")).unwrap();
+    let native = "-module(hello_native).\n\
+                  -include_lib(\"beamtalk_runtime/include/beamtalk.hrl\").\n";
+    std::fs::write(dir.path().join("native/hello_native.erl"), native).unwrap();
     for args in [&["build"][..], &["run", "Hello", "run"]] {
         installed(dir.path(), args)
             .failure()
