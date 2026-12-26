@@ -219,6 +219,7 @@ pub(super) struct SpecTable {
 struct SpecTableContents {
     signatures: Vec<FunctionSignature>,
     exports_without_signature: HashSet<(String, u8)>,
+    process_calls: HashMap<(String, u8), Vec<String>>,
 }
 
 impl SpecTable {
@@ -235,6 +236,7 @@ impl SpecTable {
             SpecTableContents {
                 signatures,
                 exports_without_signature: exports.into_iter().collect(),
+                process_calls: parse_process_calls(&self.term),
             }
         })
     }
@@ -250,6 +252,15 @@ impl SpecTable {
 
     pub(super) fn exports_without_signature(&self) -> &HashSet<(String, u8)> {
         &self.read().exports_without_signature
+    }
+
+    /// The process-tied calls (`ets:new/2`) that `function` reaches, by its name
+    /// as the spec reader printed it.
+    pub(super) fn process_calls(&self, function: &str, arity: u8) -> &[String] {
+        self.read()
+            .process_calls
+            .get(&(function.to_string(), arity))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Appends the printed types to `out`, each `line => N` of a function without
@@ -392,6 +403,35 @@ fn parse_erlang_spec_term(term: &str) -> (Vec<FunctionSignature>, Vec<(String, u
     }
 
     (result, exports)
+}
+
+/// The `process_calls => [<<"ets:new/2">>]` of every entry that has one, by
+/// canonical `(name, arity)` (BT-7199).
+fn parse_process_calls(term: &str) -> HashMap<(String, u8), Vec<String>> {
+    const KEY: &str = "process_calls => [";
+    if !term.contains(KEY) {
+        return HashMap::new();
+    }
+    let inner = term.trim().trim_start_matches('[').trim_end_matches(']');
+    split_top_level_maps(inner)
+        .iter()
+        .filter_map(|map| {
+            let (_, rest) = map.split_once(KEY)?;
+            let (list, _) = rest.split_once(']')?;
+            let calls = list
+                .split(',')
+                .map(|call| {
+                    call.trim()
+                        .trim_start_matches("<<\"")
+                        .trim_end_matches("\">>")
+                })
+                .map(str::to_string)
+                .collect();
+            let name = canonical_function_name(&extract_binary_value(map, "name")?);
+            let arity = u8::try_from(extract_integer_value(map, "arity")?).ok()?;
+            Some(((name, arity), calls))
+        })
+        .collect()
 }
 
 /// Parses an `export_only` entry — `#{arity => 1,name => <<"to_public">>,
@@ -758,6 +798,30 @@ mod tests {
             type_args[0],
             InferredType::simple_union(&["String", "Binary"])
         );
+    }
+
+    /// BT-7199: the process-tied calls of a function come with its entry, spec'd
+    /// or not, and stay when a stub replaces the module's types.
+    #[test]
+    fn process_calls_are_read_from_both_kinds_of_entry() {
+        let line = r#"beamtalk-specs-module:n:[#{arity => 1,line => 3,name => <<"open">>,params => [#{name => <<"x">>,type => <<"Dictionary">>}],process_calls => [<<"erlang:link/1">>,<<"ets:new/2">>],return_type => <<"Tuple">>},#{arity => 0,export_only => true,name => <<"bare">>,process_calls => [<<"ets:new/2">>]},#{arity => 0,export_only => true,name => <<"pure">>}]"#;
+        let mut registry = NativeTypeRegistry::new();
+        parse_specs_line(line, &mut registry).unwrap();
+        let check = |registry: &NativeTypeRegistry| {
+            assert_eq!(
+                registry.process_calls("n", "open", 1),
+                ["erlang:link/1", "ets:new/2"]
+            );
+            assert_eq!(registry.process_calls("n", "bare", 0), ["ets:new/2"]);
+            assert!(registry.process_calls("n", "pure", 0).is_empty());
+            assert!(registry.process_calls("n", "open", 2).is_empty());
+            assert!(registry.process_calls("other", "open", 1).is_empty());
+        };
+        check(&registry);
+        let before = registry.fingerprint();
+        registry.upsert_functions("n", Vec::new());
+        check(&registry);
+        assert!(before.contains("ets:new/2") && registry.fingerprint().contains("ets:new/2"));
     }
 
     /// BT-4574: `export_only` entries (exported functions with no `-spec`)

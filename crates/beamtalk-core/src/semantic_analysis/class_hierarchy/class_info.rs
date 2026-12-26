@@ -395,6 +395,12 @@ pub struct ClassInfo {
     /// such a constructor goes to its constructor owner, so this is never inherited.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
+    /// The methods of this class that create something tied to the process that
+    /// runs them, or give it up, themselves or through each other (BT-7199). The
+    /// `class-method-process-resource` lint reads it for a constructor of
+    /// another class that sends one of them. Own-class only.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub resource_methods: Vec<ResourceMethod>,
     /// The instance methods that the compiler generated to answer the slot of the same name (BT-7120).
     /// Own-class only. Codegen reads such a slot of an instance of another class directly while
     /// that class has not changed, so a getter that gives way to a written method is a change of the surface,
@@ -510,6 +516,21 @@ pub struct InitializeAssignsSummary {
     pub has_dynamic_writer: bool,
 }
 
+/// A method that creates something tied to the process that runs it, or gives such
+/// a thing up ([`ClassInfo::resource_methods`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ResourceMethod {
+    pub selector: EcoString,
+    pub is_class_side: bool,
+    /// The calls that do it, as `ets:new/2`, sorted. A method that gives up again what
+    /// it creates has none of either.
+    pub calls: Vec<EcoString>,
+    /// The other methods of the class that `calls` is reached through, as
+    /// (is class-side, selector): where one is overridden, `calls` does not hold.
+    pub through: Vec<(bool, EcoString)>,
+}
+
 /// The class-side selectors that keep their dedicated routing whatever the
 /// class declares (ADR 0142 §1 rule 3): a constructor that is not proven to
 /// create nothing runs in the class's constructor owner. The single copy of
@@ -557,6 +578,7 @@ impl ClassInfo {
             handle_scope: None,
             surface_incomplete: false,
             in_caller_constructors: Vec::new(),
+            resource_methods: Vec::new(),
             slot_getters: Vec::new(),
             is_module_less: false,
             state: Vec::new(),
@@ -648,6 +670,7 @@ impl ClassInfo {
             handle_scope: class.handle_scope.as_ref().map(|s| s.name.clone()),
             surface_incomplete: false,
             in_caller_constructors: ClassHierarchy::in_caller_constructor_shapes(class),
+            resource_methods: crate::semantic_analysis::validators::resource_methods_of(class),
             // Set below with the other generated methods.
             slot_getters: Vec::new(),
             // AST-built classes always compile to a module.

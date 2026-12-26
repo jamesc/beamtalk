@@ -2178,3 +2178,81 @@ otp_handle_specs_are_named_types_test_() ->
         ?_assertEqual(<<"Symbol | EtsTid">>, maps:get(return_type, Spec(ets, new, 2))),
         ?_assertEqual(<<"Reference">>, maps:get(return_type, Spec(erlang, monitor, 2)))
     ].
+
+%%% Process-tied calls (BT-7199)
+
+%% The compiler's half is `traced_calls_match_the_spec_reader` (`class_process_ffi_validators.rs`).
+traced_calls_conformance_test() ->
+    Shared = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_compiler",
+        "test",
+        "fixtures",
+        "process_calls_conformance.json"
+    ]),
+    Mine = [
+        iolist_to_binary([atom_to_binary(M), ":", atom_to_binary(F)])
+     || {M, F} <- beamtalk_spec_reader:traced_calls()
+    ],
+    ?assertEqual(Shared, lists:sort(Mine)).
+
+process_calls_follow_the_module_and_skip_funs_test() ->
+    Forms = forms_of(
+        "-module(m).\n"
+        "direct() -> ets:new(t, []).\n"
+        "through(X) -> Y = helper(X), {ok, Y}.\n"
+        "helper(X) -> case X of a -> direct(); _ -> link(X) end.\n"
+        "loop(X) -> loop(X).\n"
+        "in_fun() -> fun() -> ets:new(t, []) end.\n"
+        "temporary() -> T = ets:new(t, []), ets:delete(T).\n"
+        "qualified() -> m:direct().\n"
+        "own_name(X) -> register(X).\n"
+        "register(X) -> X.\n"
+        "pure(X) -> ets:lookup(t, X).\n"
+    ),
+    ?assertEqual(
+        #{
+            {<<"direct">>, 0} => [<<"ets:new/2">>],
+            {<<"qualified">>, 0} => [<<"ets:new/2">>],
+            {<<"through">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
+            {<<"helper">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
+            {<<"temporary">>, 0} => [<<"ets:delete/1">>, <<"ets:new/2">>]
+        },
+        beamtalk_spec_reader:process_calls_of_forms(Forms)
+    ).
+
+%% A module of one's own is read; an OTP module that makes a table (`digraph`) is not.
+process_calls_are_added_to_the_entries_test() ->
+    Entry = #{name => <<"new">>, arity => 0, export_only => true},
+    Forms = forms_of("-module(makes_table). -export([new/0]). new() -> ets:new(t, [])."),
+    {makes_table, BeamBin} = beamtalk_test_module:compile(Forms, [debug_info]),
+    TmpDir = make_tmp_dir(),
+    try
+        BeamFile = filename:join(TmpDir, "makes_table.beam"),
+        ok = file:write_file(BeamFile, BeamBin),
+        ?assertEqual(
+            [Entry#{process_calls => [<<"ets:new/2">>]}],
+            beamtalk_spec_reader:add_process_calls(BeamFile, [Entry])
+        ),
+        ?assertEqual(
+            [Entry], beamtalk_spec_reader:add_process_calls(code:which(digraph), [Entry])
+        )
+    after
+        cleanup_tmp_dir(TmpDir)
+    end.
+
+forms_of(Source) ->
+    {ok, Tokens, _} = erl_scan:string(Source),
+    {Forms, []} = lists:foldl(
+        fun
+            ({dot, _} = Dot, {Done, Form}) ->
+                {ok, Parsed} = erl_parse:parse_form(lists:reverse([Dot | Form])),
+                {[Parsed | Done], []};
+            (Token, {Done, Form}) ->
+                {Done, [Token | Form]}
+        end,
+        {[], []},
+        Tokens
+    ),
+    lists:reverse(Forms).

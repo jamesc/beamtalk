@@ -33,7 +33,7 @@ pub(crate) fn generated_stdlib_protocol_files() -> Vec<(&'static str, &'static s
 mod tests;
 pub use class_info::{
     AutoConstructors, ClassInfo, DirectConstructors, InitializeAssignsSummary, MethodInfo,
-    SuperclassTypeArg, format_default_value,
+    ResourceMethod, SuperclassTypeArg, format_default_value,
 };
 pub use declared_type::{DeclaredShapeField, DeclaredType};
 pub use hierarchy_queries::{
@@ -292,6 +292,7 @@ impl ClassHierarchy {
                     surface_incomplete: false,
                     // Synthetic: no `.bt` `new:` to inspect.
                     in_caller_constructors: Vec::new(),
+                    resource_methods: Vec::new(),
                     slot_getters: Vec::new(),
                     // Synthetic entry: no compiled module exists.
                     is_module_less: true,
@@ -733,6 +734,7 @@ impl ClassHierarchy {
                         surface_incomplete: true,
                         // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
+                        resource_methods: Vec::new(),
                         slot_getters: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,

@@ -144,7 +144,8 @@ handle_compile(OutDir, CoreFiles) ->
 %% Emits one line per module: "beamtalk-specs-module:<module>:<erlang_term>"
 %% where <erlang_term> is a printable Erlang term of the spec list, followed
 %% by an export-only entry for each exported function without a spec
-%% (`beamtalk_spec_reader:add_export_only_entries/2', BT-4574).
+%% (`beamtalk_spec_reader:add_export_only_entries/2', BT-4574). An entry also names
+%% the process-tied calls that its function reaches (`add_process_calls/2', BT-7199).
 -spec handle_read_specs([file:filename()]) -> ok | error.
 handle_read_specs(BeamFiles) ->
     try
@@ -154,7 +155,10 @@ handle_read_specs(BeamFiles) ->
         lists:foreach(
             fun
                 ({BeamFile, {ModName, {ok, SpecsOnly}}}) ->
-                    Specs = beamtalk_spec_reader:add_export_only_entries(BeamFile, SpecsOnly),
+                    Specs = beamtalk_spec_reader:add_process_calls(
+                        BeamFile,
+                        beamtalk_spec_reader:add_export_only_entries(BeamFile, SpecsOnly)
+                    ),
                     %% Encode specs as an Erlang term string on one line
                     TermStr = io_lib:format("~0tp", [Specs]),
                     io:put_chars([

@@ -202,6 +202,9 @@ pub struct NativeTypeRegistry {
     /// parties qualify: OTP, runtime `beamtalk_*` and the package's own
     /// `native/` modules. Fails closed: an empty set proves nothing.
     trusted_result_modules: Arc<HashSet<String>>,
+    /// The extracted table of a module whose signatures a stub has changed, for
+    /// what a stub does not say ([`Self::process_calls`]).
+    changed_tables: Arc<HashMap<String, Arc<SpecTable>>>,
 }
 
 impl NativeTypeRegistry {
@@ -277,6 +280,18 @@ impl NativeTypeRegistry {
             || exports.is_some_and(|exports| exports.contains(&(function.to_string(), arity)))
     }
 
+    /// The process-tied calls (`ets:new/2`) that `module:function/arity` makes,
+    /// itself or through its own module, as the spec reader found them in its
+    /// `.beam` (BT-7199). Empty for OTP modules, which it does not read.
+    #[must_use]
+    pub fn process_calls(&self, module: &str, function: &str, arity: u8) -> &[String] {
+        let table = match self.modules.get(module) {
+            Some(ModuleTypes::Table(table)) => Some(table),
+            _ => self.changed_tables.get(module),
+        };
+        table.map_or(&[], |table| table.process_calls(function, arity))
+    }
+
     /// Merges all modules from `other` into `self`, keeping `self`'s entry on
     /// a module-name collision.
     ///
@@ -304,6 +319,9 @@ impl NativeTypeRegistry {
             if other.trusted_result_modules.contains(&module) {
                 Arc::make_mut(&mut self.trusted_result_modules).insert(module.clone());
             }
+            if let Some(table) = other.changed_tables.get(&module) {
+                Arc::make_mut(&mut self.changed_tables).insert(module.clone(), Arc::clone(table));
+            }
             self_modules.insert(module, functions);
         }
     }
@@ -325,6 +343,8 @@ impl NativeTypeRegistry {
         if let ModuleTypes::Table(table) = types {
             let exports = table.exports_without_signature().clone();
             let signatures = table.signatures().to_vec();
+            Arc::make_mut(&mut self.changed_tables)
+                .insert(module_name.to_string(), Arc::clone(table));
             *types = ModuleTypes::Signatures(signatures);
             self.register_module_exports(module_name, exports);
             return self.upsert_functions(module_name, functions);
@@ -573,6 +593,13 @@ impl NativeTypeRegistry {
         unspecced.sort_unstable();
         for line in unspecced {
             let _ = writeln!(out, "{line}");
+        }
+        let mut changed: Vec<_> = self.changed_tables.iter().collect();
+        changed.sort_unstable_by_key(|(module, _)| *module);
+        for (module, table) in changed {
+            let _ = write!(out, "changed {module}:");
+            table.write_without_line_numbers(&mut out);
+            out.push('\n');
         }
         let mut trusted: Vec<&String> = self.trusted_result_modules.iter().collect();
         trusted.sort_unstable();

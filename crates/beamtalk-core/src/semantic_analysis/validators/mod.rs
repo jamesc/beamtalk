@@ -40,6 +40,7 @@
 mod assertion_comment_validators;
 mod class_process_ffi_validators;
 mod class_validators;
+mod constructor_resource_validators;
 mod handleinfo_catch_all_validators;
 mod late_slot_validators;
 mod lint_validators;
@@ -72,6 +73,7 @@ pub(crate) use class_validators::{
     check_value_slot_assignment, check_value_slot_case_collision,
 };
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
+pub(crate) use constructor_resource_validators::resource_methods_of;
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
 pub(crate) use late_slot_validators::check_late_slot_declarations;
 pub use lint_validators::{NarrowingCast, dangling_expect_error};
