@@ -674,7 +674,7 @@ impl CoreErlangGenerator {
         };
         if mutated
             && (matches!(tv.value, ValueRef::CarrierValue(_))
-                || self.repl_producer_locals(whole).is_none())
+                || self.producer_locals_at_site(whole).is_none())
         {
             self.report_threaded_ir_verify_errors(
                 &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: target.span() }],
