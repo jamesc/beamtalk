@@ -45,6 +45,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     %% the loader's exports).
     class_source_file/1,
     classify_source_file/1,
+    loading_from_file/2,
     no_source_reason/1,
     class_module/1,
     %% Shared helpers the loader also uses outside ChangeLog emission.
@@ -367,6 +368,108 @@ method_text_before(ClassNameBin, Selector, Side, ClassSource) ->
         "Could not read the text of a method before its edit (the edit goes on)",
         #{class => ClassNameBin, selector => SelectorBin}
     ).
+
+-doc """
+Run `Load`, which loads the file at `Path` as it is on disk, and retire the unsaved edits
+that this replaced, when a flush never writes that file (BT-7089): it is outside the
+project. They say nothing about the class any more, and an undo must not go back to them.
+The user is told which. They stay in the log.
+
+An edit that a flush can still write to a file of the project stays pending. So does a
+rename: it changed other classes too, which this load leaves as they are.
+
+To be called inside the edit that loads the file, so that no edit made after the load is
+retired.
+""".
+-spec loading_from_file(string(), fun(() -> Result)) -> Result.
+loading_from_file(Path, Load) ->
+    Result = Load(),
+    maybe
+        ok ?= element(1, Result),
+        {not_flushable, _} ?= classify_source_file(beamtalk_native_text:from_native(Path)),
+        Names = [
+            Name
+         || #{name := ClassName} <- element(2, Result),
+            Name <- [unicode:characters_to_binary(ClassName)],
+            %% The load of a protocol also answers its users, from other files.
+            is_class_of_file(Name, Path)
+        ],
+        ok = retire_replaced_edits(Names, Path)
+    else
+        _ -> ok
+    end,
+    Result.
+
+-spec is_class_of_file(binary(), string()) -> boolean().
+is_class_of_file(Name, Path) ->
+    case class_source_file(Name) of
+        nil ->
+            false;
+        File ->
+            beamtalk_workspace_file:same_file(beamtalk_native_text:to_native(File), Path) =:= true
+    end.
+
+-spec retire_replaced_edits([binary()], string()) -> ok.
+retire_replaced_edits(Names, Path) ->
+    Replaced = [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        lists:member(beamtalk_workspace_changelog:entry_class(E), Names),
+        not beamtalk_workspace_changelog:entry_flushable(E),
+        not lists:member(
+            beamtalk_workspace_changelog:entry_kind(E), ['rename-class', 'rename-method']
+        )
+    ],
+    Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Replaced],
+    case beamtalk_workspace_changelog:retire_entries(Seqs) of
+        ok when Replaced =:= [] ->
+            ok;
+        ok ->
+            note_replaced(Replaced, Path, <<"They are no longer in `Workspace changes`">>);
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "The edits that a load replaced could not be retired",
+                #{seqs => Seqs, reason => Reason, domain => [beamtalk, runtime]}
+            ),
+            note_replaced(
+                Replaced,
+                Path,
+                <<
+                    "The ChangeLog could not be written, so they still show in "
+                    "`Workspace changes`: load the file again"
+                >>
+            )
+    end.
+
+-spec note_replaced([beamtalk_workspace_changelog:entry()], string(), binary()) -> ok.
+note_replaced(Replaced, Path, Outcome) ->
+    %% The newest edit of each method or class says what there was.
+    Newest = maps:from_list([{beamtalk_workspace_changelog:shadow_key(E), E} || E <- Replaced]),
+    Names = lists:usort([
+        beamtalk_workspace_changelog:entry_name(E)
+     || E <- maps:values(Newest), not is_undone(E)
+    ]),
+    beamtalk_refactor_support:note_warnings([
+        iolist_to_binary([
+            <<"Loading ">>,
+            beamtalk_native_text:from_native(Path),
+            <<" replaced these unsaved edits: ">>,
+            lists:join(<<", ">>, Names),
+            <<". ">>,
+            Outcome
+        ])
+     || Names =/= []
+    ]).
+
+%% Whether an entry changed nothing: an undo is an edit too.
+-spec is_undone(beamtalk_workspace_changelog:entry()) -> boolean().
+is_undone(Entry) ->
+    case beamtalk_workspace_changelog:edit_bodies(Entry) of
+        {ok, Before, After} ->
+            element(1, beamtalk_workspace_changelog_views:body_delta(Before, After));
+        error ->
+            false
+    end.
 
 -doc "Whether a project file, which a flush can write, holds the class now.".
 -spec has_project_file(binary()) -> boolean().

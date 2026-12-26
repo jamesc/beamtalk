@@ -14,26 +14,29 @@ TestCase subclass: ActorTimerSelfSendTest
 
   testTimerSelfCastUpdatesState =>
     // Timer after:do: fires a self bump! — the cast must go through the mailbox
-    Timer sleep: 200
+    Wait until: [self.a getCount >= 1]
+    Timer sleep: 100  // sleep: an extra delivery would have arrived by now
     self assert: self.a getCount equals: 1
 
   testMultipleTimerSelfCasts =>
     // Multiple Timer-based self-casts should all route through the mailbox
     // Wait for the initialize timer, then fire two more
-    Timer sleep: 100
+    Wait until: [self.a getCount >= 1]
     self assert: self.a getCount equals: 1
     // Send additional casts from outside — mix of direct and timer
     self.a bump!
-    Timer sleep: 50
+    Wait until: [self.a getCount >= 2]
+    Timer sleep: 100  // sleep: an extra delivery would have arrived by now
     self assert: self.a getCount equals: 2
 
   testDeferredSelfCastFromMethod =>
     // Calling deferBump schedules a Timer that captures self and fires
     // self bump! in the Timer process — exercises the BT-1475 fix for
     // self-cast inside a block created in an actor method.
-    Timer sleep: 200
     // initialize already bumped once
+    Wait until: [self.a getCount >= 1]
     self assert: self.a getCount equals: 1
     self.a deferBump
-    Timer sleep: 200
+    Wait until: [self.a getCount >= 2]
+    Timer sleep: 100  // sleep: an extra delivery would have arrived by now
     self assert: self.a getCount equals: 2

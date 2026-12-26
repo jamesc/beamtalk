@@ -7147,6 +7147,12 @@ unified diff (lines prefixed `  ` / `- ` / `+ `). So `Workspace changes` answers
 "what differs from disk", not "everything I touched this session"; the audit
 trail of every entry stays in `allEntries` / `select:`.
 
+An edit of a class whose file is outside the project, such as a dependency's, has no
+file to be written to. Loading that file replaces the edit, so it drops out of
+`Workspace changes` too, and the load says which edits it replaced. They stay in
+`allEntries`. An edit that a flush can still write to a file of the project is kept, and
+so is a rename.
+
 The ChangeLog persists across workspace restart. On restart, the workspace
 assigns a fresh `epoch` and excludes prior-epoch entries from the active view
 (their memory state is gone). The underlying audit log keeps them; reach them
@@ -8792,7 +8798,7 @@ Actor messages automatically carry a propagated context map across boundaries. T
 | **What is happening** — log messages, debug output | `Logger info:`, `Logger enableDebug:` | [ADR 0064](ADR/0064-runtime-logging-control-and-observability-api.md) |
 | **How fast is it happening** — timing, call counts, bottlenecks | `Tracing stats`, `Tracing slowMethods:` | [ADR 0069](ADR/0069-actor-observability-and-tracing.md) |
 
-Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, `beamtalk test`, an escript); see [Where log output goes](beamtalk-tooling.md).
+Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, an escript); `beamtalk test` shows the log of the tests that fail. See [Where log output goes](beamtalk-tooling.md).
 
 Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](ADR/0129-class-side-system-facades.md)): `Logger logLevel:`, `Logger logFormat:`, `Logger enableDebug:` / `disableDebug:`, `Logger debugTargets`, `Logger activeDebugTargets`, `Logger disableAllDebug` and `Logger loggerInfo`. These moved from `Beamtalk` with no shim.
 

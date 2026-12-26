@@ -25,13 +25,13 @@ TestCase subclass: ActorIntrinsicDispatchTest
     self.actor := cls spawnWith: #{#tableName => self.tableName}
     self.actor
 
-  /// Wait until `key` is in the table (or about half a second passed).
+  /// Wait until `key` is in the table, then answer its value.
   seen: key =>
-    50 timesRepeat: [(self.table at: key) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(self.table at: key) notNil]
     self.table at: key
 
   waitDead: anActor =>
-    50 timesRepeat: [anActor isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [anActor isAlive not]
     self deny: anActor isAlive
 
   // === continueWith: commit point ===

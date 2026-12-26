@@ -1126,6 +1126,43 @@ log_to_stderr_survives_the_death_of_its_handler_test() ->
         ?assertEqual(ok, Module:log(Event, Config))
     end).
 
+%% BT-7169: a diversion takes an event with its text as the handler formats it. What
+%% it refuses, or fails on, still goes to stderr.
+log_to_stderr_can_be_diverted_test() ->
+    Self = self(),
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        ok = logger:update_handler_config(
+            default, formatter, {logger_formatter, #{template => ["[", level, "] ", msg]}}
+        ),
+        {ok, Config} = logger_config:get(logger, default),
+        Log = fun(Text) ->
+            Event = #{level => error, msg => {string, Text}, meta => #{time => 0}},
+            beamtalk_stderr_capture:capture(fun() ->
+                ok = beamtalk_stderr_handler:log(Event, Config),
+                ok = beamtalk_stderr_handler:filesync(default)
+            end)
+        end,
+        beamtalk_stderr_handler:divert(fun(#{msg := {string, Msg}}, Text) ->
+            Self ! {diverted, unicode:characters_to_binary(Text)},
+            case Msg of
+                "fails" -> error(diversion);
+                _ -> Msg =:= "taken"
+            end
+        end),
+        try
+            ?assertEqual(<<>>, Log("taken")),
+            receive
+                {diverted, Text} -> ?assertEqual(<<"[error] taken">>, Text)
+            end,
+            ?assertMatch({_, _}, binary:match(Log("refused"), <<"[error] refused">>)),
+            ?assertMatch({_, _}, binary:match(Log("fails"), <<"[error] fails">>))
+        after
+            ok = beamtalk_stderr_handler:divert(none)
+        end,
+        ?assertMatch({_, _}, binary:match(Log("taken"), <<"[error] taken">>))
+    end).
+
 %% The handler writes in a process of its own, and `erlang:halt/1` does not wait
 %% for that: a program's last events are only written if the flush does.
 flush_loggers_waits_for_the_stderr_handler_test() ->
