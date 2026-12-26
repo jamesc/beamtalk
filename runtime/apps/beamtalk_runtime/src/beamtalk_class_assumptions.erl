@@ -29,8 +29,10 @@ class, and from then on compiled code looks everything about it up.
 **No change is missed.** `beamtalk_class_registrar` alone writes classes, and it also runs `record/1`.
 So a module's facts are there either before a write, which then finds them, or after it, when they
 are compared with what it wrote. `check_class_side/0` runs in another process. So `recorded/1` makes
-the guards, then the rows, and compares last: whoever finds a fact finds its guard too. A write that changes several classes, such as another superclass for
-one that has subclasses, changes the guard of each before it writes that class.
+the guards, then the rows, and compares last: whoever finds a fact finds its guard too. A write that
+changes several classes, such as another superclass for one that has subclasses, changes the guard of
+each before it writes that class. When a guard can't be changed, the registrar ends, and the next one
+compares all facts.
 
 **A class that isn't loaded contradicts nothing**, unlike one that is loaded without a superclass. Its
 caller can be loaded first, and the first use of the class loads it. When there is no such module on
@@ -49,6 +51,7 @@ worst that changes a guard for a fact that nobody relies on any more.
     recorded/1,
     chain_changes/2,
     getters_change/2,
+    class_funs_change/2,
     class_side_changed/1,
     check_class_side/0
 ]).
@@ -245,6 +248,41 @@ getters_change(Class, New) ->
             lists:member(Selector, New) orelse broken({getter, Class, Selector}, no_getter)
         end,
         rows({getter, Class})
+    ).
+
+-doc """
+`Class` is about to be published with funs for the class-side selectors `Selectors`, which run
+instead of a compiled method of `Class` or of a class above it, also for the classes below `Class`.
+""".
+-spec class_funs_change(atom(), [atom()]) -> ok.
+class_funs_change(_Class, []) ->
+    ok;
+class_funs_change(Class, Selectors) ->
+    funs_shadow(Class, Selectors, [], #{}).
+
+%% `Below`: the modules of the classes from `Class` up to the one with the funs, whose own compiled
+%% methods still win.
+-spec funs_shadow(atom(), [atom()], [module()], #{atom() => true}) -> ok.
+funs_shadow(Class, _Selectors, _Below, Seen) when is_map_key(Class, Seen) ->
+    ok;
+funs_shadow(Class, Selectors, Below, Seen) ->
+    lists:foreach(
+        fun({_, {Selector, Module, Fun}}) ->
+            lists:member(Selector, Selectors) andalso not lists:member(Module, Below) andalso
+                broken({class_side, Class, Selector, Module, Fun}, class_fun)
+        end,
+        rows({class_side, Class})
+    ),
+    lists:foreach(
+        fun(Sub) ->
+            SubModules =
+                case beamtalk_class_metadata:lookup_module(Sub) of
+                    {ok, Module} -> [Module];
+                    not_found -> []
+                end,
+            funs_shadow(Sub, Selectors, SubModules ++ Below, Seen#{Class => true})
+        end,
+        beamtalk_class_metadata:match_subclasses(Class)
     ).
 
 -doc """

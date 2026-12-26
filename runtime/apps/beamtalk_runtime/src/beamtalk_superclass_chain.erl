@@ -99,7 +99,7 @@ set(Name) ->
 set_below(Name, Superclasses) ->
     case encode(Superclasses) of
         undefined ->
-            ok;
+            beamtalk_class_assumptions:chain_changes(Name, undefined);
         Chain ->
             ok = beamtalk_class_assumptions:chain_changes(Name, Chain),
             ok = persistent_term:put(key(Name), Chain),

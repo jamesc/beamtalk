@@ -383,12 +383,15 @@ handle_info(_Message, State) ->
     {noreply, State}.
 
 %% A request that raises (a definition that is not well formed) is its caller's error. It
-%% must not take the registrar down with the requests that wait behind it.
+%% must not take the registrar down with the requests that wait behind it. A guard that did not
+%% change must (BT-7120): compiled code would go on with what is no longer so.
 -spec handle(request()) -> term().
 handle(Request) ->
     try
         run(Request)
     catch
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Class registrar request failed", #{
                 request => request_name(Request),

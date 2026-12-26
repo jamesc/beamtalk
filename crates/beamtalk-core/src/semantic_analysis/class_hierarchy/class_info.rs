@@ -396,8 +396,8 @@ pub struct ClassInfo {
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
     /// The instance methods that the compiler generated to answer the slot of the same name (BT-7120).
-    /// Own-class only. Codegen reads such a slot of an instance of another class directly while no
-    /// class has changed, so a getter that gives way to a written method is a change of the surface,
+    /// Own-class only. Codegen reads such a slot of an instance of another class directly while
+    /// that class has not changed, so a getter that gives way to a written method is a change of the surface,
     /// though the selector stays. Published as `'slot_getters'` in `__beamtalk_meta/0`.
     #[cfg_attr(feature = "serde", serde(default))]
     pub slot_getters: Vec<EcoString>,

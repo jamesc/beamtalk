@@ -38,10 +38,13 @@ nothing runs.
 %% For `beamtalk_class_assumptions_tests` and `beamtalk_class_guard_parallel_model_tests`
 -export([teardown/1]).
 
+%% Four tests, so that each keeps within the 5 seconds of a test on a busy machine: a load of a module
+%% waits for every scheduler, and 65 cases that take 1.3 seconds alone took 13 there.
 sequential_test_() ->
-    {setup, fun ?MODEL:setup/0, fun teardown/1, fun() ->
-        beamtalk_test_model:check(sequential, ?MODULE, #{cases => 65})
-    end}.
+    {setup, fun ?MODEL:setup/0, fun teardown/1, [
+        fun() -> beamtalk_test_model:check(sequential, ?MODULE, #{cases => 16}) end
+     || _ <- lists:seq(1, 4)
+    ]}.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
 %% property is in `beamtalk_class_guard_parallel_model_tests`.

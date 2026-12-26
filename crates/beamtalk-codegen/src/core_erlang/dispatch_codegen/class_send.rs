@@ -569,7 +569,7 @@ impl CoreErlangGenerator {
     /// is present, else the dynamic `class_send` fallback. `fun_arity` is the
     /// arity of the function the key names (`ClassSelf` included, except for
     /// a constructor key's `new/0`, BT-4409). With a `fact` that the module may rely on
-    /// (BT-7120, `class_assumptions`), nothing is read until a class of the node changes.
+    /// (BT-7120, `class_assumptions`), nothing is read until the guard of that class changes.
     #[allow(clippy::too_many_arguments)] // One shape, three hit kinds: the parts are all distinct.
     fn keyed_static_send_doc(
         &mut self,

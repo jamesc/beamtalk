@@ -42,6 +42,10 @@ facts_test_() ->
             {"the facts are lost", fun facts_lost/0},
             {"the registrar doesn't answer", fun no_registrar/0},
             {"a change between the comparison and the guard", fun change_while_recording/0},
+            {"superclasses that no atom can hold", fun chain_too_long/0},
+            {"a fun over a compiled class method", fun fun_over_compiled/0},
+            {"somebody else loaded the guard", fun foreign_guard/0},
+            {"a guard that can't be changed", fun stuck_guard/0},
             {"changes while callers run", {timeout, 30, fun races/0}}
         ]}}.
 
@@ -172,16 +176,106 @@ refused() ->
     ?assertNot(changed('ClassFactsFx')),
     ?assertMatch(
         {error, #beamtalk_error{}},
-        beamtalk_class_builder:register(#{
-            className => 'ClassFactsFx',
-            superclassRef => 'Object',
-            moduleName => 'bt@class_facts_fx',
-            meta => #{
-                class => 'ClassFactsFx', module_abi => 1, superclass => 'Object', fields => []
-            }
-        })
+        register_compiled(1, 'Object')
     ),
     ?assert(changed('ClassFactsFx')).
+
+register_compiled(ModuleAbi, Superclass) ->
+    beamtalk_class_builder:register(#{
+        className => 'ClassFactsFx',
+        superclassRef => Superclass,
+        moduleName => 'bt@class_facts_fx',
+        meta => #{
+            class => 'ClassFactsFx',
+            module_abi => ModuleAbi,
+            superclass => Superclass,
+            fields => []
+        }
+    }).
+
+%% The class wasn't loaded when the fact was recorded, and then comes with other superclasses.
+chain_too_long() ->
+    [Upper, Lower] = [list_to_atom([C | lists:duplicate(130, $x)]) || C <- "UL"],
+    ok = beamtalk_class_assumptions:record([{chain, 'ClassFactsFx', ?CHAIN}]),
+    ?assertNot(changed('ClassFactsFx')),
+    try
+        {ok, []} = ?MODEL:build(Upper, 'Object', #{}),
+        {ok, []} = ?MODEL:build(Lower, Upper, #{}),
+        %% A compiled class: one of funs changes its guard because it has no module.
+        {ok, 'ClassFactsFx'} = register_compiled(beamtalk_module_abi:abi(), Lower),
+        ?assertEqual(undefined, beamtalk_superclass_chain:of_class('ClassFactsFx')),
+        ?assert(changed('ClassFactsFx'))
+    after
+        [beamtalk_class_registrar:remove(C) || C <- ['ClassFactsFx', Lower, Upper]]
+    end.
+
+%% `B` inherits `alpha`. While the guard of `B` still says `false`, no send may run the fun.
+fun_over_compiled() ->
+    Compiled = send_alpha(),
+    {Builder, Ref} = guards_locked(
+        fun() -> ?MODEL:build(?A, 'Object', #{alpha => 1}) end,
+        fun() -> ?assertEqual({false, Compiled}, {changed(), send_alpha()}) end
+    ),
+    receive
+        {'DOWN', Ref, process, Builder, Reason} -> ?assertEqual(normal, Reason)
+    end,
+    ?assertEqual({true, {?A, alpha, {'fun', 1}, ?B}}, {changed(), send_alpha()}).
+
+send_alpha() ->
+    beamtalk_message_dispatch:send(beamtalk_class_object:new(?B), alpha, []).
+
+%% `Check` runs while the registrar, in a change made by `Change`, waits to load a guard.
+guards_locked(Change, Check) ->
+    {ok, Changer} = beamtalk_fifo_lock:with_lock(beamtalk_class_guard, infinity, fun() ->
+        Changer = spawn_monitor(Change),
+        ok = beamtalk_test_wait:until(fun loads_a_guard/0),
+        _ = Check(),
+        Changer
+    end),
+    Changer.
+
+%% The version before it is old then, and nothing can be loaded over that.
+foreign_guard() ->
+    ok = load_foreign_guard(),
+    ok = beamtalk_class_registrar:remove(?B),
+    ?assert(changed()).
+
+%% With a process in the old version it stays. The registrar must not go on, and its caller must not
+%% take the change for made.
+stuck_guard() ->
+    ok = load_foreign_guard(),
+    Guard = beamtalk_class_guard:name(?B),
+    {Inside, Ref} = spawn_monitor(fun() -> Guard:stay() end),
+    try
+        ok = beamtalk_test_wait:until(fun() ->
+            process_info(Inside, current_function) =:= {current_function, {Guard, stay, 0}}
+        end),
+        ok = load_foreign_guard(),
+        ?assertExit(
+            {guard_not_loaded, [{Guard, not_purged}]},
+            beamtalk_class_registrar:handle_call({remove, ?B}, {self(), make_ref()}, no_state)
+        ),
+        ?assert(is_process_alive(Inside))
+    after
+        exit(Inside, kill)
+    end,
+    receive
+        {'DOWN', Ref, process, Inside, _} -> ok
+    end,
+    %% A new registrar compares the facts again.
+    ok = beamtalk_class_registrar:remove(?B),
+    ?assert(changed()).
+
+load_foreign_guard() ->
+    Guard = beamtalk_class_guard:name(?B),
+    Guard = beamtalk_test_module:load(
+        io_lib:format(
+            "-module('~ts').\n-export([changed/0, stay/0]).\nchanged() -> false.\n"
+            "stay() -> receive stop -> ok end.\n",
+            [Guard]
+        )
+    ),
+    ok.
 
 %% Found by the parallel model: `beamtalk_class_shadow_flags:mark_ready/0` compares outside the
 %% registrar. When a module that records is about to load the guard, such a change must not find the
@@ -190,26 +284,19 @@ change_while_recording() ->
     {ok, []} = ?MODEL:load(?C, 1, ?B),
     ok = beamtalk_test_class_guard:forget([?C]),
     Fact = {class_side, ?C, alpha, bt6614_side_a, class_alpha},
-    Lock = {beamtalk_class_guard, self()},
-    true = global:set_lock(Lock, [node()]),
-    {Recorder, Ref} = spawn_monitor(fun() -> ok = beamtalk_class_assumptions:record([Fact]) end),
-    try
-        ok = beamtalk_test_wait:until(fun loads_a_guard/0),
-        ok = beamtalk_test_class_row:install_class_fun(?C, alpha, fun(_Self) -> new end)
-    after
-        true = global:del_lock(Lock, [node()])
-    end,
+    {Recorder, Ref} = guards_locked(
+        fun() -> ok = beamtalk_class_assumptions:record([Fact]) end,
+        fun() ->
+            ok = beamtalk_test_class_row:install_class_fun(?C, alpha, fun(_Self) -> new end)
+        end
+    ),
     receive
         {'DOWN', Ref, process, Recorder, Reason} -> ?assertEqual(normal, Reason)
     end,
     ?assert(changed(?C)).
 
-%% It waits for the lock under which guards are loaded.
 loads_a_guard() ->
-    {current_stacktrace, Frames} = process_info(
-        whereis(beamtalk_class_registrar), current_stacktrace
-    ),
-    lists:any(fun({Module, _, _, _}) -> Module =:= global end, Frames).
+    lists:member(whereis(beamtalk_class_registrar), beamtalk_fifo_lock:queue(beamtalk_class_guard)).
 
 registrar_restarts() ->
     %% White-box: what a registrar leaves that is killed after it wrote a row.

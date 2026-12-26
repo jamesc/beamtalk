@@ -570,6 +570,7 @@ publish_with(
         true -> beamtalk_class_shadow_flags:set(runtime_fun, Name);
         false -> ok
     end,
+    ok = beamtalk_class_assumptions:class_funs_change(Name, maps:keys(Funs)),
     insert_row(Row),
     _ = AfterInsert(Row),
     case HasFuns of

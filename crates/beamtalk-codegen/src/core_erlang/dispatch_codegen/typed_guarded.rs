@@ -1043,8 +1043,8 @@ impl CoreErlangGenerator {
     /// class that left its module (BT-7099): its old module would still answer,
     /// with the old code.
     ///
-    /// A generated getter of another class is read from the instance while no class has changed
-    /// ([`Self::slot_read_doc`]).
+    /// A generated getter of another class is read from the instance while its class has
+    /// not changed ([`Self::slot_read_doc`]).
     fn tagged_direct_call(
         &mut self,
         tagged: &TypedTaggedTarget,

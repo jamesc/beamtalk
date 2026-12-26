@@ -145,14 +145,14 @@ What loading and changing classes costs, against reads in place, on fresh nodes 
 
 | | Before | After |
 |---|--:|--:|
-| Start of the runtime and the standard library (ms) | 271 | 287 |
-| Load of a package of 200 classes (ms) | 378 | 419 |
-| Load of a package of 2,000 classes (ms) | 8514 | 9955 |
-| Memory for 200 / 2,000 classes (MB) | 11.1 / 128.2 | 12.0 / 136.4 |
+| Start of the runtime and the standard library (ms) | 267 | 282 |
+| Load of a package of 200 classes (ms) | 374 | 412 (+10 %) |
+| Load of a package of 2,000 classes (ms) | 8248 | 9599 (+16 %) |
+| Memory for 200 / 2,000 classes (MB) | 11.1 / 128.2 | 12.1 / 136.4 |
 | Reload of a class (ms) | 4.0 | 4.2 |
 | `ClassBuilder`: define / redefine / remove (µs) | 43 / 811 / 52 | 47 / 838 / 58 |
 
-Three real packages, medians of 11 fresh nodes. The start is the same code in each, so its difference is 11 to 21 ms.
+Three real packages, medians of 11 fresh nodes. The start is the same code in each, so its difference, 11 to 21 ms here, is noise around the 15 ms above.
 
 | Package | Classes | Load before (ms) | After | Memory before (MB) | After |
 |---|--:|--:|--:|--:|--:|

@@ -129,24 +129,40 @@ wanted(Classes) ->
 %% otherwise load the second version twice.
 -spec load(fun(() -> [{module(), boolean(), term()}])) -> ok.
 load(Wanted) ->
-    global:trans(
-        {?MODULE, self()},
-        fun() ->
-            Guards = Wanted(),
-            ok = code:atomic_load([
-                {Guard, atom_to_list(Guard), beam(Guard, Changed)}
-             || {Guard, Changed, _} <- Guards
-            ]),
-            _ = [
-                ?LOG_DEBUG("A class changed, code that relied on it looks it up from here on", #{
-                    guard => Guard, reason => Why, domain => [beamtalk, runtime]
-                })
-             || {Guard, true, Why} <- Guards
-            ],
-            ok
-        end,
-        [node()]
-    ).
+    Loaded = beamtalk_fifo_lock:with_lock(?MODULE, infinity, fun() ->
+        Guards = Wanted(),
+        ok = load_all([
+            {Guard, atom_to_list(Guard), beam(Guard, Changed)}
+         || {Guard, Changed, _} <- Guards
+        ]),
+        _ = [
+            ?LOG_DEBUG("A class changed, code that relied on it looks it up from here on", #{
+                guard => Guard, reason => Why, domain => [beamtalk, runtime]
+            })
+         || {Guard, true, Why} <- Guards
+        ],
+        ok
+    end),
+    case Loaded of
+        {ok, ok} -> ok;
+        {error, Reason} -> exit({guard_not_loaded, Reason})
+    end.
+
+%% It fails when somebody else loaded a guard: the version before it is old then. Where a process
+%% still runs that version, nobody may go on as if the guard had changed. This exit ends the
+%% registrar (`beamtalk_class_registrar:handle/1`), and the next one compares all facts.
+-spec load_all([{module(), file:filename(), binary()}]) -> ok.
+load_all(Beams) ->
+    case code:atomic_load(Beams) of
+        ok ->
+            ok;
+        {error, _} ->
+            _ = [code:soft_purge(Guard) || {Guard, _, _} <- Beams],
+            case code:atomic_load(Beams) of
+                ok -> ok;
+                {error, Reason} -> exit({guard_not_loaded, Reason})
+            end
+    end.
 
 %% The template under the name `Guard`. The atoms are written as OTP did before 28, with a positive
 %% count and one byte for each length, which every OTP reads.
