@@ -21,7 +21,8 @@
 //! written before the `^` keep their values.
 //!
 //! A `^` that is the input's whole last statement already ends it where it
-//! stands, so it keeps its bare-value lowering. A `^` held in a closure
+//! stands, so the statement is compiled as its value
+//! ([`CoreErlangGenerator::repl_answered_expr`]). A `^` held in a closure
 //! (`b := [:x | ^x]`) is never one of the eval's: the closure may run in a
 //! later input, after this eval has ended, where no catch is left. It answers
 //! its value where it stands, and the REPL check rejects one in a loop body,
@@ -127,6 +128,22 @@ impl CoreErlangGenerator {
             .returns
             .get(&span)
             .copied()
+    }
+
+    /// The expression the REPL statement `stmt` answers: the value of a `^` that
+    /// is the input's whole last statement, or `stmt` itself. Such a `^` has
+    /// nothing to leave, so the statement is its value. Compiled as a `^`, a
+    /// construct's `{Value, Bindings}` tuple was cut to its value and the names
+    /// it writes were lost (`^[n := 1. true] value`).
+    pub fn repl_answered_expr<'e>(&self, stmt: &'e Expression) -> &'e Expression {
+        match stmt.unwrap_parens() {
+            Expression::Return { value, span, .. }
+                if self.repl_return_statement(*span).is_none() && !fault!(ReplReturnKept) =>
+            {
+                value
+            }
+            _ => stmt,
+        }
     }
 
     /// The token the REPL `^` at `span` throws to: the eval's, when `span` is

@@ -237,6 +237,9 @@ mod registry {
         /// needs a prelude outside the operand sites (a cascade's receiver) is
         /// compiled as one closed document.
         ReplCascadeClosed,
+        /// BT-7152: the `^` of the prompt's last statement is compiled as a `^`
+        /// and not as its value, so a construct under it loses its bindings map.
+        ReplReturnKept,
         /// BT-7162: a lookup's receiver and key are rendered into its tuple's
         /// document, where the versions they mint end (`StateEffectEscapesExpression`).
         LookupOperandsInTuple,

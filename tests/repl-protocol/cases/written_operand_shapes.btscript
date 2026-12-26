@@ -38,6 +38,25 @@ g value: 1
 ([wd := 1. 5] value) match: [5 -> 8; _ -> 0]
 // => 8
 
+// A `^` over a construct keeps the variable it writes.
+^(b > 0) ifTrue: [we := 7. 3]
+// => 3
+
+we
+// => 7
+
+^[wf := 8. true] value
+// => true
+
+wf
+// => 8
+
+^#(1, 2) collect: [:e | wg := e]
+// => [1,2]
+
+wg
+// => 2
+
 // List operations whose block writes, as an assigned value and nested.
 z := 5. #(1) flatMap: [:e | #(2) flatMap: [:f | z := f. #(f)]]. z
 // => 2

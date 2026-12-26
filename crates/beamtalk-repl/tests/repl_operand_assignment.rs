@@ -481,6 +481,8 @@ const OVER_A_CASCADE: &[&str] = &[
     "y := (#) printString size; negated",
     "5 max: 1; min: (#) printString size",
     "y := 5 negated; min: (#) printString size",
+    "^#",
+    "^(#) printString size; negated",
 ];
 
 /// BT-7152, BT-7182: what an operand of a cascade writes is there after the cascade,
@@ -511,6 +513,48 @@ fn cascades_over_an_operand_that_writes_a_binding_compile() {
         assert!(reported >= 10, "only {reported} are reported");
     }
     check_with("cascade", known, &inputs);
+}
+
+/// BT-7152: the `^` of an input's last statement has nothing to leave, so the input
+/// is compiled as its value and keeps the names that a construct there writes.
+#[test]
+fn a_returned_construct_is_compiled_as_the_construct() {
+    let known = &["w", "y"];
+    let (mut compared, mut reported) = (0, 0);
+    let constructs = CONSTRUCTS.iter().chain(MATCHES).chain(WRITING_OPERANDS);
+    for construct in constructs {
+        for frame in ["#", "(#) size", "#[(#), y]"] {
+            let plain = frame.replacen('#', construct, 1);
+            // The same length, so that every span and line is the same.
+            let returned = generate(&format!("^{plain}\n"), "same", known);
+            if returned == Ok(None) {
+                continue;
+            }
+            assert_eq!(
+                returned,
+                generate(&format!(" {plain}\n"), "same", known),
+                "{plain}"
+            );
+            compared += 1;
+            let kept = with_fault(Fault::ReplReturnKept, || {
+                generate(&format!("^{plain}\n"), "same", known)
+            });
+            reported +=
+                usize::from(matches!(kept, Err(e) if e.contains("ConstructCarrierInPlace")));
+        }
+    }
+    assert!(compared >= 40, "only {compared} are accepted");
+    if cfg!(debug_assertions) {
+        assert!(reported >= 10, "only {reported} are reported");
+    }
+    // An assignment under `^` is one in value position, with names of its own.
+    let assigned: Vec<String> = WRITING_OPERANDS
+        .iter()
+        .map(|construct| format!("^v := {construct}\n"))
+        .filter(|input| generate(input, "accepted", known) != Ok(None))
+        .collect();
+    assert!(assigned.len() >= 5, "only {} are accepted", assigned.len());
+    check_with("returned", known, &assigned);
 }
 
 /// Reduced programs of BT-7152, BT-7182 and BT-7193, whose lowering the verifier

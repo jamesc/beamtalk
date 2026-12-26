@@ -20,6 +20,7 @@ from lang import BtError, Interp, TooBig, Unknown, lit, render, show
 HEAD = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n"
 KINDS = {"V": "Value", "C": "Object", "A": "Actor", "F": "Actor", "T": "TestCase"}
 FIELDS = "FT"  # the kinds whose variables are fields: `self.x`
+LIVE = "F"  # those whose kept blocks see the fields of when they run; a TestCase is a value, whose block has its own `self`
 HELP = """  {c}inc: v => v + 1
 
   {c}ap: blk :: Block => blk value
@@ -324,7 +325,7 @@ def compare(out, bt, progs, prompt, typed, kinds):
             wrong = {}
             groups = collections.defaultdict(list)
             for w, v in got.items():
-                e = ex[w[0] in FIELDS]
+                e = ex[w[0] in LIVE]
                 if type(v) is tuple and v[0] == "?":
                     msgs = {x[2] for x in got.values() if type(x) is tuple and x[0] == "!"}
                     if v[2] in msgs: continue
@@ -343,7 +344,7 @@ def compare(out, bt, progs, prompt, typed, kinds):
         if not REJECT.search(m) and not raised: diffs.append((i, 0, "", "", {k: ("rejected", None, m)}))
     count = collections.Counter()
     for (w, i, j) in res:
-        e = expected(progs[i], INPUTS[j], LOCALS) if w[0] in FIELDS else expected(progs[i], INPUTS[j])
+        e = expected(progs[i], INPUTS[j], LOCALS) if w[0] in LIVE else expected(progs[i], INPUTS[j])
         count[w, "all"] += 1; count[w, "reference"] += e is not None
     return progs, count, b.rejected, diffs, missing
 

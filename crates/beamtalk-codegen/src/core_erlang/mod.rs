@@ -627,7 +627,18 @@ impl CoreErlangGenerator {
                     // (`classify_*_body_expr`'s early-return handling,
                     // `generate_class_method_return`), so a carrier reaching this
                     // arm is a codegen error, not a tuple value
-                    // (`return_threading_construct` pins it per frame).
+                    // (`return_threading_construct` pins it per frame). At the
+                    // prompt's root the value is compiled in place of the `^`
+                    // (`repl_answered_expr`); here the names it writes are lost.
+                    if self.is_repl_unpack_site(*span)
+                        && self.producer_locals_at_site(value).is_some()
+                    {
+                        self.report_threaded_ir_verify_errors(
+                            &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: *span }],
+                            "a construct under the `^` of a REPL input's last statement",
+                            *span,
+                        );
+                    }
                     self.generate_expression(value)
                 }
             }
