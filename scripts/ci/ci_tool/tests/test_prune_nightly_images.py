@@ -65,11 +65,17 @@ class PruneNightlyImages(unittest.TestCase):
 
     def test_a_refusal_is_said_and_fails(self):
         one = [image(1, "nightly-a"), image(2, "nightly-b")]
-        for answers in ({"kind": DENIED}, {"listing": DENIED}, {"delete": DENIED}):
+        for answers in ({"kind": DENIED}, {"listing": DENIED}):
             with self.subTest(answers):
                 code, text, _, _ = prune(one, "--keep", "1", **answers)
                 self.assertNotEqual(code, 0)
                 self.assertIn("::warning::could not delete old nightly images", text)
+
+    def test_one_that_cannot_be_deleted_does_not_keep_the_others(self):
+        code, text, deleted, _ = prune([image(n, f"nightly-{n}") for n in (1, 2, 3)], "--keep", "1", delete=DENIED)
+        self.assertNotEqual(code, 0)
+        self.assertEqual([path.rsplit("/", 1)[1] for path in deleted], ["2", "1"])
+        self.assertEqual(text.count("::warning::could not delete p:nightly-"), 2)
 
     def test_one_that_is_gone_already_is_fine(self):
         one = [image(1, "nightly-a"), image(2, "nightly-b")]
