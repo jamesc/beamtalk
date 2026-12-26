@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Reduces a program that run.py reported: reduce.py SEED [--size K] [--bt PATH] [--typed]."""
-import argparse, copy, os, sys
+"""Reduces a program that run.py reported: reduce.py SEED [--size K] [--bt PATH]."""
+import argparse, copy, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import Gen, INPUTS, LOCALS
 from lang import TooBig, render
-from run import compare, expected
+from run import compare, expected, typed
 
 SIMPLE = [("lit", 0), ("lit", True), ("lit", ""), ("list", []), ("lit", None)]
 
@@ -46,12 +46,12 @@ def signature(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("seed", type=int); ap.add_argument("--size", type=int, default=3)
-    ap.add_argument("--bt", default="beamtalk"); ap.add_argument("--typed", action="store_true")
+    ap.add_argument("--bt", default="beamtalk")
     ap.add_argument("--kinds", default="VCAF"); ap.add_argument("--rounds", type=int, default=25); ap.add_argument("--batch", type=int, default=100)
     o = ap.parse_args()
-    out = f"/tmp/rp/reduce{o.seed}{o.kinds}"
+    out = tempfile.mkdtemp(prefix=f"random-programs-reduce{o.seed}-")
     prog = Gen(o.seed, o.size, o.kinds == "F").program()
-    def run(ps, kinds, prompt): return compare(out, o.bt, dict(enumerate(ps)), prompt, o.typed, kinds)[3]
+    def run(ps, kinds, prompt): return compare(out, o.bt, dict(enumerate(ps)), prompt, typed(o.seed), kinds)[3]
     first = run([prog], o.kinds, o.kinds != "F")
     if not first: sys.exit("no difference")
     want = signature(first[0]); ks = "".join(sorted({w[0] for w, _, _ in want for w in w.split()}))

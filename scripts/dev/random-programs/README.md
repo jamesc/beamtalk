@@ -22,7 +22,7 @@ python3 scripts/dev/random-programs/reduce.py SEED           # slow; the last li
 
 With debug assertions on, a failed check of the ThreadedIr verifier ends the compiler, and shows up as `verify found` or `Compiler port exited unexpectedly` even where a release gives the right answer.
 
-The seed of a program is its number, so `--seed 558 --count 1` runs program 558 again.
+The seed of a program is its number, so `--seed 558 --count 1` runs program 558 again. Programs 100–199, 300–399 and so on declare the types of their parameters.
 
 ## Checking the checker
 
@@ -33,6 +33,6 @@ Against the 0.9.0 release, `run.py --no-prompt --seed 0 --count 600` finds both 
 
 ## Reading the output
 
-Each `DIFF` gives the program, the expected answer and the ways that answered something else. A wrong answer is a bug in the compiler, the runtime or `lang.py`: reduce it and run the few lines by hand. A `rejected` line with an internal text (`code generation error`, `verify found`) is a compiler bug that the user at least sees; BT-7152 and BT-7162 list known ones. The summary counts the documented restrictions that programs hit.
+Each `DIFF` gives the program, the expected answer and the ways that answered something else. A wrong answer is a bug in the compiler, the runtime or `lang.py`: reduce it and run the few lines by hand. A `rejected` line with an internal text (`code generation error`, `verify found`) is a compiler bug that the user at least sees; BT-7152 and BT-7162 list known ones. `MISSING` means that results never came, because a program hung, ended the run or did not build: look in the directory it names. The summary counts the documented restrictions that programs hit.
 
 400 programs, prompt included, take about a minute with `--jobs 3` on 4 cores.

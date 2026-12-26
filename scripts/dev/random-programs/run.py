@@ -32,6 +32,9 @@ HELP = """  {c}inc: v => v + 1
 GROUP = 20
 
 
+def typed(i): return i // 100 % 2 == 1  # every other hundred programs declare the types of their parameters
+
+
 def uses_self(n): return n == ("self",) or isinstance(n, (tuple, list)) and any(uses_self(x) for x in n)
 def has_ret(n): return isinstance(n, (tuple, list)) and (len(n) == 2 and n[0] == "ret" or any(has_ret(x) for x in n))
 
@@ -112,7 +115,7 @@ class Batch:
         open(src + "/main.bt", "w").write(t)
 
     def build(s):
-        for round in range(60):
+        while True:  # each round takes at least one method out
             s.write()
             rc, out, err = s.sh(["build", "--no-warnings", "--format", "json"], s.dir + "/d")
             if rc == 0: return True
@@ -144,11 +147,17 @@ class Batch:
             if not bad and m:  # an error that names only the file
                 key = s.isolate([k for _, _, k in s.lines.get(m[1], ())])
                 if key: s.rejected[key] = m[2]; s.live.discard(key); bad = 1
+            m = re.search(r"Error compiling \S*bt@rp@(\w+)\.core: ", err)
+            if not bad and m:  # Core Erlang that does not compile: it names the method, or only the module
+                keys = [k for _, _, k in s.lines.get(m[1] + ".bt", ()) if k in s.live]
+                e = re.search(rf"bt@rp@{m[1]}: ([^\n]*)", err)
+                q = e and re.search(r"'p(\d+):", e[1])
+                key = next((k for k in keys if q and k[1] == int(q[1])), None) or s.isolate(keys)
+                if key: s.rejected[key] = "Core Erlang does not compile: " + (e[1] if e else ""); s.live.discard(key); bad = 1
             if not bad:
                 open(s.dir + "/build.err", "w").write(out + "\n" + err)
                 print(f"{s.dir}: build fails without a place in a program, see build.err", file=sys.stderr)
                 return False
-        return False
 
     def isolate(s, keys):
         """One of `keys` (programs of one class) that does not build without the others, by halving."""
@@ -197,7 +206,8 @@ class Batch:
         if "Reconnect failed" in out:
             del chunks[-1]
             print(f"DIFF the workspace died in this input\n  {lines[len(chunks)]}", flush=True)
-        elif len(chunks) < len(lines): print(f"{s.dir}/p: {len(chunks)} answers for {len(lines)} inputs", file=sys.stderr)
+        if len(chunks) < len(lines): print(f"{s.dir}/p: {len(chunks)} answers for {len(lines)} inputs", file=sys.stderr)
+        s.asked = [t for t in tags if t and t != "skip"]
         r, bad = {}, False
         for t, ch in zip(tags, chunks):
             ls = [l for l in ch.split("\n") if l]
@@ -235,7 +245,7 @@ def closure_return(n, inside=False):
 
 
 def job(a):
-    out, bt, ids, size, prompt, typed, kinds = a
+    out, bt, ids, size, prompt, types, kinds = a
     progs = {}
     for i in ids:
         p = Gen(i, size, kinds == "F").program()
@@ -244,7 +254,7 @@ def job(a):
                 expected(p, inp); expected(p, inp, LOCALS)
         except TooBig: continue
         progs[i] = p
-    return compare(out, bt, progs, prompt, typed, kinds)
+    return compare(out, bt, progs, prompt, types, kinds)
 
 
 def compare(out, bt, progs, prompt, typed, kinds):
@@ -256,6 +266,9 @@ def compare(out, bt, progs, prompt, typed, kinds):
         if b.build():
             res.update(b.run_built(False)); res.update(b.run_built(True))
         if pf: res.update(pf.result())
+    # Results that never came: a hang, a crash that ended the run, or a build that failed.
+    asked = [(k + o, i, j) for o in "do" for k, i in sorted(b.live) for j in range(len(INPUTS))] + (b.asked if pf else [])
+    missing = [t for t in asked if t not in res]
     diffs = []
     for i, p in progs.items():
         for j, inp in enumerate(INPUTS):
@@ -285,7 +298,7 @@ def compare(out, bt, progs, prompt, typed, kinds):
     for (w, i, j) in res:
         e = expected(progs[i], INPUTS[j], LOCALS) if w[0] == "F" else expected(progs[i], INPUTS[j])
         count[w, "all"] += 1; count[w, "reference"] += e is not None
-    return progs, count, b.rejected, diffs
+    return progs, count, b.rejected, diffs, missing
 
 
 def main():
@@ -299,12 +312,18 @@ def main():
     o = ap.parse_args()
     o.out = o.out or tempfile.mkdtemp(prefix="random-programs-")
     ids = [int(x) for x in open(o.ids)] if o.ids else list(range(o.seed, o.seed + o.count)); o.count = len(ids)
-    jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt and o.kinds != "F", n % 2 == 1, o.kinds)
-            for n in range((o.count + o.batch - 1) // o.batch)]
-    np = nd = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set()
+    jobs = []
+    for t in (False, True):
+        part = [i for i in ids if typed(i) == t]
+        jobs += [(f"{o.out}/{'t' if t else 'u'}{n}", o.bt, part[n:n + o.batch], o.size, not o.no_prompt and o.kinds != "F", t, o.kinds)
+                 for n in range(0, len(part), o.batch)]
+    np = nd = lost = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set()
     with cf.ProcessPoolExecutor(o.jobs) as ex:
-        for progs, count, rejected, diffs in ex.map(job, jobs):
-            np += len(progs); tally += count
+        for a, (progs, count, rejected, diffs, missing) in zip(jobs, ex.map(job, jobs)):
+            np += len(progs); tally += count; lost += len(missing)
+            for w in sorted({t[0] for t in missing}):
+                ts = [t for t in missing if t[0] == w]
+                print(f"\nMISSING {len(ts)} results of {w} in {a[0]}, the first of program {ts[0][1]} input {ts[0][2]}")
             for (k, i), m in rejected.items():
                 t = re.sub(r"`[^`]*`|'[^']*'|\d+", "_", m)[:110]
                 rej[k, t] += 1; ex_rej.setdefault((k, t), i)
@@ -314,7 +333,7 @@ def main():
                 if nd <= o.show:
                     print(f"\nDIFF program {i} input {j}\n  {'. '.join(render(x) for x in progs[i])}\n  expected {e}" + (f" (fields: {f})" if f != e else ""))
                     for w, v in wrong.items(): print(f"  {w}: {v}")
-    print(f"\n{np} programs, {sum(c for (_, t), c in tally.items() if t == 'all')} results, {nd} programs differ")
+    print(f"\n{np} programs, {sum(c for (_, t), c in tally.items() if t == 'all')} results, {nd} programs differ, {lost} results are missing")
     for w in sorted({w for w, _ in tally}): print(f"  results {w:2} {tally[w, 'all']:7}, of which the reference answers {tally[w, 'reference']}")
     for (k, t), c in rej.most_common(40): print(f"  rejected {c:4} {k} e.g. {ex_rej[k, t]}: {t}")
 
