@@ -67,13 +67,15 @@ impl TypeChecker {
     /// diagnostic so the user sees a likely runtime bug rather than the silent
     /// degradation to `List(Dynamic)` that [`tail_element_type`] performs.
     ///
-    /// What is left of a class (`Symbol \ #a`) is judged like the class, and a
-    /// single symbol (`#a`) is no list either.
+    /// What is left of a class (`Symbol \ #a`) is judged like the class. A
+    /// single symbol (`#a`) and a map shape (`#{#a => Integer}`) are no lists
+    /// either.
     ///
     /// Returns `None` (no diagnostic) for `List` tails — proper by construction —
-    /// and for `Dynamic`/`Union`/`Meta`/`Never`, which are too uncertain to flag
-    /// without risking noise. When a diagnostic is warranted, returns the
-    /// offending type's user-facing display name.
+    /// and for `Dynamic`, a type variable, a union, an intersection, a class
+    /// object, a recursive alias and `Never`, which are not flagged, to avoid
+    /// noise. When a diagnostic is warranted, returns the offending type's
+    /// user-facing display name.
     pub(in crate::semantic_analysis::type_checker) fn improper_cons_tail_display(
         tail_ty: &InferredType,
     ) -> Option<EcoString> {
@@ -83,8 +85,20 @@ impl TypeChecker {
                     .display_for_diagnostic()
                     .unwrap_or_else(|| class_name.clone()),
             ),
-            InferredType::Singleton { .. } => tail_ty.display_for_diagnostic(),
-            _ => None,
+            InferredType::Singleton { .. } | InferredType::Shape { .. } => {
+                tail_ty.display_for_diagnostic()
+            }
+            // Every variant is named, so that a new one is decided on here.
+            InferredType::Known { .. }
+            | InferredType::Negation { .. }
+            | InferredType::TypeVar { .. }
+            | InferredType::Union { .. }
+            | InferredType::Intersection { .. }
+            | InferredType::Meta { .. }
+            | InferredType::ProtocolMeta { .. }
+            | InferredType::AliasRef { .. }
+            | InferredType::Dynamic(_)
+            | InferredType::Never => None,
         }
     }
 

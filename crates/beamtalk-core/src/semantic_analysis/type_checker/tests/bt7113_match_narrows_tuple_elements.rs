@@ -387,8 +387,8 @@ fn what_is_left_of_a_class_is_judged_in_an_ordering_guard() {
     }
 }
 
-/// A list literal's tail must be a list, and neither a single symbol nor what
-/// is left of a `Symbol` is one.
+/// A list literal's tail must be a list, and neither what is left of a
+/// `Symbol`, a single symbol nor a map shape is one.
 #[test]
 fn what_is_left_of_a_class_is_judged_as_the_tail_of_a_list() {
     for arm in ["", "{#a, _} -> 0; "] {
@@ -398,7 +398,10 @@ fn what_is_left_of_a_class_is_judged_as_the_tail_of_a_list() {
                a: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
                  t match: [{arm}{{e, _}} -> self size: #(1 | e)] // reported\n  \
                b: e :: #a -> Integer => self size: #(1 | e) // reported\n  \
-               c -> Integer => self size: #(1 | #a) // reported\n"
+               c -> Integer => self size: #(1 | #a) // reported\n  \
+               d -> Integer => self size: #(1 | #{{\"a\" => 2}}) // reported\n  \
+               e -> Integer => self size: #(1 | #{{#a => 2}}) // reported\n  \
+               f: m :: #{{#a => Integer}} -> Integer => self size: #(1 | m) // reported\n"
         );
         assert_marked_lines(&source, &diags_beside(&[], &source, false));
     }
