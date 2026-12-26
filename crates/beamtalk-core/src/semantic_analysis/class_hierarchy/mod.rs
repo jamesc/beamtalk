@@ -1045,10 +1045,13 @@ impl ClassHierarchy {
     }
 
     /// Unlinks each class of `module` whose superclass is written `pkg@Name`
-    /// from a `Name` not known to be `pkg`'s: it is linked to `pkg@Name`,
-    /// which names no class here, so nothing is inherited from `Name`
-    /// (BT-7188). The runtime checks the package when the class is registered.
+    /// from a `Name` of another package: it is linked to `pkg@Name`, which
+    /// names no class here, so nothing is inherited from `Name` (BT-7188).
     /// The sealed-rule errors in `diagnostics` are reported again to match.
+    ///
+    /// A `Name` with no package keeps the link: the runtime counts it as the
+    /// root package's, or as that of the class it replaced, so it may well be
+    /// `pkg`'s, and its kind decides how the subclass is compiled.
     ///
     /// Call once every class of the other files is in.
     pub(in crate::semantic_analysis) fn unlink_superclasses_of_other_packages(
@@ -1063,11 +1066,7 @@ impl ClassHierarchy {
                 continue;
             };
             let name = superclass.name.as_str();
-            // A superclass-index stub says nothing of its package.
-            let describes = self.classes.get(name).is_none_or(|held| {
-                held.is_superclass_index_stub() || self.is_class_of_package(name, &package.name)
-            });
-            if describes {
+            if !self.qualified_ref_names_other_class(name, Some(&package.name)) {
                 continue;
             }
             let before = self.sealed_rule_errors(class, stdlib_mode);
@@ -1099,7 +1098,15 @@ impl ClassHierarchy {
         stdlib_mode: bool,
     ) -> Option<Diagnostic> {
         let superclass = class.superclass.as_ref()?;
-        let super_info = self.classes.get(&self.superclass_link(class)?)?;
+        let link = self.superclass_link(class)?;
+        // The seal of a `Name` not known to be `pkg`'s is left to the runtime,
+        // which checks it after the package when the class is registered.
+        if let Some(package) = &class.superclass_package
+            && !self.is_class_of_package(&link, &package.name)
+        {
+            return None;
+        }
+        let super_info = self.classes.get(&link)?;
         if super_info.can_be_subclassed() {
             return None;
         }

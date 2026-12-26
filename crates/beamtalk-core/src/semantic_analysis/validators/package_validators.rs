@@ -575,9 +575,10 @@ mod tests {
         }
     }
 
-    /// BT-7188: the inherited rules of `pkg@Name subclass:` are `Name`'s only
-    /// when it is `pkg`'s. Otherwise the class is judged as one whose
-    /// superclass the compiler has never heard of.
+    /// BT-7188: `pkg@Name subclass:` takes nothing from a `Name` of another
+    /// package: the class is judged as one whose superclass the compiler has
+    /// never heard of. A `Name` with no package may be `pkg`'s, so only its
+    /// seal is left to the runtime.
     #[test]
     fn a_superclass_not_known_to_be_of_the_package_is_not_followed() {
         let classes = parse_bt(
@@ -621,13 +622,42 @@ mod tests {
             let bare = format!("{superclass} subclass: {rest}\n");
             let qualified = format!("json@{bare}");
             let unheard = findings(&qualified, None, false);
-            for package in [None, Some("dep")] {
-                assert_eq!(findings(&qualified, package, true), unheard, "{qualified}");
-            }
+            assert_eq!(
+                findings(&qualified, Some("dep"), true),
+                unheard,
+                "{qualified}"
+            );
+            // With no package, all but the seal is as for the bare name.
+            let mut bare_of_none = findings(&bare, None, true);
+            bare_of_none.retain(|m| !m.starts_with("Cannot subclass sealed"));
+            assert_eq!(
+                findings(&qualified, None, true),
+                bare_of_none,
+                "{qualified}"
+            );
             let of_json = findings(&qualified, Some("json"), true);
             assert_eq!(of_json, findings(&bare, Some("json"), true), "{qualified}");
             assert_ne!(of_json, unheard, "{qualified}");
         }
+    }
+
+    /// A `Value` typed at the prompt is the root package's to the runtime, so
+    /// `app@Late subclass: X` must be compiled as a value.
+    #[test]
+    fn a_superclass_with_no_package_keeps_its_kind() {
+        let infos = ClassHierarchy::extract_class_infos(&parse_bt("Value subclass: Late\n"));
+        let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+        let result = crate::semantic_analysis::analyse_full(
+            &parse_bt("app@Late subclass: X\n"),
+            crate::semantic_analysis::AnalysisContext::default()
+                .with_current_package("app")
+                .with_package(&context),
+        );
+        assert_eq!(
+            result.class_hierarchy.resolve_class_kind("X"),
+            crate::ast::ClassKind::Value
+        );
+        assert_eq!(result.diagnostics.len(), 0, "{:?}", result.diagnostics);
     }
 
     /// The same for a superclass the compiler has from the start.
