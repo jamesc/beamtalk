@@ -35,8 +35,8 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, Expression,
-    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, WellKnownSelector,
-    guard_expression_vars, guard_operator_bif,
+    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, guard_expression_vars,
+    guard_operator_bif,
 };
 use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
@@ -340,12 +340,6 @@ impl CoreErlangGenerator {
             inner_doc
         ];
         Ok(if threading.is_some() {
-            // BT-7135: marked like every other construct's `{Value, Bindings}`
-            // tuple, so the REPL's assembler unpacks a `match:` that is the
-            // whole input. Set last: lowering an arm restores its own mark.
-            if self.is_repl_mode() && !fault!(ReplMatchTupleUnmarked) {
-                self.set_repl_loop_mutated(true);
-            }
             ThreadedCarrier::new(doc).into()
         } else {
             doc.into()
@@ -409,7 +403,7 @@ impl CoreErlangGenerator {
         arms.iter().any(|arm| {
             // BT-3947 (closes BT-3875): at the REPL an arm that writes a binding
             // threads the bindings map, like a REPL conditional's arm.
-            let repl_binding_write = self.repl_match_arm_writes_bindings(&arm.body);
+            let repl_binding_write = self.repl_expression_writes_bindings(&arm.body);
             // BT-3489: a `self.field := ...` arm body. Before this, nothing
             // here matched it, so `generate_match` left `base_state` as
             // `None` and the arm compiled through plain `expression_doc`,
@@ -447,10 +441,14 @@ impl CoreErlangGenerator {
         !self.frame_producer_sites(body, false, true).is_empty()
     }
 
-    /// BT-3947: whether the arm body `body` of a REPL `match:` writes a REPL
-    /// binding, a nested construct's included: the arm is then inlined over the
-    /// bindings map (`generate_repl_arm_inline`). Never outside the REPL.
-    fn repl_match_arm_writes_bindings(&self, body: &Expression) -> bool {
+    /// BT-3947: whether `body` (a REPL `match:`'s arm, a construct's operand)
+    /// writes a REPL binding, a nested construct's included: the arm is then
+    /// inlined over the bindings map (`generate_repl_arm_inline`). Never outside
+    /// the REPL.
+    pub(in crate::core_erlang) fn repl_expression_writes_bindings(
+        &self,
+        body: &Expression,
+    ) -> bool {
         if !self.is_repl_mode() {
             return false;
         }
@@ -477,22 +475,15 @@ impl CoreErlangGenerator {
         let bare = arm.body.unwrap_parens();
         // BT-3495: a field write nested inside a `[...] value` block's own
         // statements (bare, or local-assign-wrapped) — `arm.body` alone is
-        // a `MessageSend` (`value`, zero args) here, not the field write
+        // a `MessageSend` (`value`, `value:`, …) here, not the field write
         // itself, so the checks below never see it; `match_needs_state_threading`
         // is unconditionally `false` for a value-type instance method (this
         // function's only caller), so nothing downstream catches this shape
         // either. Every statement is checked, not just the block's last one —
         // a field write buried earlier in the block is still a state
         // mutation with no way to thread through this context.
-        if let Expression::MessageSend {
-            receiver,
-            selector,
-            arguments,
-            ..
-        } = bare
-            && arguments.is_empty()
-            && matches!(selector.well_known(), Some(WellKnownSelector::Value))
-            && let Expression::Block(block) = receiver.as_ref()
+        if let Some((block, _)) =
+            beamtalk_core::semantic_analysis::block_facts::literal_block_value_send(bare)
         {
             return block
                 .body
@@ -651,7 +642,7 @@ impl CoreErlangGenerator {
             // `match:`), so the arm's value is the construct's.
             if !self.is_repl_mode() {
                 return self
-                    .lower_expression(body)
+                    .lower_dropping_state(body)
                     .map(Lowered::into_unwrapped_value);
             }
             return self.expression_doc(body);
@@ -755,7 +746,7 @@ impl CoreErlangGenerator {
         let bare_body = body.unwrap_parens();
         if self.conditional_receiver_needs_threading(body)
             || self.is_field_assignment(bare_body)
-            || self.repl_match_arm_writes_bindings(body)
+            || self.repl_expression_writes_bindings(body)
             || self.match_arm_has_producer_site(body)
             // BT-3982: an evaluated literal block that is a producer is the
             // arm's one statement, lowered by the producer.

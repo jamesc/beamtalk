@@ -8,6 +8,7 @@ Generates programs that end and touch nothing outside themselves, runs each seve
 | `Cd` `Co` | a class method |
 | `Ad` `Ao` | an actor's method |
 | `Fd` `Fo` | an actor's method whose locals are fields (`--kinds F` alone also writes fields from kept blocks) |
+| `Td` `To` | a `TestCase`'s method whose locals are fields |
 | `P` | one prompt input for each program |
 | `S` | one prompt input for each statement |
 

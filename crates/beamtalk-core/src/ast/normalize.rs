@@ -98,12 +98,12 @@
 //!
 //! # `ifFalse:ifTrue:` (BT-4991)
 //!
-//! `c ifFalse: [a] ifTrue: [b]` with two literal block arguments is
-//! `c ifTrue: [b] ifFalse: [a]`: [`desugar_if_false_if_true`] swaps the
+//! `c ifFalse: [a] ifTrue: b` with a literal block argument is
+//! `c ifTrue: b ifFalse: [a]`: [`desugar_if_false_if_true`] swaps the
 //! keywords and the arguments, so every analysis and codegen path that knows
 //! `ifTrue:ifFalse:` (inlining, narrowing, state threading, `^` handling)
-//! handles the reversed form with no code of its own. The pass marks both arm
-//! blocks ([`Block::if_false_if_true_arm`]), and nothing else sets the mark:
+//! handles the reversed form with no code of its own. The pass marks the literal
+//! arm blocks ([`Block::if_false_if_true_arm`]), and nothing else sets the mark:
 //! the restore reads it to put the send back without a record
 //! ([`written_if_false_if_true`]). So do the two places that deal with a
 //! non-Boolean receiver, for which `ifFalse:ifTrue:` is an ordinary message it
@@ -111,9 +111,12 @@
 //! type checker, which resolves it under that selector
 //! ([`as_written_if_false_if_true`]). A send built any other way, such as the
 //! `ifTrue:ifFalse:` a guard rewrite synthesises with its arms in either
-//! source order, never carries the mark. The arguments are literal blocks, so
-//! swapping them changes no evaluation order; any other argument keeps the
-//! plain send, which `Boolean` answers.
+//! source order, never carries the mark. Making a literal block runs nothing, so
+//! one literal argument is enough for the swap to change no evaluation order
+//! (BT-7184: with a variable as the other argument, `c ifFalse: [^1] ifTrue: f`
+//! was a plain send, whose `^` the prompt took for one in an escaping block).
+//! Two arguments that are both no literal keep the plain send, which `Boolean`
+//! answers: there is no block of the method in it.
 //!
 //! # A block value next to a writing block (BT-7062)
 //!
@@ -411,7 +414,7 @@ fn peel_in_scope(expr: &mut Expression, scope: PeelScope, record: &mut PeeledPar
     visit_operands_mut(expr, &mut |operand| peel_operand(operand, scope, record));
     // After the peel, so `([c]) whileTrue` has its literal receiver.
     desugar_unary_loops(expr);
-    // Before the swap, which takes two literal blocks.
+    // Before the swap, which marks the arms of the send as it then stands.
     desugar_block_value_arms(expr);
     desugar_if_false_if_true(expr);
 }
@@ -510,10 +513,12 @@ pub fn receiver_takes_inline_conditional(receiver: &Expression) -> bool {
 
 /// Whether `node` itself is an `ifFalse:ifTrue:` send
 /// [`desugar_if_false_if_true`] rewrites (a cascade's first message aside,
-/// which the caller excludes): two literal blocks without parameters (a block
-/// with parameters keeps today's run-time arity error, which the inline
-/// lowering leaves to dynamic dispatch) sent to a receiver that can take the
-/// inline lowering ([`receiver_takes_inline_conditional`]).
+/// which the caller excludes): at least one literal block, and none with
+/// parameters (a block with parameters keeps today's run-time arity error, which
+/// the inline lowering leaves to dynamic dispatch), sent to a receiver that can
+/// take the inline lowering ([`receiver_takes_inline_conditional`]). So is the
+/// send [`desugar_block_value_arms`] added for a block value, which copies the
+/// written order.
 fn is_literal_if_false_if_true(node: &Expression) -> bool {
     let Expression::MessageSend {
         receiver,
@@ -528,10 +533,22 @@ fn is_literal_if_false_if_true(node: &Expression) -> bool {
     matches!(parts.as_slice(), [a, b] if a.keyword == Construct::IfFalse.selector() && b.keyword == Construct::IfTrue.selector())
         && matches!(
             arguments.as_slice(),
-            [Expression::Block(f), Expression::Block(t)]
-                if f.parameters.is_empty() && t.parameters.is_empty()
+            [f, t] if literal_blocks_all(f, t, |b| b.parameters.is_empty())
         )
         && receiver_takes_inline_conditional(receiver)
+}
+
+/// Whether at least one of a two-armed send's arguments is a literal block and
+/// `holds` for each that is.
+fn literal_blocks_all(a: &Expression, b: &Expression, holds: impl Fn(&Block) -> bool) -> bool {
+    let block = |e: &Expression| match e {
+        Expression::Block(block) => Some(holds(block)),
+        _ => None,
+    };
+    match (block(a), block(b)) {
+        (None, None) => false,
+        (a, b) => a.unwrap_or(true) && b.unwrap_or(true),
+    }
 }
 
 /// The number of values a send of `selector` passes to each of its blocks, for
@@ -1028,8 +1045,8 @@ fn cascade_first_sends(expr: &Expression) -> HashSet<Span> {
     spans
 }
 
-/// Rewrites every `c ifFalse: [a] ifTrue: [b]` (two literal blocks) in
-/// `expr`'s tree as `c ifTrue: [b] ifFalse: [a]`, each keyword keeping its
+/// Rewrites every `c ifFalse: [a] ifTrue: b` (at least one a literal block) in
+/// `expr`'s tree as `c ifTrue: b ifFalse: [a]`, each keyword keeping its
 /// written span. Idempotent: the rewritten send is an `ifTrue:ifFalse:`. A
 /// cascade's first message is not rewritten ([`cascade_first_sends`]).
 pub fn desugar_if_false_if_true(expr: &mut Expression) {
@@ -1060,8 +1077,8 @@ pub fn desugar_if_false_if_true(expr: &mut Expression) {
 }
 
 /// Whether `selector` and `arguments` are an `ifTrue:ifFalse:` that
-/// [`desugar_if_false_if_true`] produced: both arguments are blocks it marked
-/// ([`Block::if_false_if_true_arm`]). `false` for any other send, a parsed
+/// [`desugar_if_false_if_true`] produced: every literal block argument (there is
+/// at least one) is marked ([`Block::if_false_if_true_arm`]). `false` for any other send, a parsed
 /// `ifTrue:ifFalse:` included.
 #[must_use]
 pub fn written_if_false_if_true(selector: &MessageSelector, arguments: &[Expression]) -> bool {
@@ -1071,7 +1088,7 @@ pub fn written_if_false_if_true(selector: &MessageSelector, arguments: &[Express
             if matches!(parts.as_slice(), [t, f] if t.keyword == Construct::IfTrue.selector() && f.keyword == Construct::IfFalse.selector())
     ) && matches!(
         arguments,
-        [Expression::Block(t), Expression::Block(f)] if t.if_false_if_true_arm && f.if_false_if_true_arm
+        [t, f] if literal_blocks_all(t, f, |b| b.if_false_if_true_arm)
     )
 }
 
@@ -2254,6 +2271,7 @@ Protocol define: P
   inLoop => #(1) do: [:e | e ifFalse: [^1] ifTrue: [2]]
   nonLiteral: f and: g => x ifFalse: f ifTrue: g
   mixed: f => x ifFalse: [1] ifTrue: f
+  mixedOther: f => x ifFalse: (self make: f) ifTrue: [^2]
   canonical => x ifTrue: [2] ifFalse: [1]
 ";
 
@@ -2277,15 +2295,42 @@ Protocol define: P
     }
 
     #[test]
-    fn if_false_if_true_with_a_non_literal_argument_stays_a_plain_send() {
-        for src in [
-            "x ifFalse: f ifTrue: g",
-            "x ifFalse: [1] ifTrue: g",
-            "x ifFalse: f ifTrue: [2]",
+    fn if_false_if_true_with_no_literal_argument_stays_a_plain_send() {
+        let src = "x ifFalse: f ifTrue: g";
+        let module = peeled(src);
+        assert_eq!(unparse_module(&module).trim(), src);
+        assert!(!needs_normalising(&module));
+    }
+
+    /// BT-7184: one literal block is enough, whatever the other argument is.
+    #[test]
+    fn if_false_if_true_with_one_literal_block_is_canonicalised_too() {
+        for (src, canonical) in [
+            ("x ifFalse: [^1] ifTrue: g", "x ifTrue: g ifFalse: [^1]"),
+            ("x ifFalse: f ifTrue: [2]", "x ifTrue: [2] ifFalse: f"),
+            (
+                "x ifFalse: [1] ifTrue: (y foo)",
+                "x ifTrue: y foo ifFalse: [1]",
+            ),
         ] {
             let module = peeled(src);
-            assert_eq!(unparse_module(&module).trim(), src, "{src}");
+            assert_eq!(unparse_module(&module).trim(), canonical, "{src}");
             assert!(!needs_normalising(&module), "{src}");
+            let Expression::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                ..
+            } = first_expr(&module)
+            else {
+                panic!("expected a send: {src}");
+            };
+            assert_eq!(
+                selector_as_written(receiver, selector, arguments),
+                "ifFalse:ifTrue:",
+                "{src}"
+            );
+            assert!(expr_needs_normalising(first_expr(&parse_bt(src))), "{src}");
         }
     }
 
@@ -2300,6 +2345,7 @@ Protocol define: P
             "Object ifFalse: [1] ifTrue: [2]",
             "x ifFalse: [:a | 1] ifTrue: [2]",
             "x ifFalse: [1] ifTrue: [:b | 2]",
+            "x ifFalse: [:a | 1] ifTrue: f",
         ] {
             let module = peeled(src);
             assert!(!needs_normalising(&module), "{src}");
@@ -2482,11 +2528,11 @@ Protocol define: P
                 .unwrap_or_else(|| panic!("no method {name}"));
             method_has_desugared_send(method)
         };
-        for name in ["lit", "nested", "inLoop"] {
+        for name in ["lit", "nested", "inLoop", "mixed:"] {
             assert!(has(&peeled, name), "{name}");
             assert!(!has(&raw, name), "{name}");
         }
-        for name in ["nonLiteral:and:", "mixed:", "canonical"] {
+        for name in ["nonLiteral:and:", "canonical"] {
             assert!(!has(&peeled, name), "{name}");
         }
     }
@@ -2519,7 +2565,7 @@ Protocol define: P
             ),
             (
                 "c ifFalse: b ifTrue: [x := 1]",
-                "c ifTrue: [x := 1] ifFalse: [false ifFalse: b ifTrue: [nil]]",
+                "c ifTrue: [x := 1] ifFalse: [false ifTrue: [nil] ifFalse: b]",
             ),
             (
                 "c ifNil: b ifNotNil: [x := 1]",

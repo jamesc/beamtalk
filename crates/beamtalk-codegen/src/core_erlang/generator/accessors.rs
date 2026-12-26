@@ -73,18 +73,6 @@ impl CoreErlangGenerator {
         self.repl_context_mut().is_repl_mode = value;
     }
 
-    /// Returns `true` if REPL loop mutation tracking has been flagged.
-    pub(in crate::core_erlang) fn repl_loop_mutated(&self) -> bool {
-        self.repl_context
-            .as_ref()
-            .is_some_and(|ctx| ctx.repl_loop_mutated)
-    }
-
-    /// Sets the REPL loop mutated flag, initialising the context if absent.
-    pub(in crate::core_erlang) fn set_repl_loop_mutated(&mut self, value: bool) {
-        self.repl_context_mut().repl_loop_mutated = value;
-    }
-
     /// Records the names that `stmt`, a statement of the REPL input, assigned
     /// ([`ReplContext::assigned_names`]): its target or its pattern's names, the
     /// targets of assignments inside it, and the names a construct that is the
@@ -138,19 +126,27 @@ impl CoreErlangGenerator {
         std::mem::replace(&mut self.repl_context_mut().repl_unpack_site, site)
     }
 
-    /// The span of the expression the REPL root unpacks a construct tuple from
-    /// when it compiles `expr`: `expr` itself (parentheses peeled), or the
-    /// value of an identifier assignment, which compiles to just its value.
-    pub(in crate::core_erlang) fn repl_unpack_span(expr: &beamtalk_core::ast::Expression) -> Span {
+    /// The expression the REPL root unpacks a construct tuple from when it
+    /// compiles `expr`: `expr` itself (parentheses peeled), or the value of an
+    /// identifier assignment, which compiles to just its value. Not the value of
+    /// a `^`, whose document is the value alone.
+    pub(in crate::core_erlang) fn repl_unpacked_expr(
+        expr: &beamtalk_core::ast::Expression,
+    ) -> &beamtalk_core::ast::Expression {
         use beamtalk_core::ast::Expression;
         match expr.unwrap_parens() {
             Expression::Assignment { target, value, .. }
                 if matches!(target.as_ref(), Expression::Identifier(_)) =>
             {
-                value.unwrap_parens().span()
+                value.unwrap_parens()
             }
-            other => other.span(),
+            other => other,
         }
+    }
+
+    /// The span of [`Self::repl_unpacked_expr`].
+    pub(in crate::core_erlang) fn repl_unpack_span(expr: &beamtalk_core::ast::Expression) -> Span {
+        Self::repl_unpacked_expr(expr).span()
     }
 
     /// Whether `span` is the REPL root's unpack site.

@@ -4325,7 +4325,7 @@ A `repeat` sent to a block literal is the loop `[true] whileTrue: [...]` ([BT-45
 
 The type checker types `repeat`, `[true] whileTrue: [...]` and `[false] whileFalse: [...]` as `Never` ([BT-6660](https://linear.app/beamtalk/issue/BT-6660)): such a loop never answers, and is left only by a `^` or an exception. A method declared `-> Integer` may therefore end in `[... ifTrue: [^n]] repeat`.
 
-`ifFalse:ifTrue:` is the two-branch conditional with the arms in the other order ([BT-4991](https://linear.app/beamtalk/issue/BT-4991)): `c ifFalse: [a] ifTrue: [b]` answers what `c ifTrue: [b] ifFalse: [a]` answers. With two literal block arguments that take no parameters, the compiler lowers it as that `ifTrue:ifFalse:`, so inlining, narrowing, local threading and `^` inside a block behave exactly as they do for `ifTrue:ifFalse:` (a `^` in one arm still uses the non-local-return throw/catch, as it does there). This holds for an untyped receiver too: the inline `case` sends the message only for a value that is not a Boolean. It does not apply to a `self`, `super` or class-reference receiver, or to the first message of a cascade; those, and any send with a block held in a variable, are ordinary sends, which `Boolean` answers. A receiver that is not a Boolean is sent `ifFalse:ifTrue:` as written, and the type checker resolves it under that selector, so a `Boolean | C` receiver loses the Boolean narrowing inside the arms.
+`ifFalse:ifTrue:` is the two-branch conditional with the arms in the other order ([BT-4991](https://linear.app/beamtalk/issue/BT-4991)): `c ifFalse: [a] ifTrue: [b]` answers what `c ifTrue: [b] ifFalse: [a]` answers. With at least one literal block argument, and none that takes parameters, the compiler treats it as that `ifTrue:ifFalse:` (creating a block runs nothing, so the arguments are still evaluated in the order written), so inlining, narrowing, local threading and `^` inside a block behave exactly as they do for `ifTrue:ifFalse:` (a `^` in one arm still uses the non-local-return throw/catch, as it does there). This holds for an untyped receiver too: the inline `case` sends the message only for a value that is not a Boolean. It does not apply to a `self`, `super` or class-reference receiver, or to the first message of a cascade; those, and a send whose two arguments are both not literal blocks, are ordinary sends, which `Boolean` answers. A receiver that is not a Boolean is sent `ifFalse:ifTrue:` as written, and the type checker resolves it under that selector, so a `Boolean | C` receiver loses the Boolean narrowing inside the arms.
 
 ### Local Variable Mutations
 
@@ -4567,6 +4567,13 @@ The rewrite is the same as for the §6 error: bind the construct's value to a lo
 
 ```beamtalk
 #[t, (t := 7), t]    // with t = 0: #[0, 7, 7]
+```
+
+A block literal among the siblings is made after all of them, with the locals as they are then. So a block sees what a later argument of the same message (or a later element of the same collection) assigns, although a block made in an earlier statement keeps the value from when it was made (BT-7162):
+
+```beamtalk
+y := 1. h := [:p :q | p value]. h value: [y] value: (y := -1)    // => -1
+y := 1. b := [y]. y := -1. b value    // => 1
 ```
 
 `^t := e` returns `e` after rebinding `t`. Nothing runs after the return that could read `t`, so the write is dead and `beamtalk lint` warns (`dead_returned_assignment`) and suggests `^e`.

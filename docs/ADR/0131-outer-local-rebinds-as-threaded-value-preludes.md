@@ -310,6 +310,19 @@ scope has a map to carry). A lookup
 inside a closure that is not inlined (a stored block, a block sent `value:`)
 has no frame for the producer and keeps the §6 error.
 
+**Amendment, BT-7162: one table of producers, and an operand's prelude always
+reaches its frame.** `flatMap:`, `takeWhile:`, `dropWhile:` and `partition:` are
+rows of the producer table (`ConstructDescriptor::producer_body`) like `collect:`;
+the statement-only rule codegen kept beside the table for them is gone, which was
+how a write in a nested `flatMap:` was lost (BT-7193). `sort:` stays out (BT-6034).
+The invariant for operands, in every frame (the method root, an arm, a loop or fold
+body, and the prompt's input): a version that evaluating an operand mints is bound in
+the frame the consumer is in, never in a document that the consumer closes over. Two
+places broke it. A lookup rendered its receiver and key into its own tuple, so
+`d at: (w := 1) ifAbsent: [...]` in a loop body lost `w`. The prompt compiled a
+statement whose writing operand sits in a cascade as one closed document
+(BT-7152, BT-7182). `StateEffectEscapesExpression` reports both.
+
 **Amendment, BT-3841: keyed iteration got the same guarded-inline decision.**
 `keysAndValuesDo:` and `doWithKey:` are dictionary folds inlined for a
 `Dictionary` receiver only (`Ets` and any class may define either selector).

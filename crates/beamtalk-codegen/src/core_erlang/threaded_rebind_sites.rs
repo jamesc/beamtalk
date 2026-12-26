@@ -171,7 +171,6 @@ impl CoreErlangGenerator {
                 is_loop_body_producer_site(site, &ctx) || self.is_family_only_fold_value_site(site)
             })
             .collect();
-        Self::extend_new_sites(&mut sites, self.list_op_statement_site(stmt));
         Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
         sites
     }
@@ -589,7 +588,7 @@ impl CoreErlangGenerator {
             ));
         };
         let local = id.name.to_string();
-        let inner_value = self.lower_assigned_value(value, frame)?;
+        let inner_value = self.lower_held_value(value, frame)?;
         let mut prelude = inner_value.prelude;
         let value_doc = self.threaded_value_doc(&inner_value.value);
         // In a REPL input the frame's map is the bindings map: the assigned

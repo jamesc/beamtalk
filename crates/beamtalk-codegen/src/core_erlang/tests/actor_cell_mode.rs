@@ -235,7 +235,7 @@ fn an_outer_local_list_op_in_class_and_value_methods_stops_at_the_first_false_an
     }
 }
 
-/// BT-6008: every list op outside core's producer table, written as a statement
+/// BT-6008: the list ops that core's producer table lists since BT-7162, as a statement
 /// in a class or value-type method, compiles through `erlc` in each position it
 /// can take: a statement, the last expression, a `do:` and a `to:do:` body and a
 /// conditional arm. (A `ThreadedIr` invariant violation panics in codegen, so a

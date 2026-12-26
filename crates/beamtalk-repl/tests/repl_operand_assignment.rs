@@ -66,8 +66,8 @@ const VALUE_POSITIONS: &[&str] = &[
     "(4 - 1) max: #",
 ];
 
-/// List operations core's producer table does not list, writing `x`: a producer
-/// as the value of an assignment like any other construct.
+/// List operations that core's producer table did not list before BT-7162, writing
+/// `x`: a producer as the value of an assignment like any other construct.
 const LIST_OPS: &[&str] = &[
     "#(1, 2) dropWhile: [:e | x := e. false]",
     "#(1, 2) takeWhile: [:e | x := e. true]",
@@ -188,13 +188,18 @@ const GUARDS: &[&str] = &[
 ];
 
 /// Generates each input with the debug verifier on (a finding panics) and
-/// compiles the modules through `erlc`.
+/// compiles the modules through `erlc`. `w`, `x` and `y` are session variables.
 fn check(name: &str, inputs: &[String]) {
+    check_with(name, &["w", "x", "y"], inputs);
+}
+
+/// [`check`] with `known` as the session's variables.
+fn check_with(name: &str, known: &[&str], inputs: &[String]) {
     let mut failures = Vec::new();
     let mut compiled = Vec::new();
     for (i, src) in inputs.iter().enumerate() {
         let module = format!("bt7135_{name}_{i}");
-        match generate(src, &module, &["w", "x", "y"]) {
+        match generate(src, &module, known) {
             Ok(Some(code)) => compiled.push((module, code)),
             Ok(None) => failures.push(format!("{src}\n: rejected")),
             Err(e) => failures.push(format!("{src}\n: {e}")),
@@ -330,21 +335,13 @@ fn assigned_list_operations_compile() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_verifier_reports_the_pre_fix_lowerings() {
-    let marked = CONSTRUCTS.iter().filter(|c| c.contains("il"));
     let assigned = CONSTRUCTS
         .iter()
         .filter(|c| c.contains("[:e | x := e") && !c.contains("il"))
         .map(|c| format!("#[(y := {c}), x]"))
         .chain(assigned_list_ops());
-    let rows = marked
-        .map(|c| (Fault::ReplTupleMarkKept, (*c).to_string()))
-        .chain(assigned.map(|c| (Fault::ReplAssignedConstructNotASite, c)))
-        .chain(
-            MATCHES
-                .iter()
-                .filter(|m| m.contains("do:") && !m.contains("on:"))
-                .map(|m| (Fault::ReplMatchTupleUnmarked, (*m).to_string())),
-        )
+    let rows = assigned
+        .map(|c| (Fault::ReplAssignedConstructNotASite, c))
         .chain(
             KEPT_BLOCKS_WITH_A_WRITTEN_LOCAL
                 .iter()
@@ -392,4 +389,248 @@ fn guards_that_read_a_session_variable_compile() {
         .flat_map(|g| [format!("{g}\n"), format!("x := 10\n{g}\n")])
         .collect();
     check("guard", &inputs);
+}
+
+/// Constructs that write a name of their own (`n`) or a session variable (`x`),
+/// some with an assignment in their own operand (`w`).
+const WRITING_OPERANDS: &[&str] = &[
+    "true ifTrue: [n := 1. true]",
+    "nil ifNil: [x := 3. true]",
+    "(w := nil) ifNil: [n := 1. true]",
+    "(w := nil) ifNil: [:e | n := 1. true]",
+    "(w := #(1, 2)) collect: [:e | n := 1]",
+    "(w := #(1, 2)) collect: [:e | x := e]",
+    "(w := #(1, 2)) takeWhile: [:e | n := 1. true]",
+    "(w := #(1, 2)) flatMap: [:e | n := 1. #(e)]",
+    "(w := #(1, 2)) detect: [:e | n := 1. true]",
+    "#(1, 2) collect: [:e | n := 1]",
+    "[n := 1. true] value",
+    "[n := 1. true] on: Error do: [:e | false]",
+    "4 match: [4 -> [n := 1. true] value; _ -> false]",
+];
+
+/// Constructs over such an operand (`#`).
+const OVER_AN_OPERAND: &[&str] = &[
+    "(#) ifTrue: []",
+    "(#) ifTrue: [x := 5]",
+    "(#) ifNil: [x := 5]",
+    "(#) isNil and: [x := 5. true]",
+    "(#) match: [1 -> x := 5; _ -> 0]",
+    "(#) match: [1 -> 1; _ -> 0]",
+    "(#) do: [:e | x := 5]",
+    "(#) do: [:e | e]",
+    "(#) collect: [:e | m := 5]",
+    "(#) inject: 0 into: [:a :e | x := 5. a]",
+    "(#) size timesRepeat: [x := 5]",
+    "(#) size",
+];
+
+/// Where such a construct (`C`) stands.
+const FRAMES: &[&str] = &[
+    "C",
+    "y := C",
+    "#[(C), x]",
+    "3 match: [3 -> (C); _ -> 0]",
+    "3 match: [v :: Integer -> (C); _ -> 0]",
+    "true ifTrue: [C]",
+    "true ifTrue: [C. x]",
+    "#(1) do: [:i | C]",
+    "#(1) do: [:i | C. x := i]",
+];
+
+/// BT-7162: an operand that writes a binding is sequenced ahead of the construct
+/// that reads it, once, and its bindings map belongs to the frame both are in.
+#[test]
+fn constructs_over_an_operand_that_writes_a_binding_compile() {
+    let mut inputs = Vec::new();
+    for frame in FRAMES {
+        for over in OVER_AN_OPERAND {
+            for operand in WRITING_OPERANDS {
+                let input = frame.replace('C', &over.replacen('#', operand, 1));
+                if generate(&format!("{input}\n"), "accepted", &["w", "x", "y"]) != Ok(None) {
+                    inputs.push(format!("{input}\n"));
+                }
+            }
+        }
+    }
+    assert!(inputs.len() >= 1000, "only {} are accepted", inputs.len());
+    check("operand", &inputs);
+}
+
+/// BT-7162: the bindings map of an operand inside a construct that writes nothing
+/// itself ends with the construct's value.
+#[test]
+fn the_verifier_reports_a_version_kept_from_an_operand() {
+    for over in ["(#) ifTrue: []", "(#) match: [1 -> 1; _ -> 0]"] {
+        let input = format!("{}\n", over.replace('#', "[n := 1. true] value"));
+        let report = with_fault(Fault::ClosedDocumentKeepsVersion, || {
+            generate(&input, "kept", &["w", "x", "y"])
+        });
+        assert!(
+            matches!(&report, Err(e) if e.contains("UnboundVersion")),
+            "{input}: {report:?}"
+        );
+    }
+}
+
+/// Statements that are no producer and hold a send with such an operand (`#`) where no
+/// operand site is.
+const OVER_A_CASCADE: &[&str] = &[
+    "(#) printString size; negated",
+    "(#) printString size; max: 3; negated",
+    "y := (#) printString size; negated",
+    "5 max: 1; min: (#) printString size",
+    "y := 5 negated; min: (#) printString size",
+    "^#",
+    "^(#) printString size; negated",
+];
+
+/// BT-7152, BT-7182: what an operand of a cascade writes is there after the cascade,
+/// in the statement, in the value of an assignment and in a list operation's body.
+#[test]
+fn cascades_over_an_operand_that_writes_a_binding_compile() {
+    // `x` is new: a construct that writes a session variable is refused as the
+    // receiver of `printString` (BT-3913).
+    let known = &["w", "y"];
+    let mut inputs = Vec::new();
+    let mut reported = 0;
+    for over in OVER_A_CASCADE {
+        for operand in WRITING_OPERANDS {
+            let input = format!("{}\n", over.replacen('#', operand, 1));
+            if generate(&input, "accepted", known) == Ok(None) {
+                continue;
+            }
+            let closed = with_fault(Fault::ReplCascadeClosed, || {
+                generate(&input, "closed", known)
+            });
+            reported +=
+                usize::from(matches!(closed, Err(e) if e.contains("StateEffectEscapesExpression")));
+            inputs.push(input);
+        }
+    }
+    assert!(inputs.len() >= 50, "only {} are accepted", inputs.len());
+    if cfg!(debug_assertions) {
+        assert!(reported >= 10, "only {reported} are reported");
+    }
+    check_with("cascade", known, &inputs);
+}
+
+/// BT-7152: the `^` of an input's last statement has nothing to leave, so the input
+/// is compiled as its value and keeps the names that a construct there writes.
+#[test]
+fn a_returned_construct_is_compiled_as_the_construct() {
+    let known = &["w", "y"];
+    let (mut compared, mut reported) = (0, 0);
+    let constructs = CONSTRUCTS.iter().chain(MATCHES).chain(WRITING_OPERANDS);
+    for construct in constructs {
+        for frame in ["#", "(#) size", "#[(#), y]"] {
+            let plain = frame.replacen('#', construct, 1);
+            // The same length, so that every span and line is the same.
+            let returned = generate(&format!("^{plain}\n"), "same", known);
+            if returned == Ok(None) {
+                continue;
+            }
+            assert_eq!(
+                returned,
+                generate(&format!(" {plain}\n"), "same", known),
+                "{plain}"
+            );
+            compared += 1;
+            let kept = with_fault(Fault::ReplReturnKept, || {
+                generate(&format!("^{plain}\n"), "same", known)
+            });
+            reported +=
+                usize::from(matches!(kept, Err(e) if e.contains("ConstructCarrierInPlace")));
+        }
+    }
+    assert!(compared >= 40, "only {compared} are accepted");
+    if cfg!(debug_assertions) {
+        assert!(reported >= 10, "only {reported} are reported");
+    }
+    // An assignment under `^` is one in value position, with names of its own.
+    let assigned: Vec<String> = WRITING_OPERANDS
+        .iter()
+        .map(|construct| format!("^v := {construct}\n"))
+        .filter(|input| generate(input, "accepted", known) != Ok(None))
+        .collect();
+    assert!(assigned.len() >= 5, "only {} are accepted", assigned.len());
+    check_with("returned", known, &assigned);
+}
+
+/// BT-7152: a `^` that ends the input early throws the bindings map with what the
+/// construct under it wrote.
+#[test]
+fn a_construct_returned_early_is_a_producer() {
+    let known = &["y"];
+    let mut inputs = Vec::new();
+    let mut reported = 0;
+    for construct in CONSTRUCTS.iter().chain(MATCHES).chain(WRITING_OPERANDS) {
+        for frame in [
+            "^C. 5",
+            "^(C) size. 5",
+            "true ifTrue: [^C]. 5",
+            "#(1) do: [:i | ^C]. 5",
+        ] {
+            let input = format!("{}\n", frame.replacen('C', construct, 1));
+            if generate(&input, "accepted", known) == Ok(None) {
+                continue;
+            }
+            let lost = with_fault(Fault::ReplAssignedConstructNotASite, || {
+                generate(&input, "lost", known)
+            });
+            reported +=
+                usize::from(matches!(lost, Err(e) if e.contains("ConstructCarrierInPlace")));
+            inputs.push(input);
+        }
+    }
+    assert!(inputs.len() >= 40, "only {} are accepted", inputs.len());
+    if cfg!(debug_assertions) {
+        // The others are producer sites wherever they stand.
+        assert!(reported >= 3, "only {reported} are reported");
+    }
+    check_with("early", known, &inputs);
+}
+
+/// Reduced programs of BT-7152, BT-7182 and BT-7193, whose lowering the verifier
+/// reported, and the session's variables. The others are new: a construct that
+/// writes a session variable is refused as the receiver of a message (BT-3913).
+const REDUCED: &[(&[&str], &str)] = &[
+    (&["x"], "[(true or: [w := \"ab\". true]) ifTrue: [0]] value"),
+    (
+        &["y", "x"],
+        "x ifNotNil: [(x and: [w := x. w]) ifTrue: [y := 2]. y := 3]",
+    ),
+    (
+        &["x"],
+        "1 to: 3 do: [:e | (nil ifNotNil: [:f | w := 3. x]) ifNil: [7]]",
+    ),
+    (
+        &["x"],
+        "[:e | v := 9223372036854775808. x ifNotNil: [:f | v := 0. -2] ifNil: [v := 1. 2]]",
+    ),
+    (
+        &["x"],
+        "#(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    ),
+    (
+        &["y", "x"],
+        "y := #(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    ),
+    (
+        &["x"],
+        "#(1) collect: [:e | #(2) partition: [:f | x := f. true]]",
+    ),
+    (
+        &["y"],
+        "#(1) do: [:e | (#(2) takeWhile: [:f | x := f. true]) size]",
+    ),
+];
+
+#[test]
+fn reduced_random_programs_compile() {
+    for (i, (known, input)) in REDUCED.iter().enumerate() {
+        let read = known.last().expect("each names one to read");
+        let inputs = [format!("{input}\n"), format!("{input}. {read}\n")];
+        check_with(&format!("reduced_{i}"), known, &inputs);
+    }
 }

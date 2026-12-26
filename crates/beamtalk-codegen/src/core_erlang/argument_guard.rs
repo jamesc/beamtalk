@@ -11,7 +11,7 @@
 //! NLR boundary and any actor state access):
 //!
 //! ```erlang
-//! 'at:'/2 = fun (Self, Index) ->
+//! '__method_at:'/2 = fun (Self, Index) ->
 //!     case call 'erlang':'is_integer'(Index) of
 //!         <'true'> when 'true' -> <existing body>
 //!         <'false'> when 'true' ->

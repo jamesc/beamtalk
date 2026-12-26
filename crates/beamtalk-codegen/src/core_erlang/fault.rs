@@ -202,22 +202,21 @@ mod registry {
         /// statement through the producer path, as before BT-7135, so the
         /// locals its block writes are dropped (`ProducerSiteNotThreaded`).
         StatementConstructNotASite,
-        /// BT-7135: an inline control-flow producer at the prompt leaves its
-        /// value marked as a `{Value, Bindings}` tuple after unpacking it, as
-        /// before BT-7135 (`ConstructCarrierInPlace`).
-        ReplTupleMarkKept,
         /// BT-7135: at the prompt a construct that is the value of a
         /// value-position assignment is not a producer site, as before BT-7135,
         /// so the binding holds its tuple (`ConstructCarrierInPlace`).
         ReplAssignedConstructNotASite,
-        /// BT-7135: a REPL `match:` leaves its `{Value, Bindings}` tuple unmarked,
-        /// as before BT-7135, so an input that is one answers the tuple and
-        /// drops the writes (`ConstructCarrierInPlace`).
-        ReplMatchTupleUnmarked,
         /// BT-7162: a conditional, `on:do:` or `ensure:` with a block that is a
         /// variable counts as a construct that hands on state, and lowers to a
         /// plain value.
         ConstructOnBlockVariableThreads,
+        /// BT-7162: a state version bound inside a closed document stays the
+        /// current one after it, where it is not bound.
+        ClosedDocumentKeepsVersion,
+        /// BT-7162: a construct whose value alone is read, or nothing of it, may
+        /// write a field of a value-type object: the write is dropped with the
+        /// construct's state.
+        FieldWriteDroppedWithState,
         /// BT-7135: at the prompt a construct read as a value answers its
         /// `{Value, Bindings}` tuple, as before BT-7135
         /// (`ConstructCarrierInPlace`).
@@ -234,6 +233,16 @@ mod registry {
         /// conditional's own document, as before BT-7135: the frame's chain ends
         /// before it, so a loop hands on the state from before the conditional.
         ConstructStepFromLastVersion,
+        /// BT-7152: a prompt statement that is no construct and whose operand
+        /// needs a prelude outside the operand sites (a cascade's receiver) is
+        /// compiled as one closed document.
+        ReplCascadeClosed,
+        /// BT-7152: the `^` of the prompt's last statement is compiled as a `^`
+        /// and not as its value, so a construct under it loses its bindings map.
+        ReplReturnKept,
+        /// BT-7162: a lookup's receiver and key are rendered into its tuple's
+        /// document, where the versions they mint end (`StateEffectEscapesExpression`).
+        LookupOperandsInTuple,
         /// BT-7135, BT-7110: `match:` arms that match the same bytes share a
         /// `case`, where erlc may let the later arm win over an earlier one that
         /// always matches.

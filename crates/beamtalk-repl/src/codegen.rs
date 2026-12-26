@@ -599,6 +599,7 @@ impl<'a> ReplAssembler<'a> {
         stmt: &Expression,
         target: &Expression,
     ) -> Result<(Document<'static>, Document<'static>, bool, bool)> {
+        let target = self.generator.repl_answered_expr(target);
         if let Some(producer) = self.generator.repl_statement_with_producers(stmt, target)? {
             return Ok((
                 docvec!["    ", producer.prelude, "\n"],

@@ -74,8 +74,7 @@ pub struct ReplProducerDoc {
     pub prelude: Document<'static>,
     /// The statement's value, compiled after the prelude.
     pub value: Document<'static>,
-    /// Whether `value` is a `{Value, Bindings}` tuple
-    /// (`repl_loop_mutated`).
+    /// Whether `value` is a `{Value, Bindings}` tuple.
     pub mutated: bool,
 }
 
@@ -309,7 +308,6 @@ impl CoreErlangGenerator {
         let mut sites =
             beamtalk_core::semantic_analysis::block_facts::sequenced_operand_sites(stmt);
         Self::extend_new_sites(&mut sites, self.family_only_operand_site_exprs(stmt));
-        Self::extend_new_sites(&mut sites, self.list_op_statement_site(stmt));
         sites
     }
 
@@ -437,14 +435,16 @@ impl CoreErlangGenerator {
             let mut errors = self.verify_threaded_ir(&[build_method_body(frame, Vec::new(), body)]);
             // The node the closure sits in asks for a `Put` of every binding.
             // The closure's own locals are rebound by the plain `let` that
-            // `ThreadingPlan::closure_rebind_frame` prescribes.
+            // `ThreadingPlan::closure_rebind_frame` prescribes. Only in the
+            // closure's own frame: a loop or arm within it threads its map.
             errors.retain(|error| {
                 !matches!(
                     error,
                     VerifyError::LocalRebindModeMismatch {
+                        frame: at,
                         lowered_as: RebindShape::Let,
                         ..
-                    }
+                    } if *at == frame
                 )
             });
             self.report_threaded_ir_verify_errors(
@@ -504,58 +504,6 @@ impl CoreErlangGenerator {
         result
     }
 
-    /// BT-5980 (ADR 0156 Phase 2c), BT-6008: whether `expr` (paren-unwrapped) is
-    /// a send of `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:` or `sort:`
-    /// with a literal block, in a method frame that lowers it as a producer: a
-    /// cell-mode method body (or a closure in one), a class method or a
-    /// value-type method. Core's producer table
-    /// ([`beamtalk_core::state_threading_selectors::producer_body_arg_index`])
-    /// does not list these, and the Phase 0 position check reads that table, so
-    /// it keeps rejecting their writes in an assignment, `^` or argument
-    /// position. As a statement (the last one included) the write would
-    /// otherwise be dropped (`ThreadedConstructNotAProducer`) and, in last
-    /// position, the fold's `{Value, StateAcc}` tuple would be the method's
-    /// answer; here the statement is a producer and its locals are rebound
-    /// from the construct tuple, as for `collect:` or `inject:into:`.
-    pub(super) fn is_list_op_statement(&self, expr: &Expression) -> bool {
-        // (`in_cell_mode_method`, not `in_cell_closure`: a closure in a method
-        // lowered threaded is an actor closure too.)
-        (self.in_cell_mode_method()
-            || self.in_class_method()
-            || self.context == super::CodeGenContext::ValueType)
-            && Self::is_list_op_outside_core_table(expr)
-    }
-
-    /// Whether `expr` (paren-unwrapped) sends one of the list operations that
-    /// core's producer table does not list, with a literal block.
-    fn is_list_op_outside_core_table(expr: &Expression) -> bool {
-        let Expression::MessageSend {
-            selector: beamtalk_core::ast::MessageSelector::Keyword(parts),
-            arguments,
-            is_cast: false,
-            ..
-        } = expr
-        else {
-            return false;
-        };
-        let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        matches!(
-            sel.as_str(),
-            "flatMap:" | "takeWhile:" | "dropWhile:" | "partition:" | "sort:"
-        ) && matches!(arguments.first(), Some(Expression::Block(_)))
-    }
-
-    /// [`Self::is_list_op_statement`] as a site list: `stmt` itself, when it
-    /// is one.
-    pub(super) fn list_op_statement_site<'a>(&self, stmt: &'a Expression) -> Vec<&'a Expression> {
-        let inner = stmt.unwrap_parens();
-        if self.is_list_op_statement(inner) {
-            vec![inner]
-        } else {
-            Vec::new()
-        }
-    }
-
     /// ADR 0131 Phase 2: the threaded locals of `expr` when it is a
     /// local-threading producer at a sequenced operand site of the method
     /// body being lowered, or (BT-3793) at one of a loop or fold body's
@@ -574,8 +522,8 @@ impl CoreErlangGenerator {
     ///
     /// Invariant (BT-3800): every REPL construct for which this answers
     /// `Some` (one with a non-empty threaded set) compiles to a
-    /// `{Value, Bindings}` tuple and so sets `repl_loop_mutated`; the same flag
-    /// is what makes the assembler unpack a construct that is a statement or an
+    /// `{Value, Bindings}` tuple, a `Lowered::Carrier`; that shape is also what
+    /// makes the assembler unpack a construct that is a statement or an
     /// assignment's whole value. It is enforced over a generated corpus of
     /// every producer selector, with and without a producer in the receiver,
     /// by `beamtalk-repl`'s `repl_local_producer.rs`
@@ -599,9 +547,7 @@ impl CoreErlangGenerator {
     pub(super) fn producer_locals_at_site(&self, inner: &Expression) -> Option<Vec<String>> {
         // BT-3823: the REPL's one rule, for every family.
         if self.is_repl_mode() {
-            return self
-                .repl_producer_locals(inner)
-                .or_else(|| self.repl_list_op_locals(inner));
+            return self.repl_producer_locals(inner);
         }
         // ADR 0131 Phase 3 (BT-3738): a conditional at a method-root site.
         if let Some(locals) = self.conditional_producer_locals(inner) {
@@ -610,13 +556,6 @@ impl CoreErlangGenerator {
         // ADR 0131 Phase 3b (BT-3817): and an `on:do:`/`ensure:`.
         if let Some(locals) = self.exception_producer_locals(inner) {
             return Some(locals);
-        }
-        // BT-5980 (ADR 0156 Phase 2c): a list operation outside core's producer
-        // table (`flatMap:`, `takeWhile:`, ...) that is a statement in a cell,
-        // class or value-type frame and writes an outer local.
-        if self.is_list_op_statement(inner) {
-            let set = self.threaded_locals_of(inner)?;
-            return (set.lowered == set.names).then_some(set.lowered);
         }
         beamtalk_core::semantic_analysis::block_facts::producer_body_block(inner)?;
         let locals = self.construct_tuple_locals(inner)?;
@@ -647,17 +586,6 @@ impl CoreErlangGenerator {
         self.threaded_locals_of(expr).map(|_| Vec::new())
     }
 
-    /// The answer of [`Self::repl_producer_locals`] for a list operation outside
-    /// core's producer table (`dropWhile:`, `flatMap:`, …) that writes a binding.
-    /// The Phase 0 check accepts one only as an assignment's value, where it is
-    /// a producer like any other construct (`a := b := xs dropWhile: [...]`).
-    pub(super) fn repl_list_op_locals(&self, expr: &Expression) -> Option<Vec<String>> {
-        if !Self::is_list_op_outside_core_table(expr) {
-            return None;
-        }
-        self.threaded_locals_of(expr).map(|_| Vec::new())
-    }
-
     /// ADR 0131 Phase 3 (BT-3738): the threaded locals of the conditional
     /// `expr` (paren-unwrapped: `ifTrue:` … `ifNil:ifNotNil:`, `and:`/`or:`)
     /// when it is a local-threading producer at the method root, in an arm
@@ -678,8 +606,7 @@ impl CoreErlangGenerator {
     /// fold body (`is_loop_body_producer_site`).
     pub(super) fn conditional_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         use beamtalk_core::semantic_analysis::block_facts::{
-            conditional_arm_blocks, conditional_arms_lower_as_producer_with,
-            literal_block_value_arm,
+            conditional_arm_blocks, conditional_arms_lower_as_producer, literal_block_value_arm,
         };
         if self.is_repl_mode() {
             // The REPL threads its bindings map: a conditional (or an
@@ -703,16 +630,9 @@ impl CoreErlangGenerator {
             return Some(Self::write_names(writes));
         }
         let arms = conditional_arm_blocks(expr)?;
-        // BT-6020: an arm statement that is a list-op statement
-        // ([`Self::is_list_op_statement`]) is a producer of the arm's frame
-        // ([`Self::list_op_statement_site`]), though core's table lists none
-        // of those ops, so the shared rule must not reject the arm for it.
-        if !conditional_arms_lower_as_producer_with(
-            &arms,
-            kind,
-            &|name| self.binds_threadable_local(name),
-            &|stmt| self.is_list_op_statement(stmt),
-        ) {
+        if !conditional_arms_lower_as_producer(&arms, kind, &|name| {
+            self.binds_threadable_local(name)
+        }) {
             return None;
         }
         // BT-3841: an evaluated literal block (`[...] value`, and since
@@ -808,20 +728,13 @@ impl CoreErlangGenerator {
     /// frame.
     pub(super) fn exception_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         use beamtalk_core::semantic_analysis::block_facts::{
-            exception_arm_blocks, exception_send_lowers_as_producer_with,
+            exception_arm_blocks, exception_send_lowers_as_producer,
         };
         let arms = exception_arm_blocks(expr)?;
         let kind = self.root_method_kind()?;
-        // BT-6022: a list-op statement ([`Self::is_list_op_statement`]) in a
-        // protected body, handler or cleanup is a producer of its frame, as in a
-        // conditional arm (`conditional_producer_locals`, BT-6020).
-        if !exception_send_lowers_as_producer_with(
-            expr,
-            &arms,
-            kind,
-            &|name| self.binds_threadable_local(name),
-            &|stmt| self.is_list_op_statement(stmt),
-        ) {
+        if !exception_send_lowers_as_producer(expr, &arms, kind, &|name| {
+            self.binds_threadable_local(name)
+        }) {
             return None;
         }
         let Some(set) = self.threaded_locals_of(expr) else {
@@ -900,16 +813,6 @@ impl CoreErlangGenerator {
     /// `inline_control_flow_needs_threading`: loops, folds, `do:`,
     /// `on:do:`/`ensure:`), whose element 2 is the next `State`.
     pub(super) fn construct_tuple_locals(&self, expr: &Expression) -> Option<Vec<String>> {
-        // BT-5980: a list operation outside core's producer table, as a
-        // statement in a cell, class or value-type frame
-        // ([`Self::is_list_op_statement`]): its
-        // fold packs the locals it writes, whatever the table says.
-        if self.is_list_op_statement(expr) {
-            return self
-                .threaded_locals_of(expr)
-                .map(|set| set.lowered)
-                .filter(|lowered| !lowered.is_empty());
-        }
         let yields_tuple =
             if self.threads_no_actor_state() || self.context == super::CodeGenContext::ValueType {
                 self.expr_yields_vt_threaded_tuple(expr)
@@ -1062,7 +965,9 @@ impl CoreErlangGenerator {
 #[cfg(test)]
 mod closure_prelude_tests {
     use super::*;
-    use crate::core_erlang::threaded_ir::{BindOp, ValueRef, VersionPrefix, VersionedVar};
+    use crate::core_erlang::threaded_ir::{
+        BindOp, CarrierSlot, RebindLowering, ValueRef, VersionPrefix, VersionedVar,
+    };
 
     /// BT-4926: a plain closure body's producers lower every version step as a
     /// real `Bind`, so `closure_prelude_doc` no longer backfills opaque gaps. A
@@ -1108,5 +1013,54 @@ mod closure_prelude_tests {
                 .any(|d| d.message.contains("plain closure body")),
             "release builds report an internal warning"
         );
+    }
+
+    /// BT-7162: the reports of [`CoreErlangGenerator::closure_prelude_doc`] for
+    /// a kept block at the prompt that rebinds a local with a plain `let`,
+    /// `nested` in a frame within the block's or in the block's own. (The
+    /// carrier is no construct's, which is reported as well.)
+    #[cfg(debug_assertions)]
+    fn kept_block_with_a_let_rebind(nested: bool) -> String {
+        let mut generator = CoreErlangGenerator::new("test");
+        generator.set_is_repl_mode(true);
+        let span = Span::default();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            generator
+                .with_closure_body_frame(&[], |this| {
+                    let own = this.current_frame();
+                    let frame = if nested { FrameId::new(99) } else { own };
+                    let rebind = ThreadedStmt::LocalRebind {
+                        local: "n".to_string(),
+                        carrier: "Carrier".to_string(),
+                        slot: CarrierSlot::Whole,
+                        frame,
+                        value_var: "N1".to_string(),
+                        state_first: None,
+                        lowering: RebindLowering::Let,
+                        span,
+                    };
+                    let prelude = if nested {
+                        vec![build_method_body(frame, Vec::new(), vec![rebind])]
+                    } else {
+                        vec![rebind]
+                    };
+                    let _ = this.closure_prelude_doc(&prelude, span);
+                    Ok(())
+                })
+                .unwrap();
+        }))
+        .err()
+        .and_then(|payload| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+    }
+
+    /// BT-7162: only the block's own locals are rebound by a plain `let`; in a
+    /// frame within the block that loses the write.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_plain_let_rebind_is_allowed_in_the_kept_blocks_own_frame_only() {
+        let mismatch = "LocalRebindModeMismatch";
+        assert!(!kept_block_with_a_let_rebind(false).contains(mismatch));
+        assert!(kept_block_with_a_let_rebind(true).contains(mismatch));
     }
 }

@@ -588,6 +588,14 @@ pub(crate) fn verifier_report(
     })
 }
 
+/// Whether a fault's report is the check named `finding`, or the error of the carrier's type
+/// that stops the same lowering before the verifier sees it (BT-7162): a construct's tuple
+/// where a value is read.
+pub(crate) fn reports_or_refuses_carrier(report: &str, finding: &str) -> bool {
+    report.contains(finding)
+        || report.contains(crate::core_erlang::carrier::CARRIER_IN_VALUE_POSITION)
+}
+
 /// Builds a Module with a `Value subclass: Point` with x and y slots.
 pub(crate) fn make_value_subclass_point() -> Module {
     let class = ClassDefinition {
@@ -632,6 +640,7 @@ mod class_assumptions;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
+mod closed_operand_version_corpus;
 mod closure_self_send_state_guard_corpus;
 mod conditional_step_corpus;
 mod constant_class_methods;
@@ -730,6 +739,7 @@ mod value_inherited_target;
 mod value_position_assignment_agreement;
 mod value_slot_reads;
 mod value_type_conditional_family_verifier_corpus;
+mod value_type_field_write_kept_corpus;
 mod value_type_fold_family_corpus;
 mod value_type_letrec_self_corpus;
 mod value_type_self_only_corpus;

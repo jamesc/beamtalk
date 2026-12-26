@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Writes in nested list operations, in a lookup's operand and beside a block
+// held in a variable: the same answers in a class method and in an actor
+// (BT-7162, BT-7184, BT-7193). The prompt's half is
+// tests/repl-protocol/cases/written_operand_shapes.btscript.
+
+TestCase subclass: WrittenOperandShapesTest
+
+  receivers => #(WrittenOperandShapesObject, WrittenOperandShapesActor spawn)
+
+  testNestedListOperations =>
+    self receivers do: [:r |
+      self assert: (r nestedFlatMap: #(1, 2)) equals: #[#(1, 7, 2, 7), 7]
+      self assert: (r nestedInValue: #(1, 2)) equals: #[#(#(1), #(2)), 7]
+      self assert: (r nestedFlatMap: #()) equals: #[#(), 5]
+    ]
+
+  testOperationsOutsideTheOldTable =>
+    self receivers do: [:r |
+      self assert: ((r partition: #(1, 2, 3)) at: 2) equals: 3
+      self assert: (r dropWhile: #(1, 2, 3)) equals: #[2, 2]
+    ]
+
+  testLookupKey =>
+    self receivers do: [:r |
+      self assert: (r lookupKey: #{1 => 0, 2 => 0}) equals: 2
+      self assert: (r lookupKey: #{1 => 0}) equals: 7
+    ]
+
+  testReturnBesideABlockVariable =>
+    self receivers do: [:r |
+      self assert: (r returnBeside: [1] when: false) equals: "a"
+      self assert: (r returnBeside: [1] when: true) equals: 7
+    ]

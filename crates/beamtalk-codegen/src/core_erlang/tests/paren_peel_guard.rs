@@ -142,15 +142,15 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-codegen/src/core_erlang/patterns/match_lowering.rs",
         5,
     ),
+    // BT-7152: a prompt statement, which keeps its parentheses (`(^x)`).
+    ("beamtalk-codegen/src/core_erlang/repl_nlr.rs", 1),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
-    // BT-5980: `list_op_statement_site` peels a method-body or block-body
-    // statement (`(xs takeWhile: [...])` as a statement keeps its parentheses).
-    // BT-7135: so does `construct_statement_site`.
-    ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 10),
+    // BT-7135: `construct_statement_site` peels a method-body statement, which
+    // keeps its parentheses.
+    ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_prelude.rs", 9),
-    // BT-7135: a REPL statement (`repl_statement_in_sites`) and an assignment's
-    // value (`repl_assigned_construct_site`).
-    ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 3),
+    // BT-7135: the value of an assignment or `^` (`repl_held_construct_site`).
+    ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 2),
     (
         "beamtalk-codegen/src/core_erlang/threaded_rebind_sites.rs",
         4,
@@ -205,13 +205,9 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-core/src/semantic_analysis/validators/unguarded_late_read_validators.rs",
         1,
     ),
-    // BT-6020: `arm_statement_lowers` peels a conditional arm's statement
-    // (`f ifTrue: [(xs takeWhile: [...])]` keeps its parentheses) before it asks
-    // the caller whether it lowers that statement as a producer, as codegen's
-    // `list_op_statement_site` peels the same statement.
     (
         "beamtalk-core/src/semantic_analysis/block_facts/producers.rs",
-        15,
+        14,
     ),
     (
         "beamtalk-core/src/semantic_analysis/block_facts/sequencing.rs",

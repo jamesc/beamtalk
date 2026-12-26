@@ -5462,144 +5462,46 @@ fn a_write_in_an_uninlined_exception_block_is_an_escape_in_every_context() {
     assert!(errors.is_empty(), "{src}: {errors:?}");
 }
 
-/// BT-6020: a list operation outside core's producer table, as a statement in
-/// a conditional arm (nested ones included), is lowered by codegen as a producer
-/// of the arm. The position check must not report it as a dropped write: its
-/// conditional is no producer by the table (the check calls
-/// `conditional_producer_writes`), but the check only reports an operand position, and
-/// an arm statement is none. Every arm kind, in a class, a value-type and an
-/// actor method.
+/// BT-7162, BT-7193: a write in the block of `flatMap:`, `takeWhile:`,
+/// `dropWhile:` or `partition:` is threaded at every position a `collect:`
+/// write is, nested in each other included, in a class, a value-type and an
+/// actor method. (Before, core's producer table left these four out, so a
+/// write outside statement position was an error.)
 #[test]
-fn a_list_op_statement_in_a_conditional_arm_raises_no_position_diagnostic() {
-    let ops = [
-        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
-        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-    ];
-    for op in ops {
-        for arm in [
+fn a_list_op_write_is_accepted_wherever_a_collect_write_is() {
+    for (sel, answer) in [
+        ("collect:", "i"),
+        ("flatMap:", "#(i)"),
+        ("takeWhile:", "i < 2"),
+        ("dropWhile:", "i < 2"),
+        ("partition:", "i < 2"),
+    ] {
+        let op = format!("#(1, 2) {sel} [:i | t := t + 1. {answer}]");
+        for shape in [
+            op.clone(),
+            format!("x := {op}"),
+            format!("^{op}"),
+            format!("self foo: ({op})"),
+            format!("({op}) size"),
             format!("f ifTrue: [{op}]"),
-            format!("f ifFalse: [{op}]"),
             format!("f ifTrue: [{op}] ifFalse: [{op}]"),
-            format!("f ifNil: [{op}]"),
             format!("f ifNotNil: [:v | {op}]"),
-            format!("f ifTrue: [g ifTrue: [{op}]]"),
+            format!("f ifTrue: [f ifTrue: [{op}]]"),
+            format!("[{op}] on: Error do: [:e | nil]"),
+            format!("x := [{op}] on: Error do: [:e | nil]"),
+            format!("([{op}] on: Error do: [:e | #(1)]) size"),
+            format!("f ifTrue: [([{op}] on: Error do: [:e | #(1)]) size]"),
+            format!("#(1, 2) flatMap: [:k | {op}. #(k)]"),
+            format!("#(1, 2) flatMap: [:k | {op}]"),
         ] {
-            let body = format!("f := true\ng := true\nt := 0\n{arm}\nt");
+            let body = format!("f := true\nt := 0\n{shape}\nt");
             for (kind, source) in [
                 ("class", in_class(&body)),
                 ("value", in_value(&body)),
                 ("actor", in_actor(&body)),
             ] {
                 let diags = adr0131_diagnostics(&source);
-                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
-                assert!(errors.is_empty(), "{kind}: `{arm}`: {errors:?}");
-            }
-        }
-    }
-}
-
-/// BT-6022: an `on:do:` that holds a list op writing an outer local raises no
-/// position diagnostic as a statement or as an arm statement (codegen lowers it
-/// as a producer), while the same `on:do:` at the receiver of a message is still
-/// rejected (BT-3913, "the write is not threaded back"). Class and value-type
-/// methods.
-#[test]
-fn a_list_op_in_an_on_do_is_accepted_as_a_statement_and_rejected_as_a_receiver() {
-    let ops = [
-        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
-        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-    ];
-    for op in ops {
-        for stmt in [
-            format!("[{op}] on: Error do: [:e | nil]"),
-            format!("f ifTrue: [[{op}] on: Error do: [:e | nil]]"),
-            format!("f ifTrue: [g ifTrue: [[{op}] on: Error do: [:e | nil]]]"),
-        ] {
-            let body = format!("f := true\ng := true\nt := 0\n{stmt}\nt");
-            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
-                let diags = adr0131_diagnostics(&source);
-                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
-                assert!(errors.is_empty(), "{kind}: `{stmt}`: {errors:?}");
-            }
-        }
-        let receiver = format!("f ifTrue: [([{op}] on: Error do: [:e | #(1)]) size]");
-        let body = format!("f := true\nt := 0\n{receiver}\nt");
-        for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
-            let diags = adr0131_diagnostics(&source);
-            let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
-            assert!(!errors.is_empty(), "{kind}: `{receiver}` must be rejected");
-        }
-    }
-}
-
-/// BT-6022: codegen's `exception_producer_locals` takes the list-op recogniser at
-/// any method-root site, but Phase 0 decides the position by core's table alone
-/// (`exception_producer_writes`). A list-op write inside an `on:do:` that is an
-/// assignment's value, a `^` value, a message argument or a receiver is
-/// therefore rejected here, in a class and in a value-type method, so codegen
-/// never has to lower it. Pins that the two rules cannot drift into a silent
-/// write-drop.
-#[test]
-fn a_list_op_in_an_on_do_is_rejected_at_every_non_statement_method_root_site() {
-    let ops = [
-        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
-        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-    ];
-    for op in ops {
-        for stmt in [
-            format!("x := [{op}] on: Error do: [:e | nil]\nt"),
-            format!("^[{op}] on: Error do: [:e | nil]"),
-            format!("self foo: ([{op}] on: Error do: [:e | nil])\nt"),
-            format!("([{op}] on: Error do: [:e | #(1)]) size\nt"),
-        ] {
-            let body = format!("t := 0\n{stmt}");
-            for (kind, source) in [("class", in_class(&body)), ("value", in_value(&body))] {
-                let diags = adr0131_diagnostics(&source);
-                let errors = of_category(&diags, DiagnosticCategory::UnthreadedLocalWrite);
-                assert!(!errors.is_empty(), "{kind}: `{stmt}` must be rejected");
-            }
-        }
-    }
-}
-
-/// BT-5980 (ADR 0156 Phase 2c): `flatMap:`, `takeWhile:`, `dropWhile:`,
-/// `partition:` and `sort:` are not in the producer table, and cell mode lowers
-/// them as producers at statement position only (`is_list_op_statement`).
-/// The position check must therefore keep rejecting a write of theirs in every
-/// other position, in a class, a value-type and an actor method, so no
-/// construct tuple reaches an operand.
-#[test]
-fn a_list_op_writing_an_outer_local_is_rejected_outside_statement_position() {
-    let ops = [
-        "#(1, 2) flatMap: [:i | t := t + 1. #(i)]",
-        "#(1, 2) takeWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) dropWhile: [:i | t := t + 1. i < 2]",
-        "#(1, 2) partition: [:i | t := t + 1. i < 2]",
-    ];
-    for op in ops {
-        for shape in [
-            format!("x := {op}"),
-            format!("^{op}"),
-            format!("self foo: ({op})"),
-            format!("({op}) size"),
-        ] {
-            for (kind, source) in [
-                ("class", in_class(&format!("t := 0\n{shape}\nt"))),
-                ("value", in_value(&format!("t := 0\n{shape}\nt"))),
-                ("actor", in_actor(&format!("t := 0\n{shape}\nt"))),
-            ] {
-                let errors = of_category(
-                    &adr0131_diagnostics(&source),
-                    DiagnosticCategory::UnthreadedLocalWrite,
-                )
-                .len();
-                assert_eq!(errors, 1, "{kind}: `{shape}` is rejected once");
+                assert!(diags.is_empty(), "{kind}: `{shape}`: {diags:?}");
             }
         }
     }

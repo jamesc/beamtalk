@@ -295,105 +295,41 @@ fn construct_outer_local_writes_respects_inner_bindings() {
     );
 }
 
-/// BT-6020: `conditional_arms_lower_as_producer_with` accepts an arm statement
-/// the caller lowers as a producer, and only that statement's block arguments
-/// are exempt from the rule: its receiver and other arguments are judged as
-/// before. The default entry point accepts none.
+/// BT-7162: `flatMap:`, `takeWhile:`, `dropWhile:` and `partition:` are loop or
+/// fold producers like `collect:`, so an arm that holds one stays a producer
+/// wherever the op stands: the arm statement, inside an exception construct
+/// that is the statement or a receiver, and one arm deeper.
 #[test]
-fn a_caller_producer_statement_exempts_its_block_but_not_its_receiver() {
-    let is_take_while = |e: &Expression| {
-        matches!(
-            e,
-            Expression::MessageSend {
-                selector: MessageSelector::Keyword(parts),
-                arguments,
-                ..
-            } if parts.len() == 1
-                && parts[0].keyword == "takeWhile:"
-                && matches!(arguments.first(), Some(Expression::Block(_)))
-        )
-    };
-    let judge = |src: &str, with: bool| {
-        let expr = parse_first_expr(src);
-        let arms = conditional_arm_blocks(&expr).expect("a conditional");
-        let bound = |n: &str| n == "n" || n == "items" || n == "g" || n == "h";
-        if with {
-            conditional_arms_lower_as_producer_with(
-                &arms,
-                RootMethodKind::Class,
-                &bound,
-                &is_take_while,
-            )
-        } else {
-            conditional_arms_lower_as_producer(&arms, RootMethodKind::Class, &bound)
-        }
-    };
-    let stmt = "g ifTrue: [items takeWhile: [:x | n := n + 1. x < 10]]";
-    assert!(!judge(stmt, false), "the table does not list takeWhile:");
-    assert!(judge(stmt, true), "the caller lowers it as a producer");
-    // A write in a construct at its receiver is still judged (and declined):
-    // the receiver is sequenced ahead of the list op, not threaded by it. (An
-    // `on:do:` is no producer of the caller's: its protected block holds a list
-    // op core's table does not list.)
-    let receiver = "g ifTrue: [([items takeWhile: [:x | n := n + 1. true]] \
-                    on: Error do: [:e | nil]) takeWhile: [:y | true]]";
-    assert!(!judge(receiver, false));
-    assert!(!judge(receiver, true));
-}
-
-/// BT-6022: an `on:do:`, `ensure:` or `Result tryDo:` that is itself the arm
-/// statement takes the caller's recogniser for the list op in its block, so a
-/// list-op write inside it keeps the arm a producer; the default entry points
-/// accept none. At any other site (the receiver of a message here) the Phase 0
-/// position check rejects the write (BT-3913), so the recogniser is not
-/// consulted and the arm is no producer either way.
-#[test]
-fn a_caller_producer_statement_in_an_exception_arm_statement_only() {
-    let is_take_while = |e: &Expression| {
-        matches!(
-            e,
-            Expression::MessageSend {
-                selector: MessageSelector::Keyword(parts),
-                arguments,
-                ..
-            } if parts.len() == 1
-                && parts[0].keyword == "takeWhile:"
-                && matches!(arguments.first(), Some(Expression::Block(_)))
-        )
-    };
-    let judge = |src: &str, with: bool| {
-        let expr = parse_first_expr(src);
-        let arms = conditional_arm_blocks(&expr).expect("a conditional");
-        let bound = |n: &str| n == "n" || n == "items" || n == "g";
-        if with {
-            conditional_arms_lower_as_producer_with(
-                &arms,
-                RootMethodKind::Class,
-                &bound,
-                &is_take_while,
-            )
-        } else {
-            conditional_arms_lower_as_producer(&arms, RootMethodKind::Class, &bound)
-        }
-    };
-    for stmt in [
-        "[items takeWhile: [:x | n := n + 1. x < 10]] on: Error do: [:e | nil]",
-        "[items takeWhile: [:x | n := n + 1. x < 10]] ensure: [nil]",
-        "Result tryDo: [items takeWhile: [:x | n := n + 1. x < 10]]",
+fn a_list_op_keeps_an_arm_a_producer_at_every_position() {
+    let bound = |n: &str| n == "n" || n == "items" || n == "g";
+    for (sel, answer) in [
+        ("collect:", "x"),
+        ("flatMap:", "#(x)"),
+        ("takeWhile:", "x < 10"),
+        ("dropWhile:", "x < 10"),
+        ("partition:", "x < 10"),
     ] {
-        let src = format!("g ifTrue: [{stmt}]");
-        assert!(
-            !judge(&src, false),
-            "{src}: the table lists no such list op"
-        );
-        assert!(judge(&src, true), "{src}: the caller lowers the list op");
-        // Nested one arm deeper.
-        let nested = format!("g ifTrue: [g ifTrue: [{stmt}]]");
-        assert!(!judge(&nested, false), "{nested}");
-        assert!(judge(&nested, true), "{nested}");
+        let op = format!("items {sel} [:x | n := n + 1. {answer}]");
+        for stmt in [
+            op.clone(),
+            format!("y := {op}"),
+            format!("({op}) size"),
+            format!("[{op}] on: Error do: [:e | nil]"),
+            format!("[{op}] ensure: [nil]"),
+            format!("Result tryDo: [{op}]"),
+            format!("([{op}] on: Error do: [:e | nil]) size"),
+        ] {
+            for src in [
+                format!("g ifTrue: [{stmt}]"),
+                format!("g ifTrue: [g ifTrue: [{stmt}]]"),
+            ] {
+                let expr = parse_first_expr(&src);
+                let arms = conditional_arm_blocks(&expr).expect("a conditional");
+                assert!(
+                    conditional_arms_lower_as_producer(&arms, RootMethodKind::Class, &bound),
+                    "{src}"
+                );
+            }
+        }
     }
-    let receiver = "g ifTrue: [([items takeWhile: [:x | n := n + 1. true]] \
-                    on: Error do: [:e | nil]) takeWhile: [:y | true]]";
-    assert!(!judge(receiver, false));
-    assert!(!judge(receiver, true));
 }

@@ -159,6 +159,9 @@ impl CoreErlangGenerator {
         self.push_scope();
 
         let body = super::super::util::collect_body_exprs(&block.body);
+        // BT-7162: the arm closes over `StateAcc` alone. A value-type object's field
+        // write binds a new `Self`, which ends here (`detect:ifNone:`'s handler).
+        self.reject_field_write_in_closed_body(&body)?;
 
         // Empty block returns nil with unchanged state (C13).
         if body.is_empty() {

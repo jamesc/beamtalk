@@ -474,11 +474,6 @@ impl CoreErlangGenerator {
         scratch: ScratchStart,
         producer: bool,
     ) -> Result<ThreadedCarrier> {
-        // The REPL assembler (and `lower_repl_construct_tuple` for an operand)
-        // unpacks the `{Result, Bindings}` tuple this compiles to.
-        if self.is_repl_mode() {
-            self.set_repl_loop_mutated(true);
-        }
         let recv_frame = self.current_frame();
         let recv_tv = self.compile_conditional_receiver(receiver, recv_frame)?;
         let recv_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
