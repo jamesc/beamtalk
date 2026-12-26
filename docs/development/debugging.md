@@ -151,9 +151,9 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   always raises turns the call into a tail call.
 - **A frame can have a file but no line** when the failing operation is a
   BIF (`n / 0`) rather than a send; see BT-4836.
-- **Actor methods** are functions `'__method_<selector>'` (`'__sealed_<selector>'`
-  in a sealed class), and a frame shows the selector without the prefix. In a
-  module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
+- **Instance methods** of every class are functions `'__method_<selector>'`
+  (`'__sealed_<selector>'` in a sealed actor class), and a frame shows the selector without the prefix. In an
+  actor module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
   its selector through the module's line-to-selector table
   (`'__beamtalk_method_lines'/0`, BT-4817) and falls back to
   `Counter>>dispatch` when it has no line. An error that crosses the process

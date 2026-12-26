@@ -22,10 +22,10 @@ sub := Bt7074NamesSub new
 // => _
 
 #(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
-// => #("v1", "v1", "v1")
+// => ["v1","v1","v1"]
 
 #(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
-// => #("v1", "v1", "v1")
+// => ["v1","v1","v1"]
 
 Bt7074NamesCaller untyped: v send: #has_method
 // => "removed"
@@ -37,10 +37,10 @@ Bt7074NamesCaller untyped: v send: #module_info
 // => Loaded: Bt7074Names
 
 #(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
-// => #("v2", "v2", "v2")
+// => ["v2","v2","v2"]
 
 #(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
-// => #("v2", "v2", "v2")
+// => ["v2","v2","v2"]
 
 Bt7074NamesCaller untyped: v send: #has_method
 // => ERROR: does not understand
@@ -56,10 +56,10 @@ Bt7074NamesCaller untyped: sub send: #module_info
 // => Loaded: Bt7074NamesSub
 
 #(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
-// => #("override", "override", "override")
+// => ["override","override","override"]
 
 #(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
-// => #("v2", "v2", "v2")
+// => ["v2","v2","v2"]
 
 // A live patch, and its removal by a reload.
 Bt7074Names >> has_method_local => "patched"
