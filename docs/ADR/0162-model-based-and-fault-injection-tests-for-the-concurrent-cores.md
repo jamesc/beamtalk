@@ -279,6 +279,7 @@ Pairs that cannot occur: a class removal at any marker of the load; and "before 
 5. A method removal that was interrupted before it landed left the method's signature on record as removed.
 6. A first protocol load that was interrupted or failed left its text as the stored source of a protocol that is not live.
 7. Renaming a class made with `ClassBuilder`, and registering one, claimed no commit, so an interrupt that came too late answered "cancelled".
+8. A class removal that answered "cancelled" could already have stopped the class's actors.
 
 **The corpus.** `beamtalk_workspace_edit_interleaving_tests` gained method removal, class removal and interrupts: once the edit is submitted, while its job runs before the commit claim, and after the claim. Its checks are that an edit whose interrupt answered "cancelled" left nothing, one that answered "committed" landed, what was removed is gone from the image, the source and the code server, and the ChangeLog has the entries of the edits that landed and no others. The scripts are now a pure function of the seed. It stays as it was on pull requests, with 8 scenarios.
 
