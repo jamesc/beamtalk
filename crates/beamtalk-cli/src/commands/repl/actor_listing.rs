@@ -29,6 +29,8 @@ const MAX_CHILDREN_REQUESTS: usize = 10;
 
 /// Longest the shell's start waits for the supervision tree, all requests
 /// together. A supervisor that does not answer holds the snapshot for longer.
+/// Connecting draws on the same time, but each step of the handshake is bounded
+/// on its own, so a workspace that is slow to accept can overrun it.
 const TREE_TIME_LIMIT: Duration = Duration::from_secs(1);
 
 /// Print the workspace's actors. The listing is nice to have: a failure is
@@ -73,12 +75,15 @@ fn client_listing(client: &mut ReplClient, limit: Duration, mode: OutputMode) ->
             let reply = link.send_raw(request)?;
             serde_json::from_value(reply).map_err(|e| miette!("{e}"))
         },
-        limit,
         mode,
     );
-    // Not waited for: the workspace may still be busy with the tree.
-    if let Some(link) = side {
-        let _ = link.send_only(&RequestBuilder::close());
+    // Closed from the shell's own connection: a reply given up on has already
+    // closed the other one, and a disconnected session stays resumable for
+    // hours.
+    if let Some(session) = side.as_ref().and_then(|link| link.session_id())
+        && let Err(e) = client.send_request(&RequestBuilder::close_of(session))
+    {
+        tracing::debug!("Could not close the tree's session: {}", e);
     }
     lines
 }
@@ -90,7 +95,6 @@ fn client_listing(client: &mut ReplClient, limit: Duration, mode: OutputMode) ->
 fn actor_lines(
     actors: &[ActorInfo],
     send: &mut dyn FnMut(&serde_json::Value) -> Result<ReplResponse>,
-    limit: Duration,
     mode: OutputMode,
 ) -> Vec<String> {
     match tree_lines(send, actors, mode) {
@@ -101,10 +105,10 @@ fn actor_lines(
             .collect(),
         Err(e) => {
             tracing::debug!("Supervision tree: {}", e);
-            let mut lines = vec![format!(
-                "  (No supervision tree: the workspace did not give it within {} s. Actors are counted by class; `ProcessNavigation default tree` asks again.)",
-                limit.as_secs_f64()
-            )];
+            let mut lines = vec![
+                "  (No supervision tree: the workspace did not give it. Actors are counted by class; `ProcessNavigation default tree` asks again.)"
+                    .to_string(),
+            ];
             lines.extend(actor_tree_lines(actors, &[], false, MAX_LINES, mode));
             lines
         }
@@ -160,6 +164,7 @@ mod tests {
     use super::*;
     use crate::commands::test_support::{empty_workspaces_root, spawn_auth_ok_server};
     use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
     use tungstenite::Message;
 
     fn reply(value: Value) -> ReplResponse {
@@ -183,7 +188,6 @@ mod tests {
                 ops.push(op);
                 Ok(reply(value))
             },
-            TREE_TIME_LIMIT,
             OutputMode::Plain,
         );
         (lines, ops)
@@ -218,12 +222,18 @@ mod tests {
     /// gives up on it, says so, and leaves the shell's own connection free.
     #[test]
     fn a_tree_that_does_not_arrive_in_time_is_said_to_be_missing() {
-        let port = spawn_auth_ok_server(|request, ws| {
+        let closed = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = Arc::clone(&closed);
+        let port = spawn_auth_ok_server(move |request, ws| {
             let reply = match request["op"].as_str() {
                 Some("actors") => json!({"status": ["done"], "actors": [
                     {"pid": "<0.2.0>", "class": "Worker", "module": "m"},
                     {"pid": "<0.3.0>", "class": "Worker", "module": "m"}
                 ]}),
+                Some("close") => {
+                    log.lock().expect("log").push(request["session"].clone());
+                    json!({"status": ["done"], "value": "ok"})
+                }
                 // The stuck snapshot: no reply.
                 _ => return,
             };
@@ -240,11 +250,14 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].contains("did not give it within 0.3 s"),
-            "{lines:?}"
-        );
+        assert!(lines[0].contains("did not give it"), "{lines:?}");
         assert_eq!(lines[1], "  Worker ×2");
+        // The session opened for the tree is closed, by id.
+        let closed = closed.lock().expect("log").clone();
+        assert!(
+            matches!(closed.as_slice(), [Value::String(_)]),
+            "{closed:?}"
+        );
         let again = client
             .send_request(&RequestBuilder::actors())
             .expect("actors");

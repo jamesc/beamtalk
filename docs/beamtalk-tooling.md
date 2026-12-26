@@ -1364,7 +1364,7 @@ Available actors:
   TranscriptStream (<0.923.0>) [system]
 ```
 
-The banner waits at most 1 s for the tree. If a supervisor does not answer in that time, it says there is no supervision tree and counts the actors by class instead; `ProcessNavigation default tree` asks again.
+The banner gives the tree 1 s (a workspace that is slow to accept a connection can add to that). If it does not arrive, for example because a supervisor does not answer, the banner says there is no supervision tree and counts the actors by class instead; `ProcessNavigation default tree` asks again.
 
 ## MCP Server (AI Agent Interface)
 
