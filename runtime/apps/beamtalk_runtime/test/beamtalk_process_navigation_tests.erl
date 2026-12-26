@@ -379,6 +379,70 @@ a_supervisor_is_walked_before_one_it_holds_test() ->
         beamtalk_test_proc:stop(Parent)
     end.
 
+%% The `system` roots are the registered supervisors, in whatever order
+%% `registered/0` gives. A chain of eight leaves one order in 40320 that would
+%% keep every parent without the sort.
+system_snapshot_keeps_the_parent_of_a_registered_supervisor_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    [Top | _] = Chain = supervisor_chain(8),
+    try
+        lists:foreach(
+            fun(Pid) -> true = register(beamtalk_test_unique:atom("bt7214_nav"), Pid) end,
+            Chain
+        ),
+        assert_chain_kept(Chain, beamtalk_process_navigation:system_snapshot())
+    after
+        beamtalk_test_proc:stop(Top)
+    end.
+
+%% The `default` roots include every supervisor instance in the `pg` group, in
+%% the group's own order. Joined parent by parent, or child by child, a chain
+%% keeps its parents only when the roots are sorted.
+default_snapshot_keeps_the_parent_of_a_supervisor_instance_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    lists:foreach(
+        fun(Order) ->
+            [Top | _] = Chain = supervisor_chain(3),
+            try
+                lists:foreach(
+                    fun(Pid) ->
+                        ok = beamtalk_local_pg:join(beamtalk_supervisor_instances, Pid)
+                    end,
+                    Order(Chain)
+                ),
+                assert_chain_kept(Chain, beamtalk_process_navigation:default_snapshot())
+            after
+                beamtalk_test_proc:stop(Top)
+            end
+        end,
+        [fun(Chain) -> Chain end, fun lists:reverse/1]
+    ).
+
+%% `Length` supervisors, each a child of the one before, top first.
+supervisor_chain(Length) ->
+    Top = start_supervisor([]),
+    lists:reverse(
+        lists:foldl(
+            fun(N, [Parent | _] = Acc) ->
+                {ok, Child} = supervisor:start_child(Parent, #{
+                    id => N,
+                    start => {?MODULE, start_child_sup, [self()]},
+                    type => supervisor,
+                    restart => temporary
+                }),
+                [Child | Acc]
+            end,
+            [Top],
+            lists:seq(2, Length)
+        )
+    ).
+
+assert_chain_kept([Parent, Child | Rest], Nodes) ->
+    ?assertMatch(#{parent_pid := Parent}, node_with_pid(Nodes, Child)),
+    assert_chain_kept([Child | Rest], Nodes);
+assert_chain_kept([_], _Nodes) ->
+    ok.
+
 %%====================================================================
 %% Tests: partial tree under mid-walk mutation
 %%====================================================================

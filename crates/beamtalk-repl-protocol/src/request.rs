@@ -358,6 +358,14 @@ impl RequestBuilder {
         Self::no_param("close")
     }
 
+    /// Build a `close` request for another session of this workspace, by id.
+    #[must_use]
+    pub fn close_of(session: &str) -> serde_json::Value {
+        let mut request = Self::close();
+        request["session"] = serde_json::Value::String(session.to_string());
+        request
+    }
+
     // --- Actor operations ---
 
     /// Build an `actors` request.
@@ -1701,6 +1709,7 @@ mod tests {
             ),
             RequestBuilder::sessions(),
             RequestBuilder::close(),
+            RequestBuilder::close_of("s"),
             RequestBuilder::actors(),
             RequestBuilder::inspect("a"),
             RequestBuilder::kill("a"),
