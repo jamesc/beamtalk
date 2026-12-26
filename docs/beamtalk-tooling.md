@@ -1559,8 +1559,8 @@ FAIL TransferTest testRetries: Expected 3, got 2
       15 |
   (4 frames hidden; --raw-mfa shows all)
 
-FAIL TransferTest testReads: File 'readAll:': file not found: missing.txt
-Hint: Check that the file exists and the path is correct
+FAIL TransferTest testReads: File 'readAll:': file not found
+Hint: Check that the file exists
   at TransferTest>>testReads (test/transfer_test.bt:17)
 ```
 
