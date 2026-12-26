@@ -424,10 +424,39 @@ removal(Covered) ->
 %% edit back moves blank lines, so where the code is the same the file's text counts.
 -spec reinstall(binary(), binary(), binary() | undefined, entry()) -> {ok, ok}.
 reinstall(ClassNameBin, Source, File, Removal) ->
-    Saved = as_in_file(File, saved_source(ClassNameBin, Removal)),
+    Saved = saved_text(ClassNameBin, File, Removal),
     Text = as_in_file(File, Source),
     _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Text, Saved, File, Removal),
     {ok, ok}.
+
+%% What `File` says unless someone edited it. With the pending edits and renames it is then
+%% the source at the removal; without them, that source with the edits taken back, which
+%% also covers those that no flush can write. A method that came back stands at the end of
+%% the source, so the order of the lines doesn't count.
+-spec saved_text(binary(), binary() | undefined, entry()) -> binary().
+saved_text(ClassNameBin, File, Removal) ->
+    maybe
+        {ok, OnDisk} ?= read_file(File),
+        true ?=
+            is_source_with_edits(ClassNameBin, File) orelse
+            same_lines(OnDisk, saved_source(ClassNameBin, Removal)),
+        OnDisk
+    else
+        _ -> saved_source(ClassNameBin, Removal)
+    end.
+
+-spec is_source_with_edits(binary(), binary() | undefined) -> boolean().
+is_source_with_edits(_ClassNameBin, undefined) ->
+    false;
+is_source_with_edits(ClassNameBin, File) ->
+    case beamtalk_workspace_renamed_text:pending_text(File) of
+        {ok, WithEdits} -> same_lines(WithEdits, source_at_removal(ClassNameBin));
+        _ -> false
+    end.
+
+-spec same_lines(binary(), binary()) -> boolean().
+same_lines(A, B) ->
+    lists:sort(code_lines(A)) =:= lists:sort(code_lines(B)).
 
 %% The file of a removed class. One that the set had replaced before had none by then,
 %% and gets back the file of its `Home` from before that.

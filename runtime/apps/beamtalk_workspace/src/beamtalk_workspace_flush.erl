@@ -790,7 +790,8 @@ kind_filters() ->
 filter_entries(Entries, any) ->
     Entries;
 filter_entries(Entries, {class, ClassBin}) ->
-    [E || E <- Entries, beamtalk_workspace_changelog:entry_class(E) =:= ClassBin];
+    IsTaken = is_class(ClassBin),
+    [E || E <- Entries, is_edit_of(E, ClassBin, IsTaken)];
 filter_entries(Entries, {selector, Sel}) ->
     case is_kind_filter(Sel) of
         true ->
@@ -811,17 +812,35 @@ filter_entries(Entries, {selector, Sel}) ->
             SelBin = atom_to_binary(Sel, utf8),
             [E || E <- Entries, beamtalk_workspace_changelog:entry_selector(E) =:= SelBin]
     end;
+filter_entries(Entries, {method, any, SelBin}) ->
+    [E || E <- Entries, beamtalk_workspace_changelog:entry_selector(E) =:= SelBin];
 filter_entries(Entries, {method, Class, SelBin}) ->
+    IsTaken = is_class(Class),
     [
         E
      || E <- Entries,
         beamtalk_workspace_changelog:entry_selector(E) =:= SelBin,
-        Class =:= any orelse beamtalk_workspace_changelog:entry_class(E) =:= Class
+        is_edit_of(E, Class, IsTaken)
     ];
 filter_entries(Entries, {file, FileBin}) ->
     [E || E <- Entries, beamtalk_workspace_changelog:entry_source_file(E) =:= FileBin];
 filter_entries(Entries, {kinds, EntryKinds, AuthorKinds}) ->
     [E || E <- Entries, entry_matches_kinds(E, EntryKinds, AuthorKinds)].
+
+%% Whether an entry is about the class that `Class` names: also one from before the class got
+%% that name by a rename. A name that no class has now stands for the edits made under it, but
+%% once another class took it, those are not meant (BT-7156).
+-spec is_edit_of(beamtalk_workspace_changelog:entry(), binary(), boolean()) -> boolean().
+is_edit_of(Entry, Class, IsTaken) ->
+    beamtalk_workspace_changelog:current_class(Entry) =:= Class orelse
+        (not IsTaken andalso beamtalk_workspace_changelog:entry_class(Entry) =:= Class).
+
+-spec is_class(binary()) -> boolean().
+is_class(Class) ->
+    case beamtalk_repl_errors:safe_to_existing_atom(Class) of
+        {ok, Name} -> beamtalk_class_registry:class_exists(Name);
+        {error, badarg} -> false
+    end.
 
 -spec entry_matches_kinds(term(), [atom()], [atom()]) -> boolean().
 entry_matches_kinds(E, EntryKinds, AuthorKinds) ->

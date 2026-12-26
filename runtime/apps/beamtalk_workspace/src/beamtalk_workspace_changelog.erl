@@ -122,6 +122,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     edit_bodies/1,
     without_undone/1,
     is_of_class/2,
+    current_class/1,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -1225,21 +1226,42 @@ class_key(#entry{class = Class} = Entry) ->
     end.
 
 -spec renamed_by(entry()) -> non_neg_integer() | undefined.
-renamed_by(#entry{class = Class, seq = Seq} = Entry) ->
+renamed_by(#entry{seq = Seq} = Entry) ->
     %% Only what is pending can be confused with an edit of a newer class.
-    Renames = [
-        Rename
-     || is_active(Entry),
-        #entry{kind = 'rename-class', old_class = Old, class = New, seq = Rename} = E <- entries(),
-        Old =:= Class,
-        New =/= Class,
-        Rename > Seq,
-        is_active(E)
-    ],
-    case Renames of
-        [] -> undefined;
-        [_ | _] -> lists:min(Renames)
+    case is_active(Entry) andalso name_events(Seq, infinity, entries()) of
+        false -> undefined;
+        Events -> renamed_by(Entry#entry.class, Events)
     end.
+
+-spec renamed_by(binary(), [entry()]) -> non_neg_integer() | undefined.
+renamed_by(Class, Events) ->
+    case [E || E <- Events, name_lost(E) =:= Class] of
+        [#entry{kind = 'rename-class', seq = Seq} = E | _] ->
+            case is_active(E) of
+                true -> Seq;
+                false -> undefined
+            end;
+        _ ->
+            undefined
+    end.
+
+%% What took a name from a class after entry `Seq` and before `Until`, oldest first: the
+%% renames and removals that were not undone.
+-spec name_events(non_neg_integer(), non_neg_integer() | infinity, [entry()]) -> [entry()].
+name_events(Seq, Until, All) ->
+    lists:keysort(#entry.seq, [
+        E
+     || #entry{kind = Kind, seq = S, cancelled = false, prior_epoch = false} = E <- All,
+        Kind =:= 'rename-class' orelse Kind =:= 'remove-class',
+        E#entry.class =/= E#entry.old_class,
+        S > Seq,
+        %% An atom is greater than any number.
+        S < Until
+    ]).
+
+-spec name_lost(entry()) -> binary() | undefined.
+name_lost(#entry{kind = 'rename-class', old_class = Old}) -> Old;
+name_lost(#entry{kind = 'remove-class', class = Class}) -> Class.
 
 -doc """
 Whether an entry is about the class that has the name `Class` now, or had it last. An entry
@@ -1251,6 +1273,14 @@ is_of_class(#entry{class = Class} = Entry, Class) ->
     renamed_by(Entry) =:= undefined;
 is_of_class(_Entry, _Class) ->
     false.
+
+-doc """
+The name that the class of an entry has now, or had last: the entry keeps the one from when
+it was made.
+""".
+-spec current_class(entry()) -> binary().
+current_class(Entry) ->
+    name_until(infinity, Entry, entries()).
 
 -spec method_shadow_key(
     class_key(), binary(), side() | undefined, non_neg_integer() | undefined
@@ -2012,25 +2042,22 @@ gone_with(#entry{seq = Seq, kind = Kind} = Entry, Gone, All) ->
 is_in_life(Seq, #entry{kind = 'remove-class', seq = RemovedAt}) -> Seq < RemovedAt;
 is_in_life(Seq, #entry{kind = 'new-class', seq = CreatedAt}) -> Seq > CreatedAt.
 
-%% The name that the class of an entry had at `Until`, after the renames made since. Followed
-%% from the entry on: a later class can have the name that the renamed one had before.
+%% The name that the class of an entry had at `Until`, after the renames made since, or its
+%% last one if it was removed. Followed from the entry on: a later class can have a name
+%% that this one had before.
 -spec name_until(non_neg_integer() | infinity, entry(), [entry()]) -> binary().
-name_until(Until, #entry{class = Class, seq = Seq}, All) ->
-    Renames = [
-        E
-     || #entry{kind = 'rename-class', seq = S, cancelled = false, prior_epoch = false} = E <- All,
-        S > Seq,
-        %% An atom is greater than any number.
-        S < Until
-    ],
-    lists:foldl(
-        fun
-            (#entry{class = New, old_class = Old}, Name) when Old =:= Name -> New;
-            (_, Name) -> Name
-        end,
-        Class,
-        lists:keysort(#entry.seq, Renames)
-    ).
+name_until(Until, #entry{class = Class, seq = Seq, kind = Kind}, All) ->
+    case Kind of
+        'remove-class' -> Class;
+        _ -> follow_name(Class, name_events(Seq, Until, All))
+    end.
+
+-spec follow_name(binary(), [entry()]) -> binary().
+follow_name(Name, Events) ->
+    case lists:dropwhile(fun(E) -> name_lost(E) =/= Name end, Events) of
+        [#entry{kind = 'rename-class', class = New} | Later] -> follow_name(New, Later);
+        _ -> Name
+    end.
 
 %% A rename without its sites in `Files', which are deleted. Without the definition, it is as
 %% that of a class that has no declaration in a file, and moves none.

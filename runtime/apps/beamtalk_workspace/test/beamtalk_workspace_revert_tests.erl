@@ -216,6 +216,7 @@ revert_e2e_test_() ->
             fun revert_remove_class_entry_no_drift_reverts_as_before/1,
             fun revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall/1,
             fun revert_remove_class_entry_after_edits_of_the_class/1,
+            fun revert_remove_class_entry_with_a_pending_rename/1,
             fun revert_remove_class_entry_detects_file_deleted_externally/1,
             fun revert_remove_method_entry_after_flush_is_unsupported/1,
             fun revert_remove_class_entry_after_flush_is_unsupported/1,
@@ -4097,6 +4098,7 @@ edits_before_a_removal() ->
     Change = {<<"base">>, <<"base => 2">>, instance},
     Add = {<<"extra">>, <<"extra => 3">>, instance},
     AddClassSide = {<<"make">>, <<"make => 4">>, class},
+    Remove = {<<"base">>, remove, instance},
     Unchanged = [<<"base => 1">>, <<"other => 5">>],
     [
         {"change", [Change], pending, [<<"base => 2">>, <<"other => 5">>]},
@@ -4107,7 +4109,11 @@ edits_before_a_removal() ->
         ]},
         {"undone change", [Change], undone, Unchanged},
         {"undone add", [Add], undone, Unchanged},
-        {"undone class side", [AddClassSide], undone, Unchanged}
+        {"undone class side", [AddClassSide], undone, Unchanged},
+        %% The first of two methods, so that putting it back at the end shows.
+        {"removed", [Remove], pending, [<<"other => 5">>]},
+        {"undone removed", [Remove], undone, Unchanged},
+        {"removed and added", [Remove, Add], pending, [<<"other => 5">>, <<"extra => 3">>]}
     ].
 
 revert_removal_after(#{tmp := Tmp, unique := U}, {Name, Edits, State, Expected}) ->
@@ -4116,9 +4122,16 @@ revert_removal_after(#{tmp := Tmp, unique := U}, {Name, Edits, State, Expected})
     {ok, ClassAtom} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  other => 5\n"]),
     lists:foreach(
         fun({Selector, Source, Side}) ->
-            {ok, _} = beamtalk_repl_eval:compile_method(
-                ClassName, Selector, Source, durable, <<"sess">>, human, Side
-            ),
+            case Source of
+                remove ->
+                    beamtalk_class_refactor:classRemoveSelector(
+                        beamtalk_class_object:new(ClassAtom), binary_to_atom(Selector)
+                    );
+                _ ->
+                    {ok, _} = beamtalk_repl_eval:compile_method(
+                        ClassName, Selector, Source, durable, <<"sess">>, human, Side
+                    )
+            end,
             _ = [
                 beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, Side)
              || State =:= undone
@@ -4145,6 +4158,35 @@ revert_removal_after(#{tmp := Tmp, unique := U}, {Name, Edits, State, Expected})
         ?_assertEqual(Expected, tl(code_lines(File))),
         ?_assertEqual([], pending_of(ClassName))
     ]}.
+
+%% The class has a blank line that its file lacks, from an edit that is saved.
+revert_remove_class_entry_with_a_pending_rename(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        ClassName = iolist_to_binary(["Bt7156Renamed", U]),
+        {ok, ClassAtom} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  other => 5\n"]),
+        ok = edit(ClassName, <<"base">>, <<"base => 2">>),
+        {ok, #{flushed := 1}} = beamtalk_workspace_flush:flush(),
+        _ = beamtalk_selector_refactor:classRenameSelector(
+            instance_self(ClassName), other, another
+        ),
+        Pending = pending_of(ClassName),
+        Live = beamtalk_workspace_meta:get_class_source(ClassName),
+        _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
+        Reverted = beamtalk_workspace_interface_primitives:revert_method(
+            ClassName, <<"remove-class">>
+        ),
+        Back = beamtalk_workspace_meta:get_class_source(ClassName),
+        PendingAfter = pending_of(ClassName),
+        {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush_including_destructive(),
+        {ok, File} = file:read_file(project_class_path(Tmp, ClassName)),
+        [
+            ?_assertMatch({ok, _}, Reverted),
+            ?_assertEqual(code_lines(Live), code_lines(Back)),
+            ?_assertEqual(Pending, PendingAfter),
+            ?_assertEqual([], Conflicts),
+            ?_assertEqual([<<"base => 2">>, <<"another => 5">>], tl(code_lines(File)))
+        ]
+    end).
 
 pending_of(ClassName) ->
     [

@@ -98,6 +98,7 @@ renamed_edits_test_() ->
         fun class_rename_after_one_file_failed/1,
         fun removal_after_a_class_rename/1,
         fun edits_when_a_new_class_took_the_old_name/1,
+        fun flush_of_one_class_after_a_rename/1,
         fun removal_of_a_class_that_took_the_old_name/1,
         fun removal_of_a_new_class_after_its_rename/1,
         fun new_class_taken_back_after_a_rename_in_it/1,
@@ -1143,6 +1144,37 @@ edits_when_a_new_class_took_the_old_name(#{project := Project, unique := U}) ->
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
         end}
      || First <- [saved, new], Side <- [instance, class]
+    ].
+
+%% A flush of one class takes the edits from before its rename, and none of another class
+%% that had the name or has it now. A name without a class stands for the edits under it.
+flush_of_one_class_after_a_rename(#{project := Project, unique := U}) ->
+    [
+        {sequence_name([Taken, Asked]), fun() ->
+            beamtalk_workspace_changelog:clear(),
+            Tag = lists:concat([Taken, Asked, U]),
+            Old = "OneOld" ++ Tag,
+            New = "OneNew" ++ Tag,
+            create(saved, Project, Old, instance),
+            save(Old, instance, "aa", "5"),
+            rename_class(Old, New),
+            Taken =:= taken andalso
+                create(new, filename:join(Project, "two"), Old, instance),
+            Name =
+                case Asked of
+                    new_name -> New;
+                    old_name -> Old
+                end,
+            {ok, #{conflicts := [], files := [File]}} =
+                beamtalk_workspace_flush:flush(list_to_binary(Name)),
+            ?assertEqual(Expected, filename:basename(filename:dirname(binary_to_list(File))))
+        end}
+     || {Taken, Asked, Expected} <- [
+            {free, new_name, filename:basename(Project)},
+            {free, old_name, filename:basename(Project)},
+            {taken, new_name, filename:basename(Project)},
+            {taken, old_name, "two"}
+        ]
     ].
 
 %% The new class goes with its edits, and the renamed one keeps its own.
