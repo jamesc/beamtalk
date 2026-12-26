@@ -20,7 +20,9 @@ goes back to build. Once you have merged, say so, and the task ends.
 the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
 it is at once if the check could not run, for example because it took more than two hours. `factory status` then
 says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
-passed on just the commit that is shown. Tasks that began before the definition had the check go on without it.
+passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
+gets the new instructions, which leave `just ci-changed` to the service. So finish such tasks before the
+`git pull` that brings the check, or run `just ci-changed` yourself before you agree to their push.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
