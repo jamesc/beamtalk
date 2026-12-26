@@ -618,6 +618,33 @@ pub fn parse_manifest_full(path: &Utf8Path) -> Result<ParsedManifest> {
     parsed_from_raw(manifest, path, false)
 }
 
+/// [`parse_manifest_full`] for a manifest that is not (yet) what the file at
+/// `path` holds: `content` is parsed, `path` only names it in errors.
+///
+/// # Errors
+///
+/// As [`parse_manifest_full`].
+pub fn parse_manifest_text(content: &str, path: &Utf8Path) -> Result<ParsedManifest> {
+    let manifest: Manifest = toml::from_str(content)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to parse manifest '{path}'"))?;
+    parsed_from_raw(manifest, path, false)
+}
+
+/// [`parse_dependency_manifest_full`] for a manifest read from somewhere other
+/// than a checkout, such as a release's tag. `path` only names it in errors.
+/// Unknown keys are ignored without a warning: the caller only looks at the
+/// release, and the warning comes when the package is built.
+///
+/// # Errors
+///
+/// As [`parse_dependency_manifest_full`].
+pub fn parse_dependency_manifest_text(content: &str, path: &Utf8Path) -> Result<ParsedManifest> {
+    let (manifest, _ignored) = deserialize_ignoring_unknown_keys(content)
+        .wrap_err_with(|| format!("Failed to parse manifest '{path}'"))?;
+    parsed_from_raw(manifest, path, true)
+}
+
 /// Parse a *dependency's* `beamtalk.toml` leniently (BT-5133).
 ///
 /// A dependency may be published with a newer toolchain that knows keys this

@@ -7,14 +7,16 @@
 //! **DDD Context:** Build System
 //!
 //! Registry pins are exact on purpose (`docs/beamtalk-packages.md`), so keeping
-//! them current is a manifest edit. This command only *reports*; the weekly
-//! bump workflow (`.github/workflows/package-deps-bump.yml`) does the editing.
+//! them current is a manifest edit. This command only *reports*, and says which
+//! of the newer releases fit the other dependencies; `deps upgrade`
+//! (`upgrade.rs`) and the weekly bump workflow
+//! (`.github/workflows/package-deps-bump.yml`) do the editing.
 //! "Latest" is the same answer `deps add` without a version gives
 //! ([`RegistryEntry::latest_version`]), read from a freshly refreshed index.
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::DependencySource;
-use beamtalk_process::outln;
+use beamtalk_process::{errln, outln};
 use camino::Utf8Path;
 use miette::{Result, WrapErr};
 use serde_json::json;
@@ -23,7 +25,9 @@ use std::cmp::Ordering;
 use beamtalk_package::manifest;
 
 use super::registry;
+use super::upgrade::{self, Held, Step};
 use crate::commands::OutputFormat;
+use crate::commands::git_exec;
 
 /// Exit status of `deps outdated --check` when at least one registry
 /// dependency is outdated. `0` means nothing is outdated, `1` is a failure
@@ -62,6 +66,21 @@ pub struct Row {
     /// The highest version in the index (registry dependencies only).
     pub latest: Option<String>,
     pub status: Status,
+    /// What `deps upgrade` would do; `None` when nothing is outdated or it
+    /// could not be found out ([`run`] fills it in).
+    pub(super) step: Option<Step>,
+}
+
+impl Row {
+    /// The version `deps upgrade` would take, if any.
+    fn available(&self) -> Option<&str> {
+        let step = self.step.as_ref()?;
+        (step.to != step.from).then_some(step.to.as_str())
+    }
+
+    fn held(&self) -> Option<&Held> {
+        self.step.as_ref()?.held.as_ref()
+    }
 }
 
 /// Compare every direct dependency in `beamtalk.toml` with the registry index.
@@ -129,6 +148,7 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                     pinned: Some(version.clone()),
                     latest: Some(latest),
                     status,
+                    step: None,
                 }
             }
         };
@@ -144,6 +164,38 @@ fn not_checked(name: &str, source: &'static str) -> Row {
         pinned: None,
         latest: None,
         status: Status::NotChecked,
+        step: None,
+    }
+}
+
+/// Find out which of the newer releases `deps upgrade` would take. That reads
+/// the packages' repositories, so without a network the report goes out without
+/// it, and a warning says so.
+fn add_steps(env: &Env, project_root: &Utf8Path, rows: &mut [Row]) {
+    let steps =
+        manifest::parse_manifest_full(&project_root.join("beamtalk.toml")).and_then(|root| {
+            let selected = rows
+                .iter()
+                .filter(|row| row.source == "registry")
+                .map(|row| row.name.clone())
+                .collect();
+            upgrade::plan(
+                env,
+                project_root,
+                &root,
+                &selected,
+                git_exec::probe_timeout(env),
+                // `compute` has just done that.
+                false,
+            )
+        });
+    match steps {
+        Ok(mut steps) => {
+            for row in rows.iter_mut().filter(|r| r.status == Status::Outdated) {
+                row.step = steps.remove(&row.name);
+            }
+        }
+        Err(e) => errln!("warning: could not check which newer versions fit together: {e:#}"),
     }
 }
 
@@ -172,6 +224,9 @@ pub fn to_json(rows: &[Row]) -> serde_json::Value {
                     "pinned": r.pinned,
                     "latest": r.latest,
                     "status": r.status.as_str(),
+                    "available": r.available(),
+                    "held_by": r.held().and_then(|h| h.by.as_ref()),
+                    "held_reason": r.held().map(|h| &h.reason),
                 })
             })
             .collect(),
@@ -188,7 +243,20 @@ pub fn to_text(rows: &[Row]) -> String {
     rows.iter()
         .map(|r| {
             let detail = match (&r.status, &r.pinned, &r.latest) {
-                (Status::Outdated, Some(p), Some(l)) => format!("{p} -> {l}  (outdated)"),
+                (Status::Outdated, Some(p), Some(l)) => {
+                    let line = format!("{p} -> {l}  (outdated)");
+                    match (r.held(), r.available()) {
+                        (Some(held), Some(available)) => format!(
+                            "{line}  {available} can be taken, {} not yet: {}",
+                            held.version, held.reason
+                        ),
+                        (Some(held), None) => format!(
+                            "{line}  {} can't be taken yet: {}",
+                            held.version, held.reason
+                        ),
+                        (None, _) => line,
+                    }
+                }
                 (Status::UpToDate, Some(p), _) => format!("{p}  (up to date)"),
                 _ => format!("not checked ({} dependency)", r.source),
             };
@@ -204,10 +272,17 @@ pub fn to_text(rows: &[Row]) -> String {
 ///
 /// See [`compute`].
 pub fn run(env: &Env, project_root: &Utf8Path, format: OutputFormat, check: bool) -> Result<i32> {
-    let rows = compute(env, project_root)?;
+    let mut rows = compute(env, project_root)?;
+    let outdated = rows.iter().any(|r| r.status == Status::Outdated);
+    if outdated {
+        add_steps(env, project_root, &mut rows);
+    }
     match format {
         OutputFormat::Json => outln!("{}", to_json(&rows)),
         OutputFormat::Text => outln!("{}", to_text(&rows)),
+    }
+    if format == OutputFormat::Text && rows.iter().any(|r| r.available().is_some()) {
+        outln!("\nRun `beamtalk deps upgrade` to take the newest versions that fit together.");
     }
     Ok(exit_code(&rows, check))
 }

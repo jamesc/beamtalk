@@ -14,7 +14,9 @@ use std::path::Path;
 /// Exit status of `--check` when something is outdated (docs/cli-json-output.md).
 const OUTDATED: i32 = 3;
 
-/// Write a local registry index: one entry per `(name, versions)`.
+/// Write a local registry index: one entry per `(name, versions)`. The packages'
+/// repositories do not exist, so which releases fit together stays unknown;
+/// `cli_deps_upgrade.rs` tests that with real ones.
 fn write_index(root: &Path, entries: &[(&str, &[&str])]) {
     std::fs::create_dir_all(root.join("packages")).unwrap();
     for (name, versions) in entries {
@@ -22,7 +24,8 @@ fn write_index(root: &Path, entries: &[(&str, &[&str])]) {
         for v in *versions {
             let _ = write!(
                 toml,
-                "\n[[versions]]\nversion = \"{v}\"\ngit = \"https://example.invalid/{name}.git\"\n"
+                "\n[[versions]]\nversion = \"{v}\"\ngit = \"{}\"\n",
+                cli_common::file_url(&root.join("no-such-repository"))
             );
         }
         std::fs::write(root.join("packages").join(format!("{name}.toml")), toml).unwrap();
@@ -78,6 +81,10 @@ fn outdated_lists_pinned_and_latest_and_only_check_fails() {
     assert_eq!(code, 0, "without --check the exit is 0: {stderr}");
     assert!(stdout.contains("yaml"), "{stdout}");
     assert!(stdout.contains("0.2.0 -> 0.10.0  (outdated)"), "{stdout}");
+    assert!(
+        stderr.contains("could not check which newer versions fit together"),
+        "{stderr}"
+    );
 
     let (code, stdout, _) = outdated(p.path(), &["--check"]);
     assert_eq!(code, OUTDATED);
@@ -137,6 +144,9 @@ fn json_is_one_array_on_stdout_with_a_fixed_shape() {
         assert_eq!(rows[1]["pinned"], "0.2.0");
         assert_eq!(rows[1]["latest"], "0.3.0");
         assert_eq!(rows[1]["status"], "outdated");
+        for key in ["available", "held_by", "held_reason"] {
+            assert_eq!(rows[1].get(key), Some(&Value::Null), "{key}: {json}");
+        }
     }
 }
 

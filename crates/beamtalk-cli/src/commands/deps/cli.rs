@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Build System
 //!
-//! Provides `beamtalk deps {add, build, list, update, outdated}` subcommands for managing
+//! Provides `beamtalk deps {add, build, list, update, outdated, upgrade}` subcommands for managing
 //! package dependencies declared in `beamtalk.toml`.
 
 use beamtalk_cli::env::Env;
@@ -103,8 +103,11 @@ pub enum DepsCommand {
     ///
     /// Compares each exact registry pin in `beamtalk.toml` with the highest
     /// version in the (refreshed) registry index. Git and path dependencies are
-    /// listed as "not checked". Nothing is written. `--format json` prints one
-    /// JSON array on stdout; see docs/cli-json-output.md for the schema.
+    /// listed as "not checked". A release that does not fit the other
+    /// dependencies yet is marked, with the package that holds it back;
+    /// `beamtalk deps upgrade` takes the ones that fit. Nothing is written.
+    /// `--format json` prints one JSON array on stdout; see
+    /// docs/cli-json-output.md for the schema.
     ///
     /// Exit status: 0 normally; with `--check`, 3 when something is outdated.
     /// 1 is a failure (an unreachable index) and 2 a usage error.
@@ -117,6 +120,33 @@ pub enum DepsCommand {
         #[arg(long)]
         check: bool,
     },
+
+    /// Move the registry pins in beamtalk.toml to the newest versions that fit
+    /// together
+    ///
+    /// Takes the newest release of each direct registry dependency that the
+    /// other dependencies and this Beamtalk allow, writes the exact versions to
+    /// `beamtalk.toml` and updates `beamtalk.lock`. A version held back is
+    /// listed with the package that holds it. A pin is never lowered. Git, path
+    /// and native dependencies are not touched.
+    ///
+    /// A release of a new series (0.3 to 0.4, or 1 to 2) may break your code.
+    /// It is taken, and marked "new series": read its release notes.
+    ///
+    /// Exit status: 0 also when there was nothing to upgrade, 1 on a failure
+    /// (nothing is changed then) and 2 for a usage error.
+    Upgrade {
+        /// Dependencies to upgrade (default: all registry dependencies)
+        names: Vec<String>,
+
+        /// Show what would change, and write nothing
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Output format (text or json)
+        #[arg(long, default_value = "text")]
+        format: crate::commands::OutputFormat,
+    },
 }
 
 /// Run the given deps subcommand.
@@ -124,11 +154,13 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
     let project_root = find_project_root()?;
     // `build` writes `_build/`. `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
     // clone into `_build/deps/` (BT-5075); `list` only reads, and every write
-    // is an atomic rename, so it needs no lock. `outdated` only reads the index
-    // and the manifest.
+    // is an atomic rename, so it needs no lock. `outdated` and a dry run of
+    // `upgrade` only read the index and the manifests.
     let _project_lock = if matches!(
         command,
-        DepsCommand::List { .. } | DepsCommand::Outdated { .. }
+        DepsCommand::List { .. }
+            | DepsCommand::Outdated { .. }
+            | DepsCommand::Upgrade { dry_run: true, .. }
     ) {
         None
     } else {
@@ -174,6 +206,11 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
             }
             Ok(())
         }
+        DepsCommand::Upgrade {
+            names,
+            dry_run,
+            format,
+        } => super::upgrade::run(env, &project_root, &names, dry_run, format),
     }
 }
 
@@ -362,7 +399,9 @@ fn lock_added_dependency(
         lockfile.insert(entry);
         lockfile.write(project_root)?;
     }
-    let relocked = graph::relock_dependency_graph(env, project_root, &graph::Unlock::Nothing)?;
+    let manifest = manifest::parse_manifest_full(&project_root.join("beamtalk.toml"))?;
+    let relocked =
+        graph::relock_dependency_graph(env, project_root, &manifest, &graph::Unlock::Nothing)?;
     // A path dependency with no git or registry packages below it needs no
     // lockfile; don't create an empty one.
     if relocked.lockfile.is_empty() && Lockfile::read(project_root)?.is_none() {
@@ -916,7 +955,7 @@ fn relock(
         registry::ensure_index(env, &registry_location, project_root, true)?;
     }
 
-    let mut relocked = graph::relock_dependency_graph(env, project_root, unlock)?;
+    let mut relocked = graph::relock_dependency_graph(env, project_root, manifest, unlock)?;
     if clear_native_locks {
         relocked.lockfile.clear_native_packages();
     }
