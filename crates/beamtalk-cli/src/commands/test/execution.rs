@@ -180,11 +180,19 @@ fn build_load_command(pipeline: &TestPipeline) -> Result<String> {
     // Use ensure_loaded_or_warn for consistent on_load failure reporting.
     // Order matters: packages must load (and register their classes) before
     // fixtures and test classes that depend on them.
+    // The other fixtures of a run of one file stay on the code path.
+    let fixtures = pipeline.all_fixture_modules.iter().filter(|module| {
+        !pipeline.precompiled_modules.contains(*module)
+            || pipeline
+                .needed_fixtures
+                .as_ref()
+                .is_none_or(|needed| needed.contains(*module))
+    });
     let modules = pipeline
         .package_modules
         .iter()
+        .chain(fixtures)
         .map(String::as_str)
-        .chain(pipeline.all_fixture_modules.iter().map(String::as_str))
         .chain(
             pipeline
                 .compiled_tests
