@@ -21,10 +21,16 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 %% run in the peer node of `stdout_test_/0`
 -export([print_many/1, print_past_failures/0]).
 %% run in the peers of `remote_leader_test_/0`
--export([start_leader/0,
+-export([
+    start_leader/0,
     start_mute_leader/0,
     print_under/2,
-    led_from_beside_others/1, led_from/2, print_each/1, print_in_order/1, print_unicode/1]).
+    led_from_beside_others/1,
+    led_from/2,
+    print_each/1,
+    print_in_order/1,
+    print_unicode/1
+]).
 
 -define(CAPTURE, beamtalk_transcript_facade_capture).
 
