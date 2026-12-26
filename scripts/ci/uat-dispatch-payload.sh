@@ -18,10 +18,10 @@
 # GitHub reports each asset's digest; an asset without one is downloaded and
 # hashed here so the payload never lacks a hash.
 #
-# IDE_IMAGE (optional env, BT-5313): the release candidate's IDE image pinned by
-# digest, `ghcr.io/<owner>/beamtalk-ide@sha256:<64 hex>`. When set it is added as
-# `ide_image`; anything else is an error. Unset or empty (edge, nightly, or a tag
-# whose image build failed) leaves the key out.
+# IDE_IMAGE (optional env, BT-5313, BT-7006): the IDE image of the release candidate
+# or the nightly, pinned by digest, `ghcr.io/<owner>/beamtalk-ide@sha256:<64 hex>`. When set it is added as
+# `ide_image`; anything else is an error. Unset or empty (edge, or a build whose
+# image failed) leaves the key out.
 #
 # Needs: gh authenticated (GH_TOKEN), GITHUB_REPOSITORY, jq, sha256sum.
 

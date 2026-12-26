@@ -1695,9 +1695,9 @@ half-published release with a complete one.
 **Re-running a nightly.** On `main`, `nightly.yml` has one run at a time: a re-run or a dispatch waits for the
 running one and never cancels it (GitHub keeps one waiting run, the newest). As long as `nightly` has no newer
 build, "Re-run failed jobs" works for any job. After a newer build was published, `publish-nightly` refuses the
-older commit, and `liveview-ide` and `notify-uat` refuse when `nightly` has any other commit than theirs
+older commit, and `liveview-ide`, `vscode-extension` and `notify-uat` refuse when `nightly` has any other commit than theirs
 (`bt-ci rolling-not-older --same`). They refuse too after a newer publish that failed halfway: the tag still names
-the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives nor send uat a mix of two
+the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives or the `.vsix` nor send uat a mix of two
 builds. To publish `nightly` again, dispatch `nightly.yml` on `main`. `test_merge_queue.py` pins this (BT-7065).
 
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
@@ -2080,6 +2080,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci prune-nightly-images --owner OWNER --package NAME [--keep N]` | deletes all but the newest nightly IDE images from ghcr; `liveview-docker.yml` runs it after a nightly push (BT-7006) | (new) |
 | `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
