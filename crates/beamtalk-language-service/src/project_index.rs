@@ -572,6 +572,13 @@ impl ProjectIndex {
             self.remerge_classes(&old_names);
         }
 
+        // Stamp the file's package on its classes, as the build does, so a
+        // `pkg@Class` of another package is told apart (BT-7144).
+        let mut hierarchy = hierarchy.clone();
+        if let Some(package) = self.known_package_for_file(&file) {
+            hierarchy.stamp_package(&package);
+        }
+
         // Track new class names from this file
         let new_names: Vec<EcoString> = hierarchy
             .class_names()
@@ -580,8 +587,8 @@ impl ProjectIndex {
             .collect();
 
         self.file_classes.insert(file.clone(), new_names.clone());
-        self.file_hierarchies.insert(file, hierarchy.clone());
-        self.merged_hierarchy.merge(hierarchy);
+        self.merged_hierarchy.merge(&hierarchy);
+        self.file_hierarchies.insert(file, hierarchy);
 
         // BT-5080: `merge` is last-writer-wins, but `remerge_classes` (run when
         // a file is removed or edited) picks the sorted-first path, so the
@@ -1225,7 +1232,32 @@ impl ProjectIndex {
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
         self.invalidate_derived();
         self.root_packages = root_packages;
+        self.restamp_file_classes();
         self.restamp_file_aliases();
+    }
+
+    /// The package `file`'s classes belong to, if it is known: the
+    /// dependency's, the stdlib's or the workspace root's.
+    fn known_package_for_file(&self, file: &Utf8PathBuf) -> Option<EcoString> {
+        let package = self.alias_package_for_file(file);
+        (package != CURRENT_PROJECT_PACKAGE_MARKER).then_some(package)
+    }
+
+    /// The class counterpart of [`Self::restamp_file_aliases`], for a file
+    /// indexed before its package was known.
+    fn restamp_file_classes(&mut self) {
+        let files: Vec<Utf8PathBuf> = self.file_hierarchies.keys().cloned().collect();
+        let mut restamped: Vec<EcoString> = Vec::new();
+        for file in files {
+            let Some(package) = self.known_package_for_file(&file) else {
+                continue;
+            };
+            if let Some(hierarchy) = self.file_hierarchies.get_mut(&file) {
+                hierarchy.stamp_package(&package);
+            }
+            restamped.extend(self.file_classes.get(&file).into_iter().flatten().cloned());
+        }
+        self.remerge_classes(&restamped);
     }
 
     /// Re-derives the package stamp for every tracked alias entry and
