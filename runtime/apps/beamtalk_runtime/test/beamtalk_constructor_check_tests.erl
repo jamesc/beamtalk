@@ -122,7 +122,11 @@ check_test_() ->
                 superclass => none,
                 module => beamtalk_leaky_constructor_helper,
                 class_methods => #{},
-                meta => #{direct_constructors => []}
+                meta => #{
+                    class_method_info => #{new => #{arity => 0}},
+                    defines_user_class_new0 => true,
+                    direct_constructors => []
+                }
             }),
             try
                 Parent = self(),

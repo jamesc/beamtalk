@@ -1244,8 +1244,10 @@ name_lost_by(#entry{class = Class, seq = Seq} = Entry, Takers) ->
         true ?= is_active(Entry),
         Events = name_events(Seq, infinity, Takers),
         [First | _] ?= [E || E <- Events, name_lost(E) =:= Class],
-        true ?= follow_name(Class, Events) =/= {Class, in_use},
-        First
+        case follow_name(Class, Events) of
+            {Class, Removal} -> Removal;
+            _ -> First
+        end
     else
         _ -> undefined
     end.
@@ -2071,14 +2073,14 @@ name_until(Until, #entry{class = Class, seq = Seq}, All) ->
     {Name, _} = follow_name(Class, name_events(Seq, Until, All)),
     Name.
 
-%% The last name of the class that is called `Name` before `Events`, and whether it was
-%% removed under that name.
--spec follow_name(binary(), [entry()]) -> {binary(), in_use | removed}.
+%% The last name of the class that is called `Name` before `Events`, and the removal of the
+%% class, if there is one.
+-spec follow_name(binary(), [entry()]) -> {binary(), entry() | undefined}.
 follow_name(Name, Events) ->
     case lists:dropwhile(fun(E) -> name_lost(E) =/= Name end, Events) of
         [#entry{kind = 'rename-class', class = New} | Later] -> follow_name(New, Later);
-        [_Removal | _] -> {Name, removed};
-        [] -> {Name, in_use}
+        [Removal | _] -> {Name, Removal};
+        [] -> {Name, undefined}
     end.
 
 %% A rename without its sites in `Files', which are deleted. Without the definition, it is as

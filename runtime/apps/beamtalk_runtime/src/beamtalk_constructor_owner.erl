@@ -62,7 +62,7 @@ each construct the other wait for one another until the call times out.
     lookup/1,
     registered/1,
     ensure/1,
-    construct/4,
+    construct/3,
     is_owner_of/1,
     is_owner/0,
     owned_tables/0,
@@ -162,16 +162,16 @@ ensure(ClassName) ->
 
 -doc """
 Run the constructor `Selector` of the class of `Owner` and answer its reply
-(`beamtalk_class_constructor:run/4`; `no_method` or `gone` when nothing ran). Exits as `gen_server:call/3`
+(`beamtalk_class_constructor:run/3`; `no_method` or `gone` when nothing ran). Exits as `gen_server:call/3`
 does.
 """.
 -spec construct(
-    pid(), beamtalk_class_constructor:kind(), {atom(), list()}, timeout()
+    pid(), {atom(), list()}, timeout()
 ) -> {ok, term()} | {error, term()} | no_method | gone.
-construct(Owner, Kind, {Selector, Args}, Timeout) ->
+construct(Owner, {Selector, Args}, Timeout) ->
     gen_server:call(
         Owner,
-        {construct, Kind, Selector, Args, beamtalk_class_session:caller_context()},
+        {construct, Selector, Args, beamtalk_class_session:caller_context()},
         Timeout
     ).
 
@@ -354,12 +354,12 @@ register_owner(ClassName) ->
     end.
 
 handle_call(
-    {construct, Kind, Selector, Args, Context}, {CallerPid, _Tag}, State
+    {construct, Selector, Args, Context}, {CallerPid, _Tag}, State
 ) ->
     {ok, ClassName} = owned_class(),
     TablesBefore = erlang:system_info(ets_count),
     Reply = beamtalk_class_session:with_caller(CallerPid, Context, fun() ->
-        beamtalk_class_constructor:run(Kind, Selector, Args, ClassName)
+        beamtalk_class_constructor:run(Selector, Args, ClassName)
     end),
     %% Read again: the class can have been renamed meanwhile, also by the constructor.
     {ok, NameNow} = owned_class(),

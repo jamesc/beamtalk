@@ -85,6 +85,7 @@ renamed_edits_test_() ->
         fun undo_of_a_class_rename_in_declarations/1,
         fun definition_after_a_class_rename/1,
         fun class_that_says_the_old_name/1,
+        fun new_class_of_the_old_name_below_the_renamed_one/1,
         fun class_without_a_file_that_says_the_old_name/1,
         fun new_class_of_the_old_name_that_uses_itself/1,
         fun use_of_the_old_name_added_while_the_rename_is_pending/1,
@@ -1208,7 +1209,16 @@ edit_before_a_rename_and_back(#{project := Project, unique := U}) ->
                 end,
             ?assertNot(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
             rename_class(Other, Class),
-            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class)))
+            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
+            %% Its removal under that name ends it, for an edit from any time before.
+            save(Class, instance, "aa", "9"),
+            Later = lists:last(beamtalk_workspace_changelog:active_entries()),
+            take_back(remove, Class),
+            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
+            [{EditOf, _}, {LaterOf, _}] = beamtalk_workspace_changelog:with_shadow_keys([
+                Edit, Later
+            ]),
+            ?assertEqual(element(1, LaterOf), element(1, EditOf))
         end}
      || Between <- [nothing, name_taken]
     ].
@@ -1616,6 +1626,52 @@ class_that_says_the_old_name(#{project := Project, unique := U}) ->
             ?assertEqual(1, eval([Sub, " new bb"]))
         end}
      || Loaded <- [first, again], Rename <- [pending, written], Edit <- [{remove, aa}, {save, aa}]
+    ].
+
+%% A new class takes the old name of a renamed class, below a class whose file still says that
+%% name. It is the kind of class that the renamed one is (BT-7156).
+new_class_of_the_old_name_below_the_renamed_one(#{project := Project, unique := U}) ->
+    [
+        {lists:concat([Loaded, " ", Kind, " ", Slot]), fun() ->
+            Tag = lists:concat([Loaded, Kind, Slot, U]),
+            Old = "KindOld" ++ Tag,
+            New = "KindNew" ++ Tag,
+            Sub = "KindSub" ++ Tag,
+            File = fun(Class) -> filename:join(Project, Class ++ ".bt") end,
+            Text = [Old, " subclass: ", Sub, "\n\n  bb => self one\n"],
+            load(File(Old), [Kind, " subclass: ", Old, "\n\n  one => 1\n"]),
+            Loaded =:= again andalso load(File(Sub), Text),
+            rename_class(Old, New),
+            load(File(Sub), Text),
+            Header =
+                case Slot of
+                    slot when Kind =:= "Actor" -> "  state: n = 2\n";
+                    slot -> "  field: n = 2\n";
+                    none -> ""
+                end,
+            Two =
+                case Slot of
+                    slot -> "self.n";
+                    none -> "2"
+                end,
+            {ok, _} = beamtalk_repl_loader_newclass:new_class(
+                iolist_to_binary([Sub, " subclass: ", Old, "\n", Header, "\n  two => ", Two, "\n"]),
+                list_to_binary(filename:join([Project, "two", Old ++ ".bt"]))
+            ),
+            Make =
+                case Kind of
+                    "Actor" -> " spawn";
+                    "Value" -> " new"
+                end,
+            ?assertEqual(3, eval(["m := ", Old, Make, ". (m bb) + (m two)"])),
+            ?assertEqual(
+                true,
+                eval([
+                    "(", Old, " superclass == ", Sub, ") and: [", Sub, " superclass == ", New, "]"
+                ])
+            )
+        end}
+     || Loaded <- [first, again], Kind <- ["Value", "Actor"], Slot <- [slot, none]
     ].
 
 %% The same for a definition that is typed, alone or for a class with a file, and for a new

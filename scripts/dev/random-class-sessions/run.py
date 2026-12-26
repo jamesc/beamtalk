@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Random class sessions of both kinds: run.py [--count N] [--seed S] [--kinds edits,sends] [--steps K] [--jobs J] [--bt PATH] [--out DIR].
+"""Random class sessions of every kind: run.py [--count N] [--seed S] [--kinds edits,sends,constructors] [--steps K] [--jobs J] [--bt PATH] [--out DIR].
 
 The seed is today's date by default (20261226000 and up), so that every day runs other sessions. See README.md.
 """
@@ -29,7 +29,7 @@ def session(kind, seed, o):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=50, help="sessions of each kind"); ap.add_argument("--seed", type=int, default=int(f"{datetime.date.today():%Y%m%d}000"))
-    ap.add_argument("--kinds", default="edits,sends"); ap.add_argument("--steps", type=int, default=25); ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--kinds", default="edits,sends,constructors"); ap.add_argument("--steps", type=int, default=25); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--bt", default="beamtalk"); ap.add_argument("--out", help="a new directory by default")
     o = ap.parse_args()
     o.out = o.out or tempfile.mkdtemp(prefix="random-class-sessions-"); o.bt = os.path.abspath(o.bt) if "/" in o.bt else o.bt

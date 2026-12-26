@@ -135,20 +135,15 @@ module, is read because a reload erases keys inside the new module's
 and every eraser with the direct-call keys, so a runtime fun, `removeSelector:` or a reload that changes the
 body takes it away, and the call site's fallback answers as a dynamic send.
 
-BT-4409: a class-literal `X new` on a Value whose synthesized `new/0` may build
-in the caller (ADR 0142 rule 3, the BT-4099 constructor fast path) is keyed
-`{Module, new, Tag}`, with arity 0: its hit path calls `Module:new()`, which
-takes no `ClassSelf`, so the stored class reference is only the "installed"
-witness. `new` is process-bound, so `in_caller_owner/2` never names it;
-instead the key needs the dynamic `new` path's own answer,
-`beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])`, to be
-`{ok, Module}` (the class's baked `direct_constructors` lists `new`, it has no
-runtime fun, `direct_call_ok/2` holds and `Module` exports `new/0`), so the
-static and dynamic paths ask one question. A change to the baked set erases the
-class's keys (`beamtalk_class_metadata:publish/3`), as do the
-erasers above; a later runtime-fun `new` is
-then answered by the fallback, which runs it in the class's constructor owner
-(`beamtalk_class_constructor`).
+BT-4409, ADR 0170 §2: a class-literal `X new` or `X new: aMap` that may build in the caller is
+keyed `{Module, new, Tag}` with arity 0, or `{Module, 'new:', Tag}` with arity 1: its hit path
+calls `Module:new/0` or `Module:new/1`, which take no `ClassSelf`, so the stored class reference
+is only the "installed" witness. `new` is process-bound, so `in_caller_owner/2` never names it;
+instead the key needs the dynamic path's own answer,
+`beamtalk_class_dispatch:lookup_direct_constructor/3`, to be `{ok, Module}`, so the static and
+dynamic paths ask one question. Every class-metadata write of the class or an ancestor erases the
+key; a constructor that came with it is then answered by the fallback, which runs it in the
+class's constructor owner (`beamtalk_class_constructor`) unless it is proven.
 
 `static_call_target/4` (the call site's miss path) derives all four and, under
 the class's tag lock, records the tag in the per-tag index
@@ -668,18 +663,9 @@ install_static_call_locked(Tag, Key, Ref) ->
 -spec static_call_ref(static_call_key(), atom(), atom(), arity()) ->
     beamtalk_class_object:class_object() | false.
 static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
-    %% BT-4409: a constructor key. `new` is process-bound, so
-    %% `in_caller_owner/2` never names it; the owner predicate is the dynamic
-    %% `new` path's own (`lookup_direct_constructor/3`, which also requires
-    %% `direct_call_ok/2` and the `new/0` export). The reference is only the
-    %% "installed" witness: `new/0` takes no `ClassSelf`.
-    case
-        beamtalk_class_registry:class_exists(ClassName) andalso
-            beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])
-    of
-        {ok, Module} -> beamtalk_class_object:new(ClassName);
-        _ -> false
-    end;
+    constructor_ref(Module, ClassName, new, []);
+static_call_ref({Module, 'new:', _Tag}, ClassName, 'new:', 1) ->
+    constructor_ref(Module, ClassName, 'new:', [#{}]);
 static_call_ref(Key, ClassName, Selector, Arity) ->
     {Module, FunName, Tag} = key_target(Key),
     case
@@ -697,6 +683,22 @@ static_call_ref(Key, ClassName, Selector, Arity) ->
             end;
         _ ->
             false
+    end.
+
+%% BT-4409, ADR 0170 §2: a constructor key. `new` is process-bound, so `in_caller_owner/2`
+%% never names it; what decides is the dynamic path's own answer
+%% (`beamtalk_class_dispatch:lookup_direct_constructor/3`, which also requires
+%% `direct_call_ok/2` and the exported constructor). The reference is only the "installed"
+%% witness: `new/0` and `new/1` take no `ClassSelf`.
+-spec constructor_ref(module(), atom(), new | 'new:', list()) ->
+    beamtalk_class_object:class_object() | false.
+constructor_ref(Module, ClassName, Selector, Args) ->
+    case
+        beamtalk_class_registry:class_exists(ClassName) andalso
+            beamtalk_class_dispatch:lookup_direct_constructor(ClassName, Selector, Args)
+    of
+        {ok, Module} -> beamtalk_class_object:new(ClassName);
+        _ -> false
     end.
 
 -doc """

@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An abstract parent, for compat.sh: it is refused, its subclass is built.
+abstract Value subclass: CbShape
+  field: edge :: Integer = 4

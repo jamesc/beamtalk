@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Overrides both constructors and calls the inherited ones.
+
+CtorRouteChild subclass: CtorRouteSuper
+
+  class new -> Dynamic => #(#super, super new)
+
+  class new: arg -> Dynamic => #(#super, super new: arg)

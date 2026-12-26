@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A class with both constructors, and factories that send them to `self`; reloaded by
+// cases/constructor_routes_live.btscript.
+Object subclass: CtorLiveBase
+
+  class new -> Dynamic => #(#base, self)
+
+  class new: arg -> Dynamic => #(#base, self, arg)
+
+  class make -> Dynamic => self new
+
+  class make: arg -> Dynamic => self new: arg

@@ -14,7 +14,7 @@ so the path taken) changes with it. The fixture's `new/0` counts its calls in
 the process dictionary: each path calls it once per object (the slow path used
 to call it a second time to work out constructibility, which BT-6237 moved to
 the `new:` error branch), so the count proves no throwaway instance is built and
-`plain_constructor/1` says which path ran.
+`plain_constructor/2` says which path ran.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -51,16 +51,20 @@ plain_constructor_test_() ->
 
 runtime_fun_flips_verdict() ->
     with_class(fun() ->
-        ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
+        ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, new)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ok = beamtalk_test_class_row:install_class_fun(?CLASS, new, fun(_Self) -> installed end),
-        ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-        %% Same object, slow path: still one `new/0` call, no throwaway instance.
-        ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
-        ?assertMatch(#{a := 1}, self_new([])),
+        ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS, new)),
+        %% `self new` runs the constructor that `PlainCtorFx new` runs, and builds nothing itself.
+        ?assertEqual(0, new_calls(fun() -> self_new([]) end)),
+        ?assertEqual(installed, self_new([])),
+        %% `new:` is another method.
+        ?assertEqual(
+            {plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, 'new:')
+        ),
         removed = beamtalk_object_class:remove_class_method(?CLASS, new),
-        ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
+        ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, new)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end))
     end).
 
@@ -87,7 +91,7 @@ removal_raises() ->
     ?assertMatch(#{a := 1}, self_new([])),
     ?assertMatch(#{a := 1}, self_new([])),
     beamtalk_test_class:stop(?CLASS),
-    ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
+    ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS, new)),
     ?assertError(
         #{error := #beamtalk_error{kind = internal_error}},
         beamtalk_class_instantiation:resolve_module_or_raise(?CLASS, new)
@@ -99,11 +103,17 @@ ancestor_user_new_flips_verdict() ->
     ok = register_class(Parent, 'Object'),
     try
         with_class(Parent, fun() ->
-            ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
-            ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
+            ?assertEqual(
+                {plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, new)
+            ),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{
+                selectors => [new], defines_user_class_new0 => true
+            }),
+            ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS, new)),
             ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => false}),
-            ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS))
+            ?assertEqual(
+                {plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, new)
+            )
         end)
     after
         beamtalk_test_class:stop(Parent)
@@ -112,28 +122,34 @@ ancestor_user_new_flips_verdict() ->
 init_arg_errors_unchanged() ->
     with_class(fun() ->
         Bad = #{nope => 1},
-        Check = fun() ->
+        Check = fun(New) ->
             ?assertError(
                 #{error := #beamtalk_error{kind = unknown_field, class = ?CLASS}},
-                self_new([Bad])
+                New([Bad])
             ),
             %% Several undeclared keys: the error names the alphabetically first.
             ?assertError(
                 #{error := #beamtalk_error{kind = unknown_field, details = #{key := alpha}}},
-                self_new([#{zeta => 1, alpha => 2, a => 3}])
+                New([#{zeta => 1, alpha => 2, a => 3}])
             ),
             ?assertError(
-                #{error := #beamtalk_error{kind = type_error}}, self_new([not_a_map])
+                #{error := #beamtalk_error{kind = type_error}}, New([not_a_map])
             ),
-            ?assertMatch(#{a := 9}, self_new([#{a => 9}]))
+            ?assertMatch(#{a := 9}, New([#{a => 9}]))
         end,
-        Check(),
-        ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-        Check(),
-        %% The same errors once the class is on the slow path.
+        Check(fun self_new/1),
+        ?assertEqual(
+            {plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS, 'new:')
+        ),
+        Check(fun self_new/1),
+        %% The same errors when `Value`'s own `new:` builds the instance.
+        Check(fun(Args) -> beamtalk_class_instantiation:basic_new(?CLASS, Args) end),
+        %% And from a send, which takes the slow path once `new:` cannot be called directly.
         ok = beamtalk_test_class_row:install_class_fun(?CLASS, new, fun(_Self) -> installed end),
-        ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-        Check()
+        ?assertEqual(
+            error, beamtalk_class_dispatch:lookup_direct_constructor(?CLASS, 'new:', [#{}])
+        ),
+        Check(fun(Args) -> beamtalk_class_dispatch:class_send(?CLASS, 'new:', Args) end)
     end).
 
 abstract_unchanged() ->
@@ -160,10 +176,10 @@ abstract_unchanged() ->
 
 unregistered_not_cached() ->
     Name = 'PlainCtorFxLater',
-    ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(Name)),
+    ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(Name, new)),
     ok = register_class(Name, 'Object'),
     try
-        ?assertEqual({plain, Name}, beamtalk_class_instantiation:plain_constructor(Name))
+        ?assertEqual({plain, Name}, beamtalk_class_instantiation:plain_constructor(Name, new))
     after
         beamtalk_test_class:stop(Name)
     end.

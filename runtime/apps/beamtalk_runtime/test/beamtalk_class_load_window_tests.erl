@@ -356,7 +356,9 @@ missing_module() ->
     Name = beamtalk_test_unique:atom("BT6804Missing"),
     Module = beamtalk_test_unique:atom("bt6804_missing"),
     Test = self(),
-    Info = info(none, #{'new:' => fun(_Self, _Arg) -> hold(Test) end}),
+    Info = info(none, #{
+        new => fun(_Self) -> built end, 'new:' => fun(_Self, _Arg) -> hold(Test) end
+    }),
     {ok, _} = answer(define(Name, Info#{module => Module})),
     Sender = run(fun() -> beamtalk_object_class:class_send(Name, 'new:', [1]) end),
     Owner = held(),

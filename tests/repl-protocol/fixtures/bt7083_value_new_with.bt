@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7083: `Value` seals its class-side `new:`.
+Value subclass: Bt7083ValueNewWith
+  field: a :: Integer = 1
+
+  class new: fields => 5

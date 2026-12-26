@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// The call sites of compat.sh that the benchmark does not have.
+sealed Object subclass: CbMixes
+
+  class square => CbSquare new
+
+  class squareWith => CbSquare new: #{#side => 2}
+
+  class own => CbOwn new
+
+  class ownSub => CbOwnSub new
+
+  class announcer => CbAnnouncer new
+
+  class keyword => CbPoint x: 1 y: 2
+
+  class variable: c => c new
+
+  class variable: c with: args => c new: args

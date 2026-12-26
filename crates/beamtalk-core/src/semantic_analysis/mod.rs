@@ -1119,7 +1119,8 @@ fn inject_cross_file_classes(
     result.class_hierarchy.set_shadowed_class_names(shadowed);
 
     // ADR 0050 Phase 4: inject REPL-session class metadata before TypeChecking
-    if !pre_loaded_classes.is_empty() {
+    let has_cross_file_classes = !pre_loaded_classes.is_empty();
+    if has_cross_file_classes {
         // BT-6769: a sealed class or method of an ancestor in another file is
         // known only once these are in.
         let incomplete = result
@@ -1133,6 +1134,11 @@ fn inject_cross_file_classes(
             stdlib_mode,
             &mut result.diagnostics,
         );
+    }
+    result
+        .class_hierarchy
+        .unlink_superclasses_of_other_packages(module, stdlib_mode, &mut result.diagnostics);
+    if has_cross_file_classes {
         // Re-propagate class kind after cross-file classes are injected.
         // Both module-local classes (whose superclass is in another file) and
         // cross-file classes (whose is_value wasn't set at extraction time) may

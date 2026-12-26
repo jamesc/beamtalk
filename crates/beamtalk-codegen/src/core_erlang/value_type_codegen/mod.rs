@@ -721,7 +721,7 @@ impl CoreErlangGenerator {
     ///    `ClassSelf`. `new/0` only ever stands for `new` sent to this class: a
     ///    subclass that inherits the method runs `class_new/1` through the
     ///    class-side lookup, with itself as the receiver
-    ///    (`beamtalk_class_dispatch:inherited_class_new/1`).
+    ///    (`beamtalk_class_dispatch:constructor_answer/2`).
     fn generate_delegating_new(&mut self, class: &ClassDefinition) -> Result<Document<'static>> {
         let class_name = self.class_name().clone();
 
@@ -749,7 +749,7 @@ impl CoreErlangGenerator {
             // Generate the normal auto-generated new/0 (map constructor) instead
             // of trying to inline a BIF. The class_new/1 function (generated
             // separately by generate_class_method_functions) handles class-side
-            // dispatch via class_self_new.
+            // dispatch via `beamtalk_class_instantiation:basic_new/2`.
             if prim_name.as_str() == "basicNew" {
                 return self.generate_value_type_new(class);
             }
