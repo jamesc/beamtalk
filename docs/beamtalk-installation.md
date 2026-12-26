@@ -99,8 +99,10 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --uninstall
 
 ## Upgrading
 
-Run the installer again. It replaces the previous install, and your projects and
-workspaces stay as they are. To move a project from 0.9, follow
+On Linux and macOS, run the installer again. It replaces the previous install. On
+Windows, or if you unpack a release archive yourself, delete the old Beamtalk folder
+and then extract the new archive ([Windows](#windows)). Your projects and workspaces
+are not in that folder and stay as they are. To move a project from 0.9, follow
 [Upgrading from 0.9 to 0.10](beamtalk-upgrading.md).
 
 Save and stop your running workspaces first. A running workspace loads parts of
@@ -118,6 +120,19 @@ would replace or remove, whoever started them, it lists them, changes nothing an
 exits with an error. `--ignore-running` (or `BEAMTALK_IGNORE_RUNNING=1`) goes on
 regardless. If you unpack a release archive yourself instead, as on Windows,
 nothing checks it for you: `beamtalk workspace list` shows what is running.
+
+### If you extracted a release over an older one
+
+Extracting over an old folder keeps the files that the new version no longer has.
+Beamtalk 0.10.0 and earlier can then use an old module in place of a new one and
+crash at startup, for example with `undef` and `beamtalk_native_text`. To repair the
+install, delete the folder and extract the archive again.
+
+From 0.11 on, Beamtalk removes the old modules the first time a command needs the
+runtime, and names the files it removed. If one cannot be removed, because the folder is read-only
+for example, and it would be used in place of a new one, the command stops and tells
+you what to delete. `beamtalk doctor` reports this too. Delete the folder first all the
+same: other old files stay in it.
 
 ### Getting back edits that were not saved
 
@@ -181,9 +196,22 @@ export PATH="$HOME/beamtalk-<version>/bin:$PATH"
 beamtalk-<version>-windows-x86_64.zip
 ```
 
-Extract the zip, then add the `bin\` directory to your `PATH` via
-**System Properties → Environment Variables → Path → Edit**,
+Extract the zip in your user folder. It contains one folder, `beamtalk-<version>`
+(`beamtalk-nightly` for a nightly build). Then add its `bin\` directory to your `PATH`
+via **System Properties → Environment Variables → Path → Edit**,
 adding `C:\Users\<you>\beamtalk-<version>\bin`.
+
+To upgrade, [stop your workspaces](#upgrading) and close any editor that uses Beamtalk,
+then delete the old folder before you extract the new zip. Do not extract over the old
+folder or copy the new files into it. A new nightly has the same folder name as the last
+one, so delete that one too. From PowerShell, in the folder that has both:
+
+```powershell
+Remove-Item -Recurse -Force beamtalk-<old version>
+Expand-Archive beamtalk-<version>-windows-x86_64.zip -DestinationPath .
+```
+
+If the folder's name changed, change the `bin\` directory in your `PATH` too.
 
 ### Verify
 

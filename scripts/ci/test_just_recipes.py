@@ -444,6 +444,33 @@ class DistRecipes(unittest.TestCase):
                 self.assertEqual(scripts, ["install-otp-apps.sh", "install-share.sh"])
                 self.assertEqual(calls[0][0] == "C:/Git/bin/bash.exe", windows)
 
+    def test_install_layout_lists_its_modules_and_drops_an_older_builds(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.tree(root)
+            prefix = root / "out"
+            lib = prefix / "lib/beamtalk/lib"
+            stale = lib / "beamtalk_stdlib/ebin/moved.beam"
+            stale.parent.mkdir(parents=True)
+            stale.write_bytes(b"old")
+
+            def copy_apps(cmd, **_):
+                if any(str(a).endswith("install-otp-apps.sh") for a in cmd):
+                    for name in ("beamtalk_runtime/ebin/moved.beam", "beamtalk_stdlib/ebin/bt@set.beam"):
+                        (lib / name).parent.mkdir(parents=True, exist_ok=True)
+                        (lib / name).write_bytes(b"new")
+                    (lib / "beamtalk_runtime/ebin/beamtalk_runtime.app").write_text('{vsn, "1.2.3-dev+abc"}')
+                return 0
+
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "IS_WINDOWS", False), \
+                    mock.patch.object(j, "run", side_effect=copy_apps), mock.patch.object(j, "out"):
+                self.assertEqual(j.install_layout(prefix), 0)
+            self.assertFalse(stale.exists())
+            self.assertEqual(
+                (prefix / "lib/beamtalk/modules.txt").read_bytes(),
+                b"version 1.2.3-dev+abc\nmodules 2\n"
+                b"beamtalk_runtime/ebin/moved.beam\nbeamtalk_stdlib/ebin/bt@set.beam\n")
+
     def test_check_dist_versions_names_each_app_with_another_version(self):
         def check(version, vsns):
             with tempfile.TemporaryDirectory() as d:

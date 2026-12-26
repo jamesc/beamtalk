@@ -37,7 +37,7 @@ pub(crate) fn start_beam_node(
 ) -> Result<ForegroundNode> {
     // ADR 0125 §3.1: the foreground REPL node loads the toolchain's `.beam`
     // files, which do not load below the support window's floor.
-    crate::commands::build_stamp::require_supported_otp()?;
+    crate::commands::build_stamp::require_usable_toolchain()?;
 
     // Find runtime directory - try multiple locations
     let repl_startup::DiscoveredRuntime {

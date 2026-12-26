@@ -266,6 +266,12 @@ apply_edit(File, Text, Entry, Kind) ->
                     true -> {ok, splice_moved(Text, Span, Found, New)};
                     false -> {conflict, external_edit(File, Entry)}
                 end;
+            {ok, _Span, Found} when Prev =:= none ->
+                %% Someone put a method of that name in the file too (BT-7192).
+                case beamtalk_workspace_changelog_views:is_same_body(Found, New) of
+                    true -> {ok, Text};
+                    false -> {conflict, external_edit(File, Entry)}
+                end;
             {error, selector_not_found, _} when Prev =:= none ->
                 insert(File, Text, Entry, New);
             {error, Reason, Message} when

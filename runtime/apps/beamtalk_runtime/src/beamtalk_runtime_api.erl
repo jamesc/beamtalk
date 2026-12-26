@@ -138,7 +138,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% ===================================================================
 -export([
     hierarchy_foldl/2,
-    renamed_class_names/0
+    renamed_class_names/0,
+    restore_class_rename/2
 ]).
 
 %%% ===================================================================
@@ -476,6 +477,10 @@ migration_failure_text(Reason) ->
 -spec renamed_class_names() -> [{atom(), atom()}].
 renamed_class_names() ->
     beamtalk_class_registry:renamed_names().
+
+-spec restore_class_rename(atom(), atom()) -> ok | not_recorded | {error, term()}.
+restore_class_rename(OldName, NewName) ->
+    beamtalk_class_registrar:restore_rename(OldName, NewName).
 
 -spec hierarchy_foldl(fun(), term()) -> term().
 hierarchy_foldl(Fun, Acc) ->

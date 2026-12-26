@@ -120,9 +120,11 @@ release nodes do not start a workspace, so this code is a no-op there.
     pending_target_seqs/1,
     pending_seqs_since_defined/1,
     edit_bodies/1,
+    is_in_file/1,
     without_undone/1,
     is_of_class/2,
     current_class/1,
+    renamed_classes/0,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -1000,6 +1002,17 @@ edit_bodies(#entry{prev_source_ref = PrevRef} = Entry) ->
         _ -> error
     end.
 
+-doc """
+Whether the file of an edit already says what the edit would write there. Not known, and so
+`false`, for an edit made after a rename that the file does not have yet.
+""".
+-spec is_in_file(entry()) -> boolean().
+is_in_file(#entry{kind = 'remove-method'} = Entry) ->
+    pending_rename_before(Entry) =:= undefined andalso method_in_file(Entry) =:= absent;
+is_in_file(Entry) ->
+    pending_rename_before(Entry) =:= undefined andalso
+        beamtalk_workspace_changelog_views:is_clean(Entry).
+
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on
 %% disk → return its current body as the body to re-install) from an *add* (the
@@ -1256,11 +1269,16 @@ name_lost_by(#entry{class = Class, seq = Seq} = Entry, Takers) ->
 %% table: which class an entry is about is asked often.
 -spec name_takers() -> [entry()].
 name_takers() ->
+    names_changed(['rename-class', 'remove-class']).
+
+%% The entries of these kinds in the log.
+-spec names_changed([kind()]) -> [entry()].
+names_changed(Kinds) ->
     Kind = {element, #entry.kind, '$1'},
-    IsTaker = {'orelse', {'=:=', Kind, 'rename-class'}, {'=:=', Kind, 'remove-class'}},
+    IsOne = list_to_tuple(['orelse' | [{'=:=', Kind, K} || K <- Kinds]]),
     case ets:info(?ETS_TABLE, id) of
         undefined -> [];
-        _ -> ets:select(?ETS_TABLE, [{{'_', '$1'}, [IsTaker], ['$1']}])
+        _ -> ets:select(?ETS_TABLE, [{{'_', '$1'}, [IsOne], ['$1']}])
     end.
 
 %% What took a name from a class after entry `Seq` and before `Until`, oldest first: the
@@ -1279,7 +1297,8 @@ name_events(Seq, Until, All) ->
 
 -spec name_lost(entry()) -> binary() | undefined.
 name_lost(#entry{kind = 'rename-class', old_class = Old}) -> Old;
-name_lost(#entry{kind = 'remove-class', class = Class}) -> Class.
+name_lost(#entry{kind = 'remove-class', class = Class}) -> Class;
+name_lost(#entry{}) -> undefined.
 
 -doc """
 Whether an entry is about the class that has the name `Class` now, or had it last. An entry
@@ -1302,6 +1321,76 @@ it was made.
 -spec current_class(entry()) -> binary().
 current_class(Entry) ->
     name_until(infinity, Entry, name_takers()).
+
+-doc """
+The old names that unsaved renames took away, each with the name its class has now: what a
+file means that still says the old one. Not of a class that was removed since, or renamed
+back. Of several classes that had the name, it is the last one whose file has it: a class
+that only got it from an unsaved change, such as a rename, or that was typed at the prompt, is
+no class a file means by it.
+""".
+-spec renamed_classes() -> [{binary(), binary()}].
+renamed_classes() ->
+    Changes = names_changed(['new-class', 'rename-class', 'remove-class', 'class-def']),
+    Renames = [
+        {file_name(Rename, Changes) =:= Old, Seq, Old, Current}
+     || #entry{kind = 'rename-class', class = New, old_class = Old, seq = Seq} = Rename <-
+            Changes,
+        is_active(Rename),
+        Later <- [name_events(Seq, infinity, Changes)],
+        {Current, undefined} <- [follow_name(New, Later)],
+        Current =/= Old,
+        not lists:any(fun(E) -> took_file_name(E, Old, Changes) end, Later)
+    ],
+    %% The last one of a name stays: a class that a file has under it, if there is one.
+    maps:to_list(maps:from_list([{Old, New} || {_, _, Old, New} <- lists:sort(Renames)])).
+
+%% Whether `Entry` took the name `Name` from a class that a file has under that name.
+-spec took_file_name(entry(), binary(), [entry()]) -> boolean().
+took_file_name(#entry{kind = Kind} = Entry, Name, Changes) ->
+    name_lost(Entry) =:= Name andalso
+        (Kind =:= 'remove-class' orelse is_active(Entry)) andalso
+        file_name(Entry, Changes) =:= Name.
+
+%% The name that the files have for the class that lost its name by `Taker`: the one from before
+%% its unsaved renames. `undefined` for a class without a file: a new one that isn't written, or
+%% one that was typed at the prompt.
+-spec file_name(entry(), [entry()]) -> binary() | undefined.
+file_name(#entry{seq = Until} = Taker, Changes) ->
+    Name = name_lost(Taker),
+    Of = [
+        E
+     || #entry{seq = Seq, cancelled = false, prior_epoch = false} = E <- Changes,
+        Seq < Until,
+        E#entry.class =:= Name orelse name_lost(E) =:= Name
+    ],
+    {Definitions, Names} = lists:partition(fun(E) -> E#entry.kind =:= 'class-def' end, Of),
+    case lists:reverse(lists:keysort(#entry.seq, Names)) of
+        [#entry{kind = Kind, class = Name} = Last | _] when Kind =/= 'remove-class' ->
+            case {is_active(Last), Kind} of
+                {false, _} -> Name;
+                {true, 'new-class'} -> undefined;
+                {true, 'rename-class'} -> file_name(Last, Changes)
+            end;
+        Lost ->
+            %% Whatever took the name since came without an entry: from a file, or typed.
+            Since = lists:max([0 | [E#entry.seq || E <- Lost]]),
+            case
+                was_in_file(Taker) orelse
+                    lists:any(fun(E) -> E#entry.seq > Since andalso was_in_file(E) end, Definitions)
+            of
+                true -> Name;
+                false -> undefined
+            end
+    end.
+
+%% Whether a file has had the class until this change. A definition typed at the prompt cuts a
+%% class loose from its file, which says its name all the same.
+-spec was_in_file(entry()) -> boolean().
+was_in_file(#entry{kind = 'rename-class', old_path = Path}) ->
+    Path =/= undefined;
+was_in_file(#entry{undo_source_file = File} = Entry) ->
+    File =/= undefined orelse had_file(Entry) =/= false.
 
 -spec method_shadow_key(
     class_key(), binary(), side() | undefined, non_neg_integer() | undefined

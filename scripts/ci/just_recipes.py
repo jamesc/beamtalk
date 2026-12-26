@@ -1316,6 +1316,21 @@ def install_file(src, dst, mode):
     os.replace(tmp, dst)
 
 
+# Read by crates/beamtalk-core/src/install_modules.rs, which removes the modules an archive
+# unpacked over an older version leaves behind. `just test-install` runs both ends.
+MODULE_LIST = "lib/beamtalk/modules.txt"
+
+
+def write_module_list(prefix):
+    """List the installed `.beam` files, with the version they were built as."""
+    lib = Path(prefix) / "lib/beamtalk/lib"
+    version = app_version(lib / "beamtalk_runtime/ebin/beamtalk_runtime.app")
+    modules = sorted(beam.relative_to(lib).as_posix() for beam in lib.glob("*/ebin/*.beam"))
+    text = "".join(f"{line}\n" for line in (f"version {version}", f"modules {len(modules)}", *modules))
+    lib.mkdir(parents=True, exist_ok=True)
+    (Path(prefix) / MODULE_LIST).write_bytes(text.encode("utf-8"))
+
+
 def install_layout(prefix):
     """Copy the release build into the installed layout under `prefix` (BT-5077, ADR 0072).
 
@@ -1334,11 +1349,17 @@ def install_layout(prefix):
         install_file(release / (name + exe), prefix / "bin" / (name + exe), 0o755)
     # OTP application directories (rebar3 build output, plus the stdlib class beams
     # from `build-stdlib`'s own output dir; see the script's header).
+    # Start with empty ebin directories, so a module this build no longer has does not stay
+    # in a reused prefix (BT-5877); the module list goes first and is written last.
     lib = prefix / "lib/beamtalk/lib"
+    (prefix / MODULE_LIST).unlink(missing_ok=True)
+    for ebin in lib.glob("*/ebin"):
+        rm_rf(ebin, strict=True)
     rc = run(bash_script("scripts/install-otp-apps.sh", str(lib)), cwd=ROOT)
     if rc != 0:
         out(f"❌ Installing OTP apps into {prefix} failed.")
         return rc
+    write_module_list(prefix)
     # OTP application include directories (for native Erlang compilation).
     # The one copy: package-release.sh's Windows staging block used to repeat this (BT-6334).
     for app in ("beamtalk_runtime",):

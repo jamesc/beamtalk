@@ -63,6 +63,9 @@ struct Cli {
 async fn main() {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
+    beamtalk_core::install_modules::set_toolchain_version(
+        beamtalk_repl_protocol::handshake::beamtalk_version(),
+    );
     if let Err(e) = beamtalk_process::descendants::contain() {
         tracing::warn!("could not tie child processes to the server's lifetime: {e}");
     }

@@ -2071,6 +2071,27 @@ test-install: build-release build-stdlib build-corpus
     (cd "$TMPDIR/smoke_project" && "$TMPDIR/bin/beamtalk" build)
     echo "✅ Native Erlang with -include_lib compiles in installed layout"
 
+    # 6. BT-5877: an archive unpacked over an older version keeps the modules it no
+    # longer has. Plant 0.9's beamtalk_native_text, which the node calls at startup and
+    # which 0.10 moved to beamtalk_runtime: the first command must remove it and run.
+    printf '%s\n' '-module(beamtalk_native_text).' '-export([to_native/1]).' 'to_native(X) -> X.' \
+        > "$TMPDIR/beamtalk_native_text.erl"
+    erlc -o "$STDLIB_DIR" "$TMPDIR/beamtalk_native_text.erl"
+    SMOKE_OUT=$(cd "$TMPDIR/smoke_project" && "$TMPDIR/bin/beamtalk" run SmokeTest run)
+    if ! grep -qx 'smoke=42' <<<"$SMOKE_OUT" || [ -e "$STDLIB_DIR/beamtalk_native_text.beam" ]; then
+        echo "❌ An old module left in the install was used or kept: '$SMOKE_OUT'"
+        exit 1
+    fi
+    echo "✅ An older version's modules are removed from the install"
+
+    # 7. Installing over an install leaves only the new files, and lists them all.
+    touch "$STDLIB_DIR/beamtalk_native_text.beam"
+    just --no-deps install "$TMPDIR"
+    test ! -e "$STDLIB_DIR/beamtalk_native_text.beam"
+    diff <(cd "$TMPDIR/lib/beamtalk/lib" && find . -name '*.beam' | sed 's|^\./||' | LC_ALL=C sort) \
+        <(tail -n +3 "$TMPDIR/lib/beamtalk/modules.txt" | LC_ALL=C sort)
+    echo "✅ Installing again leaves only the listed modules"
+
     echo "✅ All smoke tests passed"
 
 # Run .btscript expression tests (ADR 0014 Phase 1, ~20s) (also available as `beamtalk test-script`)
