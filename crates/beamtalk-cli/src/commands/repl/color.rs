@@ -24,13 +24,17 @@ pub(crate) static COLOR_ENABLED: AtomicBool = AtomicBool::new(true);
 /// - stdout is not a terminal (piped output)
 /// - stderr is not a terminal (error output is piped)
 pub fn init(env: &Env, no_color_flag: bool) {
-    let is_dumb_term = env.var("TERM").is_some_and(|v| v == "dumb");
     let enabled = !no_color_flag
-        && !env.is_set("NO_COLOR")
-        && !is_dumb_term
+        && allowed(env)
         && std::io::IsTerminal::is_terminal(&std::io::stdout())
         && std::io::IsTerminal::is_terminal(&std::io::stderr());
     COLOR_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether the environment leaves color on: `NO_COLOR` is not set and `TERM` is
+/// not `dumb`.
+fn allowed(env: &Env) -> bool {
+    !env.is_set("NO_COLOR") && env.var("TERM").is_none_or(|v| v != "dumb")
 }
 
 /// Returns whether color output is currently enabled.
@@ -43,6 +47,8 @@ pub fn is_enabled() -> bool {
 
 /// ANSI escape sequence to reset all text attributes.
 pub const RESET: &str = "\x1b[0m";
+/// ANSI escape sequence for bold text.
+pub const BOLD: &str = "\x1b[1m";
 /// ANSI escape sequence for dim (faint) text.
 pub const DIM: &str = "\x1b[2m";
 
@@ -69,10 +75,35 @@ pub const BOLD_CYAN: &str = "\x1b[1;36m";
 /// Wrap text with color codes if color is enabled.
 #[must_use]
 pub fn paint(color: &str, text: &str) -> String {
-    if is_enabled() {
-        format!("{color}{text}{RESET}")
-    } else {
-        text.to_string()
+    Painter(is_enabled()).paint(color, text)
+}
+
+/// Colors text for one output stream, for a command that writes to a terminal and
+/// to a pipe in the same run. The REPL has the global flag ([`paint`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Painter(bool);
+
+impl Painter {
+    /// Leaves text as it is.
+    pub const PLAIN: Self = Self(false);
+    #[cfg(test)]
+    pub(crate) const COLOR: Self = Self(true);
+
+    /// Colors if the stream is a terminal and `env` does not turn color off, by the
+    /// rules of [`init`].
+    #[must_use]
+    pub fn for_stream(env: &Env, is_terminal: bool) -> Self {
+        Self(is_terminal && allowed(env))
+    }
+
+    /// Wrap `text` in `color`; empty text stays empty.
+    #[must_use]
+    pub fn paint(self, color: &str, text: &str) -> String {
+        if self.0 && !text.is_empty() {
+            format!("{color}{text}{RESET}")
+        } else {
+            text.to_string()
+        }
     }
 }
 
@@ -115,6 +146,19 @@ mod tests {
     fn paint_with_color_disabled() {
         let _guard = ColorGuard::disabled();
         assert_eq!(paint(RED, "hello"), "hello");
+    }
+
+    #[test]
+    fn a_painter_follows_its_stream_and_the_environment() {
+        let painted = |env: &[(&str, &str)], is_terminal| {
+            let env = Env::from_pairs(env.iter().copied());
+            Painter::for_stream(&env, is_terminal).paint(RED, "x") != "x"
+        };
+        assert!(painted(&[], true));
+        assert!(painted(&[("TERM", "xterm")], true));
+        assert!(!painted(&[], false));
+        assert!(!painted(&[("NO_COLOR", "1")], true));
+        assert!(!painted(&[("TERM", "dumb")], true));
     }
 
     #[test]

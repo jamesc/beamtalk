@@ -440,9 +440,10 @@ test_class_selectors(ClassName) ->
 -doc """
 Decode a BEAM error term into a human-readable binary message.
 
-Beamtalk wrappers read as their own message. Every raw Erlang error
-`beamtalk_exception_handler:wrap_raw/1` can classify takes its message, so a
-test failure reads the same as `e messageText` inside `on:do:`. Only the shapes
+A Beamtalk error reads as an uncaught one does (`beamtalk_error:format/1`): its
+message and, on a line of its own, its hint, which is often where the reason is
+(BT-7238). Every raw Erlang error
+`beamtalk_exception_handler:wrap_raw/1` can classify reads the same way. Only the shapes
 `wrap_raw/1` has no message for stay here: `badfun`, `undef`, and any other
 term, which print as themselves.
 """.
@@ -453,14 +454,12 @@ decode_beam_error({error, Map}) when is_map(Map) ->
         {ok, Inner} -> decode_beam_error(Inner);
         _ -> beamtalk_primitive:print_string(Map)
     end;
-%% BT-4173: error messages are tagged Strings — unwrap to the raw bytes
-%% this decoder's binary() contract promises.
-decode_beam_error(#beamtalk_error{message = Msg}) ->
-    beamtalk_text:to_binary(Msg);
-decode_beam_error(#{class := 'Exception', error := #beamtalk_error{message = Msg}}) ->
-    beamtalk_text:to_binary(Msg);
-decode_beam_error(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{message = Msg}}) ->
-    beamtalk_text:to_binary(Msg);
+decode_beam_error(#beamtalk_error{} = Error) ->
+    beamtalk_error:format_safe(Error);
+decode_beam_error(#{class := 'Exception', error := #beamtalk_error{} = Error}) ->
+    beamtalk_error:format_safe(Error);
+decode_beam_error(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
+    beamtalk_error:format_safe(Error);
 decode_beam_error({badfun, Term}) ->
     <<(beamtalk_primitive:print_string(Term))/binary, " is not a function">>;
 decode_beam_error(undef) ->
@@ -1500,23 +1499,17 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
                 %% by beamtalk_error:raise/1 and caught by the TestReason clause
                 %% below. These remain as a safety net for any path that raises
                 %% an unwrapped record directly.
-                error:#beamtalk_error{kind = assertion_failed, message = AssertMsg}:TestST0 ->
-                    test_failure(
-                        MethodName, beamtalk_text:to_binary(AssertMsg), Module, TestST0
-                    );
-                error:#beamtalk_error{message = ErrMsg}:TestST1 ->
-                    test_failure(MethodName, beamtalk_text:to_binary(ErrMsg), Module, TestST1);
+                error:#beamtalk_error{} = TestError:TestST1 ->
+                    test_failure(MethodName, decode_beam_error(TestError), Module, TestST1);
                 error:undef:TestST ->
-                    #{error := #beamtalk_error{message = FailMsg}} =
+                    #{error := UndefError} =
                         beamtalk_exception_handler:ensure_wrapped(
                             error, undef, TestST
                         ),
-                    %% BT-4173: message is a tagged String — unwrap like the
-                    %% sibling clauses (the failure message is bytes).
                     %% The DNU text has no rendered trace, so its structured
                     %% frames must not carry one either (frames[i] <-> "at" line i).
                     test_failure_untraced(
-                        MethodName, beamtalk_text:to_binary(FailMsg), Module, TestST
+                        MethodName, decode_beam_error(UndefError), Module, TestST
                     );
                 TestClass:TestReason:TestST ->
                     %% BT-4850: an error raised in an actor or a constructor owner keeps
@@ -1549,16 +1542,16 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
         error:#{error := #beamtalk_error{kind = bunit_skip, message = SetupFfiSkipReason}} ->
             {skip, MethodName, reason_text(SetupFfiSkipReason)};
         %% setUp or new() itself failed
-        error:#beamtalk_error{message = SetupErrMsg} ->
+        error:#beamtalk_error{} = SetupError ->
             Prefix = <<"setUp failed: ">>,
-            {fail, MethodName, <<Prefix/binary, (beamtalk_text:to_binary(SetupErrMsg))/binary>>};
+            {fail, MethodName, <<Prefix/binary, (decode_beam_error(SetupError))/binary>>};
         error:undef:SetupST ->
-            #{error := #beamtalk_error{message = SetupErrMsg}} =
+            #{error := SetupUndefError} =
                 beamtalk_exception_handler:ensure_wrapped(
                     error, undef, SetupST
                 ),
             Prefix = <<"setUp failed: ">>,
-            {fail, MethodName, <<Prefix/binary, (beamtalk_text:to_binary(SetupErrMsg))/binary>>};
+            {fail, MethodName, <<Prefix/binary, (decode_beam_error(SetupUndefError))/binary>>};
         SetupClass:SetupReason:SetupST ->
             Inner = format_test_error(SetupClass, SetupReason, SetupST),
             SetupMsg = <<"setUp failed: ", Inner/binary>>,
