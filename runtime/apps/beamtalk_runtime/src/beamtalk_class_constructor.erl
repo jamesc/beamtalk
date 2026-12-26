@@ -41,7 +41,8 @@ needs_owner(ClassName, Selector) when Selector =:= new; Selector =:= 'new:' ->
         case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
             allocator -> false;
             own -> not is_proven(ClassName, new);
-            user -> true
+            %% The verdict of `new:` is for the class's own; an inherited `new` has none.
+            user -> Selector =:= new orelse not is_proven(ClassName, 'new:')
         end;
 needs_owner(ClassName, Selector) ->
     is_constructor(Selector) andalso

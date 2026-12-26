@@ -138,7 +138,8 @@ fi
 # release.yml has no interim-* (or publish-mode) job, calls no channel
 # workflow with `publish: true` and never marks a release latest. And
 # `packages: write` is granted only where an image is pushed or deleted: the
-# rc-<sha> push and the dry-run discard in release.yml, promote.yml's
+# rc-<sha> push and the dry-run discard in release.yml, nightly.yml's
+# nightly-<sha> push (refused elsewhere by the guard's `rolling`), promote.yml's
 # Environment-gated retag, and the two liveview-docker.yml jobs they call.
 if out="$(python3 - "${wf}" <<'PY' 2>&1
 import pathlib, re, sys
@@ -147,6 +148,7 @@ import yaml
 wf = pathlib.Path(sys.argv[1])
 PACKAGES_WRITE = {
     ("release.yml", "ide-image"),        # push rc-<sha> / dryrun-<sha>
+    ("nightly.yml", "ide-image"),        # push nightly-<sha>, delete old ones
     ("release.yml", "discard"),          # delete the dry-run image
     ("promote.yml", "publish-ide-image"),  # retag <version>/latest, in release-promotion
     ("liveview-docker.yml", "docker"),   # the rc push those callers reach
@@ -190,7 +192,7 @@ print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
 )"; then
-    pass "release.yml has no ungated publish path; packages: write only on the rc push, dry-run discard and promote retag"
+    pass "release.yml has no ungated publish path; packages: write only on the rc and nightly push, dry-run discard and promote retag"
 else
     fail "release.yml publish path / packages: write:
 ${out}"

@@ -941,17 +941,47 @@ jobs:
       # Embed `<VERSION>-nightly+<sha>`, as the core nightly does (BT-5767).
       channel: nightly
 
+  # ─── VS Code extension and IDE image for uat (BT-7006) ──────────────
+  # The build-and-attach halves that release.yml also calls, so uat tests both every
+  # night and not only for a release candidate. Like liveview-ide: after publish-nightly
+  # (whose cleanup would drop the .vsix), needed by nothing but the dispatch, and guarded
+  # by publish-guard.sh (`rolling`). Neither reaches the Marketplace, `latest` or a version tag.
+  vscode-extension:
+    needs: publish-nightly
+    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    permissions:
+      contents: write # attach the .vsix to the nightly release
+    uses: ./.github/workflows/release-vscode.yml
+    with:
+      ref: ${{ github.sha }}
+      attach_to_release: true
+      rolling: true
+      tag: nightly
+
+  # Pushes ghcr.io/<owner>/beamtalk-ide:nightly-<sha>; its digest is the payload's `ide_image`.
+  ide-image:
+    needs: publish-nightly
+    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write # push nightly-<sha>, delete old ones
+    uses: ./.github/workflows/liveview-docker.yml
+    with:
+      ref: ${{ github.sha }}
+      push_rc: true
+      tag_prefix: nightly
+
   # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
   # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.
   # A separate job so a failed dispatch can be re-run on its own, without
   # rebuilding or re-publishing the release.
-  # Runs once the IDE job has finished, pass or fail, so the payload lists
-  # whichever IDE archives got attached; it only needs the core publish to
-  # have succeeded (BT-5325).
+  # Runs once the IDE, extension and image jobs have finished, pass or fail, so the
+  # payload lists whichever files got attached, and `ide_image` only if the image was
+  # pushed; it only needs the core publish to have succeeded (BT-5325, BT-7006).
   # Re-run on its own after a newer nightly was published, or half published, it would
   # list that build's files under this commit, so it refuses then (BT-7065).
   notify-uat:
-    needs: [publish-nightly, liveview-ide]
+    needs: [publish-nightly, liveview-ide, vscode-extension, ide-image]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
@@ -965,9 +995,13 @@ jobs:
         id: uat
         env:
           GH_TOKEN: ${{ github.token }}
+          IDE_IMAGE: ${{ needs.ide-image.outputs.image }}
         run: |
           set -euo pipefail
           python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}" --same
+          if [ -z "${IDE_IMAGE}" ]; then
+            echo "::warning::no nightly IDE image was pushed; the payload has no ide_image"
+          fi
           SHORT_SHA="$(git rev-parse --short HEAD)"
           payload="$(scripts/ci/uat-dispatch-payload.sh nightly \
             "$(cat VERSION)-nightly+${SHORT_SHA}" nightly "${GITHUB_SHA}")"

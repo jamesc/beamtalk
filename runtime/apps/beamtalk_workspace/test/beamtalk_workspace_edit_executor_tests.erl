@@ -30,6 +30,7 @@ executor_test_() ->
         fun a_killed_wrapper_is_reported_when_its_job_has_ended/1,
         fun a_killed_wrappers_edit_is_finished_once_there_is_room/1,
         fun a_dead_submitters_unstarted_edit_is_dropped/1,
+        fun a_dead_submitters_edit_does_not_start_before_the_executor_knows/1,
         fun a_dead_submitters_started_edit_finishes/1,
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
         fun a_deadline_removes_the_edit_from_the_queue/1,
@@ -45,6 +46,9 @@ executor_test_() ->
         fun an_interrupt_cancels_a_queued_edit/1,
         fun a_recovery_that_is_always_killed_is_given_up/1,
         fun a_restarted_executor_waits_for_a_surviving_job/1,
+        fun a_killed_executor_does_not_blame_the_edits_memory/1,
+        fun an_edit_that_may_have_started_is_not_refused/1,
+        fun the_job_of_a_dead_executor_does_not_start/1,
         fun a_restarted_executor_recovers_what_a_dead_job_left/1,
         fun a_restarted_executor_waits_for_a_recovery/1,
         fun while_the_executor_restarts_an_edit_is_refused/1,
@@ -216,6 +220,27 @@ a_dead_submitters_unstarted_edit_is_dropped(_) ->
             {ok, again},
             beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> again end)
         )
+    end.
+
+%% BT-7198. The running edit ends and the next one's submitter dies, and the executor hears of both
+%% in that order.
+a_dead_submitters_edit_does_not_start_before_the_executor_knows(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        First = submit_async(Test, blocker(Test, first)),
+        FirstJob = await_started(first),
+        Second = submit_async(Test, marker(Test, second)),
+        ok = wait_queued(1),
+        Wrapper = beamtalk_test_repl:install_wrapper(FirstJob),
+        ok = sys:suspend(Exec),
+        Mon = erlang:monitor(process, Wrapper),
+        FirstJob ! release,
+        ?awaitMessage({'DOWN', Mon, process, Wrapper, _}),
+        ok = beamtalk_test_proc:kill_and_wait(Second),
+        ok = sys:resume(Exec),
+        ?assertEqual({ok, first}, await_result(First)),
+        ?assertEqual({ok, ok}, beamtalk_workspace_edit_executor:run(edit([]), fun() -> ok end)),
+        ?assertEqual([{finished, first}], collect_events())
     end.
 
 %% An edit that has started is past the point where its submitter's death
@@ -545,6 +570,62 @@ a_restarted_executor_waits_for_a_surviving_job(#{exec := Exec}) ->
         ?assertEqual([{finished, survivor}, {started, next}], collect_events())
     end.
 
+%% BT-7198. The submitter watches the executor, not the job, so it took a kill of the first for one
+%% of the second, which needed too much memory.
+a_killed_executor_does_not_blame_the_edits_memory(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        Killable = replace_with_killable(Exec),
+        Survivor = submit_async(Test, blocker(Test, survivor)),
+        SurvivorJob = await_started(survivor),
+        ok = beamtalk_test_proc:kill_and_wait(Killable),
+        {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Survivor),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "queue stopped")),
+        ?assertNotEqual(nomatch, string:find(hint_text(Error), "may have started")),
+        SurvivorJob ! release
+    end.
+
+%% BT-7198. The executor dies after it has started the edit and before it has said so.
+an_edit_that_may_have_started_is_not_refused(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        ok = gen_server:stop(Exec),
+        {Dying, Mon} = spawn_monitor(fun() ->
+            true = register(beamtalk_workspace_edit_executor, self()),
+            Test ! {registered, self()},
+            receive
+                {'$gen_call', _From, {submit, Job, _Ctx}} ->
+                    _ = beamtalk_workspace_install_job:start_wrapper(Job),
+                    ?awaitMessage({started, handed_over, _}),
+                    exit(killed)
+            end
+        end),
+        ?awaitMessage({registered, Dying}),
+        Submitter = submit_async(Test, fun() -> Dying ! {started, handed_over, self()} end),
+        ?awaitMessage({'DOWN', Mon, process, Dying, killed}),
+        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Submitter))
+    end.
+
+%% BT-7198. A restarted executor asks the job supervisor which jobs to wait for, so a job that the
+%% dead executor asked for must not start after that.
+the_job_of_a_dead_executor_does_not_start(#{sup := Sup, exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        Killable = replace_with_killable(Exec),
+        ok = sys:suspend(Sup),
+        Late = submit_async(Test, marker(Test, late)),
+        ok = beamtalk_test_wait:until(fun() ->
+            {message_queue_len, 1} =:= erlang:process_info(Sup, message_queue_len)
+        end),
+        ok = beamtalk_test_proc:kill_and_wait(Killable),
+        ok = sys:resume(Sup),
+        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Late)),
+        {ok, _} = beamtalk_workspace_edit_executor:start_link(),
+        Next = submit_async(Test, marker(Test, next)),
+        ?assertEqual({ok, next}, await_result(Next)),
+        ?assertEqual([{started, next}], collect_events())
+    end.
+
 %% The wrapper, the executor and the job all die: the new executor has the job's journal
 %% entry recovered before the next edit.
 a_restarted_executor_recovers_what_a_dead_job_left(#{exec := Exec}) ->
@@ -689,6 +770,13 @@ is_comment(_) -> false.
 
 %% Submit an edit from a fresh process: `{result, Pid, Outcome}` goes to `Test`
 %% with the `run/2` answer, or `{raised, Reason}` for what it raised.
+%% An executor that no test process is linked to.
+replace_with_killable(Exec) ->
+    ok = gen_server:stop(Exec),
+    {ok, Killable} = beamtalk_workspace_edit_executor:start_link(),
+    unlink(Killable),
+    Killable.
+
 submit_async(Test, Fun) ->
     spawn(fun() -> submit(Test, Fun) end).
 
