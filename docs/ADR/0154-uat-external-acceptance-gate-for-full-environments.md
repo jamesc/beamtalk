@@ -39,7 +39,8 @@ onto Beamtalk.
   - resource exhaustion and corrupt or read-only state.
 - **Performance gates.** Each benchmark runs 2 warmup and 5 measured iterations,
   reports p50, p75 and p95, and gates on p75 against a user-experience threshold
-  scaled by a CI slowness multiplier.
+  scaled by a CI slowness multiplier. (Beamtalk replaced this gate on
+  2026-12-26, BT-5407.)
 - **Governance.** The UAT repository's `CLAUDE.md` opens with "Tests are more
   accurate than the code under test." It also says: "Never weaken, relax, or
   update a test to match current behavior unless the user explicitly asks you to
@@ -197,7 +198,7 @@ The rewritten `CLAUDE.md` opens with these rules, adapted from swamp-uat:
    current behaviour unless the owner explicitly asks you to update the UAT.**
    This covers:
    - loosening a Zod schema;
-   - raising a perf threshold or multiplier;
+   - raising the perf ratio limit;
    - widening a timeout;
    - adding a target or OTP exclusion;
    - demoting a blocking test to incubating (§ 10);
@@ -216,7 +217,7 @@ one real gate and one tripwire. It does not claim the tripwire is proof.
 - **The real gate is a code-owner review.** All expected values that aren't
   written inline in a test step live in owner-gated paths:
   - `schemas/**`;
-  - `bench/thresholds.toml` (thresholds *and* multipliers);
+  - `bench/thresholds.toml` (the perf ratio limit);
   - `targets.toml` (target and OTP exclusions, and incubating/blocking status);
   - `playwright.config.ts`;
   - `.github/**`;
@@ -360,7 +361,7 @@ beamtalk-uat/
 ├── schemas/            # Zod: lint JSON, type-coverage JSON, MCP results, LSP results, releaseInfo, lockfile
 ├── fixtures/           # real Beamtalk projects (hello_web, counter_live, farm_cluster, …)
 ├── lib/                # env, toolchain, otp, proc, repl (pty), mcp, lsp, release, node, ide, bench, artifacts
-├── bench/thresholds.toml   # p75 thresholds and multipliers (owner-gated)
+├── bench/thresholds.toml   # the perf ratio limit (owner-gated)
 ├── targets.toml        # exclusions and incubating/blocking status (owner-gated)
 └── playwright.config.ts
 ```
@@ -548,6 +549,10 @@ beamtalk.
 
 ### 8. Performance gates
 
+> **Amended 2026-12-26 (BT-5407):** the **Method** below, up to
+> **Benchmarks**, is the original decision and no longer applies. See the
+> [amendment](#amendment-2026-12-26-bt-5407-the-perf-gate-compares-with-the-previous-release).
+
 **Method** (the article's): each benchmark runs **2 warmup** iterations, which
 are discarded, then **5 measured** iterations. It reports **p50, p75 and p95** and
 **gates on p75**:
@@ -705,7 +710,9 @@ them, which breaks the documented install path. Exposure is the smaller cost.
 
 - any red in a **blocking** contract, journey, adversarial or editor test on a
   target and OTP it declares;
-- any p75 over threshold × multiplier on a gated perf target;
+- any perf ratio over the limit on a gated target, in a blocking test;
+- a blocking perf test with no ratio to judge: the run is `inconclusive`, and
+  promotion needs `success` (amended 2026-12-26, BT-5407);
 - a J9 **build error or test failure** on a package's latest **tag** (owner
   decision 1, amended after review). A new warning, meaning a red only under
   `--warnings-as-errors`, files a Bug and does not block. Consumers don't build
@@ -759,7 +766,7 @@ run.
 | Class | Meaning | Files to |
 |-------|---------|----------|
 | `toolchain` | Beamtalk did the wrong thing (the default, per rule 1). | Linear `BT` Bug |
-| `performance` | A p75 over threshold. | Linear `BT` Bug, `performance` label |
+| `performance` | A perf ratio over the limit. | Linear `BT` Bug, `performance` label |
 | `security` | A distribution-security or leakage red (from the private repo, § 7). | Linear `BT` Bug, priority 2, with the bundle attached in Linear only |
 | `downstream` | J9 only: the package's code is wrong. | The package's repository, linked from a `BT` comment |
 | `docs` | A test needed something undocumented, or followed a documented step that doesn't work (for example apt OTP, § 1). | Linear `BT` Bug, area `docs` |
@@ -903,7 +910,8 @@ The rewrite PR lists the mapping, and no contract is dropped silently.
     - one file per (leaf) command with global flags;
     - schema-validated JSON;
     - its adversarial categories;
-    - 2 + 5 iterations gated on p75 with a CI multiplier;
+    - 2 + 5 iterations gated on p75 with a CI multiplier (the gate was replaced
+      on 2026-12-26, BT-5407);
     - "tests are more accurate than the code";
     - permanent regression tests;
     - promotion blocking.
@@ -1005,7 +1013,8 @@ The rewrite PR lists the mapping, and no contract is dropped silently.
 - **Per-PR coverage against cost.** Edge-fast runs on every publish; the heavy
   layers and macOS are hourly; per-PR is opt-in.
 - **Strict perf thresholds against shared-runner noise.** Dedicated jobs,
-  calibration, gating only on two targets, and the paired-ratio diagnostic.
+  a ratio to the previous release measured in the same job, and gating only on
+  two targets (amended 2026-12-26, BT-5407).
 - **Strict blocking against a growing suite.** Incubate-then-graduate.
 
 ## Alternatives Considered
@@ -1086,7 +1095,7 @@ Phases follow the 80/20 point: Phases 0 to 2 cover all four 2026-11-26 incidents
 | **2. Thin promotion** | **beamtalk:** split build-and-attach from publish in `release.yml`, `release-vscode.yml`, `liveview-release.yml`, `liveview-docker.yml` and `desktop-release.yml`; tags publish a pre-release with every asset attached and the `rc-<sha>` image; `promote.yml` in the `release-promotion` Environment, with re-hashing, run verification and owner review for the first three; the post-promotion J1 smoke. **uat:** the `uat-gate` dispatch back. Blocking set: contracts (7), J1, J2, J4, J9 on tags. | M | The gate becomes real. Everything after this lands incubating. |
 | **3. Remaining contracts, registry, workspaces** | Layer 1 for the remaining 23 leaf commands, plus the missing-JSON feature Bugs; **J3** with offline; **J10**; J1's install edge cases and J2's escript step. All incubating. | M | The newcomer's first-service path. |
 | **4. Adversarial layer** | The six public categories in uat; `beamtalk-uat-security` (private) for distribution security and leakage, with its triage. Incubating; findings filed. | M | Needs Phase 1's release and node handles. |
-| **5. Performance** | `lib/bench.ts` (2 + 5, p50/p75/p95, paired-ratio column); the 14 measurements; 10 report-only nightlies; the owner sets `thresholds.toml`; gating turned on for linux and macos-arm64. | M | Calibration needs real nightly data. |
+| **5. Performance** | `lib/bench.ts` (2 + 5, p50/p75/p95, paired-ratio column); the 14 measurements; 10 report-only nightlies; the owner sets `thresholds.toml`; gating turned on for linux and macos-arm64. | M | Calibration needs real nightly data. The gate method was replaced on 2026-12-26 (BT-5407). |
 | **6. Live development and editors** | **J6** (REPL pty with ConPTY, MCP via the SDK, LSP workspace mode); the `.vsix` smoke. | M | Interactive-first is principle #1. |
 | **7. Cluster, upgrade, LiveView** | **J5**, **J8**; `nightly.yml` publishes IDE archives (S, beamtalk); `ide.ts`, **J7** and the `rc-<sha>` image variant. | L (+S) | The most harness work. |
 | **8. Opt-in PR runs** | A `ci:uat` label in beamtalk builds a linux bundle and calls uat's reusable `gate.yml` (edge-fast). | S | Nice to have once the rest is stable. |
@@ -1122,8 +1131,8 @@ There are no user-facing changes. For maintainers:
   after Phase 0 ships.
 - `cross-repo.yml` is deleted after J9 has covered beamtalk-http for a week with
   no gaps.
-- Perf runs report-only until calibrated (Phase 5), and every post-Phase-2 test
-  lands incubating, so no phase can block a release on day one.
+- Perf runs report-only until its gate is on (Phase 5; on since 2026-12-26,
+  BT-5407), and every post-Phase-2 test lands incubating, so no phase can block a release on day one.
 
 ## Owner Decisions (2026-11-26)
 
@@ -1218,5 +1227,26 @@ These are the owner decisions of 2026-12-02, as merged in beamtalk-uat #134. The
 - **Windows.** A Windows red on a test that is blocking elsewhere blocks a release like any other target. A test stays `incubating` on Windows only while it links an open issue for the failure.
 - **Security.** A red `blocking` security test fails the handshake by sha (BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night count of BT-5433, not yet the release-candidate rule. The details stay private, and exceptions go through the audited waiver.
 - **Ceiling.** An incubating test with no open linked issue for more than 14 days must graduate or be deleted, and a red incubating test must link an open issue. A step of `linked-issues.yml` enforces both on `main` and daily, because Linear is not reachable from a PR's checks. The clock runs from the commit that added the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the check landed, so the first overdue is 2026-12-22.
-- **Perf** stays report-only until BT-5407 calibrates the thresholds.
+- **Perf** stays report-only until BT-5407 calibrates the thresholds. (Replaced by the amendment of 2026-12-26.)
 - **Visibility.** Each gate run's step summary ends with a tally of (test, target) observations: blocking and incubating, green and red, with the incubating reds listed, so a red that cannot fail the gate is still visible at promotion time.
+
+## Amendment (2026-12-26, BT-5407): the perf gate compares with the previous release
+
+Owner decision, merged in beamtalk-uat #227. It replaces the **Method** part of § 8.
+
+**Method.** Each benchmark runs **2 warmup** iterations, which are discarded, then **5 measured** iterations. The candidate and the previous stable release (the highest published `vX.Y.Z` release older than the candidate, never a draft or pre-release, so a red candidate is not the baseline for its own fix; the newest one for a rolling build) run in the same job, iteration by iteration, alternating which goes first. The report shows **p50, p75 and p95** of each. The gate is the **paired ratio**, the median of the five candidate/previous ratios:
+
+```text
+median(candidate[i] / previous[i]) ≤ ratio_limit
+```
+
+- **The limit** is `ratio_limit = 1.5` in `bench/thresholds.toml`, one value for every benchmark. The file is owner-gated (§ 2), and raising the limit is weakening.
+- **Gated targets** are still `linux-x86_64` and `macos-arm64`. Iteration counts, percentiles and targets are constants in `lib/bench.ts`, watched by the tripwire.
+- **No fixed limits in milliseconds, no CI multiplier and no calibration.** A slow runner slows both sides, so it mostly cancels out.
+- **No previous release measured** (none exists, it does not install, or it can't run the scenario): the benchmark is report-only. It does not count towards graduation, and if its test is blocking the run is `inconclusive`, never `success`.
+
+**What it can't see.** A slow drift over several releases, each below 1.5x, passes every time. In the other direction, a release that deliberately does more work in a measured step breaches until it becomes the previous release; once the test blocks, that needs an owner decision.
+
+**Why.** The original method gated p75 against a fixed limit per benchmark and target, and only reported the ratio. Replayed over 22 nightlies, limits set at the observed p75 × 1.25 gave 20 breaches on `macos-arm64` and 1 on `linux-x86_64`. The 1.5x ratio gave 2 and 0 on the newest 19 nights. On the 3 oldest it gave 10 and 9, in `release.start`, `registry.resolve.*` and (macOS only) `lifecycle.new_build_test`; beamtalk-uat #227 puts most of these down to behaviour changes in 0.7.0.
+
+Every perf test is still `incubating`, so a breach files a Bug and does not yet block a release.
