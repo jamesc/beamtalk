@@ -11,6 +11,7 @@ mcpServers:
 ---
 The repository is in `beamtalk`, on a new branch from `main`. Change nothing, neither there nor in
 Linear. Enter it with a `cd` of its own: a command is refused if it comes in one line with others.
+You can only read, and of git only use `git status`, `git log`, `git diff`, `git show` and `git blame`.
 
 If the task names an issue (`BT-1234`), read it with the `linear` tools: the description, all
 comments, its relations and its links. A later comment can replace what the description says.

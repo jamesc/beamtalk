@@ -9,16 +9,40 @@
 default:
   level: edit
 workers:
+  # These three only read, so that nothing changes what the coder then runs. Claude Code refuses even
+  # `git log` in the clone unless it is listed. With `--output=<file>` some of these could still write a
+  # file: the level is a guard against accidents, not a sandbox.
+  #
   # Reads issues. The definition connects to Linear's address for reading only, so all tools of that
   # server are allowed; give it a key that can only read, too.
   triager:
-    level: edit
+    level: read
+    commands:
+      - git status *
+      - git log *
+      - git diff *
+      - git show *
+      - git blame *
     tools:
       - mcp__linear
   planner:
-    level: edit
+    level: read
+    commands:
+      - git status *
+      - git log *
+      - git diff *
+      - git show *
+      - git blame *
     tools:
       - mcp__linear
+  reviewer:
+    level: read
+    commands:
+      - git status *
+      - git log *
+      - git diff *
+      - git show *
+      - git blame *
   # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
   # do whatever your user can, also outside the workspace and on the network.
   coder:
@@ -28,6 +52,14 @@ workers:
       - cargo *
       - git add *
       - git commit *
+      - git status *
+      - git log *
+      - git diff *
+      - git show *
+      - git blame *
+    # A build with the whole test suite takes longer than the 2 to 10 minutes that Claude Code gives a
+    # command by itself.
+    commandMinutes: 45
 # Lets the service push to the branch `factory/<task>` and open a pull request. It asks you before each
 # push. Agents aren't given the token, but nothing stops code that the coder runs from reading it, see
 # docs/development/factory.md. Changes below .github/workflows are refused unless you add `workflows: true`.

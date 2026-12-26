@@ -35,15 +35,15 @@ blueprint:
           when: Main has it already, something else covers it, or the owner drops or splits it.
         - stage: plan
           when: Anything else.
-    # An answer at a gate only reaches the next stage. So plan and build repeat it in their outputs.
+    # What a person answers at a gate reaches all later stages here, as each has inputs or is the
+    # foreman's own. What is said when asked about a push only reaches code, so code and build repeat it.
     plan:
       worker: planner
       prompt: Find out what has to change and how to test it. Change nothing.
       inputs: The task, and what triage found with the owner's answers.
       outputs: >-
         The cause or the design, the files, the tests to write, the checks to run,
-        and each question that only the owner can answer, with a suggestion. What the
-        owner has answered so far, word for word.
+        and each question that only the owner can answer, with a suggestion.
       gates:
         decide:
           when: >-
@@ -61,8 +61,8 @@ blueprint:
       worker: coder
       outputs: >-
         The address of the pull request, or that there is none and why. The commit messages
-        in full, each check with its result, and what is left open. What the owner has
-        decided or wanted changed so far, word for word.
+        in full, each check with its result, and what is left open. What the owner said when
+        asked about a push, word for word.
       start:
         to: code
       stages:
@@ -77,7 +77,7 @@ blueprint:
             wants changed.
           outputs: >-
             The commit messages in full, the files, each check with its result, and what is
-            left open. What the owner has decided or wanted changed so far, word for word.
+            left open. What the owner has said so far when asked about a push, word for word.
           to: open
         # The service does this one. It shows the owner the commits and asks before each push.
         open:

@@ -24,9 +24,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
   and can change what those run. So it can run anything as your user: read your keys and logins, use the
   network, answer the questions meant for you, and read the GitHub token in the service's environment.
   If that is too much, run the service as a user of its own or in a container, with only what it needs.
-- **"Change nothing" is an instruction.** Triager, planner and reviewer can change files in the
-  workspace, and the factory has no level that only reads. They can't commit, but the coder's `just` and
-  `cargo` run what they changed, for example in the `Justfile` or a test, with all that the coder can do.
+- **Triager, planner and reviewer only read** (`level: read`): they have no tools that write files, and
+  a command that would write one is refused. That too prevents accidents and is no sandbox. The git
+  commands listed for them can write a file with `--output=`, and they can read whatever your user can.
   Triager and planner read issues, so don't start a task on an issue with text you don't trust.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
@@ -96,7 +96,8 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 
 - **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
   you merge: the factory never does.
-- **Change the title or text** of the open pull request, or add a label such as `ci:corpus`.
+- **Change the title or text** of the open pull request, or add a label such as `ci:corpus`. A later push
+  only adds commits, and the question before it shows those.
 - **Mend a conflict with `main`.** The coder may not run `git fetch` or `git merge`. Do that yourself on
   the pull request, best just before you merge: the task's clone doesn't get your commits, so a later push
   by the service would be refused.
@@ -116,8 +117,9 @@ worker is told, with its skills, and `runners/checkout.yaml` how a workspace is 
 Beamtalk belong in [AGENTS.md](../../AGENTS.md), which every agent reads. The format is the
 [Open Factory Spec](https://github.com/jamesc/beamtalk-ofs).
 
-An answer of yours only reaches the next stage. That is why plan and build repeat your answers in their
-output; keep that when you change them.
+Your answer at a gate reaches the next stage and each later one that has `inputs` or is done by the
+foreman, so keep the `inputs` of a stage that needs it. What you say when asked about a push only reaches
+the stage `code`. That is why `code` and `build` repeat it in their output.
 
 No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It prints nothing if all is well:
 
