@@ -50,7 +50,7 @@ A caller that is in an edit already (`in_edit/0`) runs the region inline.
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
 claims its commit with `claim_commit/0` immediately before `code:load_binary/3`
 (a class removal before it stops the class's actors, the rename of a class without a
-file before the class's row changes; BT-7208).
+file, and its undo, before the class's row changes; BT-7208).
 `interrupt/1` is what the shell asks about the interrupted worker before it
 kills it: a job that has not claimed is cancelled (it raises at its claim, so
 nothing is installed), one that has claimed is past the point of no return and

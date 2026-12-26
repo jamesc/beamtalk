@@ -1378,6 +1378,8 @@ finish_rename_class_revert(Entry) ->
                         ),
                         {ok, OldNameBin}
                     catch
+                        %% Interrupted before the row moved: the job ends, and nothing changed.
+                        error:install_interrupted -> error(install_interrupted);
                         error:#{error := #beamtalk_error{} = Err} -> {error, Err};
                         Class:Reason -> {error, {rename_identity_restore_failed, Class, Reason}}
                     end;

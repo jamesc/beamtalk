@@ -557,7 +557,6 @@ rename_and_rewrite(
 ) when DefinitionSite =:= undefined ->
     case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         ok ->
-            ok = beamtalk_workspace_callback:claim_commit(),
             ok = install_class_rename(OldName, NewName, row),
             case
                 rewrite_after_identity_move(
@@ -1376,6 +1375,8 @@ install_class_rename(OldName, NewName, row) ->
     %% A class made with ClassBuilder can have been loaded from source since the rename that
     %% is now undone.
     ok = refuse_compiled_without_definition(OldName, undefined),
+    %% Here, and not in the callers: the rename and its undo both move the row (BT-7208).
+    ok = beamtalk_workspace_callback:claim_commit(),
     case beamtalk_object_class:rename(OldName, NewName) of
         {ok, NewName} ->
             ok;

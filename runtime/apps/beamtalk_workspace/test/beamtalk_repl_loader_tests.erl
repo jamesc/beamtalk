@@ -2280,6 +2280,15 @@ loader_integration_test_() ->
             ]},
             {"an interrupted rename of a built class says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
+            {"an interrupted undo of such a rename lands whole or not at all (BT-7208)", [
+                {
+                    lists:concat([Point, " ", Uses]),
+                    {timeout, 60, fun() ->
+                        t_interrupt_built_class_rename_undo(Proj, Point, Uses)
+                    end}
+                }
+             || Point <- [claiming, row_renamed], Uses <- [unused, used]
+            ]},
             {"a cancelled load of the code that is live changes nothing (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_load_of_same_code(Proj) end}},
             {"a cancelled save of the code that is live changes nothing (BT-7208)",
@@ -2972,6 +2981,55 @@ t_interrupt_built_class_rename() ->
     ).
 
 %% BT-7208: and for a registration with `ClassBuilder`.
+%% BT-7208: the same for the undo of such a rename, which moves the row back, without and with a
+%% class that names it.
+t_interrupt_built_class_rename_undo(Proj, Point, Uses) ->
+    [Old, New] = [
+        list_to_atom(Prefix ++ beamtalk_test_unique:id())
+     || Prefix <- ["IntrUndoOld", "IntrUndoNew"]
+    ],
+    Users = [User || used <- [Uses], User <- [interrupted_undo_user(Proj, Old)]],
+    Named = fun(Name) ->
+        [binary:match(stored_source(U), atom_to_binary(Name)) =/= nomatch || U <- Users]
+    end,
+    Verdict = with_workspace(fun() ->
+        beamtalk_class_builder:register(#{
+            className => Old, superclassRef => 'Object', builderPid => self()
+        }),
+        _ = beamtalk_class_refactor:classRenameTo(
+            beamtalk_class_registry:resolve_class_object(Old), New
+        ),
+        ?assertEqual([true || _ <- Users], Named(New)),
+        interrupt_at(Point, atom_to_binary(New), New, fun() ->
+            beamtalk_workspace_revert:revert_method(
+                atom_to_binary(New), <<"rename-class">>, <<"undefined">>
+            )
+        end)
+    end),
+    {Expected, Name, Pending} =
+        case Point of
+            claiming -> {cancelled, New, ['rename-class']};
+            row_renamed -> {committed, Old, []}
+        end,
+    ?assertEqual(
+        {Expected, [Name], [true || _ <- Users], Pending},
+        {
+            Verdict,
+            [C || C <- [Old, New], beamtalk_class_registry:class_exists(C)],
+            Named(Name),
+            [
+                beamtalk_workspace_changelog:entry_kind(E)
+             || E <- class_changelog_entries(atom_to_binary(New))
+            ]
+        }
+    ).
+
+interrupted_undo_user(Proj, Used) ->
+    {_, NameBin, _, _} = kill_class(
+        Proj, "IntrUndoUser", "  v => " ++ atom_to_list(Used) ++ " new\n"
+    ),
+    NameBin.
+
 t_interrupt_registration() ->
     Name = "IntrRegister" ++ beamtalk_test_unique:id(),
     Class = list_to_atom(Name),
@@ -3170,6 +3228,7 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
             row_dropped -> beamtalk_class_removal;
             unloaded -> beamtalk_class_lifecycle;
             purged -> beamtalk_class_lifecycle;
+            claiming -> beamtalk_workspace_callback_impl;
             row_renamed -> beamtalk_object_class;
             registered -> bt7208_class_load_callback;
             removal_logged -> beamtalk_repl_loader_changelog_entries
@@ -3243,6 +3302,11 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                 park_class_removed(GateModule, NameAtom, before, Park);
             purged ->
                 park_class_removed(GateModule, NameAtom, 'after', Park);
+            claiming ->
+                ok = meck:expect(GateModule, claim_commit, fun() ->
+                    Park(),
+                    meck:passthrough([])
+                end);
             row_renamed ->
                 ok = meck:expect(GateModule, rename, fun(Old, New) ->
                     Result = meck:passthrough([Old, New]),
