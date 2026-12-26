@@ -110,33 +110,38 @@ Inside a project load that is put off to its end.
 -spec with_subclasses([class_name()], fun(() -> Result)) -> Result when
     Result :: {ok, term()} | {error, term()}.
 with_subclasses(Classes, Install) ->
-    Earlier = changed_earlier(Classes),
-    Before =
-        Earlier ++
-            [
-                {Class, Heritage}
-             || Class <- Classes,
-                not lists:keymember(Class, 1, Earlier),
-                Heritage <- [beamtalk_class_heritage:before_change(Class)],
-                Heritage =/= no_subclasses
-            ],
-    case {Install(), Before} of
-        {{ok, _} = Installed, [_ | _]} ->
-            PutOff =
-                beamtalk_repl_loader_support:in_project_load() andalso
-                    beamtalk_workspace_meta:put_off_subclasses(Before),
-            case PutOff of
-                true ->
-                    ok;
-                false ->
-                    Changed = changed(Before),
-                    %% First, as each subclass is a load too, which would find them again.
-                    ok = beamtalk_workspace_meta:subclasses_done([Class || {Class, _} <- Before]),
-                    ok = warn(not_recompiled(Changed, recompile_all(Changed, Classes, stop_at())))
-            end,
+    Own = [
+        {Class, Heritage}
+     || Class <- Classes,
+        Heritage <- [beamtalk_class_heritage:before_change(Class)],
+        Heritage =/= no_subclasses
+    ],
+    %% The earlier changes are looked up after the install: a new class is below its superclass then.
+    case Install() of
+        {ok, _} = Installed ->
+            ok = see_to_subclasses(Classes, Own, changed_earlier(Classes)),
             Installed;
-        {Result, _} ->
-            Result
+        {error, _} = Failed ->
+            Failed
+    end.
+
+-spec see_to_subclasses([class_name()], Before, Before) -> ok when
+    Before :: [{class_name(), beamtalk_class_heritage:heritage()}].
+see_to_subclasses(_Classes, [], []) ->
+    ok;
+see_to_subclasses(Classes, Own, Earlier) ->
+    PutOff =
+        beamtalk_repl_loader_support:in_project_load() andalso
+            beamtalk_workspace_meta:put_off_subclasses(Own),
+    case PutOff of
+        true ->
+            ok;
+        false ->
+            Before = Own ++ Earlier,
+            Changed = changed(Before),
+            %% First, as each subclass is a load too, which would find them again.
+            ok = beamtalk_workspace_meta:subclasses_done([Class || {Class, _} <- Before]),
+            warn(not_recompiled(Changed, recompile_all(Changed, Classes, stop_at())))
     end.
 
 %% Those of `Classes`, and of the classes above them, whose subclasses are still to be compiled
@@ -186,7 +191,10 @@ subclasses_of_batch(LoadWait) ->
 
 -spec changed([{class_name(), beamtalk_class_heritage:heritage()}]) -> [class_name()].
 changed(Before) ->
-    [Class || {Class, Old} <- Before, beamtalk_class_heritage:of_class(Class) =/= Old].
+    lists:usort([
+        Class
+     || {Class, Old} <- Before, beamtalk_class_heritage:of_class(Class) =/= Old
+    ]).
 
 %% `Loaded` are the classes that were compiled from what the superclasses are now.
 -spec recompile_all([class_name()], [class_name()], integer() | infinity) -> left().

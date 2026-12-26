@@ -29,7 +29,8 @@ recompile_test_() ->
             fun other_load_only_logs/1,
             fun release_activation_leaves_gone_classes/1,
             fun unknown_superclass_arrives/1,
-            fun superclass_of_a_class_builder_is_loaded/1
+            fun superclass_of_a_class_builder_is_loaded/1,
+            fun subclass_that_is_new_between_two_changes/1
         ]}}.
 
 suite_setup() ->
@@ -349,6 +350,38 @@ superclass_of_a_class_builder_is_loaded(Ctx = #{a := A, b := B, c := C}) ->
         _ = Build(),
         Loads = loads_during([A, B, C], fun() -> ?assertEqual([], sync(Ctx)) end),
         ?assertEqual([B, C], Loads)
+    end}.
+
+%% `C` is compiled for what `ClassBuilder` made of `A`, and `B` for what `A` was before and is again.
+subclass_that_is_new_between_two_changes(Ctx = #{a := A, b := B, c := C}) ->
+    Build = fun(Super) ->
+        beamtalk_test_log:quietly(fun() ->
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => list_to_atom(A), superclassRef => Super
+            })
+        end)
+    end,
+    TextA = ["Value subclass: ", A, "\n  one => 1\n"],
+    TextC = [A, " subclass: ", C, "\n  three => 3\n"],
+    Start = fun() ->
+        PathA = write(Ctx, A, TextA),
+        {ok, _} = load_file(PathA),
+        {ok, _} = load_file(write(Ctx, B, [A, " subclass: ", B, "\n  two => 2\n"])),
+        _ = Build('Actor'),
+        PathA
+    end,
+    {"a new subclass between two changes of its superclass", fun() ->
+        PathA = Start(),
+        PathC = write(Ctx, C, TextC),
+        %% It is new, and `B` is compiled for the same.
+        ?assertEqual([C, B], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathC) end)),
+        ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        ?assertEqual([1, 1], [answer(B), answer(C)]),
+        %% The second change is `ClassBuilder`'s too, and nothing was loaded in between.
+        _ = Build('Actor'),
+        _ = Build('Value'),
+        Loads = loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end),
+        ?assertEqual([A, B, C], Loads)
     end}.
 
 %%% Helpers

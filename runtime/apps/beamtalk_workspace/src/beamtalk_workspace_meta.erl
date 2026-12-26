@@ -149,7 +149,7 @@ defines the protocol.
     stale_uses = [] :: [stale_use()],
     %% What superclasses handed down before a project sync loaded them, until it has compiled
     %% their subclasses again. It outlives a sync that is stopped.
-    superclasses_before = #{} :: #{atom() => beamtalk_class_heritage:heritage()},
+    superclasses_before = #{} :: #{atom() => [beamtalk_class_heritage:heritage(), ...]},
     %% Removed in the workspace, while the file still declares them.
     removed_protocols = [] :: [removed_protocol()],
     %% By project, while its sync has not finished: the protocols from before it, and the
@@ -494,12 +494,16 @@ superclass_changed(Class, Before) ->
     gen_server:cast(?MODULE, {superclass_changed, Class, Before}).
 
 -doc """
-The classes of `put_off_subclasses/1` and `superclass_changed/2`, each with what it handed down
-before the first change.
+The classes of `put_off_subclasses/1` and `superclass_changed/2`, each once with everything that
+it handed down before a change since then.
 """.
 -spec superclasses_before() -> [{atom(), beamtalk_class_heritage:heritage()}].
 superclasses_before() ->
-    maps:to_list(sync_call(superclasses_before, #{})).
+    [
+        {Class, Heritage}
+     || {Class, Heritages} <- maps:to_list(sync_call(superclasses_before, #{})),
+        Heritage <- Heritages
+    ].
 
 -doc "The subclasses of these classes have been compiled again, as far as they can be.".
 -spec subclasses_done([atom()]) -> ok.
@@ -519,10 +523,14 @@ sync_call(Request, Default) ->
         exit:{noproc, _} -> Default
     end.
 
-%% What a class handed down first is what its subclasses were compiled for.
+%% A subclass can have been compiled for any of what a class has handed down: one that is new
+%% between two changes, for what it was then.
 -spec put_off(#{atom() => beamtalk_class_heritage:heritage()}, #state{}) -> #state{}.
 put_off(New, State) ->
-    State#state{superclasses_before = maps:merge(New, State#state.superclasses_before)}.
+    Add = fun(Class, Heritage, Before) ->
+        maps:update_with(Class, fun(Hs) -> lists:usort([Heritage | Hs]) end, [Heritage], Before)
+    end,
+    State#state{superclasses_before = maps:fold(Add, State#state.superclasses_before, New)}.
 
 -spec load_again(term(), file_mtimes()) -> file_mtimes().
 load_again(File, Mtimes) ->
