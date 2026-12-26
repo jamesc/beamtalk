@@ -26,14 +26,14 @@ fn dep_lines(deps: &[(&str, &str)]) -> String {
 }
 
 /// A registry index plus one git repo per published package.
-struct Registry {
+pub(super) struct Registry {
     index: TempDir,
     repos: BTreeMap<String, (TempDir, String)>,
     versions: BTreeMap<String, Vec<String>>,
 }
 
 impl Registry {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let index = TempDir::new().unwrap();
         fs::create_dir_all(index.path().join("packages")).unwrap();
         Self {
@@ -43,13 +43,13 @@ impl Registry {
         }
     }
 
-    fn index_root(&self) -> Utf8PathBuf {
+    pub(super) fn index_root(&self) -> Utf8PathBuf {
         Utf8PathBuf::from_path_buf(self.index.path().to_path_buf()).unwrap()
     }
 
     /// Publish `name@version` (tag `v<version>`) declaring `deps` as
     /// `(dependency, exact version)` registry requirements.
-    fn publish(&mut self, name: &str, version: &str, deps: &[(&str, &str)]) {
+    pub(super) fn publish(&mut self, name: &str, version: &str, deps: &[(&str, &str)]) {
         if !self.repos.contains_key(name) {
             let dir = TempDir::new().unwrap();
             git(dir.path(), &["init"]);
@@ -116,7 +116,7 @@ impl Registry {
 
 /// A root project depending on registry `deps`, already built once (so the
 /// lock and checkouts exist).
-fn project(registry: &Registry, deps: &[(&str, &str)]) -> (TempDir, Utf8PathBuf) {
+pub(super) fn project(registry: &Registry, deps: &[(&str, &str)]) -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(dir.path().join("root")).unwrap();
     fs::create_dir_all(&root).unwrap();
@@ -139,16 +139,16 @@ fn set_deps(root: &Utf8Path, registry: &Registry, deps: &[(&str, &str)]) {
     .unwrap();
 }
 
-fn resolve(root: &Utf8Path) {
+pub(super) fn resolve(root: &Utf8Path) {
     let env = &beamtalk_cli::env::Env::from_process();
     resolve_dependency_graph(env, root, &beamtalk_core::CompilerOptions::default()).unwrap();
 }
 
-fn lock(root: &Utf8Path) -> Lockfile {
+pub(super) fn lock(root: &Utf8Path) -> Lockfile {
     Lockfile::read(root).unwrap().unwrap()
 }
 
-fn locked_version(root: &Utf8Path, name: &str) -> Option<String> {
+pub(super) fn locked_version(root: &Utf8Path, name: &str) -> Option<String> {
     lock(root)
         .get(name)
         .and_then(|e| e.registry_version.as_ref().map(|rv| rv.version.clone()))

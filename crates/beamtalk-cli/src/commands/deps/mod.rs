@@ -17,16 +17,20 @@
 //! - **Single-version policy:** error when same package appears at different versions
 
 pub mod cli;
+mod fit;
 pub mod git;
 pub mod graph;
 pub mod lockfile;
 pub mod outdated;
 pub mod path;
+pub(crate) mod pending_edit;
 pub mod registry;
+mod release_manifests;
 mod snapshot;
 pub(crate) mod toolchain;
 #[cfg(test)]
 mod update_tests;
+pub mod upgrade;
 #[cfg(test)]
 mod walker_differential_tests;
 

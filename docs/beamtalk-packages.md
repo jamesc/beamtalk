@@ -237,7 +237,36 @@ beamtalk deps update          # Update all git, registry and native dependencies
 beamtalk deps update json     # Update a single dependency
 ```
 
-Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, edit the version string directly in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example a single-version conflict. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
+Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, run [`beamtalk deps upgrade`](#upgrading-dependencies), or edit the version string in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example a single-version conflict. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
+
+### Upgrading Dependencies
+
+```bash
+beamtalk deps upgrade              # Take the newest versions that fit together
+beamtalk deps upgrade http yaml    # The same for these two; the other pins stay
+beamtalk deps upgrade --dry-run    # Show what would change, write nothing
+```
+
+Moves the registry versions in `beamtalk.toml` up and updates `beamtalk.lock`. The versions stay exact. A package can be in the project only once and at one version (see [Transitive Dependencies](#transitive-dependencies)), so the newest release of everything does not always fit. `deps upgrade` then takes the newest one that does, and names the package that holds it back:
+
+```text
+  http    0.3.6 -> 0.4.0  new series  (0.4.1 is out; linear 0.1.5 needs 0.4.0)
+  linear  0.1.3 -> 0.1.5
+  liquid  not touched (git dependency)
+  yaml    0.3.0           (up to date)
+
+A new series may break your code. Read the release notes of: http.
+
+Updated beamtalk.toml and beamtalk.lock.
+```
+
+- **A new series** is a step such as 0.3 to 0.4, or 1 to 2, which may break your code. It is taken like any other, and marked. To leave such a package where it is, name the others.
+- **Versions never go down.** If the versions you have do not fit together, `deps upgrade` repairs that when newer ones do; otherwise it says which two requirements disagree.
+- **A release that needs a newer Beamtalk** (`min-beamtalk`), directly or through a package it uses, is not taken, and the output says so.
+- **Git, path and native dependencies are not touched**, but their requirements count: a release that does not fit them is held back.
+- **Only the versions change in `beamtalk.toml`**; comments, order and formatting stay. The manifest and the lockfile change together: if anything fails, neither does, and if the command is killed halfway through writing, the next build or `deps` command finishes the change.
+
+It refreshes the registry index and reads the `beamtalk.toml` of the releases in question from the packages' repositories, without building anything. The exit status is `0`, also when there was nothing to upgrade, `1` for a failure and `2` for a usage error. `--format json` prints [one JSON array](cli-json-output.md#beamtalk-deps-upgrade---format-json).
 
 ### Building Dependencies
 
@@ -261,9 +290,13 @@ Registry pins are exact, so a new release is never picked up on its own. `deps o
   json   1.0.0  (up to date)
   utils  not checked (path dependency)
   yaml   0.2.0 -> 0.10.0  (outdated)
+
+Run `beamtalk deps upgrade` to take the newest versions that fit together.
 ```
 
-Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written: to take a release, edit the version in `beamtalk.toml` and run `beamtalk deps update <name>`. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
+If a newer release does not fit the other dependencies yet, the line says which package holds it back: `http  0.3.6 -> 0.4.1  (outdated)  0.4.0 can be taken, 0.4.1 not yet: linear 0.1.5 needs 0.4.0`. Finding that out reads the packages' repositories; when one cannot be reached, a warning on stderr says so and the rest of the report is the same.
+
+Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written; [`beamtalk deps upgrade`](#upgrading-dependencies) takes the releases. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
 
 ### Dependency bump bot
 
@@ -328,8 +361,8 @@ Your own `beamtalk.toml` is checked strictly: an unknown key or table is an erro
 
 A CLI build, `beamtalk test`, a `deps` command and an editor-triggered build can run against one project at once. They share `_build/` and `beamtalk.lock`, so every operation that writes either takes one exclusive OS file lock, `_build/.build.lock`:
 
-- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
-- **Reads without it:** `deps list`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
+- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add`, `deps update` and `deps upgrade` (not `--dry-run`).
+- **Reads without it:** `deps list`, `deps outdated`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
 
 A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and while it compiles and copies the test fixtures kept in `_build/dev/test_fixtures/ebin/`. `beamtalk version X.Y.Z` and `beamtalk version bump …` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
 
@@ -376,7 +409,7 @@ A git-backed index is cloned once per *registry*, not once per *project*: every 
 
 A git-backed index is refreshed when the age of the cached copy can change the answer:
 
-- `deps add NAME` without `--version`, `deps update`, `deps outdated` and `registry site` refresh it first, since they ask what has been published lately.
+- `deps add NAME` without `--version`, `deps update`, `deps upgrade`, `deps outdated` and `registry site` refresh it first, since they ask what has been published lately.
 - `publish` refreshes it first too, and fails if it can't: it never checks or writes an old copy.
 - `deps add NAME --version X.Y.Z`, and a build that has to resolve a pin the lockfile does not cover, use the cached copy if it lists that version, and refresh it once if it does not, before saying that the package or version does not exist.
 - A build whose lockfile covers every dependency does not read the index and needs no network.

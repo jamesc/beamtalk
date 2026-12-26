@@ -21,6 +21,7 @@ beamtalk build --escript --entry "Main main:" -o mytool   # One file that runs w
 beamtalk deps add json --git https://github.com/jamesc/beamtalk-json --tag v1.0.0
 beamtalk deps list          # Show resolved dependencies
 beamtalk deps update        # Update lockfile
+beamtalk deps upgrade       # Take the newest versions that fit together (--dry-run, --format json)
 beamtalk deps build         # Compile the dependencies only
 beamtalk deps outdated      # List registry dependencies with a newer release (--check, --format json)
 
@@ -181,7 +182,7 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
-`beamtalk test`, `build`, `check`, `deps list` and `deps outdated` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+`beamtalk test`, `build`, `check`, `deps list`, `deps outdated` and `deps upgrade` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
 
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 

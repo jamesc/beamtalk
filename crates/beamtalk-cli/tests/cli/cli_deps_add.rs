@@ -8,75 +8,96 @@
 
 use crate::cli_common;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// The warning printed when the cached index could not be refreshed.
-const STALE: &str = "warning: could not refresh the registry index";
+pub(crate) const STALE: &str = "warning: could not refresh the registry index";
 
-/// A git registry index publishing one package, `yaml`, and the repository
-/// that package's releases are tags of.
-struct Registry {
+/// A git registry index and one repository per package, whose tags are its
+/// releases. Most tests need one package, `yaml`.
+pub(crate) struct Registry {
     dir: TempDir,
-    versions: Vec<&'static str>,
+    versions: BTreeMap<String, Vec<String>>,
 }
 
 impl Registry {
-    fn with_releases(versions: &[&'static str]) -> Self {
+    pub(crate) fn with_releases(versions: &[&'static str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for repo in ["index", "yaml"] {
-            std::fs::create_dir_all(dir.path().join(repo)).unwrap();
-            cli_common::git(&dir.path().join(repo), &["init", "--quiet"]);
-        }
         let mut registry = Self {
             dir,
-            versions: Vec::new(),
+            versions: BTreeMap::new(),
         };
+        registry.init_repository("index");
+        registry.init_repository("yaml");
         for version in versions {
             registry.publish(version);
         }
         registry
     }
 
-    fn index(&self) -> PathBuf {
+    fn init_repository(&self, name: &str) {
+        let repository = self.dir.path().join(name);
+        std::fs::create_dir_all(&repository).unwrap();
+        cli_common::git(&repository, &["init", "--quiet"]);
+    }
+
+    pub(crate) fn index(&self) -> PathBuf {
         self.dir.path().join("index")
     }
 
-    /// Tag `version` in the package repository and add it to the index.
-    fn publish(&mut self, version: &'static str) {
-        let package = self.dir.path().join("yaml");
+    fn publish(&mut self, version: &str) {
+        self.publish_package("yaml", version, "");
+    }
+
+    /// Tag `version` in the repository of `name` and add it to the index.
+    /// `deps` are its `[dependencies]` lines.
+    pub(crate) fn publish_package(&mut self, name: &str, version: &str, deps: &str) {
+        let package = self.dir.path().join(name);
+        if !package.exists() {
+            self.init_repository(name);
+        }
+        let class = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
         cli_common::write_files(
             &package,
             &[
-                ("beamtalk.toml", &cli_common::manifest("yaml", "")),
-                ("src/Yaml.bt", "Object subclass: Yaml\n"),
+                (
+                    "beamtalk.toml",
+                    &cli_common::manifest(name, &format!("[dependencies]\n{deps}\n")),
+                ),
+                (
+                    &format!("src/{class}.bt"),
+                    &format!("Object subclass: {class}\n"),
+                ),
             ],
         );
         set_version(&package, version);
         commit(&package, version);
         cli_common::git(&package, &["tag", &format!("v{version}")]);
 
-        self.versions.push(version);
-        let mut entry = "name = \"yaml\"\n".to_string();
-        for v in &self.versions {
+        let versions = self.versions.entry(name.to_string()).or_default();
+        versions.push(version.to_string());
+        let mut entry = format!("name = \"{name}\"\n");
+        for v in versions {
             let _ = write!(
                 entry,
                 "\n[[versions]]\nversion = \"{v}\"\ngit = \"{}\"\n",
                 cli_common::file_url(&package)
             );
         }
-        cli_common::write_files(&self.index(), &[("packages/yaml.toml", &entry)]);
+        cli_common::write_files(&self.index(), &[(&format!("packages/{name}.toml"), &entry)]);
         commit(&self.index(), version);
     }
 
     /// Make the index unreachable, as it is to a machine with no network.
-    fn go_offline(&self) {
+    pub(crate) fn go_offline(&self) {
         std::fs::rename(self.index(), self.dir.path().join("index.gone")).unwrap();
     }
 
     /// A new project using this registry, with `deps` as its dependencies.
-    fn project(&self, deps: &str) -> TempDir {
+    pub(crate) fn project(&self, deps: &str) -> TempDir {
         let dir = tempfile::tempdir().unwrap();
         let rest = format!(
             "\n[dependencies]\n{deps}\n\n[registry]\nurl = \"{}\"\n",

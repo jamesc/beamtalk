@@ -31,7 +31,7 @@ use crate::commands::git_exec::{
 /// Refuse a plaintext git URL (`http://`, `git://`) unless
 /// `BEAMTALK_ALLOW_INSECURE_GIT=1` is set, on first resolve and locked builds
 /// alike (BT-5107, BT-5135).
-fn check_url_transport(name: &str, url: &str, allow: bool) -> Result<()> {
+pub(super) fn check_url_transport(name: &str, url: &str, allow: bool) -> Result<()> {
     check_git_transport(&format!("Dependency '{name}'"), url, allow)
 }
 

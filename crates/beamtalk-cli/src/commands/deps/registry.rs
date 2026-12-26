@@ -1241,7 +1241,7 @@ pub(crate) fn is_local_registry(location: &RegistryLocation) -> bool {
 
 /// Screen a release's git URL. The index is third-party data, so only
 /// `https://` and `ssh://` are accepted (`file://` for a local registry).
-fn check_release_url(
+pub(super) fn check_release_url(
     location: &RegistryLocation,
     name: &str,
     release: &RegistryRelease,

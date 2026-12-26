@@ -227,6 +227,7 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<ProjectBuildLock> {
     if locking_disabled(env) {
         debug!("not taking the project build lock ({NO_BUILD_LOCK_ENV} is on)");
+        crate::commands::deps::pending_edit::finish_interrupted(project_root)?;
         return Ok(ProjectBuildLock {
             file: None,
             key: None,
@@ -266,11 +267,14 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
         );
     })?;
     HELD_BUILD_LOCKS.with(|held| held.borrow_mut().insert(key.clone()));
-    Ok(ProjectBuildLock {
+    let lock = ProjectBuildLock {
         file: Some(file),
         key: Some(key),
         project_root: project_root.to_owned(),
-    })
+    };
+    // A `deps upgrade` killed between its two files (BT-7220).
+    crate::commands::deps::pending_edit::finish_interrupted(project_root)?;
+    Ok(lock)
 }
 
 /// Open `lock_path` (creating it) and take an exclusive lock: try without

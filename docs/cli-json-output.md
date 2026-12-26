@@ -1,6 +1,6 @@
 # CLI machine-readable output (`--format json`)
 
-`lint`, `type-coverage`, `workspace list`, `workspace start`, `test`, `build`, `check`, `deps list` and `deps outdated`
+`lint`, `type-coverage`, `workspace list`, `workspace start`, `test`, `build`, `check`, `deps list`, `deps outdated` and `deps upgrade`
 take `--format text|json` (default `text`). The rules are the same for every
 command:
 
@@ -199,9 +199,12 @@ read (stdout is then empty).
 ```json
 [
   { "name": "utils", "source": "path", "pinned": null, "latest": null,
-    "status": "not_checked" },
-  { "name": "yaml", "source": "registry", "pinned": "0.2.0", "latest": "0.10.0",
-    "status": "outdated" }
+    "status": "not_checked",
+    "available": null, "held_by": null, "held_reason": null },
+  { "name": "http", "source": "registry", "pinned": "0.3.6", "latest": "0.4.1",
+    "status": "outdated",
+    "available": "0.4.0", "held_by": "linear",
+    "held_reason": "linear 0.1.5 needs 0.4.0" }
 ]
 ```
 
@@ -212,6 +215,37 @@ read (stdout is then empty).
 | `pinned` | string \| null | `registry` sources: the exact version in `beamtalk.toml` |
 | `latest` | string \| null | `registry` sources: the highest version in the refreshed index |
 | `status` | `"up_to_date"` \| `"outdated"` \| `"not_checked"` | `not_checked` for git and path sources; a pin above the index's latest is `up_to_date` |
+| `available` | string \| null | `outdated` only: the version `deps upgrade` would take; `null` if none, or if a package's repository could not be read (stderr says so) |
+| `held_by` | string \| null | The package because of which a newer version cannot be taken yet |
+| `held_reason` | string \| null | The same in words; also set without `held_by`, for example when a release needs a newer Beamtalk |
+
+## `beamtalk deps upgrade --format json`
+
+One array, one object per dependency in manifest order, or only the named ones.
+With `--dry-run` it is what would be done. Exit status: `0`, also when there was
+nothing to upgrade; `1` on a failure (stdout is then empty and nothing is
+changed); `2` for a usage error.
+
+```json
+[
+  { "name": "http", "source": "registry", "from": "0.3.6", "to": "0.4.0",
+    "latest": "0.4.1", "status": "upgraded", "new_series": true,
+    "held_by": "linear", "held_reason": "linear 0.1.5 needs 0.4.0" },
+  { "name": "liquid", "source": "git", "from": null, "to": null,
+    "latest": null, "status": "not_checked", "new_series": false,
+    "held_by": null, "held_reason": null }
+]
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | Dependency name |
+| `source` | `"registry"` \| `"git"` \| `"path"` | |
+| `from`, `to` | string \| null | `registry` sources: the version before and after; equal when it does not move |
+| `latest` | string \| null | `registry` sources: the highest version in the refreshed index |
+| `status` | `"upgraded"` \| `"held_back"` \| `"up_to_date"` \| `"not_checked"` | `held_back`: a newer version exists and none can be taken. `not_checked` for git and path sources |
+| `new_series` | boolean | `to` starts a new series (0.3 to 0.4, 1 to 2) and may break its users |
+| `held_by`, `held_reason` | string \| null | Why `to` is not `latest`, as in `deps outdated` |
 
 ## `beamtalk workspace start --format json`
 

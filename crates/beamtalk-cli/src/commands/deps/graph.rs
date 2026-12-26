@@ -29,6 +29,7 @@ use beamtalk_package::manifest::{self, ParsedManifest};
 use beamtalk_project::dependency_graph::path_dep_within_checkout;
 use beamtalk_project::min_beamtalk;
 
+use super::fit::{self, Fit, SourceId};
 use super::lockfile::{LockEntry, Lockfile, RegistryVersion};
 use super::registry::{self, RegistryLocation};
 use super::toolchain;
@@ -227,6 +228,11 @@ pub(crate) enum Unlock<'a> {
     /// of `name` asks for something different, which the resolver then
     /// re-resolves (or rejects as a version conflict) on its own.
     Subtree(&'a str),
+    /// No entry, like [`Unlock::Nothing`], but entries nothing reaches any
+    /// more are removed. `deps upgrade` uses it: a changed registry pin is
+    /// re-resolved because the lock names another version, and everything
+    /// else keeps its commit.
+    Prune,
 }
 
 /// The outcome of [`relock_dependency_graph`].
@@ -247,19 +253,23 @@ pub(crate) struct Relocked {
 /// (not just the updated subtree) is what lets a single-version conflict with
 /// another dependent surface here, before anything is written.
 ///
-/// Lock entries nothing reaches any more are removed: for `Unlock::All` any
-/// such entry, for `Unlock::Subtree` only those the updated package used to
+/// `root_manifest` is the project's manifest, which `deps upgrade` has not
+/// written yet.
+///
+/// Lock entries nothing reaches any more are removed: for `Unlock::All` and
+/// `Unlock::Prune` any such entry, for `Unlock::Subtree` only those the updated package used to
 /// pull in (a package dropped by its new version).
 pub(crate) fn relock_dependency_graph(
     env: &Env,
     project_root: &Utf8Path,
+    root_manifest: &ParsedManifest,
     unlock: &Unlock<'_>,
 ) -> Result<Relocked> {
-    let root_manifest = manifest::parse_manifest_full(&project_root.join("beamtalk.toml"))?;
     let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     let (unlocked, candidates_for_removal): (Vec<String>, Vec<String>) = match unlock {
         Unlock::Nothing => (Vec::new(), Vec::new()),
+        Unlock::Prune => (Vec::new(), lockfile.packages.keys().cloned().collect()),
         Unlock::All => {
             let all: Vec<String> = lockfile.packages.keys().cloned().collect();
             (all.clone(), all)
@@ -271,8 +281,8 @@ pub(crate) fn relock_dependency_graph(
                 .map(String::as_str)
                 .filter(|n| n != target)
                 .collect();
-            let shared = locked_subtree(project_root, &root_manifest, &others);
-            let subtree = locked_subtree(project_root, &root_manifest, &[target]);
+            let shared = locked_subtree(project_root, root_manifest, &others);
+            let subtree = locked_subtree(project_root, root_manifest, &[target]);
             let unlocked = subtree
                 .iter()
                 .filter(|n| !shared.contains(*n) || *n == target)
@@ -286,7 +296,7 @@ pub(crate) fn relock_dependency_graph(
     }
 
     let (graph, new_lock_entries) =
-        discover_dependency_graph(env, project_root, &root_manifest, &lockfile)?;
+        discover_dependency_graph(env, project_root, root_manifest, &lockfile)?;
     for entry in new_lock_entries {
         lockfile.insert(entry);
     }
@@ -412,17 +422,6 @@ fn compute_via_chain(
     Vec::new()
 }
 
-/// Where one resolved package name came from. Two requirers asking for the
-/// same name from different sources would both land in
-/// `_build/deps/<name>`, so the single-version policy compares this, not just
-/// the declared `package.version`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum SourceId {
-    Path(Utf8PathBuf),
-    Git(String, GitReference),
-    Registry(String),
-}
-
 /// A package's first-seen source and who asked for it (for error messages).
 struct SeenSource {
     id: SourceId,
@@ -496,10 +495,13 @@ fn check_source_conflict(
     parent_name: &str,
 ) -> Result<bool> {
     if let Some(seen) = ctx.sources.get(dep_name) {
-        if seen.id == id {
+        let verdict = fit::judge(&seen.id, &id);
+        if verdict == Fit::Same {
             return Ok(true);
         }
-        if let (SourceId::Registry(old), SourceId::Registry(new)) = (&seen.id, &id) {
+        if let (Fit::DifferentVersions, SourceId::Registry(old), SourceId::Registry(new)) =
+            (verdict, &seen.id, &id)
+        {
             miette::bail!(
                 "Version conflict for dependency '{dep_name}':\n  \
                  Version '{new}' required (from {description}, by '{parent_name}')\n  \
@@ -647,7 +649,7 @@ fn discover_deps(
                 if check_source_conflict(
                     ctx,
                     dep_name,
-                    SourceId::Git(url.clone(), reference.clone()),
+                    SourceId::git(url, reference),
                     &format!("git: {url}"),
                     parent_name,
                 )? && ctx.graph.contains_key(dep_name)
