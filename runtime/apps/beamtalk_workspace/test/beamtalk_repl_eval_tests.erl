@@ -2677,3 +2677,53 @@ compile_method_stdlib_refused() ->
     ?assertMatch({error, #beamtalk_error{kind = runtime_error}}, Result),
     {error, #beamtalk_error{message = Msg}} = Result,
     ?assert(binary:match(element(2, Msg), <<"read-only">>) =/= nomatch).
+
+%%% BT-7162: a compiled input that answers something else than its bindings
+
+%% `eval/1` answers `{ok, #{a => 99}}`: a user's pair where the compiled code
+%% should answer the value and the session's bindings.
+load_lossy_eval_module() ->
+    Module = beamtalk_module_name:repl_eval_module(7162),
+    Forms = [
+        {attribute, 1, module, Module},
+        {attribute, 1, export, [{eval, 1}]},
+        {function, 1, eval, 1, [
+            {clause, 1, [{var, 1, '_'}], [], [erl_parse:abstract({ok, #{a => 99}})]}
+        ]}
+    ],
+    {ok, Module, Binary} = compile:forms(Forms),
+    {module, Module} = code:load_binary(Module, "", Binary),
+    Module.
+
+lost_bindings_leave_the_session_its_variables_test_() ->
+    [
+        {atom_to_list(element(1, Statements)), fun() ->
+            Bindings = #{x => 1, n => 4},
+            State = beamtalk_repl_state:set_bindings(Bindings, beamtalk_repl_state:new()),
+            Result = beamtalk_repl_eval:eval_loaded_module(
+                load_lossy_eval_module(), Statements, Bindings, undefined, [], State
+            ),
+            {error, {eval_error, error, Error}, _, [], After} = Result,
+            ?assert(beamtalk_eval_bindings:is_lost(Error)),
+            ?assertEqual(
+                Bindings, maps:remove('_error', beamtalk_repl_state:get_bindings(After))
+            )
+        end}
+     || Statements <- [{result, none, [], []}, {steps, [], []}]
+    ].
+
+lost_bindings_are_logged_with_the_input_test() ->
+    State = beamtalk_repl_state:new(),
+    Lost = beamtalk_error:with_details(
+        beamtalk_error:new(internal_error, 'REPL'), #{reason => bindings_lost}
+    ),
+    Result = {error, {eval_error, error, #{error => Lost}}, <<>>, [], State},
+    beamtalk_test_log:with_capture(error, fun() ->
+        ?assertEqual(Result, beamtalk_repl_eval:log_lost_bindings("x := 5", Result)),
+        ?assertMatch(
+            {ok, _},
+            beamtalk_test_log:await(
+                fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= "x := 5" end, 1000
+            )
+        )
+    end).

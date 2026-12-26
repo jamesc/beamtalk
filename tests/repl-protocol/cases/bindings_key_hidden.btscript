@@ -1,0 +1,53 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7162: the prompt adds a private key to the variables while an input runs,
+// and demands it back. No variable, view or saved block may show it.
+
+Session current clear
+// => nil
+
+a := 1
+// => 1
+
+// In the same input, and in the ones after it.
+b := 2. Session current bindings keys size
+// => 1
+
+Session current bindings keys size
+// => 2
+
+// A saved block reads variables of an earlier input.
+add := [:x | a + b + x]
+// => _
+
+add value: 3
+// => 6
+
+// An input that raises keeps the variables.
+c := 5. 1 / 0
+// => ERROR: arithmetic
+
+add value: 4
+// => 7
+
+// A `^` ends the input with what it assigned until then.
+d := 7. ^d. e := 8
+// => 7
+
+d
+// => 7
+
+// Loops and conditionals hand the variables on.
+#(1, 2) do: [:each | a := a + each]. true ifTrue: [b := 10]. a + b
+// => 14
+
+// Dictionaries and pairs of the user are ordinary values.
+p := {#ok, #{#a => 99}}
+// => {#ok, #{#a => 99}}
+
+p
+// => {#ok, #{#a => 99}}
+
+a
+// => 4
