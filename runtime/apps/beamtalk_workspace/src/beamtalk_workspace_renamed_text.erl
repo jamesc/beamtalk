@@ -340,6 +340,8 @@ apply_rename(File, Text, Rename) ->
         )
     end.
 
+%% Where the span of a method or class header starts, and the indentation it begins with.
+-type place() :: {non_neg_integer(), non_neg_integer()}.
 -type units() :: [{beamtalk_workspace_changelog:site(), entry()}].
 
 -spec place_groups(binary(), binary(), entry(), [
@@ -365,7 +367,17 @@ place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
             {error, ?SUPPORT:compiler_error(File, Reason, Message)}
     end.
 
-%% The sites of one method or class header, which starts at `Now`.
+%% How far a method or class header, which is now at `Now`, has moved since the rename. The
+%% text is compared, not the span, because an edit of the others on its line can give a
+%% method the line to itself, and with it the indentation (BT-7154). An entry from before
+%% that has no `indent`.
+-spec moved_by(beamtalk_workspace_changelog:site_method(), place()) -> integer().
+moved_by(#{start := Start, indent := Indent}, {Now, NowIndent}) ->
+    Now + NowIndent - Start - Indent;
+moved_by(#{start := Start}, {Now, _NowIndent}) ->
+    Now - Start.
+
+%% The sites of one method or class header, which is now at `Now`.
 %%
 %% A class can declare a field after a method, so an edit of the method moves some of the
 %% uses in the declaration and not others (BT-7028). They are looked up again in `Text`,
@@ -377,11 +389,11 @@ place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
     binary(),
     entry(),
     beamtalk_workspace_changelog:site_method(),
-    non_neg_integer(),
+    place(),
     [beamtalk_workspace_changelog:site()]
 ) -> [{non_neg_integer(), units()}].
-place_sites(Text, Rename, #{selector := Selector, start := Start} = Method, Now, Sites) ->
-    By = Now - Start,
+place_sites(Text, Rename, #{selector := Selector} = Method, {Start, _} = Now, Sites) ->
+    By = moved_by(Method, Now),
     [Definition | _] = ?LOG:entry_sites(Rename),
     {OwnName, Uses} = lists:partition(fun(Site) -> Site =:= Definition end, Sites),
     case Selector =:= undefined andalso declaration_uses(Text, Rename, Method, length(Uses)) of
@@ -395,7 +407,7 @@ place_sites(Text, Rename, #{selector := Selector, start := Start} = Method, Now,
                     sites_by_start(Uses)
                 );
         _ ->
-            [{Now, [{move_site(S, By), Rename} || S <- Sites]}]
+            [{Start, [{move_site(S, By), Rename} || S <- Sites]}]
     end.
 
 -spec place_site(entry(), beamtalk_workspace_changelog:site(), integer()) ->
@@ -449,7 +461,7 @@ apply_group(Text, Units) ->
 
 %% Where the method or class header starts in `Text`.
 -spec site_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
+    {ok, place()} | both_defined | {error, atom(), binary()}.
 site_start(Text, Rename, Method) ->
     case kind(Rename) of
         class -> renamed_class_start(Text, Rename, Method);
@@ -459,7 +471,7 @@ site_start(Text, Rename, Method) ->
 %% The class can have its new name already, when a flush wrote the file and could not
 %% record it.
 -spec renamed_class_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | {error, atom(), binary()}.
+    {ok, place()} | {error, atom(), binary()}.
 renamed_class_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
     case start_of(Text, Class, Selector, Side) of
         {error, class_not_found, _} = NotFound ->
@@ -477,7 +489,7 @@ renamed_class_start(Text, Rename, #{class := Class, selector := Selector, side :
 %% them belongs to another method: which one cannot be told, and writing the rename
 %% would give two methods one name.
 -spec method_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
+    {ok, place()} | both_defined | {error, atom(), binary()}.
 method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
     Found = start_of(Text, Class, Selector, Side),
     case {?LOG:entry_old_selector(Rename), ?LOG:entry_side(Rename)} of
@@ -493,16 +505,18 @@ method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}
     end.
 
 -spec start_of(binary(), binary(), binary() | undefined, side() | undefined) ->
-    {ok, non_neg_integer()} | {error, atom(), binary()}.
+    {ok, place()} | {error, atom(), binary()}.
 start_of(Text, Class, undefined, _Side) ->
     case beamtalk_compiler:resolve_class_span(Text, Class) of
-        {ok, #{start := Start}, _} -> {ok, Start};
+        {ok, #{start := Start}, _} -> {ok, {Start, 0}};
         {error, _, _} = Err -> Err
     end;
 start_of(Text, Class, Selector, Side) ->
     case beamtalk_compiler:resolve_method_span(Text, Class, Selector, Side) of
-        {ok, #{start := Start}, _} -> {ok, Start};
-        {error, _, _} = Err -> Err
+        {ok, #{start := Start}, Method} ->
+            {ok, {Start, beamtalk_refactor_support:indentation(Method)}};
+        {error, _, _} = Err ->
+            Err
     end.
 
 -spec both_defined(binary(), entry()) -> map().

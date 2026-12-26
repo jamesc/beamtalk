@@ -121,6 +121,11 @@ pub struct CategorizedMethod {
     pub side: MethodSide,
     /// The method definition's AST span.
     pub span: Span,
+    /// Where a divider above this method goes: the start of the line, with its `///` comment
+    /// and `@expect`, of the method. For one that stands behind other members on a line, of
+    /// the first member of that line. `None` when the line starts with something else, such
+    /// as the class header (BT-7154).
+    pub divider_start: Option<u32>,
 }
 
 /// A run of methods sharing one source divider — or the implicit leading
@@ -293,12 +298,13 @@ enum ClassMember<'a> {
 /// begins, matching this module's scope (categories group *methods*).
 #[must_use]
 pub fn categorize_methods(class: &ClassDefinition, source: &str) -> Vec<MethodCategory> {
-    let mut all: Vec<(Span, &[Comment], ClassMember)> = class
+    let mut all: Vec<(Span, Span, &[Comment], ClassMember)> = class
         .state
         .iter()
         .map(|s| {
             (
                 s.span,
+                method_span::span_from_expect(s.expect.as_ref(), s.span),
                 s.comments.leading.as_slice(),
                 ClassMember::NonMethod,
             )
@@ -306,6 +312,7 @@ pub fn categorize_methods(class: &ClassDefinition, source: &str) -> Vec<MethodCa
         .chain(class.methods.iter().map(|m| {
             (
                 m.span,
+                method_span::span_from_expect(m.expect.as_ref(), m.span),
                 m.comments.leading.as_slice(),
                 ClassMember::Method(m, MethodSide::Instance),
             )
@@ -313,6 +320,7 @@ pub fn categorize_methods(class: &ClassDefinition, source: &str) -> Vec<MethodCa
         .chain(class.class_methods.iter().map(|m| {
             (
                 m.span,
+                method_span::span_from_expect(m.expect.as_ref(), m.span),
                 m.comments.leading.as_slice(),
                 ClassMember::Method(m, MethodSide::Class),
             )
@@ -325,8 +333,10 @@ pub fn categorize_methods(class: &ClassDefinition, source: &str) -> Vec<MethodCa
     all.sort_by_key(|(span, ..)| span.start());
 
     let mut categories: Vec<MethodCategory> = Vec::new();
+    let mut divider_start = None;
 
-    for (span, leading, member) in all {
+    for (span, with_expect, leading, member) in all {
+        divider_start = method_span::own_line_start(source, with_expect).or(divider_start);
         if let Some(name) = divider_name_from_leading(leading) {
             let member_line_start = method_span::line_start(source, span.start());
             let divider_span = find_divider_span(source, member_line_start, name);
@@ -343,6 +353,7 @@ pub fn categorize_methods(class: &ClassDefinition, source: &str) -> Vec<MethodCa
             selector: method.selector.name().to_string(),
             side,
             span,
+            divider_start,
         };
         match categories.last_mut() {
             Some(current) => current.methods.push(categorized),
@@ -849,5 +860,53 @@ Object subclass: Counter
                 count: 2
             })
         );
+    }
+
+    /// BT-7154: a method behind others on a line takes the place of the first of them.
+    #[test]
+    fn divider_start_is_the_line_of_the_first_member_on_it() {
+        let src = "\
+Object subclass: Counter
+  state: a = 1. zero => 0
+
+  /// One.
+  @expect unused
+  one => [
+    1
+  ] value. two => 2
+  @expect unused three => 3
+";
+        let (result, _diagnostics) = categorize_methods_in_source(src, "Counter");
+        let categories = result.expect("one class");
+        let found: Vec<_> = categories[0]
+            .methods
+            .iter()
+            .map(|m| {
+                let start = m.divider_start.expect("a line of its own") as usize;
+                (m.selector.as_str(), src[start..].lines().next().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("zero", "  state: a = 1. zero => 0"),
+                ("one", "  /// One."),
+                ("two", "  /// One."),
+                ("three", "  @expect unused three => 3"),
+            ]
+        );
+    }
+
+    #[test]
+    fn divider_start_is_none_on_the_line_of_the_class_header() {
+        let src = "Object subclass: Counter one => 1. two => 2\n  three => 3\n";
+        let (result, _diagnostics) = categorize_methods_in_source(src, "Counter");
+        let categories = result.expect("one class");
+        let found: Vec<_> = categories[0]
+            .methods
+            .iter()
+            .map(|m| m.divider_start)
+            .collect();
+        assert_eq!(found, [None, None, Some(44)]);
     }
 }

@@ -6946,6 +6946,11 @@ the class that `renameTo:` answers. A message already on its way when the rename
 answered. When a new class `Foo` is defined later, the kept object stands for that class and is
 `==` to it. The kept object is never `==` to `Bar`.
 
+A file keeps the old name until the rename is flushed. A class loaded from a file that says
+`Foo subclass: Baz` after the rename is a subclass of `Bar`, and stays one when a new class `Foo`
+is defined and `Baz` is edited. The next flush writes `Bar` in the file. If the pending
+renames don't do that, `Workspace changes` lists the new definition of `Baz` as an unsaved edit.
+
 **A class's name in code is that same object** (BT-6713), a constant: using it looks nothing up. So
 `Foo` where no class `Foo` exists is not an error by itself: `x := Foo`, `Foo == Foo`, `Foo hash`
 and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,
@@ -9601,7 +9606,8 @@ the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
 superclass reference 'json@Parser'`), and so is a class of another package (`Class
-'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
+'json@Parser' not found`). When the compiler doesn't know which package the class is from,
+as for one defined at the prompt, it is checked when the subclass is loaded. A single file compiled with no manifest has no package set, so an
 undeclared qualifier is not reported there.
 
 ### Visibility and Access Control (ADR 0071)
@@ -10700,7 +10706,7 @@ self assert: someResult unwrap size equals: 10
 
 This is preferred over `@expect dnu` at type-erasure boundaries because it communicates *why* the diagnostic appears: a type-system limitation, not intentional dynamic dispatch.
 
-**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. This suppresses diagnostics that fire on the declaration itself:
+**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. An `@expect` at column 0 ends the class or protocol body above it when a definition follows: above a `Foo >> m` it is that method's, and above a class, protocol or `type` definition it is read as at the top of a file (it covers the next top-level statement, not the definition). Below a class, but not a protocol, it can also cover a statement at column 0. On a method's header line, `a => @expect type. n foo` covers the statement that follows it. A `(` at column 0 below a class or protocol header, a `uses:` line, a `type` alias, a `state:` field or a protocol signature starts a statement; type parameters are written on the line of the name. This suppresses diagnostics that fire on the declaration itself:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk

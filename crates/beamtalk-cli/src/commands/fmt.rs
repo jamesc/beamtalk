@@ -197,8 +197,8 @@ fn run_fmt_with(
         // For .bt files, run the canonical format pipeline. It refuses a
         // source with parse errors — formatting a broken file could corrupt
         // it (the unparser converts Error nodes to comments) — and any result
-        // that fails its round-trip check (a formatter bug), so a lossy
-        // rewrite never reaches the disk.
+        // that fails its round-trip check (a comment with no place, or a
+        // formatter bug), so a lossy rewrite never reaches the disk.
         let line_length = line_length_for(file, &mut line_lengths)?;
         let formatted = match with_line_length(line_length, || format(&original)) {
             Ok(formatted) => formatted,
@@ -251,13 +251,13 @@ fn run_fmt_with(
         }
     }
 
-    // A refusal is a formatter bug and fails the run in both modes; in check
-    // mode it joins the rest of the summary rather than hiding it.
+    // A refusal fails the run in both modes; in check mode it joins the rest of
+    // the summary rather than hiding it.
     let refused_summary = (!refused_files.is_empty()).then(|| {
         let count = refused_files.len();
         let plural = if count == 1 { "" } else { "s" };
         format!(
-            "{count} file{plural} could not be formatted without losing source (formatter bug; files left unchanged)"
+            "{count} file{plural} could not be formatted without losing source (files left unchanged)"
         )
     });
 

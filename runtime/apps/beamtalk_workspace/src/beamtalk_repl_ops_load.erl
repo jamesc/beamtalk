@@ -496,11 +496,10 @@ Exactly one of two params selects the mode:
     divider line's name text with `new_name` in place, preserving
     indentation and the surrounding `=`-run markers.
   * `before_selector` (+ optional `before_side`, default `instance`):
-    **insert** — locate that method's own definition span via
-    `beamtalk_compiler:resolve_method_span/4` (the same ADR 0082 resolver the
-    live-patch install hook uses) and insert a brand-new
-    `// === NewName ===` divider line directly above it, matching its
-    indentation.
+    **insert** — insert a brand-new `// === NewName ===` divider line directly
+    above that method, matching its indentation. When the method stands behind
+    others on a line, the divider goes above the first of them
+    (`divider_start`, `beamtalk_compiler:categorize_methods/2`).
 
 Authorizes and resolves the write target server-side via
 `beamtalk_repl_loader_changelog_entries:class_source_file/1` + `classify_source_file/1` — never
@@ -773,63 +772,91 @@ insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Befor
     %% nearer divider survives — rather than cleanly split the category.
     case beamtalk_compiler:categorize_methods(Source, ClassName) of
         {ok, Categories} ->
-            case starts_named_category(Categories, BeforeSelector, Side) of
+            maybe
+                {ok, #{start := SpanStart}, _PrevSource} ?=
+                    beamtalk_compiler:resolve_method_span(
+                        Source, ClassName, BeforeSelector, Side
+                    ),
+                {ok, Start} ?=
+                    divider_start(Categories, BeforeSelector, Side, Source, SpanStart),
+                false ?= starts_named_category(Categories, Start),
+                do_insert_section(Path, Source, ClassBin, NewName, Start)
+            else
+                none ->
+                    {error, section_no_line_error(ClassBin, BeforeSelector)};
                 true ->
                     {error, section_collision_error(ClassBin, BeforeSelector)};
-                false ->
-                    do_insert_section(
-                        Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Side
-                    )
+                {error, Reason, Message} ->
+                    {error, section_locate_error(ClassBin, Reason, Message)}
             end;
         {error, Reason, Message} ->
             {error, section_locate_error(ClassBin, Reason, Message)}
     end.
 
-%% True when `Selector`/`Side` is the first method of a category that
-%% already has a divider name — see `insert_section/7`'s doc for why that
-%% makes it an unsafe insertion point.
--spec starts_named_category([map()], binary(), instance | class) -> boolean().
-starts_named_category(Categories, Selector, Side) ->
+%% True when a category that already has a divider name begins at `Start` — see
+%% `insert_section/7`'s doc for why that makes it an unsafe insertion point.
+-spec starts_named_category([map()], non_neg_integer()) -> boolean().
+starts_named_category(Categories, Start) ->
     lists:any(
         fun
-            (#{name := Name, methods := [#{selector := Sel, side := Sd} | _]}) ->
-                Name =/= undefined andalso Sel =:= Selector andalso Sd =:= Side;
+            (#{name := Name, methods := [#{divider_start := First} | _]}) ->
+                Name =/= undefined andalso First =:= Start;
             (_) ->
                 false
         end,
         Categories
     ).
 
--spec do_insert_section(
-    string(), binary(), binary(), atom(), binary(), binary(), instance | class
-) -> {value, map()} | {error, #beamtalk_error{}}.
-do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Side) ->
-    case beamtalk_compiler:resolve_method_span(Source, ClassName, BeforeSelector, Side) of
-        {ok, #{start := Start}, _PrevSource} ->
-            LineStart = definition_line_start(binary:part(Source, 0, Start)),
-            <<Before:LineStart/binary, After/binary>> = Source,
-            Indent = leading_indent(After),
-            DividerLine = <<Indent/binary, "// === ", NewName/binary, " ===\n">>,
-            NewSource = <<Before/binary, DividerLine/binary, After/binary>>,
-            finish_section_write(Path, ClassBin, Source, NewSource);
-        {error, Reason, Message} ->
-            {error, section_locate_error(ClassBin, Reason, Message)}
+-spec do_insert_section(string(), binary(), binary(), binary(), non_neg_integer()) ->
+    {value, map()} | {error, #beamtalk_error{}}.
+do_insert_section(Path, Source, ClassBin, NewName, Start) ->
+    <<Before:Start/binary, After/binary>> = Source,
+    Indent = leading_indent(After),
+    DividerLine = <<Indent/binary, "// === ", NewName/binary, " ===\n">>,
+    finish_section_write(
+        Path, ClassBin, Source, <<Before/binary, DividerLine/binary, After/binary>>
+    ).
+
+%% Where a divider above the method goes. The parser says so for a method of the class body
+%% (BT-7154). An extension is not in one, so it has a divider only above its own line.
+-spec divider_start([map()], binary(), instance | class, binary(), non_neg_integer()) ->
+    {ok, non_neg_integer()} | none.
+divider_start(Categories, Selector, Side, Source, SpanStart) ->
+    case
+        [
+            Start
+         || #{methods := Methods} <- Categories,
+            #{selector := Sel, side := Sd, divider_start := Start} <- Methods,
+            Sel =:= Selector,
+            Sd =:= Side
+        ]
+    of
+        [undefined | _] ->
+            none;
+        [Start | _] ->
+            {ok, Start};
+        [] when SpanStart =:= 0 -> {ok, 0};
+        [] ->
+            case binary:at(Source, SpanStart - 1) of
+                $\n -> {ok, SpanStart};
+                _ -> none
+            end
     end.
 
-%% Where the definition that starts behind `Before` can have a divider above it: there, when
-%% it has lines of its own. When it shares its line, above that line and the `///` comment of
-%% the first method on it (BT-7141).
--spec definition_line_start(binary()) -> non_neg_integer().
-definition_line_start(Before) ->
-    case lists:reverse(binary:split(Before, <<"\n">>, [global])) of
-        [<<>> | _] ->
-            byte_size(Before);
-        [Line | Above] ->
-            Docs = lists:takewhile(
-                fun(L) -> string:prefix(string:trim(L, leading), <<"///">>) =/= nomatch end, Above
-            ),
-            byte_size(Before) - byte_size(Line) - lists:sum([byte_size(L) + 1 || L <- Docs])
-    end.
+-spec section_no_line_error(binary(), binary()) -> #beamtalk_error{}.
+section_no_line_error(ClassBin, BeforeSelector) ->
+    beamtalk_repl_errors:make(
+        invalid_argument,
+        'Workspace',
+        iolist_to_binary([
+            <<"No section can start above '">>,
+            BeforeSelector,
+            <<"' in '">>,
+            ClassBin,
+            <<"', because its line begins with something other than a method or field.">>
+        ]),
+        <<"Give the method a line of its own first.">>
+    ).
 
 -spec section_collision_error(binary(), binary()) -> #beamtalk_error{}.
 section_collision_error(ClassBin, BeforeSelector) ->
@@ -846,20 +873,10 @@ section_collision_error(ClassBin, BeforeSelector) ->
         <<"Pick a method further down, or rename the existing section instead.">>
     ).
 
-%% The leading run of spaces/tabs at the start of `Bin` (the text from a method
-%% definition's own first line on) — the indentation the new divider line is
-%% written at, so it lines up with the method it precedes.
+%% The indentation that `Text` begins with: a new divider gets that of the line below it.
 -spec leading_indent(binary()) -> binary().
-leading_indent(Bin) ->
-    leading_indent(Bin, 0).
-
-leading_indent(Bin, N) when N < byte_size(Bin) ->
-    case binary:at(Bin, N) of
-        C when C =:= $\s; C =:= $\t -> leading_indent(Bin, N + 1);
-        _ -> binary:part(Bin, 0, N)
-    end;
-leading_indent(Bin, N) ->
-    binary:part(Bin, 0, N).
+leading_indent(Text) ->
+    binary:part(Text, 0, beamtalk_refactor_support:indentation(Text)).
 
 %% Re-read `Path` immediately before writing and
 %% require it to still byte-match `Source` (the content this write's

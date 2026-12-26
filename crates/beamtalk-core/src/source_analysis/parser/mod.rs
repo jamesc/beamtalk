@@ -291,8 +291,6 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
 /// `=>` line), so callers check the diagnostics too.
 #[must_use]
 pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>, Vec<Diagnostic>) {
-    // Looked for before parsing, which takes the tokens' kinds.
-    let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
     parser.input = ParserInput::Method;
     // An `@expect` above the header is part of the method, as in a class body.
@@ -305,14 +303,6 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
         );
         method
     });
-
-    // The method is an edit unit of a class body, where an `@expect` on the
-    // `=>` line is a declaration-level directive in the wrong place. Outside a
-    // class body the statement loop reads it as a statement instead, so report
-    // what the whole-file compile reports for the same text (BT-6839).
-    if let Some(diagnostics) = header_expect {
-        return (method, diagnostics);
-    }
 
     // A well-formed method body consumes everything up to EOF. Anything left
     // over means the caller handed us more than one method — reject it loudly
@@ -328,23 +318,6 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     }
 
     (method, drop_cascaded_errors(parser.diagnostics))
-}
-
-/// The diagnostics a class body gives for an `@expect` written on a method
-/// header's `=>` line, if the source (one method definition) has one.
-fn expect_on_header_line(tokens: &[Token]) -> Option<Vec<Diagnostic>> {
-    let arrow = tokens
-        .iter()
-        .position(|t| matches!(t.kind(), TokenKind::FatArrow))?;
-    let directive = tokens.get(arrow + 1)?;
-    if !matches!(directive.kind(), TokenKind::AtExpect) || directive.has_leading_newline() {
-        return None;
-    }
-    let mut parser = Parser::new(tokens[arrow + 1..].to_vec());
-    let (_, _, span) = parser.parse_declaration_expect();
-    let mut diagnostics = parser.diagnostics;
-    diagnostics.push(declarations::misplaced_class_body_expect(span));
-    Some(diagnostics)
 }
 
 /// Drops an error that repeats an earlier one: the same message at the same
@@ -1321,6 +1294,16 @@ enum ParserInput {
     Method,
 }
 
+/// Where a type is written, which decides what may follow it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypeContext {
+    /// Where the text goes on after the type, or inside brackets.
+    Annotation,
+    /// Where the type may end a declaration (a type alias, a `state:` field, a
+    /// protocol signature): a `(` in column 0 starts a statement.
+    DeclarationEnd,
+}
+
 /// The parser state.
 pub(super) struct Parser {
     /// The tokens being parsed.
@@ -1351,6 +1334,8 @@ pub(super) struct Parser {
     /// Whether the parser is currently inside a class body.
     /// Used to detect trailing expressions via indentation.
     pub(super) in_class_body: bool,
+    /// What the type being parsed belongs to (BT-7145).
+    pub(super) type_context: TypeContext,
     /// What the whole input is.
     input: ParserInput,
     /// Whether the parser is currently inside a `Protocol define:` body, where
@@ -1522,6 +1507,7 @@ impl Parser {
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,
+            type_context: TypeContext::Annotation,
             input: ParserInput::Module,
             in_protocol_body: false,
             current_method_header_indent: None,

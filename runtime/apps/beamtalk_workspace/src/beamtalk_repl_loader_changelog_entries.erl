@@ -45,7 +45,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     %% the loader's exports).
     class_source_file/1,
     classify_source_file/1,
-    loading_from_file/2,
+    loading_from_file/3,
     no_source_reason/1,
     class_module/1,
     %% Shared helpers the loader also uses outside ChangeLog emission.
@@ -378,15 +378,19 @@ The user is told which. They stay in the log.
 An edit that a flush can still write to a file of the project stays pending. So does a
 rename: it changed other classes too, which this load leaves as they are.
 
+The loaded classes also get the new names of renamed classes
+(`beamtalk_repl_loader_renamed`, BT-7146). `Author` is who loads the file.
+
 To be called inside the edit that loads the file, so that no edit made after the load is
 retired.
 """.
--spec loading_from_file(string(), fun(() -> Result)) -> Result.
-loading_from_file(Path, Load) ->
+-spec loading_from_file(string(), beamtalk_refactor_support:author(), fun(() -> Result)) ->
+    Result.
+loading_from_file(Path, Author, Load) ->
     Result = Load(),
+    File = beamtalk_native_text:from_native(Path),
     maybe
         ok ?= element(1, Result),
-        {not_flushable, _} ?= classify_source_file(beamtalk_native_text:from_native(Path)),
         Names = [
             Name
          || #{name := ClassName} <- element(2, Result),
@@ -394,6 +398,8 @@ loading_from_file(Path, Load) ->
             %% The load of a protocol also answers its users, from other files.
             is_class_of_file(Name, Path)
         ],
+        ok = beamtalk_repl_loader_renamed:after_load(Names, Author),
+        {not_flushable, _} ?= classify_source_file(File),
         ok = retire_replaced_edits(Names, Path)
     else
         _ -> ok
