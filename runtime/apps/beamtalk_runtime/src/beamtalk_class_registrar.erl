@@ -498,7 +498,7 @@ create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
         ),
         %% The class holds the name now, so an earlier class's rename away from it is history.
         ok = beamtalk_class_registry:forget_renames_from(Name),
-        ok = notify_compiler(Name, Meta),
+        ok = notify_compiler(Meta, View),
         ok = index(Name, fun() -> beamtalk_class_publish:register_xref(Name, MethodXref) end),
         ok = index(Name, fun() ->
             beamtalk_class_publish:register_state_var_xref(Name, StateVarXref)
@@ -530,12 +530,16 @@ index(Name, Write) ->
             ok
     end.
 
-%% ADR 0050 Phase 3. A class without a meta map has nothing the compiler can use.
--spec notify_compiler(class_name(), map()) -> ok.
-notify_compiler(_Name, Meta) when map_size(Meta) =:= 0 ->
+%% ADR 0050 Phase 3. A class without a meta map has nothing the compiler can use. The compiler
+%% gets the superclass of the row: the source can say the old name of a renamed class
+%% (`with_current_superclass/1`), which is another class once one is defined under it (BT-7156).
+-spec notify_compiler(map(), view()) -> ok.
+notify_compiler(Meta, _View) when map_size(Meta) =:= 0 ->
     ok;
-notify_compiler(Name, Meta) ->
-    beamtalk_class_publish:notify_compiler_server_register(Name, Meta).
+notify_compiler(Meta, #{name := Name, superclass := none}) ->
+    beamtalk_class_publish:notify_compiler_server_register(Name, Meta);
+notify_compiler(Meta, #{name := Name, superclass := Superclass}) ->
+    beamtalk_class_publish:notify_compiler_server_register(Name, Meta#{superclass => Superclass}).
 
 %% ADR 0093 §2: announced after the commit, so a subscriber that reads the class finds it.
 %% The method set of the class may be new, which can change what conforms to a protocol.
@@ -630,7 +634,7 @@ replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     ),
     ok = warn_about_subclasses(Name, Old, New),
     ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
-    ok = notify_compiler(Name, Meta),
+    ok = notify_compiler(Meta, New),
     ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
     %% `refresh_xref/2` has purged the state-variable rows with the others.
     ok = index(Name, fun() ->
