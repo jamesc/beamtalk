@@ -78,6 +78,8 @@ the whole sync is refused instead, before anything is loaded.
     binary :: binary() | undefined,
     %% The protocols the module defines.
     protocols = [] :: [binary()],
+    %% Those of the class, for its subclasses: an edit can replace the module.
+    field_kinds = #{} :: beamtalk_class_heritage:field_kinds(),
     %% Why the module could not be loaded.
     error :: term()
 }).
@@ -349,7 +351,8 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
         ],
         lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, Installed),
         {Removed, Warnings} = remove_all(Gone),
-        ok = built_for_each_other(BuildDir, Installed),
+        %% A sync that was stopped may have loaded classes without getting here.
+        _ = [ok = built_for_each_other(BuildDir) || Installed =/= [] orelse Pending],
         ok = bring_back(still_tracked(Protocols)),
         Changed = lists:usort([D || {#code{dependency = D}, _} <- New] ++ owners(Removed)),
         Reloaded =
@@ -594,13 +597,13 @@ changed_file(Previous, #code{module = Module, file = File} = Code) ->
     {ok, {Module, Md5}} = beam_lib:md5(Binary),
     New = Code#code{binary = Binary, md5 = Md5, source = source_path(Code)},
     case Previous of
-        #code{md5 = Md5, error = undefined, source = Source} ->
+        #code{md5 = Md5, error = undefined, source = Source, field_kinds = Kinds} ->
             %% Written again with the same code, but the dependency can be in another
             %% directory now.
             ok = beamtalk_repl_loader_support:move_file_protocols(
                 Module, Source, New#code.source
             ),
-            ets:insert(?TABLE, New),
+            ets:insert(?TABLE, New#code{field_kinds = Kinds}),
             false;
         undefined ->
             case code:is_loaded(Module) of
@@ -625,7 +628,8 @@ install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
         ok ->
             %% Before the next package can register a protocol of the same name.
             Protocols = beamtalk_repl_loader_support:module_protocols(Code#code.module),
-            New = {Code#code{protocols = Protocols}, Previous},
+            Kinds = beamtalk_class_heritage:own_field_kinds(Code#code.module),
+            New = {Code#code{protocols = Protocols, field_kinds = Kinds}, Previous},
             install_all(Rest, LoadWait, [New | Installed]);
         {error, Reason} ->
             %% The failed module too: it can fail after it was loaded.
@@ -633,35 +637,28 @@ install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
             {error, load_error(Code, Reason, Lost)}
     end.
 
-%% The build has compiled these classes for the other code that it has made, whatever became of
-%% that here: `ClassBuilder` or an edit can have changed a class above. Only when all are
-%% installed, since until then the previous code can come back.
--spec built_for_each_other(file:filename(), [{#code{}, #code{} | undefined}]) -> ok.
-built_for_each_other(BuildDir, Installed) ->
-    Built =
-        #{
-            Class => {built_module(Module, Md5), Super}
-         || #code{kind = class, module = Module, md5 = Md5, binary = Binary} <- rows(BuildDir),
-            is_binary(Binary),
-            {Class, Super} <- superclasses(Binary)
-        },
+%% The build has compiled its classes for each other, whatever became of that here: `ClassBuilder`
+%% or an edit can have changed a class above. Also a class that this sync has not installed, since
+%% its code came out the same. Only when all are installed, since until then the previous code can
+%% come back.
+-spec built_for_each_other(file:filename()) -> ok.
+built_for_each_other(BuildDir) ->
+    Classes = [
+        {Class, Super, Code}
+     || #code{kind = class, binary = Binary} = Code <- rows(BuildDir),
+        is_binary(Binary),
+        {Class, Super} <- superclasses(Binary)
+    ],
     beamtalk_class_heritage:built(
         [
             Class
-         || {#code{kind = class, module = Module, md5 = Md5, binary = Binary}, _} <- Installed,
-            built_module(Module, Md5) =/= edited,
-            {Class, _} <- superclasses(Binary)
+         || {Class, _, #code{module = Module, md5 = Md5}} <- Classes,
+            %% Not one that has other code by now.
+            beamtalk_class_metadata:lookup_module(Class) =:= {ok, Module},
+            loaded_md5(Module) =:= Md5
         ],
-        Built
+        #{Class => {Kinds, Super} || {Class, Super, #code{field_kinds = Kinds}} <- Classes}
     ).
-
-%% The code of the build, unless the class was edited since.
--spec built_module(module(), binary()) -> {ok, module()} | edited.
-built_module(Module, Md5) ->
-    case loaded_md5(Module) of
-        Md5 -> {ok, Module};
-        _ -> edited
-    end.
 
 %% Undo these installs, the last one first. Answers the modules whose previous code
 %% did not come back.
@@ -1149,7 +1146,13 @@ record_module(BuildDir, Ebin, Name, Kind, Module, Errors) ->
                 {ok, Binary} ->
                     {ok, {Module, Md5}} = beam_lib:md5(Binary),
                     true = ets:insert(
-                        ?TABLE, Code#code{binary = Binary, md5 = Md5, source = source_path(Code)}
+                        ?TABLE,
+                        Code#code{
+                            binary = Binary,
+                            md5 = Md5,
+                            source = source_path(Code),
+                            field_kinds = beamtalk_class_heritage:own_field_kinds(Module)
+                        }
                     ),
                     ok;
                 _ ->
