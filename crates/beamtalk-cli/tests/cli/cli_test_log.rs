@@ -108,8 +108,9 @@ fn a_failing_test_shows_its_own_log() {
     self meet
     Logger warning: \"{name} caf\u{e9}\"
     (Parallel all: #([Logger warning: \"{name} in a process\"])) size
-    Erlang erlang spawn: [Erlang erlang error: #{name}Crash]
-    Timer sleep: 100
+    // Logs its crash report before it is gone.
+    crashing := Erlang proc_lib spawn: [Erlang erlang error: #{name}Crash]
+    100 timesRepeat: [(Erlang erlang is_process_alive: crashing) ifTrue: [Timer sleep: 50]]
     self assert: \"{name}\" equals: \"other\"
 
   testPasses =>
