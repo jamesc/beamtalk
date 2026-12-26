@@ -14,6 +14,8 @@ callers (BT-7120). `beamtalk_class_guard_model_tests` runs the same classes thro
 -include("beamtalk.hrl").
 
 -export([race/2, changes/0]).
+%% Called by the modules of `caller_between/0`
+-export([package_class/4]).
 
 -define(MODEL, beamtalk_class_side_model_tests).
 -define(GUARD_MODEL, beamtalk_class_guard_model_tests).
@@ -36,6 +38,7 @@ facts_test_() ->
             {"a new body breaks nothing", fun new_body/0},
             {"a caller compiled against other classes", fun other_classes/0},
             {"a class whose module isn't there", fun no_module/0},
+            {"a package loads a caller between a class and its superclass", fun caller_between/0},
             {"a missing module, called in a class method", fun no_module_in_a_method/0},
             {"a class without its superclass", fun no_superclass/0},
             {"a class that is refused", fun refused/0},
@@ -118,6 +121,107 @@ no_module() ->
     ok = beamtalk_class_assumptions:record([Fact]),
     ?assert(changed('ClassFactsFx')),
     ?assertEqual(class_not_found, ?MODEL:outcome(fun() -> call(Fact) end)).
+
+%% The caller's class is loaded after the superclass that defines the method, and before the class it
+%% sends to. The module of the superclass is loaded then, and the one of the class isn't.
+caller_between() ->
+    App = bt7120_order,
+    Classes = [
+        {'BT7120Root', 'bt@bt7120_order@a', 'Object', []},
+        {'BT7120Caller', 'bt@bt7120_order@b', 'BT7120Root', [
+            {class_side, 'BT7120Below', make, 'bt@bt7120_order@a', class_make}
+        ]},
+        {'BT7120Below', 'bt@bt7120_order@c', 'BT7120Root', []},
+        %% Its class is in no file.
+        {'BT7120Other', 'bt@bt7120_order@d', 'Object', [
+            {class_side, 'BT7120Gone', make, 'bt@bt7120_order@a', class_make}
+        ]}
+    ],
+    Entries = [
+        #{name => Name, module => Module, parent => Super, package => App}
+     || {Name, Module, Super, _} <- Classes
+    ],
+    Gone = #{name => 'BT7120Gone', module => 'bt@bt7120_order@e', package => App},
+    Dir = beamtalk_test_fs:tmp_dir("order"),
+    try
+        [beamtalk_test_module:write_beam(Dir, package_module(Class)) || Class <- Classes],
+        ok = file:write_file(
+            filename:join(Dir, "bt7120_order.app"),
+            io_lib:format("~0p.~n", [
+                {application, App, [{vsn, "0.1.0"}, {env, [{classes, [Gone | Entries]}]}]}
+            ])
+        ),
+        true = register(?MODULE, self()),
+        {ok, []} = beamtalk_module_activation:activate_ebin(Dir),
+        true = unregister(?MODULE),
+        ?assertEqual(
+            ['BT7120Root', 'BT7120Caller', 'BT7120Below'],
+            [Name || Name <- loaded(), Name =/= 'BT7120Other'],
+            "the order is what this test is about"
+        ),
+        ?assertEqual(
+            [
+                {'BT7120Root', false},
+                {'BT7120Caller', false},
+                {'BT7120Below', false},
+                {'BT7120Gone', true}
+            ],
+            [
+                {Name, changed(Name)}
+             || Name <- ['BT7120Root', 'BT7120Caller', 'BT7120Below', 'BT7120Gone']
+            ]
+        ),
+        %% The facts were compared when the class came, and are compared from then on.
+        {ok, _} = ?MODEL:install_fun('BT7120Root', make, 1),
+        ?assert(changed('BT7120Below'))
+    after
+        lists:foreach(
+            fun({Name, Module, _, _}) ->
+                _ = beamtalk_class_registrar:remove(Name),
+                beamtalk_test_module:unload(Module)
+            end,
+            lists:reverse(Classes)
+        ),
+        _ = application:unload(App),
+        _ = code:del_path(Dir),
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+loaded() ->
+    receive
+        {loaded, Name} -> [Name | loaded()]
+    after 0 -> []
+    end.
+
+package_module({Name, Module, Super, Facts}) ->
+    io_lib:format(
+        "-module(~p).\n"
+        "-beamtalk_class([{~p, ~p}]).\n"
+        "-on_load(register_class/0).\n"
+        "-export([class_make/1]).\n"
+        "class_make(Self) -> {made, element(2, Self)}.\n"
+        "register_class() -> ~p:package_class(~p, ~p, ~p, ~0p).\n",
+        [Module, Name, Super, ?MODULE, Name, Module, Super, Facts]
+    ).
+
+%% The `-on_load` of a module of `caller_between/0`.
+package_class(Name, Module, Super, Facts) ->
+    ?MODULE ! {loaded, Name},
+    ok = beamtalk_class_assumptions:record(Facts),
+    {ok, Name} = beamtalk_class_builder:register(#{
+        className => Name,
+        superclassRef => Super,
+        moduleName => Module,
+        meta => #{
+            superclass => Super,
+            module_abi => beamtalk_module_abi:abi(),
+            fields => [],
+            method_info => #{},
+            class_method_info => maps:from_list([{make, #{arity => 0}} || Super =:= 'Object']),
+            process_bound_class_selectors => [new, spawn]
+        }
+    }),
+    ok.
 
 %% The same error on both paths, with the hint of a send that looks the class up.
 no_module_in_a_method() ->
