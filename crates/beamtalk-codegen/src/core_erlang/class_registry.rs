@@ -233,10 +233,20 @@ impl CoreErlangGenerator {
                 package_name.as_deref(),
                 self.meta_provenance(),
             );
+            // BT-7134: the runtime checks the package of a superclass written
+            // `pkg@Name` when the compiler does not know whose class it is.
+            let superclass_package = class
+                .superclass_package
+                .as_ref()
+                .map(|package| package.name.as_str())
+                .filter(|package| {
+                    !self.is_known_class_of_package(class.superclass_name(), package)
+                });
             let class_doc = Self::build_builder_state_doc(
                 i,
                 &class.name.name,
                 class.superclass_name(),
+                superclass_package,
                 &self.module_name,
                 method_source_doc,
                 class_method_source_doc,
@@ -386,6 +396,19 @@ impl CoreErlangGenerator {
         Document::Vec(parts)
     }
 
+    /// The `'superclassPackage'` entry of `build_builder_state_doc`, or nothing.
+    fn superclass_package_entry_doc(superclass_package: Option<&str>) -> Document<'static> {
+        match superclass_package {
+            Some(package) => docvec![
+                ",",
+                line(),
+                "'superclassPackage' => ",
+                leaf::binary_lit(package)
+            ],
+            None => Document::Nil,
+        }
+    }
+
     /// Builds the `_BuilderState` map and register call block for a single class
     /// at position `idx` in the module.
     ///
@@ -397,6 +420,8 @@ impl CoreErlangGenerator {
     ///
     /// * `idx` — zero-based position of this class in the module (drives variable suffixes).
     /// * `class_name`, `superclass_name`, `module_name` — string identifiers for the class.
+    /// * `superclass_package` — the package written before the superclass, if the
+    ///   runtime has to check it: emits `'superclassPackage'`, a binary.
     /// * `method_source_doc` … `meta_doc` — pre-built map / value documents for each field.
     /// * `is_non_constructible` — emits `'isConstructible' => 'false'` when true.
     /// * `stdlib_mode` — emits `'stdlibMode' => 'true'` for stdlib compilations.
@@ -405,6 +430,7 @@ impl CoreErlangGenerator {
         idx: usize,
         class_name: &str,
         superclass_name: &str,
+        superclass_package: Option<&str>,
         module_name: &str,
         method_source_doc: Document<'static>,
         class_method_source_doc: Document<'static>,
@@ -492,6 +518,7 @@ impl CoreErlangGenerator {
                     } else {
                         Document::Nil
                     },
+                    Self::superclass_package_entry_doc(superclass_package),
                     // Emit stdlibMode flag for stdlib compilations so the
                     // runtime can bypass the sealed-superclass check in register/1.
                     // Character (extends sealed Integer) needs this to load correctly.

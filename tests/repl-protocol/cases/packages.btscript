@@ -207,6 +207,38 @@ json@Printable
 json@Object subclass: NotOfJson
 // => ERROR: Class 'json@Object' not found
 
+// BT-7134: nor is a class typed at the prompt json's, and nothing is defined.
+Object subclass: Bt7134Late
+  class k => 1
+// => _
+
+json@Bt7134Late subclass: Bt7134Kid
+  class j => 2
+// => ERROR: Class 'json@Bt7134Late' not found
+
+Bt7134Kid
+// => ERROR: Class 'Bt7134Kid' not found
+
+Bt7134Late subclass: Bt7134Kid
+  class j => 3
+// => _
+
+// A refused redefinition leaves the class as it was.
+json@Bt7134Late subclass: Bt7134Kid
+  class j => 4
+// => ERROR: Class 'json@Bt7134Late' not found
+
+Bt7134Kid j
+// => 3
+
+// A superclass that is not loaded yet may be json's.
+json@Bt7134Missing subclass: Bt7134Early
+  class j => 5
+// => WARNING: Superclass `Bt7134Missing` is not loaded
+
+Bt7134Early
+// => Bt7134Early
+
 // ===========================================================================
 // :help SHOWS CLASS HEADER (BT-2091: package provenance moved to follow-up)
 // ===========================================================================
