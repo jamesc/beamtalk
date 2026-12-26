@@ -793,9 +793,11 @@ does not move any other. `--group I` runs only group I of N.
   it, and the multiset of `<testcase name>` of both must be the same. A different count or
   name fails the run and lists the first 20 on each side, so a test's title must not hold a
   unique name or a node name.
-- **What keeps one node:** Windows (the runner is Unix-only), `coverage-runtime` (cover
-  collects from the node it runs in) and `test-runtime-paths` (a few modules, on Windows too).
-  They read the same module set.
+- **Under cover:** `just coverage-runtime` uses the groups too (BT-7231). `groups --cover DIR`
+  instruments in every node the modules `rebar3 eunit --cover` does, and each node writes
+  `DIR/eunit_group_I.coverdata`; the recipe merges them.
+- **What keeps one node:** Windows (the runner is Unix-only) and `test-runtime-paths` (a few
+  modules, on Windows too). They read the same module set.
 - **Going back:** make `one_node` in `cmd_runtime` (`scripts/ci/just_recipes.py`) always true.
 
 Measured on the same CI runner, in the nightly shadow runs before the switch: 647 s in one node

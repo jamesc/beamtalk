@@ -19,31 +19,79 @@ blueprint:
   stages:
     triage:
       worker: triager
-      prompt: >-
-        Find out whether this is one clear task that still needs doing. Change nothing.
+      # Later stages see only this, not what look and record said, nor the answers at look's gates.
       outputs: >-
         What is asked for, in your own words, and how to tell that it is done. Whether
         main has it already (with the commit), another issue or open pull request covers
-        it, or it is too large for one pull request. What is unclear.
-      gates:
-        clarify:
-          when: It is unclear what is wanted, or the task is too large for one pull request.
-          prompt: The task needs an answer before the work can start.
-          outputs: The answers, or that the task is dropped or split.
+        it, or it is too large for one pull request. What is still unclear. Each answer of
+        the owner, word for word. What was changed in Linear, from which value to which,
+        or what could not be changed and why.
+      start:
+        to: look
+      stages:
+        look:
+          worker: triager
+          prompt: >-
+            Find out whether this is one clear task that still needs doing, and what should
+            change on its issue in Linear. Change nothing.
+          outputs: >-
+            What is asked for, in your own words, and how to tell that it is done. Whether
+            main has it already (with the commit), another issue or open pull request covers
+            it, or it is too large for one pull request. What is unclear. For the issue: its
+            number, and the status and labels it has and should have. If it is a duplicate:
+            the number and title of both issues, why they are the same, and what this one
+            says that the other doesn't.
+          # Once one gate was answered, only those after it can still open.
+          gates:
+            duplicate:
+              when: Another issue in Linear asks for the same as the task's issue or text.
+              prompt: >-
+                Is this a duplicate? If you say yes, the task ends, and its issue, if it has one, is
+                closed in Linear as a duplicate of the other. If you say no, the work goes on.
+              outputs: Yes, or no and what is different.
+            clarify:
+              when: >-
+                It is unclear what is wanted, the task is too large for one pull request, or a larger
+                issue covers it.
+              prompt: The task needs an answer before the work can start.
+              outputs: The answers, or that the task is dropped or split.
+          to:
+            - stage: end
+              when: >-
+                There is nothing to write: the task names no issue in Linear, main or an open pull
+                request has it already, or the owner drops or splits it.
+            - stage: record
+              when: >-
+                The task names an issue, and either it goes on or the owner said yes to the duplicate.
+        # Only this worker can write to Linear. It comes after the owner's answers.
+        record:
+          worker: clerk
+          prompt: >-
+            Write to the task's issue in Linear. If the owner said yes to the duplicate, mark it as
+            a duplicate of the other issue and change nothing else. If not, set it to In Progress and
+            give it the labels that look proposed. If Linear refuses or can't be reached, say so and
+            stop.
+          inputs: What look proposed, and what the owner answered.
+          outputs: >-
+            The issue, and each thing you changed, from which value to which. Or what could not
+            be changed, with the error.
+          to: end
       to:
         - stage: end
-          when: Main has it already, something else covers it, or the owner drops or splits it.
+          when: >-
+            Main or an open pull request has it already, the owner said yes to the duplicate, also
+            if Linear could not be changed, or the owner drops or splits it.
         - stage: plan
-          when: Anything else.
-    # An answer at a gate only reaches the next stage. So plan and build repeat it in their outputs.
+          when: Anything else, also if Linear could not be changed.
+    # What a person answers at a gate from here on reaches each later stage that has inputs or is done by
+    # the foreman. What is said when asked about a push only reaches code, so code and build repeat it.
     plan:
       worker: planner
       prompt: Find out what has to change and how to test it. Change nothing.
       inputs: The task, and what triage found with the owner's answers.
       outputs: >-
         The cause or the design, the files, the tests to write, the checks to run,
-        and each question that only the owner can answer, with a suggestion. What the
-        owner has answered so far, word for word.
+        and each question that only the owner can answer, with a suggestion.
       gates:
         decide:
           when: >-
@@ -61,8 +109,8 @@ blueprint:
       worker: coder
       outputs: >-
         The address of the pull request, or that there is none and why. The commit messages
-        in full, each check with its result, and what is left open. What the owner has
-        decided or wanted changed so far, word for word.
+        in full, each check with its result, and what is left open. What the owner said when
+        asked about a push, word for word.
       start:
         to: code
       stages:
@@ -77,7 +125,7 @@ blueprint:
             wants changed.
           outputs: >-
             The commit messages in full, the files, each check with its result, and what is
-            left open. What the owner has decided or wanted changed so far, word for word.
+            left open. What the owner has said so far when asked about a push, word for word.
           to: open
         # The service does this one. It shows the owner the commits and asks before each push.
         open:
