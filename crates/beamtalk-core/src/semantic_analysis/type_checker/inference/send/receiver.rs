@@ -962,6 +962,7 @@ impl TypeChecker {
                 Some(
                     arg @ (InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }),
                 ),
             ) = (receiver_ty.selector_class(), arg_types.first())
@@ -2314,15 +2315,22 @@ impl TypeChecker {
         // ADR 0147: a shape member answers every message as the
         // `Dictionary(K, V)` view it behaves as — resolved here, so it is
         // judged like any other `Known` member instead of falling into the
-        // "no single class name" Dynamic arm below.
+        // "no single class name" Dynamic arm below. What is left of a class
+        // (`Symbol \ #a`) answers as the class (ADR 0102 §5), as it does when
+        // it is the whole receiver (`normalise_send_receiver_ty`).
         let viewed_members: Vec<InferredType>;
-        let members = if members
-            .iter()
-            .any(|m| matches!(m, InferredType::Shape { .. }))
-        {
+        let members = if members.iter().any(|m| {
+            matches!(
+                m,
+                InferredType::Shape { .. } | InferredType::Negation { .. }
+            )
+        }) {
             viewed_members = members
                 .iter()
-                .map(|m| m.dictionary_view().unwrap_or_else(|| m.clone()))
+                .map(|m| {
+                    let m = m.without_exclusion();
+                    m.dictionary_view().unwrap_or_else(|| m.clone())
+                })
                 .collect();
             &viewed_members[..]
         } else {

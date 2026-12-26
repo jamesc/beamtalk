@@ -44,13 +44,15 @@ use std::collections::HashMap;
 /// Returns `None` for `Dynamic` and `Union` — those don't have a single
 /// canonical annotation and shouldn't be written back.
 ///
+/// What is left of a class (`Symbol \ #a`) is written back as the class.
+///
 /// `Block(P…, R)` is written back as bare `Block`: the checker's block
 /// literals carry their param/return types (BT-4102), but the emitted
 /// metadata and Erlang specs have only ever described a block-returning method
 /// as plain `Block`, and a `Dynamic` component would otherwise suppress the
 /// writeback altogether.
 fn writeback_annotation(ty: &InferredType, span: Span) -> Option<TypeAnnotation> {
-    match ty {
+    match ty.without_exclusion() {
         InferredType::Known { class_name, .. } if WellKnownClass::Block.is(class_name) => {
             Some(TypeAnnotation::simple(class_name.clone(), span))
         }
@@ -227,6 +229,21 @@ mod tests {
             return_type.is_some(),
             "Expected writeback to set return_type for Integer method, got None"
         );
+    }
+
+    #[test]
+    fn writeback_of_what_is_left_of_a_class_is_the_class() {
+        let return_type = |param: &str| {
+            let mut module = parse_bt(&format!("Object subclass: Foo\n  bar: s :: {param} => s"));
+            let hierarchy = build_hierarchy(&module);
+            apply_return_type_writeback(&mut module, &hierarchy, None);
+            module.classes[0].methods[0]
+                .return_type
+                .as_ref()
+                .map(|ty| ty.type_name().to_string())
+        };
+        assert_eq!(return_type("Symbol").as_deref(), Some("Symbol"));
+        assert_eq!(return_type("Symbol \\ #a").as_deref(), Some("Symbol"));
     }
 
     #[test]

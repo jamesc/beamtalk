@@ -15,8 +15,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Mode, assignable_in, class_only, classify_union_arg_assignable_each, resolve_declared_boundary,
-    widen_symbol_literal_slots,
+    Mode, assignable_in, class_only, classify_union_arg_assignable_each, judged_name,
+    resolve_declared_boundary, widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -589,15 +589,16 @@ impl TypeChecker {
             let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty, hierarchy);
             let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
             match arg_ty {
-                InferredType::Known { .. } | InferredType::Singleton { .. } => self
-                    .check_known_arg(
-                        &site,
-                        arg_ty,
-                        &expected_resolved,
-                        &expected_display,
-                        is_class_ref_arg,
-                        hierarchy,
-                    ),
+                InferredType::Known { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Negation { .. } => self.check_known_arg(
+                    &site,
+                    arg_ty,
+                    &expected_resolved,
+                    &expected_display,
+                    is_class_ref_arg,
+                    hierarchy,
+                ),
                 InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => self
                     .check_metatype_arg(
                         &site,
@@ -614,9 +615,7 @@ impl TypeChecker {
                     &expected_display,
                     hierarchy,
                 ),
-                // A `Negation` (`Symbol \ #foo`) is a narrowed `Symbol`; skip
-                // conservatively like `Dynamic`/`Never` (ADR 0102). An
-                // `Intersection` (`P1 & P2`, ADR 0102) as the
+                // An `Intersection` (`P1 & P2`, ADR 0102) as the
                 // *argument's own* inferred type is likewise skipped — see
                 // `check_protocol_argument_conformance` for the flagship
                 // "parameter declared `P1 & P2`" conformance check.
@@ -628,7 +627,6 @@ impl TypeChecker {
                 InferredType::TypeVar { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never
-                | InferredType::Negation { .. }
                 | InferredType::Intersection { .. }
                 | InferredType::Shape { .. }
                 | InferredType::AliasRef { .. } => {}
@@ -1049,10 +1047,10 @@ impl TypeChecker {
         }
     }
 
-    /// A `Known` argument against the (alias-expanded) parameter type
-    /// `expected_structural`; `expected_display` is how the diagnostic names
-    /// the parameter type and `is_class_ref_arg` says the argument is a
-    /// class literal. One argument of
+    /// A `Known` argument, or what is left of one (`Symbol \ #a`), against the
+    /// (alias-expanded) parameter type `expected`; `expected_display` is how
+    /// the diagnostic names the parameter type and `is_class_ref_arg` says the
+    /// argument is a class literal. One argument of
     /// [`Self::check_args_against_param_types`].
     fn check_known_arg(
         &mut self,
@@ -1081,7 +1079,7 @@ impl TypeChecker {
         // a `Class`" shortcut is gone); a value whose own type is `Class` or a
         // subclass of it (a forwarded `:: Class` parameter, BT-4599) is
         // compatible nominally.
-        let Some(actual_ty) = arg_ty.source_name() else {
+        let Some(actual_ty) = judged_name(arg_ty) else {
             return;
         };
         let actual_ty = &actual_ty;
@@ -1579,10 +1577,12 @@ impl TypeChecker {
         arg_origin: Option<&(EcoString, Option<Span>)>,
     ) -> bool {
         // A `Known` class, an unbound type variable (hint severity: the
-        // variable may be the right type at runtime) or a symbol singleton
-        // (a `Symbol`). Anything else has no bespoke operand check.
+        // variable may be the right type at runtime), a symbol singleton (a
+        // `Symbol`), or what is left of one of them, judged like it. Anything
+        // else has no bespoke operand check.
         let (InferredType::Known { .. }
         | InferredType::TypeVar { .. }
+        | InferredType::Negation { .. }
         | InferredType::Singleton { .. }) = arg
         else {
             return false;
@@ -1592,7 +1592,7 @@ impl TypeChecker {
         else {
             return false;
         };
-        let is_generic = matches!(arg, InferredType::TypeVar { .. });
+        let is_generic = matches!(arg.without_exclusion(), InferredType::TypeVar { .. });
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);
         let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/");
         let is_comparison = matches!(operator, "<" | ">" | "<=" | ">=");
@@ -1600,7 +1600,7 @@ impl TypeChecker {
             && WellKnownClass::from_str(receiver_class) == Some(WellKnownClass::String);
         // Render `UndefinedObject` as `Nil` in user-facing messages.
         let arg_display =
-            InferredType::class_name_for_diagnostic(arg.source_name().unwrap_or_default().as_str());
+            InferredType::class_name_for_diagnostic(judged_name(arg).unwrap_or_default().as_str());
         let receiver_display = InferredType::class_name_for_diagnostic(
             receiver.source_name().unwrap_or_default().as_str(),
         );
@@ -1637,20 +1637,13 @@ impl TypeChecker {
         // Arithmetic operators on numeric types require numeric arguments
         if is_arithmetic && is_numeric(receiver_class) && !is_numeric(arg_class) {
             // Use hint severity for generic type params (likely false positive)
+            let message = format!(
+                "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
+            );
             let mut diag = if is_generic {
-                Diagnostic::hint(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::hint(message, span)
             } else {
-                Diagnostic::warning(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::warning(message, span)
             };
             diag = diag
                 .with_category(DiagnosticCategory::Type)
@@ -1677,20 +1670,13 @@ impl TypeChecker {
             comparison_expectation.filter(|e| is_comparison && !e.accepts(arg_class, hierarchy))
         {
             let expected_label = expected.label();
+            let message = format!(
+                "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
+            );
             let mut diag = if is_generic {
-                Diagnostic::hint(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::hint(message, span)
             } else {
-                Diagnostic::warning(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::warning(message, span)
             };
             diag = diag.with_category(DiagnosticCategory::Type).with_hint(
                 if is_numeric(receiver_class) {

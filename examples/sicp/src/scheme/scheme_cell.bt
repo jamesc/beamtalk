@@ -20,7 +20,7 @@ typed Value subclass: SchemeCell
   field: store :: SchemeEnv
 
   /// The current value, or `#unassigned` before the first assignment.
-  value -> SchemeValue | Symbol => self.store cellAt: self.id
+  value -> SchemeValue | #unassigned => self.store cellAt: self.id
 
   /// Replace the value.
   value: newValue :: SchemeValue -> SchemeCell =>

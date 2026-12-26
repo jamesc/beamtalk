@@ -446,15 +446,33 @@ fn arguments_assignable(
         })
 }
 
-/// `ty` judged by its class alone: a `Known` without its type arguments, any
-/// other type as it is. A list literal argument (BT-4385, judged element by
-/// element) and the slot sites of `construction.rs` compare this way; a bare
-/// argument's type arguments are compared (BT-6350).
+/// `ty` judged by its class alone: a `Known`, or what is left of one, without
+/// its type arguments, any other type as it is. A list literal argument
+/// (BT-4385, judged element by element) and the slot sites of
+/// `construction.rs` compare this way; a bare argument's type arguments are
+/// compared (BT-6350).
 pub(super) fn class_only(ty: &InferredType) -> InferredType {
     match ty {
         InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
+        InferredType::Negation {
+            base,
+            excluded,
+            provenance,
+        } => InferredType::Negation {
+            base: Box::new(class_only(base)),
+            excluded: excluded.clone(),
+            provenance: provenance.clone(),
+        },
         other => other.clone(),
     }
+}
+
+/// How a value judged as one class is named: its own name, or for what is left
+/// of a class (`Symbol \ #a`), which is judged like the class, the type as
+/// written. `None` for a type that is no single class.
+pub(super) fn judged_name(ty: &InferredType) -> Option<EcoString> {
+    ty.source_name()
+        .or_else(|| matches!(ty, InferredType::Negation { .. }).then(|| ty.display_annotation()))
 }
 
 /// The class slot of a shape judgement: is an instance of the class named
@@ -501,10 +519,11 @@ pub(super) fn argument_slot_assignable(
 /// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
 /// symbol-union alias) widened to `Symbol` where the matching type argument of
 /// an `actuals` member is `Symbol`, or what an arm left of it (D13). Only a
-/// call's argument check asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
-/// declared, as a bare `Symbol` is for a symbol-union parameter, while a
-/// declared return, a local or a shape slot judge the slots as written, and a
-/// slot that is itself a wrong literal (`List(#c)`) is still judged.
+/// call's argument check asks for it: a `List(Symbol)` value may be passed
+/// where a `List(#a | #b)` is declared, as a bare `Symbol` is for a
+/// symbol-union parameter, while a declared return, a local or a shape slot
+/// judge the slots as written, and a slot that is itself a wrong literal
+/// (`List(#c)`) is still judged.
 pub(super) fn widen_symbol_literal_slots(
     expected: &InferredType,
     actuals: &[&InferredType],

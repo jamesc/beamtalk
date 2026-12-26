@@ -550,6 +550,7 @@ impl TypeChecker {
                 InferredType::Known { .. }
                 | InferredType::TypeVar { .. }
                 | InferredType::Singleton { .. }
+                | InferredType::Negation { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Never => {
