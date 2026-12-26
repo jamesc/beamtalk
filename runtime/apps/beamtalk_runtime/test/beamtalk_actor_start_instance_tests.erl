@@ -64,13 +64,13 @@ spawn_instance_test_() ->
             )
         end},
         {"a native start that fails has its reason in the details", fun() ->
-            try start_native(#{initFailure => crash}) of
-                _ -> ?assert(false)
-            catch
-                error:#{error := #beamtalk_error{kind = Kind, selector = Selector, details = D}} ->
-                    ?assertEqual({instantiation_error, 'spawnWith:'}, {Kind, Selector}),
-                    ?assertMatch(#{reason := _}, D)
-            end
+            ?assertBtErrorDetails(
+                instantiation_error,
+                'NativeCounter',
+                'spawnWith:',
+                #{reason := _},
+                start_native(#{initFailure => crash})
+            )
         end}
     ]}.
 
