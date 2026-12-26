@@ -36,9 +36,12 @@
 //! A value naming an existing local directory is read in place — no git, no
 //! network; a relative path is taken relative to the project root. Anything
 //! else is treated as a git URL and cloned into a shared, user-level cache
-//! (see "Cache location" below). The clone is refreshed only on a lookup
-//! miss, retried once. (Refreshing it from `beamtalk deps update` arrives
-//! with registry support for that command.)
+//! (see "Cache location" below). The clone is refreshed where its age matters:
+//! when the question is what has been published lately (`deps add NAME` with
+//! no `--version`, `deps update`, `deps outdated`, `publish`, `registry site`),
+//! and once on a lookup miss for an exact version. An exact version already in the clone
+//! needs no network, and neither does a build with a complete lockfile. A
+//! refresh that fails leaves the clone in use and warns with its date.
 //!
 //! ## Cache location
 //!
@@ -494,8 +497,9 @@ fn ensure_git_index(
     // lock is released as soon as `ensure_git_index` returns, so another
     // process's swap can still start in the gap before `read_entry` runs.
     // That race only produces a spurious `Ok(None)` miss (the directory is
-    // momentarily absent mid-rename), which the miss-path retry — itself
-    // lock-protected — recovers from transparently.
+    // momentarily absent mid-rename). The miss-path retry of an exact-version
+    // lookup, itself lock-protected, recovers from that; a latest-release
+    // lookup reads once, and in that gap reports the package as not found.
     let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
@@ -513,8 +517,15 @@ fn ensure_git_index(
         }
 
         info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
-        if fast_forward_index(env, &index_dir) {
-            return Ok(index_dir);
+        match fast_forward_index(env, &index_dir) {
+            FastForward::Done => return Ok(index_dir),
+            // A remote that did not answer would not answer a clone either:
+            // don't make the user wait a second time.
+            FastForward::TimedOut => {
+                warn_stale_index(url, &index_dir);
+                return Ok(index_dir);
+            }
+            FastForward::Failed => {}
         }
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
@@ -525,14 +536,33 @@ fn ensure_git_index(
             if has_index {
                 // Keep serving the stale index — a refresh is best-effort, and
                 // the lookup that triggered it reports its own error if the
-                // package really is absent.
+                // package really is absent. The answer may be out of date, so
+                // say so.
                 debug!(%index_dir, error = %e, "Registry refresh failed, keeping existing index");
+                warn_stale_index(url, &index_dir);
                 Ok(index_dir)
             } else {
                 Err(e)
             }
         }
     }
+}
+
+/// Say that `index_dir` is being used although it could not be refreshed, and
+/// how old it is: the date of the registry's latest change that it holds.
+fn warn_stale_index(url: &str, index_dir: &Utf8Path) {
+    let date = is_own_repository(index_dir)
+        .then(|| {
+            git_exec::run_local_unchecked(&["log", "-1", "--format=%cs"], index_dir.as_std_path())
+        })
+        .and_then(Result::ok)
+        .filter(|out| out.success)
+        .map(|out| format!(" dated {}", out.stdout_trimmed()));
+    errln!(
+        "warning: could not refresh the registry index ({}); using the cached copy{}",
+        git_exec::redact_url_credentials(url),
+        date.unwrap_or_default()
+    );
 }
 
 /// Clone the index into a scratch directory and swap it in only once it is
@@ -746,15 +776,40 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
         .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"))
 }
 
-/// Try to fast-forward an existing index clone. Returns `false` when the
-/// caller should fall back to a fresh clone.
-fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> bool {
-    git_exec::run_network(
-        env,
+/// What became of a fast-forward of the cached clone.
+enum FastForward {
+    Done,
+    /// The remote did not answer within the network deadline.
+    TimedOut,
+    /// Anything else: the caller should fall back to a fresh clone.
+    Failed,
+}
+
+/// Fast-forward the cached clone at `index_dir`.
+fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> FastForward {
+    if !is_own_repository(index_dir) {
+        return FastForward::Failed;
+    }
+    // The shorter deadline: there is a cached copy to fall back on.
+    match git_exec::run(
         &["pull", "--quiet", "--ff-only"],
         index_dir.as_std_path(),
-    )
-    .is_ok()
+        git_exec::probe_timeout(env),
+    ) {
+        Ok(_) => FastForward::Done,
+        Err(e) if e.is_timeout() => FastForward::TimedOut,
+        Err(_) => FastForward::Failed,
+    }
+}
+
+/// Whether git, run in `index_dir`, finds that directory's own repository. A
+/// damaged clone inside another repository finds that one instead, and must not
+/// pull it, or answer with its dates. Asked through git's own discovery, so that
+/// its ownership check (`safe.directory`) still refuses another user's clone:
+/// naming the directory with `--git-dir` would skip it.
+fn is_own_repository(index_dir: &Utf8Path) -> bool {
+    git_exec::run_local_unchecked(&["rev-parse", "--git-dir"], index_dir.as_std_path())
+        .is_ok_and(|out| out.success && out.stdout_trimmed() == ".git")
 }
 
 /// Clone the registry index into `target`, replacing anything already there.
@@ -1014,9 +1069,10 @@ fn check_release_url(
 
 /// Resolve a package name to its highest published release.
 ///
-/// Used by `deps add NAME` when no `--version` is given. Follows the same
-/// miss-then-refresh-retry policy as [`resolve_release`]: the index already on
-/// disk is tried first, and only refreshed once — on a miss — before failing.
+/// Used by `deps add NAME` when no `--version` is given. The index is
+/// refreshed first: a cached copy that lists the package still can't say what
+/// its latest release is. If the refresh fails, the cached copy answers (with a
+/// warning).
 ///
 /// # Errors
 ///
@@ -1040,15 +1096,6 @@ fn lookup_latest_release(
     location: &RegistryLocation,
     name: &str,
 ) -> Result<RegistryRelease> {
-    let index_root = ensure_index(env, location, project_root, false)?;
-    if let (_, Some(entry)) = read_entry_recovering(env, location, project_root, index_root, name)?
-        && let Some(release) = entry.latest_version()
-    {
-        return Ok(release.clone());
-    }
-
-    // Miss — refresh the index once and retry before failing.
-    debug!(name, "Registry lookup miss, refreshing index and retrying");
     let index_root = ensure_index(env, location, project_root, true)?;
     let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
