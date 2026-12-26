@@ -136,6 +136,7 @@ class_field_shape_returns_flattened_fields_for_registered_subclass_test() ->
 %%====================================================================
 
 write_shapes_json_writes_a_parseable_manifest_test() ->
+    _ = register_fixture_classes(),
     Dir = fixtures_dir(),
     {beamtalk_string, TmpDir} = beamtalk_file:'tempDirectory'(),
     OutPath = filename:join(
