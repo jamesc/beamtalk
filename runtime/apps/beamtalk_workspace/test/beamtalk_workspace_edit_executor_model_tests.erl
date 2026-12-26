@@ -579,9 +579,10 @@ next_state(State, _, {call, _, restart_executor, []}) ->
 next_state(State, _, _) ->
     State.
 
-%% A submitter that was dead when the executor was killed was not told.
-stopped_fate([dead]) -> [dead];
-stopped_fate(_) -> [stopped].
+%% A submitter that was dead when the executor was killed was not told. One that was killed right after
+%% it may have been.
+stopped_fate([]) -> [stopped];
+stopped_fate(Fate) -> Fate.
 
 used(Id, #{next := Next} = State) -> State#{next := max(Next, Id + 1)}.
 
@@ -706,12 +707,11 @@ allowed(#{fate := Fate} = State, {call, _, finish, _} = Call, {finished, Id, Tol
     end;
 allowed(State, {call, _, Reads, _}, none) when Reads =:= finish; Reads =:= construct ->
     holding(State) =:= [];
-allowed(#{live := Live, queue := Queue}, {call, _, queued, []}, {queued, Ids}) ->
+allowed(#{queue := Queue} = State, {call, _, queued, []}, {queued, Ids}) ->
     Waiting = [Id || {Id, _} <- Queue],
-    case {Live, Queue} of
-        {[], [{Started, leaving} | _]} -> Ids =:= Waiting orelse [Started | Ids] =:= Waiting;
-        _ -> Ids =:= Waiting
-    end;
+    %% While an edit goes, the executor may have started the next one.
+    Going = holding(State) =:= [] andalso Queue =/= [],
+    Ids =:= Waiting orelse (Going andalso Ids =:= tl(Waiting));
 allowed(_State, {call, _, Kill, _}, killed) ->
     Kill =:= kill_submitter orelse Kill =:= kill_executor;
 allowed(_State, {call, _, restart_executor, []}, restarted) ->
