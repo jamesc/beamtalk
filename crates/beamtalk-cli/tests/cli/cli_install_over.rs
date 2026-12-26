@@ -95,9 +95,12 @@ fn an_old_module_that_cannot_be_removed_stops_with_the_repair() {
         .stdout(contains("moved.beam"))
         .stdout(contains("delete the whole folder"));
 
-    let file = dir.path().join("hello.bt");
-    std::fs::write(&file, "Object subclass: Hello\n  class run => 42\n").unwrap();
-    installed(dir.path(), &["run", "hello.bt"])
+    let manifest = "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n";
+    std::fs::write(dir.path().join("beamtalk.toml"), manifest).unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    let source = "Object subclass: Hello\n  class run => 42\n";
+    std::fs::write(dir.path().join("src/hello.bt"), source).unwrap();
+    installed(dir.path(), &["run", "Hello", "run"])
         .failure()
         .stderr(contains("old modules from an earlier version"));
 }
