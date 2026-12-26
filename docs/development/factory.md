@@ -6,7 +6,7 @@ repository:
 
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
-| triage | triager | Is it one clear task, and still open? | if it isn't clear, or too large |
+| triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
 | build | coder, then the service | Code and tests, the checks, a commit. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
@@ -18,16 +18,30 @@ goes back to build. Once you have merged, say so, and the task ends.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
+**Duplicates:** triage shows you both issues and why it takes them for the same. Only if you say yes is
+this one marked as a duplicate of the other, which moves it to Linear's status Duplicate, and the task
+ends. You can undo that in Linear. If you say no, the work goes on with what you said. The factory closes
+an issue for no other reason. If Linear refuses a change or can't be reached, the task goes on, and
+triage's output says what was not changed.
+
 ## Before you start: what can go wrong
 
 - **The permissions are not a sandbox.** They prevent accidents. The coder may run `just` and `cargo`,
   and can change what those run. So it can run anything as your user: read your keys and logins, use the
-  network, answer the questions meant for you, and read the GitHub token in the service's environment.
-  If that is too much, run the service as a user of its own or in a container, with only what it needs.
-- **"Change nothing" is an instruction.** Triager, planner and reviewer can change files in the
-  workspace, and the factory has no level that only reads. They can't commit, but the coder's `just` and
-  `cargo` run what they changed, for example in the `Justfile` or a test, with all that the coder can do.
-  Triager and planner read issues, so don't start a task on an issue with text you don't trust.
+  network, answer the questions meant for you, and read the GitHub token and the Linear key that can
+  write, which are in the service's environment. If that is too much, run the service as a user of its
+  own or in a container, with only what it needs.
+- **Triager, planner and reviewer only read** (`level: read`): they have no tools that write files, and
+  a command that would write one is refused. That too prevents accidents and is no sandbox. The listed
+  `git log`, `git diff` and `git show` can write any text to any file with `--output=`, also one that git
+  or the coder runs later. So an agent that is talked into it can run anything as your user, and it can
+  read whatever your user can. Triager and planner read issues: don't start a task on an issue with text
+  you don't trust.
+- **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets
+  the task, what triage proposed and what you said, not the issue itself. But triage has read the issue,
+  so text in there can still reach it. That it changes only the status, the labels and the duplicate,
+  and only on the task's issue, is an instruction and no guarantee: the tool can change other fields and
+  other issues, too. The key sets the limit, so give it as little as step 4 says.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
 - **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
@@ -36,7 +50,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 ## Start it
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
-   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. The
+   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
+   has to include [#83](https://github.com/jamesc/beamtalk-factory/pull/83): an older one refuses the
+   permissions below, or doesn't pass on your answers. The
    machine also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
    workspaces once, since each has a `mise.toml`:
@@ -58,8 +74,13 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
    chmod 600 ~/.config/factory/permissions.yaml
    ```
 
-4. **Make two keys.** Neither goes in a file.
-   - Linear: a personal API key with only the permission to read. Triager and planner get it.
+4. **Make three keys.** None goes in a file.
+   - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
+   - Linear, for writing: a second one with only `Create and update issues`, limited to the team `BT`.
+     Only the clerk gets it. Both are made in Linear under Settings, Account, Security & Access
+     ([Linear's page](https://linear.app/docs/api-and-webhooks)). Nobody has tried yet whether that one
+     permission is enough for Linear's MCP server. If the clerk is refused, add `Read`.
+     Without this key a task fails as soon as triage has something to write.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
      and `Pull requests`, that ends after some days. Only the service gets it.
      It acts as you, and code that the coder runs can read it. That code could merge a pull request,
@@ -74,6 +95,7 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 
    ```bash
    read -rs LINEAR_API_KEY && export LINEAR_API_KEY
+   read -rs LINEAR_WRITE_KEY && export LINEAR_WRITE_KEY
    read -rs GH_TOKEN && export GH_TOKEN
    ```
 
@@ -96,18 +118,23 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 
 - **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
   you merge: the factory never does.
-- **Change the title or text** of the open pull request, or add a label such as `ci:corpus`.
+- **Change the title or text** of the open pull request, or add a label such as `ci:corpus`. A later push
+  only adds commits, and the question before it shows those.
 - **Mend a conflict with `main`.** The coder may not run `git fetch` or `git merge`. Do that yourself on
   the pull request, best just before you merge: the task's clone doesn't get your commits, so a later push
   by the service would be refused.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
-- **Write to Linear.** An issue doesn't move to In Progress, and gets no comments.
+- **Do more in Linear** than triage does. An issue gets no comments, and nothing sets it back if you drop
+  the task after triage.
 - **See open pull requests** that the issue doesn't link to.
 - **Start by itself.** You start each task.
 
 The way through the stages was tried with a stand-in for the agents. No real agent has worked with this
 definition yet, nor has it been connected to Linear. So stay close to the first tasks, and look in
-`factory status` for what was refused.
+`factory status` for what was refused. Look there first if nothing changes in Linear: its documentation
+doesn't name the tools of its MCP server, so `mcp__linear__save_issue` in the permissions is unchecked. If
+the real name is another, `factory status` shows it as refused. Put it in your permissions, and restart the
+service.
 
 ## Change it
 
@@ -116,8 +143,10 @@ worker is told, with its skills, and `runners/checkout.yaml` how a workspace is 
 Beamtalk belong in [AGENTS.md](../../AGENTS.md), which every agent reads. The format is the
 [Open Factory Spec](https://github.com/jamesc/beamtalk-ofs).
 
-An answer of yours only reaches the next stage. That is why plan and build repeat your answers in their
-output; keep that when you change them.
+Your answer at a gate reaches the next stage and each later one that has `inputs` or is done by the
+foreman, so keep the `inputs` of a stage that needs it. Two kinds don't get out of the stage they are
+inside: those in `triage`, and what you say when asked about a push, which only reaches `code`. That is
+why the outputs of `triage`, `code` and `build` repeat them.
 
 No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It prints nothing if all is well:
 
@@ -126,5 +155,7 @@ beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
 ```
 
 After the merge, `git pull` in `~/beamtalk-definition`. New tasks use the new definition, open ones keep
-their stages. A worker with another name, another command or another MCP server also needs a change in
-your permissions, and those are only read when the service starts.
+their stages. Your copy of the permissions doesn't change with it: if
+`factory-permissions.example.yaml` changed, copy it again or take the changes over, and restart the
+service, which only reads it when it starts. A worker with another name, another command or another MCP
+server also needs a change there.

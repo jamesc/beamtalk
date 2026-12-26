@@ -10,7 +10,8 @@ mcpServers:
       Authorization: Bearer ${LINEAR_API_KEY}
 ---
 The repository is in `beamtalk`. Change nothing. Enter it with a `cd` of its own: a command is
-refused if it comes in one line with others.
+refused if it comes in one line with others. You can only read, and of git only use `git status`,
+`git log`, `git diff`, `git show` and `git blame`.
 
 Read `AGENTS.md`, what it names for the area, and the ADRs about it (`docs/ADR/README.md` lists
 them). Read the issue with the `linear` tools if triage left something open.
