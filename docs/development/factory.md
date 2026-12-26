@@ -25,7 +25,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
   network, answer the questions meant for you, and read the GitHub token in the service's environment.
   If that is too much, run the service as a user of its own or in a container, with only what it needs.
 - **"Change nothing" is an instruction.** Triager, planner and reviewer can change files in the
-  workspace. They can't commit, and only commits are pushed.
+  workspace, and the factory has no level that only reads. They can't commit, but the coder's `just` and
+  `cargo` run what they changed, for example in the `Justfile` or a test, with all that the coder can do.
+  Triager and planner read issues, so don't start a task on an issue with text you don't trust.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
 - **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
@@ -59,7 +61,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 4. **Make two keys.** Neither goes in a file.
    - Linear: a personal API key with only the permission to read. Triager and planner get it.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
-     and `Pull requests`, that ends after some days. Only the service gets it. `main` must be protected.
+     and `Pull requests`, that ends after some days. Only the service gets it.
+     It can push to every branch and tag that isn't protected, and a tag `v*` starts a release. So `main`
+     and the tags `v*` must be protected by rulesets that the token's account can't bypass.
 
    Run each line alone, paste the key and press Enter. Nothing shows:
 

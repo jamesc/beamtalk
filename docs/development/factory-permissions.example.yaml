@@ -28,8 +28,9 @@ workers:
       - cargo *
       - git add *
       - git commit *
-# Lets the service, and no agent, push to the branch `factory/<task>` and open a pull request. It asks
-# you before each push. Changes below .github/workflows are refused unless you add `workflows: true`.
+# Lets the service push to the branch `factory/<task>` and open a pull request. It asks you before each
+# push. Agents aren't given the token, but nothing stops code that the coder runs from reading it, see
+# docs/development/factory.md. Changes below .github/workflows are refused unless you add `workflows: true`.
 push:
   jamesc/beamtalk:
     token: GH_TOKEN

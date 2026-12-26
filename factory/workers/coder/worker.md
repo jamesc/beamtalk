@@ -28,12 +28,14 @@ text, so put everything in one commit:
 Write the message to `commit-message.txt` next to the repository, not in it, and use
 `git commit -F ../commit-message.txt`.
 
-**If the work comes back to you,** it depends on whether there is a pull request yet:
+**If the work comes back to you,** it depends on whether anything was pushed yet:
 
-- **There is none:** mend it and amend that commit (`git commit --amend -F ../commit-message.txt`), so
-  that its message fits what it does now.
-- **There is one:** add a commit that says what it mends and why. Never amend or rebase what was pushed:
-  the next push would be refused. The text of the pull request stays as it is, so if it is wrong now,
-  say in your last message what the owner should change in it.
+- **Nothing was,** since the owner said no to the first push, or there was none yet: mend it and amend
+  that commit (`git commit --amend -F ../commit-message.txt`), so that its message fits what it does
+  now.
+- **Something was, or you aren't sure:** add a commit that says what it mends and why. Never amend or
+  rebase what was pushed: the next push would be refused. A push can also have worked when opening the
+  pull request failed. The text of the pull request stays as it is, so if it is wrong now, say in your
+  last message what the owner should change in it.
 
 Commit everything that belongs to it: what isn't committed is neither reviewed nor pushed.
