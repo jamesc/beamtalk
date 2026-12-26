@@ -9,20 +9,41 @@ repository:
 | triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
 | build | coder, then the service | Code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
-| verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
 | ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
 
-What verify or you want changed becomes another commit on the same pull request. At `ship`, look at CI and
-the review on GitHub. If something is red, answer with the failing check or the comment, and the task
-goes back to build. Once you have merged, say so, and the task ends.
+What verify or you want changed becomes another commit on the same pull request. At `ship` it was green a
+moment ago: merge it and say so, and the task ends. Or say what has to change, and the task goes back to build.
+
+**Green** means that the required checks have passed, no review thread is open, no review asks for changes,
+and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
+and waits for the end of CI also if the reviewer has found something. If
+something is wrong, the coder gets it: the end of the failed logs, the comments with file and line, or the
+commits of `main` to merge. The next push, which you are asked about as always, goes to the same pull
+request.
+
+- **You resolve the review threads** on GitHub, also those that the coder has dealt with: until then the task
+  waits, and `factory status` says so. The coder can't answer there; what it says is in the output of `code`. If you
+  add a comment to the thread, it goes to the coder once more. `resolve: true` in the permissions lets the
+  service resolve them, in your name.
+- **Whose comments count:** those of people who may write to the repository, and the review's in CI. Others reach
+  no agent; `factory status` says how many there were.
+- **After three times in a row** without green, or 72 hours without a result, the task is held. `factory retry <task>`
+  looks again.
+- **You can merge or close it at any time.** If you merge while the service waits, the task ends. If you close it, the
+  task is held. The factory never merges.
+- **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
+  the task is held.
 
 **`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
 the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
 it is at once if the check could not run, for example because it took more than two hours. `factory status` then
 says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
 passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
-gets the new instructions, which leave `just ci-changed` to the service. So finish such tasks before the
-`git pull` that brings the check, or run `just ci-changed` yourself before you agree to their push.
+gets the new instructions, which leave `just ci-changed` to the service, and their reviewer believes that it
+ran. The same goes for the wait until the pull request is green: open tasks don't have it. So finish such
+tasks before the `git pull` that brings the checks. Or run `just ci-changed` yourself before you agree to
+their push, and look at CI yourself at `ship`.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
@@ -57,7 +78,7 @@ triage's output says what was not changed.
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#90](https://github.com/jamesc/beamtalk-factory/pull/90): an older one refuses the
+   has to include [#96](https://github.com/jamesc/beamtalk-factory/pull/96): an older one refuses the
    permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
    `git log --output`. The
    machine also needs what `just ci-changed` needs here, see
@@ -83,7 +104,8 @@ triage's output says what was not changed.
 
    The definition loads only if they let the service run `just ci-changed` for the coder. In the example
    `just *` does. If you want to allow the coder less, keep an entry `just ci-changed`. A factory from
-   before there were such checks says nothing and leaves the check out, so update it first.
+   before there were such checks says nothing and leaves them out, also the one for the pull request, so
+   update it first.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
@@ -93,7 +115,8 @@ triage's output says what was not changed.
      permission is enough for Linear's MCP server. If the clerk is refused, add `Read`.
      Without this key a task fails as soon as triage has something to write.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
-     and `Pull requests`, that ends after some days. Only the service gets it.
+     and `Pull requests`, and with read access to `Actions` and `Commit statuses`, that ends after some
+     days. Only the service gets it.
      It acts as you, and code that the coder runs can read it. That code could merge a pull request,
      replace the files of a release, or push a tag `v*`, which starts a release. So let the token end
      soon, and add two rulesets in the repository's settings that nobody can bypass: one that requires
@@ -127,13 +150,12 @@ triage's output says what was not changed.
 
 ## What it can't do yet
 
-- **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
-  you merge: the factory never does.
+- **See everything on the pull request.** Plain comments below it don't count, only reviews and threads. A review
+  that comes after CI is green can be missed: the one in CI is a required check, so it is waited for.
 - **Change the title or text** of the open pull request, or add a label such as `ci:corpus`. A later push
   only adds commits, and the question before it shows those.
-- **Mend a conflict with `main`.** The coder may not run `git fetch` or `git merge`. Do that yourself on
-  the pull request, best just before you merge: the task's clone doesn't get your commits, so a later push
-  by the service would be refused.
+- **Notice a conflict after `verify`.** At `ship` nobody looks any more. If there is one by then, answer that it has
+  to be solved: the coder gets `main` after the next look at the pull request.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
 - **Do more in Linear** than triage does. An issue gets no comments, and nothing sets it back if you drop
   the task after triage.
