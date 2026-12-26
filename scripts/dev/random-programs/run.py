@@ -12,7 +12,7 @@ Programs that the compiler rejects are counted by message; a rejection with an i
 reported too.
 """
 import tempfile
-import argparse, collections, concurrent.futures as cf, copy, json, os, re, shutil, subprocess, sys
+import argparse, collections, concurrent.futures as cf, copy, json, os, re, shutil, signal, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import Gen, INPUTS, LOCALS, PARAMS, TYPES
 from lang import BtError, Interp, TooBig, Unknown, lit, render, show
@@ -70,10 +70,14 @@ class Batch:
     def sh(s, args, cwd, inp=None, timeout=600):
         env = {**os.environ, "NO_COLOR": "1"}
         err = subprocess.STDOUT if inp else subprocess.PIPE  # the prompt writes its errors to stderr
-        try: p = subprocess.run([s.bt, *args], cwd=cwd, input=inp, stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout, env=env)
-        except subprocess.TimeoutExpired as e:
-            return -9, (e.stdout or b"").decode(errors="replace"), "TIMEOUT"
-        return p.returncode, p.stdout, p.stderr or ""
+        # A session of its own, so that a timeout ends the Erlang processes too.
+        p = subprocess.Popen([s.bt, *args], cwd=cwd, stdin=subprocess.PIPE if inp else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=err, text=True, errors="replace", env=env, start_new_session=True)
+        try: o, e = p.communicate(inp, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            return -9, p.communicate()[0], "TIMEOUT"
+        return p.returncode, o, e or ""
 
     def write(s):
         src = s.dir + "/d/src"; os.makedirs(src, exist_ok=True)
@@ -216,7 +220,8 @@ class Batch:
             if t is None:
                 if e: bad = bad or e[0]
                 continue
-            v = "? " + e[0][7:] if e else floats(ls[-1]) if ls else ""
+            if not ls: bad = False; continue  # no answer at all
+            v = "? " + e[0][7:] if e else floats(ls[-1])
             if t[0] == "S" and bad: v = "? " + bad[7:]
             bad = False
             r[t] = v

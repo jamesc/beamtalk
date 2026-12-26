@@ -52,7 +52,8 @@ def main():
     out = tempfile.mkdtemp(prefix=f"random-programs-reduce{o.seed}-")
     prog = Gen(o.seed, o.size, o.kinds == "F").program()
     def run(ps, kinds, prompt): return compare(out, o.bt, dict(enumerate(ps)), prompt, typed(o.seed), kinds)[3]
-    first = run([prog], o.kinds, o.kinds != "F")
+    first, lost = compare(out, o.bt, {0: prog}, o.kinds != "F", typed(o.seed), o.kinds)[3:]
+    if lost: sys.exit(f"{len(lost)} results are missing (a hang, a crash or a failed build): reduce this one by hand, from {out}")
     if not first: sys.exit("no difference")
     want = signature(first[0]); ks = "".join(sorted({w[0] for w, _, _ in want for w in w.split()}))
     print("reducing", want, file=sys.stderr)
