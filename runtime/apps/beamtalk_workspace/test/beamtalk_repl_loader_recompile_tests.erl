@@ -21,6 +21,9 @@ recompile_test_() ->
             fun ordinary_change_compiles_nothing/1,
             fun live_instance_of_a_value/1,
             fun subclass_without_a_source/1,
+            fun stopped_sync_is_made_up_for/1,
+            fun load_leaves_what_takes_too_long/1,
+            fun failed_subclass_is_tried_by_a_sync/1,
             fun other_load_only_logs/1,
             fun release_activation_leaves_gone_classes/1,
             fun unknown_superclass_arrives/1
@@ -127,6 +130,53 @@ subclass_without_a_source(Ctx = #{a := A, b := B, c := C}) ->
         ?assertEqual([A, B], Loads),
         Names = list_to_binary(C),
         ?assertMatch([_], [W || W <- Warnings, binary:match(W, Names) =/= nomatch])
+    end}.
+
+%% The sync is stopped after it loaded the superclass.
+stopped_sync_is_made_up_for(Ctx = #{a := A, b := B, c := C}) ->
+    {"a sync that was stopped", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        Path = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        Wait = beamtalk_repl_loader_support:new_load_wait(),
+        {ok, _} = beamtalk_repl_loader_support:with_load_wait(Wait, fun() -> load_file(Path) end),
+        beamtalk_repl_loader_support:end_load_wait(Wait),
+        Loads = loads_during([A, B, C], fun() -> sync(Ctx) end),
+        ?assertEqual([B, C], Loads -- [A]),
+        ?assertEqual(1, answer(C)),
+        ?assertEqual([], beamtalk_workspace_meta:superclasses_before())
+    end}.
+
+%% An edit is ended after a time, so the load stops before that, names the rest, and the next
+%% sync compiles them.
+load_leaves_what_takes_too_long(Ctx = #{a := A, b := B, c := C}) ->
+    {"more subclasses than there is time for", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        Path = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        {{_, Warnings}, Loads} = beamtalk_test_boot:with_app_env(
+            beamtalk_workspace, install_job_deadline_ms, 1, fun() ->
+                installs_during([A, B, C], fun() ->
+                    beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                        {ok, _} = load_file(Path)
+                    end)
+                end)
+            end
+        ),
+        ?assertEqual([A], Loads),
+        Names = iolist_to_binary([": ", B, ", ", C, "."]),
+        ?assertMatch([_], [W || W <- Warnings, binary:match(W, Names) =/= nomatch]),
+        ?assertEqual([], sync(Ctx)),
+        ?assertEqual(1, answer(C))
+    end}.
+
+failed_subclass_is_tried_by_a_sync(Ctx = #{a := A, b := B}) ->
+    {"a subclass that did not compile, one file loaded", fun() ->
+        write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"]),
+        write(Ctx, B, [A, " subclass: ", B, "\n  state: n = 0\n"]),
+        sync(Ctx),
+        {ok, _} = load_file(write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"])),
+        ?assertMatch([_ | _], sync(Ctx))
     end}.
 
 %% A release can load a new module without the workspace, and may have no compiler.

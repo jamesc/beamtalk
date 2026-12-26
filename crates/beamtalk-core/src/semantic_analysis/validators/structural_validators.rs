@@ -207,11 +207,12 @@ pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagn
 
 /// Warn when a class is compiled as an actor only because a class above it is
 /// unknown ([`ClassHierarchy::compiles_as_actor`]'s default for a chain it
-/// cannot follow). It stays an actor when that class arrives.
+/// cannot follow).
 ///
 /// `loaded` is what the workspace has loaded, each class with its superclass,
 /// when the result is loaded there: then the question is whether the class
-/// above is loaded, not whether some file declares it. `None` for a build,
+/// above is loaded, not whether some file declares it. The workspace compiles
+/// the class again when that one arrives. `None` for a build,
 /// which knows every class of the package and its dependencies.
 pub(crate) fn check_superclass_known(
     module: &Module,
@@ -227,29 +228,18 @@ pub(crate) fn check_superclass_known(
         if hierarchy.resolve_class_kind(class_name) != ClassKind::Object {
             continue;
         }
-        let Some((unknown, between)) = first_unknown_ancestor(class_name, hierarchy, loaded) else {
+        let Some(unknown) = first_unknown_ancestor(class_name, hierarchy, loaded) else {
             continue;
         };
         if loaded.is_none() && hierarchy.is_declared(&unknown) {
             continue;
         }
         let (message, hint) = if loaded.is_some() {
-            // The classes between are actors for the same reason.
-            let again: Vec<String> = between
-                .iter()
-                .rev()
-                .map(EcoString::as_str)
-                .chain([class_name])
-                .map(|name| format!("`{name}`"))
-                .collect();
             (
                 format!(
                     "Superclass `{unknown}` is not loaded, so `{class_name}` is compiled as an actor"
                 ),
-                format!(
-                    "Load `{unknown}`, then load {} again.",
-                    again.join(", then ")
-                ),
+                format!("Load `{unknown}`."),
             )
         } else {
             (
@@ -270,27 +260,27 @@ pub(crate) fn check_superclass_known(
     }
 }
 
-/// The first class above `class_name` that is unknown, and the known ones
-/// between the two, nearest first. `None` when the chain reaches a root.
+/// The first class above `class_name` that is unknown. `None` when the chain
+/// reaches a root.
 fn first_unknown_ancestor(
     class_name: &str,
     hierarchy: &ClassHierarchy,
     loaded: Option<&HashMap<String, String>>,
-) -> Option<(EcoString, Vec<EcoString>)> {
+) -> Option<EcoString> {
     let superclass_of = |name: &str| match hierarchy.get_class(name) {
         Some(info) => Some(info.superclass.clone()),
         None => loaded?.get(name).map(|superclass| Some(superclass.into())),
     };
-    let mut between: Vec<EcoString> = Vec::new();
+    let mut seen: Vec<EcoString> = Vec::new();
     let mut current = superclass_of(class_name)??;
     while let Some(superclass) = superclass_of(&current) {
-        if current == class_name || between.contains(&current) {
+        if current == class_name || seen.contains(&current) {
             return None; // a cycle has its own error
         }
-        between.push(current);
+        seen.push(current);
         current = superclass?;
     }
-    Some((current, between))
+    Some(current)
 }
 
 // ── Unresolved type-annotation names (BT-6523) ──────────────────────────────
@@ -871,7 +861,7 @@ mod tests {
             superclass_warnings("Top subclass: Kid\n  a => 1\n", Some(&[])),
             [
                 "Superclass `Top` is not loaded, so `Kid` is compiled as an actor | \
-              Load `Top`, then load `Kid` again."
+              Load `Top`."
             ]
         );
     }
@@ -883,7 +873,7 @@ mod tests {
             superclass_warnings("Low subclass: Kid\n  a => 1\n", Some(&loaded)),
             [
                 "Superclass `Top` is not loaded, so `Kid` is compiled as an actor | \
-              Load `Top`, then load `Mid`, then `Low`, then `Kid` again."
+              Load `Top`."
             ]
         );
     }

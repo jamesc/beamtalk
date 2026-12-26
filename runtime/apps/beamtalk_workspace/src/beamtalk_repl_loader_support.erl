@@ -29,8 +29,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -export([
     new_load_wait/0,
     end_load_wait/1,
-    put_off_subclasses/1,
-    take_put_off_subclasses/1,
+    in_project_load/0,
+    loaded_modules/1,
     with_load_wait/2,
     take_load_wait/1,
     take_users_later/1,
@@ -389,37 +389,15 @@ old_code_deadline(ModuleName) ->
             end
     end.
 
--doc """
-Leave the subclasses of these classes, given with what the classes handed down before they were
-loaded, to the end of the current project load (`take_put_off_subclasses/1`). `false`, and
-nothing noted, outside one.
-""".
--spec put_off_subclasses([{atom(), beamtalk_class_heritage:heritage()}]) -> boolean().
-put_off_subclasses(Before) ->
-    case get(?LOAD_WAIT_KEY) of
-        undefined ->
-            false;
-        Wait ->
-            try
-                %% The first one counts: a load can load a class twice.
-                _ = [ets:insert_new(Wait, {{handed_down, C}, H}) || {C, H} <- Before],
-                true
-            catch
-                %% The project load ended without this one (its process died).
-                error:badarg -> false
-            end
-    end.
+-doc "Whether this process loads for a project load (`with_load_wait/2`).".
+-spec in_project_load() -> boolean().
+in_project_load() ->
+    get(?LOAD_WAIT_KEY) =/= undefined.
 
--doc """
-What `put_off_subclasses/1` noted during a project load, which forgets it, and the modules
-that were loaded.
-""".
--spec take_put_off_subclasses(load_wait()) ->
-    {[{atom(), beamtalk_class_heritage:heritage()}], [atom()]}.
-take_put_off_subclasses(Wait) ->
-    PutOff = [{C, H} || [C, H] <- ets:match(Wait, {{handed_down, '$1'}, '$2'})],
-    true = ets:match_delete(Wait, {{handed_down, '_'}, '_'}),
-    {PutOff, [M || [M] <- ets:match(Wait, {{loaded, '$1'}, '_'})]}.
+-doc "The modules that a project load has loaded.".
+-spec loaded_modules(load_wait()) -> [atom()].
+loaded_modules(Wait) ->
+    [M || [M] <- ets:match(Wait, {{loaded, '$1'}, '_'})].
 
 -doc "Tell the current project load that it loaded `ModuleName`.".
 -spec note_loaded(atom()) -> ok.

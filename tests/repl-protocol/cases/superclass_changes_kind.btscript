@@ -29,10 +29,6 @@ Actor subclass: Bt7128Late
 Bt7128LateKid spawn k
 // => ERROR: f
 
-// Compiled again, but not edited: there is nothing to save or undo for it.
-Workspace changes select: [:c | c className == #Bt7128LateKid]
-// => _
-
 // ===========================================================================
 // FROM ACTOR TO VALUE AND BACK, WITH A CHAIN BELOW
 // ===========================================================================
@@ -130,3 +126,20 @@ Bt7128Bad subclass: Bt7128BadKid
 Value subclass: Bt7128Bad
   t => 1
 // => WARNING: Bt7128BadKid does not compile with the changed superclass (Bt7128Bad) and keeps its old code
+
+// Its running instances would go on; a new one says what to do.
+Bt7128BadKid spawn
+// => ERROR: its superclass Bt7128Bad was an actor and is not one any more
+
+// ===========================================================================
+// A SUPERCLASS OF THE WRONG PACKAGE ARRIVES
+// ===========================================================================
+
+json@Bt7128Pkg subclass: Bt7128PkgKid
+  k => 1
+// => WARNING: Superclass `Bt7128Pkg` is not loaded
+
+// It is not json's, which is known only now.
+Value subclass: Bt7128Pkg
+  t => 1
+// => WARNING: Class 'json@Bt7128Pkg' not found

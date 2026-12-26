@@ -15,12 +15,12 @@
 Bt7127Top subclass: Bt7127Kid
   field: f = 1
   a => self.f
-// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Kid` is compiled as an actor HINT: Load `Bt7127Top`, then load `Bt7127Kid` again.
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Kid` is compiled as an actor HINT: Load `Bt7127Top`.
 
 // The class below knows its superclass, but not what is above that.
 Bt7127Kid subclass: Bt7127Grandkid
   b => 2
-// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Grandkid` is compiled as an actor HINT: Load `Bt7127Top`, then load `Bt7127Kid`, then `Bt7127Grandkid` again.
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Grandkid` is compiled as an actor HINT: Load `Bt7127Top`.
 
 // A method save compiles the class again and says it too.
 Bt7127Kid >> b => 2
