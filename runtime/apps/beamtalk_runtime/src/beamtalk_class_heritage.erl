@@ -42,10 +42,14 @@ yet: `Meta` is that metadata.
 """.
 -spec of_class(class_name(), map()) -> heritage().
 of_class(Class, Meta) ->
-    case beamtalk_class_metadata:lookup_superclass(Class) of
-        {ok, none} -> of_class(Class);
-        {ok, Super} -> heritage({Super, field_kinds(Meta)});
-        not_found -> of_class(Class)
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(Class),
+        false ?= beamtalk_module_name:is_stdlib_module(Module),
+        {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(Class),
+        true ?= Super =/= none,
+        heritage({Super, field_kinds(Meta)})
+    else
+        _ -> of_class(Class)
     end.
 
 %% The kinds of a field that several classes declare are those of the lowest one.
@@ -122,13 +126,21 @@ before_change(Class) ->
 -doc """
 Log which subclasses have to be compiled and loaded again after a change of `Class` that is not
 an install of the workspace, which does that itself. `Meta` is the metadata of the new class.
+
+A chain that ended in a class that was not loaded is no change: a system loads its modules in
+any order, and the build compiled the subclasses for what is loaded now. Nor is a class of the
+standard library, which replaces what it was at the start of the VM.
 """.
 -spec warn_changed(class_name(), heritage() | no_subclasses, map()) -> ok.
 warn_changed(_Class, no_subclasses, _Meta) ->
     ok;
+warn_changed(_Class, #{base := unknown}, _Meta) ->
+    ok;
 warn_changed(Class, Before, Meta) ->
     case of_class(Class, Meta) of
         Before ->
+            ok;
+        #{base := Class} ->
             ok;
         After ->
             case beamtalk_workspace_callback:installs_class(Class) of

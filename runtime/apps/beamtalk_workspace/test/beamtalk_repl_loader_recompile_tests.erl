@@ -205,8 +205,7 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
     {"a load that is not the workspace's", fun() ->
         [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
         sync(Ctx),
-        Log = fun(Base) ->
-            {Module, Beam} = compile(Ctx, A, [Base, " subclass: ", A, "\n  one => 1\n"]),
+        Warned = fun(Name, {Module, Beam}) ->
             Events = beamtalk_test_log:with_capture(fun() ->
                 {module, Module} = code:load_binary(Module, "nofile", Beam),
                 beamtalk_test_log:drain()
@@ -214,11 +213,18 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
             [
                 Subclasses
              || #{level := warning, meta := #{class := Class, subclasses := Subclasses}} <- Events,
-                Class =:= list_to_atom(A)
+                Class =:= list_to_atom(Name)
             ]
         end,
-        ?assertEqual([], Log("Actor")),
-        ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Log("Value")),
+        Load = fun(Name, Super) ->
+            Warned(Name, compile(Ctx, Name, [Super, " subclass: ", Name, "\n  one => 1\n"]))
+        end,
+        ?assertEqual([], Load(A, "Actor")),
+        %% Modules are loaded in any order.
+        Late = A ++ "late",
+        ?assertEqual([], Load(A ++ "kid", Late)),
+        ?assertEqual([], Load(Late, "Actor")),
+        ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Load(A, "Value")),
         %% Compiled code calls the module of a class directly.
         {ok, KidModule} = beamtalk_class_metadata:lookup_module(list_to_atom(C)),
         ?assertBtErrorHintContains(
