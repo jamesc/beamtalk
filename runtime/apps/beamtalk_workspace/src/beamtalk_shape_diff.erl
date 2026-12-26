@@ -373,12 +373,13 @@ any more; `none` when that is not why (BT-7179).
 """.
 -spec not_an_actor_text(binary(), [{pid(), term()}]) -> binary() | none.
 not_an_actor_text(Class, Suspended) ->
-    case [Pid || {Pid, Reason} <- Suspended, beamtalk_runtime_api:is_not_an_actor(Reason)] of
-        [] ->
+    %% They all have the same module, so what one failed for holds for all.
+    case lists:any(fun({_, Why}) -> beamtalk_runtime_api:is_not_an_actor(Why) end, Suspended) of
+        false ->
             none;
-        Pids ->
+        true ->
             {Are, Them, They} =
-                case length(Pids) of
+                case length(Suspended) of
                     1 -> {"1 live instance of ~ts is", "it", "It resumes"};
                     N -> {integer_to_list(N) ++ " live instances of ~ts are", "them", "They resume"}
                 end,
