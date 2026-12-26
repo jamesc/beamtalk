@@ -78,6 +78,8 @@ the whole sync is refused instead, before anything is loaded.
     binary :: binary() | undefined,
     %% The protocols the module defines.
     protocols = [] :: [binary()],
+    %% When this sync installed it.
+    installed :: beamtalk_class_heritage:stamp() | undefined,
     %% Why the module could not be loaded.
     error :: term()
 }).
@@ -343,6 +345,7 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
         %% stopped at any point, and the project's files must be compiled then too.
         true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
         ok ?= load_packages(Packages, Prepared, New, LoadWait),
+        ok = built_for_each_other(Installed),
         Gone = [
             Row
          || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
@@ -624,13 +627,61 @@ install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
         ok ->
             %% Before the next package can register a protocol of the same name.
             Protocols = beamtalk_repl_loader_support:module_protocols(Code#code.module),
-            New = {Code#code{protocols = Protocols}, Previous},
+            New = {
+                Code#code{
+                    protocols = Protocols, installed = beamtalk_class_heritage:stamp()
+                },
+                Previous
+            },
             install_all(Rest, LoadWait, [New | Installed]);
         {error, Reason} ->
             %% The failed module too: it can fail after it was loaded.
             Lost = restore_all([Entry | Installed], LoadWait),
             {error, load_error(Code, Reason, Lost)}
     end.
+
+%% The build has compiled these classes for each other. So a class counts as compiled when the
+%% nearest class above it was installed: what changed there since then, it was not compiled for.
+%% With none of them above it, it was compiled for what its previous code was, unless it has
+%% another superclass now. Only when all are installed: until then the previous code can come back.
+-spec built_for_each_other([{#code{}, #code{} | undefined}]) -> ok.
+built_for_each_other(Installed) ->
+    Classes = [
+        {Class, Super, Code#code.installed, previous_superclass(Class, Previous)}
+     || {#code{kind = class, binary = Binary} = Code, Previous} <- Installed,
+        {Class, Super} <- superclasses(Binary)
+    ],
+    Times = #{Class => Time || {Class, _, Time, _} <- Classes},
+    beamtalk_class_heritage:compiled(
+        lists:flatmap(
+            fun({Class, Super, Time, PreviousSuper}) ->
+                case installed_above(Class, Times) of
+                    {found, Above} -> [{Class, Above}];
+                    _ when Super =:= PreviousSuper -> [];
+                    _ -> [{Class, Time}]
+                end
+            end,
+            Classes
+        )
+    ).
+
+-spec installed_above(atom(), #{atom() => beamtalk_class_heritage:stamp()}) ->
+    {found, beamtalk_class_heritage:stamp()} | none | {cycle, atom()}.
+installed_above(Class, Times) ->
+    Step = fun(Name, _Depth) ->
+        case beamtalk_class_metadata:lookup_superclass(Name) of
+            {ok, Super} when is_map_key(Super, Times) -> {found, map_get(Super, Times)};
+            {ok, Super} when Super =/= none -> {next, Super};
+            _ -> {next, none}
+        end
+    end,
+    beamtalk_hierarchy:walk_or_warn(Class, Step, ?MODULE_STRING, #{}).
+
+-spec previous_superclass(atom(), #code{} | undefined) -> atom().
+previous_superclass(Class, #code{binary = Binary}) when is_binary(Binary) ->
+    proplists:get_value(Class, superclasses(Binary));
+previous_superclass(_Class, _Previous) ->
+    undefined.
 
 %% Undo these installs, the last one first. Answers the modules whose previous code
 %% did not come back.
@@ -1190,11 +1241,16 @@ loaded_md5(Module) ->
 
 -spec classes_of(binary()) -> [#{name := string(), superclass := string()}].
 classes_of(Binary) ->
-    {ok, {_, [{attributes, Attributes}]}} = beam_lib:chunks(Binary, [attributes]),
     [
         #{name => atom_to_list(Name), superclass => atom_to_list(Superclass)}
-     || {Name, Superclass} <- proplists:get_value(beamtalk_class, Attributes, [])
+     || {Name, Superclass} <- superclasses(Binary)
     ].
+
+%% The classes of a module, each with its superclass.
+-spec superclasses(binary()) -> [{atom(), atom()}].
+superclasses(Binary) ->
+    {ok, {_, [{attributes, Attributes}]}} = beam_lib:chunks(Binary, [attributes]),
+    proplists:get_value(beamtalk_class, Attributes, []).
 
 %% The `.bt` file a class module says it is from. A new one is not loaded yet, so
 %% its attribute is read from the file, against the root the build noted beside it.

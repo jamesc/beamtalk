@@ -37,6 +37,11 @@ dependency_sync_test_() ->
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
             with(fun a_load_that_fails_halfway_restores_the_previous_code/1),
             with(fun a_new_module_is_removed_when_a_later_load_fails/1),
+            with(fun rebuilt_subclass_fits_its_rebuilt_superclass/1),
+            with(fun rebuilt_subclass_moves_from_a_rebuilt_superclass/1),
+            with(fun subclass_fits_the_superclass_that_a_failed_load_restores/1),
+            with(fun subclass_rebuilt_without_its_changed_superclass/1),
+            with(fun superclass_changed_after_its_install/1),
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
             with(fun a_registered_protocol_survives_a_failed_load/1),
@@ -322,6 +327,68 @@ a_new_module_is_removed_when_a_later_load_fails(Dir) ->
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertNot(beamtalk_class_registry:class_exists('Bt6888Added')),
     ?assertEqual({1, 1, 1}, versions()).
+
+%% The build has compiled the subclass for the new superclass (BT-7196).
+rebuilt_subclass_fits_its_rebuilt_superclass(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+    ?assertEqual({2, 2, 1}, versions()),
+    ?assertEqual([], beamtalk_class_heritage:stale()).
+
+rebuilt_subclass_moves_from_a_rebuilt_superclass(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Value', 2),
+    ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+    ?assertEqual([], beamtalk_class_heritage:stale()).
+
+%% The first time the new subclass does not load, the second time it does and a package does not.
+subclass_fits_the_superclass_that_a_failed_load_restores(Dir) ->
+    ok = with_package(Dir),
+    Process = serve(),
+    write_package(Dir, 2),
+    {ok, _} = sync(Dir),
+    Fails = fun(Registered) ->
+        write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
+        write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, Registered),
+        ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+        ?assertEqual({1, 1, 1}, versions()),
+        ?assertEqual([], beamtalk_class_heritage:stale())
+    end,
+    Fails("{ok, _} -> {error, broken}"),
+    write_package(Dir, 3),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    meck:expect(beamtalk_repl_loader_support, await_old_code_unused, fun([?PACKAGE]) -> ok end),
+    Fails("{ok, _} -> ok"),
+    ok = beamtalk_test_proc:kill_and_wait(Process).
+
+%% The build knows nothing of what `ClassBuilder` made of the superclass.
+subclass_rebuilt_without_its_changed_superclass(Dir) ->
+    ok = build_base('Actor'),
+    ?assertEqual([{'Bt6888Child', 'Bt6888Base'}], beamtalk_class_heritage:stale()),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
+
+%% `ClassBuilder` changes the superclass when the sync has installed that and not the subclass yet.
+superclass_changed_after_its_install(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Actor', 2),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    meck:new(beamtalk_repl_loader_recheck, [passthrough]),
+    meck:expect(beamtalk_repl_loader_recheck, prime_shape_capture, fun(Classes) ->
+        [ok = build_base('Value') || #{name := "Bt6888Child"} <- Classes],
+        meck:passthrough([Classes])
+    end),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
+
+build_base(Superclass) ->
+    beamtalk_test_log:quietly(fun() ->
+        {ok, _} = beamtalk_class_builder:register(#{
+            className => 'Bt6888Base', superclassRef => Superclass
+        })
+    end),
+    ok.
 
 replaced_edits_are_reported(Dir) ->
     ok = edit(Dir),
