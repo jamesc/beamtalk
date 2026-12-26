@@ -63,6 +63,8 @@ module loading to beamtalk_repl_loader.
 -ifdef(TEST).
 -export([
     apply_output_limit/3,
+    eval_loaded_module/6,
+    log_lost_bindings/2,
     with_changelog_warnings/1,
     announce_binding_changed/2,
     rebuild_bindings_from_steps/3,
@@ -229,13 +231,16 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
         {ok, Binary, ExprInfo, Warnings} ->
             case code:load_binary(ModuleName, "", Binary) of
                 {module, ModuleName} ->
-                    eval_loaded_module(
-                        ModuleName,
-                        statements(Mode, ExprInfo),
-                        Bindings,
-                        Subscriber,
-                        Warnings,
-                        NewState
+                    log_lost_bindings(
+                        Expression,
+                        eval_loaded_module(
+                            ModuleName,
+                            statements(Mode, ExprInfo),
+                            Bindings,
+                            Subscriber,
+                            Warnings,
+                            NewState
+                        )
                     );
                 {error, Reason} ->
                     wrap_load_err(Reason, Warnings, NewState)
@@ -243,6 +248,22 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
         {error, Reason} ->
             wrap_compile_err(Reason, NewState)
     end.
+
+%% BT-7162: an input whose compiled code mixed up its result with the session's
+%% variables is a compiler bug: the log keeps the input for the report.
+-spec log_lost_bindings(string(), eval_result()) -> eval_result().
+log_lost_bindings(Expression, {error, {eval_error, _, Error}, _, _, _} = Result) ->
+    case beamtalk_eval_bindings:is_lost(Error) of
+        true ->
+            ?LOG_ERROR("The compiled input lost the session's variables", #{
+                input => Expression, domain => [beamtalk, runtime]
+            });
+        false ->
+            ok
+    end,
+    Result;
+log_lost_bindings(_Expression, Result) ->
+    Result.
 
 %% The header and fields of a class that has a file are not compiled here: they
 %% make a class only together with the methods it keeps (BT-6973).
@@ -901,7 +922,7 @@ run_self_eval_module(ModuleName, Binary, Bindings) ->
             try
                 %% A `^` (`$bt_nlr`) unwinding out of a block run here is
                 %% re-raised below to its home frame (BT-3735).
-                {Value, _UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+                {Value, _UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
                 %% BT-5019: a block in the result is a value the caller
                 %% may call later, so its module must stay loaded.
                 ok = retain_eval_module_if_referenced(ModuleName, Value),
@@ -1516,7 +1537,7 @@ Character-tagged by its statement's static class (`maybe_tag_character/2`).
 execute_and_process(
     ModuleName, {result, AssignedVar, StepAssignments, StepClasses}, Bindings, State
 ) ->
-    {Result, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+    {Result, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
     process_eval_result(
@@ -1528,7 +1549,7 @@ execute_and_process(
         State
     );
 execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
-    {Steps, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+    {Steps, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
     FinalBindings = step_bindings(Steps, StepAssignments, CleanBindings),

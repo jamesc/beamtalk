@@ -139,7 +139,7 @@ report_results(TestModule, Results) ->
 
 %% Value assertion: compare format_result(Value) =:= Expected
 run_one({value, EvalMod, Expected, VarName, Location}, Bindings) ->
-    try EvalMod:eval(Bindings) of
+    try beamtalk_eval_bindings:eval(EvalMod, Bindings) of
         {Value, RawBindings} ->
             NewBindings = maybe_bind(VarName, Value, RawBindings),
             Actual = format_result(Value),
@@ -153,7 +153,7 @@ run_one({value, EvalMod, Expected, VarName, Location}, Bindings) ->
     end;
 %% Wildcard value assertion: use matches_pattern/2
 run_one({value_wildcard, EvalMod, Expected, VarName, Location}, Bindings) ->
-    try EvalMod:eval(Bindings) of
+    try beamtalk_eval_bindings:eval(EvalMod, Bindings) of
         {Value, RawBindings} ->
             NewBindings = maybe_bind(VarName, Value, RawBindings),
             Actual = format_result(Value),
@@ -167,7 +167,7 @@ run_one({value_wildcard, EvalMod, Expected, VarName, Location}, Bindings) ->
     end;
 %% Any value assertion (bare wildcard _): execute but don't check result
 run_one({value_any, EvalMod, VarName, Location}, Bindings) ->
-    try EvalMod:eval(Bindings) of
+    try beamtalk_eval_bindings:eval(EvalMod, Bindings) of
         {Value, RawBindings} ->
             NewBindings = maybe_bind(VarName, Value, RawBindings),
             {NewBindings, {pass, Location}}
@@ -177,7 +177,7 @@ run_one({value_any, EvalMod, VarName, Location}, Bindings) ->
     end;
 %% Error assertion: expect expression to raise #beamtalk_error{kind = Kind}
 run_one({error, EvalMod, ExpectedKind, _VarName, Location}, Bindings) ->
-    try EvalMod:eval(Bindings) of
+    try beamtalk_eval_bindings:eval(EvalMod, Bindings) of
         {_Value, _RawBindings} ->
             %% Expression succeeded but we expected an error
             ExpectedBin = atom_to_binary(ExpectedKind, utf8),
