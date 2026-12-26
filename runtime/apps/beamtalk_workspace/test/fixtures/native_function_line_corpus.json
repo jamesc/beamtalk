@@ -1,0 +1,10 @@
+[
+  {"source": "-module(m).\n-spec f(term()) -> ok.\nf(_X) -> ok.\n", "name": "f", "arity": 1, "line": 3},
+  {"source": "f() -> ok.\nf(_A, _B) -> ok.\n", "name": "f", "arity": 2, "line": 2},
+  {"source": "f(A) -> A.\nf(A, B) -> {A, B}.\n", "name": "f", "arity": 0, "line": null},
+  {"source": "f({A, B}, [C | _], <<D, E>>) -> ok.\n", "name": "f", "arity": 3, "line": 1},
+  {"source": "f(\n    A, % one, two)\n    B\n) ->\n    ok.\n", "name": "f", "arity": 2, "line": 1},
+  {"source": "f(\"a,)\", $), $\\), 'x,y') -> ok.\n", "name": "f", "arity": 4, "line": 1},
+  {"source": "'f'(A) -> A.\n", "name": "f", "arity": 1, "line": 1},
+  {"source": "%% f(A) is documented here\ng(A) -> f(A).\nff(A) -> A.\n", "name": "f", "arity": 1, "line": null}
+]

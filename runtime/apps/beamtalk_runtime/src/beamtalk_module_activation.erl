@@ -61,10 +61,6 @@ source text) are handled via the `on_activate` callback in activation options.
 %% check (AGENTS.md's no-duplicate-implementations rule).
 -export([is_release_class_module/1]).
 
-%% Maximum number of modules activated per ebin directory.
-%% Prevents atom table exhaustion if the directory contains excessive files.
--define(MAX_MODULES, 1000).
-
 %%% ============================================================================
 %%% Types
 %%% ============================================================================
@@ -386,33 +382,17 @@ activate_module(Module, Opts) ->
 -doc """
 Scan a directory for `bt@*.beam` files, excluding `bt@stdlib@*`.
 
-Returns a list of module atoms.  Returns `[]` for missing or unreadable
-directories.  Capped at 1000 modules to guard against atom table
-exhaustion.
+Returns every such module, in name order. Returns `[]` for missing or
+unreadable directories. There is no limit on the number of modules (BT-7151):
+a class left out is a class the program cannot find. A name is turned into an
+atom only if it passes `is_valid_module_name/1`, and each one is a module the
+compiler wrote to this directory, whose load creates many more atoms.
 """.
 -spec find_bt_modules_in_dir(file:filename()) -> [module()].
 find_bt_modules_in_dir(Dir) ->
     case file:list_dir(Dir) of
         {ok, Files} ->
-            Eligible = lists:sort(lists:filter(fun is_project_beam_file/1, Files)),
-            Count = length(Eligible),
-            Capped =
-                case Count > ?MAX_MODULES of
-                    true ->
-                        ?LOG_WARNING(
-                            "Too many project modules, capping at limit",
-                            #{
-                                found => Count,
-                                limit => ?MAX_MODULES,
-                                dir => Dir,
-                                domain => [beamtalk, runtime]
-                            }
-                        ),
-                        lists:sublist(Eligible, ?MAX_MODULES);
-                    false ->
-                        Eligible
-                end,
-            lists:filtermap(fun beam_file_to_module/1, Capped);
+            lists:filtermap(fun beam_file_to_module/1, lists:sort(Files));
         {error, _} ->
             []
     end.
@@ -673,21 +653,6 @@ entry_class({_Mod, Name, _Super}) -> Name.
 -spec entry_parent(map() | {module(), atom(), atom()}) -> atom().
 entry_parent(#{parent := Parent}) -> Parent;
 entry_parent({_Mod, _Name, Parent}) -> Parent.
-
--doc """
-Check if a filename is a candidate project beam file (bt@* but not bt@stdlib@*).
-Does NOT validate the module name — that is deferred to beam_file_to_module/1 so
-invalid names trigger a warning rather than being silently filtered out.
-""".
--spec is_project_beam_file(string()) -> boolean().
-is_project_beam_file(File) ->
-    case filename:extension(File) of
-        ".beam" ->
-            ModName = filename:rootname(filename:basename(File)),
-            is_user_class_module(ModName);
-        _ ->
-            false
-    end.
 
 -doc """
 Map a filename to a module atom, or false to skip.

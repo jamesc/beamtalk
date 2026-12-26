@@ -199,12 +199,16 @@
         'do:separatedBy:',
         'dropWhile:',
         'eachWithIndex:',
+        'first',
         'flatMap:',
         'groupBy:',
         'inject:into:',
+        'isEmpty',
         'partition:',
         'reject:',
+        'rest',
         'select:',
+        'size',
         'sort:',
         'takeWhile:'
     ],
@@ -320,6 +324,7 @@
     'Tuple' => [
         'allSatisfy:',
         'anySatisfy:',
+        'at:',
         'collect:',
         'count:',
         'detect:',
@@ -328,7 +333,8 @@
         'eachWithIndex:',
         'inject:into:',
         'reject:',
-        'select:'
+        'select:',
+        'size'
     ],
     'UndefinedObject' => [
         'ifNil:',

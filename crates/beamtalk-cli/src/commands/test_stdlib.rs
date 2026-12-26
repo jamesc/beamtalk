@@ -180,16 +180,15 @@ pub(crate) fn compile_expression_to_core(
         return Err(msgs.join("; "));
     }
 
-    // Get the first expression from the parsed module
-    let expr = module
-        .expressions
-        .first()
+    // Get the first expression from the parsed module; `@expect` is none
+    let expr = beamtalk_core::semantic_analysis::block_facts::body_exprs(&module.expressions)
+        .next()
         .ok_or_else(|| "No expression found in parsed source".to_string())?;
 
     // Generate Core Erlang test module (no workspace bindings)
     let (code, verifier_diagnostics) =
         beamtalk_repl::codegen::generate_test_expression_surfacing_verifier(
-            &expr.expression,
+            expr,
             &module.pipeline_sends,
             &module.literal_comments,
             module_name,
