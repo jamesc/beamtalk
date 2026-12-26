@@ -788,11 +788,17 @@ function's doc).
 -spec emit_rewrite_change_entry(map(), beamtalk_repl_loader_rewrite:rewrite_result()) ->
     emit_result().
 emit_rewrite_change_entry(Spec, RewriteResult) ->
-    append_entry(
+    Result = append_entry(
         "Failed to emit ChangeLog entry for multi-site rewrite (rewrite still installed)",
         #{spec => Spec},
         fun() -> rewrite_change_entry(Spec, RewriteResult) end
-    ).
+    ),
+    case Spec of
+        %% The old name leads to this class now, but a file may mean one that had it before.
+        #{kind := 'rename-class'} -> ok = beamtalk_repl_loader_renamed:restore_records();
+        _ -> ok
+    end,
+    Result.
 
 -spec rewrite_change_entry(map(), beamtalk_repl_loader_rewrite:rewrite_result()) -> map().
 rewrite_change_entry(Spec, #{definition := Definition, sites := Sites}) ->
@@ -1451,6 +1457,7 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
             {ok, {appended, Seq}} ->
                 %% The seq lets `remove-class` read this entry's `flushable`
                 %% flag without searching the log (BT-5819).
+                ok = beamtalk_repl_loader_renamed:restore_records(),
                 {appended, Seq};
             {ok, cancelled} ->
                 %% No file ever had this class, so one that says its name means the class that

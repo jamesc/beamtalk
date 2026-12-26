@@ -1718,6 +1718,17 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
                     load(File(Other), ["Value subclass: ", Other, "\n\n  one => 3\n"]),
                     rename_class(Other, Old),
                     undo(Old, 'rename-class', undefined);
+                _ when Between =:= rename_back; Between =:= renamed_and_removed ->
+                    Other = "BackOther" ++ Tag,
+                    load(File(Other), ["Value subclass: ", Other, "\n\n  one => 3\n"]),
+                    rename_class(Other, Old),
+                    case Between of
+                        rename_back -> rename_class(Old, Other);
+                        renamed_and_removed -> remove(Old)
+                    end;
+                new_renamed ->
+                    NewClass(Old),
+                    rename_class(Old, "BackThird" ++ Tag);
                 _ ->
                     NewClass(Old),
                     remove(Old)
@@ -1735,7 +1746,16 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
             ?assertEqual(1, eval(["(", Sub, Make, ") bb"]))
         end}
      || Kind <- ["Value", "Actor"],
-        Between <- [undone, rename_undone, removed, renamed_twice, gone],
+        Between <- [
+            undone,
+            rename_undone,
+            rename_back,
+            renamed_and_removed,
+            new_renamed,
+            removed,
+            renamed_twice,
+            gone
+        ],
         Way <- [load, undo_removal]
     ].
 

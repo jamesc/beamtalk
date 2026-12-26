@@ -1269,11 +1269,16 @@ name_lost_by(#entry{class = Class, seq = Seq} = Entry, Takers) ->
 %% table: which class an entry is about is asked often.
 -spec name_takers() -> [entry()].
 name_takers() ->
+    names_changed(['rename-class', 'remove-class']).
+
+%% The entries of these kinds in the log.
+-spec names_changed([kind()]) -> [entry()].
+names_changed(Kinds) ->
     Kind = {element, #entry.kind, '$1'},
-    IsTaker = {'orelse', {'=:=', Kind, 'rename-class'}, {'=:=', Kind, 'remove-class'}},
+    IsOne = list_to_tuple(['orelse' | [{'=:=', Kind, K} || K <- Kinds]]),
     case ets:info(?ETS_TABLE, id) of
         undefined -> [];
-        _ -> ets:select(?ETS_TABLE, [{{'_', '$1'}, [IsTaker], ['$1']}])
+        _ -> ets:select(?ETS_TABLE, [{{'_', '$1'}, [IsOne], ['$1']}])
     end.
 
 %% What took a name from a class after entry `Seq` and before `Until`, oldest first: the
@@ -1292,7 +1297,8 @@ name_events(Seq, Until, All) ->
 
 -spec name_lost(entry()) -> binary() | undefined.
 name_lost(#entry{kind = 'rename-class', old_class = Old}) -> Old;
-name_lost(#entry{kind = 'remove-class', class = Class}) -> Class.
+name_lost(#entry{kind = 'remove-class', class = Class}) -> Class;
+name_lost(#entry{}) -> undefined.
 
 -doc """
 Whether an entry is about the class that has the name `Class` now, or had it last. An entry
@@ -1319,25 +1325,55 @@ current_class(Entry) ->
 -doc """
 The old names that unsaved renames took away, each with the name its class has now: what a
 file means that still says the old one. Not of a class that was removed since, or renamed
-back, and not when a class that a file can mean had the old name later on.
+back. Of several classes that had the name, it is the last one whose file has it: a class
+that only got it from an unsaved change, such as a rename, is no class a file means by it.
 """.
 -spec renamed_classes() -> [{binary(), binary()}].
 renamed_classes() ->
-    Takers = name_takers(),
-    maps:to_list(
-        maps:from_list([
-            {Old, Current}
-         || #entry{kind = 'rename-class', class = New, old_class = Old, seq = Seq} = Rename <-
-                Takers,
-            is_active(Rename),
-            Later <- [name_events(Seq, infinity, Takers)],
-            {Current, undefined} <- [follow_name(New, Later)],
-            Current =/= Old,
-            not lists:any(
-                fun(E) -> E#entry.kind =:= 'remove-class' andalso E#entry.class =:= Old end, Later
-            )
-        ])
-    ).
+    Changes = names_changed(['new-class', 'rename-class', 'remove-class']),
+    Renames = [
+        {file_name(Old, Seq, Changes) =:= Old, Seq, Old, Current}
+     || #entry{kind = 'rename-class', class = New, old_class = Old, seq = Seq} = Rename <-
+            Changes,
+        is_active(Rename),
+        Later <- [name_events(Seq, infinity, Changes)],
+        {Current, undefined} <- [follow_name(New, Later)],
+        Current =/= Old,
+        not lists:any(fun(E) -> took_file_name(E, Old, Changes) end, Later)
+    ],
+    %% The last one of a name stays: a class that a file has under it, if there is one.
+    maps:to_list(maps:from_list([{Old, New} || {_, _, Old, New} <- lists:sort(Renames)])).
+
+%% Whether `Entry` took the name `Name` from a class that a file has under that name.
+-spec took_file_name(entry(), binary(), [entry()]) -> boolean().
+took_file_name(#entry{kind = Kind, seq = Seq} = Entry, Name, Changes) ->
+    name_lost(Entry) =:= Name andalso
+        (Kind =:= 'remove-class' orelse is_active(Entry)) andalso
+        file_name(Name, Seq, Changes) =:= Name.
+
+%% The name that the files have for the class that had the name `Name` just before `Until`:
+%% the one from before its unsaved renames, `undefined` for a new class that isn't written.
+-spec file_name(binary(), non_neg_integer(), [entry()]) -> binary() | undefined.
+file_name(Name, Until, Changes) ->
+    Of = [
+        E
+     || #entry{seq = Seq, cancelled = false, prior_epoch = false} = E <- Changes,
+        Seq < Until,
+        E#entry.class =:= Name orelse name_lost(E) =:= Name
+    ],
+    case lists:reverse(lists:keysort(#entry.seq, Of)) of
+        [#entry{kind = Kind, class = Name, seq = Seq, old_class = Old} = Last | _] when
+            Kind =/= 'remove-class'
+        ->
+            case {is_active(Last), Kind} of
+                {false, _} -> Name;
+                {true, 'new-class'} -> undefined;
+                {true, 'rename-class'} -> file_name(Old, Seq, Changes)
+            end;
+        %% Whatever took the name after its class lost it came from a file.
+        _ ->
+            Name
+    end.
 
 -spec method_shadow_key(
     class_key(), binary(), side() | undefined, non_neg_integer() | undefined
