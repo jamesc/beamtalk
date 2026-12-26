@@ -175,6 +175,27 @@ fn outdated_does_not_count_a_locked_version_that_nobody_names() {
 }
 
 #[test]
+fn outdated_trusts_a_lockfile_newer_than_the_checkouts() {
+    let mut registry = registry();
+    registry.publish_package("linear", "0.1.7", "http = \"0.4.0\"");
+    let old = registry.project("http = \"0.4.0\"\nlinear = \"0.1.7\"");
+    let new = registry.project("http = \"0.4.0\"\nlinear = \"0.1.6\"");
+    for project in [&old, &new] {
+        let (code, _, stderr) = deps(project.path(), &["build"]);
+        assert_eq!(code, 0, "{stderr}");
+    }
+    // As a `git pull` does.
+    for file in ["beamtalk.toml", "beamtalk.lock"] {
+        std::fs::copy(new.path().join(file), old.path().join(file)).unwrap();
+    }
+    let (_, stdout, stderr) = deps(old.path(), &["outdated"]);
+    assert!(
+        stdout.contains("http    0.4.1  (up to date"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
 fn add_and_update_say_what_they_raised() {
     let registry = registry();
     let project = registry.project("web = \"0.1.0\"");
