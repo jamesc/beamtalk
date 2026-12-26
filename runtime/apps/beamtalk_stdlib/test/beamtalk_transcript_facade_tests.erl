@@ -565,7 +565,13 @@ print_with_no_room_to_spawn(Leader) ->
     end.
 
 fill_process_table(Spawned) ->
-    try spawn(fun() -> receive stop -> ok end end) of
+    try
+        spawn(fun() ->
+            receive
+                stop -> ok
+            end
+        end)
+    of
         Pid -> fill_process_table([Pid | Spawned])
     catch
         error:system_limit -> Spawned
