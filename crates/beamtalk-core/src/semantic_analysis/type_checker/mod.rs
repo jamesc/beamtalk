@@ -95,9 +95,10 @@ pub(crate) mod well_known;
 
 pub use inference::cascade_drops_update;
 pub use native_type_registry::{
-    FFI_ARG_BINARY_GUARD, FFI_ARG_MAP_GUARD, FFI_ARG_RUNTIME_GUARDS, FFI_RAW_ARG_REJECT_GUARD,
-    FfiArgKinds, FunctionSignature, NativeTypeRegistry, ParamType, ffi_annotation_type,
-    ffi_arg_is_block, ffi_arg_kinds, ffi_arg_passes_unchanged, ffi_result_passes_unchanged,
+    DeclaredSignatureTypes, FFI_ARG_BINARY_GUARD, FFI_ARG_MAP_GUARD, FFI_ARG_RUNTIME_GUARDS,
+    FFI_RAW_ARG_REJECT_GUARD, FfiArgKinds, FunctionSignature, NativeTypeRegistry, ParamType,
+    ffi_annotation_type, ffi_arg_is_block, ffi_arg_kinds, ffi_arg_passes_unchanged,
+    ffi_result_passes_unchanged,
 };
 pub use native_types::{
     is_specs_line, is_specs_result_error, is_specs_result_ok, load_native_declarations,
@@ -891,7 +892,10 @@ impl TypeChecker {
             &self.referenced_aliases,
             Some(hierarchy),
         )
-        .with_unfold_memo(std::rc::Rc::clone(&self.unfold_memo))
+        .with_checker_state(
+            self.protocol_registry.as_deref(),
+            std::rc::Rc::clone(&self.unfold_memo),
+        )
     }
 
     /// Sets the native type registry for FFI call inference (ADR 0075).
@@ -1049,21 +1053,16 @@ impl TypeChecker {
         alias_registry: &AliasRegistry,
     ) {
         let module: &Module = normalised;
-        // Store protocol registry for respondsTo: narrowing.
-        // This allows detect_narrowing to refine Dynamic → protocol type.
+        // Store the protocol registry for every judgement ([`Self::cx`]) and
+        // for `respondsTo:` narrowing (Dynamic → protocol type).
         self.protocol_registry = Some(Arc::new(protocol_registry.clone()));
         // ADR 0108: store the alias table for the duration of this
-        // whole method (unlike `protocol_registry`, which the passes below
-        // take as a direct parameter and so don't need it on `self`).
+        // whole method, like the protocol registry: the passes below build
+        // their judgements' contexts from `self` ([`Self::cx`]).
         self.alias_registry = Some(Arc::new(alias_registry.clone()));
 
         // Run the standard type checking pass first
         self.check_normalised_module(normalised, hierarchy);
-
-        // Clear the protocol registry after the main pass — it's borrowed by
-        // the caller for the remaining protocol-specific passes below via
-        // the `protocol_registry` parameter directly, not `self`.
-        self.protocol_registry = None;
 
         // Phase 2a (ADR 0108 hot-reload re-check trigger): record every
         // alias name a protocol's own declared
@@ -1088,10 +1087,10 @@ impl TypeChecker {
         // When a method parameter expects a generic type (e.g., `Array(Printable)`)
         // and the argument is the same generic class with different type args
         // (e.g., `Array(Integer)`), check covariance for sealed Value classes.
-        self.check_generic_variance_in_module(module, hierarchy, protocol_registry);
+        self.check_generic_variance_in_module(module, hierarchy);
 
-        // ADR 0108: clear the alias table now that every phase
-        // that consults it has run.
+        // Every phase that consults the two registries has run.
+        self.protocol_registry = None;
         self.alias_registry = None;
     }
 }

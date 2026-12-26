@@ -2414,6 +2414,8 @@ declare native: erlang
   self -> Pid
 ```
 
+The types may name your protocols and type aliases, `Engine & Named` or `Conf` for `type Conf = #{#engine => Engine}`, and an argument is checked against them as in a send to a method.
+
 `declare` is a contextual keyword — it remains a legal identifier everywhere else.
 
 **Build integration:** `beamtalk build` and `beamtalk lint` automatically scan the project's `stubs/` directory (no `beamtalk.toml` config needed). Stub declarations merge into the FFI type registry at **function/arity granularity**: a stub for `lists:reverse/1` overrides only that entry; `lists:nth/2`, not declared in the stub, still uses the auto-extracted type from the `.beam` file.
@@ -2863,7 +2865,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 - Local variable annotations (`name :: Type := expr`) declare the binding's type at type-erasure boundaries. See [Local Variable Type Annotations](#local-variable-type-annotations) below.
 - Complex annotations (e.g., unions/generics) are parsed and accepted; deeper checking is phased in.
 - Block parameter annotations (`[:x :: Integer | ...]`) type the parameter and win over any inferred type (BT-4102); an annotation unrelated to the expected parameter type warns. A union, `&` or `\` type goes in parentheses, `[:x :: (Integer | String) | ...]`, because the first `|` ends the block's parameters; without them it is a compile error that shows how to write it (BT-7098). Without an annotation, parameter types are inferred from the enclosing message signature, from a method's declared `-> Block(P, R)` return type (block literal as the tail expression or a top-level `^`), or from an annotated local (`f :: Block(P, R) := [:x | ...]`). Block literals inside `#{...}`/`#(...)` literals get no push-down; annotate their parameters. A method-local or class-level type variable in a method or block parameter annotation (`foo: x :: E`, `[:y :: E | ...]`) resolves through the enclosing method's substitution, which inside the method body is the identity: `E` is a rigid placeholder, the same type a `-> E` return annotation names, so it flows between parameters, block parameters and the return type without warnings. It is never `Dynamic`, never the callee's binding for a same-named variable, and is treated as compatible with any type in mismatch checks (BT-4210).
-- Override and protocol-conformance return types are checked: a subclass method whose return type is incompatible with the parent's declared return type now warns, and a `uses:` provision whose return type is incompatible with the protocol's declaration now warns (BT-4175). Parameter types were already checked.
+- Override and protocol-conformance return types are checked: a subclass method whose return type is incompatible with the parent's declared return type now warns, and a `uses:` provision whose return type is incompatible with the protocol's declaration now warns (BT-4175). Parameter types were already checked. An override's parameter may be wider than the parent's and its return type narrower, never the other way round. A class and a protocol compare by conformance: a parent's `Circle` parameter may become `Drawable` when `Circle` conforms, and a parent's `-> Drawable` may become `-> Circle`.
 - `Self` in return position resolves to the static receiver class. Using `Self` as a parameter type is an error (unsound with subclassing).
 
 ### Local Variable Type Annotations
@@ -6171,7 +6173,7 @@ rejects it. An arm that assigns a local bound before the match threads the write
 back (see What Works and What Doesn't). Bind the match's answer instead:
 `timeout := value match: [...]`.
 
-**Type patterns** test the runtime class of the scrutinee and bind the value to the named variable, narrowed to that class. Subsequent arms see the scrutinee type narrowed by difference (e.g. after a `s :: String` arm, the remaining arms see the type minus `String`).
+**Type patterns** test the runtime class of the scrutinee and bind the value to the named variable, narrowed to that class. Subsequent arms see the scrutinee type narrowed by difference (e.g. after a `s :: String` arm, the remaining arms see the type minus `String`). The same holds for `nil`, a symbol or a type pattern inside a tuple pattern, where the other elements match anything: with `pair :: Tuple(Symbol, String | Nil)`, an arm `{e, path}` after `{_, nil}` binds `path` as a `String`. An arm with a `when:` guard narrows nothing, and neither does one where two elements decide (`{#a, nil}` lets `{#b, nil}` through).
 
 **Supported classes (ADR 0107):** a class without subclasses is tested for its exact class. Supported classes: `String`, `Integer`, `Float`, `List`, `Dictionary`, `Boolean` (uses the `is_boolean/1` BIF; `True`/`False` use exact atom guards — all three are stdlib primitives tested by a BIF/atom guard rather than a user-class hierarchy check), `True`, `False`, `Symbol`, `Nil`, `UndefinedObject`, `Block`, `Pid`, `Reference`, `Port`, `Bitstring` (ADR 0141: `is_bitstring` and not `is_binary`, so it never matches a `Binary`), user-defined `Value` subclasses, `Actor` subclasses, and `Supervisor`/`DynamicSupervisor` subclasses (BT-2870).
 

@@ -1610,26 +1610,41 @@ Value subclass: Bag
     );
 }
 
-/// BT-4239: a protocol-typed provision return is structural, so the shared
-/// rule declines to judge it nominally and stays silent.
+/// BT-7114: a protocol-typed provision return is judged by conformance, and
+/// the hint names what the class-body method's type lacks.
 #[test]
-fn class_body_override_of_protocol_typed_provision_return_is_silent() {
-    let diagnostics = analyse(
-        "Protocol define: Shown
+fn class_body_override_of_protocol_typed_provision_return_is_judged_by_conformance() {
+    let analyse_returning = |own: &str| {
+        analyse(&format!(
+            "Protocol define: Shown
   label -> String
 
 Protocol define: Labelled
   labelled -> Shown => self
 
+Value subclass: Named
+  label -> String => \"named\"
+
 Value subclass: Tag
   uses: Labelled
 
-  labelled -> Integer => 0",
-    );
-
+  labelled -> {own}"
+        ))
+    };
+    let conforming = analyse_returning("Named => Named new");
     assert!(
-        find_diagnostic(&diagnostics, "incompatible with").is_none(),
-        "{diagnostics:?}"
+        find_diagnostic(&conforming, "incompatible with").is_none(),
+        "{conforming:?}"
+    );
+    let other = analyse_returning("Integer => 0");
+    let diagnostic = find_diagnostic(&other, "incompatible with Labelled's Shown")
+        .expect("an Integer is no Shown");
+    assert!(
+        diagnostic
+            .hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("Missing required method(s) of Shown: 'label'")),
+        "{diagnostic:?}"
     );
 }
 

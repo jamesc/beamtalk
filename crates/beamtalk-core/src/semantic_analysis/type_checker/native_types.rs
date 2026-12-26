@@ -28,7 +28,9 @@
 //!    return_type => <<"List">>}, ...]
 //! ```
 
-use super::native_type_registry::{FunctionSignature, NativeTypeRegistry, ParamType};
+use super::native_type_registry::{
+    DeclaredSignatureTypes, FunctionSignature, NativeTypeRegistry, ParamType,
+};
 use super::type_resolver;
 use super::types::{DynamicReason, InferredType, TypeProvenance};
 use crate::ast::{NativeDeclaration, ProtocolMethodSignature};
@@ -38,7 +40,7 @@ use crate::semantic_analysis::validators::{erlang_arity, erlang_function_name};
 use crate::source_analysis::Diagnostic;
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Prefix for spec module lines in the build worker protocol.
 const SPECS_MODULE_PREFIX: &str = "beamtalk-specs-module:";
@@ -161,21 +163,37 @@ fn native_declaration_signature_to_function(
     let arity = u8::try_from(erlang_arity(&sig.selector, sig.parameters.len()))
         .map_err(|_| "arity exceeds 255, already beyond BEAM's own arity limit")?;
 
+    let declared = DeclaredSignatureTypes {
+        params: sig
+            .parameters
+            .iter()
+            .map(|p| p.type_annotation.as_ref().map(DeclaredType::from))
+            .collect(),
+        return_type: sig.return_type.as_ref().map(DeclaredType::from),
+    };
+    let read = |declared: Option<&DeclaredType>, unannotated| {
+        declared.map_or(InferredType::Dynamic(unannotated), |declared| {
+            type_resolver::resolve_declared_type_without_aliases(
+                declared,
+                subst,
+                None,
+                super::TypeStringContext::Declared,
+                None,
+            )
+        })
+    };
     let params = sig
         .parameters
         .iter()
-        .map(|p| ParamType {
+        .zip(&declared.params)
+        .map(|(p, declared)| ParamType {
             keyword: Some(EcoString::from(p.name.name.as_str())),
-            type_: p.type_annotation.as_ref().map_or_else(
-                || InferredType::Dynamic(DynamicReason::UnannotatedParam),
-                |ann| type_resolver::resolve_type_annotation(ann, subst, None, None),
-            ),
+            type_: read(declared.as_ref(), DynamicReason::UnannotatedParam),
         })
         .collect();
-
-    let return_type = sig.return_type.as_ref().map_or_else(
-        || InferredType::Dynamic(DynamicReason::UnannotatedReturn),
-        |ann| type_resolver::resolve_type_annotation(ann, subst, None, None),
+    let return_type = read(
+        declared.return_type.as_ref(),
+        DynamicReason::UnannotatedReturn,
     );
 
     Ok(FunctionSignature {
@@ -185,6 +203,7 @@ fn native_declaration_signature_to_function(
         return_type,
         provenance: TypeProvenance::Declared(sig.span),
         line: None,
+        declared: Some(Arc::new(declared)),
     })
 }
 
@@ -430,6 +449,7 @@ fn parse_spec_map(map_str: &str) -> Option<(bool, FunctionSignature)> {
             return_type: map_type_name(&return_type_str),
             provenance: TypeProvenance::Extracted,
             line,
+            declared: None,
         },
     ))
 }

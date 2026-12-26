@@ -17,7 +17,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide};
 
 /// Validate that `class supervisionPolicy` override returns a valid symbol.
 ///
-/// When a class defines `class supervisionPolicy -> Symbol => #value`, checks that
+/// When a class defines `class supervisionPolicy -> RestartStrategy => #value`, checks that
 /// `#value` is one of `#permanent`, `#transient`, or `#temporary`. Only validates
 /// when the method body is a single symbol literal (static check).
 ///
@@ -278,7 +278,7 @@ fn check_children_literal_for_policy(
                     span,
                 )
                 .with_hint(
-                    "Add `class supervisionPolicy -> Symbol => #permanent` (or `#transient`) \
+                    "Add `class supervisionPolicy -> RestartStrategy => #permanent` (or `#transient`) \
                      to declare the restart behaviour explicitly",
                 )
                 .with_category(DiagnosticCategory::Type),
@@ -299,7 +299,7 @@ mod tests {
     /// Valid `#permanent` override — no diagnostics.
     #[test]
     fn supervision_policy_permanent_is_valid() {
-        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol => #permanent\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy => #permanent\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -312,7 +312,7 @@ mod tests {
     /// Valid `#transient` override — no diagnostics.
     #[test]
     fn supervision_policy_transient_is_valid() {
-        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol => #transient\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy => #transient\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -325,7 +325,7 @@ mod tests {
     /// Valid `#temporary` override — no diagnostics.
     #[test]
     fn supervision_policy_temporary_is_valid() {
-        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol => #temporary\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy => #temporary\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -338,8 +338,7 @@ mod tests {
     /// Invalid symbol `#restart` — error diagnostic.
     #[test]
     fn supervision_policy_invalid_symbol_is_error() {
-        let src =
-            "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol => #restart\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy => #restart\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -359,7 +358,7 @@ mod tests {
     /// Multi-expression body is skipped (no static check possible).
     #[test]
     fn supervision_policy_multi_expr_body_is_skipped() {
-        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol =>\n    x := #invalid\n    x\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy =>\n    x := #invalid\n    x\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -407,7 +406,7 @@ mod tests {
     /// Actor subclass with explicit policy override → no warning.
     #[test]
     fn children_actor_with_policy_no_warning() {
-        let src = "Actor subclass: Worker\n  class supervisionPolicy -> Symbol => #permanent\n  go => nil\nSupervisor subclass: MySup\n  childSpecs => #(Worker)";
+        let src = "Actor subclass: Worker\n  class supervisionPolicy -> RestartStrategy => #permanent\n  go => nil\nSupervisor subclass: MySup\n  childSpecs => #(Worker)";
         let module = parse_ok(src);
         let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
         let mut diagnostics = Vec::new();
@@ -421,7 +420,7 @@ mod tests {
     /// BT-7119: a policy inherited over one or two classes is an explicit one.
     #[test]
     fn children_actor_with_inherited_policy_no_warning() {
-        let src = "Actor subclass: Base\n  class supervisionPolicy -> Symbol => #permanent\nBase subclass: Mid\nMid subclass: Low\nSupervisor subclass: MySup\n  childSpecs => #(Mid, Low)";
+        let src = "Actor subclass: Base\n  class supervisionPolicy -> RestartStrategy => #permanent\nBase subclass: Mid\nMid subclass: Low\nSupervisor subclass: MySup\n  childSpecs => #(Mid, Low)";
         let module = parse_ok(src);
         let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
         let mut diagnostics = Vec::new();
@@ -438,7 +437,7 @@ mod tests {
     /// with a valid symbol is collected and validated just like the inline form.
     #[test]
     fn standalone_supervision_policy_valid_symbol_no_diagnostics() {
-        let src = "Actor subclass: MyActor\n  go => nil\nMyActor class >> supervisionPolicy -> Symbol => #permanent";
+        let src = "Actor subclass: MyActor\n  go => nil\nMyActor class >> supervisionPolicy -> RestartStrategy => #permanent";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -452,7 +451,7 @@ mod tests {
     /// is collected and flagged (mirrors the inline-form error path).
     #[test]
     fn standalone_supervision_policy_invalid_symbol_is_error() {
-        let src = "Actor subclass: MyActor\n  go => nil\nMyActor class >> supervisionPolicy -> Symbol => #restart";
+        let src = "Actor subclass: MyActor\n  go => nil\nMyActor class >> supervisionPolicy -> RestartStrategy => #restart";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);
@@ -468,7 +467,7 @@ mod tests {
     /// is skipped — the static check only applies to symbol-literal bodies.
     #[test]
     fn supervision_policy_non_symbol_single_expr_body_is_skipped() {
-        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> Symbol => 42\n  go => nil";
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy -> RestartStrategy => 42\n  go => nil";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
         check_supervision_policy_override(&module, &mut diagnostics);

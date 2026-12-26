@@ -1950,6 +1950,7 @@ fn extracted_provenance_is_trusted_for_union_members_only() {
         return_type,
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     };
     let mut registry = NativeTypeRegistry::new();
     registry.register_module(

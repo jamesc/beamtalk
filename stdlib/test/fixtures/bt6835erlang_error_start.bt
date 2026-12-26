@@ -6,6 +6,6 @@
 
 Bt6835FailingStart subclass: Bt6835ErlangErrorStart
 
-  class supervisionPolicy -> Symbol => #temporary
+  class supervisionPolicy -> RestartStrategy => #temporary
 
   initialize => self.port / 0

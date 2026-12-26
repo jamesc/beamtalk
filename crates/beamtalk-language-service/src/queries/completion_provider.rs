@@ -2539,6 +2539,7 @@ mod tests {
                 return_type: InferredType::known("List"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             }],
         );
         #[expect(clippy::cast_possible_truncation, reason = "test source < 4GB")]
@@ -2989,6 +2990,7 @@ mod tests {
                 return_type: InferredType::known("List"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             }],
         );
 

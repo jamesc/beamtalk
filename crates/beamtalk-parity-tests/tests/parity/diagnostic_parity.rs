@@ -282,10 +282,10 @@ fn corpus_cases() -> Vec<CorpusCase> {
             lint_target: "",
             // One per line of `engine_user.bt` marked `reported`.
             expected: ExpectedCounts {
-                cli_lint: 12,
-                mcp_lint: 12,
-                mcp_summary: 12,
-                lsp: 12,
+                cli_lint: 18,
+                mcp_lint: 18,
+                mcp_summary: 18,
+                lsp: 18,
             },
             unreadable_files: &[],
             why: "BT-7111: a class that misses a protocol of another file is reported on \

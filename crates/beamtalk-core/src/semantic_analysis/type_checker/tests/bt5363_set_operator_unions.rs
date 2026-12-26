@@ -391,12 +391,11 @@ fn branching_alias_cycles_stay_linear() {
 
 #[test]
 fn distributed_intersection_with_a_shape_still_checks_the_protocol() {
-    // The argument check leaves a shape to the shape rules, so the
-    // conformance pass keeps the protocol operand.
-    assert_eq!(
-        arg_problems("  go -> Integer => Sink new dogOrShapeBarker: Cat new"),
-        vec!["Cat does not conform to protocol Barker".to_string()]
-    );
+    // The shape rules judge the whole type, the protocol included: reported
+    // once.
+    let msgs = arg_problems("  go -> Integer => Sink new dogOrShapeBarker: Cat new");
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("got Cat"), "{msgs:?}");
 }
 
 /// The argument-mismatch and conformance diagnostics for a send to a
@@ -414,12 +413,11 @@ fn shape_bound_receiver_problems(param: &str) -> Vec<String> {
 
 #[test]
 fn distributed_intersection_with_a_shape_type_argument_still_checks_the_protocol() {
-    // `T` is bound to a shape, so the argument check defers to the shape
-    // rules and the conformance pass keeps `Barker`: reported once.
-    assert_eq!(
-        shape_bound_receiver_problems("(T | Dog) & Barker"),
-        vec!["Cat does not conform to protocol Barker".to_string()]
-    );
+    // `T` is bound to a shape, so the shape rules judge the whole type:
+    // reported once.
+    let msgs = shape_bound_receiver_problems("(T | Dog) & Barker");
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("got Cat"), "{msgs:?}");
     // A parameter that does not mention `T` is judged by the argument check
     // alone, so the conformance pass stays out: reported once.
     let msgs = shape_bound_receiver_problems("(Dog | Cat) & Barker");

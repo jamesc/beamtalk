@@ -35,7 +35,9 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
-use super::assignability::{argument_slot_assignable, class_slot_assignable};
+use super::assignability::{
+    Mode, argument_slot_assignable, assignable_in, boolean_values, class_slot_assignable,
+};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::alias_registry::AliasDecl;
@@ -243,8 +245,8 @@ fn is_dictionary(name: &str) -> bool {
 
 impl TypeChecker {
     /// The coinductive step of [`Self::shape_assignable`] for a pair with an
-    /// alias reference on either side (ADR 0164 §4): the same assumption
-    /// stack `assignable_in` uses, under its own key.
+    /// alias reference on either side (ADR 0164 §4): the same assumptions
+    /// `assignable_in` uses, under its own key.
     fn shape_alias_arm(
         actual: &InferredType,
         expected: &InferredType,
@@ -268,7 +270,7 @@ impl TypeChecker {
     /// Is `actual` assignable to `expected`, where a shape appears in either?
     ///
     /// `Ok(())` when it is — also (conservatively) for anything this function
-    /// cannot judge, such as `Dynamic`, class objects, or intersections.
+    /// cannot judge, such as `Dynamic` or a class object.
     pub(super) fn shape_assignable(
         actual: &InferredType,
         expected: &InferredType,
@@ -307,6 +309,14 @@ impl TypeChecker {
                             }
                         }
                     }
+                }
+                // `Boolean` fits where each of its two values does.
+                if boolean_values(actual).is_some_and(|values| {
+                    values
+                        .iter()
+                        .all(|value| Self::shape_assignable(value, expected, cx).is_ok())
+                }) {
+                    return Ok(());
                 }
                 match (shape_members, shape_err) {
                     (1, Some(e)) if matches!(actual, InferredType::Shape { .. }) => Err(e),
@@ -350,6 +360,16 @@ impl TypeChecker {
                 InferredType::Known { .. },
                 InferredType::Shape { .. } | InferredType::Known { .. },
             ) => Self::known_assignable(actual, expected, cx),
+            // A set operator (`P1 & P2`, `Symbol \ #a`) is judged by its
+            // operands, whatever the other side is (BT-7114).
+            (InferredType::Intersection { .. } | InferredType::Negation { .. }, _)
+            | (_, InferredType::Intersection { .. } | InferredType::Negation { .. }) => {
+                if assignable_in(actual, expected, cx, Mode::Lenient) {
+                    Ok(())
+                } else {
+                    Err(ShapeMismatch::Incompatible)
+                }
+            }
             // A shape against a class object / protocol metatype is a
             // mismatch; the reverse is judged by the callers' metatype paths.
             (InferredType::Shape { .. }, _)
@@ -357,7 +377,7 @@ impl TypeChecker {
             | (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
                 Err(ShapeMismatch::Incompatible)
             }
-            // Intersections, negations, metatypes: not judged here.
+            // Metatypes: not judged here.
             _ => Ok(()),
         }
     }
@@ -478,7 +498,7 @@ impl TypeChecker {
         };
         // Against a shape: only a `Dictionary` (gradually) can stand in.
         if matches!(expected, InferredType::Shape { .. }) {
-            if !class_slot_assignable(aname, "Dictionary", cx.hierarchy())
+            if !class_slot_assignable(aname, "Dictionary", cx)
                 || (!is_dictionary(aname) && cx.hierarchy().has_class(aname))
                     && !cx.hierarchy().is_subclass_of(aname, "Dictionary")
             {
@@ -504,12 +524,7 @@ impl TypeChecker {
         else {
             return Ok(());
         };
-        // Protocol conformance is structural, not nominal: leave it to the
-        // protocol-conformance checks, as the non-shape paths do.
-        if cx.hierarchy().is_protocol_class(ename) {
-            return Ok(());
-        }
-        if !class_slot_assignable(aname, ename, cx.hierarchy()) {
+        if !class_slot_assignable(aname, ename, cx) {
             return Err(ShapeMismatch::Incompatible);
         }
         // A union slot of a typed `Dictionary` is left unjudged (BT-6355);
@@ -625,7 +640,7 @@ impl TypeChecker {
         headline: impl FnOnce(&str, &str) -> String,
     ) -> bool {
         let parts = self.cx_parts();
-        let cx = parts.cx(hierarchy, None);
+        let cx = parts.cx(hierarchy);
         if !(expected.contains_shape(&cx) || actual.contains_shape(&cx)) {
             return false;
         }
@@ -642,7 +657,8 @@ impl TypeChecker {
                     .and_then(|expr| mismatch.key_span_in(expr, expected))
                     .unwrap_or(span),
             );
-            self.diagnostics.push(diag);
+            self.diagnostics
+                .push(self.with_missing_protocol_methods(diag, actual, expected, hierarchy));
         }
         true
     }

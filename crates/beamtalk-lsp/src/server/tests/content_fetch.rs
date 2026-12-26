@@ -139,6 +139,7 @@ async fn load_type_cache_completes_a_stubbed_module_on_the_retry() {
         return_type: InferredType::known("Integer"),
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     };
     read.registry
         .as_mut()

@@ -621,8 +621,8 @@ Module {
                                 Identifier {
                                     name: "self",
                                     span: Span {
-                                        start: 3145,
-                                        end: 3149,
+                                        start: 3083,
+                                        end: 3087,
                                     },
                                 },
                             ),
@@ -636,8 +636,8 @@ Module {
                                     Identifier {
                                         name: "Printable",
                                         span: Span {
-                                            start: 3112,
-                                            end: 3121,
+                                            start: 3050,
+                                            end: 3059,
                                         },
                                     },
                                 ),
@@ -645,26 +645,26 @@ Module {
                                     Identifier {
                                         name: "Comparable",
                                         span: Span {
-                                            start: 3124,
-                                            end: 3134,
+                                            start: 3062,
+                                            end: 3072,
                                         },
                                     },
                                 ),
                                 span: Span {
-                                    start: 3112,
-                                    end: 3134,
+                                    start: 3050,
+                                    end: 3072,
                                 },
                             },
                             right: Singleton {
                                 name: "foo",
                                 span: Span {
-                                    start: 3137,
-                                    end: 3141,
+                                    start: 3075,
+                                    end: 3079,
                                 },
                             },
                             span: Span {
-                                start: 3112,
-                                end: 3141,
+                                start: 3050,
+                                end: 3079,
                             },
                         },
                     ),
@@ -678,8 +678,8 @@ Module {
                             Comment {
                                 content: "Mixing `&` and `\\` in one type-annotation chain without explicit grouping",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: true,
@@ -688,8 +688,8 @@ Module {
                             Comment {
                                 content: "is a deliberate parse error (ADR 0102 §3) — `(Printable & Comparable) \\",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -698,8 +698,8 @@ Module {
                             Comment {
                                 content: "#foo` and `Printable & (Comparable \\ #foo)` differ and neither reading is",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -708,8 +708,8 @@ Module {
                             Comment {
                                 content: "obviously dominant. Grouping parentheses do not exist in type-annotation",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -718,8 +718,8 @@ Module {
                             Comment {
                                 content: "position today, so there is currently no way to write either reading",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -728,8 +728,8 @@ Module {
                             Comment {
                                 content: "explicitly; this is a documented limitation, not an oversight in this test.",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -738,8 +738,8 @@ Module {
                             Comment {
                                 content: "",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -748,58 +748,58 @@ Module {
                             Comment {
                                 content: "Recovery keeps building using the first-committed operator (`&`), so the",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
                                 glued: false,
                             },
                             Comment {
-                                content: "annotation still resolves — to `Intersection{Printable, Comparable} & #foo`,",
+                                content: "annotation still resolves: to `Printable & Comparable & #foo`, which",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
                                 glued: false,
                             },
                             Comment {
-                                content: "which normalises to `Never` (a protocol intersection has no member in",
+                                content: "normalises to `#foo` (a `Symbol` conforms to both protocols). That",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
                                 glued: false,
                             },
                             Comment {
-                                content: "common with an unrelated singleton). That produces a *second*, knock-on",
+                                content: "produces a *second*, knock-on semantic warning (\"declares return type",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
                                 glued: false,
                             },
                             Comment {
-                                content: "semantic warning (\"declares return type Never, but body returns Object\") —",
+                                content: "#foo, but body returns ...\"), an honest consequence of parse-error",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
                                 glued: false,
                             },
                             Comment {
-                                content: "an honest consequence of parse-error recovery, not a second bug to fix.",
+                                content: "recovery, not a second bug to fix.",
                                 span: Span {
-                                    start: 3088,
-                                    end: 3108,
+                                    start: 3026,
+                                    end: 3046,
                                 },
                                 kind: Line,
                                 preceding_blank_line: false,
@@ -816,8 +816,8 @@ Module {
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {
-                        start: 3088,
-                        end: 3149,
+                        start: 3026,
+                        end: 3087,
                     },
                 },
             ],
@@ -1028,7 +1028,7 @@ Module {
             uses: [],
             span: Span {
                 start: 1066,
-                end: 3149,
+                end: 3087,
             },
         },
     ],
@@ -1039,7 +1039,7 @@ Module {
     expressions: [],
     span: Span {
         start: 1066,
-        end: 3149,
+        end: 3087,
     },
     file_leading_comments: [],
     file_trailing_comments: [],
@@ -1049,4 +1049,4 @@ Module {
 
 Diagnostics:
 Diagnostic { severity: Error, message: "Unexpected `\\\\` in type annotation; did you mean `\\` (type difference)?", span: Span { start: 2120, end: 2122 }, hint: None, category: None, notes: [], provision: None, subject: None }
-Diagnostic { severity: Error, message: "Cannot mix `&` and `\\` in a type annotation without parentheses; parenthesise to disambiguate", span: Span { start: 3135, end: 3136 }, hint: None, category: None, notes: [], provision: None, subject: None }
+Diagnostic { severity: Error, message: "Cannot mix `&` and `\\` in a type annotation without parentheses; parenthesise to disambiguate", span: Span { start: 3073, end: 3074 }, hint: None, category: None, notes: [], provision: None, subject: None }

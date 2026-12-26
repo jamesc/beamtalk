@@ -876,6 +876,8 @@ mod tests {
     struct TestFixture {
         _registry_cache: IsolatedRegistryCache,
         // Kept alive for the duration of the test — dropping deletes the tempdir.
+        // Only the tests that install a hook in it read it, and those are Unix-only.
+        #[cfg_attr(not(unix), allow(dead_code))]
         origin_bare: TempDir,
         // Read back by `index_dir()` — not just kept alive, hence no
         // leading underscore.

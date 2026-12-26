@@ -1,0 +1,61 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7178: a stored block keeps the variables it reads, stored blocks too, and each step
+// holds a copy of both earlier ones. That doubles without end, so it stops with an error,
+// and the session keeps what it had.
+
+x := 1
+// => 1
+
+h0 := [x]. h1 := [x]. h2 := [h1 value + h0 value]. h3 := [h2 value + h1 value]. h4 := [h3 value + h2 value]. h5 := [h4 value + h3 value]. h6 := [h5 value + h4 value]. h7 := [h6 value + h5 value]. h8 := [h7 value + h6 value]. h9 := [h8 value + h7 value]. h10 := [h9 value + h8 value]. h11 := [h10 value + h9 value]. h12 := [h11 value + h10 value]
+// => _
+
+h12 value
+// => 233
+
+x := 2. h13 := [h12 value + h11 value]. h14 := [h13 value + h12 value]. h15 := [h14 value + h13 value]. h16 := [h15 value + h14 value]. h17 := [h16 value + h15 value]. h18 := [h17 value + h16 value]. h19 := [h18 value + h17 value]. h20 := [h19 value + h18 value]. h21 := [h20 value + h19 value]. h22 := [h21 value + h20 value]. h23 := [h22 value + h21 value]. h24 := [h23 value + h22 value]. h25 := [h24 value + h23 value]. h26 := [h25 value + h24 value]. h27 := [h26 value + h25 value]. h28 := [h27 value + h26 value]. h29 := [h28 value + h27 value]. h30 := [h29 value + h28 value]. h31 := [h30 value + h29 value]. h32 := [h31 value + h30 value]. h33 := [h32 value + h31 value]. h34 := [h33 value + h32 value]. h35 := [h34 value + h33 value]. h36 := [h35 value + h34 value]. h37 := [h36 value + h35 value]. h38 := [h37 value + h36 value]. h39 := [h38 value + h37 value]. h40 := [h39 value + h38 value]. h41 := [h40 value + h39 value]. h42 := [h41 value + h40 value]. h43 := [h42 value + h41 value]. h44 := [h43 value + h42 value]. h45 := [h44 value + h43 value]. h46 := [h45 value + h44 value]. h47 := [h46 value + h45 value]. h48 := [h47 value + h46 value]. h49 := [h48 value + h47 value]. h50 := [h49 value + h48 value]
+// => ERROR: holds the same values so many times
+
+// The session is alive, with the variables from before.
+x
+// => 1
+
+h12 value
+// => 233
+
+h13
+// => ERROR: h13
+
+// The same through the reflective ways to store a value.
+make := [:n | f := [x]. g := [x]. 1 to: n do: [:i | h := [g value + f value]. f := g. g := h]. g]
+// => _
+
+(make value: 10) value
+// => 144
+
+// An error holds the value that didn't match.
+{a, b} := make value: 50
+// => ERROR: holds the same values so many times
+
+Session current bindings at: #big put: (make value: 50)
+// => ERROR: holds the same values so many times
+
+Workspace bind: (make value: 50) as: #Big
+// => ERROR: holds the same values so many times
+
+x := 3
+// => 3
+
+h12 value
+// => 233
+
+// Each value counts alone, so a session with large ones can still set a variable.
+Session current bindings at: #one put: (make value: 24). Session current bindings at: #two put: (make value: 24). Session current bindings at: #three put: (make value: 24). 1
+// => 1
+
+y := 1. z := 2
+// => 2
+
+y
+// => 1

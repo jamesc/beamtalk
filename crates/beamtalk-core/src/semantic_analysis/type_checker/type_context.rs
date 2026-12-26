@@ -14,19 +14,23 @@
 //! the return-refinement check.
 //!
 //! **Where a context comes from.** The checker owns one [`UnfoldMemo`] per
-//! analysis and lends it, with its alias table, to every context it builds:
-//! [`TypeChecker::cx`](super::TypeChecker::cx),
-//! [`TypeChecker::cx_with_protocols`](super::TypeChecker::cx_with_protocols),
-//! [`TypeChecker::structural_cx`](super::TypeChecker::structural_cx), the
+//! analysis and lends it, with its alias table and its protocol registry, to
+//! every context it builds: [`TypeChecker::cx`](super::TypeChecker::cx),
+//! [`TypeChecker::structural_cx`](super::TypeChecker::structural_cx) and the
 //! detached [`CxParts`] (for a check that pushes diagnostics while the
-//! context is alive) and the checker's `ResolutionContext`. The plain
-//! constructors are for tests only, so a judgement in the checker cannot be
-//! built without the alias table. Three constructors build a context outside
-//! an analysis, each for a stated reason: [`TypeCx::for_resolution`] (the
-//! resolver's own set operations), [`TypeCx::detached`] (a static judgement
-//! handed the table but not the analysis) and [`TypeCx::alias_free`] /
-//! [`TypeCx::singletons_only`] (judgements over types read without an alias
-//! table, which hold no `AliasRef`).
+//! context is alive); the checker's `ResolutionContext` lends the same. None of them takes the registry as an argument, so a
+//! judgement in the checker cannot be built without the alias table or
+//! without the protocols (BT-7116). Without the registry a protocol is a
+//! class nobody knows, which anything fits or nothing does, silently.
+//!
+//! The plain constructors are for tests only. Five build a context outside an
+//! analysis, each for a stated reason: [`TypeCx::for_resolution`] (the
+//! resolver's own set operations), [`TypeCx::detached_without_protocols`] (a
+//! static judgement handed the table but not the analysis),
+//! [`TypeCx::alias_free`] and [`TypeCx::alias_free_without_protocols`] (types
+//! read with no alias table, which hold no `AliasRef`) and [`TypeCx::singletons_only`]. The two that
+//! leave the protocols out say so in their name and take the reason as an
+//! argument.
 //!
 //! The memo lives for one analysis (one file, one REPL turn, one LSP
 //! analysis) and is dropped with it (ADR 0164 §7): nothing resolved is stored
@@ -48,7 +52,7 @@ use super::{DynamicReason, InferredType};
 use crate::source_analysis::Span;
 
 /// The unfoldings of recursive aliases made during one analysis, keyed by
-/// declaration and arguments (ADR 0164 §4, §7), and the assumption stack of
+/// declaration and arguments (ADR 0164 §4, §7), and the assumptions of
 /// the coinductive `assignable` (§4).
 ///
 /// Interior mutability, so that the judgements, which take the context by
@@ -61,6 +65,10 @@ pub(crate) struct UnfoldMemo {
     /// gradually instead (ADR 0164 §4). That is a checker bug: the
     /// generated-corpus test fails on it.
     exceeded: Cell<bool>,
+    /// Forgets every `true` when its pair is left, so that only the current
+    /// path answers: the plain algorithm, to compare the answers with.
+    #[cfg(test)]
+    path_only: Cell<bool>,
 }
 
 /// One memoised unfolding: `decl(args)` unfolds to `body`.
@@ -85,21 +93,26 @@ pub(crate) enum Judgement {
 /// One pair a judgement meets with an alias reference on either side.
 type Pair = (InferredType, InferredType, Judgement);
 
-/// The state of the coinductive `assignable` (ADR 0164 §4): the pairs
-/// assumed along the current derivation path, and the pairs proven false in
-/// the current query.
+/// The state of the coinductive `assignable` (ADR 0164 §4) in the current
+/// query: the pairs that hold as far as is known, and the pairs proven false.
+/// Both are forgotten when the query ends (no pair is open).
 #[derive(Debug, Default)]
 struct Assumptions {
-    /// Pushed on entering a pair, popped on leaving it, so an assumption made
-    /// inside a branch of a union that fails cannot answer a later branch.
-    stack: Vec<Pair>,
+    /// The pairs being judged, and those judged `true` meanwhile, in the order
+    /// they were entered. A `true` may rest on a pair that was still open, so
+    /// it holds only as long as that pair does: a pair that turns out false
+    /// takes everything entered after it along. What was judged before it was
+    /// entered cannot rest on it, and stays.
+    trail: Vec<Pair>,
+    /// Where in `trail` each pair still being judged stands, the outermost
+    /// first: the current derivation path.
+    open: Vec<usize>,
     /// Proven false: an extra assumption only makes an answer more true, so a
-    /// `false` stays `false` for the rest of the query. Cleared when the
-    /// query ends (the stack empties).
+    /// `false` stays `false` for the rest of the query.
     proven_false: Vec<Pair>,
 }
 
-/// How deep the assumption stack of one query may grow before the query is
+/// How deep the derivation path of one query may grow before the query is
 /// answered gradually (ADR 0164 §4). Each entry is a distinct pair, and by
 /// §3a and §3b there are finitely many, so a well-formed query never gets
 /// near it; reaching it means a checker bug.
@@ -108,8 +121,9 @@ const ASSUMPTION_LIMIT: usize = 4096;
 /// What [`TypeCx::assume`] found for a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Assumed {
-    /// The pair is assumed on the current path, or the query outgrew its
-    /// bound: the answer is `true`.
+    /// The pair is assumed on the current path, was judged `true` under the
+    /// assumptions still made, or the query outgrew its bound: the answer is
+    /// `true`.
     Holds,
     /// The pair was proven false earlier in the query.
     Refuted,
@@ -138,6 +152,12 @@ impl UnfoldMemo {
     /// The number of memoised unfoldings.
     pub(crate) fn len(&self) -> usize {
         self.entries.borrow().len()
+    }
+
+    /// Judges by the plain algorithm of ADR 0164 §4 from now on.
+    #[cfg(test)]
+    pub(crate) fn set_path_only(&self) {
+        self.path_only.set(true);
     }
 
     /// Whether a query of this analysis ran past its computed bound and was
@@ -214,13 +234,16 @@ impl<'a> TypeCx<'a> {
     }
 
     /// A context over an alias table with a memo of its own, for a static
-    /// judgement that is handed the table but not the analysis
-    /// (`infer_method_local_params`, which its tests call directly). The
-    /// table is what unfolding needs; a fresh memo only costs re-unfolding.
+    /// judgement that is handed the table but not the analysis. The table is
+    /// what unfolding needs; a fresh memo only costs re-unfolding.
+    ///
+    /// A protocol is an unknown class to it: `_reason` says at the call why
+    /// that cannot matter there (BT-7116).
     #[must_use]
-    pub(crate) fn detached(
+    pub(crate) fn detached_without_protocols(
         hierarchy: Option<&'a ClassHierarchy>,
         aliases: Option<&'a AliasRegistry>,
+        _reason: &'static str,
     ) -> Self {
         Self::with(hierarchy, None, aliases, Rc::default())
     }
@@ -233,9 +256,19 @@ impl<'a> TypeCx<'a> {
     #[must_use]
     pub(crate) fn alias_free(
         hierarchy: &'a ClassHierarchy,
-        protocols: Option<&'a ProtocolRegistry>,
+        protocols: &'a ProtocolRegistry,
     ) -> Self {
-        Self::with(Some(hierarchy), protocols, None, Rc::default())
+        Self::with(Some(hierarchy), Some(protocols), None, Rc::default())
+    }
+
+    /// [`Self::alias_free`] without the protocols, each then an unknown class:
+    /// `_reason` says at the call why that is right there (BT-7116).
+    #[must_use]
+    pub(crate) fn alias_free_without_protocols(
+        hierarchy: &'a ClassHierarchy,
+        _reason: &'static str,
+    ) -> Self {
+        Self::with(Some(hierarchy), None, None, Rc::default())
     }
 
     /// A structural context with no alias table, for the algebra step that
@@ -277,19 +310,6 @@ impl<'a> TypeCx<'a> {
         Self {
             hierarchy: None,
             protocols: self.protocols,
-            aliases: self.aliases,
-            unfold: Rc::clone(&self.unfold),
-        }
-    }
-
-    /// This context without its protocol registry, sharing its hierarchy,
-    /// alias table and memo: a protocol name is then judged by the nominal
-    /// walk, like any class name.
-    #[must_use]
-    pub(crate) fn without_protocols(&self) -> Self {
-        Self {
-            hierarchy: self.hierarchy,
-            protocols: None,
             aliases: self.aliases,
             unfold: Rc::clone(&self.unfold),
         }
@@ -466,9 +486,10 @@ impl<'a> TypeCx<'a> {
 
     /// Enters the pair `(actual, expected)` of a coinductive judgement
     /// (ADR 0164 §4): [`Assumed::Holds`] when it is assumed on the current
-    /// derivation path, [`Assumed::Refuted`] when it was proven false earlier
-    /// in the query, otherwise it is pushed ([`Assumed::Pushed`]) and the
-    /// caller judges it and calls [`Self::discharge`].
+    /// derivation path or was judged `true` under it, [`Assumed::Refuted`]
+    /// when it was proven false earlier in the query, otherwise it is pushed
+    /// ([`Assumed::Pushed`]) and the caller judges it and calls
+    /// [`Self::discharge`].
     pub(crate) fn assume(
         &self,
         actual: &InferredType,
@@ -477,33 +498,45 @@ impl<'a> TypeCx<'a> {
     ) -> Assumed {
         let mut state = self.unfold.assumptions.borrow_mut();
         let pair = (actual.clone(), expected.clone(), judgement);
-        if state.stack.contains(&pair) {
+        if state.trail.contains(&pair) {
             return Assumed::Holds;
         }
         if state.proven_false.contains(&pair) {
             return Assumed::Refuted;
         }
-        if state.stack.len() >= ASSUMPTION_LIMIT {
+        if state.open.len() >= ASSUMPTION_LIMIT {
             self.unfold.exceeded.set(true);
             return Assumed::Holds;
         }
-        state.stack.push(pair);
+        let place = state.trail.len();
+        state.open.push(place);
+        state.trail.push(pair);
         Assumed::Pushed
     }
 
-    /// Leaves the pair [`Self::assume`] pushed last, with its verdict: a
-    /// `false` is remembered for the rest of the query, which ends (and
-    /// forgets it) when the stack empties. A `true` is not remembered: it may
-    /// rest on an assumption still open.
+    /// Leaves the pair [`Self::assume`] pushed last, with its verdict. A
+    /// `true` stays on the trail; a `false` is remembered as such, and takes
+    /// the pairs entered since off the trail, which may have been judged
+    /// `true` only because this one was assumed. The query ends, and forgets
+    /// both, when no pair is open.
     pub(crate) fn discharge(&self, holds: bool) {
         let mut state = self.unfold.assumptions.borrow_mut();
-        let pair = state.stack.pop();
-        if state.stack.is_empty() {
+        let Some(place) = state.open.pop() else {
+            return;
+        };
+        if state.open.is_empty() {
+            state.trail.clear();
             state.proven_false.clear();
-        } else if let Some(pair) = pair
-            && !holds
-        {
+            return;
+        }
+        if !holds {
+            let pair = state.trail[place].clone();
             state.proven_false.push(pair);
+        }
+        #[cfg(test)]
+        let holds = holds && !self.unfold.path_only.get();
+        if !holds {
+            state.trail.truncate(place);
         }
     }
 
@@ -514,39 +547,28 @@ impl<'a> TypeCx<'a> {
 }
 
 impl super::TypeChecker {
-    /// The context of a judgement against `hierarchy`, protocols judged
-    /// nominally: this checker's alias table and the analysis's unfold memo.
-    /// Every judgement the checker makes takes its context from here or from
-    /// [`Self::cx_with_protocols`] / [`Self::structural_cx`], so none can
-    /// lack the alias table (ADR 0164 §4).
+    /// The context of a judgement against `hierarchy`: this checker's
+    /// protocol registry and alias table, and the analysis's unfold memo.
+    /// Every judgement the checker makes takes its context from here, from
+    /// [`Self::structural_cx`] or from [`Self::cx_parts`], so none can lack
+    /// the alias table (ADR 0164 §4) or the protocols (BT-7116).
     #[must_use]
     pub(crate) fn cx<'a>(&'a self, hierarchy: &'a ClassHierarchy) -> TypeCx<'a> {
-        self.cx_with_protocols(hierarchy, None)
-    }
-
-    /// [`Self::cx`] with a protocol registry, so a protocol is judged by
-    /// structural conformance rather than by the nominal walk.
-    #[must_use]
-    pub(crate) fn cx_with_protocols<'a>(
-        &'a self,
-        hierarchy: &'a ClassHierarchy,
-        protocols: Option<&'a ProtocolRegistry>,
-    ) -> TypeCx<'a> {
         TypeCx::with(
             Some(hierarchy),
-            protocols,
+            self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             Rc::clone(&self.unfold_memo),
         )
     }
 
-    /// A structural context (no hierarchy, no protocols) with this checker's
+    /// A structural context (no hierarchy) with this checker's protocols,
     /// alias table and memo, for the algebra steps that read no hierarchy.
     #[must_use]
     pub(crate) fn structural_cx(&self) -> TypeCx<'_> {
         TypeCx::with(
             None,
-            None,
+            self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             Rc::clone(&self.unfold_memo),
         )
@@ -554,28 +576,24 @@ impl super::TypeChecker {
 }
 
 /// What a checker's [`TypeCx`] borrows from the checker, held by value: the
-/// alias table and the analysis's memo. For a check that must push
+/// protocol registry, the alias table and the analysis's memo. For a check that must push
 /// diagnostics (`&mut self`) while a context is alive; the context then
 /// borrows from these parts, not from the checker.
 #[derive(Debug)]
 pub(crate) struct CxParts {
+    protocols: Option<Arc<ProtocolRegistry>>,
     aliases: Option<Arc<AliasRegistry>>,
     unfold: Rc<UnfoldMemo>,
 }
 
 impl CxParts {
-    /// The context of a judgement against `hierarchy` and `protocols`, as
-    /// [`TypeChecker::cx_with_protocols`](super::TypeChecker::cx_with_protocols)
-    /// builds it.
+    /// The context of a judgement against `hierarchy`, as
+    /// [`TypeChecker::cx`](super::TypeChecker::cx) builds it.
     #[must_use]
-    pub(crate) fn cx<'a>(
-        &'a self,
-        hierarchy: &'a ClassHierarchy,
-        protocols: Option<&'a ProtocolRegistry>,
-    ) -> TypeCx<'a> {
+    pub(crate) fn cx<'a>(&'a self, hierarchy: &'a ClassHierarchy) -> TypeCx<'a> {
         TypeCx::with(
             Some(hierarchy),
-            protocols,
+            self.protocols.as_deref(),
             self.aliases.as_deref(),
             Rc::clone(&self.unfold),
         )
@@ -588,6 +606,7 @@ impl super::TypeChecker {
     #[must_use]
     pub(crate) fn cx_parts(&self) -> CxParts {
         CxParts {
+            protocols: self.protocol_registry.clone(),
             aliases: self.alias_registry.clone(),
             unfold: Rc::clone(&self.unfold_memo),
         }

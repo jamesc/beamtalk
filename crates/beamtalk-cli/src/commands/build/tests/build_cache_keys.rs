@@ -96,6 +96,7 @@ fn test_registry_fingerprint_tracks_spec_changes_but_not_line_numbers() {
         return_type: InferredType::known(ret),
         provenance: TypeProvenance::Extracted,
         line,
+        declared: None,
     };
     let reg = |ret: &str, line: Option<u32>| {
         let mut r = NativeTypeRegistry::new();

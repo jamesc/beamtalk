@@ -36,7 +36,8 @@ use super::native_types::SpecTable;
 #[cfg(test)]
 use super::types::DynamicReason;
 use super::types::{InferredType, TypeProvenance};
-use ecow::EcoString;
+use crate::semantic_analysis::class_hierarchy::DeclaredType;
+use ecow::{EcoString, eco_format};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -61,9 +62,49 @@ pub struct FunctionSignature {
     /// Extracted from `{function, Line, _, _, _}` forms in `.beam` abstract code.
     /// Used by goto-definition to navigate to the exact function in `.erl` files.
     pub line: Option<u32>,
+    /// The types of a stub signature as they are written, `None` for an
+    /// extracted one. A stub file is read before the protocols and type aliases
+    /// are known, so `params` and `return_type` hold those names as unknown
+    /// classes, and `P1 & P2` as `Never`: the type checker resolves these types
+    /// again at each call (BT-7149).
+    pub declared: Option<Arc<DeclaredSignatureTypes>>,
+}
+
+/// The types of a [`FunctionSignature`] as a stub declares them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredSignatureTypes {
+    /// One per parameter, `None` where the stub gives no type.
+    pub params: Vec<Option<DeclaredType>>,
+    /// `None` where the stub gives no return type.
+    pub return_type: Option<DeclaredType>,
 }
 
 impl FunctionSignature {
+    /// How the type of parameter `index` is shown: as written in a stub.
+    fn param_display(&self, index: usize, type_: &InferredType) -> EcoString {
+        let written = self
+            .declared
+            .as_ref()
+            .and_then(|declared| declared.params.get(index)?.as_ref());
+        Self::type_display(written, type_)
+    }
+
+    /// How the return type is shown: as written in a stub.
+    fn return_display(&self) -> EcoString {
+        let written = self
+            .declared
+            .as_ref()
+            .and_then(|declared| declared.return_type.as_ref());
+        Self::type_display(written, &self.return_type)
+    }
+
+    fn type_display(written: Option<&DeclaredType>, type_: &InferredType) -> EcoString {
+        written
+            .map(|written| eco_format!("{written}"))
+            .or_else(|| type_.display_for_diagnostic())
+            .unwrap_or_else(|| EcoString::from("Dynamic"))
+    }
+
     /// Format as a Beamtalk-style type signature for display.
     ///
     /// Uses keyword names when available, falling back to the param type name.
@@ -76,10 +117,7 @@ impl FunctionSignature {
     #[must_use]
     pub fn display_signature(&self) -> String {
         if self.params.is_empty() {
-            let ret_display = self
-                .return_type
-                .display_for_diagnostic()
-                .unwrap_or_else(|| EcoString::from("Dynamic"));
+            let ret_display = self.return_display();
             return format!("{} -> {ret_display}", self.name);
         }
 
@@ -94,17 +132,11 @@ impl FunctionSignature {
                 }
             };
             let param_name = param.keyword.as_deref().unwrap_or("arg");
-            let type_display = param
-                .type_
-                .display_for_diagnostic()
-                .unwrap_or_else(|| EcoString::from("Dynamic"));
+            let type_display = self.param_display(i, &param.type_);
             parts.push(format!("{keyword} {param_name} :: {type_display}"));
         }
 
-        let ret_display = self
-            .return_type
-            .display_for_diagnostic()
-            .unwrap_or_else(|| EcoString::from("Dynamic"));
+        let ret_display = self.return_display();
         format!("{} -> {ret_display}", parts.join(" "))
     }
 }
@@ -525,8 +557,8 @@ impl NativeTypeRegistry {
             for sig in sigs {
                 let _ = writeln!(
                     out,
-                    "sig {module}:{}/{} {:?} -> {:?} [{:?}]",
-                    sig.name, sig.arity, sig.params, sig.return_type, sig.provenance
+                    "sig {module}:{}/{} {:?} -> {:?} [{:?}] {:?}",
+                    sig.name, sig.arity, sig.params, sig.return_type, sig.provenance, sig.declared
                 );
             }
         }
@@ -1181,6 +1213,7 @@ mod tests {
             return_type,
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }
     }
 
@@ -1460,6 +1493,7 @@ mod tests {
             return_type,
             provenance: TypeProvenance::Declared(crate::span::Span::new(0, 0)),
             line: None,
+            declared: None,
         }
     }
 

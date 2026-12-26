@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The methods `EngineUser` overrides.
+typed Value subclass: EngineHolder
+
+  viaBad: g :: Bad -> Integer => g other: 1
+
+  viaGood: g :: Good -> Integer => g start: 1
+
+  make: g :: Engine -> Engine => g
+
+  makeGood: g :: Engine -> Engine => g

@@ -1075,6 +1075,18 @@ map_type({type, _, list, [{type, _, char, []}]}, Position) ->
     charlist_type(Position);
 map_type({type, _, nonempty_list, [{type, _, char, []}]}, Position) ->
     charlist_type(Position);
+%% A parameter list whose elements may be `char()` among others, such as
+%% `io_lib:chars()` (`[char() | chars()]`, what `os:cmd/1` takes): a flat
+%% charlist is one, and the boundary makes one of a String argument, so a
+%% String is accepted next to the list.
+map_type({type, _, List, [{type, _, union, Branches} = ElemType]}, param) when
+    List =:= list; List =:= nonempty_list
+->
+    ListType = wrap_collection_type(<<"List">>, [map_type(ElemType, param)]),
+    case lists:any(fun is_char_type/1, Branches) of
+        true -> <<"String | ", ListType/binary>>;
+        false -> ListType
+    end;
 map_type({type, _, list, [ElemType]}, Position) ->
     %% ADR 0075 amendment: carry the element type so iterating an
     %% FFI-typed list binds block params to the element type instead of Dynamic.
@@ -1187,6 +1199,10 @@ map_type({integer, _, _}, _Position) ->
 %% Anything else
 map_type(_, _Position) ->
     <<"Dynamic">>.
+
+-spec is_char_type(tuple()) -> boolean().
+is_char_type({type, _, char, []}) -> true;
+is_char_type(_Type) -> false.
 
 %% The position of a value inside a collection at `Position`.
 -spec nested(position()) -> position().

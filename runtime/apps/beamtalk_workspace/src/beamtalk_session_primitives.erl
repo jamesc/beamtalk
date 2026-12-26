@@ -516,6 +516,7 @@ enqueue_session_mutation(TargetPid, TargetId, Mutation, Selector) ->
     case TargetPid =:= CallingPid of
         true ->
             ensure_alive(TargetPid, TargetId),
+            ok = beamtalk_eval_limits:check_copies(Mutation),
             ok = beamtalk_repl_shell:enqueue_mutation(TargetPid, Mutation);
         false ->
             raise_cross_session(Selector)
