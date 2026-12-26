@@ -1099,13 +1099,6 @@ impl ClassHierarchy {
     ) -> Option<Diagnostic> {
         let superclass = class.superclass.as_ref()?;
         let link = self.superclass_link(class)?;
-        // The seal of a `Name` not known to be `pkg`'s is left to the runtime,
-        // which checks it after the package when the class is registered.
-        if let Some(package) = &class.superclass_package
-            && !self.is_class_of_package(&link, &package.name)
-        {
-            return None;
-        }
         let super_info = self.classes.get(&link)?;
         if super_info.can_be_subclassed() {
             return None;
@@ -1249,6 +1242,18 @@ impl ClassHierarchy {
     /// method of an ancestor.
     fn sealed_rule_errors(&self, class: &ClassDefinition, stdlib_mode: bool) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
+        // A sealed `Name` not known to be `pkg`'s: the runtime refuses the
+        // class, for its package or else for the seal, so neither the seal nor
+        // any of its methods is reported here (BT-7188).
+        if let Some(package) = &class.superclass_package
+            && let Some(link) = self.superclass_link(class)
+            && !self.is_class_of_package(&link, &package.name)
+            && self
+                .get_class(&link)
+                .is_some_and(|info| !info.can_be_subclassed())
+        {
+            return diagnostics;
+        }
         // The class is still registered, so downstream passes (codegen routing,
         // completions) can reason about it despite the error.
         //

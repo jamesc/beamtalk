@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn a_superclass_not_known_to_be_of_the_package_is_not_followed() {
         let classes = parse_bt(
-            "sealed Object subclass: Late\nObject subclass: Open\n  \
+            "sealed Object subclass: Late\n  class k => 1\n  i => 1\nObject subclass: Open\n  \
              sealed k => 1\n  class sealed c => 1\nActor subclass: Act\n\
              Object subclass: Gen(T)\ninternal Object subclass: Hidden\n",
         );
@@ -612,6 +612,8 @@ mod tests {
         };
         for (superclass, rest) in [
             ("Late", "X"),
+            ("Late", "X\n  class k => 2"),
+            ("Late", "X\n  i => 2"),
             ("Open", "X\n  k => 2"),
             ("Open", "X\n  class c => 2"),
             ("Act", "X\n  run => X new"),

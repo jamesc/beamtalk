@@ -252,7 +252,7 @@ sealed Object subclass: Bt7188Late
 // => _
 
 json@Bt7188Late subclass: Bt7188Kid
-  class j => 2
+  class k => 2
 // => ERROR: Class 'json@Bt7188Late' not found
 
 // A superclass that is not loaded yet may be json's.
