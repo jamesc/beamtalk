@@ -1047,7 +1047,7 @@ impl ClassHierarchy {
     /// Unlinks each class of `module` whose superclass is written `pkg@Name`
     /// from a `Name` of another package: it is linked to `pkg@Name`, which
     /// names no class here, so nothing is inherited from `Name` (BT-7188).
-    /// The sealed-rule errors in `diagnostics` are reported again to match.
+    /// The file's sealed-rule errors in `diagnostics` are reported again to match.
     ///
     /// A `Name` with no package keeps the link: the runtime counts it as the
     /// root package's, or as that of the class it replaced, so it may well be
@@ -1060,6 +1060,19 @@ impl ClassHierarchy {
         stdlib_mode: bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        if module
+            .classes
+            .iter()
+            .all(|c| c.superclass_package.is_none())
+        {
+            return;
+        }
+        // Every class of the file: one below an unlinked class loses errors too.
+        let before: Vec<_> = module
+            .classes
+            .iter()
+            .map(|class| (class, self.sealed_rule_errors(class, stdlib_mode)))
+            .collect();
         for class in &module.classes {
             let (Some(package), Some(superclass)) = (&class.superclass_package, &class.superclass)
             else {
@@ -1069,17 +1082,26 @@ impl ClassHierarchy {
             if !self.qualified_ref_names_other_class(name, Some(&package.name)) {
                 continue;
             }
-            let before = self.sealed_rule_errors(class, stdlib_mode);
-            let Some(info) = self.classes.get_mut(&class.name.name) else {
+            if let Some(info) = self.classes.get_mut(&class.name.name) {
+                info.superclass = Some(format!("{}@{name}", package.name).into());
+            }
+        }
+        // Asked again even where nothing was unlinked: the first check ran
+        // before the file's classes had their package. Which classes are asked
+        // is decided by the links as they are now. A class still below a
+        // shadowed name keeps its first errors, as in `recheck_sealed_rules`.
+        for (class, first) in before {
+            if self.has_shadowed_ancestor(class) {
                 continue;
-            };
-            info.superclass = Some(format!("{}@{name}", package.name).into());
+            }
+            let after = self.sealed_rule_errors(class, stdlib_mode);
             diagnostics.retain(|reported| {
-                !before
+                !first
                     .iter()
-                    .any(|old| old.span == reported.span && old.message == reported.message)
+                    .chain(&after)
+                    .any(|error| error.span == reported.span && error.message == reported.message)
             });
-            diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
+            diagnostics.extend(after);
         }
     }
 
