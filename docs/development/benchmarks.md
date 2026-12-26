@@ -11,14 +11,17 @@ Two kinds of benchmark, in two repositories ([ADR 0154](../ADR/0154-uat-external
 | Kind | Lives in | Measures | Built from |
 |------|----------|----------|------------|
 | Micro and dispatch benchmarks | beamtalk: criterion compiler benches (`just bench`), `benchmarks/dispatch-overhead` (`just bench-dispatch`), `benchmarks/vs-elixir` (`just bench-vs-elixir`), `runtime/perf/` escripts, reduction and word counts | One code path or compiler stage: is it fast, and did this PR fix it? | source |
-| User-level perf gates | [beamtalk-uat](https://github.com/jamesc/beamtalk-uat): its `perf.test.ts` suite, with thresholds in its owner-gated `bench/thresholds.toml` | What a user waits for: cold and warm `build`, `new` to `build` to `test`, REPL startup and eval round trip, release start, actor throughput and latency, cross-node send, registry resolve, LSP hover, completion and definition | the published bundle |
+| User-level perf gates | [beamtalk-uat](https://github.com/jamesc/beamtalk-uat): its `perf.test.ts` suite, with its limit in the owner-gated `bench/thresholds.toml` | What a user waits for: cold and warm `build`, `new` to `build` to `test`, REPL startup and eval round trip, release start, actor throughput and latency, cross-node send, registry resolve, LSP hover, completion and definition | the published bundle |
 
 The two do not overlap. uat does not re-measure dispatch paths. beamtalk does not
 gate on packaging, release-build flags, startup, install layout or registry
-behaviour, which only the installed bundle shows. uat gates on p75 of 5 measured
-runs (after 2 warmups) on `linux-x86_64` and `macos-arm64`, report-only elsewhere
-and until its thresholds are calibrated; edge runs skip perf. A nightly breach
-files a `performance` Bug, and a release-candidate breach blocks promotion. See
+behaviour, which only the installed bundle shows. uat runs the previous stable
+release beside the candidate and gates on the median candidate/previous ratio of
+5 measured runs (after 2 warmups), at most 1.5x, on `linux-x86_64` and
+`macos-arm64`; it is report-only elsewhere and with no previous release to
+measure. It does not see a slow drift over several releases, each below 1.5x.
+Edge runs skip perf. A nightly breach files a `performance` Bug, and a
+release-candidate breach blocks promotion once the test is `blocking`. See
 [testing-strategy.md § Acceptance gate (beamtalk-uat)](testing-strategy.md#acceptance-gate-beamtalk-uat).
 
 For where time goes in real programs (the examples, a BUnit slice, exdura and symphony) rather than in
