@@ -111,7 +111,8 @@ after. It does not find an installer that skips its second check under the class
 -define(NAMES, [?A, ?B, ?C, ?RENAMED]).
 -define(MODULES, #{?A => bt6614_side_a, ?B => bt6614_side_b, ?C => bt6614_side_c}).
 -define(SELECTORS, [alpha, beta]).
-%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal.
+%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal, and
+%% `{bound, N}` a method that the class's constructor owner runs, not the caller.
 -define(VARIANTS, #{
     1 => #{},
     2 => #{alpha => {method, 1}, beta => {method, 1}},
@@ -119,7 +120,8 @@ after. It does not find an installer that skips its second check under the class
     4 => #{beta => {method, 2}},
     5 => #{alpha => {literal, 1}, beta => {method, 1}},
     6 => #{alpha => {literal, 2}, beta => {literal, 1}},
-    7 => #{alpha => {method, 1}, beta => {literal, 2}}
+    7 => #{alpha => {method, 1}, beta => {literal, 2}},
+    8 => #{alpha => {bound, 1}, beta => {method, 1}}
 }).
 %% Fewer than the usual 100: a load of a module takes over a millisecond, and a case has several.
 %% Every change listed above that a pull request catches fails by case 60.
@@ -201,7 +203,7 @@ compile_variant(Name, Module, Methods) ->
         constant_class_methods => Literals,
         %% For `beamtalk_class_guard_model_tests`: some variants have a generated getter.
         slot_getters => [value || #{alpha := {method, _}} <- [Methods]],
-        process_bound_class_selectors => [new, spawn]
+        process_bound_class_selectors => [new, spawn] ++ [Sel || Sel := {bound, _} <- Methods]
     },
     ViaSelf =
         case Methods of
@@ -242,12 +244,12 @@ compile_variant(Name, Module, Methods) ->
         ViaSelf,
         [
             case Kind of
-                method ->
+                literal ->
+                    io_lib:format("~p(_) -> ~p.\n", [function(Sel), literal(Name, Sel, N)]);
+                _ ->
                     io_lib:format("~p(Self) -> {~p, ~p, ~p, element(2, Self)}.\n", [
                         function(Sel), Name, Sel, N
-                    ]);
-                literal ->
-                    io_lib:format("~p(_) -> ~p.\n", [function(Sel), literal(Name, Sel, N)])
+                    ])
             end
          || Sel := {Kind, N} <- Methods
         ]
@@ -881,6 +883,6 @@ modelled(Name, Sel, State) ->
     case Found of
         [] -> does_not_understand;
         [{_, {'fun', Made, N}} | _] -> {Made, Sel, {'fun', N}, Name};
-        [{Definer, {method, N}} | _] -> {Definer, Sel, N, Name};
-        [{Definer, {literal, N}} | _] -> literal(Definer, Sel, N)
+        [{Definer, {literal, N}} | _] -> literal(Definer, Sel, N);
+        [{Definer, {_, N}} | _] -> {Definer, Sel, N, Name}
     end.

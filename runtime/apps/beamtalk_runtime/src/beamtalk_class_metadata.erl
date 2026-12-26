@@ -566,7 +566,8 @@ publish_with(
         module => Row#class_metadata.module,
         superclass => Row#class_metadata.superclass,
         selectors => Row#class_metadata.selectors,
-        funs => maps:keys(Funs)
+        funs => maps:keys(Funs),
+        process_bound => Row#class_metadata.process_bound_selectors
     }),
     %% BT-6689: a method that compiled code stands in for is raised before its record can be seen.
     beamtalk_inlined_method:note_publish(Name, Records),
@@ -879,14 +880,15 @@ again (`unfinished/0`).
 -spec delete(class_name()) -> boolean().
 delete(Name) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
-    %% The guards first, before anything can be seen (BT-7120). Also when a removal that was cut
-    %% short is finished, and the row is gone already.
-    ok = beamtalk_superclass_module:note_gone(Name, removed),
+    %% The guards first, before anything can be seen (BT-7120), and those of its subclasses, which
+    %% lose a superclass, before the class is noted as gone: a guard that can't be changed ends the
+    %% registrar, and the class is still there then.
     ok = beamtalk_class_assumptions:class_side_changes(Name, gone),
+    ok = beamtalk_superclass_chain:clear(Name),
+    %% Also when a removal that was cut short is finished, and the row is gone already.
+    ok = beamtalk_superclass_module:note_gone(Name, removed),
     %% Before the row goes: a set flag implies a row.
     ok = beamtalk_class_exists_flag:clear(Name),
-    %% The same for its chain, and its subclasses lose a superclass.
-    ok = beamtalk_superclass_chain:clear(Name),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []

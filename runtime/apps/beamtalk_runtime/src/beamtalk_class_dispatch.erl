@@ -59,6 +59,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_side_dispatch_found/5,
     class_side_dispatch_found/6,
     find_class_side_method_from_class/2,
+    is_supervisor_start/1,
     find_class_super_method/2,
     try_class_chain_fallthrough/3,
     require_not_removed/3,
@@ -818,6 +819,9 @@ The class-side chain walk from `ClassName` itself: what an external
 send, a class-side self-send and `respondsTo:` of `Selector` to `ClassName`
 resolve to (`find_class_side_method/3`).
 """.
+-spec is_supervisor_start(selector()) -> boolean().
+is_supervisor_start(Selector) -> ?IS_SUPERVISOR_START(Selector).
+
 -spec find_class_side_method_from_class(selector(), class_name()) -> class_side_found().
 find_class_side_method_from_class(Selector, ClassName) ->
     find_class_side_method(Selector, ClassName, ClassName).

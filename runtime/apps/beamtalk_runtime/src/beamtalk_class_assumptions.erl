@@ -65,9 +65,14 @@ worst that changes a guard for a fact that nobody relies on any more.
     | {chain, Class :: atom(), Chain :: atom()}
     | {class_side, Class :: atom(), Selector :: atom(), module(), Fun :: atom()}
     | {getter, Class :: atom(), Selector :: atom()}.
-%% The class side of a class as its row will say. `selectors` has the ones of `funs` too.
+%% The class side of a class as its row will say. `selectors` has the ones of `funs` too. A class
+%% without a list of the `process_bound` ones (`undefined`) runs none in the caller.
 -type class_side() :: #{
-    module := module() | undefined, superclass := atom(), selectors := [atom()], funs := [atom()]
+    module := module() | undefined,
+    superclass := atom(),
+    selectors := [atom()],
+    funs := [atom()],
+    process_bound := [atom()] | undefined
 }.
 
 -doc """
@@ -260,9 +265,23 @@ classes that will run something else for a selector than a recorded fact says: `
 classes below it that inherit the method.
 """.
 -spec class_side_changes(atom(), class_side() | gone) -> ok.
-class_side_changes(Class, Next) ->
-    Whole = is_map(Next) andalso superclasses_answer(maps:get(superclass, Next)),
-    walk_class_side(Class, class_side_after(Next, Whole), [], #{}).
+class_side_changes(Class, gone) ->
+    walk_class_side(Class, nobody, [], #{});
+class_side_changes(Class, #{superclass := Superclass, process_bound := Bound} = Next) ->
+    %% Of `Class` alone: a class below has its own list.
+    lists:foreach(
+        fun({_, {Selector, Module, Fun}}) ->
+            (Bound =:= undefined orelse lists:member(Selector, Bound)) andalso
+                broken({class_side, Class, Selector, Module, Fun}, process_bound)
+        end,
+        rows({class_side, Class})
+    ),
+    After =
+        case superclasses_answer(Superclass) of
+            true -> fun(Fact) -> check_after(Fact, Next) end;
+            false -> nobody
+        end,
+    walk_class_side(Class, After, [], #{}).
 
 %% Before the runtime is ready no class answers (`check_absent/2`).
 -spec superclasses_answer(atom()) -> boolean().
@@ -271,34 +290,43 @@ superclasses_answer(Superclass) ->
         beamtalk_superclass_chain:has_all_superclasses(Superclass) orelse
         not beamtalk_class_shadow_flags:is_ready().
 
-%% What a send of a selector will run that no class below `Class` answers.
--spec class_side_after(class_side() | gone, boolean()) ->
-    nobody | fun((atom(), module(), atom()) -> ok | term()).
-class_side_after(_Next, false) ->
-    nobody;
-class_side_after(#{module := Own, superclass := Superclass, selectors := Sels, funs := Funs}, true) ->
-    fun(Selector, Module, Fun) ->
-        case {lists:member(Selector, Funs), lists:member(Selector, Sels)} of
-            {true, _} -> class_fun;
-            {false, true} when Own =:= Module -> ok;
-            {false, true} -> {class_side, Own};
-            {false, false} -> inherited(Superclass, Selector, Module, Fun)
-        end
+%% `check/1` for a fact about a selector that no class below the one that changes defines. It asks what
+%% `beamtalk_class_shadow_flags:class_side_target/2` asks, of the row that is about to be written.
+-spec check_after(assumption(), class_side()) -> ok | term().
+check_after({class_side, _, Selector, Module, _}, Next) ->
+    #{module := Own, superclass := Superclass, selectors := Selectors, funs := Funs} = Next,
+    Starts =
+        beamtalk_class_dispatch:is_supervisor_start(Selector) andalso
+            beamtalk_supervisor:is_supervisor(Superclass),
+    case {lists:member(Selector, Funs), lists:member(Selector, Selectors)} of
+        _ when Starts -> supervisor_start;
+        {true, _} -> class_fun;
+        {false, true} when Own =:= Module -> ok;
+        {false, true} -> {class_side, Own};
+        {false, false} -> inherited(Superclass, Selector, Module)
     end.
 
--spec inherited(atom(), atom(), module(), atom()) -> ok | term().
-inherited(Superclass, Selector, Module, Fun) ->
-    case beamtalk_class_shadow_flags:class_side_target(Superclass, Selector) of
-        {Module, Fun} -> ok;
-        unknown when Superclass =/= none -> ok;
-        Other -> {class_side, Other}
+-spec inherited(atom(), atom(), module()) -> ok | term().
+inherited(Superclass, Selector, Module) ->
+    case beamtalk_class_dispatch:find_class_side_method_from_class(Selector, Superclass) of
+        {method, Definer, Module} ->
+            case beamtalk_class_dispatch:class_method_body(Definer, Selector) of
+                compiled -> ok;
+                _ -> class_fun
+            end;
+        Other ->
+            %% Before the runtime is ready a class above can be missing (`check_absent/2`).
+            case beamtalk_class_shadow_flags:is_ready() of
+                true -> {class_side, Other};
+                false -> ok
+            end
     end.
 
 %% `Below`: the modules of the classes from `Class` up to the one that changes, whose own methods
 %% still win. Not when that one goes: a class without all its superclasses answers nothing.
 -spec walk_class_side(
     atom(),
-    nobody | fun((atom(), module(), atom()) -> ok | term()),
+    nobody | fun((assumption()) -> ok | term()),
     [module()],
     #{atom() => true}
 ) -> ok.
@@ -306,18 +334,15 @@ walk_class_side(Class, _After, _Below, Seen) when is_map_key(Class, Seen) ->
     ok;
 walk_class_side(Class, After, Below, Seen) ->
     lists:foreach(
-        fun({_, {Selector, Module, Fun}}) ->
+        fun({_, {_, Module, _}} = Row) ->
+            Fact = assumption(Row),
             Now =
-                case After of
-                    nobody ->
-                        superclass_missing;
-                    _ ->
-                        case lists:member(Module, Below) of
-                            true -> ok;
-                            false -> After(Selector, Module, Fun)
-                        end
+                case After =/= nobody andalso lists:member(Module, Below) of
+                    true -> ok;
+                    false when After =:= nobody -> superclass_missing;
+                    false -> After(Fact)
                 end,
-            Now =:= ok orelse broken({class_side, Class, Selector, Module, Fun}, Now)
+            Now =:= ok orelse broken(Fact, Now)
         end,
         rows({class_side, Class})
     ),

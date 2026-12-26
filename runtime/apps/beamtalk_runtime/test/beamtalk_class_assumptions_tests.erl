@@ -49,6 +49,7 @@ facts_test_() ->
             {"a guard that can't be changed", fun stuck_guard/0},
             {"a rename that a guard cut short", fun stuck_rename/0},
             {"nothing is seen before the guard", fun nothing_early/0},
+            {"a class becomes a supervisor", fun becomes_supervisor/0},
             {"changes while callers run", {timeout, 30, fun races/0}}
         ]}}.
 
@@ -296,6 +297,26 @@ ends_registrar(Request) ->
     end,
     receive
         {'DOWN', Ref, process, Inside, _} -> ok
+    end.
+
+%% `supervise` starts the tree then, and no longer runs the class's own method.
+becomes_supervisor() ->
+    Made =
+        beamtalk_class_registry:class_exists('Supervisor') orelse
+            beamtalk_class_registrar:register('Supervisor', #{superclass => 'Object'}),
+    try
+        %% White-box: no class of the pool has a method `supervise`.
+        true = ets:delete(?FACTS, {class_side, ?B}),
+        true = ets:insert(?FACTS, {{class_side, ?B}, {supervise, bt6614_side_b, class_supervise}}),
+        Next = #{
+            module => bt6614_side_b, selectors => [supervise], funs => [], process_bound => [new]
+        },
+        ok = ?FACTS:class_side_changes(?B, Next#{superclass => 'Object'}),
+        ?assertNot(changed()),
+        ok = ?FACTS:class_side_changes(?B, Next#{superclass => 'Supervisor'}),
+        ?assert(changed())
+    after
+        Made =:= true orelse beamtalk_class_registrar:remove('Supervisor')
     end.
 
 %% The model checks this for its commands. It removes no class that has subclasses. Each fact alone:

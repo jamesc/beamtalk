@@ -227,10 +227,12 @@ holds({{getter, Class}, Selector}) ->
             #{slot_getters := Getters} = Module:'__beamtalk_meta'(),
             lists:member(Selector, Getters) orelse {false, Getters}
     end;
-holds({{class_side, Class}, {Selector, _, _}} = Fact) ->
+%% Where a method runs does not show in what it answers, so the look-up is asked too.
+holds({{class_side, Class}, {Selector, Module, Function}} = Fact) ->
     Expected = ?MODEL:run(?MODEL:ordinary(Class, Selector), Class, Selector),
-    case run_caller(Fact) of
-        Expected -> true;
+    case {run_caller(Fact), beamtalk_class_shadow_flags:class_side_target(Class, Selector)} of
+        {Expected, unknown} -> true;
+        {Expected, {Module, Function}} -> true;
         Other -> {false, {Other, Expected}}
     end.
 
