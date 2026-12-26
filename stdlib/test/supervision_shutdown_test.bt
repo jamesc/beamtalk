@@ -10,7 +10,9 @@
 // reason in the Ets table #bt3965Shutdown. Each test also records the exit
 // reason `onExit:` observes, so it can tell a clean stop (#shutdown) from a
 // kill (#killed). "Patient" fixtures allow 10 s, far more than the 200 ms the
-// child needs, so a slow CI machine cannot turn a clean stop into a kill.
+// child needs, so a slow CI machine cannot turn a clean stop into a kill. A
+// child that must be killed for overrunning is `gated` and its terminate: never
+// ends, so a slow machine cannot turn a kill into a clean stop either (BT-7174).
 //
 // Fixtures: stdlib/test/fixtures/bt3965*.bt
 
@@ -55,6 +57,10 @@ TestCase subclass: SupervisionShutdownTest
   // Start a pool child that records into the shared table.
   startIn: pool => (pool startChild: #{#tableName => #bt3965Shutdown}) unwrap
 
+  // Start a pool child whose terminate: never ends: nothing opens its gate.
+  startStuckIn: pool =>
+    (pool startChild: #{#tableName => #bt3965Shutdown, #gated => true}) unwrap
+
   // === SupervisionSpec withShutdown: ===
   testChildWithinShutdownTimeoutExitsCleanly =>
     sup := (Bt3965PatientSup supervise) unwrap
@@ -67,7 +73,7 @@ TestCase subclass: SupervisionShutdownTest
     sup := (Bt3965ImpatientSup supervise) unwrap
     child :: Bt3965SlowStopper := (sup which: Bt3965SlowStopper) unwrap
     self assert: (self exitReasonOf: child stoppingWith: [sup stop]) equals: #killed
-    // Killed 50 ms in, before its 200 ms terminate: could finish.
+    // Killed 50 ms in: its terminate: never got past the gate.
     self assert: (self table at: #terminated) equals: nil
 
   testBrutalKillSkipsTerminate =>
@@ -109,7 +115,7 @@ TestCase subclass: SupervisionShutdownTest
 
   testDynamicChildOverrunningChildShutdownIsKilled =>
     pool := (Bt3965ImpatientPool supervise) unwrap
-    child := self startIn: pool
+    child := self startStuckIn: pool
     self assert: (self exitReasonOf: child stoppingWith: [pool stop]) equals: #killed
     self assert: (self table at: #terminated) equals: nil
 
@@ -122,7 +128,7 @@ TestCase subclass: SupervisionShutdownTest
   testNilChildShutdownKeepsChildClassSpec =>
     // Bt3965CappedStopper's own supervisionSpec allows 50 ms.
     pool := (Bt3965DefaultPool supervise) unwrap
-    child := self startIn: pool
+    child := self startStuckIn: pool
     self assert: (self exitReasonOf: child stoppingWith: [pool stop]) equals: #killed
 
   testChildShutdownOverridesChildClassSpec =>

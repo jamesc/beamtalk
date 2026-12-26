@@ -121,9 +121,10 @@ TestCase subclass: ActorStopWithTest
   // finishes stopping in the background.
   testExternalStopWithOneMsTimeoutTimesOut =>
     table := Ets new: #stopWithOneMs type: #set
-    // Bt3965SlowStopper's terminate: sleeps ~200 ms.
-    actor := Bt3965SlowStopper spawnWith: #{#tableName => #stopWithOneMs}
+    // terminate: waits until the table holds #open.
+    actor := Bt3965SlowStopper spawnWith: #{#tableName => #stopWithOneMs, #gated => true}
     self should: [actor stopWith: #shutdown timeout: 1] raise: #timeout
+    table at: #open put: true
     Wait until: [actor isAlive not]
     self deny: actor isAlive
     self assert: (table at: #terminated) equals: #shutdown
