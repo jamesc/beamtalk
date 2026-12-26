@@ -737,11 +737,14 @@ run_node(Mods, Paths, Tag, Opts) ->
             none ->
                 {"", ""};
             {File, Beams} ->
+                %% In a file: Linux limits one argument, as `-eval` is, to 128 KiB.
+                List = filename:join(Dir, "cover-beams.term"),
+                ok = file:write_file(List, unicode:characters_to_binary(io_lib:format("~0tp.~n", [Beams]))),
                 {
                     io_lib:format(
-                        "{ok, _} = cover:start(), "
-                        "[] = [E || E <- cover:compile_beam(~p), element(1, E) =/= ok], ",
-                        [Beams]
+                        "{ok, [Beams]} = file:consult(~p), {ok, _} = cover:start(), "
+                        "[] = [E || E <- cover:compile_beam(Beams), element(1, E) =/= ok], ",
+                        [List]
                     ),
                     io_lib:format("ok = cover:export(~p), ", [File])
                 }

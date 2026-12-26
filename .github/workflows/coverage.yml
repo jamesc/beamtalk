@@ -275,6 +275,17 @@ jobs:
         if: failure()
         run: scripts/ci/dump-workspace-logs.sh
 
+      # node.log is a node's whole output; the step's own log has only its end.
+      - name: Upload the EUnit nodes' logs and files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-eunit-nodes
+          path: |
+            runtime/_build/isolation/groups-summary.md
+            runtime/_build/isolation/group_*/
+          if-no-files-found: warn
+
       - name: Erlang Coverage Summary
         id: erlang_coverage
         continue-on-error: true
