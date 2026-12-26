@@ -20,7 +20,7 @@
 //! detection and in-flight lock updates, so it keeps its own loop but shares
 //! the checkout-path step, [`dep_root_for_source`].
 
-use crate::dependencies::read_manifest_dependencies;
+use crate::dependencies::{Overrides, read_manifest_dependencies};
 use beamtalk_core::compilation::{DependencyMap, DependencySource};
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -262,8 +262,11 @@ pub struct WalkedDependency {
     pub name: String,
     /// Its checkout root.
     pub root: Utf8PathBuf,
-    /// How its declaring manifest requested it.
+    /// How its declaring manifest requested it, or the root package's
+    /// `[overrides]`.
     pub source: DependencySource,
+    /// Whether `source` is from `[overrides]`.
+    pub overridden: bool,
     /// Whether the root package declares it directly.
     pub is_direct: bool,
     /// For a transitive dependency, the chain of intermediate dependency
@@ -331,7 +334,8 @@ type Pending = (Utf8PathBuf, DependencyMap, Vec<String>, Option<Utf8PathBuf>);
 /// once, by name, the first time it is seen; [`WalkedDependency::named_by`] has
 /// the others who name it. Path dependencies resolve
 /// against the package that declared them; git and registry dependencies
-/// against `checkouts_dir`. Callers differ only in their [`WalkPolicy`].
+/// against `checkouts_dir`. The `[overrides]` of the package at `project_root`
+/// replace what the manifests say. Callers differ only in their [`WalkPolicy`].
 ///
 /// # Errors
 ///
@@ -346,6 +350,7 @@ pub fn walk_dependencies<P: WalkPolicy>(
         dependencies: Vec::new(),
         complete: true,
     };
+    let overrides = Overrides::read(project_root);
     let mut visited: HashSet<String> = HashSet::new();
     let mut named_by: HashMap<String, Vec<NamedBy>> = HashMap::new();
     let mut queue: VecDeque<Pending> =
@@ -360,22 +365,29 @@ pub fn walk_dependencies<P: WalkPolicy>(
             if !visited.insert(name.clone()) {
                 continue;
             }
-            let root =
-                match dep_root_for_source(&declaring_root, &name, &spec.source, checkouts_dir) {
-                    Ok(root) => root,
-                    Err(path) => {
-                        policy.non_utf8_path(&name, path)?;
-                        outcome.complete = false;
-                        continue;
-                    }
-                };
-            let child_scope = match &spec.source {
-                DependencySource::Path { .. } => fetched_scope.clone(),
+            let (source, base, scope) = match overrides.get(&name) {
+                Some(source) => (source, project_root, None),
+                None => (
+                    &spec.source,
+                    declaring_root.as_path(),
+                    fetched_scope.as_ref(),
+                ),
+            };
+            let root = match dep_root_for_source(base, &name, source, checkouts_dir) {
+                Ok(root) => root,
+                Err(path) => {
+                    policy.non_utf8_path(&name, path)?;
+                    outcome.complete = false;
+                    continue;
+                }
+            };
+            let child_scope = match source {
+                DependencySource::Path { .. } => scope.cloned(),
                 DependencySource::Git { .. } | DependencySource::Registry { .. } => {
                     Some(root.clone())
                 }
             };
-            if let (DependencySource::Path { .. }, Some(scope)) = (&spec.source, &fetched_scope)
+            if let (DependencySource::Path { .. }, Some(scope)) = (source, scope)
                 && !path_dep_within_checkout(scope, &root)
             {
                 // `beamtalk build` refuses this graph; never read the
@@ -399,9 +411,9 @@ pub fn walk_dependencies<P: WalkPolicy>(
                 queue.push_back((root.clone(), own.clone(), child_chain, child_scope));
             }
             outcome.dependencies.push(WalkedDependency {
-                name,
                 root,
-                source: spec.source,
+                source: source.clone(),
+                overridden: overrides.get(&name).is_some(),
                 is_direct,
                 via_chain: if is_direct {
                     Vec::new()
@@ -410,6 +422,7 @@ pub fn walk_dependencies<P: WalkPolicy>(
                 },
                 own_dependencies,
                 named_by: Vec::new(),
+                name,
             });
         }
     }

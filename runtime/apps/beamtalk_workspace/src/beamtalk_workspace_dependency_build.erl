@@ -14,7 +14,7 @@ them under the project's build lock, as `beamtalk build` does.
 -export([run/2, run/3]).
 
 -ifdef(TEST).
--export([raised/1]).
+-export([version_notes/1]).
 -endif.
 
 %% A dependency may have to be fetched and compiled from nothing.
@@ -24,8 +24,9 @@ them under the project's build lock, as `beamtalk build` does.
 
 -doc """
 Build the dependencies of the project at `ProjectPath` with the command `Cli`.
-`{ok, Raised}` has a line for each package that is now used in a higher version than
-before because another one needs it (ADR 0171), for the user to see.
+`{ok, Notes}` has the lines about versions for the user to see (ADR 0171): a package
+that is now used in a higher version because another one needs it, or in one that
+`[overrides]` sets against what another one needs.
 `{error, Output}` has the end of what the command printed, its stderr last, or why it
 has no answer. A build that takes too long is killed; without `beamtalk-exec` only its
 port is closed, and it ends when it next writes.
@@ -47,7 +48,7 @@ run(Cli, ProjectPath, TimeoutMs) ->
     %% Windows (BT-7118).
     case beamtalk_exec_port:run(Executable, [<<"deps">>, <<"build">>], Options) of
         {ok, 0, Stdout, Stderr} ->
-            {ok, raised(<<Stdout/binary, "\n", Stderr/binary>>)};
+            {ok, version_notes(<<Stdout/binary, "\n", Stderr/binary>>)};
         {ok, Status, Stdout, Stderr} ->
             failed(Status, tail(<<Stdout/binary, Stderr/binary>>));
         {error, timeout} ->
@@ -92,7 +93,7 @@ await_build(Port, Timer, Output) ->
         {Port, {data, Data}} ->
             await_build(Port, Timer, tail(<<Output/binary, Data/binary>>));
         {Port, {exit_status, 0}} ->
-            {ok, raised(Output)};
+            {ok, version_notes(Output)};
         {Port, {exit_status, Status}} ->
             failed(Status, Output);
         {timeout, Timer, dependency_build} ->
@@ -115,16 +116,19 @@ flush(Port, Timer) ->
     after 0 -> ok
     end.
 
-%% The lines about raised packages. Which these are is also in the fixture
-%% `dependency_raised_conformance.json`, which the test of the text in the command
+%% The lines about raised and overridden packages. Which these are is also in the fixture
+%% `dependency_version_notes_conformance.json`, which the test of the text in the command
 %% (`deps/graph.rs`) reads too.
--spec raised(binary()) -> [binary()].
-raised(Output) ->
+-spec version_notes(binary()) -> [binary()].
+version_notes(Output) ->
     Lines = binary:split(printable(Output), [<<"\n">>, <<"\r\n">>], [global]),
     [
         string:trim(Line)
      || Line <- Lines,
-        re:run(Line, <<"^  \\w+ [\\d.]+ -> [\\d.]+ \\(\\w+ \\S+ needs [\\d.]+\\)$">>) =/= nomatch
+        re:run(
+            Line,
+            <<"^  \\w+ [\\d.]+ (-> [\\d.]+ \\(\\w+ \\S+|\\(override; \\w+ \\S+) needs [\\d.]+(; .*)?\\)$">>
+        ) =/= nomatch
     ].
 
 %% What a failed build printed, or its exit status if it printed nothing.

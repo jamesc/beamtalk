@@ -408,8 +408,8 @@ fn lock_added_dependency(
         return Ok(());
     }
     relocked.lockfile.write(project_root)?;
-    for raised in &relocked.raised {
-        outln!("{raised}");
+    for line in relocked.notes.lines() {
+        outln!("{line}");
     }
     Ok(())
 }
@@ -671,6 +671,9 @@ struct Listed {
     /// Another package that needs the version that `beamtalk.toml` names, so
     /// that the line there changes nothing.
     also_needed_by: Option<Needs>,
+    /// Set when `[overrides]` says where the package comes from: who needs a
+    /// version that it does not get.
+    overridden: Option<Vec<super::graph::Needs>>,
 }
 
 /// A package that needs another one, and its version.
@@ -689,6 +692,9 @@ impl std::fmt::Display for Needs {
 impl Listed {
     /// Whether the version in use is not the one that `beamtalk.toml` names.
     fn note(&self) -> Option<String> {
+        if let Some(needs) = &self.overridden {
+            return Some(format!("({})", super::graph::override_note(needs)));
+        }
         let named_in = match &self.named_in {
             Some(by) => by.to_string(),
             None => "beamtalk.toml".to_string(),
@@ -704,7 +710,8 @@ impl Listed {
 }
 
 /// The project's dependencies, and after them the packages it does not name
-/// that are used in a higher version than another package asked for.
+/// that are overridden, or used in a higher version than another package asked
+/// for.
 fn listed(project_root: &Utf8Path, manifest: &manifest::ParsedManifest) -> Result<Vec<Listed>> {
     let graph = super::discover_all_dep_roots(project_root, manifest)?;
     let mut rows = Vec::new();
@@ -751,15 +758,24 @@ fn listed(project_root: &Utf8Path, manifest: &manifest::ParsedManifest) -> Resul
         let raised = named
             .as_ref()
             .is_some_and(|n| registry::compare_versions(n, &version).is_lt());
-        let raised_by = needs_used.clone().filter(|_| raised);
-        if own.is_none() && raised_by.is_none() {
+        let raised_by = needs_used.clone().filter(|_| raised && !dep.overridden);
+        let overridden = dep.overridden.then(|| {
+            needs
+                .iter()
+                .filter_map(|(asked, by)| {
+                    super::graph::Needs::unmet((&by.package, &by.version), asked, &version)
+                })
+                .collect()
+        });
+        if own.is_none() && raised_by.is_none() && overridden.is_none() {
             continue;
         }
         rows.push(Listed {
             name: name.to_string(),
-            source: own.unwrap_or(&dep.source).clone(),
+            source: dep.source.clone(),
             also_needed_by: needs_used
-                .filter(|_| own.is_some() && named.as_ref() == Some(&version)),
+                .filter(|_| own.is_some() && named.as_ref() == Some(&version) && !dep.overridden),
+            overridden,
             version,
             named,
             named_in,
@@ -895,6 +911,7 @@ fn dep_to_json(row: &Listed, lock_entry: Option<&LockEntry>) -> serde_json::Valu
         "direct": row.named_in.is_none(),
         "raised_by": row.raised_by.as_ref().map(|by| &by.package),
         "also_needed_by": row.also_needed_by.as_ref().map(|by| &by.package),
+        "overridden": row.overridden.is_some(),
     })
 }
 
@@ -1094,8 +1111,8 @@ fn relock(
             }
         }
     }
-    for raised in &relocked.raised {
-        outln!("{raised}");
+    for line in relocked.notes.lines() {
+        outln!("{line}");
     }
     Ok(())
 }
@@ -1149,6 +1166,7 @@ mod tests {
             named_in: None,
             raised_by: None,
             also_needed_by: None,
+            overridden: None,
         }
     }
 

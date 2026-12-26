@@ -6,9 +6,11 @@
 
 use super::cli::run_update;
 use super::fit::{self, Project, Versions};
+use super::graph::{Needs, Overridden, Raised};
 use super::lockfile::Lockfile;
 use super::shelf::{Shelf, dependencies};
 use super::update_tests::{Registry, locked_version, project, resolve, set_deps, try_resolve};
+use beamtalk_project::dependencies::Overrides;
 use camino::Utf8Path;
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,11 +26,22 @@ fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>>
 }
 
 fn choose_from(shelf: &mut Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>> {
+    choose_with(shelf, needs, "")
+}
+
+/// [`choose_from`] with `overrides` as the lines of `[overrides]`.
+fn choose_with(
+    shelf: &mut Shelf,
+    needs: &[&str],
+    overrides: &str,
+) -> Result<Versions, Box<fit::Clash>> {
+    let overrides = Overrides::parse(Some(&toml::from_str(overrides).unwrap())).unwrap();
     let dependencies = dependencies(needs);
     let project = Project {
         name: "app",
         root: Utf8Path::new("project"),
         dependencies: &dependencies,
+        overrides: &overrides,
         beamtalk: Some("0.11.0"),
     };
     let found = fit::resolve(&project, &Versions::new(), shelf).unwrap();
@@ -116,6 +129,33 @@ fn a_raised_version_that_needs_a_newer_beamtalk_is_the_doing_of_who_raised_it() 
     let clash = choose(shelf, &["http 0.4.0", "linear 0.1.6"]).unwrap_err();
     assert_eq!(clash.kind, fit::ClashKind::NeedsBeamtalk("0.12.0".into()));
     assert_eq!(clash.first.by(), Some(("linear", "0.1.6")));
+}
+
+#[test]
+fn an_override_wins_over_every_version_named() {
+    for (needs, http) in [
+        // Lower, higher, and of another series than what others name.
+        (["http 0.3.11", "linear 0.1.4"], "0.3.6"),
+        (["http 0.3.6", "linear 0.1.4"], "0.3.11"),
+        (["http 0.3.11", "linear 0.1.5"], "0.3.11"),
+        (["oauth 0.2.1", "linear 0.1.5"], "0.4.0"),
+    ] {
+        let line = format!("http = \"{http}\"");
+        let found = choose_with(&mut libraries(), &needs, &line).unwrap();
+        assert_eq!(found["http"], http, "{needs:?}");
+    }
+    // A copy on disk is not a version.
+    let line = "http = { path = \"../http\" }";
+    let needs = ["http 0.3.11", "linear 0.1.5"];
+    let found = choose_with(&mut libraries(), &needs, line).unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["linear"]);
+}
+
+#[test]
+fn an_override_that_needs_a_newer_beamtalk_clashes() {
+    let mut shelf = libraries().needing_beamtalk("http 0.3.11", "0.12.0");
+    let clash = choose_with(&mut shelf, &["linear 0.1.5"], "http = \"0.3.11\"").unwrap_err();
+    assert_eq!(clash.kind, fit::ClashKind::NeedsBeamtalk("0.12.0".into()));
 }
 
 /// The example of ADR 0171: `b` 0.1.0 with `c` 0.1.1 would do, and so would
@@ -302,30 +342,45 @@ fn registry() -> Registry {
 }
 
 /// A workspace picks these lines out of what `deps build` prints
-/// (`beamtalk_workspace_dependency_build:raised/1`), and its test reads the same
+/// (`beamtalk_workspace_dependency_build:version_notes/1`), and its test reads the same
 /// file.
 #[test]
-fn a_raised_line_reads_as_the_workspace_expects() {
+fn a_line_about_versions_reads_as_the_workspace_expects() {
     let path = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../runtime/apps/beamtalk_runtime/test/fixtures/dependency_raised_conformance.json",
+        "../../runtime/apps/beamtalk_runtime/test/fixtures/dependency_version_notes_conformance.json",
     );
     let cases: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    let mut raised_lines = 0;
+    let mut shown = 0;
     for case in cases.as_array().unwrap() {
-        if case["raised"] == true {
-            let text = |key: &str| case[key].as_str().unwrap().to_string();
-            let raised = super::graph::Raised {
+        if case["shown"] == false {
+            continue;
+        }
+        let text = |key: &str| case[key].as_str().unwrap().to_string();
+        let line = if let Some(needs) = case["needs"].as_array() {
+            let needs = needs.iter().map(|need| {
+                let part = |at: usize| need[at].as_str().unwrap();
+                Needs::unmet((part(0), part(1)), part(2), &text("version")).unwrap()
+            });
+            Overridden {
+                name: text("name"),
+                version: text("version"),
+                needs: needs.collect(),
+            }
+            .to_string()
+        } else {
+            Raised {
                 name: text("name"),
                 from: text("from"),
                 to: text("to"),
                 by: (text("by"), text("by_version")),
-            };
-            assert_eq!(raised.to_string(), text("line"));
-            raised_lines += 1;
-        }
+            }
+            .to_string()
+        };
+        assert_eq!(line, text("line"));
+        shown += 1;
     }
-    assert!(raised_lines > 1);
+    assert_eq!(shown, 4);
 }
 
 fn checked_out(root: &Utf8Path, name: &str) -> String {

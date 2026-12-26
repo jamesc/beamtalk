@@ -34,6 +34,7 @@ mod cli_dep_without_sources;
 mod cli_deps_add;
 mod cli_deps_build;
 mod cli_deps_outdated;
+mod cli_deps_overrides;
 mod cli_deps_raised;
 mod cli_deps_upgrade;
 mod cli_doc;

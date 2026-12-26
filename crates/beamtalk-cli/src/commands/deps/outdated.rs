@@ -71,6 +71,9 @@ pub struct Row {
     /// The highest version in the index (registry dependencies only).
     pub latest: Option<String>,
     pub status: Status,
+    /// Whether `[overrides]` says where it comes from. Then it is not checked:
+    /// its line in `[dependencies]` has no effect.
+    pub overridden: bool,
     /// What `deps upgrade` would do; `None` when nothing is outdated or it
     /// could not be found out ([`run`] fills it in).
     pub(super) step: Option<Step>,
@@ -105,8 +108,9 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     let manifest = manifest::parse_manifest_full(&project_root.join("beamtalk.toml"))?;
     let has_registry_dep = manifest
         .dependencies
-        .values()
-        .any(|spec| matches!(spec.source, DependencySource::Registry { .. }));
+        .iter()
+        .filter(|(name, _)| manifest.overrides.get(name).is_none())
+        .any(|(_, spec)| matches!(spec.source, DependencySource::Registry { .. }));
 
     let location =
         registry::resolve_registry_location(env, project_root, manifest.registry.as_ref());
@@ -125,12 +129,23 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
 
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
     let graph = super::discover_all_dep_roots(project_root, &manifest)?;
-    // Whether every manifest is there to say which versions it names.
-    let all_read = graph
-        .iter()
-        .all(|dep| dep.root.join("beamtalk.toml").is_file());
+    // Whether every manifest is there to say which versions it names, and is
+    // the one that was locked.
+    let all_read = graph.iter().all(|dep| {
+        dep.root.join("beamtalk.toml").is_file()
+            && lockfile.get(&dep.name).is_none_or(|entry| {
+                super::git::verify_checkout(&dep.name, &dep.root, &entry.resolved_sha)
+            })
+    });
     let mut rows = Vec::new();
     for (name, spec) in &manifest.dependencies {
+        if let Some(source) = manifest.overrides.get(name) {
+            rows.push(Row {
+                overridden: true,
+                ..not_checked(name, upgrade::source_kind(source))
+            });
+            continue;
+        }
         let row = match &spec.source {
             DependencySource::Path { .. } => not_checked(name, "path"),
             DependencySource::Git { .. } => not_checked(name, "git"),
@@ -174,6 +189,7 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                     in_use: Some(in_use.to_string()),
                     latest: Some(latest),
                     status,
+                    overridden: false,
                     step: None,
                 }
             }
@@ -207,6 +223,7 @@ fn not_checked(name: &str, source: &'static str) -> Row {
         in_use: None,
         latest: None,
         status: Status::NotChecked,
+        overridden: false,
         step: None,
     }
 }
@@ -219,7 +236,7 @@ fn add_steps(env: &Env, project_root: &Utf8Path, rows: &mut [Row]) {
         manifest::parse_manifest_full(&project_root.join("beamtalk.toml")).and_then(|root| {
             let selected = rows
                 .iter()
-                .filter(|row| row.source == "registry")
+                .filter(|row| row.status != Status::NotChecked)
                 .map(|row| row.name.clone())
                 .collect();
             upgrade::plan(
@@ -268,6 +285,7 @@ pub fn to_json(rows: &[Row]) -> serde_json::Value {
                     "in_use": r.in_use,
                     "latest": r.latest,
                     "status": r.status.as_str(),
+                    "overridden": r.overridden,
                     "available": r.available(),
                     "held_by": r.held().and_then(|h| h.by.as_ref()),
                     "held_reason": r.held().map(|h| &h.reason),
@@ -307,6 +325,7 @@ pub fn to_text(rows: &[Row]) -> String {
                     }
                     _ => format!("{p}  (up to date)"),
                 },
+                _ if r.overridden => "not checked (override)".to_string(),
                 _ => format!("not checked ({} dependency)", r.source),
             };
             format!("  {:<width$}  {detail}", r.name)

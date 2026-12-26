@@ -238,7 +238,9 @@ When another package needs a higher version than `beamtalk.toml` says, the row h
   catalina   0.2.12  (registry: … tag: v0.2.12 @ 5d2f1aa)  (mint 0.2.2 says 0.2.11; raised by buccaneer 0.1.15)
 ```
 
-Such a line in `beamtalk.toml` is needed all the same if your own code uses the package's classes (see [Transitive Dependencies](#transitive-dependencies)).
+A package in [`[overrides]`](#overriding-a-version) is listed with `(override)`, and with who needs another version.
+
+A line that changes nothing is needed all the same if your own code uses the package's classes (see [Transitive Dependencies](#transitive-dependencies)).
 
 ### Updating Dependencies
 
@@ -273,7 +275,7 @@ Updated beamtalk.toml and beamtalk.lock.
 - **A new series** is a step such as 0.3 to 0.4, or 1 to 2, which may break your code. It is taken like any other, and marked. To leave such a package where it is, name the others.
 - **Versions never go down.** If the versions you have do not fit together, `deps upgrade` repairs that when newer ones do; otherwise it says which two requirements disagree.
 - **A release that needs a newer Beamtalk** (`min-beamtalk`), directly or through a package it uses, is not taken, and the output says so.
-- **Git, path and native dependencies are not touched**, but their requirements count: a release that does not fit them is held back.
+- **Git, path, native and [overridden](#overriding-a-version) dependencies are not touched**, but their requirements count: a release that does not fit them is held back.
 - **Only the versions change in `beamtalk.toml`**; comments, order and formatting stay. The manifest and the lockfile change together: if anything fails, neither does, and if the command is killed halfway through writing, the next build or `deps` command finishes the change.
 
 It refreshes the registry index and reads the `beamtalk.toml` of the releases in question from the packages' repositories, without building anything. The exit status is `0`, also when there was nothing to upgrade, `1` for a failure and `2` for a usage error. `--format json` prints [one JSON array](cli-json-output.md#beamtalk-deps-upgrade---format-json).
@@ -306,7 +308,7 @@ Run `beamtalk deps upgrade` to take the newest versions that fit together.
 
 If a newer release does not fit the other dependencies yet, the line says which package holds it back: `http  0.3.6 -> 0.5.0  (outdated)  0.4.1 can be taken, 0.5.0 not yet: linear 0.1.5 needs 0.4.0`. Finding that out reads the packages' repositories; when one cannot be reached, a warning on stderr says so and the rest of the report is the same.
 
-Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written; [`beamtalk deps upgrade`](#upgrading-dependencies) takes the releases. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
+Git, path and [overridden](#overriding-a-version) dependencies are listed as "not checked". Nothing is written; [`beamtalk deps upgrade`](#upgrading-dependencies) takes the releases. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
 
 ### Dependency bump bot
 
@@ -800,7 +802,7 @@ A package is in a project only once, at one version, also when several packages 
 | `http = "0.4.0"` | `http = "0.4.1"` | 0.4.1 |
 | `http = "0.4.2"` | `http = "0.4.1"` | 0.4.2 |
 | not named | `http = "0.4.1"` | 0.4.1 |
-| `http = "0.3.11"` | `http = "0.4.1"` | an error: 0.3 and 0.4 are different series |
+| `http = "0.3.11"` | `http = "0.4.1"` | an error: 0.3 and 0.4 are different series ([an override](#overriding-a-version) gets past it) |
 
 - **Only versions that somebody names are used.** A newer release changes nothing until a `beamtalk.toml` names it, so the same manifests give the same versions today and next year.
 - **Your own version can be raised, never lowered.** When a build raises one it says so once: `http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)`. `beamtalk.toml` is not changed; `deps list` shows the version in use. A sync of a running workspace that brings in a raised package has the same line in its warnings.
@@ -810,6 +812,25 @@ A package is in a project only once, at one version, also when several packages 
 - **Git and path dependencies have no series.** Everybody has to name the same repository and reference, or the same path.
 
 **If you publish a package,** this is a promise you make: a user of 0.4.0 can get 0.4.1 without asking for it. A release that can break code needs a new series: 0.4 to 0.5, or 1.x to 2.0. Moving one of your own dependencies to a new series is such a change when your users also use that dependency. To say that your package needs a fix in a dependency, name the version that has it.
+
+### Overriding a Version
+
+When the version that is used breaks your project, or you want to try a local copy of a package that others in the graph depend on, name it in `[overrides]`:
+
+```toml
+[overrides]
+http = "0.4.0"                         # not 0.4.1, although linear asks for it
+buccaneer = { path = "../buccaneer" }  # a local copy, for the whole graph
+```
+
+An entry is written like one in `[dependencies]`: an exact registry version, a path or a git repository. A path starts at your project's directory.
+
+- **An override always wins.** It replaces what every `beamtalk.toml` in the graph says about that package, also your own, and also when the versions are of different series. That can build something that does not work, so a build that resolves the versions says when a package does not get what it asks for: `http 0.3.11 (override; linear 0.1.5 needs 0.4.0)`.
+- **`min-beamtalk` is still checked**, since such a package does not run at all.
+- **It counts only in the project being built.** The `[overrides]` of a dependency have no effect, so the users of your package do not get yours.
+- **The package has to be in the graph.** An override that nothing uses is an error: a typo, or left over.
+
+`deps list` marks an overridden package. `deps outdated` and `deps upgrade` leave it alone, as its line in `[dependencies]` has no effect. Beamtalk 0.10 and older refuse a project with this table (`unknown field`).
 
 [ADR 0171](ADR/0171-registry-pin-is-a-lower-bound.md) has the reasons.
 

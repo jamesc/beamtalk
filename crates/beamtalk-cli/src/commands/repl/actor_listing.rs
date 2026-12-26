@@ -252,12 +252,10 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("did not give it"), "{lines:?}");
         assert_eq!(lines[1], "  Worker ×2");
-        // The session opened for the tree is closed, by id.
+        // The session opened for the tree is closed, not the shell's own.
+        assert_eq!(client.session_id(), Some("sess-test"));
         let closed = closed.lock().expect("log").clone();
-        assert!(
-            matches!(closed.as_slice(), [Value::String(_)]),
-            "{closed:?}"
-        );
+        assert_eq!(closed, [json!("sess-test-2")]);
         let again = client
             .send_request(&RequestBuilder::actors())
             .expect("actors");

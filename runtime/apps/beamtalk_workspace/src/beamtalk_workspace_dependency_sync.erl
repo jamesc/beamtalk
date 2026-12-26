@@ -134,10 +134,10 @@ build_if_changed(ProjectPath) ->
 
 -spec build_if_changed(file:filename(), non_neg_integer(), [binary()]) ->
     {ok, beamtalk_compiler:dependency_state(), [binary()]} | {error, #beamtalk_error{}}.
-build_if_changed(ProjectPath, Attempts, Raised) ->
+build_if_changed(ProjectPath, Attempts, Notes) ->
     case beamtalk_compiler:dependency_state(beamtalk_native_text:from_native(ProjectPath)) of
         {ok, #{current := true} = State} ->
-            {ok, State, Raised};
+            {ok, State, Notes};
         {ok, #{current := false}} when Attempts =:= 0 ->
             {error,
                 build_error(
@@ -148,7 +148,7 @@ build_if_changed(ProjectPath, Attempts, Raised) ->
         {ok, #{current := false}} ->
             ok = load_all_previous(ProjectPath),
             case build(ProjectPath) of
-                {ok, More} -> build_if_changed(ProjectPath, Attempts - 1, Raised ++ More);
+                {ok, More} -> build_if_changed(ProjectPath, Attempts - 1, Notes ++ More);
                 {error, _} = Error -> Error
             end;
         {error, Reason, Detail} ->
@@ -160,7 +160,7 @@ build_if_changed(ProjectPath, Attempts, Raised) ->
                 dependencies => built_dependencies(ProjectPath),
                 packages => []
             },
-            {ok, State, Raised}
+            {ok, State, Notes}
     end.
 
 -spec log_no_state(string(), atom(), binary()) -> ok.
@@ -251,8 +251,8 @@ build(ProjectPath) ->
                 domain => [beamtalk, runtime]
             }),
             case beamtalk_workspace_dependency_build:run(Cli, ProjectPath) of
-                {ok, Raised} ->
-                    {ok, Raised};
+                {ok, Notes} ->
+                    {ok, Notes};
                 {error, Output} ->
                     {error,
                         build_error(

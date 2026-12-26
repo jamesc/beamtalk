@@ -2671,7 +2671,8 @@ fn e2e_sync_reports_a_raised_dependency() {
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let warnings = format!("{:?}", response.warning_entries());
     assert!(
-        warnings.contains("Dependency raised: raised 0.1.0 -> 0.1.1 (e2e_high 0.1.0 needs 0.1.1)"),
+        warnings
+            .contains("Dependency versions: raised 0.1.0 -> 0.1.1 (e2e_high 0.1.0 needs 0.1.1)"),
         "{warnings}"
     );
     assert_eq!(client.eval("c version").unwrap(), "2");
@@ -2680,7 +2681,25 @@ fn e2e_sync_reports_a_raised_dependency() {
     // It is said once.
     let response = client.send_op(&load).expect("sync again");
     let warnings = format!("{:?}", response.warning_entries());
-    assert!(!warnings.contains("Dependency raised"), "{warnings}");
+    assert!(!warnings.contains("Dependency versions"), "{warnings}");
+
+    // An override takes the running workspace back.
+    let manifest = std::fs::read_to_string(app.join("beamtalk.toml")).expect("manifest");
+    std::fs::write(
+        app.join("beamtalk.toml"),
+        format!("{manifest}\n[overrides]\nraised = \"0.1.0\"\n"),
+    )
+    .expect("write manifest");
+    let response = client.send_op(&load).expect("sync with an override");
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let warnings = format!("{:?}", response.warning_entries());
+    assert!(
+        warnings
+            .contains("Dependency versions: raised 0.1.0 (override; e2e_high 0.1.0 needs 0.1.1)"),
+        "{warnings}"
+    );
+    assert_eq!(client.eval("c version").unwrap(), "1");
+    assert_eq!(client.eval("c increment").unwrap(), "3");
 }
 
 /// BT-6949: two dependencies with a protocol of the same name. Every user has the

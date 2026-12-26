@@ -317,6 +317,10 @@ pub(super) fn plan(
     let index_root = registry::ensure_index(env, &location, project_root, refresh)?;
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
     let resolved = pins.iter().all(|(name, version)| {
+        // The lockfile has the override.
+        if root.overrides.get(name).is_some() {
+            return true;
+        }
         lockfile
             .get(name)
             .and_then(|entry| entry.registry_version.as_ref())
@@ -381,6 +385,7 @@ pub(super) fn plan(
         name: &root.package.name,
         root: project_root,
         dependencies: &root.dependencies,
+        overrides: &root.overrides,
         beamtalk: running,
     };
     // Nothing newer, and the lockfile shows that the pins fit: no need to read
@@ -454,7 +459,10 @@ fn set_versions(content: &str, versions: &Pins) -> Result<String> {
 struct Row {
     name: String,
     source: &'static str,
-    /// `None` for a git or path dependency.
+    /// Whether `[overrides]` says where it comes from, so that moving the line
+    /// in `[dependencies]` would change nothing.
+    overridden: bool,
+    /// `None` for a git, path or overridden dependency.
     step: Option<Step>,
 }
 
@@ -469,7 +477,7 @@ impl Row {
     }
 }
 
-fn source_kind(source: &DependencySource) -> &'static str {
+pub(super) fn source_kind(source: &DependencySource) -> &'static str {
     match source {
         DependencySource::Registry { .. } => "registry",
         DependencySource::Git { .. } => "git",
@@ -481,9 +489,18 @@ fn source_kind(source: &DependencySource) -> &'static str {
 /// a registry dependency.
 fn select(root: &ParsedManifest, lock: &Lockfile, names: &[String]) -> Result<BTreeSet<String>> {
     if names.is_empty() {
-        return Ok(registry_pins(&root.dependencies).into_keys().collect());
+        return Ok(registry_pins(&root.dependencies)
+            .into_keys()
+            .filter(|name| root.overrides.get(name).is_none())
+            .collect());
     }
     for name in names {
+        if root.overrides.get(name).is_some() && root.dependencies.contains_key(name) {
+            miette::bail!(
+                "Dependency '{name}' is overridden, so its line in [dependencies] has no effect. \
+                 Change or remove its entry in [overrides] first."
+            );
+        }
         match root.dependencies.get(name).map(|spec| &spec.source) {
             Some(DependencySource::Registry { .. }) => {}
             Some(DependencySource::Git { .. }) => miette::bail!(
@@ -548,13 +565,14 @@ pub fn run(
         .filter(|(name, _)| names.is_empty() || selected.contains(*name))
         .map(|(name, spec)| Row {
             name: name.clone(),
-            source: source_kind(&spec.source),
+            source: source_kind(root.overrides.get(name).unwrap_or(&spec.source)),
+            overridden: root.overrides.get(name).is_some(),
             step: steps.remove(name),
         })
         .collect();
 
-    let raised = if dry_run || moved.is_empty() {
-        Vec::new()
+    let resolved = if dry_run || moved.is_empty() {
+        graph::Notes::default()
     } else {
         write_upgrade(env, project_root, &content, &moved)?
     };
@@ -563,9 +581,9 @@ pub fn run(
         OutputFormat::Json => outln!("{}", to_json(&rows)),
         OutputFormat::Text => outln!("{}", to_text(&rows)),
     }
-    if !raised.is_empty() {
-        let lines: Vec<String> = raised.iter().map(ToString::to_string).collect();
-        let text = format!("\nAlso raised:\n{}", lines.join("\n"));
+    let lines: Vec<String> = resolved.lines().collect();
+    if !lines.is_empty() {
+        let text = format!("\nIn the rest of the graph:\n{}", lines.join("\n"));
         match format {
             OutputFormat::Json => errln!("{text}"),
             OutputFormat::Text => outln!("{text}"),
@@ -583,13 +601,13 @@ pub fn run(
 
 /// Resolve the graph with the new versions as a build would, then replace both
 /// files. Until the last step nothing but `_build/deps/` has changed, which a
-/// build puts right by itself. Returns what other packages raised beyond that.
+/// build puts right by itself. Returns what else there is to say about the versions.
 fn write_upgrade(
     env: &Env,
     project_root: &Utf8Path,
     content: &str,
     moved: &Pins,
-) -> Result<Vec<graph::Raised>> {
+) -> Result<graph::Notes> {
     let manifest_path = project_root.join("beamtalk.toml");
     let edited = set_versions(content, moved)?;
     let root = manifest::parse_manifest_text(&edited, &manifest_path)
@@ -603,7 +621,7 @@ fn write_upgrade(
     let relocked = graph::relock_dependency_graph(env, project_root, &root, &Unlock::Prune)
         .wrap_err("The new versions could not be resolved; beamtalk.toml and beamtalk.lock were left unchanged")?;
     pending_edit::replace_both(project_root, content, edited, relocked.lockfile.serialize())?;
-    Ok(relocked.raised)
+    Ok(relocked.notes)
 }
 
 /// The `--format json` document: one array, one object per dependency. Schema:
@@ -620,6 +638,7 @@ fn to_json(rows: &[Row]) -> serde_json::Value {
                 "to": step.map(|s| &s.to),
                 "latest": step.map(|s| &s.latest),
                 "status": row.status(),
+                "overridden": row.overridden,
                 "new_series": step.is_some_and(|s| fit::is_new_series(&s.from, &s.to)),
                 "held_by": held.and_then(|h| h.by.as_ref()),
                 "held_reason": held.map(|h| &h.reason),
@@ -635,6 +654,7 @@ fn to_text(rows: &[Row]) -> String {
     let versions = |row: &Row| match &row.step {
         Some(step) if step.from != step.to => format!("{} -> {}", step.from, step.to),
         Some(step) => step.from.clone(),
+        None if row.overridden => "not touched (override)".to_string(),
         None => format!("not touched ({} dependency)", row.source),
     };
     let name_width = rows.iter().map(|r| r.name.len()).max().unwrap_or(0);

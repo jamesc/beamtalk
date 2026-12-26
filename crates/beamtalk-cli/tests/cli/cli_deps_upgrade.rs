@@ -94,13 +94,13 @@ fn json_is_one_array_on_stdout_with_a_fixed_shape() {
         json,
         serde_json::json!([
             { "name": "http", "source": "registry", "from": "0.3.6", "to": "0.4.0",
-              "latest": "0.5.0", "status": "upgraded", "new_series": true,
+              "latest": "0.5.0", "status": "upgraded", "overridden": false, "new_series": true,
               "held_by": "linear", "held_reason": "linear 0.1.5 needs 0.4.0" },
             { "name": "linear", "source": "registry", "from": "0.1.3", "to": "0.1.5",
-              "latest": "0.1.5", "status": "upgraded", "new_series": false,
+              "latest": "0.1.5", "status": "upgraded", "overridden": false, "new_series": false,
               "held_by": null, "held_reason": null },
             { "name": "local", "source": "path", "from": null, "to": null,
-              "latest": null, "status": "not_checked", "new_series": false,
+              "latest": null, "status": "not_checked", "overridden": false, "new_series": false,
               "held_by": null, "held_reason": null },
         ])
     );

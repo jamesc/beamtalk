@@ -28,6 +28,7 @@
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
 use beamtalk_process::errln;
+use beamtalk_project::dependencies::Overrides;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use std::collections::BTreeMap;
@@ -90,6 +91,7 @@ pub fn resolve_dependency_graph(
 
     let root_manifest = manifest::parse_manifest_full(&manifest_path)?;
     if root_manifest.dependencies.is_empty() {
+        check_overrides_used(&root_manifest.overrides, |_| false)?;
         return Ok(Vec::new());
     }
 
@@ -100,7 +102,7 @@ pub fn resolve_dependency_graph(
     let Discovered {
         graph,
         new_lock_entries,
-        raised,
+        notes,
     } = discover_dependency_graph(env, project_root, &root_manifest, &lockfile, &lockfile)?;
     // Update lockfile with any newly resolved git/registry deps
     if !new_lock_entries.is_empty() {
@@ -114,8 +116,8 @@ pub fn resolve_dependency_graph(
     let resolved = compile_graph(project_root, &root_manifest, &graph, options);
     // After what the compiler prints, since a workspace keeps only the end of
     // it; also when it failed, as the lockfile has the versions now.
-    for raised in &raised {
-        errln!("{raised}");
+    for line in notes.lines() {
+        errln!("{line}");
     }
     resolved
 }
@@ -197,7 +199,7 @@ struct Discovered {
     graph: BTreeMap<String, DepNode>,
     /// The lock entries produced along the way.
     new_lock_entries: Vec<LockEntry>,
-    raised: Vec<Raised>,
+    notes: Notes,
 }
 
 /// A package that is used in a higher version than before, or than
@@ -216,6 +218,94 @@ impl std::fmt::Display for Raised {
         let Self { name, from, to, by } = self;
         write!(f, "  {name} {from} -> {to} ({} {} needs {to})", by.0, by.1)
     }
+}
+
+/// A package that needs a version of an overridden one that it does not get.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Needs {
+    by: (String, String),
+    version: String,
+}
+
+impl Needs {
+    /// The need of `by`, which names `asked`, unless `used` meets it.
+    pub(super) fn unmet(by: (&str, &str), asked: &str, used: &str) -> Option<Self> {
+        let met = compare_versions(used, asked).is_ge() && !fit::is_new_series(asked, used);
+        (!met).then(|| Self {
+            by: (by.0.to_string(), by.1.to_string()),
+            version: asked.to_string(),
+        })
+    }
+}
+
+impl std::fmt::Display for Needs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} needs {}", self.by.0, self.by.1, self.version)
+    }
+}
+
+/// A package whose version `[overrides]` sets, against what others need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Overridden {
+    pub name: String,
+    pub version: String,
+    pub needs: Vec<Needs>,
+}
+
+impl std::fmt::Display for Overridden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "  {} {} ({})",
+            self.name,
+            self.version,
+            override_note(&self.needs)
+        )
+    }
+}
+
+/// `override; linear 0.1.5 needs 0.4.0`
+pub(super) fn override_note(needs: &[Needs]) -> String {
+    std::iter::once("override".to_string())
+        .chain(needs.iter().map(ToString::to_string))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What the user is told about the versions of a resolve.
+#[derive(Debug, Default)]
+pub(crate) struct Notes {
+    pub raised: Vec<Raised>,
+    pub overridden: Vec<Overridden>,
+}
+
+impl Notes {
+    /// Every note, a line each.
+    pub(crate) fn lines(&self) -> impl Iterator<Item = String> {
+        let raised = self.raised.iter().map(ToString::to_string);
+        raised.chain(self.overridden.iter().map(ToString::to_string))
+    }
+}
+
+/// Fail when `[overrides]` names a package that is not in the graph: a typo, or
+/// left over.
+pub(crate) fn check_overrides_used(
+    overrides: &Overrides,
+    in_graph: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let unused: Vec<String> = overrides
+        .iter()
+        .filter(|(name, _)| !in_graph(name))
+        .map(|(name, _)| format!("'{name}'"))
+        .collect();
+    if unused.is_empty() {
+        return Ok(());
+    }
+    miette::bail!(
+        "[overrides] in beamtalk.toml has {}, but neither the project nor any of its \
+         dependencies depends on it. Correct the name, or remove the entry.",
+        unused.join(", ")
+    )
 }
 
 /// Walk the root manifest's dependency graph against `lockfile`, fetching
@@ -302,11 +392,16 @@ fn registry_versions(lockfile: &Lockfile, identity: &str) -> Versions {
 fn discover_with<'a>(
     env: &Env,
     project_root: &'a Utf8Path,
-    root_manifest: &ParsedManifest,
+    root_manifest: &'a ParsedManifest,
     lockfile: &'a Lockfile,
-    chosen: Versions,
+    mut chosen: Versions,
 ) -> (DiscoveryContext<'a>, Result<()>) {
     let root_name = root_manifest.package.name.clone();
+    for (name, source) in root_manifest.overrides.iter() {
+        if let DependencySource::Registry { version } = source {
+            chosen.insert(name.to_string(), version.clone());
+        }
+    }
     // Newly resolved git/registry deps are collected so we can update the lockfile.
     let mut ctx = DiscoveryContext {
         sources: BTreeMap::new(),
@@ -328,6 +423,8 @@ fn discover_with<'a>(
         chosen,
         used: Versions::new(),
         named: BTreeMap::new(),
+        overrides: &root_manifest.overrides,
+        asked: BTreeMap::new(),
     };
     let walked = discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None);
     (ctx, walked)
@@ -356,6 +453,7 @@ fn choose_versions(
         name: &root_manifest.package.name,
         root: ctx.project_root,
         dependencies: &root_manifest.dependencies,
+        overrides: &root_manifest.overrides,
         beamtalk: None,
     };
     fit::resolve(&project, &Versions::new(), &mut manifests)
@@ -389,11 +487,15 @@ fn accept(
             bail_series(root_manifest, name, named)?;
         }
     }
-    let raised = ctx.raised(root_manifest, previous);
+    check_overrides_used(ctx.overrides, |name| ctx.graph.contains_key(name))?;
+    let notes = Notes {
+        raised: ctx.raised(root_manifest, previous),
+        overridden: ctx.overridden().collect(),
+    };
     Ok(Discovered {
         graph: ctx.graph,
         new_lock_entries: ctx.new_lock_entries,
-        raised,
+        notes,
     })
 }
 
@@ -429,7 +531,8 @@ fn bail_series(root_manifest: &ParsedManifest, name: &str, named: &[Requirer]) -
     };
     miette::bail!(
         "Version conflict for dependency '{name}':\n  {}\n\n\
-         These series are not compatible, and a package can be in the graph only once. {way_out}",
+         These series are not compatible, and a package can be in the graph only once. {way_out} \
+         An entry in [overrides] uses one version anyway.",
         needs.join("\n  ")
     )
 }
@@ -458,7 +561,8 @@ fn bail_circle(around: &[fit::InCircle]) -> Result<()> {
     };
     miette::bail!(
         "Circular dependency detected: {}\n  \
-         A package cannot depend on itself, directly or transitively.{looked_at}",
+         A package cannot depend on itself, directly or transitively.{looked_at}\n  \
+         An entry in [overrides] can put another version of one of them in its place.",
         fit::way_round(around)
     )
 }
@@ -490,8 +594,8 @@ pub(crate) struct Relocked {
     pub lockfile: Lockfile,
     /// Names the root manifest reaches, direct and transitive.
     pub reachable: std::collections::BTreeSet<String>,
-    /// What is used in a higher version than before.
-    pub raised: Vec<Raised>,
+    /// What to tell the user about the versions.
+    pub notes: Notes,
 }
 
 /// Re-resolve part of the dependency graph for `beamtalk deps update`
@@ -549,7 +653,7 @@ pub(crate) fn relock_dependency_graph(
     let Discovered {
         graph,
         new_lock_entries,
-        raised,
+        notes,
     } = discover_dependency_graph(env, project_root, root_manifest, &lockfile, &previous)?;
     for entry in new_lock_entries {
         lockfile.insert(entry);
@@ -564,7 +668,7 @@ pub(crate) fn relock_dependency_graph(
     Ok(Relocked {
         lockfile,
         reachable,
-        raised,
+        notes,
     })
 }
 
@@ -578,13 +682,20 @@ fn locked_subtree(
     roots: &[&str],
 ) -> std::collections::BTreeSet<String> {
     let layout = beamtalk_core::build_layout::BuildLayout::new(project_root);
+    let dir_of = |parent: &Utf8Path, name: &str, source: &DependencySource| match root_manifest
+        .overrides
+        .get(name)
+    {
+        Some(source) => dependency_dir(project_root, &layout, name, source),
+        None => dependency_dir(parent, &layout, name, source),
+    };
     let mut seen = std::collections::BTreeSet::new();
     let mut stack: Vec<(String, Utf8PathBuf)> = Vec::new();
     for name in roots {
         if let Some(spec) = root_manifest.dependencies.get(*name) {
             stack.push((
                 (*name).to_string(),
-                dependency_dir(project_root, &layout, name, &spec.source),
+                dir_of(project_root, name, &spec.source),
             ));
         }
     }
@@ -598,10 +709,7 @@ fn locked_subtree(
             continue;
         };
         for (dep_name, spec) in &manifest.dependencies {
-            stack.push((
-                dep_name.clone(),
-                dependency_dir(&dir, &layout, dep_name, &spec.source),
-            ));
+            stack.push((dep_name.clone(), dir_of(&dir, dep_name, &spec.source)));
         }
     }
     seen
@@ -712,6 +820,11 @@ struct DiscoveryContext<'a> {
     used: Versions,
     /// Everyone who names a package from the registry.
     named: BTreeMap<String, Vec<Requirer>>,
+    /// The project's `[overrides]`.
+    overrides: &'a Overrides,
+    /// Everyone who names an overridden package from the registry, with the
+    /// version in the manifest.
+    asked: BTreeMap<String, Vec<Requirer>>,
 }
 
 impl DiscoveryContext<'_> {
@@ -729,9 +842,8 @@ impl DiscoveryContext<'_> {
         })
     }
 
-    /// Note that the package on top of the stack names `version` of `dep_name`,
-    /// and return the version to use.
-    fn name_version(&mut self, dep_name: &str, version: &str) -> String {
+    /// The package on top of the stack, which names `version` of another one.
+    fn requirer(&self, version: &str) -> Requirer {
         let chain = self.discovery_stack[1..]
             .iter()
             .map(|name| {
@@ -739,13 +851,48 @@ impl DiscoveryContext<'_> {
                 (name.clone(), version.unwrap_or_default())
             })
             .collect();
+        Requirer {
+            chain,
+            names: SourceId::Registry(version.to_string()),
+        }
+    }
+
+    /// Note what the package on top of the stack says about `dep_name`, which
+    /// is overridden.
+    fn note_overridden(&mut self, dep_name: &str, source: &DependencySource) {
+        if let DependencySource::Registry { version } = source {
+            let requirer = self.requirer(version);
+            self.asked
+                .entry(dep_name.to_string())
+                .or_default()
+                .push(requirer);
+        }
+    }
+
+    /// The overrides that give a package something else than it accepts.
+    fn overridden(&self) -> impl Iterator<Item = Overridden> {
+        self.asked.iter().filter_map(|(name, asked)| {
+            let used = &self.graph.get(name)?.version;
+            let needs: Vec<Needs> = asked
+                .iter()
+                .filter_map(|by| Needs::unmet(by.by()?, by.version()?, used))
+                .collect();
+            (!needs.is_empty()).then(|| Overridden {
+                name: name.clone(),
+                version: used.clone(),
+                needs,
+            })
+        })
+    }
+
+    /// Note that the package on top of the stack names `version` of `dep_name`,
+    /// and return the version to use.
+    fn name_version(&mut self, dep_name: &str, version: &str) -> String {
+        let requirer = self.requirer(version);
         self.named
             .entry(dep_name.to_string())
             .or_default()
-            .push(Requirer {
-                chain,
-                names: SourceId::Registry(version.to_string()),
-            });
+            .push(requirer);
         let chosen = self.chosen.get(dep_name).map_or(version, String::as_str);
         self.used
             .entry(dep_name.to_string())
@@ -760,6 +907,7 @@ impl DiscoveryContext<'_> {
         let before = registry_versions(previous, &self.registry_identity);
         self.used
             .iter()
+            .filter(|(name, _)| self.overrides.get(name).is_none())
             .filter(|(name, to)| before.get(*name) != Some(to))
             .filter_map(|(name, to)| {
                 let own = root_manifest.dependencies.get(name);
@@ -816,7 +964,11 @@ impl DiscoveryContext<'_> {
                     name: name.clone(),
                     root: root.clone(),
                     from_registry: *from_registry,
-                    named_by: named_by(name),
+                    named_by: match self.overrides.get(name) {
+                        // The project's own doing, whoever else names it.
+                        Some(_) => vec![(None, None)],
+                        None => named_by(name),
+                    },
                 },
             )
             .collect();
@@ -944,115 +1096,145 @@ fn discover_deps(
 ) -> Result<()> {
     for (dep_name, spec) in &parent_manifest.dependencies {
         // Before any source handling: the git/registry diamond skip below
-        // would otherwise `continue` past a cycle back to a package already in
+        // would otherwise return past a cycle back to a package already in
         // the graph, leaving only the topological sort's vaguer error (BT-5186).
         check_not_circular(ctx, dep_name)?;
-        match &spec.source {
-            DependencySource::Path { path } => {
-                let relative_utf8 = Utf8Path::from_path(path).ok_or_else(|| {
-                    miette::miette!(
-                        "Dependency '{dep_name}': {}",
-                        beamtalk_process::utf8_path::not_utf8(path)
-                    )
-                })?;
-                let dep_root = canonicalize_dep_path(parent_root, relative_utf8);
-                check_path_dep_in_scope(scope, dep_name, parent_name, relative_utf8, &dep_root)?;
-
-                // Path sources are checked inside `discover_single_dep`, after
-                // the version comparison, so differing versions still report
-                // as a version conflict.
-                discover_single_dep(
-                    env,
-                    ctx,
-                    dep_name,
-                    &dep_root,
-                    &format!("path: {relative_utf8}"),
-                    parent_name,
-                    Some(SourceId::Path(dep_root.clone())),
-                    scope,
-                )?;
+        match ctx.overrides.get(dep_name) {
+            Some(source) => {
+                ctx.note_overridden(dep_name, &spec.source);
+                let base = ctx.project_root;
+                discover_dep(env, ctx, base, parent_name, dep_name, source, None)?;
             }
-            DependencySource::Git { url, reference } => {
-                // Always resolve via resolve_git_dep so existing checkouts are
-                // verified against the lockfile SHA / requested ref. The function
-                // already skips re-cloning when verify_checkout matches.
-                // A diamond: the same source already resolved and discovered
-                // by another requirer. Re-resolving would re-verify/clone the
-                // checkout and push a duplicate lock entry (BT-5133).
-                if check_source_conflict(
-                    ctx,
-                    dep_name,
-                    SourceId::git(url, reference),
-                    &format!("git: {url}"),
-                    parent_name,
-                )? {
-                    continue;
-                }
-                let lock_entry = ctx.lockfile.get(dep_name);
-                let resolved = super::git::resolve_git_dep(
-                    env,
-                    dep_name,
-                    url,
-                    reference,
-                    ctx.project_root,
-                    lock_entry,
+            None => discover_dep(
+                env,
+                ctx,
+                parent_root,
+                parent_name,
+                dep_name,
+                &spec.source,
+                scope,
+            )?,
+        }
+    }
+    Ok(())
+}
+
+/// Fetch `dep_name` from `source`, whose path starts at `base`, and discover
+/// what it depends on.
+fn discover_dep(
+    env: &Env,
+    ctx: &mut DiscoveryContext<'_>,
+    base: &Utf8Path,
+    parent_name: &str,
+    dep_name: &str,
+    source: &DependencySource,
+    scope: Option<FetchedScope<'_>>,
+) -> Result<()> {
+    match source {
+        DependencySource::Path { path } => {
+            let relative_utf8 = Utf8Path::from_path(path).ok_or_else(|| {
+                miette::miette!(
+                    "Dependency '{dep_name}': {}",
+                    beamtalk_process::utf8_path::not_utf8(path)
                 )
-                .wrap_err_with(|| {
-                    format!(
-                        "Failed to resolve git dependency '{dep_name}' \
-                         (required by '{parent_name}')"
-                    )
-                })?;
-                let checkout_root = resolved.checkout_path.clone();
-                ctx.new_lock_entries.push(LockEntry {
-                    name: resolved.name.clone(),
-                    url: resolved.url.clone(),
-                    reference: resolved.reference.clone(),
-                    resolved_sha: resolved.resolved_sha.clone(),
-                    registry_version: None,
-                });
+            })?;
+            let dep_root = canonicalize_dep_path(base, relative_utf8);
+            check_path_dep_in_scope(scope, dep_name, parent_name, relative_utf8, &dep_root)?;
 
-                discover_single_dep(
-                    env,
-                    ctx,
-                    dep_name,
-                    &checkout_root,
-                    &format!("git: {url}"),
-                    parent_name,
-                    None,
-                    Some(FetchedScope {
-                        package: dep_name,
-                        root: &checkout_root,
-                    }),
-                )?;
+            // Path sources are checked inside `discover_single_dep`, after
+            // the version comparison, so differing versions still report
+            // as a version conflict.
+            discover_single_dep(
+                env,
+                ctx,
+                dep_name,
+                &dep_root,
+                &format!("path: {relative_utf8}"),
+                parent_name,
+                Some(SourceId::Path(dep_root.clone())),
+                scope,
+            )?;
+        }
+        DependencySource::Git { url, reference } => {
+            // Always resolve via resolve_git_dep so existing checkouts are
+            // verified against the lockfile SHA / requested ref. The function
+            // already skips re-cloning when verify_checkout matches.
+            // A diamond: the same source already resolved and discovered
+            // by another requirer. Re-resolving would re-verify/clone the
+            // checkout and push a duplicate lock entry (BT-5133).
+            if check_source_conflict(
+                ctx,
+                dep_name,
+                SourceId::git(url, reference),
+                &format!("git: {url}"),
+                parent_name,
+            )? {
+                return Ok(());
             }
-            DependencySource::Registry { version } => {
-                let used = ctx.name_version(dep_name, version);
-                if check_source_conflict(
-                    ctx,
-                    dep_name,
-                    SourceId::Registry(version.clone()),
-                    &format!("registry: {version}"),
-                    parent_name,
-                )? {
-                    continue;
-                }
-                let checkout_root = resolve_registry_dep(env, ctx, dep_name, &used, parent_name)?;
+            let lock_entry = ctx.lockfile.get(dep_name);
+            let resolved = super::git::resolve_git_dep(
+                env,
+                dep_name,
+                url,
+                reference,
+                ctx.project_root,
+                lock_entry,
+            )
+            .wrap_err_with(|| {
+                format!(
+                    "Failed to resolve git dependency '{dep_name}' \
+                     (required by '{parent_name}')"
+                )
+            })?;
+            let checkout_root = resolved.checkout_path.clone();
+            ctx.new_lock_entries.push(LockEntry {
+                name: resolved.name.clone(),
+                url: resolved.url.clone(),
+                reference: resolved.reference.clone(),
+                resolved_sha: resolved.resolved_sha.clone(),
+                registry_version: None,
+            });
 
-                discover_single_dep(
-                    env,
-                    ctx,
-                    dep_name,
-                    &checkout_root,
-                    &format!("registry: {used}"),
-                    parent_name,
-                    None,
-                    Some(FetchedScope {
-                        package: dep_name,
-                        root: &checkout_root,
-                    }),
-                )?;
+            discover_single_dep(
+                env,
+                ctx,
+                dep_name,
+                &checkout_root,
+                &format!("git: {url}"),
+                parent_name,
+                None,
+                Some(FetchedScope {
+                    package: dep_name,
+                    root: &checkout_root,
+                }),
+            )?;
+        }
+        DependencySource::Registry { version } => {
+            let used = ctx.name_version(dep_name, version);
+            if check_source_conflict(
+                ctx,
+                dep_name,
+                SourceId::Registry(version.clone()),
+                &format!("registry: {version}"),
+                parent_name,
+            )? {
+                return Ok(());
             }
+            let checkout_root = resolve_registry_dep(env, ctx, dep_name, &used, parent_name)?;
+
+            discover_single_dep(
+                env,
+                ctx,
+                dep_name,
+                &checkout_root,
+                &format!("registry: {used}"),
+                parent_name,
+                None,
+                Some(FetchedScope {
+                    package: dep_name,
+                    root: &checkout_root,
+                }),
+            )?;
         }
     }
     Ok(())

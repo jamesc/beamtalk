@@ -90,6 +90,7 @@ fn deps_list_json_path_dependency() {
                 "direct",
                 "raised_by",
                 "also_needed_by",
+                "overridden",
             ],
         );
         assert_eq!(deps[0]["name"], "dep1");
