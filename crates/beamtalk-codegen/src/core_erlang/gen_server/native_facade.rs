@@ -11,13 +11,12 @@
 //! `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and dispatch
 //! functions for `self delegate` methods.
 
-use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
 use super::super::selector_mangler::{dispatch_fn_name, safe_atom_name};
 use super::super::spec_codegen;
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
-use super::spawn::SpawnVariant;
+use super::spawn::{SpawnRefusal, SpawnVariant};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, form, join, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, join, leaf, line, nest};
 use beamtalk_core::ast::{MethodDefinition, Module};
 use beamtalk_core::unparse::unparse_method_display_signature;
 
@@ -26,10 +25,9 @@ impl CoreErlangGenerator {
     ///
     /// Instead of a full `gen_server` module with `init`/`handle_cast`/`handle_call`/etc.,
     /// this generates a lightweight facade that:
-    /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
-    ///   for a class with a finite `hibernateAfter`) through
-    ///   `beamtalk_actor:safe_spawn/2` and wraps as `#beamtalk_object{}`
-    /// - `spawn/0` calls `spawn/1` with an empty map
+    /// - `spawn/0` and `spawn/1` start `BackingModule:start_link(Config)` (or
+    ///   `start_link(Config, Options)` for a class with a finite `hibernateAfter`) through
+    ///   `beamtalk_actor_start:spawn_instance/4`, as the functions of a compiled actor do
     /// - `has_method/1` returns true for all declared selectors
     /// - `__beamtalk_meta/0` includes `native => true` and `backing_module => atom()`
     /// - `register_class/0` registers via `ClassBuilder` with `native:` metadata
@@ -123,6 +121,7 @@ impl CoreErlangGenerator {
         // has_method_local_export.
         let base_exports: Document<'static> = docvec![
             "'spawn'/0, 'spawn'/1, 'spawn_monitored'/0, 'spawn_monitored'/1, \
+             'spawn_monitored_async'/0, 'spawn_monitored_async'/1, \
              'new'/0, 'new'/1, 'has_method'/1, 'method_table'/0, 'class_name'/0, 'superclass'/0, \
              '__beamtalk_hibernate_after'/0",
             dispatch_exports,
@@ -167,26 +166,15 @@ impl CoreErlangGenerator {
             docs.push(Document::Str("\n"));
         };
 
-        // spawn/0 and spawn/1 — the runtime starts the backing module, which
-        // it reads from this module's `__beamtalk_meta/0`.
-        push_fn(self.generate_native_spawn_0());
-        push_fn(self.generate_native_spawn_1());
+        // The runtime starts the backing module, which it reads from this
+        // module's `__beamtalk_meta/0`, and refuses a monitored start.
+        push_fn(self.generate_spawn_functions(SpawnVariant::Plain));
+        for variant in [SpawnVariant::Monitored, SpawnVariant::MonitoredAsync] {
+            push_fn(self.generate_refused_spawn_functions(variant, SpawnRefusal::NativeMonitored));
+        }
 
-        // BT-4104: the backing module's own start_link has no atomic monitor,
-        // so spawn_monitored/0,1 raise instead of failing with `undef`.
-        push_fn(self.generate_unsupported_spawn_monitored_method(SpawnVariant::Monitored, false));
-        push_fn(self.generate_unsupported_spawn_monitored_method(SpawnVariant::Monitored, true));
-        // BT-4477: same for the asynchronous monitored pair.
-        push_fn(
-            self.generate_unsupported_spawn_monitored_method(SpawnVariant::MonitoredAsync, false),
-        );
-        push_fn(
-            self.generate_unsupported_spawn_monitored_method(SpawnVariant::MonitoredAsync, true),
-        );
-
-        // new/0 and new/1 error methods (actors can't use new)
-        push_fn(self.generate_actor_new_error_method());
-        push_fn(self.generate_actor_new_with_args_error_method());
+        // new/0 and new/1 (actors can't use new)
+        push_fn(Self::generate_refused_new_functions());
 
         // superclass/0 and class_name/0
         push_fn(self.generate_superclass_function(module));
@@ -233,221 +221,6 @@ impl CoreErlangGenerator {
             attributes,
             Document::Vec(docs),
         ))
-    }
-
-    /// Generates `spawn/0` for native facade — calls `spawn/1` with empty map.
-    ///
-    /// ```erlang
-    /// 'spawn'/0 = fun () ->
-    ///     call 'bt@stdlib@subprocess':'spawn'(~{}~)
-    /// ```
-    fn generate_native_spawn_0(&mut self) -> Document<'static> {
-        let doc = docvec![
-            "'spawn'/0 = fun () ->",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    docvec![
-                        "call ",
-                        leaf::atom(self.module_name.clone()),
-                        ":'spawn'(",
-                        form::map_literal([]),
-                        ")",
-                    ],
-                ]
-            ),
-            "\n",
-            "\n",
-        ];
-        doc
-    }
-
-    /// Generates `spawn/1` for native facade — starts the backing module
-    /// through `beamtalk_actor:safe_spawn/2`, as a compiled actor starts.
-    ///
-    /// The actor is not linked to the caller, except in a supervised child's
-    /// `withClassMethod:` factory, where the caller is the supervisor (BT-7047).
-    /// Exits are trapped around `BackingModule:start_link/1` (`start_link/2` for a class with a
-    /// finite `hibernateAfter`), so a failing backing `init/1` is
-    /// answered as `{error, Reason}` instead of its exit signal killing a
-    /// caller that does not trap exits (BT-6743). The runtime also announces
-    /// the start (BT-4970).
-    ///
-    /// ```erlang
-    /// 'spawn'/1 = fun (Config) ->
-    ///     case call 'erlang':'is_map'(Config) of
-    ///       <'false'> when 'true' ->
-    ///         %% type_error for non-map arguments
-    ///       <'true'> when 'true' ->
-    ///         case call 'beamtalk_actor':'safe_spawn'('module_name', Config) of
-    ///           <{'ok', Pid}> when 'true' ->
-    ///             {'beamtalk_object', 'ClassName', 'module_name', Pid}
-    ///           <{'error', Reason}> when 'true' ->
-    ///             %% instantiation_error with reason (`ignore` included)
-    ///         end
-    ///     end
-    /// ```
-    #[expect(
-        clippy::too_many_lines,
-        reason = "native spawn-with-args handles map validation and error details"
-    )]
-    fn generate_native_spawn_1(&mut self) -> Document<'static> {
-        let class_name = self.class_name();
-        let module_name = self.module_name.clone();
-
-        // Helper: build an instantiation_error with reason in details
-        let spawn_error_with_reason = |class: &str| -> Document<'static> {
-            docvec![
-                BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
-                    .selector(leaf::atom("spawnWith:"))
-                    .hint(form::call(
-                        "beamtalk_error",
-                        "start_reason_hint",
-                        [leaf::var("Reason")],
-                    ))
-                    .details(form::map_literal([(
-                        leaf::atom("reason"),
-                        leaf::var("Reason"),
-                    )]))
-                    .build(
-                        vec![
-                            ErrorBinding::plain("SpawnErr0"),
-                            ErrorBinding::plain("SpawnErr1"),
-                            ErrorBinding::plain("SpawnErr2"),
-                            ErrorBinding::plain("SpawnErr3"),
-                        ],
-                        line(),
-                    ),
-                super::spawn::raise_start_failure_doc("SpawnErr3"),
-            ]
-        };
-
-        let doc = docvec![
-            "'spawn'/1 = fun (Config) ->",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    "case call 'erlang':'is_map'(Config) of",
-                    nest(
-                        INDENT,
-                        docvec![
-                            line(),
-                            "<'false'> when 'true' ->",
-                            nest(
-                                INDENT,
-                                docvec![
-                                    line(),
-                                    BeamtalkErrorChain::new(
-                                        "type_error",
-                                        leaf::atom(class_name.clone())
-                                    )
-                                    .selector(leaf::atom("spawnWith:"))
-                                    .hint(leaf::binary_lit(
-                                        "spawnWith: expects a Dictionary argument"
-                                    ))
-                                    .build(
-                                        vec![
-                                            ErrorBinding::plain("TypeErr0"),
-                                            ErrorBinding::plain("TypeErr1"),
-                                            ErrorBinding::plain("TypeErr2"),
-                                        ],
-                                        line(),
-                                    ),
-                                    "call 'beamtalk_error':'raise'(TypeErr2)",
-                                ]
-                            ),
-                            line(),
-                            "<'true'> when 'true' ->",
-                            nest(
-                                INDENT,
-                                docvec![
-                                    line(),
-                                    docvec![
-                                        "case ",
-                                        form::call(
-                                            "beamtalk_actor",
-                                            "safe_spawn",
-                                            [leaf::atom(module_name.clone()), leaf::var("Config")],
-                                        ),
-                                        " of",
-                                    ],
-                                    nest(
-                                        INDENT,
-                                        docvec![
-                                            line(),
-                                            "<{'ok', Pid}> when 'true' ->",
-                                            nest(
-                                                INDENT,
-                                                docvec![
-                                                    line(),
-                                                    docvec![
-                                                        "{'beamtalk_object', ",
-                                                        leaf::atom(class_name.clone()),
-                                                        ", ",
-                                                        leaf::atom(module_name.clone()),
-                                                        ", Pid}",
-                                                    ],
-                                                ]
-                                            ),
-                                            line(),
-                                            "<{'error', Reason}> when 'true' ->",
-                                            nest(
-                                                INDENT,
-                                                docvec![
-                                                    line(),
-                                                    // The backing's rejection of the
-                                                    // options is raised as itself
-                                                    // (BT-6933), as a compiled actor
-                                                    // raises `unknown_field`.
-                                                    docvec![
-                                                        "case ",
-                                                        form::call(
-                                                            "beamtalk_error",
-                                                            "is_config_rejection",
-                                                            [leaf::var("Reason")],
-                                                        ),
-                                                        " of",
-                                                    ],
-                                                    nest(
-                                                        INDENT,
-                                                        docvec![
-                                                            line(),
-                                                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
-                                                            line(),
-                                                            "<'false'> when 'true' ->",
-                                                            nest(
-                                                                INDENT,
-                                                                docvec![
-                                                                    line(),
-                                                                    spawn_error_with_reason(
-                                                                        &class_name
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                        ]
-                                                    ),
-                                                    line(),
-                                                    "end",
-                                                ]
-                                            ),
-                                        ]
-                                    ),
-                                    line(),
-                                    "end",
-                                ]
-                            ),
-                        ]
-                    ),
-                    line(),
-                    "end",
-                ]
-            ),
-            "\n",
-            "\n",
-        ];
-        doc
     }
 
     /// Generates `__beamtalk_meta/0` for native facade — includes `native` and `backing_module`.

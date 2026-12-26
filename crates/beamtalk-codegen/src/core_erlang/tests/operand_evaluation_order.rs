@@ -35,7 +35,7 @@ pub(super) const SRC: &str = "Value subclass: Probe
 /// The text of method `name`'s function definition in `code`.
 fn method_body<'a>(code: &'a str, name: &str) -> &'a str {
     // At a line start: the module header's export list names it first.
-    let head = format!("\n'{name}'/");
+    let head = format!("\n'{}'/", super::method_function(name));
     let start = code
         .find(&head)
         .unwrap_or_else(|| panic!("no function {name} in:\n{code}"));

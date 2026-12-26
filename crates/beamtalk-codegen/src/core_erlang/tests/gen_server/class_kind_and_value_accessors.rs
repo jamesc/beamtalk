@@ -274,9 +274,17 @@ fn test_value_subclass_auto_getter_exported() {
     let result = generate_module(&module, CodegenOptions::new("bt@point"));
     assert!(result.is_ok(), "Codegen should succeed for Value subclass:");
     let code = result.unwrap();
-    // Getter exports: 'x'/1 and 'y'/1
-    assert_has("Should export getter 'x'/1", &code, &["'x'/1"]);
-    assert_has("Should export getter 'y'/1", &code, &["'y'/1"]);
+    // Getter exports: '__method_x'/1 and '__method_y'/1
+    assert_has(
+        "Should export getter '__method_x'/1",
+        &code,
+        &["'__method_x'/1"],
+    );
+    assert_has(
+        "Should export getter '__method_y'/1",
+        &code,
+        &["'__method_y'/1"],
+    );
 }
 
 #[test]
@@ -289,7 +297,7 @@ fn test_value_subclass_auto_getter_function() {
     assert_has(
         "Should generate x/1 getter",
         &code,
-        &["'x'/1 = fun (Self) ->"],
+        &["'__method_x'/1 = fun (Self) ->"],
     );
     assert_has(
         "x getter should match its key",
@@ -302,7 +310,7 @@ fn test_value_subclass_auto_getter_function() {
     assert_has(
         "Should generate y/1 getter",
         &code,
-        &["'y'/1 = fun (Self) ->"],
+        &["'__method_y'/1 = fun (Self) ->"],
     );
 }
 
@@ -312,8 +320,8 @@ fn test_value_subclass_auto_setter_exported() {
     let module = make_value_subclass_point();
     let result = generate_module(&module, CodegenOptions::new("bt@point"));
     let code = result.unwrap();
-    assert_has("Should export withX:/2", &code, &["'withX:'/2"]);
-    assert_has("Should export withY:/2", &code, &["'withY:'/2"]);
+    assert_has("Should export withX:/2", &code, &["'__method_withX:'/2"]);
+    assert_has("Should export withY:/2", &code, &["'__method_withY:'/2"]);
 }
 
 #[test]
@@ -325,7 +333,7 @@ fn test_value_subclass_auto_setter_function() {
     assert_has(
         "Should generate withX:/2 setter",
         &code,
-        &["'withX:'/2 = fun (Self, NewVal) ->"],
+        &["'__method_withX:'/2 = fun (Self, NewVal) ->"],
     );
     assert_has(
         "withX: setter should use maps:put",
@@ -385,7 +393,7 @@ fn test_value_subclass_dispatch_routes_getter() {
     assert_has(
         "dispatch/3 should route 'x' to getter",
         &code,
-        &["call 'bt@point':'x'(Self)"],
+        &["call 'bt@point':'__method_x'(Self)"],
     );
 }
 
@@ -398,7 +406,7 @@ fn test_value_subclass_dispatch_routes_setter() {
     assert_has(
         "dispatch/3 should route 'withX:' to setter",
         &code,
-        &["call 'bt@point':'withX:'(Self, DispArg0)"],
+        &["call 'bt@point':'__method_withX:'(Self, DispArg0)"],
     );
 }
 
@@ -504,17 +512,17 @@ fn test_object_subclass_no_auto_getters() {
     };
     let result = generate_module(&module, CodegenOptions::new("bt@point"));
     let code = result.unwrap();
-    // Object subclass should NOT have auto-getter 'x'/1
+    // Object subclass should NOT have auto-getter '__method_x'/1
     assert_lacks(
         "Object subclass should not generate auto-getter",
         &code,
-        &["'x'/1 = fun (Self) ->"],
+        &["'__method_x'/1 = fun (Self) ->"],
     );
     // And should not have withX:/2
     assert_lacks(
         "Object subclass should not generate auto-setter",
         &code,
-        &["'withX:'/2"],
+        &["'__method_withX:'/2"],
     );
 }
 

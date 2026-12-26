@@ -1,0 +1,75 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: instance methods named as the module's own functions follow a reload
+// (a changed, a removed and an added method, and a new override in a subclass)
+// for callers that are not recompiled and for instances that already exist.
+// Needs a live workspace (it reloads the classes).
+
+:load tests/repl-protocol/fixtures/bt7074_names_v1.bt
+// => Loaded: Bt7074Names
+
+:load tests/repl-protocol/fixtures/bt7074_names_sub.bt
+// => Loaded: Bt7074NamesSub
+
+:load tests/repl-protocol/fixtures/bt7074_names_caller.bt
+// => Loaded: Bt7074NamesCaller
+
+v := Bt7074Names new
+// => _
+
+sub := Bt7074NamesSub new
+// => _
+
+#(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
+// => #("v1", "v1", "v1")
+
+#(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
+// => #("v1", "v1", "v1")
+
+Bt7074NamesCaller untyped: v send: #has_method
+// => "removed"
+
+Bt7074NamesCaller untyped: v send: #module_info
+// => ERROR: does not understand
+
+:load tests/repl-protocol/fixtures/bt7074_names_v2.bt
+// => Loaded: Bt7074Names
+
+#(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
+// => #("v2", "v2", "v2")
+
+#(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
+// => #("v2", "v2", "v2")
+
+Bt7074NamesCaller untyped: v send: #has_method
+// => ERROR: does not understand
+
+v respondsTo: #has_method
+// => false
+
+Bt7074NamesCaller untyped: sub send: #module_info
+// => "added"
+
+// A new override in the subclass, for its existing instance too.
+:load tests/repl-protocol/fixtures/bt7074_names_sub_v2.bt
+// => Loaded: Bt7074NamesSub
+
+#(Bt7074NamesCaller typedNew: sub, Bt7074NamesCaller untypedNew: sub, sub viaSelf)
+// => #("override", "override", "override")
+
+#(Bt7074NamesCaller typedNew: v, Bt7074NamesCaller untypedNew: v, v viaSelf)
+// => #("v2", "v2", "v2")
+
+// A live patch, and its removal by a reload.
+Bt7074Names >> has_method_local => "patched"
+// => "Bt7074Names>>has_method_local"
+
+Bt7074NamesCaller untyped: sub send: #has_method_local
+// => "patched"
+
+:load tests/repl-protocol/fixtures/bt7074_names_v2.bt
+// => Loaded: Bt7074Names
+
+Bt7074NamesCaller untyped: v send: #has_method_local
+// => ERROR: does not understand

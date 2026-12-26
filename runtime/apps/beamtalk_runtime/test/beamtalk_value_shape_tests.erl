@@ -49,7 +49,7 @@ old_node_down() -> maps:without([node, reason], node_down()).
 
 missing_field_answers_the_default() ->
     ?assertEqual(1000, beamtalk_value_shape:missing_field(initialInterval, old_policy())),
-    ?assertEqual(1000, 'bt@stdlib@retry_policy':initialInterval(old_policy())).
+    ?assertEqual(1000, 'bt@stdlib@retry_policy':'__method_initialInterval'(old_policy())).
 
 missing_required_field_raises() ->
     ?assertBtError(
@@ -97,7 +97,7 @@ method_of_another_shape_raises() ->
     ?assertBtError(
         shape_migration_failed,
         'NodeDown',
-        'bt@stdlib@retry_policy':'retriesExhausted:'(node_down(), 1)
+        'bt@stdlib@retry_policy':'__method_retriesExhausted:'(node_down(), 1)
     ).
 
 %% The retry ends because `complete/2` never answers without a field asked for.

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-7047: a supervisor whose `native:` child is started by a class method
-// that calls `self spawnWith:`.
+// that calls `self spawnWith:`. A subclass names another factory.
 
 Supervisor subclass: Bt7047NativeSup
 
   childSpecs =>
-    spec := Bt7047NativeCounter supervisionSpec withClassMethod: #startAt:recordIn:
+    spec := Bt7047NativeCounter supervisionSpec withClassMethod: self factory
     spec := spec withArgs: #(5, #bt7047_starts)
     #(spec withRestart: #permanent)
+
+  factory -> Symbol => #startAt:recordIn:

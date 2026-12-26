@@ -22,6 +22,7 @@
 use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
+use super::selector_mangler::{method_fn_name, safe_class_method_fn_name};
 use super::spec_codegen;
 use super::superclass_module::SuperclassModule;
 use super::threaded_ir::{ThreadedStmt, ValueRef, VersionPrefix};
@@ -328,9 +329,8 @@ impl CoreErlangGenerator {
 
         // A class-side `new` is what `new/0` calls, and a class-side `new:`
         // replaces `new/1`. An instance method never takes the place of a
-        // constructor (BT-7046): `new: x` compiles to `'new:'/2`, and a unary
-        // `new`, which would compile to a second `'new'/1`, is refused
-        // (`check_reserved_module_functions`).
+        // constructor (BT-7046): its function has a name of its own
+        // (`method_fn_name`).
         let cf = self.semantic_facts.class_facts(&class.name.name);
         let has_explicit_class_new = cf.and_then(|cf| cf.class_method_index("new")).is_some();
         let has_explicit_class_new_with = cf.and_then(|cf| cf.class_method_index("new:")).is_some();
@@ -474,18 +474,17 @@ impl CoreErlangGenerator {
         // Add instance method exports (each takes Self as first parameter)
         for method in &class.methods {
             let arity = method.parameters.len() + 1; // +1 for Self parameter
-            let mangled = method.selector.name().to_string();
-            parts.push(leaf::fname(mangled, arity));
+            parts.push(leaf::fname(method_fn_name(&method.selector.name()), arity));
         }
 
         // Auto-generated getter and with*: setter exports for Value subclass:
         if let Some(auto) = auto_methods {
             for field in &auto.getters {
-                parts.push(leaf::fname(field.clone(), 1));
+                parts.push(leaf::fname(method_fn_name(field), 1));
             }
             for field in &auto.setters {
                 let with_sel = AutoSlotMethods::with_star_selector(field);
-                parts.push(leaf::fname(with_sel, 2));
+                parts.push(leaf::fname(method_fn_name(&with_sel), 2));
             }
             // BT-4279: the slot-read fast path's question.
             parts.push(leaf::fname("__is_slot".to_string(), 1));
@@ -493,7 +492,7 @@ impl CoreErlangGenerator {
                 let num_slots = class.state.len();
                 let arity = num_slots + 1; // ClassSelf + N slot args
                 // Hash long keyword constructor atoms to stay within Erlang's 255-char atom limit.
-                let safe_fn = super::selector_mangler::safe_class_method_fn_name(kw_sel);
+                let safe_fn = safe_class_method_fn_name(kw_sel);
                 parts.push(leaf::fname(safe_fn, arity));
             }
         }

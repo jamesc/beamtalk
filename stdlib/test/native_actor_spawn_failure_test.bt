@@ -39,6 +39,23 @@ TestCase subclass: NativeActorSpawnFailureTest
     named := Bt4577NativeCounter spawnWith: 42 as: #bt6936_native
     self assert: named error kind equals: #type_error
 
+  // BT-4104, BT-7085: a `native:` actor has no monitored start, and says so
+  // however the class is named.
+  testMonitoredSpawnsAreRefused =>
+    self assertMonitoredIsRefused: [Bt4577NativeCounter spawnMonitored]
+    self assertMonitoredIsRefused: [Bt4577NativeCounter spawnMonitoredWith: #{}]
+    self assertMonitoredIsRefused: [Bt4577NativeCounter spawnMonitoredAsync]
+    self assertMonitoredIsRefused: [Bt4577NativeCounter spawnMonitoredAsyncWith: #{}]
+    #(Bt4577NativeCounter) do: [:cls |
+      self assertMonitoredIsRefused: [cls spawnMonitored]
+      self assertMonitoredIsRefused: [cls spawnMonitoredAsync]
+    ]
+
+  assertMonitoredIsRefused: aBlock =>
+    error := aBlock on: InstantiationError do: [:e | e]
+    self assert: error class equals: InstantiationError
+    self assert: (error printString includesSubstring: "spawned monitored")
+
   testArgumentErrorRaisedInInitIsAFailedStart =>
     error := [Bt4577NativeCounter spawnWith: #{#initFailure => #raiseArgumentError}]
       on: InstantiationError

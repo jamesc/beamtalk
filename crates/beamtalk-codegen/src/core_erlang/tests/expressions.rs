@@ -637,10 +637,10 @@ fn test_union_typed_field_operators_follow_non_nil_members() {
 }
 
 /// Whether the compiled body of `selector` in `core` contains `needle`.
-/// Method bodies are emitted as `'<selector>'/<arity> = fun ...` up to the
+/// Method bodies are emitted as `'__method_<selector>'/<arity> = fun ...` up to the
 /// next top-level definition.
 fn method_body_contains(core: &str, selector: &str, needle: &str) -> bool {
-    let head = format!("'{selector}'/");
+    let head = format!("'{}'/", super::method_function(selector));
     let start = core
         .find(&format!("\n{head}"))
         .unwrap_or_else(|| panic!("no method {selector} in:\n{core}"));
@@ -1362,7 +1362,9 @@ fn test_concat_chain_stops_at_a_super_send() {
     // the chain must not absorb it (a bare `super` operand does not compile).
     let src = "Object subclass: Sub\n  shout: x => super ++ x ++ \"!\"\n";
     let code = codegen_error(src).map_or_else(|| codegen(src), |e| panic!("{e:?}"));
-    let shout = &code[code.find("'shout:'/2 = fun").expect("shout: compiled")..];
+    let shout = &code[code
+        .find("'__method_shout:'/2 = fun")
+        .expect("shout: compiled")..];
     let shout = &shout[..shout.find("\n\n").unwrap_or(shout.len())];
     assert_has("super send of ++", shout, &["'++'"]);
     assert_eq!(construction_segment_counts(shout), vec![2], "{shout}");
@@ -1482,7 +1484,9 @@ fn test_concat_starting_with_a_proven_kind_has_one_arm() {
         let code = codegen(&format!(
             "Object subclass: Sub\n  shout: x with: y => {src}\n"
         ));
-        let shout = &code[code.find("'shout:with:'/3 = fun").expect("compiled")..];
+        let shout = &code[code
+            .find("'__method_shout:with:'/3 = fun")
+            .expect("compiled")..];
         let shout = &shout[..shout.find("\n\n").unwrap_or(shout.len())];
         assert_lacks(
             src,

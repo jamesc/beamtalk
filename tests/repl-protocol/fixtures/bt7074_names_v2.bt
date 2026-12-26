@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: bt7074_names_v1.bt with `new` changed, `has_method` removed and
+// `module_info` added.
+
+Value subclass: Bt7074Names
+
+  new => "v2"
+
+  module_info => "added"
+
+  viaSelf => self new

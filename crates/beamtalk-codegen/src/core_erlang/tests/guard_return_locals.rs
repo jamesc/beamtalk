@@ -130,7 +130,7 @@ fn rewritten_guards_answer_what_the_frame_answers() {
     let core = codegen(&src);
     let has_frame = |name: &str| {
         let at = core
-            .find(&format!("'{name}:and:'/3 = "))
+            .find(&format!("'__method_{name}:and:'/3 = "))
             .unwrap_or_else(|| panic!("{name} is generated"));
         let rest = &core[at..];
         rest[..rest.find("\n\n").unwrap_or(rest.len())].contains("make_ref")
@@ -149,9 +149,12 @@ fn rewritten_guards_answer_what_the_frame_answers() {
         .flat_map(|name| {
             (0..METHODS).flat_map(move |m| {
                 VALUES.iter().flat_map(move |x| {
-                    VALUES
-                        .iter()
-                        .map(move |y| (format!("{name}{m}:and:"), format!("[#{{}}, {x}, {y}]")))
+                    VALUES.iter().map(move |y| {
+                        (
+                            format!("__method_{name}{m}:and:"),
+                            format!("[#{{}}, {x}, {y}]"),
+                        )
+                    })
                 })
             })
         })

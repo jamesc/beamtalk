@@ -26,6 +26,7 @@
 //!   dispatch on a supervisor handle reaches them before the stdlib base class
 
 use super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
+use super::selector_mangler::method_fn_name;
 use super::util::ClassIdentity;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, spec_codegen};
 use beamtalk_cerl_doc::Document;
@@ -182,7 +183,7 @@ impl CoreErlangGenerator {
             parts.push(docvec![
                 ", ",
                 leaf::fname(
-                    method.selector.name().to_string(),
+                    method_fn_name(&method.selector.name()),
                     method.parameters.len() + 1
                 ),
             ]);

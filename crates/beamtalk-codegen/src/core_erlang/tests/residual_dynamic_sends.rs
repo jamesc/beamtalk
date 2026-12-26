@@ -27,7 +27,7 @@ fn sealed_own_class_typed_send_calls_the_arm_locally() {
         "  sumWith: other :: Pt -> Integer => self x + other x\n",
     ));
     assert!(
-        code.contains("<~{'$beamtalk_class' := 'Pt'}~> when 'true' -> apply 'x'/1("),
+        code.contains("<~{'$beamtalk_class' := 'Pt'}~> when 'true' -> apply '__method_x'/1("),
         "an own-class typed send should call the getter arm locally. Got:\n{code}"
     );
     assert!(
@@ -49,7 +49,9 @@ fn open_own_class_self_send_calls_the_arm_locally() {
         "  twice -> Integer => self scaled: 2\n",
     ));
     assert!(
-        code.contains("<~{'$beamtalk_class' := 'Box'}~> when 'true' -> apply 'scaled:'/2("),
+        code.contains(
+            "<~{'$beamtalk_class' := 'Box'}~> when 'true' -> apply '__method_scaled:'/2("
+        ),
         "an open own-class self-send should call its arm locally. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
@@ -69,14 +71,16 @@ fn own_arm_with_non_local_return_answers_its_result() {
         "  firstBigOrZero -> Integer => self firstBig ifNil: [0]\n",
     ));
     let call = code
-        .find("apply 'firstBig'/1(")
+        .find("apply '__method_firstBig'/1(")
         .unwrap_or_else(|| panic!("the own arm should be called locally. Got:\n{code}"));
     assert!(
         !code[..call].ends_with("case "),
         "the direct call answers the send's result, no unwrap. Got:\n{code}"
     );
     assert!(
-        code.contains("<'firstBig'> when 'true' ->\n            call 'test':'firstBig'(Self)\n"),
+        code.contains(
+            "<'firstBig'> when 'true' ->\n            call 'test':'__method_firstBig'(Self)\n"
+        ),
         "the dispatch/3 arm answers the function's return. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
@@ -97,7 +101,7 @@ fn other_module_sealed_class_keeps_dispatch() {
         code.contains("call 'bt@sealed_widget':'dispatch'('x'"),
         "a send to another module's class keeps dispatch/3. Got:\n{code}"
     );
-    assert!(!code.contains("apply 'x'/1("));
+    assert!(!code.contains("apply '__method_x'/1("));
 }
 
 #[test]

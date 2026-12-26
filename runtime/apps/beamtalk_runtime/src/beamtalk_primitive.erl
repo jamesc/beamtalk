@@ -1514,26 +1514,16 @@ value_type_send(Self, Class, Module, Selector, Args) ->
         true ->
             Module:dispatch(Selector, Args, Self);
         false ->
-            Arity = length(Args) + 1,
-            case
-                not beamtalk_reflection:is_predefined_function(Selector) andalso
-                    erlang:function_exported(Module, Selector, Arity)
-            of
-                true ->
-                    erlang:apply(Module, Selector, [Self | Args]);
-                false ->
-                    %% Module-less (builder-built) class — dispatch
-                    %% fun-backed instance methods stored in the class's row.
-                    %% These follow the value-type calling convention
-                    %% `fun(Self, Arg1..ArgN) -> Result`, identical to the
-                    %% compiled `Module:Selector(Self, Args)` form above, so
-                    %% behaviour is unchanged once the class is flushed.
-                    case runtime_instance_method(Class, Selector) of
-                        {ok, Fun} ->
-                            erlang:apply(Fun, [Self | Args]);
-                        none ->
-                            module_less_inherited_send(Self, Class, Class, Selector, Args)
-                    end
+            %% Module-less (builder-built) class — dispatch fun-backed
+            %% instance methods stored in the class's row. These follow the
+            %% value-type calling convention `fun(Self, Arg1..ArgN) -> Result`,
+            %% as a compiled method does, so behaviour is unchanged once the
+            %% class is flushed.
+            case runtime_instance_method(Class, Selector) of
+                {ok, Fun} ->
+                    erlang:apply(Fun, [Self | Args]);
+                none ->
+                    module_less_inherited_send(Self, Class, Class, Selector, Args)
             end
     end.
 
@@ -1690,16 +1680,9 @@ value_type_responds_to(Class, Module, Selector) ->
         true ->
             Module:has_method(Selector);
         false ->
-            Exports =
-                case erlang:function_exported(Module, module_info, 1) of
-                    true -> Module:module_info(exports);
-                    false -> []
-                end,
-            (not beamtalk_reflection:is_predefined_function(Selector) andalso
-                lists:any(fun({Name, _Arity}) -> Name =:= Selector end, Exports)) orelse
-                %% Module-less classes report their fun-backed instance
-                %% methods (and inherited ones) as understood.
-                runtime_instance_method(Class, Selector) =/= none orelse
+            %% Module-less classes report their fun-backed instance
+            %% methods (and inherited ones) as understood.
+            runtime_instance_method(Class, Selector) =/= none orelse
                 %% ... and those a compiled superclass defines (BT-6663).
                 beamtalk_dispatch:responds_to(Selector, Class) orelse
                 beamtalk_object_ops:has_method(Selector)

@@ -105,33 +105,3 @@ fn test_actor_init_subclass_validates_against_merged_state() {
          ancestor-invisible fields). Got:\n{init}"
     );
 }
-
-// ── actor `spawn/1` error arm ─────────────────────────────────────────
-
-/// `spawn/1`'s start-failure arm re-raises `init/1`'s own `#unknown_field`
-/// transparently while every other failure keeps the
-/// `instantiation_error` wrap (a throwing `initialize` must stay wrapped —
-/// see `actor_initialize_test.bt`).
-#[test]
-fn test_spawn_reraises_init_unknown_field_keeps_other_wraps() {
-    let src = concat!(
-        "Actor subclass: Counter\n",
-        "  state: value = 0\n",
-        "  getValue => self.value\n",
-    );
-    let code = codegen_named(src, "counter");
-
-    let spawn = extract_core_fn(&code, "'spawn'/1 = fun").expect("spawn/1 must be generated");
-    assert!(
-        spawn.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
-        "spawn/1 must ask whether init/1 rejected the caller's keys. Got:\n{spawn}"
-    );
-    assert!(
-        spawn.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
-        "spawn/1 must re-raise init/1's unknown_field unwrapped. Got:\n{spawn}"
-    );
-    assert!(
-        spawn.contains("'instantiation_error'"),
-        "spawn/1 must keep the instantiation_error wrap for other failures. Got:\n{spawn}"
-    );
-}

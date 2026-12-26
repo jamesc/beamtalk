@@ -77,7 +77,7 @@ use std::collections::{BTreeMap, HashSet};
 use ecow::EcoString;
 
 use super::error::{CodeGenError, Result};
-use super::selector_mangler::safe_class_method_fn_name;
+use super::selector_mangler::{method_fn_name, safe_class_method_fn_name};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::{atom, int_lit};
@@ -378,7 +378,7 @@ pub fn generate_method_spec(
         return None;
     }
 
-    let erlang_name = method.selector.name().to_string();
+    let erlang_name = method_fn_name(&method.selector.name());
 
     let mut param_types: Vec<Document<'static>> = Vec::new();
 
@@ -955,7 +955,7 @@ mod tests {
         let spec = render(&generate_method_spec(&method, false, None, None).unwrap());
         assert_eq!(
             spec,
-            "{'getBalance', 0}, [{'type', 0, 'fun', [{'type', 0, 'product', []}, {'type', 0, 'integer', []}]}]"
+            "{'__method_getBalance', 0}, [{'type', 0, 'fun', [{'type', 0, 'product', []}, {'type', 0, 'integer', []}]}]"
         );
     }
 
@@ -975,7 +975,7 @@ mod tests {
         let spec = render(&generate_method_spec(&method, false, None, None).unwrap());
         assert_eq!(
             spec,
-            "{'deposit:', 1}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'integer', []}]}, {'type', 0, 'integer', []}]}]"
+            "{'__method_deposit:', 1}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'integer', []}]}, {'type', 0, 'integer', []}]}]"
         );
     }
 
@@ -1017,7 +1017,7 @@ mod tests {
         );
 
         let spec = render(&generate_method_spec(&method, true, None, None).unwrap());
-        assert!(spec.contains("{'size', 1}"));
+        assert!(spec.contains("{'__method_size', 1}"));
         assert!(spec.contains("'map', 'any'"));
     }
 
@@ -1044,7 +1044,7 @@ mod tests {
         );
 
         let spec = render(&generate_method_spec(&method, false, None, None).unwrap());
-        assert!(spec.contains("'transfer:to:'"));
+        assert!(spec.contains("'__method_transfer:to:'"));
         assert!(spec.contains("'integer'"));
         assert!(spec.contains("'binary'"));
         assert!(spec.contains("'boolean'"));
@@ -1121,7 +1121,7 @@ mod tests {
         );
 
         let spec = render(&generate_method_spec(&method, true, None, None).unwrap());
-        assert!(spec.contains("{'at:put:', 3}"));
+        assert!(spec.contains("{'__method_at:put:', 3}"));
         assert!(
             spec.contains(
                 "{'type', 0, 'map', 'any'}, {'type', 0, 'atom', []}, {'type', 0, 'any', []}"
@@ -1538,7 +1538,7 @@ mod tests {
             "Should contain parameterized list type, got: {spec}"
         );
         assert!(
-            spec.contains("{'process:', 1}"),
+            spec.contains("{'__method_process:', 1}"),
             "Should have correct selector and arity, got: {spec}"
         );
     }

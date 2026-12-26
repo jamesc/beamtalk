@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7085: every way to start a Bt7085Worker, compiled once and never reloaded.
+
+Object subclass: Bt7085WorkerCaller
+
+  class literal => Bt7085Worker spawn
+
+  class literalWith => Bt7085Worker spawnWith: #{}
+
+  class literalMonitored => Bt7085Worker spawnMonitored
+
+  class literalMonitoredAsync => Bt7085Worker spawnMonitoredAsync
+
+  class start: aClass => aClass spawn

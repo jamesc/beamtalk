@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: a supervisor's instance methods with the names of its module's own
+// functions.
+
+Supervisor subclass: Bt7074FreeNamesSup
+
+  childSpecs => #()
+
+  init => #init
+
+  start_link => #start_link
+
+  new => #new

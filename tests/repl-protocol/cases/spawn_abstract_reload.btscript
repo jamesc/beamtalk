@@ -1,0 +1,51 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7085: a class reloaded as `abstract` is not started by a caller compiled
+// before the reload, whichever spawn it sends. Needs a live workspace (it
+// reloads the class).
+
+:load tests/repl-protocol/fixtures/bt7085_worker.bt
+// => Loaded: Bt7085Worker
+
+:load tests/repl-protocol/fixtures/bt7085_worker_caller.bt
+// => Loaded: Bt7085WorkerCaller
+
+w := Bt7085WorkerCaller literal
+// => _
+
+w answer
+// => 42
+
+w stop
+// => _
+
+:load tests/repl-protocol/fixtures/bt7085_worker_abstract.bt
+// => Loaded: Bt7085Worker
+
+Bt7085WorkerCaller literal
+// => ERROR: Abstract classes cannot be instantiated
+
+Bt7085WorkerCaller literalWith
+// => ERROR: Abstract classes cannot be instantiated
+
+Bt7085WorkerCaller literalMonitored
+// => ERROR: Abstract classes cannot be instantiated
+
+Bt7085WorkerCaller literalMonitoredAsync
+// => ERROR: Abstract classes cannot be instantiated
+
+Bt7085WorkerCaller start: Bt7085Worker
+// => ERROR: Abstract classes cannot be instantiated
+
+:load tests/repl-protocol/fixtures/bt7085_worker.bt
+// => Loaded: Bt7085Worker
+
+w := Bt7085WorkerCaller literal
+// => _
+
+w answer
+// => 42
+
+w stop
+// => _

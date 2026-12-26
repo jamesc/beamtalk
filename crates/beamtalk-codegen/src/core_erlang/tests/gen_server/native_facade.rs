@@ -57,61 +57,47 @@ fn make_native_actor_module() -> Module {
 }
 
 #[test]
-fn test_native_facade_spawn_calls_backing_module() {
-    // BT-6743: spawn/1 starts the backing module through the runtime's trapped
-    // start, never by calling `start_link` itself (a failing `init/1` would
-    // then kill a caller that does not trap exits).
+fn test_native_facade_spawn_is_the_runtimes_start() {
+    // BT-6743, ADR 0170: spawn/0,1 are the same one call as a compiled actor's.
+    // The runtime reads the backing module from `__beamtalk_meta/0` and starts
+    // it trapped; the facade never calls `start_link` itself (a failing `init/1`
+    // would then kill a caller that does not trap exits).
     let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
+    let code = generate_module(&module, CodegenOptions::new("bt@test_native")).unwrap();
     assert_has(
-        "spawn/1 should use the runtime's trapped start, which does not link the caller (BT-7047)",
+        "native spawn/0,1",
         &code,
-        &["call 'beamtalk_actor':'safe_spawn'('bt@test_native', Config)"],
+        &[
+            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', [], 'plain')",
+            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', [InitArgs], 'plain')",
+            "'backing_module' => 'test_backing_mod'",
+        ],
     );
-    assert_has(
-        "the runtime reads the backing module from __beamtalk_meta/0",
-        &code,
-        &["'backing_module' => 'test_backing_mod'"],
-    );
-    assert_lacks(
-        "spawn/1 must not start the backing module untrapped",
-        &code,
-        &["'test_backing_mod':'start_link'"],
-    );
-    // Should NOT contain gen_server:start_link (that's for regular actors)
-    assert_lacks(
-        "Native facade should not use gen_server:start_link",
-        &code,
-        &["'gen_server':'start_link'"],
-    );
+    assert_lacks("the facade starts nothing itself", &code, &["'start_link'"]);
 }
 
 #[test]
-fn test_native_facade_spawn_wraps_beamtalk_object() {
-    // ADR 0056: spawn result is wrapped as #beamtalk_object{} record
+fn test_native_facade_exports_and_refuses_the_monitored_spawns() {
+    // A backing module may give no acknowledgement of its start, so its class has
+    // no monitored form; each function is there, and exported, to say so.
     let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
-    assert_has(
-        "spawn should wrap result as beamtalk_object",
-        &code,
-        &["{'beamtalk_object', 'TestNative', 'bt@test_native', Pid}"],
-    );
-}
-
-#[test]
-fn test_native_facade_spawn_0_delegates_to_spawn_1() {
-    // ADR 0056: spawn/0 calls spawn/1 with empty map
-    let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
-    assert_has("Should have spawn/0", &code, &["'spawn'/0 = fun () ->"]);
-    assert_has(
-        "spawn/0 should call spawn/1 with empty map",
-        &code,
-        &["'bt@test_native':'spawn'(~{}~)"],
-    );
+    let code = generate_module(&module, CodegenOptions::new("bt@test_native")).unwrap();
+    let exports = code.split("attributes").next().unwrap();
+    for (function, variant) in [
+        ("spawn_monitored", "monitored"),
+        ("spawn_monitored_async", "monitored_async"),
+    ] {
+        for (arity, args) in [(0, "[]"), (1, "[InitArgs]")] {
+            assert_has("export", exports, &[&format!("'{function}'/{arity}")]);
+            assert_has(
+                "refusal",
+                &code,
+                &[&format!(
+                    "'refuse_spawn'('TestNative', {args}, '{variant}', 'native_monitored')"
+                )],
+            );
+        }
+    }
 }
 
 #[test]
@@ -281,46 +267,6 @@ fn test_native_facade_register_class_bakes_method_xref() {
         "native instance-method rows should be tagged indexed",
         register_fn,
         &["'source_status' => 'indexed'"],
-    );
-}
-
-#[test]
-fn test_native_facade_spawn_error_raises_instantiation_error() {
-    // ADR 0056: spawn failure should raise instantiation_error with reason in details
-    let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
-    assert_has(
-        "Should raise instantiation_error on spawn failure",
-        &code,
-        &["'instantiation_error'"],
-    );
-    assert_has(
-        "Should include reason in error details",
-        &code,
-        &["'reason' => Reason"],
-    );
-}
-
-#[test]
-fn test_native_facade_spawn_raises_instantiation_error_with_reason() {
-    // Every failed start, `ignore` and a crash included, arrives from
-    // `safe_spawn/2` as `{error, Reason}` (the runtime's
-    // `beamtalk_native_actor_start_tests` cover each shape).
-    let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
-    assert_has(
-        "spawn/1 should have an error arm raising instantiation_error with the reason",
-        &code,
-        &[
-            "<{'error', Reason}> when 'true' ->",
-            "'instantiation_error'",
-            "'reason' => Reason",
-            "call 'beamtalk_error':'with_start_cause'(SpawnErr3, Reason)",
-            "call 'beamtalk_error':'is_config_rejection'(Reason)",
-            "call 'beamtalk_error':'raise'(Reason)",
-        ],
     );
 }
 

@@ -1890,10 +1890,11 @@ mod bt3419_stateful_condition_tests {
         assert_compiles_through_erlc("test", &code);
     }
 
-    /// The method body of `method` in `code`: from its `'<method>'/` head to
+    /// The method body of `method` in `code`: from its function head to
     /// the next blank line.
     fn method_body<'a>(code: &'a str, method: &str) -> &'a str {
-        let head = ["\n'", method, "'/"].concat();
+        let function = crate::core_erlang::tests::method_function(method);
+        let head = ["\n'", function.as_str(), "'/"].concat();
         let start = code
             .find(&head)
             .unwrap_or_else(|| panic!("no {method} in:\n{code}"));

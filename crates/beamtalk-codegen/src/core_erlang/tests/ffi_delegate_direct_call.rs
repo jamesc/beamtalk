@@ -132,7 +132,7 @@ fn probe_class(methods: &str) -> String {
 /// The delegate's function definition (`'name'/N = fun ...`), up to the next
 /// blank line; the export list also names `'name'/N`, so look for the `=`.
 fn function_body<'a>(code: &'a str, name: &str) -> &'a str {
-    let needle = format!("'{name}'/");
+    let needle = format!("'{}'/", super::method_function(name));
     let start = code
         .match_indices(&needle)
         .map(|(i, _)| i)

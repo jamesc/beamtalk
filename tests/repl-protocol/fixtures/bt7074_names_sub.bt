@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: inherits everything; bt7074_names_sub_v2.bt overrides.
+
+Bt7074Names subclass: Bt7074NamesSub

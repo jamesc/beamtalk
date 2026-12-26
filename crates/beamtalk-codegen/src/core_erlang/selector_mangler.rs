@@ -47,10 +47,14 @@ const CLASS_METHOD_PREFIX: &str = "class_";
 /// and its direct call sites must agree on this name.
 const SEALED_PREFIX: &str = "__sealed_";
 
-/// The prefix of the function of an actor's instance method, in a class that is
-/// not sealed (BT-7056). `beamtalk_stack_frame` drops it, and
+/// The prefix of the function of an instance method, in every kind of class:
+/// Value, Object, supervisor (BT-7074), and actor that is not sealed (BT-7056).
+///
+/// No function the compiler generates for itself begins with it, and a class
+/// method's begins with [`CLASS_METHOD_PREFIX`], so no selector can name a
+/// function the module already has. `beamtalk_stack_frame` drops it, and
 /// [`SEALED_PREFIX`], to name the method in a stack trace.
-const ACTOR_METHOD_PREFIX: &str = "__method_";
+const METHOD_PREFIX: &str = "__method_";
 
 /// The prefix used for `self delegate` dispatch function names in native
 /// facade modules.
@@ -107,12 +111,13 @@ pub fn sealed_fn_name(selector: &str) -> String {
     prefixed_fn_name(SEALED_PREFIX, selector)
 }
 
-/// Returns a safe function name atom for an instance method of an actor class
-/// that is not sealed: `"__method_" + selector`, with the same hash fallback
-/// as [`sealed_fn_name`].
+/// Returns a safe function name atom for an instance method, a generated slot
+/// getter or a generated `withX:` setter: `"__method_" + selector`, with the
+/// same hash fallback as [`sealed_fn_name`], which names the methods of a
+/// sealed actor class instead.
 #[must_use]
-pub fn actor_method_fn_name(selector: &str) -> String {
-    prefixed_fn_name(ACTOR_METHOD_PREFIX, selector)
+pub fn method_fn_name(selector: &str) -> String {
+    prefixed_fn_name(METHOD_PREFIX, selector)
 }
 
 /// Returns a safe function name atom for a `self delegate` dispatch function
@@ -137,7 +142,7 @@ pub fn dispatch_fn_name(selector: &str) -> String {
 /// hash fallback) when it does not.
 ///
 /// Used by [`safe_class_method_fn_name`], [`sealed_fn_name`],
-/// [`actor_method_fn_name`] and [`dispatch_fn_name`], which share this
+/// [`method_fn_name`] and [`dispatch_fn_name`], which share this
 /// length-capped prefix pattern. The hash fallback retains the prefix so that
 /// tools and runtime patterns that inspect the name by prefix still work for
 /// long selectors.

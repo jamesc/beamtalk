@@ -57,6 +57,17 @@ format_errors_demangles_class_method_test() ->
     ),
     ?assertEqual(nomatch, binary:match(Formatted, <<"'class_handleCancel:engine:'">>)).
 
+%% BT-7074: an instance method's function reads as the method it is.
+format_errors_demangles_instance_method_test() ->
+    Errors = [
+        {"my_module", [
+            {none, core_lint, {unbound_var, 'State', {'__method_at:put:', 3}}}
+        ]}
+    ],
+    Formatted = beamtalk_compile_diagnostics:format_errors(Errors),
+    ?assertNotEqual(nomatch, binary:match(Formatted, <<"in method 'at:put:'/3">>)),
+    ?assertEqual(nomatch, binary:match(Formatted, <<"__method_">>)).
+
 %% Multiple errors across files/lines all render, one line each.
 format_errors_multiple_test() ->
     Errors = [

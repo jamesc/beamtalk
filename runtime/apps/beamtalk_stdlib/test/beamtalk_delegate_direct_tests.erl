@@ -33,21 +33,23 @@ without its differential.
 rows() ->
     Tagged = {beamtalk_string, <<"x">>},
     [
-        {'bt@stdlib@binary', bitSize, beamtalk_binary, bitSize, 'Binary', bitSize, instance, [
-            [<<"abc">>], [42], [Tagged], [foo]
-        ]},
-        {'bt@stdlib@binary', asHex, beamtalk_binary, asHex, 'Binary', asHex, instance, [
+        {'bt@stdlib@binary', '__method_bitSize', beamtalk_binary, bitSize, 'Binary', bitSize,
+            instance, [
+                [<<"abc">>], [42], [Tagged], [foo]
+            ]},
+        {'bt@stdlib@binary', '__method_asHex', beamtalk_binary, asHex, 'Binary', asHex, instance, [
             [<<"abc">>], [42], [Tagged]
         ]},
-        {'bt@stdlib@binary', asStringLossy, beamtalk_binary, asStringLossy, 'Binary', asStringLossy,
-            instance, [[<<"abc">>], [<<255, 97>>], [42], [Tagged]]},
-        {'bt@stdlib@binary', asBase64, beamtalk_binary, asBase64, 'Binary', asBase64, instance, [
-            [<<"abc">>], [42], [Tagged]
-        ]},
-        {'bt@stdlib@binary', asBase64Url, beamtalk_binary, asBase64Url, 'Binary', asBase64Url,
-            instance, [[<<"abc">>], [42], [Tagged]]},
-        {'bt@stdlib@binary', asBase64UrlUnpadded, beamtalk_binary, asBase64UrlUnpadded, 'Binary',
-            asBase64UrlUnpadded, instance, [[<<"abc">>], [42], [Tagged]]},
+        {'bt@stdlib@binary', '__method_asStringLossy', beamtalk_binary, asStringLossy, 'Binary',
+            asStringLossy, instance, [[<<"abc">>], [<<255, 97>>], [42], [Tagged]]},
+        {'bt@stdlib@binary', '__method_asBase64', beamtalk_binary, asBase64, 'Binary', asBase64,
+            instance, [
+                [<<"abc">>], [42], [Tagged]
+            ]},
+        {'bt@stdlib@binary', '__method_asBase64Url', beamtalk_binary, asBase64Url, 'Binary',
+            asBase64Url, instance, [[<<"abc">>], [42], [Tagged]]},
+        {'bt@stdlib@binary', '__method_asBase64UrlUnpadded', beamtalk_binary, asBase64UrlUnpadded,
+            'Binary', asBase64UrlUnpadded, instance, [[<<"abc">>], [42], [Tagged]]},
         %% BT-4770: a `Dictionary` parameter is proved behind `is_map`; a non-map
         %% reaches the backing function's own error, a tagged String takes the
         %% fallback arm.
@@ -207,13 +209,13 @@ raw_rows() ->
     Whole = [[live], [gone], [not_a_table]],
     Name = bt7108_named,
     [
-        EtsRow('at:', at, 'at:', instance, PerKey),
-        EtsRow('includesKey:', includesKey, 'includesKey:', instance, PerKey),
-        EtsRow('removeKey:', removeKey, 'removeKey:', instance, PerKey),
-        EtsRow(keys, keys, keys, instance, Whole),
-        EtsRow(values, values, values, instance, Whole),
-        EtsRow(asDictionary, asDictionary, asDictionary, instance, Whole),
-        EtsRow(removeAll, removeAll, removeAll, instance, Whole),
+        EtsRow('__method_at:', at, 'at:', instance, PerKey),
+        EtsRow('__method_includesKey:', includesKey, 'includesKey:', instance, PerKey),
+        EtsRow('__method_removeKey:', removeKey, 'removeKey:', instance, PerKey),
+        EtsRow('__method_keys', keys, keys, instance, Whole),
+        EtsRow('__method_values', values, values, instance, Whole),
+        EtsRow('__method_asDictionary', asDictionary, asDictionary, instance, Whole),
+        EtsRow('__method_removeAll', removeAll, removeAll, instance, Whole),
         EtsRow('class_new:type:', new, 'new:type:', class, [
             [Name, set], [Name, no_such_type], [42, set], [Name, fun lists:reverse/1]
         ]),
@@ -297,7 +299,7 @@ raw_delegate_matches_native_call_test_() ->
 raw_delegate_hands_values_back_as_stored_test() ->
     At = fun(Key) ->
         {Outcome, _Contents} = raw_outcome([live, Key], fun(A) ->
-            erlang:apply('bt@stdlib@ets', 'at:', A)
+            erlang:apply('bt@stdlib@ets', '__method_at:', A)
         end),
         Outcome
     end,

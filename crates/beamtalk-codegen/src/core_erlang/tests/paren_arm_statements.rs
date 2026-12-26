@@ -34,8 +34,8 @@ fn parenthesised_arm_local_rebind_matches_bare() {
     let bare = codegen_named(&vt_method("x := x + 1"), "bt@paren_arm_local");
     let paren = codegen_named(&vt_method("(x := x + 1)"), "bt@paren_arm_local");
     assert_eq!(
-        run_fn(&bare, "'run:'/2 ="),
-        run_fn(&paren, "'run:'/2 ="),
+        run_fn(&bare, "'__method_run:'/2 ="),
+        run_fn(&paren, "'__method_run:'/2 ="),
         "`(x := x + 1)` must lower exactly like `x := x + 1`"
     );
     assert_compiles_through_erlc("bt@paren_arm_local", &paren);
@@ -52,8 +52,8 @@ fn parenthesised_arm_field_write_matches_bare() {
         "bt@paren_arm_field",
     );
     assert_eq!(
-        run_fn(&bare, "'run:'/2 ="),
-        run_fn(&paren, "'run:'/2 ="),
+        run_fn(&bare, "'__method_run:'/2 ="),
+        run_fn(&paren, "'__method_run:'/2 ="),
         "`(self.n := ...)` must lower exactly like `self.n := ...`"
     );
     assert_compiles_through_erlc("bt@paren_arm_field", &paren);
@@ -70,8 +70,8 @@ fn parenthesised_plain_block_local_rebind_matches_bare() {
     let bare = codegen_named(&src("x := x + 1"), "bt@paren_block_local");
     let paren = codegen_named(&src("(x := x + 1)"), "bt@paren_block_local");
     assert_eq!(
-        run_fn(&bare, "'run'/1 ="),
-        run_fn(&paren, "'run'/1 ="),
+        run_fn(&bare, "'__method_run'/1 ="),
+        run_fn(&paren, "'__method_run'/1 ="),
         "`(x := x + 1)` in a block body must lower exactly like `x := x + 1`"
     );
     assert_compiles_through_erlc("bt@paren_block_local", &paren);
@@ -89,8 +89,8 @@ fn parenthesised_while_condition_local_rebind_matches_bare() {
     let bare = codegen_named(&src("i := i + 1"), "bt@paren_while_cond");
     let paren = codegen_named(&src("(i := i + 1)"), "bt@paren_while_cond");
     assert_eq!(
-        run_fn(&bare, "'run'/1 ="),
-        run_fn(&paren, "'run'/1 ="),
+        run_fn(&bare, "'__method_run'/1 ="),
+        run_fn(&paren, "'__method_run'/1 ="),
         "`(i := i + 1)` in a while condition must lower exactly like `i := i + 1`"
     );
     assert_compiles_through_erlc("bt@paren_while_cond", &paren);

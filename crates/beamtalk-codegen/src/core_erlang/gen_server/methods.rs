@@ -11,7 +11,7 @@
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
-use crate::core_erlang::selector_mangler::{actor_method_fn_name, sealed_fn_name};
+use crate::core_erlang::selector_mangler::{method_fn_name, sealed_fn_name};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf::fname;
@@ -118,7 +118,7 @@ impl CoreErlangGenerator {
         if self.sealed_method_selectors().contains(selector) {
             sealed_fn_name(selector)
         } else {
-            actor_method_fn_name(selector)
+            method_fn_name(selector)
         }
     }
 

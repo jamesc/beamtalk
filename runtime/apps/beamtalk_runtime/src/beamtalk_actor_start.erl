@@ -38,13 +38,142 @@ before the split.
     native_backing_module/1,
     native_started/1,
     native_stop_observer_wait/3,
+    refuse_new/1,
+    refuse_spawn/4,
     safe_spawn_named/5,
     safe_start_native/4,
     safe_start_native_class/5,
+    spawn_instance/4,
+    spawn_selector/2,
     start_link_and_await/3,
     start_monitor_and_await/3,
     start_unlinked/1
 ]).
+
+-export_type([spawn_variant/0]).
+
+%% Which spawn a class was sent: `plain` is `spawn` / `spawnWith:`, the class's
+%% `spawn/0,1`; `monitored` is `spawnMonitored` / `spawnMonitoredWith:`, its
+%% `spawn_monitored/0,1` (BT-4104); `monitored_async` is `spawnMonitoredAsync` /
+%% `spawnMonitoredAsyncWith:`, its `spawn_monitored_async/0,1` (BT-4477).
+-type spawn_variant() :: plain | monitored | monitored_async.
+
+-doc """
+Start an actor of `Class`: the body of every `spawn*` function of an actor's
+module (ADR 0170 §3), a `native:` class's facade included.
+
+`Args` are the arguments of that function: `[]` for `spawn`, `[InitArgs]` for
+`spawnWith:`, so that an error names the selector that was sent.
+
+Answers the actor, for a monitored variant with the monitor of the calling
+process. Raises `type_error` for an `InitArgs` that is not a map, the class's own
+error when it rejected the caller's options (`beamtalk_error:as_config_rejection/1`:
+an unknown field, BT-4030, or a `native:` backing's own option, BT-6933), and
+`instantiation_error` for every other start that failed. An `initialize` that
+fails after a `monitored_async` start arrives as the monitor's `DOWN`.
+
+The link to the caller is `beamtalk_actor:safe_spawn/2`'s: none, except in the
+factory of a supervised child.
+
+A class that must not be started has functions that call `refuse_spawn/4`
+instead, so this checks nothing for them.
+""".
+-spec spawn_instance(atom(), module(), [term()], spawn_variant()) ->
+    #beamtalk_object{} | {#beamtalk_object{}, reference()}.
+spawn_instance(Class, Module, Args, Variant) ->
+    InitArgs =
+        case Args of
+            [] -> #{};
+            [Map] when is_map(Map) -> Map;
+            [_] -> beamtalk_error:raise(init_args_error(Class, spawn_selector(Variant, Args)))
+        end,
+    Started =
+        case Variant of
+            plain -> beamtalk_actor:safe_spawn(Module, InitArgs);
+            monitored -> beamtalk_actor:safe_spawn_monitored(Module, InitArgs);
+            monitored_async -> beamtalk_actor:safe_spawn_monitored_async(Module, InitArgs)
+        end,
+    case Started of
+        {ok, {Pid, MonRef}} ->
+            {#beamtalk_object{class = Class, class_mod = Module, pid = Pid}, MonRef};
+        {ok, Pid} ->
+            #beamtalk_object{class = Class, class_mod = Module, pid = Pid};
+        {error, Reason} ->
+            beamtalk_error:raise(
+                start_error(Class, Module, spawn_selector(Variant, Args), Reason)
+            )
+    end.
+
+%% The error that a spawn raises when the start answered `{error, Reason}`.
+-spec start_error(atom(), module(), atom(), term()) -> #beamtalk_error{}.
+start_error(Class, Module, Selector, Reason) ->
+    case beamtalk_error:is_config_rejection(Reason) of
+        true ->
+            Reason;
+        false ->
+            Error = beamtalk_error:with_hint(
+                beamtalk_error:new(instantiation_error, Class, Selector),
+                beamtalk_error:start_reason_hint(Reason)
+            ),
+            Detailed =
+                case native_backing_module(Module) of
+                    none -> Error;
+                    _Backing -> beamtalk_error:with_details(Error, #{reason => Reason})
+                end,
+            beamtalk_error:with_start_cause(Detailed, Reason)
+    end.
+
+-spec init_args_error(atom(), atom()) -> #beamtalk_error{}.
+init_args_error(Class, Selector) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:new(type_error, Class, Selector),
+        <<(atom_to_binary(Selector))/binary, " expects a Dictionary argument">>
+    ).
+
+-doc """
+Raise the error of a class whose `spawn*` functions start nothing: the class is
+`abstract`, or it is a `native:` class asked for a monitored start, for which its
+backing module's own `start_link` has no atomic monitor (`native_monitored`,
+BT-4104). `Args` and `Variant` are as in `spawn_instance/4`.
+""".
+-spec refuse_spawn(atom(), [term()], spawn_variant(), abstract | native_monitored) -> no_return().
+refuse_spawn(Class, Args, Variant, abstract) ->
+    beamtalk_error:raise(
+        beamtalk_class_instantiation:abstract_class_error(Class, spawn_selector(Variant, Args))
+    );
+refuse_spawn(Class, Args, Variant, native_monitored) ->
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:new(instantiation_error, Class, spawn_selector(Variant, Args)),
+            <<"Native actors cannot be spawned monitored. Use spawn, then monitor.">>
+        )
+    ).
+
+-doc """
+Raise the error of `new` (`Args = []`) and `new:` sent to an actor class: the
+body of `new/0,1` in every actor's module.
+""".
+-spec refuse_new([term()]) -> no_return().
+refuse_new(Args) ->
+    {Selector, Hint} =
+        case Args of
+            [] -> {new, <<"Use spawn instead">>};
+            [_] -> {'new:', <<"Use spawnWith: instead">>}
+        end,
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:new(instantiation_error, 'Actor', Selector), Hint
+        )
+    ).
+
+-doc "The selector of a spawn: `Args` are the arguments it was sent with.".
+-spec spawn_selector(spawn_variant(), [term()]) -> atom().
+spawn_selector(plain, []) -> spawn;
+spawn_selector(plain, _) -> 'spawnWith:';
+spawn_selector(monitored, []) -> spawnMonitored;
+spawn_selector(monitored, _) -> 'spawnMonitoredWith:';
+spawn_selector(monitored_async, []) -> spawnMonitoredAsync;
+spawn_selector(monitored_async, _) -> 'spawnMonitoredAsyncWith:'.
 
 -doc """
 How long a starter waits for a new actor's `initialize` to return, in ms:
@@ -478,8 +607,8 @@ BT-4577: start a `native:` actor's backing module, as `safe_spawn/2` and
 (`{local | global, Name}`) do for a compiled actor. `Link` says whether the
 actor stays linked to the caller.
 
-This is also the start behind the facade's own `spawn/1` (BT-6743), which
-calls `safe_spawn/2`. The start is
+This is also the start behind the facade's own `spawn/0,1` (BT-6743), through
+`spawn_instance/4` and `safe_spawn/2`. The start is
 `BackingModule:start_link(Config)` on the map `Config` (anything else is a `#type_error`,
 as the facade raises). There is no Beamtalk `initialize` to await and no
 init-ack target to add: the backing module's own `init/1` has run when
@@ -1003,18 +1132,17 @@ start_link_and_await(StartFun, InitArgs, Link) ->
     end).
 
 -doc """
-Run `Start`, which starts a process linked to this one and answers its pid or its object, and
+Run `Start`, which starts a process linked to this one and answers its pid, and
 drop the link before exits stop being trapped, so neither the new process's exit nor its kill
-reaches the caller. Any other answer of `Start`, and an exception, passes through. For an
-actor's dynamic spawn and for a top-level supervisor (ADR 0135 §1: unlinked, like `Actor
-spawn`; a failing `init/1` exits through the link, BT-3965).
+reaches the caller. Any other answer of `Start`, and an exception, passes through. For a
+top-level supervisor (ADR 0135 §1: unlinked, like `Actor spawn`; a failing `init/1` exits
+through the link, BT-3965).
 """.
 -spec start_unlinked(fun(() -> Result)) -> Result.
 start_unlinked(Start) ->
     trapping_exits(fun() ->
         Result = Start(),
         case Result of
-            {ok, #beamtalk_object{pid = Pid}} -> ok = maybe_unlink_started(unlinked, Pid);
             {ok, Pid} when is_pid(Pid) -> ok = maybe_unlink_started(unlinked, Pid);
             _ -> ok
         end,

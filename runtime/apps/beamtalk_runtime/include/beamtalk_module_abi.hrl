@@ -18,10 +18,14 @@
 %% for one by its registered name and would take every class for a missing one.
 %% BT-7120 moved it to 8: compiled code asks a guard module of each class that it
 %% knows something about, and a runtime of ABI 7 makes no such modules.
+%% BT-7085 moved it to 9: an actor module's spawn functions call
+%% `beamtalk_actor_start:spawn_instance/4`, which a runtime of ABI 8 does not have.
+%% BT-7074, in the same number, compiles an instance method `foo` of any class to
+%% the function `__method_foo`.
 
 -ifndef(BEAMTALK_MODULE_ABI_HRL).
 -define(BEAMTALK_MODULE_ABI_HRL, true).
 
--define(BT_MODULE_ABI, 8).
+-define(BT_MODULE_ABI, 9).
 
 -endif.

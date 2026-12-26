@@ -101,13 +101,15 @@ bug_header() ->
 Best-effort readability pass over already-formatted `sys_messages' text:
 rewrites every `'class_<selector>'' occurrence (the Core Erlang export name
 a beamtalk class-side method compiles to, ADR 0032) to `class method
-'<selector>''. Purely cosmetic — falls back to the original text unchanged
+'<selector>'', and every `'__method_<selector>'' (an instance method, BT-7074) to
+`method '<selector>''. Purely cosmetic — falls back to the original text unchanged
 if the pattern isn't present, so it can never turn a formattable message
 into an unformattable one.
 """.
--spec demangle_class_methods(binary()) -> binary().
-demangle_class_methods(Text) ->
-    re:replace(Text, "'class_([^']*)'", "class method '\\1'", [global, {return, binary}]).
+-spec demangle_methods(binary()) -> binary().
+demangle_methods(Text) ->
+    ClassSide = re:replace(Text, "'class_([^']*)'", "class method '\\1'", [global, {return, binary}]),
+    re:replace(ClassSide, "'__method_([^']*)'", "method '\\1'", [global, {return, binary}]).
 
 -doc """
 Turn a `compile:forms/2' `Warnings' list (from `return_warnings') into a
@@ -123,14 +125,14 @@ format_warnings(Warnings) when is_list(Warnings) ->
     format_messages(Warnings, "Warning: ").
 
 %% Shared by format_errors/1 and format_warnings/1: renders via
-%% sys_messages:format_messages/4, then demangle_class_methods/1.
+%% sys_messages:format_messages/4, then demangle_methods/1.
 format_messages(Messages, Prefix) ->
     Lines = [
         Text
      || {File, ErrorInfos} <- Messages,
         {_Loc, Text} <- sys_messages:format_messages(to_filename(File), Prefix, ErrorInfos, [])
     ],
-    demangle_class_methods(unicode:characters_to_binary(Lines)).
+    demangle_methods(unicode:characters_to_binary(Lines)).
 
 -doc """
 Print a `compile:forms/2' `Warnings' list (from `return_warnings') to

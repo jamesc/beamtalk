@@ -11,6 +11,7 @@ use super::{DISPATCH_PREFIX_SELECTORS, OwnDispatchArm};
 use super::super::CoreErlangGenerator;
 use super::super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
+use super::super::selector_mangler::method_fn_name;
 use super::super::superclass_module::SuperclassModule;
 use super::super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
@@ -152,9 +153,13 @@ impl CoreErlangGenerator {
         let default_arm: Document<'static> = if has_catch_all_dnu {
             // Class defines DNU — route unknown selectors through it
             Self::value_root_default_arm(docvec![
-                "            call ",
-                leaf::atom(mod_name.to_string()),
-                ":'doesNotUnderstand:args:'(Self, Selector, Args)\n",
+                "            ",
+                form::call(
+                    mod_name.to_string(),
+                    method_fn_name("doesNotUnderstand:args:"),
+                    [var("Self"), var("Selector"), var("Args")],
+                ),
+                "\n",
             ])
         } else if let Some(ref super_mod) = superclass_mod {
             self.value_inherited_default_arm(class, &class_name, super_mod)
@@ -394,7 +399,11 @@ impl CoreErlangGenerator {
             FieldNamesSource::Own => docvec![
                 "        <'fieldNames'> when 'true' ->\n",
                 "            ",
-                form::call(mod_name.to_string(), "fieldNames", [var("Self")]),
+                form::call(
+                    mod_name.to_string(),
+                    method_fn_name("fieldNames"),
+                    [var("Self")],
+                ),
                 "\n",
             ],
             // No arm: the default arm delegates to the ancestor that defines it.
@@ -537,15 +546,15 @@ impl CoreErlangGenerator {
     ) -> Vec<Document<'static>> {
         let mut method_branches: Vec<Document<'static>> = Vec::new();
         for method in &class.methods {
-            let mangled = method.selector.name().to_string();
+            let selector = method.selector.name();
             // BT-5590: an arm ahead of these answers the selector first, so a
             // second clause for it is shadowed (`beam_core_to_ssa` warns).
-            if answered_earlier.contains(&mangled.as_str()) {
+            if answered_earlier.contains(&selector.as_ref()) {
                 continue;
             }
             method_branches.push(docvec![
                 "        <",
-                leaf::atom(mangled.clone()),
+                leaf::atom(selector.to_string()),
                 "> when 'true' ->\n",
             ]);
 
@@ -580,7 +589,7 @@ impl CoreErlangGenerator {
                 "call ",
                 leaf::atom(mod_name.to_string()),
                 ":",
-                leaf::atom(mangled.clone()),
+                leaf::atom(method_fn_name(&selector)),
                 "(",
                 Document::Vec(call_args),
                 ")",

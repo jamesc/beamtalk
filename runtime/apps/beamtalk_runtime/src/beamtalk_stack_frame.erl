@@ -581,7 +581,7 @@ dispatch('method', [], #{class_name := ClassName, function := Function}) when
     ClassName =/= nil, is_atom(Function)
 ->
     %% The selector of an actor's method; `rawMfa` has the function's own name.
-    binary_to_atom(strip_actor_method(atom_to_binary(Function)));
+    binary_to_atom(strip_method_prefix(atom_to_binary(Function)));
 dispatch('method', [], #{function := Function}) ->
     Function;
 dispatch('receiverClass', [], #{class_name := ClassName}) ->
@@ -834,12 +834,12 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
                         {true, _} ->
                             Selector;
                         {false, false} ->
-                            strip_actor_method(Selector);
+                            strip_method_prefix(Selector);
                         {false, true} ->
                             actor_selector(
                                 Kind,
                                 Module,
-                                strip_actor_method(Selector),
+                                strip_method_prefix(Selector),
                                 Line,
                                 maps:get(file, Frame, nil)
                             )
@@ -849,13 +849,13 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
             }
     end.
 
-%% An actor's method is a function of its own, `__method_<selector>`, or
-%% `__sealed_<selector>` in a sealed class (BT-7056). The prefix is the
-%% compiler's.
--spec strip_actor_method(binary()) -> binary().
-strip_actor_method(<<"__method_", Selector/binary>>) when Selector =/= <<>> -> Selector;
-strip_actor_method(<<"__sealed_", Selector/binary>>) when Selector =/= <<>> -> Selector;
-strip_actor_method(Name) -> Name.
+%% An instance method is a function of its own, `__method_<selector>`, or
+%% `__sealed_<selector>` in a sealed actor class (BT-7056, BT-7074). The prefix is
+%% the compiler's.
+-spec strip_method_prefix(binary()) -> binary().
+strip_method_prefix(<<"__method_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_method_prefix(<<"__sealed_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_method_prefix(Name) -> Name.
 
 %% For modules compiled before BT-7056, whose actor methods are clauses of one
 %% `dispatch/4`: the MFA of a frame inside one reads `dispatch`. Such a module has `__beamtalk_method_lines/0`, a list

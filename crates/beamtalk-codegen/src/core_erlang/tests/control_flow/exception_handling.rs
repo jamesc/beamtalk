@@ -343,7 +343,7 @@ fn test_value_type_ensure_in_last_position_unwraps_tuple_to_self() {
     // builds `{Result, StateAcc, Self}` tuples throughout — must be the
     // unwrapped logical value, not a raw tuple.
     let compute_total = code
-        .split("'computeTotal'/1 = fun (Self) ->")
+        .split("'__method_computeTotal'/1 = fun (Self) ->")
         .nth(1)
         .and_then(|rest| rest.split("\n\n").next())
         .expect("generated code must contain computeTotal's body");
