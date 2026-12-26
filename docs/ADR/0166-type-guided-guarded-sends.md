@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the survey that gated R2 has since kept R1 (2026-12-24, BT-6616, [Decision 5](#survey-result-r1-stays-2026-12-24-bt-6616)); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Decision 1 (guarded element sends) is already implemented and pinned by codegen tests (BT-6613, `typed_element_sends.rs`); the rest is not implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the survey that gated R2 has since kept R1 (2026-12-24, BT-6616, [Decision 5](#survey-result-r1-stays-2026-12-24-bt-6616)); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Implemented by the epic BT-6605: guarded element sends (Decision 1, pinned by `typed_element_sends.rs`, BT-6613), the `untyped-element-send` lint (3a), the one-read class self-send (4, under R1), the install-time warning for a runtime fun over a compiled class selector (5), the removed-class-method handler (6a) and the class-side model test (7). R2 is not taken. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
@@ -331,7 +331,7 @@ This is every write that a look-up reads for one of the four facts, with the gua
 | A class method appears, goes or is overridden, a runtime fun is installed over one, a getter is written by hand | The guard changes of each class for which a loaded module relies on it |
 | A class moves, is renamed or removed | Its guard changes |
 | A module loads that was compiled against another version of a class | The guard of that class changes when the module records |
-| A class isn't loaded yet | Nothing, if there is a module file for it: the first call loads it, and it is compared then. Without a file its guard changes |
+| A class isn't loaded yet | Nothing, also when its superclass is loaded already: a call runs the method that the source names, and the facts are compared when the class loads. If its module isn't on the node, its guard changes |
 | A class that a loaded module relies on loads without its superclass | Its guard changes |
 | A class is refused at load, by the registrar or before it (`beamtalk_class_builder:register/1`: a superclass from another package, or one whose rename doesn't end in time) | Its guard changes. A `ClassBuilder` definition that is refused changes nothing, with one exception: when its `meta:` has another `module_abi`, the guard changes too, though the class stays as it was. That costs only speed |
 | The registrar restarts | All facts are compared again |
