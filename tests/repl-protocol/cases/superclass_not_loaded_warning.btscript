@@ -38,7 +38,7 @@ Bt7127Grandkid new b
 // => 2
 
 Bt7127Grandkid new t
-// => t
+// => #t
 
 // A new method compiles the whole class again: nothing to say now.
 Bt7127Kid >> c => 3

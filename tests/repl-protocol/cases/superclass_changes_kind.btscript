@@ -23,7 +23,7 @@ Bt7128LateKid spawn k
 // => 1
 
 Actor subclass: Bt7128Late
-  state: late f :: Integer
+  late state: f :: Integer
 // => _
 
 Bt7128LateKid spawn k
@@ -50,7 +50,7 @@ Bt7128Mid subclass: Bt7128Low
 // => _
 
 Bt7128Low spawn l
-// => m
+// => #m
 
 // An unsaved edit is in the text that is compiled again.
 Bt7128Low >> edited => #edited
@@ -61,20 +61,20 @@ Value subclass: Bt7128Top
 // => NO-WARNING: does not compile
 
 Bt7128Low new l
-// => m
+// => #m
 
 Bt7128Low new edited
-// => edited
+// => #edited
 
 Bt7128Mid new t
-// => t
+// => #t
 
 Actor subclass: Bt7128Top
   t => #t
 // => NO-WARNING: does not compile
 
 Bt7128Low spawn l
-// => m
+// => #m
 
 // ===========================================================================
 // FROM ACTOR TO SERVER, WITH A LIVE INSTANCE
@@ -98,8 +98,10 @@ live inc
 
 Server subclass: Bt7128Srv
   state: got = nil
-  handleInfo: msg => self.got := msg
   got => self.got
+// => _
+
+Bt7128Srv >> handleInfo: msg => self.got := msg
 // => _
 
 // The live instance goes on, with its state, and has what a server has.
@@ -110,7 +112,7 @@ live inc
 // => _
 
 live got
-// => hello
+// => #hello
 
 // ===========================================================================
 // A SUBCLASS THAT DOES NOT COMPILE ANY MORE
