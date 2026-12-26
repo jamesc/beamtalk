@@ -1,7 +1,7 @@
 # ADR 0165: SSH Transport for Remote Workspaces
 
 ## Status
-Implemented (2026-12-26; accepted 2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Phase 0 (BT-6549) observed the behaviours that were marked *(to confirm in phase 0)* on Linux and found none that contradicts the Decision ([evidence](0165-ssh-wire-check-evidence.md)). The checks it left open confirmed it too: a macOS client and VS Code Remote-SSH (2026-12-21) and a Windows client (2026-12-26, which found one bug, fixed: a dropped link's exit status on Windows). Only the legacy Windows console was not checked.
+Implemented (2026-12-26; accepted 2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Phase 0 (BT-6549) observed the behaviours that were marked *(to confirm in phase 0)* on Linux and found none that contradicts the Decision ([evidence](0165-ssh-wire-check-evidence.md)). The checks it left open confirmed it too: a macOS client and VS Code Remote-SSH (2026-12-21) and a Windows client (2026-12-26, which found one bug, fixed: a dropped link's exit status on Windows). The Windows check ran on Windows Server 2022 in a pseudo-console; Windows 10 and 11 themselves and the legacy console were not checked.
 
 ## Context
 
@@ -254,7 +254,7 @@ Affected components: `beamtalk-cli` (`repl`, `workspace attach`, `-C`), `beamtal
 
 **Epic:** BT-6548
 **Issues:** BT-6549 (phase 0, wire check), BT-6550 (phase 1, `-C`), BT-6551 (phase 2, address parser and argv builder; shares the option-like host check with git URLs, BT-5425), BT-6552 (phase 3, `ssh://` on `repl`, `attach` and `beamtalk-mcp --remote`), BT-6553 (phase 4, docs)
-**Status:** Phases 0–4 implemented (BT-6549 to BT-6553). Verified by hand or by script from Linux (phase 0), macOS and VS Code Remote-SSH (BT-6556) and Windows (BT-6621). Not verified: the legacy Windows console.
+**Status:** Phases 0–4 implemented (BT-6549 to BT-6553). Verified by hand or by script from Linux (phase 0), macOS and VS Code Remote-SSH (BT-6556) and Windows (BT-6621). Not verified: Windows 10 and 11 themselves (the check ran on Windows Server 2022) and the legacy Windows console.
 
 ## Future Work: the local-client bridge
 

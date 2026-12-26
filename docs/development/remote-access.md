@@ -122,7 +122,7 @@ Use [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh) for edit
 
 ### What has been verified
 
-The REPL and MCP over `ssh://` have been checked from Linux, macOS and Windows clients (Windows with its own OpenSSH client, in a pseudo-console as Windows Terminal uses), and VS Code Remote-SSH with the Beamtalk extension from macOS ([evidence](../ADR/0165-ssh-wire-check-evidence.md)). The legacy Windows console has not been checked. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported.
+The REPL and MCP over `ssh://` have been checked from Linux, macOS and Windows clients (Windows with its own OpenSSH client, in a pseudo-console as Windows Terminal uses), and VS Code Remote-SSH with the Beamtalk extension from macOS ([evidence](../ADR/0165-ssh-wire-check-evidence.md)). The Windows check ran on Windows Server 2022; Windows 10 and 11 themselves and the legacy console have not been checked. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported.
 
 ## Fallback: a manual SSH tunnel
 

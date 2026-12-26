@@ -226,7 +226,7 @@ The same REPL steps with a hand-written `ssh -t host 'beamtalk -C … repl'` gav
 
 ## The steps for a person (H1–H3)
 
-These were written in phase 0 for machines the agent did not have. H1 and H2 were run on 2026-12-21 (§8), except H1.3, and H3 by a script on 2026-12-26 (§9), except the legacy console. They stay here for anyone who repeats them: against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`).
+These were written in phase 0 for machines the agent did not have. H1 and H2 were run on 2026-12-21 (§8), except H1.3, and H3 by a script on 2026-12-26 (§9), on Windows Server 2022: Windows 10 and 11 themselves and the legacy console were not covered. They stay here for anyone who repeats them: against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`).
 
 ### H1. macOS client
 
@@ -256,6 +256,6 @@ From Windows 10/11 with the built-in OpenSSH client, in Windows Terminal and the
 
 ## Leftovers
 
-- The legacy Windows console (`conhost` with its own window), and how the REPL looks to a person on Windows, were not checked (§9).
+- The legacy Windows console (`conhost` with its own window), and how the REPL looks to a person on Windows, were not checked, nor were Windows 10 and 11 themselves (§9).
 - The silent-drop rows with sshd's defaults were not waited out (about 2 h 11 min by the kernel's keepalive). They show only that the remote processes outlive the 100 s observed.
 - A REPL or `beamtalk-mcp` orphaned by a silent drop holds its workspace connection until sshd notices. Whether such a connection keeps the workspace from reaching its idle timeout was not checked.
