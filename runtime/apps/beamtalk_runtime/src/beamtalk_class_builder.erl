@@ -200,8 +200,14 @@ forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
 check_superclass_package(#{name := ClassName, superclass := Superclass}, #{
     superclassPackage := Package
 }) ->
+    %% The registration takes the class that a renamed one is now.
+    Current =
+        case beamtalk_class_registry:current_name(Superclass) of
+            {ok, Name} -> Name;
+            not_found -> Superclass
+        end,
     try
-        beamtalk_class_dispatch:require_class_of_package(Package, Superclass, undefined)
+        beamtalk_class_dispatch:require_class_of_package(Package, Current, undefined)
     catch
         error:#{error := #beamtalk_error{} = Error} ->
             ok = beamtalk_class_registry:record_pending_load_error(ClassName, Error),

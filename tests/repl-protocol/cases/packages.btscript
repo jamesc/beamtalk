@@ -231,6 +231,21 @@ json@Bt7134Late subclass: Bt7134Kid
 Bt7134Kid j
 // => 3
 
+// Nor by the name it had before.
+Object subclass: Bt7134Old
+  class k => 1
+// => _
+
+Bt7134Old renameTo: #Bt7134New
+// => _
+
+json@Bt7134Old subclass: Bt7134RenamedKid
+  class j => 2
+// => ERROR: Class 'json@Bt7134New' not found
+
+Bt7134RenamedKid
+// => ERROR: Class 'Bt7134RenamedKid' not found
+
 // A superclass that is not loaded yet may be json's.
 json@Bt7134Missing subclass: Bt7134Early
   class j => 5
