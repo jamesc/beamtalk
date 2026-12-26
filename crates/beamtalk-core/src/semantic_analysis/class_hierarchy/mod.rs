@@ -1068,15 +1068,11 @@ impl ClassHierarchy {
             return;
         }
         // Every class of the file: one below an unlinked class loses errors too.
-        let sealed_errors = |hierarchy: &Self| -> Vec<Diagnostic> {
-            module
-                .classes
-                .iter()
-                .filter(|class| !hierarchy.has_shadowed_ancestor(class))
-                .flat_map(|class| hierarchy.sealed_rule_errors(class, stdlib_mode))
-                .collect()
-        };
-        let before = sealed_errors(self);
+        let before: Vec<_> = module
+            .classes
+            .iter()
+            .map(|class| (class, self.sealed_rule_errors(class, stdlib_mode)))
+            .collect();
         for class in &module.classes {
             let (Some(package), Some(superclass)) = (&class.superclass_package, &class.superclass)
             else {
@@ -1091,15 +1087,22 @@ impl ClassHierarchy {
             }
         }
         // Asked again even where nothing was unlinked: the first check ran
-        // before the file's classes had their package.
-        let after = sealed_errors(self);
-        diagnostics.retain(|reported| {
-            !before
-                .iter()
-                .chain(&after)
-                .any(|error| error.span == reported.span && error.message == reported.message)
-        });
-        diagnostics.extend(after);
+        // before the file's classes had their package. Which classes are asked
+        // is decided by the links as they are now. A class still below a
+        // shadowed name keeps its first errors, as in `recheck_sealed_rules`.
+        for (class, first) in before {
+            if self.has_shadowed_ancestor(class) {
+                continue;
+            }
+            let after = self.sealed_rule_errors(class, stdlib_mode);
+            diagnostics.retain(|reported| {
+                !first
+                    .iter()
+                    .chain(&after)
+                    .any(|error| error.span == reported.span && error.message == reported.message)
+            });
+            diagnostics.extend(after);
+        }
     }
 
     /// Check whether a class is allowed to subclass its declared superclass.

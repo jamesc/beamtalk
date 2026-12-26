@@ -694,7 +694,7 @@ fn unwritten_entry_help(
         format!("Add this to '{entry_path}':")
     };
     let commit = match location {
-        RegistryLocation::Git(_) => "Then commit and push it. ",
+        RegistryLocation::Git(_) => "Edit the index entry as below, then commit and push it. ",
         RegistryLocation::LocalDir(_) => "",
     };
     format!(

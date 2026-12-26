@@ -701,6 +701,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_unlinked_class_keeps_no_error_of_a_shadowed_name() {
+        let mut infos = ClassHierarchy::extract_class_infos(&parse_bt("Object subclass: Open\n"));
+        ClassHierarchy::stamp_package_on_infos(&mut infos, "json");
+        let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+        let result = crate::semantic_analysis::analyse_full(
+            &parse_bt("Object subclass: Open\n  sealed k => 1\njson@Open subclass: X\n  k => 2\n"),
+            crate::semantic_analysis::AnalysisContext::default()
+                .with_current_package("app")
+                .with_package(&context),
+        );
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("sealed")),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+
     /// The same for a superclass the compiler has from the start.
     #[test]
     fn a_builtin_is_not_the_superclass_of_another_package() {
