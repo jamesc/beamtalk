@@ -192,27 +192,13 @@ the compile (`report_warnings`).
 """.
 -spec reload_users([atom()], [binary()], map()) -> [{atom(), string(), term()}].
 reload_users(Users, Names, Opts) ->
-    {Targets, Skipped} = partition_by_stored_source(Users),
+    {Targets, Skipped} = beamtalk_repl_loader_recompile:partition_by_source(Users),
     Failed = [
         {Class, Path, Reason}
-     || Class <- Targets, {Path, {error, Reason}} <- [reload_user(Class, Opts)]
+     || Class <- Targets, {Path, {error, Reason}} <- [beamtalk_repl_loader_recompile:recompile(Class, Opts)]
     ],
     ok = warn_skipped_fanout_users(Names, Skipped),
     Failed.
-
--spec reload_user(atom(), map()) -> {string(), {ok, [map()]} | {error, term()}}.
-reload_user(Class, Opts) ->
-    beamtalk_repl_loader_support:run_edit(
-        [atom_to_binary(Class)],
-        fun() ->
-            {Path, Compiled} = compile_fanout_user(Class, Opts),
-            case Compiled of
-                {error, _} -> {Path, Compiled};
-                _ -> {Path, beamtalk_repl_loader_reload:install_reload_result(Compiled, Path)}
-            end
-        end,
-        fun(Refusal) -> {"", {error, Refusal}} end
-    ).
 
 -doc """
 Run `Load`, which loads the file at `Path`, and compile the users of the protocols that
@@ -312,26 +298,9 @@ protocol_atoms_from_info(#{protocols := ProtocolNameBins}) ->
 %% and gives a deterministic (alphabetical) install order.
 -spec discover_fanout_targets([atom()]) -> {[atom()], [binary()]}.
 discover_fanout_targets(ProtocolAtoms) ->
-    partition_by_stored_source(
+    beamtalk_repl_loader_recompile:partition_by_source(
         lists:usort(lists:flatmap(fun beamtalk_protocol_registry:users_of/1, ProtocolAtoms))
     ).
-
-%% `UserAtoms` split into those with a `beamtalk_workspace_meta` tracked
-%% source (recompilable) and the names of those without, order kept.
--spec partition_by_stored_source([atom()]) -> {[atom()], [binary()]}.
-partition_by_stored_source(UserAtoms) ->
-    {TargetsRev, SkippedRev} = lists:foldl(
-        fun(ClassAtom, {TargetsAcc, SkippedAcc}) ->
-            ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(ClassAtom),
-            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
-                undefined -> {TargetsAcc, [ClassNameBin | SkippedAcc]};
-                _Source -> {[ClassAtom | TargetsAcc], SkippedAcc}
-            end
-        end,
-        {[], []},
-        UserAtoms
-    ),
-    {lists:reverse(TargetsRev), lists:reverse(SkippedRev)}.
 
 %% Say which users an installed reload left on their old code because the workspace
 %% has no source of them (ADR 0127 §11's "users without workspace source keep their
@@ -367,35 +336,13 @@ warn_skipped_fanout_users(ProtocolNames, SkippedNameBins) ->
     {ok, [{atom(), string(), term()}]} | {error, [{atom(), term()}]}.
 compile_fanout_users(TargetAtoms, Opts) ->
     Results = [
-        {ClassAtom, compile_fanout_user(ClassAtom, Opts)}
+        {ClassAtom, beamtalk_repl_loader_recompile:compile(ClassAtom, Opts)}
      || ClassAtom <- TargetAtoms
     ],
     case [{ClassAtom, Reason} || {ClassAtom, {_Path, {error, Reason}}} <- Results] of
         [] -> {ok, [{ClassAtom, Path, Compiled} || {ClassAtom, {Path, Compiled}} <- Results]};
         Failures -> {error, Failures}
     end.
-
-%% Recompile one fan-out target from its OWN tracked source (never the just-
-%% edited protocol's) — the class's own body did not change; only what its
-%% `uses:` line flattens in did.
--spec compile_fanout_user(atom(), map()) ->
-    {string(), {ok, compiled, binary(), [map()], atom()} | {error, term()}}.
-compile_fanout_user(ClassAtom, Opts) ->
-    ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(ClassAtom),
-    %% Present by construction: `discover_fanout_targets/1` only lists a
-    %% class here after confirming `get_class_source/1` returns a value.
-    Source = beamtalk_workspace_meta:get_class_source(ClassNameBin),
-    SourceFileBin = beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin),
-    Path =
-        case SourceFileBin of
-            nil -> "";
-            _ -> beamtalk_native_text:to_native(SourceFileBin)
-        end,
-    PrebuiltIndexes = maps:merge(beamtalk_repl_compiler:build_class_indexes(), Opts),
-    Compiled = beamtalk_repl_loader_reload:compile_reload_source_by_path(
-        Source, Path, ClassAtom, PrebuiltIndexes
-    ),
-    {Path, Compiled}.
 
 %% Stage 2: install the protocol, then every already-compiled fan-out user,
 %% in order — rolling every module this call installed back to its previous

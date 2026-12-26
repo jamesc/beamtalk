@@ -447,7 +447,14 @@ do_sync_project_clean(
     SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
     %% Loads in a session answer their warnings, those in this process queue them.
-    {{{AllClasses, FileErrors, SessionWarnings}, {OtherErrors, OtherStale}}, QueuedWarnings} =
+    {
+        {
+            {AllClasses, FileErrors, SessionWarnings},
+            {OtherErrors, OtherStale},
+            {SubclassErrors, SubclassFiles, SubclassWarnings}
+        },
+        QueuedWarnings
+    } =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
             Loaded =
                 case SessionPid of
@@ -457,11 +464,12 @@ do_sync_project_clean(
                     _ ->
                         load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
                 end,
-            {Loaded, reload_other_users(OtherUses, LoadWait)}
+            Others = reload_other_users(OtherUses, LoadWait),
+            {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
-    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings),
-    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors,
+    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
+    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors ++ SubclassErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
@@ -498,7 +506,7 @@ do_sync_project_clean(
     ],
     %% A new file is tried again without this, and must not count as loaded: when a
     %% native one goes, the module of its name would be removed, which can be another's.
-    ok = load_again_next_time(Failed ++ ToLoadWithTests, ProjectMtimes),
+    ok = load_again_next_time(Failed ++ SubclassFiles ++ ToLoadWithTests, ProjectMtimes),
     ok = beamtalk_workspace_meta:sync_finished(AbsPath, StillStale),
     RecompileAll andalso beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
@@ -778,6 +786,45 @@ reload_other_users(Uses, LoadWait) ->
      || {Class, Path, Reason} <- Failed
     ],
     {lists:append(Errors), [Use || {Class, _} = Use <- Uses, lists:keymember(Class, 1, Failed)]}.
+
+%% Compile the subclasses again that a superclass this sync loaded needs it of
+%% (BT-7127, BT-7128). Answers the errors of those that did not compile, with their files,
+%% which the next sync tries again, and the warnings.
+-spec recompile_subclasses(beamtalk_repl_loader_support:load_wait()) ->
+    {[map()], [string()], [binary()]}.
+recompile_subclasses(LoadWait) ->
+    {Changed, Failed, NoSource} = beamtalk_repl_loader_support:with_load_wait(
+        LoadWait, fun() -> beamtalk_repl_loader_recompile:subclasses_of_batch(LoadWait) end
+    ),
+    Errors = [
+        begin
+            Name =
+                case Path of
+                    "" -> atom_to_list(Class);
+                    _ -> Path
+                end,
+            [First | Rest] = structured_file_errors(Name, Reason),
+            [
+                First#{
+                    <<"message">> := iolist_to_binary([
+                        maps:get(<<"message">>, First),
+                        "\n",
+                        atom_to_binary(Class),
+                        " keeps the code compiled for its old superclass (",
+                        lists:join(", ", [atom_to_binary(C) || C <- Changed]),
+                        " changed), which may not work; fix it and sync again"
+                    ])
+                }
+                | Rest
+            ]
+        end
+     || {Class, Path, Reason} <- Failed
+    ],
+    {
+        lists:append(Errors),
+        [beamtalk_repl_paths:project_file(Path) || {_, Path, _} <- Failed, Path =/= ""],
+        beamtalk_repl_loader_recompile:not_recompiled(Changed, [], NoSource)
+    }.
 
 -spec topo_sort_loop(
     [bt_file_info()], sets:set(definition()), sets:set(definition()), [string()]

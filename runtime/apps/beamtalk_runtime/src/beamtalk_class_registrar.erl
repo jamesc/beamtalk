@@ -465,6 +465,7 @@ create_class(Facts) ->
 -spec create_class(facts(), view()) -> {ok, class_name()}.
 create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
+    Heritage = beamtalk_class_heritage:before_change(Name),
     try
         ok = beamtalk_class_publish:publish_class(
             create,
@@ -483,6 +484,7 @@ create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
         ok = beamtalk_protocol_registry:register_uses(Name, Uses)
     of
         ok ->
+            ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
             ok = announce_loaded(Name),
             {ok, Name}
     catch
@@ -600,10 +602,12 @@ update_class(#{name := Name, module := Module} = Facts) ->
 -spec replace(facts(), view(), view()) -> ok.
 replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
+    Heritage = beamtalk_class_heritage:before_change(Name),
     ok = beamtalk_class_publish:publish_class(
         reload, New, Meta, maps:get(is_constructible, Facts), XrefInputs
     ),
     ok = warn_about_subclasses(Name, Old, New),
+    ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
     ok = notify_compiler(Name, Meta),
     ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
     %% `refresh_xref/2` has purged the state-variable rows with the others.

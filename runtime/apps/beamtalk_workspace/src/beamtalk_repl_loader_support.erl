@@ -29,6 +29,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -export([
     new_load_wait/0,
     end_load_wait/1,
+    put_off_subclasses/1,
+    take_put_off_subclasses/1,
     with_load_wait/2,
     take_load_wait/1,
     take_users_later/1,
@@ -179,9 +181,19 @@ install_step(#{module := Module, classes := Classes} = Step, Opts) ->
                 )
         end,
     case Owned of
-        ok -> install_owned_step(Step, Opts);
+        ok -> install_step_of(maps:get(load, Opts, class), Step, Opts);
         {error, _} = Error -> Error
     end.
+
+%% A protocol has no subclasses.
+-spec install_step_of(class | scoped, beamtalk_workspace_install_journal:step(), install_opts()) ->
+    {ok, [binary()]} | {error, term()}.
+install_step_of(scoped, Step, Opts) ->
+    install_owned_step(Step, Opts);
+install_step_of(class, #{classes := Classes} = Step, Opts) ->
+    beamtalk_repl_loader_recompile:with_subclasses(class_name_atoms(Classes), fun() ->
+        install_owned_step(Step, Opts)
+    end).
 
 -spec install_owned_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
@@ -376,6 +388,38 @@ old_code_deadline(ModuleName) ->
                 error:badarg -> Own
             end
     end.
+
+-doc """
+Leave the subclasses of these classes, given with what the classes handed down before they were
+loaded, to the end of the current project load (`take_put_off_subclasses/1`). `false`, and
+nothing noted, outside one.
+""".
+-spec put_off_subclasses([{atom(), beamtalk_class_heritage:heritage()}]) -> boolean().
+put_off_subclasses(Before) ->
+    case get(?LOAD_WAIT_KEY) of
+        undefined ->
+            false;
+        Wait ->
+            try
+                %% The first one counts: a load can load a class twice.
+                _ = [ets:insert_new(Wait, {{handed_down, C}, H}) || {C, H} <- Before],
+                true
+            catch
+                %% The project load ended without this one (its process died).
+                error:badarg -> false
+            end
+    end.
+
+-doc """
+What `put_off_subclasses/1` noted during a project load, which forgets it, and the modules
+that were loaded.
+""".
+-spec take_put_off_subclasses(load_wait()) ->
+    {[{atom(), beamtalk_class_heritage:heritage()}], [atom()]}.
+take_put_off_subclasses(Wait) ->
+    PutOff = [{C, H} || [C, H] <- ets:match(Wait, {{handed_down, '$1'}, '$2'})],
+    true = ets:match_delete(Wait, {{handed_down, '_'}, '_'}),
+    {PutOff, [M || [M] <- ets:match(Wait, {{loaded, '$1'}, '_'})]}.
 
 -doc "Tell the current project load that it loaded `ModuleName`.".
 -spec note_loaded(atom()) -> ok.

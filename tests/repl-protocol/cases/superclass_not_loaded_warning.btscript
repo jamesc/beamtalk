@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // E2E tests for a class whose superclass is not loaded (BT-7127): it is
-// compiled as an actor, whatever the superclass turns out to be, and says so.
+// compiled as an actor, whatever the superclass turns out to be, and says so. When the
+// superclass arrives, the class is compiled again.
 //
 // REPL-protocol cases share one workspace session, so every name here is
 // prefixed `Bt7127`.
@@ -29,17 +30,15 @@ Value subclass: Bt7127Top
   t => #t
 // => NO-WARNING: is not loaded
 
-// What the hint says is what helps.
-Bt7127Kid new a
-// => ERROR: Use spawn instead
-
-Bt7127Top subclass: Bt7127Kid
-  field: f = 1
-  a => self.f
-// => NO-WARNING: is not loaded
-
+// The arrival of the superclass compiled both again, as the values they are.
 Bt7127Kid new a
 // => 1
+
+Bt7127Grandkid new b
+// => 2
+
+Bt7127Grandkid new t
+// => t
 
 // A new method compiles the whole class again: nothing to say now.
 Bt7127Kid >> c => 3
@@ -53,9 +52,6 @@ Workspace load: "tests/repl-protocol/fixtures/bt7127_file_kid.bt"
 // => WARNING: Superclass `Bt7127FileTop` is not loaded, so `Bt7127FileKid` is compiled as an actor
 
 Workspace load: "tests/repl-protocol/fixtures/bt7127_file_top.bt"
-// => NO-WARNING: is not loaded
-
-Workspace load: "tests/repl-protocol/fixtures/bt7127_file_kid.bt"
 // => NO-WARNING: is not loaded
 
 Bt7127FileKid new a
