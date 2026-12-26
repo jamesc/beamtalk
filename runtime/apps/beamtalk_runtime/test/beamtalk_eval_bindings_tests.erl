@@ -76,3 +76,12 @@ variables_that_a_copy_makes_too_large_raise_test() ->
     ?assertBtError(resource_limit, run(fun(B) -> {7, B#{y => Doubled}} end)),
     ?assertBtError(resource_limit, run(fun(B) -> {Doubled, B} end)),
     ?assertBtError(resource_limit, run(fun(B) -> {7, B#{x := Doubled}} end)).
+
+%% The answer, the variable and the list it is made of have five copies of the list (BT-7178).
+a_variable_with_large_data_twice_passes_test() ->
+    Long = lists:seq(1, 1_000_000),
+    Input = fun(#{long := L} = B) -> {[L, L], B#{y => [L, L]}} end,
+    ?assertMatch(
+        {_, #{y := [_, _]}},
+        beamtalk_eval_bindings:eval(?MODULE, #{run => Input, long => Long})
+    ).

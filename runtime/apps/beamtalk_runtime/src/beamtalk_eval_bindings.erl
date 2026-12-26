@@ -56,16 +56,15 @@ eval(Module, Bindings) ->
 %% Most inputs change no variable, and the ones the session has were checked before.
 -spec check_copies(term(), map(), map()) -> ok.
 check_copies(Value, Answered, Bindings) ->
-    IsKept = fun({Name, New}) ->
+    IsKept = fun(Name, New) ->
         case Bindings of
             #{Name := Old} -> erts_debug:same(Old, New);
             _ -> false
         end
     end,
-    case lists:all(IsKept, maps:to_list(Answered)) of
-        true -> beamtalk_eval_limits:check_copies(Value);
-        false -> beamtalk_eval_limits:check_copies({Value, Answered})
-    end.
+    Kept = maps:filter(IsKept, Answered),
+    ok = beamtalk_eval_limits:check_copies(Value),
+    beamtalk_eval_limits:check_variables(maps:without(maps:keys(Kept), Answered), Kept).
 
 -doc "Whether `Error` is the one `eval/2` raises, bare or wrapped as an exception object.".
 -spec is_lost(term()) -> boolean().

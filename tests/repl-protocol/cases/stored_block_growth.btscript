@@ -34,6 +34,10 @@ make := [:n | f := [x]. g := [x]. 1 to: n do: [:i | h := [g value + f value]. f 
 (make value: 10) value
 // => 144
 
+// An error holds the value that didn't match.
+{a, b} := make value: 50
+// => ERROR: holds the same values so many times
+
 Session current bindings at: #big put: (make value: 50)
 // => ERROR: holds the same values so many times
 
@@ -45,3 +49,16 @@ x := 3
 
 h12 value
 // => 233
+
+// Each fits alone. The session can go on once one of them is gone.
+Session current bindings at: #one put: (make value: 25). Session current bindings at: #two put: (make value: 25)
+// => _
+
+y := 1
+// => ERROR: These take the most: two, one
+
+one := nil
+// => nil
+
+y := 1
+// => 1

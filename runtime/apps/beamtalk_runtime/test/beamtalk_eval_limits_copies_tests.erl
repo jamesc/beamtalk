@@ -50,10 +50,9 @@ copied_steps(_Steps, 0) ->
     passed;
 copied_steps([B, A | _] = Steps, N) ->
     Next = [fun() -> {A, B} end | Steps],
-    try beamtalk_eval_limits:check_copies(Next) of
-        ok -> copied_steps(binary_to_term(term_to_binary(Next)), N - 1)
-    catch
-        error:#{error := #beamtalk_error{kind = resource_limit}} -> refused
+    case beamtalk_eval_limits:try_copies(Next) of
+        ok -> copied_steps(binary_to_term(term_to_binary(Next)), N - 1);
+        {error, #beamtalk_error{kind = resource_limit}} -> refused
     end.
 
 %% A block that reads a long list holds it, and so does a list of such blocks.
