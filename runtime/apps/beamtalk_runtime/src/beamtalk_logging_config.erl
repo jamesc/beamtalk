@@ -401,6 +401,10 @@ that domain so nothing prints twice. Idempotent.
 """.
 -spec install_transcript_handler() -> ok.
 install_transcript_handler() ->
+    %% BT-7186: a `Transcript` line is the program's output, so the node's log
+    %% level must not drop it. A module level replaces the primary level for
+    %% what that module logs, and the facade logs nothing but those lines.
+    ok = logger:set_module_level(beamtalk_transcript_facade, notice),
     HandlerConfig = #{
         filter_default => stop,
         filters => [

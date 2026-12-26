@@ -12,6 +12,7 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 `beamtalk_transcript_log` handler + default-handler domain filter.
 """.
 
+-include_lib("kernel/include/logger.hrl").
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -45,6 +46,7 @@ facade_test_() ->
             t("show: logs one notice event", fun show_logs_notice/0),
             t("show: renders non-strings", fun show_renders_printstring/0),
             t("showCr: logs one event", fun show_cr_logs_one_event/0),
+            t("the node's log level does not drop it", fun show_ignores_log_level/0),
             t("cr is a no-op on the Logger route", fun cr_is_noop_without_stream/0),
             t("recent raises no_workspace", fun recent_raises_no_workspace/0),
             t("clear raises no_workspace", fun clear_raises_no_workspace/0),
@@ -156,6 +158,21 @@ show_logs_notice() ->
     ?assertEqual([beamtalk, user, transcript], maps:get(domain, Meta)),
     ?assertEqual(<<"hello">>, Text),
     ok = no_event().
+
+%% BT-7186: what a program prints is its output, not a log message. `setup/0`
+%% put the level at `notice` and `cleanup/1` restores it.
+show_ignores_log_level() ->
+    lists:foreach(
+        fun(Level) ->
+            ok = logger:set_primary_config(level, Level),
+            beamtalk_transcript_facade:show(<<"printed">>),
+            ?assertMatch({notice, _, <<"printed">>}, next_event()),
+            %% An ordinary message of this domain still follows the level.
+            ?LOG_NOTICE("logged", #{domain => beamtalk_logging_config:transcript_domain()}),
+            ok = no_event()
+        end,
+        [warning, none]
+    ).
 
 show_renders_printstring() ->
     beamtalk_transcript_facade:show(42),
