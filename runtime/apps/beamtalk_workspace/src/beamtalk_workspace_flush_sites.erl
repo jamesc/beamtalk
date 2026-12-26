@@ -342,21 +342,61 @@ place_entries(Body, [Entry | Rest], Placed) ->
         #{start := Start} ->
             place_entries(Body, Rest, [{Start, replace, Seq, Entry} | Placed]);
         undefined ->
-            Class = beamtalk_workspace_changelog:entry_class(Entry),
-            case beamtalk_compiler:resolve_method_insertion(Body, Class) of
-                {ok, Offset} ->
-                    place_entries(Body, Rest, [{Offset, insert, Seq, Entry} | Placed]);
-                {error, Reason, Message} when
-                    Reason =:= class_not_found; Reason =:= ambiguous
-                ->
-                    {conflict, no_place_conflict(Entry, Message)};
-                {error, Reason, Message} ->
-                    {error,
-                        beamtalk_workspace_flush_support:compiler_error(
-                            beamtalk_workspace_changelog:entry_source_file(Entry), Reason, Message
-                        )}
+            case place_of_new_method(Body, Entry) of
+                {ok, Offset} -> place_entries(Body, Rest, [{Offset, insert, Seq, Entry} | Placed]);
+                in_file -> place_entries(Body, Rest, Placed);
+                Other -> Other
             end
     end.
+
+%% Where a method goes that the file did not have when it was added. Someone may have put one
+%% of that name in the file since (BT-7192): `in_file` when it says the same, and nothing is
+%% left to write; else the file would have two.
+-spec place_of_new_method(binary(), term()) ->
+    {ok, non_neg_integer()} | in_file | {conflict, map()} | {error, #beamtalk_error{}}.
+place_of_new_method(Body, Entry) ->
+    Class = beamtalk_workspace_changelog:entry_class(Entry),
+    Selector = beamtalk_workspace_changelog:entry_selector(Entry),
+    Side = beamtalk_workspace_changelog:entry_side(Entry),
+    maybe
+        {error, selector_not_found, _} ?=
+            beamtalk_compiler:resolve_method_span(Body, Class, Selector, Side),
+        {ok, _Offset} ?= beamtalk_compiler:resolve_method_insertion(Body, Class)
+    else
+        {ok, _Span, InFile} ->
+            New = beamtalk_workspace_changelog:read_source_body(Entry),
+            case is_same_text(InFile, New) of
+                true -> in_file;
+                false -> {conflict, added_in_file_conflict(Entry)}
+            end;
+        {error, Reason, Message} when Reason =:= class_not_found; Reason =:= ambiguous ->
+            {conflict, no_place_conflict(Entry, Message)};
+        {error, Reason, Message} ->
+            {error,
+                beamtalk_workspace_flush_support:compiler_error(
+                    beamtalk_workspace_changelog:entry_source_file(Entry), Reason, Message
+                )}
+    end.
+
+-spec is_same_text(binary(), {ok, binary()} | {error, term()}) -> boolean().
+is_same_text(InFile, {ok, New}) ->
+    element(1, beamtalk_workspace_changelog_views:body_delta(InFile, New));
+is_same_text(_InFile, {error, _}) ->
+    false.
+
+-spec added_in_file_conflict(term()) -> map().
+added_in_file_conflict(Entry) ->
+    beamtalk_workspace_flush_support:conflict_map(
+        beamtalk_workspace_changelog:entry_source_file(Entry),
+        <<"external_edit">>,
+        [Entry],
+        <<
+            "External edit detected: the file has a method ",
+            (beamtalk_workspace_changelog:entry_name(Entry))/binary,
+            " now, with another text than the one added here. Load the file and make the edit "
+            "again, or take the method out of the file"
+        >>
+    ).
 
 -spec no_place_conflict(term(), binary()) -> map().
 no_place_conflict(Entry, Message) ->

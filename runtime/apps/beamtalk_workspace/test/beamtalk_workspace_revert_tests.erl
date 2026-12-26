@@ -249,6 +249,7 @@ revert_e2e_test_() ->
             fun loading_a_file_keeps_the_edits_that_a_flush_can_write/1,
             fun loading_a_file_retires_the_edits_with_nothing_to_write/1,
             fun loading_a_file_keeps_an_edit_over_an_undone_one/1,
+            fun a_method_that_the_file_got_too_is_not_written_twice/1,
             fun loading_a_protocol_keeps_the_edits_of_its_users/1
         ]}}.
 
@@ -1059,6 +1060,45 @@ loading_a_file_keeps_an_edit_over_an_undone_one(#{tmp := Tmp, unique := U}) ->
         ?_assertEqual([instance, instance, instance], Pending),
         ?_assertMatch([#{reason := <<"external_edit">>}], Conflicts),
         ?_assertEqual({ok, OnDisk}, file:read_file(Path))
+    ].
+
+%% BT-7192: a method was added here, and someone added one of that name in the file.
+a_method_that_the_file_got_too_is_not_written_twice(#{tmp := Tmp, unique := U}) ->
+    [
+        begin
+            Tag = lists:concat([Side, Load, InFile]),
+            Name = list_to_binary("RevTwice" ++ Tag ++ U),
+            {ok, _} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+            Path = binary_to_list(project_class_path(Tmp, Name)),
+            ok = trial_edit(Name, Side, added, 9, durable),
+            Prefix =
+                case Side of
+                    class -> <<"class ">>;
+                    instance -> <<>>
+                end,
+            ok = write_class(
+                Path,
+                Name,
+                <<"  f => 1\n\n  ", Prefix/binary, "added => ", (integer_to_binary(InFile))/binary,
+                    "\n">>
+            ),
+            {ok, OnDisk} = file:read_file(Path),
+            Load =:= loaded andalso reload(Path),
+            {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush(Name),
+            [
+                ?_assertEqual({Tag, {ok, OnDisk}}, {Tag, file:read_file(Path)}),
+                case InFile of
+                    9 ->
+                        [
+                            ?_assertEqual({Tag, []}, {Tag, Conflicts}),
+                            ?_assertEqual({Tag, []}, {Tag, pending_kinds(Name)})
+                        ];
+                    5 ->
+                        ?_assertMatch({Tag, [#{reason := <<"external_edit">>}]}, {Tag, Conflicts})
+                end
+            ]
+        end
+     || Side <- [instance, class], Load <- [loaded, not_loaded], InFile <- [9, 5]
     ].
 
 loading_a_protocol_keeps_the_edits_of_its_users(#{tmp := Tmp, unique := U}) ->
