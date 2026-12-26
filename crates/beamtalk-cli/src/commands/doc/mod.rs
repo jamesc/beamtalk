@@ -295,7 +295,9 @@ mod tests {
 
     use camino::Utf8Path;
     use extractor::{find_source_files, parse_class_info};
-    use renderer::{html_escape, method_anchor, render_doc, render_doc_trusted};
+    use renderer::{
+        html_escape, method_anchor, render_doc, render_doc_comment, render_doc_trusted,
+    };
 
     #[test]
     fn test_find_source_files_single_file() {
@@ -598,6 +600,55 @@ mod tests {
         let html = render_doc("- one\n- two");
         assert!(html.contains("<ul>"));
         assert!(html.contains("<li>one</li>"));
+    }
+
+    /// The IDE reads the same cases (`editors/liveview/test/bt_attach/doc_format_test.exs`).
+    #[test]
+    fn test_render_doc_comment_see_lines_conformance() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            doc: String,
+            lines: Vec<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Fixture {
+            cases: Vec<Case>,
+        }
+        let fixture: Fixture =
+            serde_json::from_str(include_str!("../../../tests/fixtures/doc_see_cases.json"))
+                .unwrap();
+        let known = ["Actor", "Object"].map(|name| ClassInfo {
+            name: name.to_string(),
+            superclass: None,
+            is_sealed: false,
+            is_abstract: false,
+            doc_comment: None,
+            methods: Vec::new(),
+            class_methods: Vec::new(),
+            source_file: None,
+            source_root: None,
+        });
+        let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
+
+        assert!(!fixture.cases.is_empty());
+        for case in fixture.cases {
+            let mut html = render_doc_comment(&case.doc, &classes).replace('\n', " ");
+            for name in ["Actor", "Object"] {
+                html = html.replace(
+                    &format!("<a href=\"{name}.html\">{name}</a>"),
+                    &format!("[{name}]"),
+                );
+            }
+            let lines: Vec<&str> = html
+                .split("<p>")
+                .flat_map(|p| p.split("</p>"))
+                .flat_map(|p| p.split("<br />"))
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_eq!(lines, case.lines, "{}", case.name);
+        }
     }
 
     #[test]

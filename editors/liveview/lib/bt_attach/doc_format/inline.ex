@@ -18,9 +18,19 @@ defmodule BtAttach.DocFormat.Inline do
   @escapable ~c"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
   @link ~r/^!?\[((?:\\.|`[^`]*`|\[[^\[\]]*\]|[^\[\]\\`])*+)\]\(\s*(?:<([^<>\n]*)>|((?:\\.|\([^()\s]*\)|[^()\s\\])*+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/
 
-  @doc "The text as HTML, all of it escaped but for the tags of its spans."
-  @spec html(binary()) :: iodata()
-  def html(text), do: text |> scan(nil, "", []) |> pair([]) |> Enum.map(&node_html/1)
+  @doc """
+  The text as HTML, all of it escaped but for the tags of its spans.
+
+  `class_link` is as the `:class_link` option of `BtAttach.DocFormat.to_html/2`.
+  """
+  @spec html(binary(), (binary() -> Phoenix.HTML.Safe.t() | nil) | nil) :: iodata()
+  def html(text, class_link \\ nil) do
+    text
+    |> scan(nil, "", [])
+    |> Enum.map(&see(&1, class_link))
+    |> pair([])
+    |> Enum.map(&node_html/1)
+  end
 
   @doc "HTML-escape a text."
   @spec escape(binary()) :: binary()
@@ -30,14 +40,26 @@ defmodule BtAttach.DocFormat.Inline do
 
   # Cut the text into nodes: `{:text, text}`, `{:html, iodata}` for a finished span,
   # and `{:run, character, count, opens?, closes?}` for a run that may be emphasis.
-  # `before` is the character before `text`, `plain` the text not yet in a node.
+  # `{:class, name}` is the class an `@see` line names. `before` is the character
+  # before `text`, `plain` the text not yet in a node.
   defp scan("", _before, plain, nodes), do: Enum.reverse(flush(plain, nodes))
 
   defp scan(<<"\\", char, rest::binary>>, _before, plain, nodes) when char in @escapable,
     do: scan(rest, char, <<plain::binary, char>>, nodes)
 
   defp scan(<<"\n", rest::binary>>, _before, plain, nodes),
-    do: scan(rest, ?\s, "", [{:html, "<br>"} | flush(plain, nodes)])
+    do: scan(rest, ?\n, "", [{:html, "<br>"} | flush(plain, nodes)])
+
+  # A name that goes on with `/`, or with `.` and a letter, is a path.
+  defp scan(<<"@see", _::binary>> = text, before, plain, nodes) when before in [nil, ?\n] do
+    case Regex.run(~r/^(@see\s+)([A-Z][A-Za-z0-9_]*)(?![A-Za-z0-9_\/]|\.[A-Za-z0-9_])/, text) do
+      [all, see, class] ->
+        scan(after_prefix(text, all), ?a, "", [{:class, class} | flush(plain <> see, nodes)])
+
+      nil ->
+        scan_char(text, before, plain, nodes)
+    end
+  end
 
   defp scan(<<"`", _::binary>> = text, _before, plain, nodes) do
     [ticks] = Regex.run(~r/^`+/, text)
@@ -91,6 +113,15 @@ defmodule BtAttach.DocFormat.Inline do
   # Bytes that are not UTF-8 are for `escape/1` to deal with, as any other text.
   defp scan_char(<<byte, rest::binary>>, _before, plain, nodes),
     do: scan(rest, ??, <<plain::binary, byte>>, nodes)
+
+  defp see({:class, name}, class_link) do
+    case class_link && class_link.(name) do
+      nil -> {:text, name}
+      link -> {:html, Phoenix.HTML.Safe.to_iodata(link)}
+    end
+  end
+
+  defp see(node, _class_link), do: node
 
   defp flush("", nodes), do: nodes
   defp flush(plain, nodes), do: [{:text, plain} | nodes]

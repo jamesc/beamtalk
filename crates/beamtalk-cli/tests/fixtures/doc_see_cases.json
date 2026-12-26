@@ -1,0 +1,79 @@
+{
+  "_comment": "How `@see` lines in a doc-comment are shown: lines of text, [Name] being a link. Read by `beamtalk doc` (crates/beamtalk-cli/src/commands/doc/mod.rs) and the IDE (editors/liveview/test/bt_attach/doc_format_test.exs). The known classes are Actor and Object.",
+  "cases": [
+    {
+      "name": "consecutive lines",
+      "doc": "Text.\n\n@see Actor (for processes)\n@see Object (for the rest)",
+      "lines": [
+        "Text.",
+        "@see [Actor] (for processes)",
+        "@see [Object] (for the rest)"
+      ]
+    },
+    {
+      "name": "straight after text",
+      "doc": "Some text\ngoes on\n@see Actor",
+      "lines": [
+        "Some text goes on",
+        "@see [Actor]"
+      ]
+    },
+    {
+      "name": "a wrapped line goes on",
+      "doc": "@see Actor (for\nprocesses)\n@see Object",
+      "lines": [
+        "@see [Actor] (for processes)",
+        "@see [Object]"
+      ]
+    },
+    {
+      "name": "a class that is not known",
+      "doc": "@see Missing (gone)\n@see Actor",
+      "lines": [
+        "@see Missing (gone)",
+        "@see [Actor]"
+      ]
+    },
+    {
+      "name": "a method",
+      "doc": "@see Actor#withTimeout:\n@see Actor class#spawn",
+      "lines": [
+        "@see [Actor]#withTimeout:",
+        "@see [Actor] class#spawn"
+      ]
+    },
+    {
+      "name": "a path",
+      "doc": "@see docs/ADR/0070.md Section 8\n@see Actor/x\n@see Actor.md",
+      "lines": [
+        "@see docs/ADR/0070.md Section 8",
+        "@see Actor/x",
+        "@see Actor.md"
+      ]
+    },
+    {
+      "name": "a known class is only part of the name",
+      "doc": "@see Actor_Two\n@see Actors",
+      "lines": [
+        "@see Actor_Two",
+        "@see Actors"
+      ]
+    },
+    {
+      "name": "not at the start of a line",
+      "doc": "Text, @see Actor\n@seen Actor",
+      "lines": [
+        "Text, @see Actor @seen Actor"
+      ]
+    },
+    {
+      "name": "punctuation after the name",
+      "doc": "@see Actor.\n@see Object, for the rest\n@see Actor: the base",
+      "lines": [
+        "@see [Actor].",
+        "@see [Object], for the rest",
+        "@see [Actor]: the base"
+      ]
+    }
+  ]
+}

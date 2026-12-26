@@ -1430,6 +1430,21 @@ defmodule BtAttachWeb.WorkspaceLive do
     assign(socket, bindings: [], bindings_error: Workspace.render_error(:unexpected_response))
   end
 
+  # A doc-comment, its `@see` classes being links that open the class (BT-7213).
+  defp doc_html(doc, classes) do
+    BtAttach.DocFormat.to_html(doc,
+      class_link: fn name ->
+        if Enum.any?(classes, &(&1["name"] == name)) do
+          assigns = %{__changed__: nil, name: name}
+
+          ~H"""
+          <.link phx-click="nav_open_class" phx-value-class={@name} phx-no-format>{@name}</.link>
+          """
+        end
+      end
+    )
+  end
+
   # `<.notice>` (dismissable status banner, BT-2612) moved to
   # `BtAttachWeb.CoreComponents` (BT-3291) so extracted panes can render it
   # too — auto-imported here via `use BtAttachWeb, :live_view`, so every

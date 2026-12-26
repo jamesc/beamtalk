@@ -1708,7 +1708,7 @@
                     id="doc-body-content"
                     class="doc-body-inline"
                   >
-                    {BtAttach.DocFormat.to_html(doc_tab.doc)}
+                    {doc_html(doc_tab.doc, @browser_classes)}
                   </div>
                   <%!-- BT-2578: on a `self delegate` method (ADR 0056), a jump
                    to its Erlang implementation. Opens the class-definition
