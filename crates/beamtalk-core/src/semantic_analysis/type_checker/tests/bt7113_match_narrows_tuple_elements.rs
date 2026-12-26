@@ -386,3 +386,18 @@ fn what_is_left_of_a_class_is_judged_in_an_ordering_guard() {
         assert_eq!(found.len(), 2, "`{arm}`: {found:?}");
     }
 }
+
+/// A list literal's tail must be a list, and what is left of a `Symbol` is
+/// none.
+#[test]
+fn what_is_left_of_a_class_is_judged_as_the_tail_of_a_list() {
+    for arm in ["", "{#a, _} -> 0; "] {
+        let source = format!(
+            "typed Object subclass: User\n  \
+               size: l :: List -> Integer => 1\n  \
+               a: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> self size: #(1 | e)] // reported\n"
+        );
+        assert_marked_lines(&source, &diags_beside(&[], &source, false));
+    }
+}

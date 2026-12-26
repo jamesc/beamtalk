@@ -67,6 +67,8 @@ impl TypeChecker {
     /// diagnostic so the user sees a likely runtime bug rather than the silent
     /// degradation to `List(Dynamic)` that [`tail_element_type`] performs.
     ///
+    /// What is left of a class (`Symbol \ #a`) is judged like the class.
+    ///
     /// Returns `None` (no diagnostic) for `List` tails — proper by construction —
     /// and for `Dynamic`/`Union`/`Meta`/`Never`, which are too uncertain to flag
     /// without risking noise. When a diagnostic is warranted, returns the
@@ -74,7 +76,7 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn improper_cons_tail_display(
         tail_ty: &InferredType,
     ) -> Option<EcoString> {
-        match tail_ty {
+        match tail_ty.without_exclusion() {
             InferredType::Known { class_name, .. } if class_name != "List" => Some(
                 tail_ty
                     .display_for_diagnostic()
