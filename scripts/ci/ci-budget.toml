@@ -10,19 +10,8 @@
 # A pull request that touches code, on Linux, median of the last 20 successful runs.
 wall_clock_minutes = 14.0
 runner_minutes = 78.0
-# INTERIM wall-clock target (BT-6158, owner decision 2026-12-15). The real target above stays 14.0
-# (ADR 0159 decision 9; do not raise it). Until the changes that reach it land, the check fails
-# against this dated figure instead, so it is green when nothing has regressed and red when something
-# has; `bt-ci ci-budget` prints both and the distance to the real one. Measured 2026-12-15 on the last
-# 20 code runs: median 19.4 to 20.6 min. It is stepped down, never up:
-#   20 min  2026-12-15 (BT-6158)
-#   16 min  now: BT-6084 (EUnit in node groups) shortened `test-runtime`, the long chain
-#   14 min  when the `build` follow-up (from BT-6158's report of where `build` spends its time) is
-#           done: DELETE these two keys then (`test-runtime-order` left the pull request on 2026-12-23).
-# The follow-up deletes the keys; the check
-# (test_ci_budget.py) fails if the interim value is below the real target.
-interim_wall_clock_minutes = 16.0
-interim_ends = "the `build` follow-up (BT-6158) lowers it to 14 and removes it"
+# Reached on 2026-12-26: median 13.2 min over 67 runs (BT-6158; 20 on 2026-12-15). A change that
+# cannot reach it yet can set a dated `interim_wall_clock_minutes` (ci_budget.py); never raise the target.
 # The check fails (exit 1) when either median is more than this far over target.
 tolerance_pct = 10
 
@@ -82,13 +71,13 @@ budget = 15               # Half its current timeout, so the timeout does not mo
 timeout = "2x"
 
 # Not test jobs: reported against a budget, timeout unchanged.
-[jobs.build]              # BT-6090 (ADR 0159 step B): builds, checks, packs, uploads. ADR estimate 7 to 10 min warm.
-budget = 6                # estimate until there are 20 runs: the Rust test targets moved to build-rust-tests (BT-6158).
+[jobs.build]              # p90 2.8, max 2.9 (67 runs of 2026-12-26): builds, checks, packs, uploads (ADR 0159 step B)
+budget = 5
 timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
 
-[jobs.build-rust-tests]   # BT-6158: the nextest archive and the doctests, beside `build`. An estimate, as above.
-budget = 9
+[jobs.build-rust-tests]   # p90 5.7, max 5.9 (67 runs of 2026-12-26): the nextest archive and the doctests, beside `build`
+budget = 8
 timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); test-rust and the integration jobs wait for it"
 
