@@ -289,12 +289,17 @@ hot_reload_instances(Targets) ->
         fun({{Module, ClassName, _Pids}, {ok, Upgraded, Failures}}) ->
             %% BT-5110: only pids really left suspended; a timed-out change may
             %% still resume its actor, and an exhausted retry left it running.
+            Suspended = beamtalk_runtime_api:failures_left_suspended(Failures),
             publish_instance_findings(Module, ClassName, #{
                 migrated => Upgraded,
-                suspended => beamtalk_runtime_api:failures_left_suspended(Failures),
+                suspended => Suspended,
                 busy => beamtalk_runtime_api:failures_still_busy(Failures),
                 not_upgraded => beamtalk_runtime_api:failures_not_upgraded(Failures)
-            })
+            }),
+            case beamtalk_shape_diff:not_an_actor_text(atom_to_binary(ClassName), Suspended) of
+                none -> ok;
+                Text -> beamtalk_refactor_support:note_warnings([Text])
+            end
         end,
         lists:zip(Targets, Results)
     ).

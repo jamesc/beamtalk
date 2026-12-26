@@ -144,7 +144,7 @@ is_pending(Class, Text) ->
     Definitions = [
         E
      || E <- ?LOG:active_entries(),
-        ?LOG:entry_class(E) =:= Class,
+        ?LOG:is_of_class(E, Class),
         ?LOG:entry_kind(E) =:= 'class-def'
     ],
     Definitions =/= [] andalso

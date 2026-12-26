@@ -127,6 +127,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -export([
     trigger_code_changes/1,
     failures_left_suspended/1,
+    is_not_an_actor/1,
     failures_still_busy/1,
     failures_not_upgraded/1,
     migration_failure_text/1
@@ -447,6 +448,10 @@ character_print_string(Codepoint) ->
     [beamtalk_hot_reload:change_result()].
 trigger_code_changes(Changes) ->
     beamtalk_hot_reload:trigger_code_changes(Changes).
+
+-spec is_not_an_actor(term()) -> boolean().
+is_not_an_actor(Reason) ->
+    beamtalk_migration_status:is_not_an_actor(Reason).
 
 -spec failures_left_suspended([{pid(), term()}]) -> [{pid(), term()}].
 failures_left_suspended(Failures) ->

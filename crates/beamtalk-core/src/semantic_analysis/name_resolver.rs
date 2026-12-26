@@ -445,31 +445,23 @@ impl NameResolver {
             }
 
             Assignment { target, value, .. } => {
-                if let Identifier(id) = target.as_ref()
-                    && self.starts_recorded_local_over_field(&id.name)
-                {
-                    // The value still reads the field.
+                if let Identifier(id) = target.as_ref() {
+                    // The value comes first: a first assignment does not
+                    // define its name for its own value.
                     self.resolve_expression(value);
-                    self.declare(&id.name, id.span, BindingKind::Local);
-                    return;
-                }
-                // Handle assignment target
-                match target.as_ref() {
-                    Identifier(id) => {
-                        // Only define if not already in an outer scope
-                        // Use lookup_immut: assigning to a variable is not a "read"
-                        if self.scope.lookup_immut(&id.name).is_none() {
-                            self.declare(&id.name, id.span, BindingKind::Local);
-                        } else {
-                            self.record_occurrence(&id.name, id.span, false);
-                        }
+                    // Use lookup_immut: assigning to a variable is not a "read"
+                    if self.scope.lookup_immut(&id.name).is_none()
+                        || self.starts_recorded_local_over_field(&id.name)
+                    {
+                        self.declare(&id.name, id.span, BindingKind::Local);
+                    } else {
+                        self.record_occurrence(&id.name, id.span, false);
                     }
-                    _ => {
-                        // For field access, analyze the target (especially the receiver)
-                        self.resolve_expression(target);
-                    }
+                } else {
+                    // For field access, analyze the target (especially the receiver)
+                    self.resolve_expression(target);
+                    self.resolve_expression(value);
                 }
-                self.resolve_expression(value);
             }
 
             Block(block) => {
@@ -1205,6 +1197,50 @@ mod tests {
             "Expected undefined variable error, got: {:?}",
             resolver.diagnostics()
         );
+    }
+
+    /// BT-7157: a first assignment does not define its name for its own value.
+    #[test]
+    fn value_of_a_first_assignment_cannot_read_the_target() {
+        for source in [
+            "a := a + 1",
+            "b := [a := 1. a] value. a := a match: [_ -> 1]. a + b",
+            "a := [a value]. a value",
+            "a := true ifTrue: [a] ifFalse: [0]. a",
+            "a := [:k | k > 0 ifTrue: [a value: k - 1]]. a value: 1",
+            "a := [a := a + 1] value. a",
+            "a := [true] whileTrue: [a]. a",
+            "a := #(1) inject: 0 into: [:s :x | s + x + a]. a",
+            "{a, b} := {a, 2}. a + b",
+        ] {
+            let resolver = run(source);
+            let undefined: Vec<_> = resolver
+                .diagnostics()
+                .iter()
+                .filter(|d| d.message == "Undefined variable: a")
+                .collect();
+            assert_eq!(undefined.len(), 1, "{source}: {:?}", resolver.diagnostics());
+            // At the read, not at the target.
+            assert_ne!(undefined[0].span.start(), 0, "{source}");
+        }
+    }
+
+    #[test]
+    fn value_may_define_what_its_target_then_rebinds() {
+        for source in [
+            "a := (a := 1) + 1. a",
+            "a := [a := 1. a] value. a",
+            "a := 1. a := a + 1. a",
+            "{b, c} := {(a := 1), 2}. a + b + c",
+        ] {
+            let resolver = run(source);
+            let errors: Vec<_> = resolver
+                .diagnostics()
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{source}: {errors:?}");
+        }
     }
 
     #[test]
