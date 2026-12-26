@@ -30,7 +30,6 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     new_load_wait/0,
     end_load_wait/1,
     in_project_load/0,
-    loaded_modules/1,
     with_load_wait/2,
     take_load_wait/1,
     take_users_later/1,
@@ -146,7 +145,9 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     %% The classes this load replaces besides those it defines, for
     %% `beamtalk_repl_module_owner:check/3`: the old name of a renamed class. `any` for a
     %% module whose name the build fixed.
-    replaces => [binary()] | any
+    replaces => [binary()] | any,
+    %% Whoever asks for the load sees to the subclasses (`beamtalk_repl_loader_recompile`).
+    subclasses => later
 }.
 
 -doc """
@@ -189,6 +190,8 @@ install_step(#{module := Module, classes := Classes} = Step, Opts) ->
 -spec install_step_of(class | scoped, beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
 install_step_of(scoped, Step, Opts) ->
+    install_owned_step(Step, Opts);
+install_step_of(class, Step, #{subclasses := later} = Opts) ->
     install_owned_step(Step, Opts);
 install_step_of(class, #{classes := Classes} = Step, Opts) ->
     beamtalk_repl_loader_recompile:with_subclasses(class_name_atoms(Classes), fun() ->
@@ -393,11 +396,6 @@ old_code_deadline(ModuleName) ->
 -spec in_project_load() -> boolean().
 in_project_load() ->
     get(?LOAD_WAIT_KEY) =/= undefined.
-
--doc "The modules that a project load has loaded.".
--spec loaded_modules(load_wait()) -> [atom()].
-loaded_modules(Wait) ->
-    [M || [M] <- ets:match(Wait, {{loaded, '$1'}, '_'})].
 
 -doc "Tell the current project load that it loaded `ModuleName`.".
 -spec note_loaded(atom()) -> ok.

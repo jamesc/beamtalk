@@ -20,16 +20,35 @@ loaded again without them. Two things decide what code is generated for it:
 `of_class/1` answers both for the subclasses of a class. When a load changes the answer, the
 subclasses have to be compiled again: the workspace does (`beamtalk_repl_loader_recompile`),
 and for a load that is not the workspace's `warn_changed/3` logs which.
+
+## What a class was compiled for
+
+`changed/3` keeps, for each class below a changed one, what its superclass handed down when it was
+compiled (BT-7196). `stale/0` compares that with what the superclass hands down now. So it does not
+matter what made the change, `ClassBuilder` or a load, when it was made, or how often: a class whose
+superclass is again what it was needs nothing, and one that has another superclass by now is
+compared with that one.
+
+A class has no row while nothing above it has changed since it was compiled. A row goes when the
+class is compiled again (`compiled/1`). That takes time, and a change can come meanwhile, which the
+compile has seen or not. So a compile starts with a `stamp/0`, a change has one too, and a class whose
+compile is older than the last change is to be compiled once more.
 """.
 
 -export([of_class/1, of_class/2, subclasses/1, before_change/1, warn_changed/3]).
+-export([ensure_table/0, stamp/0, arrived/3, compiled/1, stale/0]).
 
--export_type([heritage/0]).
+-export_type([heritage/0, stamp/0]).
 
 -include_lib("kernel/include/logger.hrl").
 
 -type class_name() :: beamtalk_object_class:class_name().
 -type heritage() :: #{base := class_name() | none | unknown, late := [atom()]}.
+-type stamp() :: integer().
+
+%% `{Class, CompiledFor, LastChange, Changed}`: `CompiledFor` is `outdated` when the class was
+%% compiled during a change, `Changed` the class above it that changed last.
+-define(COMPILED_FOR, beamtalk_class_compiled_for).
 
 -doc "What `Class` hands down to its subclasses.".
 -spec of_class(class_name()) -> heritage().
@@ -126,6 +145,8 @@ before_change(Class) ->
 -doc """
 Log which subclasses have to be compiled and loaded again after a change of `Class` that is not
 an install of the workspace, which does that itself. `Meta` is the metadata of the new class.
+Either way they are `stale/0` until then. To be called when the class can be read and the compiler
+knows it, so that a compile that starts afterwards sees the change.
 
 A module that brings a class which was missing above others is no change: a system loads its
 modules in any order, and the build compiled the subclasses for what is loaded now. A class
@@ -139,18 +160,19 @@ warn_changed(Class, #{base := Base} = Before, Meta) ->
     case of_class(Class, Meta) of
         Before ->
             ok;
-        _ when Base =:= unknown ->
-            beamtalk_class_metadata:is_module_less(Class) andalso
-                log_changed(Class, Before, of_class(Class, Meta)),
-            ok;
-        #{base := Class} ->
+        #{base := Class} when Base =/= unknown ->
             ok;
         After ->
-            case beamtalk_workspace_callback:installs_class(Class) of
+            case Base =/= unknown orelse beamtalk_class_metadata:is_module_less(Class) of
                 true ->
+                    Installs = fun(C) ->
+                        beamtalk_workspace_callback:installs_class(C) =:= true
+                    end,
+                    ok = changed(Class, Before, Installs),
+                    _ = Installs(Class) orelse log_changed(Class, Before, After),
                     ok;
-                _ ->
-                    log_changed(Class, Before, After)
+                false ->
+                    ok
             end
     end.
 
@@ -169,3 +191,120 @@ log_changed(Class, Before, After) ->
             domain => [beamtalk, runtime]
         }
     ).
+
+%%% What a class was compiled for
+
+-doc "Create the table of what classes were compiled for, if it is not there.".
+-spec ensure_table() -> ok.
+ensure_table() ->
+    beamtalk_ets_heir:ensure_shared_table(?COMPILED_FOR, [set, public, named_table]).
+
+-doc "The time of a compile or a change, later than all before. A compile takes it at its start.".
+-spec stamp() -> stamp().
+stamp() ->
+    erlang:unique_integer([monotonic]).
+
+-doc """
+The workspace has installed `Class`, which was missing above others: they were compiled with no
+superclass, unless they are among `Together`, which were installed with it. For a module that
+something else loads that is no change (`warn_changed/3`). `Before` is what `before_change/1`
+answered.
+""".
+-spec arrived(class_name(), heritage() | no_subclasses, [class_name()]) -> ok.
+arrived(Class, #{base := unknown} = Before, Together) ->
+    changed(Class, Before, fun(C) -> lists:member(C, Together) end);
+arrived(_Class, _Before, _Together) ->
+    ok.
+
+%% `Class` handed down `Before` until now. The classes for which `Together` holds were compiled
+%% with it, for what there is now.
+-spec changed(class_name(), heritage(), fun((class_name()) -> boolean())) -> ok.
+changed(Class, Before, Together) ->
+    Now = stamp(),
+    lists:foreach(
+        fun(Below) ->
+            Together(Below) orelse add({Below, handed_before(Below, Class, Before), Now, Class})
+        end,
+        subclasses([Class])
+    ).
+
+%% A class that has a row already was compiled for what that says, not for what this changes.
+-spec add({class_name(), heritage(), stamp(), class_name()}) -> true.
+add({Below, _CompiledFor, Now, Class} = Row) ->
+    ets:insert_new(?COMPILED_FOR, Row) orelse
+        ets:update_element(?COMPILED_FOR, Below, [{3, Now}, {4, Class}]) orelse
+        %% It was compiled in between.
+        add(Row).
+
+%% What the superclass of `Below` handed down when `Changed`, above it, handed down `Before`: the
+%% classes in between have not changed.
+-spec handed_before(class_name(), class_name(), heritage()) -> heritage().
+handed_before(Below, Changed, #{base := Base, late := Late} = Before) ->
+    Step = fun
+        ({Name, Kinds}, _Depth) when Name =:= Changed ->
+            {found, answer(Base, maps:merge(#{Field => late || Field <- Late}, Kinds))};
+        ({Name, Kinds}, _Depth) ->
+            All =
+                case beamtalk_class_metadata:lookup_module(Name) of
+                    {ok, Module} -> maps:merge(own_field_kinds(Module), Kinds);
+                    not_found -> Kinds
+                end,
+            case beamtalk_class_metadata:lookup_superclass(Name) of
+                {ok, Super} when Super =/= none -> {next, {Super, All}};
+                _ -> {found, Before}
+            end
+    end,
+    maybe
+        {ok, Above} ?= beamtalk_class_metadata:lookup_superclass(Below),
+        {found, Answer} ?=
+            beamtalk_hierarchy:walk_or_warn({Above, #{}}, Step, "beamtalk_class_heritage", #{}),
+        Answer
+    else
+        %% A cycle, or it was removed just now.
+        _ -> Before
+    end.
+
+-doc """
+These classes have new code, whose compile started at the given `stamp/0`. A class with a change
+above it since then stays in `stale/0`.
+""".
+-spec compiled([{class_name(), stamp()}]) -> ok.
+compiled(Classes) ->
+    lists:foreach(
+        fun({Class, Started}) ->
+            case ets:lookup(?COMPILED_FOR, Class) of
+                [{_, _, Changed, _} = Row] when Changed < Started ->
+                    %% Not one that has changed since the read.
+                    ets:delete_object(?COMPILED_FOR, Row),
+                    ets:member(?COMPILED_FOR, Class) andalso outdate(Class);
+                [_] ->
+                    outdate(Class);
+                [] ->
+                    ok
+            end
+        end,
+        Classes
+    ).
+
+-spec outdate(class_name()) -> boolean().
+outdate(Class) ->
+    ets:update_element(?COMPILED_FOR, Class, {2, outdated}).
+
+-doc """
+The loaded classes whose code was compiled for something else than their superclass hands down now,
+a superclass before its subclasses, each with the class above it that changed last. Not one that
+`ClassBuilder` has made since: it has no compiled code. Nor one whose superclass is missing.
+""".
+-spec stale() -> [{class_name(), class_name()}].
+stale() ->
+    Stale = [
+        {depth(Class), Class, Changed}
+     || {Class, CompiledFor, _, Changed} <- ets:tab2list(?COMPILED_FOR),
+        {ok, Super} <- [beamtalk_class_metadata:lookup_superclass(Class)],
+        Super =/= none,
+        not beamtalk_class_metadata:is_module_less(Class),
+        #{base := Base} = Now <- [of_class(Super)],
+        Now =/= CompiledFor,
+        Base =/= unknown
+    ],
+    [{Class, Changed} || {_, Class, Changed} <- lists:sort(Stale)].

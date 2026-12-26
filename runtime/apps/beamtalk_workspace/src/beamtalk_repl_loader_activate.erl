@@ -130,6 +130,7 @@ transition this mechanism needs to catch.
 """.
 -spec activate_module(atom(), [map()], string() | undefined, [binary()]) -> ok.
 activate_module(ModuleName, Classes, SourcePath, NewlyNonLeafSuperclasses) ->
+    ok = beamtalk_repl_loader_recompile:compiled(Classes),
     announce_loaded(ModuleName, Classes),
     trigger_hot_reload(ModuleName, Classes),
     beamtalk_workspace_meta:register_module(ModuleName, SourcePath),

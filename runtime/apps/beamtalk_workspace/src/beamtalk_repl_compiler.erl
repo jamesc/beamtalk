@@ -39,6 +39,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     build_class_superclass_index/0,
     build_class_module_index/0,
     build_class_indexes/0,
+    without_start/1,
     with_image_context/1
 ]).
 
@@ -411,11 +412,24 @@ Build both class indexes as a single options map.
 
 Returns a map suitable for merging into compile options, containing
 `class_superclass_index' and/or `class_module_index' keys when non-empty.
-Intended to be built once before a batch of compilations.
+Intended to be built once before a batch of compilations. `compile_started' is the time they
+are from (`beamtalk_class_heritage:stamp/0`); the compiled classes carry it to their install.
 """.
 -spec build_class_indexes() -> map().
 build_class_indexes() ->
     add_class_indexes(#{}).
+
+%% `Classes`, compiled with `Options`, with the time that these are from.
+-spec with_start([map()], map()) -> [map()].
+with_start(Classes, #{compile_started := Started}) ->
+    [Class#{compile_started => Started} || Class <- Classes];
+with_start(Classes, _Options) ->
+    Classes.
+
+-doc "`Classes` for the reply of a load, which does not say when they were compiled.".
+-spec without_start([map()]) -> [map()].
+without_start(Classes) ->
+    [maps:remove(compile_started, Class) || Class <- Classes].
 
 -doc """
 Compile options with what the live image knows and the compiler does not: the text
@@ -486,7 +500,7 @@ compile_method_reload(ClassSource, MethodSource, Options) ->
                             {ok, #{
                                 binary => Binary,
                                 module_name => ModName,
-                                classes => Classes,
+                                classes => with_start(Classes, Options),
                                 selector => maps:get(selector, CR),
                                 is_class_method => maps:get(is_class_method, CR, false),
                                 method_source => maps:get(method_source, CR),
@@ -552,8 +566,10 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
                 compile_expression_command(Mode, SourceBin, ModNameBin, KnownVars, Opts)
             end,
             case compile_in_own_module(Compile, CompileOpts, [], undefined) of
-                {ok, class_definition, ClassInfo} ->
-                    compile_class_definition_result(ClassInfo, ModuleName);
+                {ok, class_definition, #{classes := Classes} = ClassInfo} ->
+                    compile_class_definition_result(
+                        ClassInfo#{classes := with_start(Classes, CompileOpts)}, ModuleName
+                    );
                 {ok, method_definition, MethodInfo} ->
                     Warnings = maps:get(warnings, MethodInfo, []),
                     %% ADR 0105 Phase 1: return_type/param_types ride
@@ -873,7 +889,8 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Prebuil
                     ReferencedAliases = maps:get(referenced_aliases, CR, []),
                     case compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases) of
                         {ok, Binary, ClassNames, ModuleName} ->
-                            {ok, Binary, ClassNames, ModuleName, maps:get(warnings, CR, [])};
+                            {ok, Binary, with_start(ClassNames, Options), ModuleName,
+                                maps:get(warnings, CR, [])};
                         {error, _} = Error ->
                             Error
                     end;
@@ -1028,7 +1045,9 @@ alias_xref_register_fun(additive) -> fun beamtalk_alias_xref:register_class_addi
 %% Both indexes are conditionally included only when non-empty, keeping the
 %% protocol backward-compatible with older port binaries.
 -spec add_class_indexes(map()) -> map().
-add_class_indexes(Opts) ->
+add_class_indexes(Opts0) ->
+    %% Before the classes are read.
+    Opts = Opts0#{compile_started => beamtalk_class_heritage:stamp()},
     SuperclassIndex = build_class_superclass_index(),
     Opts1 =
         case map_size(SuperclassIndex) of

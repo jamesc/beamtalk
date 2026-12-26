@@ -336,6 +336,7 @@ ensure_tables() ->
     ok = beamtalk_class_metadata:new(),
     ok = beamtalk_class_metadata:sync_exists_flags(),
     ok = beamtalk_class_registry:ensure_rename_tables(),
+    ok = beamtalk_class_heritage:ensure_table(),
     beamtalk_class_registry:ensure_static_call_keys_table().
 
 %% A registrar killed while it renamed a class leaves the mark it set. Only the registrar writes
@@ -652,8 +653,8 @@ replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
         reload, New, Meta, maps:get(is_constructible, Facts), XrefInputs
     ),
     ok = warn_newly_sealed(Name, Old, New),
-    ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
     ok = notify_compiler(Meta, New),
+    ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
     ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
     %% `refresh_xref/2` has purged the state-variable rows with the others.
     ok = index(Name, fun() ->

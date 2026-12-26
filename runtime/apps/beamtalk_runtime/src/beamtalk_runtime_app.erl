@@ -46,6 +46,7 @@ start(_StartType, _StartArgs) ->
 
     %% The records of renames, owned by the application master.
     beamtalk_class_registry:ensure_rename_tables(),
+    beamtalk_class_heritage:ensure_table(),
 
     %% Create collision warnings ETS table at app startup.
     beamtalk_class_registry:ensure_class_warnings_table(),
