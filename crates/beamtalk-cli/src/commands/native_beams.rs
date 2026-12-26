@@ -334,6 +334,10 @@ mod tests {
     }
 
     /// A project with one or more native modules, and the state of its beams.
+    ///
+    /// A test that builds it is `#[parallel(cwd)]`: `erlc` starts in the process
+    /// cwd, which a `#[serial(cwd)]` test may have moved to a directory that is
+    /// deleted by then.
     struct Project {
         _temp: tempfile::TempDir,
         root: Utf8PathBuf,
@@ -403,6 +407,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_build_with_no_change_compiles_nothing_and_leaves_the_files() {
         let project = Project::new();
         assert_eq!(project.build(), 2);
@@ -412,6 +417,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn only_the_modules_a_change_affects_are_compiled() {
         let project = Project::new();
         project.build();
@@ -428,6 +434,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_header_that_takes_precedence_is_noticed() {
         let project = Project::new();
         project.build();
@@ -439,6 +446,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_changed_option_compiles_and_an_equal_result_leaves_the_file() {
         let project = Project::new();
         project.build();
@@ -453,6 +461,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_damaged_or_missing_beam_is_compiled_again() {
         let project = Project::new();
         project.build();
@@ -464,6 +473,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_module_with_a_parse_transform_is_always_compiled() {
         let project = Project::new();
         project.write(
@@ -481,6 +491,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_failed_compile_leaves_the_old_beams() {
         let project = Project::new();
         project.build();
@@ -493,6 +504,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn the_beam_of_a_removed_source_goes_and_the_others_stay() {
         let project = Project::new();
         project.build();
@@ -514,6 +526,7 @@ mod tests {
     /// Another reader of the `ebin` finds a whole beam at every moment, while builds
     /// with and without a change run.
     #[test]
+    #[serial_test::parallel(cwd)]
     fn a_reader_never_misses_a_beam_while_builds_run() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let project = Project::new();
