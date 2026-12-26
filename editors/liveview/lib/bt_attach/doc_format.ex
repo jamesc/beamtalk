@@ -95,7 +95,7 @@ defmodule BtAttach.DocFormat do
         blocks(rest, [{:list, marker.start, items} | acc])
 
       quote?(line) ->
-        {quoted, rest} = take_quote(lines, nil, [])
+        {quoted, rest} = take_quote(lines, false, [])
         blocks(rest, [{:quote, blocks(quoted, [])} | acc])
 
       table?(lines) ->
@@ -137,9 +137,7 @@ defmodule BtAttach.DocFormat do
   defp take_items([line | rest] = lines, %{kind: kind} = first, acc) do
     case not rule?(line) and marker(line) do
       %{kind: ^kind} = marker ->
-        {content, rest} =
-          take_item(rest, marker.width, open_after(marker.text, nil), [marker.text])
-
+        {content, rest} = take_item(rest, marker.width, false, [marker.text])
         take_items(rest, first, [blocks(content, []) | acc])
 
       _ ->
@@ -161,65 +159,59 @@ defmodule BtAttach.DocFormat do
   defp same_list?(line, kind), do: not rule?(line) and match?(%{kind: ^kind}, marker(line))
 
   # The lines of one item: those indented to its text, and a line that is not but
-  # goes on with its paragraph. `open` is what the line before leaves open: a
-  # fence, a `:paragraph`, or nothing.
-  defp take_item([], _width, _open, acc), do: {Enum.reverse(acc), []}
+  # goes on with its paragraph. `lazy` is whether the line before was such a line.
+  defp take_item([], _width, _lazy, acc), do: {Enum.reverse(acc), []}
 
-  defp take_item([line | rest] = lines, width, open, acc) do
+  defp take_item([line | rest] = lines, width, lazy, acc) do
     cond do
       blank?(line) ->
         next = Enum.find(rest, &(not blank?(&1)))
-        open = if is_map(open), do: open
 
         if next && indent(next) >= width,
-          do: take_item(rest, width, open, ["" | acc]),
+          do: take_item(rest, width, false, ["" | acc]),
           else: {Enum.reverse(acc), lines}
 
       indent(line) >= width ->
-        line = unindent(line, width)
-        take_item(rest, width, open_after(line, open), [line | acc])
+        take_item(rest, width, false, [unindent(line, width) | acc])
 
-      not is_map(open) && after_comment(lines) ->
-        take_item(after_comment(lines), width, open, acc)
+      rest = after_comment(lines) ->
+        take_item(rest, width, lazy, acc)
 
       # Any number is the next item's here, not only 1.
-      open == :paragraph and marker(line) == nil and not starts_block?(lines) ->
-        take_item(rest, width, open, [String.trim_leading(line) | acc])
+      marker(line) == nil and not starts_block?(lines) and (lazy or open?(acc)) ->
+        take_item(rest, width, true, [String.trim_leading(line) | acc])
 
       true ->
         {Enum.reverse(acc), lines}
     end
   end
 
-  defp open_after(line, %{} = fence), do: if(closes?(line, fence), do: nil, else: fence)
+  # `lazy` is as for `take_item/4`.
+  defp take_quote([], _lazy, acc), do: {Enum.reverse(acc), []}
 
-  defp open_after(line, open) do
-    cond do
-      fence = fence(line) -> fence
-      blank?(line) || heading(line) || rule?(line) -> nil
-      quote?(line) -> open_after(String.replace(line, ~r/^\s*> ?/, ""), nil)
-      # What matters of an item in this one is what its own text leaves open.
-      marker = marker(line) -> open_after(marker.text, nil)
-      # Code, unless it goes on with a paragraph.
-      open != :paragraph and indent(line) >= 4 -> nil
-      true -> :paragraph
-    end
-  end
-
-  # `open` is as for `take_item/4`.
-  defp take_quote([], _open, acc), do: {Enum.reverse(acc), []}
-
-  defp take_quote([line | rest] = lines, open, acc) do
+  defp take_quote([line | rest] = lines, lazy, acc) do
     cond do
       quote?(line) ->
-        line = String.replace(line, ~r/^\s*> ?/, "")
-        take_quote(rest, open_after(line, open), [line | acc])
+        take_quote(rest, false, [String.replace(line, ~r/^\s*> ?/, "") | acc])
 
-      open == :paragraph and not blank?(line) and not starts_block?(lines) ->
-        take_quote(rest, open, [line | acc])
+      not blank?(line) and not starts_block?(lines) and (lazy or open?(acc)) ->
+        take_quote(rest, true, [line | acc])
 
       true ->
         {Enum.reverse(acc), lines}
+    end
+  end
+
+  # Whether lines, the last one first, end in a paragraph that can go on.
+  defp open?([last | _] = lines),
+    do: not blank?(last) and lines |> Enum.reverse() |> blocks([]) |> ends_in_paragraph?()
+
+  defp ends_in_paragraph?(blocks) do
+    case List.last(blocks) do
+      {:paragraph, _} -> true
+      {:list, _, items} -> ends_in_paragraph?(List.last(items))
+      {:quote, blocks} -> ends_in_paragraph?(blocks)
+      _ -> false
     end
   end
 

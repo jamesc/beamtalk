@@ -258,6 +258,15 @@ defmodule BtAttach.DocFormatTest do
       assert out =~ ~s(</div><p class="doc-p">more</p></li><li>b</li>)
     end
 
+    test "only a paragraph goes on without the indent, at any depth" do
+      after_list = ~s(</li></ul><p class="doc-p">Text</p>)
+      assert html("- | a |\n  |---|\n  | 1 |\nText") =~ "</table></div>" <> after_list
+      assert html("- Title\n  ===\nText") =~ "Title</h3>" <> after_list
+      assert html("> | a |\n> |---|\nText") =~ ~s(</blockquote><p class="doc-p">Text</p>)
+      assert html("> a\n>\nText") =~ ~s(</blockquote><p class="doc-p">Text</p>)
+      assert html("- a\n  - b\n    - c\n\n      more\nText") =~ ~s(<p class="doc-p">more Text</p>)
+    end
+
     test "code in an item ends with the item" do
       assert html("- a\n\n      x\nText") =~
                ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
