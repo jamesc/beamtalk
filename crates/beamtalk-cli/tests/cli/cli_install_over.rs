@@ -8,6 +8,7 @@
 
 use crate::cli_common;
 
+use predicates::prelude::*;
 use predicates::str::contains;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -100,9 +101,13 @@ fn an_old_module_that_cannot_be_removed_stops_with_the_repair() {
     std::fs::create_dir(dir.path().join("src")).unwrap();
     let source = "Object subclass: Hello\n  class run => 42\n";
     std::fs::write(dir.path().join("src/hello.bt"), source).unwrap();
-    installed(dir.path(), &["run", "Hello", "run"])
-        .failure()
-        .stderr(contains("old modules from an earlier version"));
+    for args in [&["build"][..], &["run", "Hello", "run"]] {
+        installed(dir.path(), args)
+            .failure()
+            .stderr(contains("old modules from an earlier version"))
+            .stderr(contains("delete the whole folder"))
+            .stderr(contains("is missing").not());
+    }
 }
 
 #[test]

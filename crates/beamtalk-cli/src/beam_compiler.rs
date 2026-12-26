@@ -162,6 +162,9 @@ impl BeamCompiler {
         // Find runtime and build -pa paths (canonicalize for absolute paths,
         // since the BEAM node runs from temp_dir).
         let (runtime_dir, layout) = repl_startup::find_runtime_dir_with_layout().map_err(|e| {
+            if e.is::<beamtalk_core::install_modules::ShadowingModules>() {
+                return e;
+            }
             runtime_missing_error("the Beamtalk runtime directory", &format!("Details: {e}"))
         })?;
 

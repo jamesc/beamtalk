@@ -63,13 +63,16 @@ pub struct Leftover {
 }
 
 /// Older copies of current modules are in the install and cannot be removed.
+/// The repair is part of the message, not a miette `help`: several callers
+/// show only an error's text. One that replaces a "runtime not found" error
+/// with its own advice passes this one on unchanged.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error(
     "This Beamtalk install has old modules from an earlier version, which would be used \
-     instead of the new ones, and they could not be removed ({cause}):\n{}",
-    display_paths(.files)
+     instead of the new ones, and they could not be removed ({cause}):\n{}\n\
+     Delete these files, or delete the whole folder {} and install Beamtalk again.",
+    display_paths(.files), .install.display()
 )]
-#[diagnostic(help("Delete these files, or delete the whole folder {} and install Beamtalk again.", .install.display()))]
 pub struct ShadowingModules {
     pub install: PathBuf,
     pub files: Vec<PathBuf>,
@@ -325,8 +328,8 @@ mod tests {
         std::fs::create_dir(ebin.join("native_text.beam")).unwrap();
         let err = remove_leftovers(dir.path(), VERSION).unwrap_err();
         assert_eq!(err.files, [ebin.join("native_text.beam")]);
+        let repair = format!("delete the whole folder {}", dir.path().display());
         assert!(err.to_string().contains("native_text.beam"), "{err}");
-        let help = miette::Diagnostic::help(&err).unwrap().to_string();
-        assert!(help.contains(&dir.path().display().to_string()), "{help}");
+        assert!(err.to_string().contains(&repair), "{err}");
     }
 }

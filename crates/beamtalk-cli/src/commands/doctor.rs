@@ -172,8 +172,7 @@ fn check_erlc(env: &Env) -> CheckResult {
 fn check_runtime(info: Option<&RuntimeInfo>, err: Option<&miette::Report>) -> CheckResult {
     let Some((path, layout)) = info else {
         if let Some(old) = err.and_then(|e| e.downcast_ref::<ShadowingModules>()) {
-            let help = miette::Diagnostic::help(old).map_or_else(String::new, |h| h.to_string());
-            return CheckResult::Fail(format!("{old}\n  {help}"));
+            return CheckResult::Fail(old.to_string());
         }
         let detail = err.map_or_else(
             || "run from the repo root or set BEAMTALK_RUNTIME_DIR".into(),
