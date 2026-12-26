@@ -1249,6 +1249,7 @@ compile_native_uses_generated_class_header_test() ->
 %%====================================================================
 
 test_load_compiles_native_test_helper_test() ->
+    ok = ensure_runtime_started(),
     Dir = filename:absname(make_temp_dir()),
     try
         %% A minimal package: beamtalk.toml + a native/test/ helper module.
@@ -1285,6 +1286,7 @@ test_load_compiles_native_test_helper_test() ->
     end.
 
 sync_project_summary_counts_only_loaded_files_test() ->
+    ok = ensure_runtime_started(),
     %% BT-6528: one good and one broken native file => "1 of 2 (1 failed)",
     %% not "2 of 2". The REPL load-project op and MCP read this same summary.
     Dir = filename:absname(make_temp_dir()),
@@ -1321,6 +1323,7 @@ sync_project_names_files_it_leaves_out_test_() ->
     end.
 
 sync_project_names_files_it_leaves_out() ->
+    ok = ensure_runtime_started(),
     Dir = filename:absname(make_temp_dir()),
     Root = beamtalk_native_text:from_native(Dir),
     LeftOut = [
@@ -1361,6 +1364,7 @@ sync_project_names_files_it_leaves_out() ->
     end.
 
 sync_project_summary_forced_native_recompile_test() ->
+    ok = ensure_runtime_started(),
     %% BT-6528 review: with include_tests every native file is recompiled, so
     %% failures among unchanged native files must not push "reloaded" below 0
     %% or out of step with what was attempted.
@@ -1393,6 +1397,7 @@ sync_project_summary_forced_native_recompile_test() ->
     end.
 
 test_load_excludes_native_test_helper_without_flag_test() ->
+    ok = ensure_runtime_started(),
     %% Symmetry check: a plain load (include_tests=false) must NOT compile the
     %% native/test/ helper — those stay EUnit-only, off the runtime code path.
     Dir = filename:absname(make_temp_dir()),
@@ -1492,6 +1497,12 @@ with_root_package(Value, Fun) ->
 %% leaving the app started for the rest of the shared EUnit node.
 ensure_compiler_started() ->
     beamtalk_test_boot:compiler().
+
+%% A sync asks which subclasses are out of date, from a table that the runtime application makes
+%% when it starts (`beamtalk_runtime_app`), as it has before any sync of a workspace.
+ensure_runtime_started() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok.
 
 relative_bt_path_root_test() ->
     Dir = filename:absname(make_temp_dir()),

@@ -33,6 +33,9 @@ loader only for `normalize_class_source_key/1`.
     rollback_signature_generation/4,
     maybe_trigger_recheck/4,
     recheck_restored/3,
+    signatures_before/1,
+    record_signatures/1,
+    recheck_recorded/1,
     %% ADR 0105 Phase 2: shape capture before load, shape re-check after.
     prime_shape_capture/1,
     spawn_shape_recheck/1,
@@ -78,6 +81,18 @@ loader only for `normalize_class_source_key/1`.
         beamtalk_signature_diff:classification()}
     | not_captured.
 
+-type previous_signature() ::
+    {ok, beamtalk_workspace_signature_store:maybe_signature()} | unknown.
+-type signature_before() ::
+    {
+        binary(),
+        binary(),
+        instance | class,
+        previous_signature(),
+        beamtalk_workspace_signature_store:signature() | live
+    }.
+-type recorded_signature() :: {binary(), binary(), instance | class, capture_outcome()}.
+
 %% Capture the freshly-compiled signature into the signature-generation store
 %% (ADR 0105 Phase 1). Called from load_recompiled_method/8 *before*
 %% the patch installs — see the call site for why ordering matters. Best-effort
@@ -108,8 +123,8 @@ do_capture_signature_generation(MethodInfo) ->
     ),
     {captured, Prev, Classification}.
 
-%% Undo a capture_signature_generation/1 (or capture_signature_removal/3) call
-%% whose install/removal subsequently failed (ADR 0105 Phase 1).
+%% Undo a capture_signature_generation/1 call
+%% whose install subsequently failed (ADR 0105 Phase 1).
 %% `not_captured` is a no-op (the capture itself never wrote anything). Best-
 %% effort and self-swallowing — a rollback failure must never surface as the
 %% install/removal error the caller is already propagating.
@@ -180,55 +195,81 @@ and re-check the dependents if that changed. Best-effort, like the rest of it.
 when
     Loaded :: {ok, term()} | {error, term()}.
 recheck_restored(ClassNameBin, Methods, Load) ->
-    Before = [
-        {SelectorBin, Side, signature_before(ClassNameBin, SelectorBin, Side)}
+    Before = signatures_before([
+        {ClassNameBin, SelectorBin, Side, live}
      || {SelectorBin, Side} <- Methods
-    ],
+    ]),
     Loaded = Load(),
     case Loaded of
-        {ok, _} ->
-            lists:foreach(
-                fun({SelectorBin, Side, Prev}) ->
-                    Outcome = capture_restored(ClassNameBin, SelectorBin, Side, Prev),
-                    maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, Outcome)
-                end,
-                Before
-            );
-        {error, _} ->
-            ok
+        {ok, _} -> recheck_recorded(record_signatures(Before));
+        {error, _} -> ok
     end,
     Loaded.
 
--spec signature_before(binary(), binary(), instance | class) ->
-    {ok, beamtalk_workspace_signature_store:maybe_signature()} | unknown.
+-doc """
+The signatures of these methods before an edit loads their classes, for `record_signatures/1`.
+Each method comes with the signature that the edit gives it, or `live` for what the loaded class
+says then.
+""".
+-spec signatures_before([
+    {binary(), binary(), instance | class, beamtalk_workspace_signature_store:signature() | live}
+]) -> [signature_before()].
+signatures_before(Methods) ->
+    [
+        {ClassNameBin, SelectorBin, Side, signature_before(ClassNameBin, SelectorBin, Side), New}
+     || {ClassNameBin, SelectorBin, Side, New} <- Methods
+    ].
+
+-doc "The edit has loaded the classes: record the signatures that the methods have now.".
+-spec record_signatures([signature_before()]) -> [recorded_signature()].
+record_signatures(Before) ->
+    [
+        {ClassNameBin, SelectorBin, Side,
+            record_signature(ClassNameBin, SelectorBin, Side, Prev, New)}
+     || {ClassNameBin, SelectorBin, Side, Prev, New} <- Before
+    ].
+
+-doc "Re-check the dependents of what `record_signatures/1` recorded.".
+-spec recheck_recorded([recorded_signature()]) -> ok.
+recheck_recorded(Recorded) ->
+    lists:foreach(
+        fun({ClassNameBin, SelectorBin, Side, Outcome}) ->
+            %% Through the export: the loader tests stop an edit here with `meck`.
+            ?MODULE:maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, Outcome)
+        end,
+        Recorded
+    ).
+
+-spec signature_before(binary(), binary(), instance | class) -> previous_signature().
 signature_before(ClassNameBin, SelectorBin, Side) ->
     beamtalk_workspace_best_effort:run(
         fun() ->
             {ok, beamtalk_workspace_signature_store:previous(ClassNameBin, SelectorBin, Side)}
         end,
         unknown,
-        "Failed to read a method signature before a restore (restore proceeding)",
+        "Failed to read a method signature before an edit (edit proceeding)",
         #{class => ClassNameBin, selector => SelectorBin}
     ).
 
--spec capture_restored(
+-spec record_signature(
     binary(),
     binary(),
     instance | class,
-    {ok, beamtalk_workspace_signature_store:maybe_signature()} | unknown
+    previous_signature(),
+    beamtalk_workspace_signature_store:signature() | live
 ) -> capture_outcome().
-capture_restored(_ClassNameBin, _SelectorBin, _Side, unknown) ->
+record_signature(_ClassNameBin, _SelectorBin, _Side, unknown, _New) ->
     not_captured;
-capture_restored(ClassNameBin, SelectorBin, Side, {ok, Prev}) ->
+record_signature(ClassNameBin, SelectorBin, Side, {ok, Prev}, New) ->
     beamtalk_workspace_best_effort:run(
         fun() ->
-            Classification = beamtalk_workspace_signature_store:restored(
-                ClassNameBin, SelectorBin, Side, Prev
+            Classification = beamtalk_workspace_signature_store:record(
+                ClassNameBin, SelectorBin, Side, Prev, New
             ),
             {captured, Prev, Classification}
         end,
         not_captured,
-        "Failed to record a restored method signature (already restored)",
+        "Failed to record a method signature (the edit is done)",
         #{class => ClassNameBin, selector => SelectorBin}
     ).
 

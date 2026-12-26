@@ -54,3 +54,19 @@ no_previous_generation_is_no_op_test() ->
 readded_after_removal_is_signature_change_test() ->
     New = sig(<<"Integer">>, []),
     ?assertEqual(signature_change, beamtalk_signature_diff:diff(removed, New)).
+
+%% The metadata of a class says `Dictionary` for a map shape. What a save says and what the
+%% metadata says are the same signature, whichever of the two is the later one (BT-7208).
+shapes_the_metadata_has_not_are_no_change_test_() ->
+    Erased = fun(Return, Params) -> (sig(Return, Params))#{shapes_erased => true} end,
+    Shape = <<"#{a :: Integer}">>,
+    [
+        ?_assertEqual(Expected, beamtalk_signature_diff:diff(Old, New))
+     || {Expected, Saved, Meta} <- [
+            {no_op, sig(<<"Integer">>, [Shape]), Erased(<<"Integer">>, [<<"Dictionary">>])},
+            {no_op, sig(<<"Dictionary">>, []), Erased(<<"Dictionary">>, [])},
+            {signature_change, sig(<<"String">>, [Shape]),
+                Erased(<<"Integer">>, [<<"Dictionary">>])}
+        ],
+        {Old, New} <- [{Meta, Saved}, {Saved, Meta}]
+    ].
