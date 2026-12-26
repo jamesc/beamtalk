@@ -107,9 +107,19 @@ register(BuilderState) when is_map(BuilderState) ->
     %% superclass takes comes off the registration's queue deadline (`register_locked/5`).
     StartedAt = erlang:monotonic_time(millisecond),
     SuperclassRef0 = maps:get(superclassRef, BuilderState, nil),
-    case superclass_after_rename(SuperclassRef0, no_deadline) of
-        {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef, StartedAt);
-        {error, _} = Refused -> Refused
+    Answer =
+        case superclass_after_rename(SuperclassRef0, no_deadline) of
+            {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef, StartedAt);
+            {error, _} = NotFound -> NotFound
+        end,
+    case {Answer, BuilderState} of
+        {{error, _}, #{className := ClassName}} when is_atom(ClassName) ->
+            %% BT-7120: as for a refusal by the registrar. Compiled code that may call the module
+            %% directly has to look the class up now, to say that there is none, and why.
+            ok = beamtalk_class_guard:change(ClassName, refused),
+            Answer;
+        _ ->
+            Answer
     end.
 
 -spec register_under(map(), term(), integer()) -> {ok, atom()} | {error, #beamtalk_error{}}.

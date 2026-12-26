@@ -39,6 +39,7 @@ facts_test_() ->
             {"a missing module, called in a class method", fun no_module_in_a_method/0},
             {"a class without its superclass", fun no_superclass/0},
             {"a class that is refused", fun refused/0},
+            {"a class that the builder refuses", fun refused_by_builder/0},
             {"the registrar was killed before the comparison", fun registrar_restarts/0},
             {"the facts are lost", fun facts_lost/0},
             {"the registrar doesn't answer", fun no_registrar/0},
@@ -185,6 +186,23 @@ refused() ->
         register_compiled(1, 'Object')
     ),
     ?assert(changed('ClassFactsFx')).
+
+%% Before the registrar is asked.
+refused_by_builder() ->
+    Refusals = [
+        {other_package, #{superclassRef => 'Object', superclassPackage => <<"no_such_package">>}},
+        {missing_superclass, #{superclassRef => 'NoSuchClassFactsFx'}}
+    ],
+    %% `B` is there, so it is not moved below a missing class.
+    [
+        begin
+            ok = two_classes(),
+            {Name, {error, #beamtalk_error{}}} =
+                {Name, beamtalk_class_builder:register(State#{className => ?B})},
+            ?assertEqual({Name, true}, {Name, changed()})
+        end
+     || {Name, State} <- Refusals
+    ].
 
 register_compiled(ModuleAbi, Superclass) ->
     beamtalk_class_builder:register(#{
