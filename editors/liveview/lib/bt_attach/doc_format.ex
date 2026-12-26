@@ -187,7 +187,7 @@ defmodule BtAttach.DocFormat do
 
       indent(line) >= width ->
         line = unindent(line, width)
-        take_item(rest, width, open and plain?([line | rest]), [line | acc])
+        take_item(rest, width, open and plain?(line), [line | acc])
 
       rest = after_comment(lines) ->
         take_item(rest, width, open, acc)
@@ -211,7 +211,7 @@ defmodule BtAttach.DocFormat do
     cond do
       quote?(line) ->
         line = String.replace(line, ~r/^\s*> ?/, "")
-        take_quote(rest, open and plain?([line | rest]), [line | acc])
+        take_quote(rest, open and plain?(line), [line | acc])
 
       lazy?(line) ->
         take_quote(rest, true, [line | acc])
@@ -224,21 +224,29 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  # Whether the first of the lines goes on with an open paragraph and leaves it open.
-  defp plain?([line | rest]) do
-    # A level inside takes off more of the indent, so judge the line with none.
+  # Whether the line surely goes on with an open paragraph and leaves it
+  # open, for the levels inside too: they take off more of the indent, and what is a
+  # table there may not be one here. So any indent and any bar count.
+  defp plain?(line) do
     line = String.trim_leading(line)
-    lines = [line | rest]
 
-    not (blank?(line) or line =~ ~r/^(=+|-+)\s*$/ or marker(line) != nil or
-           starts_block?(lines) or after_comment(lines) != nil)
+    not (blank?(line) or String.contains?(line, ["|", "<!--"]) or line =~ ~r/^(=+|-+)\s*$/ or
+           marker(line) != nil or starts_other?(line))
   end
 
   defp lazy?(line), do: String.starts_with?(line, @lazy)
 
-  # Whether lines, the last one first, end in a paragraph that can go on.
-  defp open?([last | _] = lines),
-    do: not blank?(last) and lines |> Enum.reverse() |> blocks([]) |> ends_in_paragraph?()
+  # Whether lines, the last one first, end in a paragraph that can go on. One with the
+  # start of a comment can't: a later line may end the comment.
+  defp open?([last | _] = lines) do
+    not blank?(last) and not in_comment?(lines) and
+      lines |> Enum.reverse() |> blocks([]) |> ends_in_paragraph?()
+  end
+
+  defp in_comment?(lines) do
+    line = Enum.find(lines, &(not lazy?(&1) and String.contains?(&1, ["<!--", "-->"])))
+    line != nil and line =~ ~r/^[\s>*+\-\d.)]*<!--(?!.*-->)/
+  end
 
   defp ends_in_paragraph?(blocks) do
     case List.last(blocks) do

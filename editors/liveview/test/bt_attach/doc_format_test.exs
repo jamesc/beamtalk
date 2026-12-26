@@ -272,6 +272,8 @@ defmodule BtAttach.DocFormatTest do
       assert html("> - a\n===\nb") =~ "<li>a === b</li>"
       refute html("> <!--a\nb | c- 1. \n    #  ---> \n<!--\nb | c\n#  ") =~ "\0"
       assert html("- - a\nx\n      - ```\ny") =~ ~r{</ul><p class="doc-p">y</p>$}
+      assert html("> a\nb\n> | h |\n> |---|\ny") =~ ~r{</blockquote><p class="doc-p">y</p>$}
+      assert html("> <!--\nb\n> -->") =~ ~s{</blockquote><p class="doc-p">b</p><blockquote}
       assert html("- a\0\n\0b") =~ "<li>a\uFFFD \uFFFDb</li>"
     end
 
