@@ -64,6 +64,10 @@ A constructor whose constructor owner is killed while it runs raises `class_unav
 
 A send to a class is answered from the class's table row. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 
+### `new:` to an `Object` Class That Defines None
+
+When no class in the chain of an `Object` class defines `new:`, `cls new: #{}` through a variable still answers an instance. Any other argument is refused, and so is every argument if the class has a `class new` of its own. Don't rely on the instance: send `new`, or define `class new:`.
+
 ### `isKindOf:` While a Superclass Is Not Loaded
 
 A class can be loaded while its superclass is not (both were removed and only the subclass was loaded again). Compiled code then answers `true` for `x isKindOf: TheSubclass`, although such an instance does not understand `isKindOf:` when it is sent dynamically. Load the superclass, and both agree.

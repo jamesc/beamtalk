@@ -2846,7 +2846,7 @@ The [README](../../scripts/dev/random-programs/README.md) says how to read the o
 
 ## Random class sessions (`scripts/dev/random-class-sessions`, BT-7156)
 
-Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo or renames, and before a release.
+Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. A third kind of session changes constructors and sends `new` and `new:` in every way (ADR 0170). What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo, renames or constructors, and before a release.
 
 ```bash
 just build
