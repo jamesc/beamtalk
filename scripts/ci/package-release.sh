@@ -23,14 +23,16 @@ set -euo pipefail
 VERSION="${1:?Usage: package-release.sh <version> <platform>}"
 PLATFORM="${2:?Usage: package-release.sh <version> <platform>}"
 
+PY="${PYTHON:-python3}"
 if [ "${PLATFORM}" = "windows-x86_64" ]; then
+    PY="${PYTHON:-python}"
     # Windows jobs do not run `just dist` (some have no `just`): lay out dist/
     # with the same Python implementation `just dist` runs, so the layout (the
     # binaries listed in scripts/ci/release-binaries.txt, OTP apps, headers,
     # rebar3, share/) has one definition (BT-6334). Needs Python and Git Bash,
     # both on the Windows runners; it needs `just build-corpus` (target/share/)
     # to have run first.
-    "${PYTHON:-python}" -I scripts/ci/just_recipes.py dist
+    "${PY}" -I scripts/ci/just_recipes.py dist
     ARCHIVE="beamtalk-${VERSION}-${PLATFORM}.zip"
 else
     # Unix: expect dist/ from `just dist` or `just install dist`
@@ -41,6 +43,9 @@ if [ ! -f dist/bin/beamtalk ] && [ ! -f dist/bin/beamtalk.exe ]; then
     echo "❌ dist/ directory not found or incomplete. Run 'just dist' first."
     exit 1
 fi
+
+# An app whose version rebar3 read wrong would be packed without an error (BT-7124).
+"${PY}" -I scripts/ci/just_recipes.py check-dist-versions
 
 TOPLEVEL="beamtalk-${VERSION}"
 rm -rf "${TOPLEVEL}"

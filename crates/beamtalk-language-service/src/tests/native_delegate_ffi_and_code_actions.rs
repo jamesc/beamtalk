@@ -5,6 +5,7 @@
 //! suggestions, range filtering, cursor-boundary matching).
 
 use super::common::*;
+use crate::queries::definition_provider::{erlang_source_text, native_delegate_line};
 
 // ── native delegate tests ────────────────────────────────────
 
@@ -46,6 +47,79 @@ fn check_native_delegate_returns_none_for_normal_method() {
     let loc = def.unwrap();
     let delegate_info = service.check_native_delegate(&loc);
     assert!(delegate_info.is_none());
+}
+
+/// What go-to-definition on the send in `caller` finds in `module`, the backing
+/// module's text: the delegate's target line.
+fn delegate_line(definitions: &str, caller: &str, at: Position, module: &str) -> Option<u32> {
+    let mut service = SimpleLanguageService::new();
+    let file_def = Utf8PathBuf::from("native.bt");
+    service.update_file(file_def, definitions.to_string());
+    let file_call = Utf8PathBuf::from("caller.bt");
+    service.update_file(file_call.clone(), caller.to_string());
+    let location = service
+        .goto_definition(&file_call, at)
+        .expect("the method definition");
+    let delegate = service
+        .check_native_delegate(&location)
+        .expect("a native delegate");
+    native_delegate_line(module, &delegate)
+}
+
+/// A module that has both a function and a `handle_call` clause of the name.
+const BACKING: &str = "-module(foo_server).\n\
+    flush(Self) -> gen_server:call(?MODULE, {flush, Self}).\n\
+    handle_call({flush, []}, _From, S) -> {reply, ok, S}.\n\
+    put(Self, Key, Value) -> ok.\n";
+
+/// BT-7126: a class that is no actor calls the function, so the jump does not
+/// go to a clause the method never runs.
+#[test]
+fn a_delegate_of_a_class_that_is_no_actor_goes_to_the_function() {
+    let definitions = "Object subclass: Foo native: foo_server\n  flush => self delegate\n  put: k at: v => self delegate\n";
+    for (caller, at, line) in [
+        ("f := Foo new\nf flush", Position::new(1, 2), 2),
+        ("f := Foo new\nf put: 1 at: 2", Position::new(1, 2), 4),
+    ] {
+        assert_eq!(delegate_line(definitions, caller, at, BACKING), Some(line));
+    }
+}
+
+/// An actor's instance method goes to its clause, also through another actor
+/// class; its class side calls a function.
+#[test]
+fn a_delegate_of_an_actor_goes_to_its_clause() {
+    let definitions = "Actor subclass: Base\n\nBase subclass: Foo native: foo_server\n  flush => self delegate\n  class flush => self delegate\n";
+    let instance = delegate_line(
+        definitions,
+        "f := Foo spawn\nf flush",
+        Position::new(1, 2),
+        BACKING,
+    );
+    assert_eq!(instance, Some(3));
+    let class_side = delegate_line(
+        definitions,
+        "Foo flush",
+        Position::new(0, 4),
+        "flush() -> ok.\nhandle_call({flush, []}, _From, S) -> {reply, ok, S}.\n",
+    );
+    assert_eq!(class_side, Some(1));
+}
+
+/// A Latin-1 file is read, and the clause found.
+#[test]
+fn a_latin_1_backing_module_is_read() {
+    let bytes = b"%% -*- coding: latin-1 -*-\n%% caf\xe9\nhandle_call({run, []}, _F, S) -> ok.\n";
+    let text = erlang_source_text(bytes.to_vec());
+    assert!(text.contains("caf\u{e9}"));
+    let definitions = "Actor subclass: Proc native: beamtalk_proc\n  run => self delegate";
+    let line = delegate_line(
+        definitions,
+        "p := Proc spawn\np run",
+        Position::new(1, 2),
+        &text,
+    );
+    assert_eq!(line, Some(3));
 }
 
 // ── FFI goto-definition tests ─────────────────────────────────────────

@@ -33,7 +33,7 @@ TestCase subclass: SelfErrorInBlockTest
   testServerHandleInfoOnDo =>
     s := Bt4208Server spawn
     s pid send: #ping
-    50 timesRepeat: [s last isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [s last notNil]
     self assert: s last equals: "x"
     s stop
 

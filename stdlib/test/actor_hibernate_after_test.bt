@@ -60,7 +60,7 @@ TestCase subclass: ActorHibernateAfterTest
     server := HibernatingServer spawn
     self assert: (HibernateProbe isHibernating: server)
     Timer send: #tick to: server after: 1
-    HibernateProbe waitUntil: [server log size =:= 3]
+    Wait until: [server log size =:= 3]
     self assert: server log equals: #(#initialize, #afterInit, #tick)
     self assert: (HibernateProbe isHibernating: server)
     server stop
@@ -69,7 +69,7 @@ TestCase subclass: ActorHibernateAfterTest
     counter := Counter spawn
     server := HibernatingServer spawn
     server ask: counter send: #increment
-    HibernateProbe waitUntil: [server log size =:= 3]
+    Wait until: [server log size =:= 3]
     self assert: server log equals: #(#initialize, #afterInit, 1)
     self assert: (HibernateProbe isHibernating: server)
     server stop
@@ -80,7 +80,7 @@ TestCase subclass: ActorHibernateAfterTest
     first :: HibernatingServer := (sup which: HibernatingServer) unwrap
     self assert: (HibernateProbe isHibernating: first)
     first kill
-    HibernateProbe waitUntil: [
+    Wait until: [
       now :: HibernatingServer := (sup which: HibernatingServer) unwrap
       now notNil and: [now pid =/= first pid and: [now isAlive]]
     ]

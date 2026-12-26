@@ -57,6 +57,10 @@ pub enum FormatError {
         /// Spellings in the output that are not in the input.
         added: Vec<String>,
     },
+    /// The formatted text has fewer or more `@expect` directives. The parser
+    /// keeps some of them nowhere in the AST, so the AST check alone would not
+    /// see one go (BT-7123). This is a formatter bug.
+    ExpectDirectivesChanged,
     /// The formatted text parses to a different program. This is a formatter
     /// bug.
     AstChanged {
@@ -116,6 +120,10 @@ impl std::fmt::Display for FormatError {
                 }
                 Ok(())
             }
+            Self::ExpectDirectivesChanged => write!(
+                f,
+                "formatter bug: formatting would drop or add an `@expect`; the file was left unchanged"
+            ),
             Self::AstChanged { first_difference } => write!(
                 f,
                 "formatter bug: formatting would change the program; the file was left unchanged (first difference: {first_difference})"
@@ -209,6 +217,10 @@ pub(super) fn verify_round_trip(
         });
     }
 
+    if expect_count(source) != expect_count(formatted) {
+        return Err(FormatError::ExpectDirectivesChanged);
+    }
+
     let before = ast_fingerprint(module);
     let after = ast_fingerprint(&reparsed);
     if before != after {
@@ -216,6 +228,14 @@ pub(super) fn verify_round_trip(
         return Err(FormatError::AstChanged { first_difference });
     }
     Ok(())
+}
+
+/// The number of `@expect` directives in `source`.
+fn expect_count(source: &str) -> usize {
+    lex_with_eof(source)
+        .iter()
+        .filter(|token| *token.kind() == TokenKind::AtExpect)
+        .count()
 }
 
 /// A short window of `before` and `after` around their first difference.
@@ -256,6 +276,7 @@ pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|(marker, _)| *marker != BLANK_LINE)
     {
         out.push(normalise_comment(marker, text));
     }
@@ -273,6 +294,7 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|(marker, _)| *marker != BLANK_LINE)
     {
         let body = text.strip_prefix("///").unwrap_or(text);
         if marker == "///" && !body.trim().is_empty() {
@@ -286,11 +308,10 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
 }
 
 /// The doc-comment blocks of `source`: each run of `///` lines that sits
-/// together in one trivia list, as its words (`///word`) in order with one
+/// together in one trivia list with no blank line between them, as its words (`///word`) in order with one
 /// `///` entry per blank doc line, the blocks sorted. A reflow keeps every
 /// block's word sequence exactly; the printer may legitimately move a whole
-/// block (a top-level statement is printed after the classes), so the blocks
-/// are compared as a set.
+/// block, so the blocks are compared as a set.
 pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     for comments in comments_by_token(&lex_with_eof(source))
@@ -317,6 +338,9 @@ pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     blocks.sort();
     blocks
 }
+
+/// The [`MarkedComment`] marker of a blank line among the comments.
+const BLANK_LINE: &str = "";
 
 /// A comment's marker and raw text.
 type MarkedComment<'a> = (&'static str, &'a str);
@@ -356,7 +380,8 @@ fn comments_by_token(tokens: &[Token]) -> Vec<[Vec<MarkedComment<'_>>; 2]> {
 /// A comment trivia's marker and raw text; `None` for whitespace.
 fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
     match trivia {
-        Trivia::Whitespace(_) => None,
+        // A blank line, which ends a doc-comment block; not a comment.
+        Trivia::Whitespace(ws) => (ws.matches('\n').count() > 1).then_some((BLANK_LINE, "")),
         Trivia::LineComment(s) => Some(("//", s.as_str())),
         Trivia::DocComment(s) => Some(("///", s.as_str())),
     }
@@ -397,14 +422,14 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     };
     for (i, [leading, trailing]) in comments_by_token(&tokens).into_iter().enumerate() {
         let span = tokens[i].span();
-        for comment in leading {
+        for comment in leading.into_iter().filter(|(m, _)| *m != BLANK_LINE) {
             locate(&mut cursor, span.start() as usize, comment);
         }
         cursor = cursor.max(span.end() as usize);
         let next_start = tokens
             .get(i + 1)
             .map_or(source.len(), |next| next.span().start() as usize);
-        for comment in trailing {
+        for comment in trailing.into_iter().filter(|(m, _)| *m != BLANK_LINE) {
             locate(&mut cursor, next_start, comment);
         }
     }

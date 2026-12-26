@@ -21,9 +21,9 @@ TestCase subclass: ActorNlrCastDispatchTest
     self.sender bringUp
     v := self.sender victim
     v stop
-    // Poll with bounded wait instead of fixed sleep (avoids timing flakiness):
+    // Wait for the callback instead of sleeping a fixed time:
     // the exit callback fires the cast asynchronously.
-    50 timesRepeat: [self.sender debugLog size < 4 ifTrue: [Timer sleep: 10]]
+    Wait until: [self.sender debugLog size >= 4]
     self
       assert: self.sender debugLog
       equals: #(

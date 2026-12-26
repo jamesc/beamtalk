@@ -378,6 +378,26 @@ find_modules_skips_invalid_names_test() ->
         remove_temp_dir(TmpDir)
     end.
 
+%% BT-7151: there is no limit on the number of classes in a directory.
+find_modules_returns_every_class_in_a_large_directory_test() ->
+    TmpDir = create_temp_dir(),
+    try
+        Expected = [
+            "bt@pkg@gen" ++ integer_to_list(N)
+         || N <- lists:seq(1, 1500)
+        ],
+        lists:foreach(
+            fun(Name) ->
+                ok = file:write_file(filename:join(TmpDir, Name ++ ".beam"), <<>>)
+            end,
+            Expected
+        ),
+        Result = beamtalk_module_activation:find_bt_modules_in_dir(TmpDir),
+        ?assertEqual(lists:sort(Expected), lists:sort([atom_to_list(M) || M <- Result]))
+    after
+        remove_temp_dir(TmpDir)
+    end.
+
 %%% ============================================================================
 %%% activate_ebin/2 tests
 %%% ============================================================================
