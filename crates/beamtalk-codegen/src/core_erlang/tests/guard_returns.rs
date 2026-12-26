@@ -709,6 +709,41 @@ fn destructuring_a_name_bound_before_the_guard_keeps_the_frame() {
     );
 }
 
+/// BT-7117: the guard's block and the statements after it each have a local
+/// `m` of their own.
+#[test]
+fn guard_whose_block_has_a_local_of_the_same_name_has_no_frame() {
+    for body in [
+        "n > 0 ifTrue: [\n  m := n - 1\n  ^self again: m\n]\nm := n + 1\nm",
+        "n > 9 ifTrue: [\n  m := n - 1\n  ^self again: m\n]\nm := n + 1\n\
+         (self test: m) ifTrue: [\n  k := m - 1\n  ^self again: k\n]\nk := m\nk",
+        "n > 0 ifTrue: [\n  {a, b} := {n, 1}\n  ^self again: a - b\n]\n{a, b} := {n, 1}\na + b",
+    ] {
+        in_every_method_kind(body, |kind, code| {
+            assert!(!code.contains("make_ref"), "{kind}: {body}\n{code}");
+        });
+    }
+}
+
+/// BT-7117: `#a` answers a selector as `Symbol` does, so a condition on a value
+/// typed by single symbols is a declared `Boolean`.
+#[test]
+fn guard_on_a_value_typed_by_single_symbols_has_no_frame() {
+    for declared in ["#a | #b | Nil", "#a | Nil", "#a | #b", "Symbol | Nil"] {
+        for (header, prefix, kind) in METHOD_KINDS {
+            let code = codegen_checked(
+                &format!(
+                    "{header}\n  {prefix}run: n => n\n  \
+                     {prefix}go: s :: {declared} =>\n    s isNil ifTrue: [\n      \
+                     self run: 1\n      ^2\n    ]\n    self run: 3\n"
+                ),
+                "guards",
+            );
+            assert!(!code.contains("make_ref"), "{kind}: {declared}\n{code}");
+        }
+    }
+}
+
 #[test]
 fn return_from_a_real_block_keeps_the_frame_beside_typed_guards() {
     in_every_method_kind(

@@ -19,8 +19,8 @@ use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::{
-    FFI_ARG_RUNTIME_GUARDS, FfiArgKinds, NativeTypeRegistry, ffi_arg_kinds,
-    ffi_arg_passes_unchanged,
+    FFI_ARG_RUNTIME_GUARDS, FFI_RAW_ARG_REJECT_GUARD, FfiArgKinds, NativeTypeRegistry,
+    ffi_arg_is_block, ffi_arg_kinds, ffi_arg_passes_unchanged,
 };
 
 /// BT-4485: the Core Erlang guard that holds when every one of `args` passes
@@ -28,47 +28,98 @@ use beamtalk_core::semantic_analysis::type_checker::{
 /// static type may be a `String`/`Binary` (BT-4759) or a `Dictionary`
 /// (BT-4770) also passes the table's extra guard for it
 /// ([`FfiArgKinds::extra_guards`]); a scalar-typed argument is checked exactly
-/// as before.
-fn ffi_arg_runtime_guard(args: &[(String, FfiArgKinds)]) -> Document<'static> {
+/// as before. An argument of a raw-results module fails it only when it is a
+/// fun (BT-7108).
+fn ffi_arg_runtime_guard(args: &[(String, FfiArgGuard)]) -> Document<'static> {
+    let bif_test =
+        |bif: &'static str, name: &str| form::call("erlang", bif, [leaf::var(name.to_string())]);
     args.iter()
-        .map(|(name, kinds)| {
+        .map(|(name, guard)| {
+            let kinds = match guard {
+                FfiArgGuard::Accept(kinds) => kinds,
+                FfiArgGuard::RejectFun => {
+                    return form::call("erlang", "not", [bif_test(FFI_RAW_ARG_REJECT_GUARD, name)]);
+                }
+            };
             let bifs = FFI_ARG_RUNTIME_GUARDS
                 .iter()
                 .copied()
                 .chain(kinds.extra_guards());
-            bifs.map(|bif| {
-                docvec![
-                    "call 'erlang':",
-                    leaf::atom(bif),
-                    "(",
-                    leaf::var(name.clone()),
-                    ")"
-                ]
-            })
-            .reduce(|acc, test| docvec!["call 'erlang':'or'(", acc, ", ", test, ")"])
-            .unwrap_or(Document::Str("'true'"))
+            bifs.map(|bif| bif_test(bif, name))
+                .reduce(|acc, test| docvec!["call 'erlang':'or'(", acc, ", ", test, ")"])
+                .unwrap_or(Document::Str("'true'"))
         })
         .reduce(|acc, test| docvec!["call 'erlang':'and'(", acc, ", ", test, ")"])
         .unwrap_or(Document::Str("'true'"))
 }
 
-/// What the shared FFI proof table says about `module:function/arity`'s result
-/// (BT-4485, BT-4762): `None` when the call must keep the proxy, otherwise
-/// whether the call builds the `Result` itself (`true`, a stock-mode `{ok, V}` /
-/// `ok` spec) or needs no result coercion at all (`false`). The one rule shared
-/// by an inline `Erlang module fn:` send and a `self delegate` body.
-fn ffi_result_proof(
+/// What a proved direct FFI call does with the value the function hands back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FfiResultForm {
+    /// The spec proves that nothing needs to be done (BT-4485).
+    Unchanged,
+    /// A stock-mode `{ok, V}` / `ok` spec: the call site builds the `Result`
+    /// ([`CoreErlangGenerator::inline_result_doc`], BT-4762).
+    InlineResult,
+    /// Any value of a raw-results module: only a class object of an earlier
+    /// release is rewritten ([`CoreErlangGenerator::raw_result_doc`], BT-7108).
+    Raw,
+}
+
+/// How a proved direct FFI call checks its arguments at run time.
+#[derive(Clone)]
+enum FfiArgGuard {
+    /// The argument has a proved type: one of the table's guards accepts it.
+    Accept(FfiArgKinds),
+    /// The argument of a raw-results module: anything but
+    /// [`FFI_RAW_ARG_REJECT_GUARD`] (BT-7108).
+    RejectFun,
+}
+
+/// What the shared FFI proof table says about a direct call of
+/// `module:function/arity` (BT-4485, BT-4762, BT-7108): what to do with its
+/// result, and whether the module takes any argument but a block (`true`, a
+/// raw-results module) or only arguments of proved types. `None` when the call
+/// must keep the proxy. The one rule shared by inline sends and `self
+/// delegate` bodies.
+struct FfiProof {
+    result: FfiResultForm,
+    raw_args: bool,
+}
+
+fn ffi_proof(
     registry: &NativeTypeRegistry,
     module: &str,
     function: &str,
     arity: u8,
-) -> Option<bool> {
-    if registry.proves_no_result_coercion(module, function, arity) {
-        return Some(false);
+) -> Option<FfiProof> {
+    // A function the specs don't name may be missing: the proxy reports it.
+    let raw_args =
+        registry.returns_raw_results(module) && registry.lookup(module, function, arity).is_some();
+    let result = if registry.proves_no_result_coercion(module, function, arity) {
+        FfiResultForm::Unchanged
+    } else if raw_args {
+        FfiResultForm::Raw
+    } else if crate::core_erlang::util::ffi_coercion_mode(module) == "stock"
+        && registry.proves_inline_result(module, function, arity)
+    {
+        FfiResultForm::InlineResult
+    } else {
+        return None;
+    };
+    Some(FfiProof { result, raw_args })
+}
+
+impl FfiProof {
+    /// The run-time check an argument of static type `ty` needs for the direct
+    /// call, or `None` when such an argument keeps the proxy.
+    fn arg_guard(&self, ty: Option<&InferredType>) -> Option<FfiArgGuard> {
+        if self.raw_args {
+            return (!ty.is_some_and(ffi_arg_is_block)).then_some(FfiArgGuard::RejectFun);
+        }
+        ty.filter(|ty| ffi_arg_passes_unchanged(ty))
+            .map(|ty| FfiArgGuard::Accept(ffi_arg_kinds(ty)))
     }
-    (crate::core_erlang::util::ffi_coercion_mode(module) == "stock"
-        && registry.proves_inline_result(module, function, arity))
-    .then_some(true)
 }
 
 impl CoreErlangGenerator {
@@ -282,7 +333,14 @@ impl CoreErlangGenerator {
     /// imported spec proves needs no coercion and whose arguments are proved
     /// to reach the callee unchanged — `None` keeps the proxy.
     ///
-    /// Both proofs are the FFI type table's
+    /// A module that returns raw results
+    /// ([`NativeTypeRegistry::returns_raw_results`], BT-7108) needs neither
+    /// proof: its result is handed back as is ([`Self::raw_result_doc`]) and
+    /// every argument reaches it untouched; only a block keeps the proxy.
+    ///
+    /// [`NativeTypeRegistry::returns_raw_results`]: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry::returns_raw_results
+    ///
+    /// Otherwise, both proofs are the FFI type table's
     /// ([`NativeTypeRegistry::proves_no_result_coercion`] and
     /// [`ffi_arg_passes_unchanged`] on each argument's checked type); this
     /// only asks them. Static types are not enforced at run time, so each
@@ -327,22 +385,26 @@ impl CoreErlangGenerator {
         let Ok(arity) = u8::try_from(arguments.len()) else {
             return Ok(None);
         };
-        let Some(inline_result) = ffi_result_proof(registry, module_name, function_name, arity)
+        let Some(proof) = ffi_proof(registry, module_name, function_name, arity) else {
+            return Ok(None);
+        };
+        let Some(guards) = arguments
+            .iter()
+            .map(|arg| {
+                // A block literal is compiled for the Erlang side on the proxy path.
+                if Self::extract_block_literal(arg).is_some() {
+                    return None;
+                }
+                proof.arg_guard(self.type_map.get(arg.span()))
+            })
+            .collect::<Option<Vec<FfiArgGuard>>>()
         else {
             return Ok(None);
         };
-        let args_proved = arguments.iter().all(|arg| {
-            self.type_map
-                .get(arg.span())
-                .is_some_and(ffi_arg_passes_unchanged)
-        });
-        if !args_proved {
-            return Ok(None);
-        }
 
         let mut bindings: Vec<Document<'static>> = Vec::with_capacity(arguments.len());
-        let mut arg_names: Vec<(String, FfiArgKinds)> = Vec::with_capacity(arguments.len());
-        for arg in arguments {
+        let mut arg_names: Vec<(String, FfiArgGuard)> = Vec::with_capacity(arguments.len());
+        for (arg, guard) in arguments.iter().zip(guards) {
             let var = self.fresh_temp_var("FfiArg");
             bindings.push(docvec![
                 "let ",
@@ -351,22 +413,11 @@ impl CoreErlangGenerator {
                 self.expression_doc(arg)?,
                 " in "
             ]);
-            let kinds = self
-                .type_map
-                .get(arg.span())
-                .map(ffi_arg_kinds)
-                .unwrap_or_default();
-            arg_names.push((var, kinds));
+            arg_names.push((var, guard));
         }
         Ok(Some(docvec![
             Document::Vec(bindings),
-            self.guarded_direct_ffi_doc(
-                module_name,
-                function_name,
-                &arg_names,
-                None,
-                inline_result
-            ),
+            self.guarded_direct_ffi_doc(module_name, function_name, &arg_names, None, proof.result),
         ]))
     }
 
@@ -397,33 +448,32 @@ impl CoreErlangGenerator {
         let function_name = selector.leading_word();
         // BT-4770: a spec that states an `{ok, V}` / `ok` / `{error, R}` return
         // lets a delegate build the `Result` at the call site too.
-        let inline_result = ffi_result_proof(registry, backing_module, function_name, arity)?;
-        let mut args: Vec<(String, FfiArgKinds)> = Vec::with_capacity(arg_vars.len());
-        for (var, ty) in arg_vars.iter().zip(arg_types) {
-            let ty = ty.as_ref().filter(|t| ffi_arg_passes_unchanged(t))?;
-            args.push((var.clone(), ffi_arg_kinds(ty)));
-        }
+        let proof = ffi_proof(registry, backing_module, function_name, arity)?;
+        let args = arg_vars
+            .iter()
+            .zip(arg_types)
+            .map(|(var, ty)| Some((var.clone(), proof.arg_guard(ty.as_ref())?)))
+            .collect::<Option<Vec<(String, FfiArgGuard)>>>()?;
         Some(self.guarded_direct_ffi_doc(
             backing_module,
             function_name,
             &args,
             Some((class_name, selector.name().as_ref())),
-            inline_result,
+            proof.result,
         ))
     }
 
     /// The direct call of a proved FFI call: each of `args` (a bound variable
-    /// and the extra guards its type needs, [`FfiArgKinds`]) is checked at run time with the
-    /// table's guards, and anything else takes the proxy — `direct_call/4` for
+    /// and the check it needs, [`FfiArgGuard`]) is checked at run time, and anything else takes the proxy — `direct_call/4` for
     /// an inline send, `native_call/5` when `context` (a delegate's `{Class,
     /// Selector}`) is given.
     fn guarded_direct_ffi_doc(
         &mut self,
         module_name: &str,
         function_name: &str,
-        args: &[(String, FfiArgKinds)],
+        args: &[(String, FfiArgGuard)],
         context: Option<(&str, &str)>,
-        inline_result: bool,
+        result_form: FfiResultForm,
     ) -> Document<'static> {
         let arg_vars: Vec<Document<'static>> = args
             .iter()
@@ -451,7 +501,7 @@ impl CoreErlangGenerator {
             &mode_atom,
             &arg_vars,
             context_doc.as_ref(),
-            inline_result,
+            result_form,
         );
         if args.is_empty() {
             return direct;
@@ -511,7 +561,7 @@ impl CoreErlangGenerator {
         mode_atom: &Document<'static>,
         arg_vars: &[Document<'static>],
         context: Option<&Document<'static>>,
-        inline_result: bool,
+        result_form: FfiResultForm,
     ) -> Document<'static> {
         let result_var = self.fresh_temp_var("FfiRes");
         let cls_var = self.fresh_temp_var("FfiCls");
@@ -574,21 +624,77 @@ impl CoreErlangGenerator {
         );
         // BT-4762: the `Result` is built inside the `try`, as the proxy's
         // `apply_with_coercion/6` coerces inside its own.
-        let call_expr = if inline_result {
-            let vars = [
-                self.fresh_temp_var("FfiRaw"),
-                self.fresh_temp_var("FfiPayload"),
-                self.fresh_temp_var("FfiOther"),
-            ];
-            Self::inline_result_doc(&vars, remote_call, module_atom, mode_atom)
-        } else {
-            remote_call
+        let call_expr = match result_form {
+            FfiResultForm::Unchanged => remote_call,
+            FfiResultForm::InlineResult => {
+                let vars = [
+                    self.fresh_temp_var("FfiRaw"),
+                    self.fresh_temp_var("FfiPayload"),
+                    self.fresh_temp_var("FfiOther"),
+                ];
+                Self::inline_result_doc(&vars, remote_call, module_atom, mode_atom)
+            }
+            FfiResultForm::Raw => {
+                let raw_var = self.fresh_temp_var("FfiRaw");
+                let other_var = self.fresh_temp_var("FfiOther");
+                let elements = std::array::from_fn(|_| self.fresh_temp_var("FfiElem"));
+                Self::raw_result_doc(&raw_var, &other_var, elements, remote_call)
+            }
         };
         try_catch_doc(
             call_expr,
             leaf::var(result_var),
             catch,
             handler,
+            Layout::Flat,
+        )
+    }
+
+    /// BT-7108: the call of a raw-results module's function whose spec does not
+    /// say what comes back.
+    ///
+    /// ```text
+    /// let <Raw> = call 'M':'F'(Args) in
+    /// case Raw of
+    ///   <{E1, E2, E3}> when 'true' -> call 'beamtalk_class_object':'normalise'(Raw)
+    ///   <Other> when 'true' -> Other
+    /// end
+    /// ```
+    ///
+    /// `beamtalk_erlang_proxy:coerce_ffi_result/3` hands every value of such a
+    /// module back as is but one: a class object with three elements, which a
+    /// node on an earlier release may have sent and an `Ets` table or the
+    /// process dictionary may hold. `normalise/1` owns that shape; the `case`
+    /// only keeps every other value away from the call.
+    fn raw_result_doc(
+        raw_var: &str,
+        other_var: &str,
+        [e1, e2, e3]: [String; 3],
+        remote_call: Document<'static>,
+    ) -> Document<'static> {
+        let raw = || leaf::var(raw_var.to_string());
+        let other = || leaf::var(other_var.to_string());
+        let clauses = [
+            form::clause(
+                [docvec![
+                    "{",
+                    leaf::var(e1),
+                    ", ",
+                    leaf::var(e2),
+                    ", ",
+                    leaf::var(e3),
+                    "}"
+                ]],
+                None,
+                form::call("beamtalk_class_object", "normalise", [raw()]),
+                Layout::Flat,
+            ),
+            form::clause([other()], None, other(), Layout::Flat),
+        ];
+        form::let_in(
+            raw(),
+            remote_call,
+            form::case_of(raw(), clauses, Layout::Flat),
             Layout::Flat,
         )
     }

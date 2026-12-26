@@ -227,6 +227,14 @@ format_frame_block_marker_test() ->
         beamtalk_stack_frame:format_frame(Frame)
     ).
 
+%% BT-7110: the arms of a binary `match:` are the method's code, not a block's.
+format_frame_match_arms_are_the_method_test() ->
+    Frame = (make_test_frame())#{function => '-run:/2-_MatchBytes@12/2-0-', arity => 5},
+    ?assertEqual(
+        <<"Integer>>run: (src/beamtalk_integer.erl:42)">>,
+        beamtalk_stack_frame:format_frame(Frame)
+    ).
+
 format_frame_beamtalk_never_emits_mfa_test() ->
     Out = beamtalk_stack_frame:format_frame(make_test_frame()),
     ?assertEqual(nomatch, re:run(Out, "[a-z_@]+:[^ ]+/[0-9]+")),

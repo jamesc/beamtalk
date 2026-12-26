@@ -34,12 +34,12 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
-    Block, Expression, ExpressionStatement, Identifier, Literal, MatchArm, MessageSelector,
-    Pattern, WellKnownSelector, guard_expression_vars, guard_operator_bif,
+    BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, Expression,
+    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, WellKnownSelector,
+    guard_expression_vars, guard_operator_bif,
 };
 use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
-use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 
 /// ADR 0122 Decision 4: the storage families a `match:` arm can carry
@@ -237,6 +237,8 @@ impl CoreErlangGenerator {
         // out and matched (unwrapped) after the outer pattern
         // (`generate_nested_binary_arm`).
         let has_binary_arm = arms.iter().any(|arm| pattern_has_binary(&arm.pattern));
+        // The chain keeps arms that `erlc` might swap in separate `case`s.
+        let has_tying_arms = (1..arms.len()).any(|i| may_tie_with_earlier(&arms[..i], &arms[i]));
 
         // Decide once, for the whole `match:`, whether any arm needs
         // actor state threading (e.g. an arm body that is a state-mutating
@@ -267,28 +269,24 @@ impl CoreErlangGenerator {
         let outer_reads = std::mem::replace(&mut self.guard_session_reads, session_reads);
         let lowered_arms = self.with_hoisted_guard_literals(|this| {
             Ok(
-                if has_array_arm || has_type_arm || has_segmented_binary_arm || has_binary_arm {
+                if has_array_arm
+                    || has_type_arm
+                    || has_segmented_binary_arm
+                    || has_binary_arm
+                    || has_tying_arms
+                {
                     this.generate_match_chain(&match_var, arms, threading)?
                 } else {
                     // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
                     let mut parts: Vec<Document<'static>> = Vec::new();
                     parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
-                    let mut earlier_strings = HashSet::new();
                     for (i, arm) in arms.iter().enumerate() {
                         if i > 0 {
                             parts.push(Document::Str(" "));
                         }
                         let mut nested = Vec::new();
-                        let mut pattern = arm.pattern.clone();
-                        let mut arm_strings = Vec::new();
-                        this.guard_repeated_strings(
-                            &mut pattern,
-                            &earlier_strings,
-                            &mut arm_strings,
-                            &mut nested,
-                        );
-                        earlier_strings.extend(arm_strings);
-                        let pattern_doc = this.generate_pattern_guarded(&pattern, &mut nested)?;
+                        let pattern_doc =
+                            this.generate_pattern_guarded(&arm.pattern, &mut nested)?;
                         parts.push(Document::Str("<"));
                         parts.push(pattern_doc);
                         parts.push(Document::Str(">"));
@@ -782,8 +780,8 @@ impl CoreErlangGenerator {
     /// Compiles match arms as a chain of nested case expressions.
     ///
     /// Used when any arm contains a `Pattern::Array` (opaque tagged map — cannot be
-    /// matched natively in Core Erlang). Each arm becomes its own case expression with
-    /// a wildcard fallthrough to the next arm.
+    /// matched natively in Core Erlang). Each such arm becomes its own case expression
+    /// with a wildcard fallthrough to the next arm.
     ///
     /// For `Pattern::Array` arms the generated structure is:
     /// ```text
@@ -802,8 +800,8 @@ impl CoreErlangGenerator {
     /// end
     /// ```
     ///
-    /// For all other arms:
-    /// `case _Match of <pattern> when guard -> body <_FT> when 'true' -> [rest] end`
+    /// Neighbouring arms that one clause each can match share one `case`
+    /// ([`Self::generate_native_arm_run`]).
     pub(super) fn generate_match_chain(
         &mut self,
         match_var: &str,
@@ -874,122 +872,127 @@ impl CoreErlangGenerator {
             }
         }
 
-        // Native arm: case _Match of <pattern> when guard -> body <_FT> when 'true' -> rest end
-        // Compute current arm first — body codegen must not see state advanced by later arms.
+        self.generate_native_arm_run(match_var, arms, threading)
+    }
+
+    /// Compiles the arm at the head of `arms`, a native one, together with the
+    /// native arms right after it that match the same scrutinee, as one `case`
+    /// (BT-7110):
+    ///
+    /// ```text
+    /// case _Match of
+    ///   <pattern1> when guard1 -> body1
+    ///   <pattern2> when guard2 -> body2
+    ///   <_NoMatch> when 'true' -> [later arms]
+    /// end
+    /// ```
+    ///
+    /// The clauses are tried in source order, and a clause whose pattern or
+    /// guard fails goes to the next, so this answers what one `case` per arm,
+    /// each in the last clause of the one before, answers. With all patterns
+    /// in one `case` `erlc` tests what they have in common once and selects on
+    /// the rest (the first byte of a scanner's arms), instead of trying one
+    /// arm after the other.
+    ///
+    /// `erlc` itself may swap two clauses that match the same bytes, so such arms
+    /// do not share a `case` ([`may_tie_with_earlier`]).
+    ///
+    /// When the match is the method's answer, binary arms that bind the rest of
+    /// the bytes match the value first and unwrap a `String` only after that
+    /// ([`StringRetry`]).
+    fn generate_native_arm_run(
+        &mut self,
+        match_var: &str,
+        arms: &[MatchArm],
+        threading: Option<&MatchThreading<'_>>,
+    ) -> Result<Document<'static>> {
+        let scrutinee = native_scrutinee(&arms[0].pattern);
+        let run_len = arms
+            .iter()
+            .enumerate()
+            .take_while(|(i, arm)| {
+                scrutinee.is_some()
+                    && native_scrutinee(&arm.pattern) == scrutinee
+                    && !may_tie_with_earlier(&arms[..*i], arm)
+            })
+            .count()
+            .max(1);
+        let (run, rest) = arms.split_at(run_len);
+
+        let retries = threading.is_none()
+            && self.answer_match_arms.contains(&arms[0].span)
+            && run.iter().any(|arm| binds_rest_of_binary(&arm.pattern));
+        let retry = retries.then(|| StringRetry {
+            label: self.fresh_temp_var("MatchBytes"),
+            value: self.fresh_temp_var("BinMatch"),
+            string: self.fresh_temp_var("BinString"),
+        });
         let fallthrough_var = self.fresh_temp_var("NoMatch");
-        let mut nested = Vec::new();
-        let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
-        // BT-4173: a top-level binary arm matches against unwrapped bytes
-        // (a `String` subject matches like the `Binary` it encodes); every
-        // other arm keeps the raw scrutinee.
-        let (scrutinee_prefix, scrutinee_var) = if matches!(arm.pattern, Pattern::Binary { .. }) {
-            let (prefix, var) = self.binary_match_scrutinee(match_var);
-            (prefix, var)
-        } else {
-            (Document::Vec(Vec::new()), match_var.to_string())
+        let mut scrutinee_doc = None;
+        let mut clauses = Vec::with_capacity(run.len() + 2);
+        // In source order: a body's codegen must not see state advanced by
+        // later arms.
+        for arm in run {
+            let mut nested = Vec::new();
+            let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
+            // BT-4173: binary arms match against unwrapped bytes (a `String`
+            // subject matches like the `Binary` it encodes); every other arm
+            // keeps the raw scrutinee.
+            if scrutinee_doc.is_none() {
+                scrutinee_doc = Some(match (&retry, scrutinee) {
+                    (Some(retry), _) => (Document::Nil, retry.value.clone()),
+                    (None, Some(NativeScrutinee::Bytes)) => self.binary_match_scrutinee(match_var),
+                    (None, _) => (Document::Nil, match_var.to_string()),
+                });
+            }
+
+            self.push_scope();
+            Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
+                self.bind_var(name, core_var);
+            });
+            let guard_doc = self.native_arm_guard(match_var, arm, nested)?;
+            let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
+            self.pop_scope();
+            clauses.push(docvec![
+                "<",
+                pattern_doc,
+                "> when ",
+                guard_doc,
+                " -> ",
+                body_doc,
+                " "
+            ]);
+        }
+        let (scrutinee_prefix, scrutinee_var) =
+            scrutinee_doc.unwrap_or_else(|| (Document::Nil, match_var.to_string()));
+
+        // Rest is generated AFTER the run to prevent state leakage.
+        let rest_doc = match &retry {
+            None => self.generate_match_chain(match_var, rest, threading)?,
+            Some(retry) => {
+                let original = self.fresh_temp_var("Match");
+                let rest = self.generate_match_chain(&original, rest, threading)?;
+                clauses.push(docvec![retry.string_clause(self), " "]);
+                retry.restore_original(self, &original, rest)
+            }
         };
 
-        self.push_scope();
-        Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
-            self.bind_var(name, core_var);
-        });
-        let guard_part = docvec![" when ", self.native_arm_guard(match_var, arm, nested)?];
-        let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
-        self.pop_scope();
-
-        // Rest is generated AFTER the current arm to prevent state leakage.
-        let rest_doc = self.generate_match_chain(match_var, rest, threading)?;
-
-        Ok(docvec![
+        let case = docvec![
             scrutinee_prefix,
             "case ",
             leaf::var(scrutinee_var),
             " of ",
+            Document::Vec(clauses),
             "<",
-            pattern_doc,
-            ">",
-            guard_part,
-            " -> ",
-            body_doc,
-            " <",
             leaf::var(fallthrough_var),
             "> when 'true' -> ",
             rest_doc,
             " end"
-        ])
-    }
-
-    /// Swaps every string literal of `pattern` that an earlier arm of the same
-    /// `case` already names (`earlier`) for a fresh variable, and pushes the
-    /// comparison with the literal onto `guards`. The other strings stay in the
-    /// pattern and are added to `first`.
-    ///
-    /// erlc loses the order of such arms (BT-7135): `reorder_bin_ints` in OTP's
-    /// `beam_core_to_ssa` sorts neighbouring clauses that match bytes once their
-    /// guards have folded to `true`, taking them for disjoint. Two clauses for the
-    /// same string tie, so the later arm could win over an earlier one whose guard
-    /// is always true. A clause with a guard left in it is never reordered.
-    ///
-    /// Two strings overlap only if they are equal, and an arm with a `<<...>>`
-    /// pattern never shares a `case` with another arm ([`Self::generate_match_chain`]),
-    /// so no other arms can tie.
-    fn guard_repeated_strings(
-        &mut self,
-        pattern: &mut Pattern,
-        earlier: &HashSet<EcoString>,
-        first: &mut Vec<EcoString>,
-        guards: &mut Vec<Document<'static>>,
-    ) {
-        match pattern {
-            Pattern::Literal(literal @ Literal::String(_), span) => {
-                let Literal::String(text) = &*literal else {
-                    return;
-                };
-                if !earlier.contains(text) || fault!(RepeatedStringInPattern) {
-                    first.push(text.clone());
-                    return;
-                }
-                let var = self.fresh_temp_var("SameText");
-                let literal_doc = self.guard_literal_doc(literal);
-                guards.push(form::call(
-                    "erlang",
-                    "=:=",
-                    [leaf::var(var.clone()), literal_doc],
-                ));
-                *pattern = Pattern::Variable(Identifier::new(var.as_str(), *span));
-            }
-            Pattern::Tuple { elements, .. } => {
-                for element in elements {
-                    self.guard_repeated_strings(element, earlier, first, guards);
-                }
-            }
-            Pattern::List { elements, tail, .. } => {
-                for element in elements {
-                    self.guard_repeated_strings(element, earlier, first, guards);
-                }
-                if let Some(tail) = tail {
-                    self.guard_repeated_strings(tail, earlier, first, guards);
-                }
-            }
-            Pattern::Map { pairs, .. } => {
-                for pair in pairs {
-                    self.guard_repeated_strings(&mut pair.value, earlier, first, guards);
-                }
-            }
-            Pattern::Constructor { keywords, .. } => {
-                for (_, binding) in keywords {
-                    self.guard_repeated_strings(binding, earlier, first, guards);
-                }
-            }
-            // An arm with a type, array or binary pattern is a `case` of its own.
-            Pattern::Array { .. }
-            | Pattern::Binary { .. }
-            | Pattern::Type { .. }
-            | Pattern::Wildcard(_)
-            | Pattern::Literal(..)
-            | Pattern::Nil(_)
-            | Pattern::Variable(_) => {}
-        }
+        ];
+        Ok(match retry {
+            Some(retry) => retry.bind_around(match_var, case),
+            None => case,
+        })
     }
 
     /// The `when` guard of a native arm over `match_var`: the arm's own
@@ -1570,6 +1573,315 @@ impl SharedRest {
     }
 }
 
+/// The local function around a run of binary arms (BT-7110):
+///
+/// ```text
+/// letrec 'MatchBytes'/2 = fun (Value, String) ->
+///   case Value of
+///     <binary pattern> when guard -> body
+///     <{'beamtalk_string', Bytes}> when 'true' -> apply 'MatchBytes'/2(Bytes, Value)
+///     <_NoMatch> when 'true' -> [later arms, on the original value]
+///   end
+/// in apply 'MatchBytes'/2(_Match, 'false')
+/// ```
+///
+/// A `Binary` parameter can receive a `String`, so the arms need both. With the
+/// unwrap in front of the `case`, the matched value was no longer the method's
+/// argument, and `erlc` made a binary of the rest of the bytes for every
+/// recursive call. As the first thing done to the argument, the match keeps the
+/// callers' match context.
+///
+/// `erlc` cannot keep a context that is passed twice in one call, or that two
+/// paths join, which decides the rest of the shape: the bodies are not shared by
+/// a label both paths jump to, and the original value is passed only for a
+/// `String` (`'false'` stands for "`Value` itself").
+///
+/// Only for a match that is the method's answer
+/// ([`CoreErlangGenerator::answer_match_arms`]). There the call replaces the
+/// method's stack frame, and `beamtalk_stack_frame` shows the function's own
+/// frame as the method's, knowing it by the `_MatchBytes@` in its name. Anywhere
+/// else a trace would have both, and lose the line of an arm that ends in a send.
+struct StringRetry {
+    label: String,
+    /// The value the arms match against.
+    value: String,
+    /// The `String` that `value` is the bytes of, or `'false'`.
+    string: String,
+}
+
+impl StringRetry {
+    fn call(&self, value: Document<'static>, string: Document<'static>) -> Document<'static> {
+        form::apply(leaf::fname(self.label.clone(), 2), [value, string])
+    }
+
+    /// The clause that retries the arms with a `String`'s bytes.
+    fn string_clause(&self, generator: &mut CoreErlangGenerator) -> Document<'static> {
+        let bytes = generator.fresh_temp_var("BinInner");
+        form::clause(
+            [docvec![
+                "{'beamtalk_string', ",
+                leaf::var(bytes.clone()),
+                "}"
+            ]],
+            None,
+            self.call(leaf::var(bytes), leaf::var(self.value.clone())),
+            Layout::Flat,
+        )
+    }
+
+    /// `rest` with `original` bound to the value the match was given.
+    fn restore_original(
+        &self,
+        generator: &mut CoreErlangGenerator,
+        original: &str,
+        rest: Document<'static>,
+    ) -> Document<'static> {
+        let string = generator.fresh_temp_var("BinOther");
+        form::let_in(
+            leaf::var(original.to_string()),
+            form::case_of(
+                leaf::var(self.string.clone()),
+                [
+                    form::clause(
+                        [leaf::atom("false")],
+                        None,
+                        leaf::var(self.value.clone()),
+                        Layout::Flat,
+                    ),
+                    form::clause(
+                        [leaf::var(string.clone())],
+                        None,
+                        leaf::var(string),
+                        Layout::Flat,
+                    ),
+                ],
+                Layout::Flat,
+            ),
+            rest,
+            Layout::Flat,
+        )
+    }
+
+    fn bind_around(self, match_var: &str, case: Document<'static>) -> Document<'static> {
+        let start = self.call(leaf::var(match_var.to_string()), leaf::atom("false"));
+        form::letrec(
+            leaf::fname(self.label, 2),
+            form::fun_of(
+                [leaf::var(self.value), leaf::var(self.string)],
+                case,
+                Layout::Flat,
+            ),
+            start,
+            Layout::Flat,
+        )
+    }
+}
+
+/// The variable or wildcard for all the bytes after the other segments of a
+/// binary pattern (`rest` in `<<$a, rest/binary>>`).
+fn rest_of_binary(pattern: &Pattern) -> Option<&Pattern> {
+    let Pattern::Binary { segments, .. } = pattern else {
+        return None;
+    };
+    let last = segments.last()?;
+    (last.size.is_none()
+        && matches!(last.value, Pattern::Variable(_) | Pattern::Wildcard(_))
+        && matches!(
+            last.segment_type,
+            Some(BinarySegmentType::Binary | BinarySegmentType::Bitstring)
+        ))
+    .then_some(&last.value)
+}
+
+/// Whether `pattern` is a binary pattern that binds all the bytes after its
+/// other segments.
+fn binds_rest_of_binary(pattern: &Pattern) -> bool {
+    matches!(rest_of_binary(pattern), Some(Pattern::Variable(_)))
+}
+
+/// Whether `erlc` may try `arm` before one of the arms `earlier`, all of which
+/// come before it in the source, if they are clauses of one `case`. An arm for
+/// which this holds gets a `case` of its own, in the last clause of the one
+/// before, whose order `erlc` keeps.
+///
+/// `reorder_bin_ints` in OTP's `beam_core_to_ssa` sorts neighbouring clauses that
+/// match the same bytes first, taking them for disjoint, when every segment has a
+/// fixed size and the guards have folded to `true`. That is so for
+/// `"list" when: [limit > 3]` and `"list"` with `limit := 5` (a string is a
+/// pattern of fixed size, BT-7135) and for `<<$a, c>>` and `<<$a, $b>>`
+/// (BT-7110): the later arm could win. A pattern that ends in all the remaining
+/// bytes is never sorted, and the order of disjoint patterns doesn't matter.
+fn may_tie_with_earlier(earlier: &[MatchArm], arm: &MatchArm) -> bool {
+    has_fixed_size_bytes(&arm.pattern)
+        && !fault!(TyingArmsShareCase)
+        && earlier.iter().any(|earlier| {
+            has_fixed_size_bytes(&earlier.pattern)
+                && !patterns_are_disjoint(&earlier.pattern, &arm.pattern)
+        })
+}
+
+/// Whether `pattern` is or nests a string literal, or a binary pattern that does
+/// not end in all the remaining bytes.
+fn has_fixed_size_bytes(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Literal(literal, _) => matches!(literal, Literal::String(_)),
+        Pattern::Binary { .. } => rest_of_binary(pattern).is_none(),
+        Pattern::Tuple { elements, .. } => elements.iter().any(has_fixed_size_bytes),
+        Pattern::Array { elements, rest, .. } => {
+            elements.iter().any(has_fixed_size_bytes)
+                || rest.as_deref().is_some_and(has_fixed_size_bytes)
+        }
+        Pattern::List { elements, tail, .. } => {
+            elements.iter().any(has_fixed_size_bytes)
+                || tail.as_deref().is_some_and(has_fixed_size_bytes)
+        }
+        Pattern::Map { pairs, .. } => pairs.iter().any(|pair| has_fixed_size_bytes(&pair.value)),
+        Pattern::Constructor { keywords, .. } => keywords
+            .iter()
+            .any(|(_, field)| has_fixed_size_bytes(field)),
+        Pattern::Wildcard(_) | Pattern::Variable(_) | Pattern::Nil(_) | Pattern::Type { .. } => {
+            false
+        }
+    }
+}
+
+/// Whether no value matches both patterns: they have different literals at the
+/// same place. `false` where this does not know.
+fn patterns_are_disjoint(a: &Pattern, b: &Pattern) -> bool {
+    let any_disjoint =
+        |a: &[Pattern], b: &[Pattern]| a.iter().zip(b).any(|(a, b)| patterns_are_disjoint(a, b));
+    match (a, b) {
+        (Pattern::Literal(a, _), Pattern::Literal(b, _)) => {
+            matches!((FixedValue::of(a), FixedValue::of(b)), (Some(a), Some(b)) if a != b)
+        }
+        (Pattern::Tuple { elements: a, .. }, Pattern::Tuple { elements: b, .. }) => {
+            a.len() != b.len() || any_disjoint(a, b)
+        }
+        (Pattern::List { elements: a, .. }, Pattern::List { elements: b, .. }) => {
+            any_disjoint(a, b)
+        }
+        (Pattern::Map { pairs: a, .. }, Pattern::Map { pairs: b, .. }) => a.iter().any(|a| {
+            b.iter()
+                .any(|b| a.key == b.key && patterns_are_disjoint(&a.value, &b.value))
+        }),
+        (
+            Pattern::Constructor {
+                class: a_class,
+                keywords: a,
+                ..
+            },
+            Pattern::Constructor {
+                class: b_class,
+                keywords: b,
+                ..
+            },
+        ) => {
+            a_class.name == b_class.name
+                && a.iter().zip(b).any(|((a_name, a), (b_name, b))| {
+                    a_name.name == b_name.name && patterns_are_disjoint(a, b)
+                })
+        }
+        (Pattern::Binary { segments: a, .. }, Pattern::Binary { segments: b, .. }) => {
+            segments_are_disjoint(a, b)
+        }
+        _ => false,
+    }
+}
+
+/// [`patterns_are_disjoint`] for the segments of two binary patterns.
+fn segments_are_disjoint(a: &[BinarySegment], b: &[BinarySegment]) -> bool {
+    for (a, b) in a.iter().zip(b) {
+        let (Some(a), Some(b)) = (FixedSegment::of(a), FixedSegment::of(b)) else {
+            return false;
+        };
+        if a.layout != b.layout {
+            return false;
+        }
+        if matches!((a.value, b.value), (Some(a), Some(b)) if a != b) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An integer or text segment of a binary pattern, for [`segments_are_disjoint`].
+struct FixedSegment<'p> {
+    layout: SegmentLayout,
+    /// The literal the segment has to equal.
+    value: Option<FixedValue<'p>>,
+}
+
+/// Segments with equal layouts at the same place read the same bits the same way.
+#[derive(PartialEq, Eq)]
+struct SegmentLayout {
+    size: Option<i64>,
+    unit: Option<usize>,
+    signedness: Option<BinarySignedness>,
+    endianness: Option<BinaryEndianness>,
+    /// How many bytes a text has.
+    text_len: Option<usize>,
+}
+
+/// The value of a literal, as far as [`patterns_are_disjoint`] compares them;
+/// `$a` and `97` are the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixedValue<'p> {
+    Int(i64),
+    Text(&'p str),
+    Symbol(&'p str),
+}
+
+impl<'p> FixedValue<'p> {
+    fn of(literal: &'p Literal) -> Option<Self> {
+        match literal {
+            Literal::Integer(n) => Some(Self::Int(*n)),
+            Literal::Character(c) => Some(Self::Int(i64::from(u32::from(*c)))),
+            Literal::String(text) => Some(Self::Text(text)),
+            Literal::Symbol(name) => Some(Self::Symbol(name)),
+            _ => None,
+        }
+    }
+}
+
+impl<'p> FixedSegment<'p> {
+    /// `None` for a segment whose size or value this does not know.
+    fn of(segment: &'p BinarySegment) -> Option<Self> {
+        if !matches!(
+            segment.segment_type,
+            None | Some(BinarySegmentType::Integer)
+        ) {
+            return None;
+        }
+        let size = match segment.size.as_deref() {
+            None => None,
+            Some(Expression::Literal(Literal::Integer(bits), _)) => Some(*bits),
+            Some(_) => return None,
+        };
+        let value = match &segment.value {
+            Pattern::Literal(literal, _) => match FixedValue::of(literal)? {
+                FixedValue::Symbol(_) => return None,
+                value => Some(value),
+            },
+            Pattern::Variable(_) | Pattern::Wildcard(_) => None,
+            _ => return None,
+        };
+        let text_len = match value {
+            Some(FixedValue::Text(text)) => Some(text.len()),
+            _ => None,
+        };
+        Some(Self {
+            layout: SegmentLayout {
+                size,
+                unit: segment.unit,
+                signedness: segment.signedness,
+                endianness: segment.endianness,
+                text_len,
+            },
+            value,
+        })
+    }
+}
+
 /// Field layout for a sealed-type constructor pattern (Phase 1: stdlib types only).
 ///
 /// `discriminators` — fixed field values that distinguish variants of the same sealed type
@@ -1611,6 +1923,35 @@ enum OperandKind {
     Boolean,
     /// Only a run-time test can tell.
     Unknown,
+}
+
+/// What the clause of a native `match:` arm matches against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeScrutinee {
+    /// The value itself.
+    Value,
+    /// The value with a `String` unwrapped to its bytes
+    /// ([`CoreErlangGenerator::binary_match_scrutinee`]).
+    Bytes,
+}
+
+/// What a clause for an arm with this pattern matches against, or `None` when
+/// the arm takes more than one `case` clause (a class test, an `Array`, an
+/// optional map key, a binary whose segment sizes need a match of their own,
+/// or a composite pattern that nests one of these). The one place that says
+/// which arms [`CoreErlangGenerator::generate_match_chain`] may put into a
+/// single `case` (BT-7110).
+fn native_scrutinee(pattern: &Pattern) -> Option<NativeScrutinee> {
+    match pattern {
+        Pattern::Array { .. } | Pattern::Type { .. } => None,
+        Pattern::Binary { segments, .. } => {
+            (!binary_needs_segmented(segments)).then_some(NativeScrutinee::Bytes)
+        }
+        _ => (!pattern_has_optional_key(pattern)
+            && !pattern_has_nested_type(pattern)
+            && !pattern_has_binary(pattern))
+        .then_some(NativeScrutinee::Value),
+    }
 }
 
 /// The kind a `when:` guard operand has by its syntax alone (BT-5355): a
