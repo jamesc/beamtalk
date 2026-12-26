@@ -589,3 +589,37 @@ fn an_unstaged_appended_release_is_kept_when_the_clone_is_replaced() {
     let entry = std::fs::read_to_string(kept.join("packages/yaml.toml")).unwrap();
     assert!(entry.contains("9.9.9"), "{entry}");
 }
+
+/// An entry `git add` refused because an ignore rule matches it.
+#[test]
+fn an_ignored_new_entry_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|_, clone| {
+        cli_common::write_files(clone, &[(".git/info/exclude", "packages/mine.toml\n")]);
+        cli_common::write_files(clone, &[("packages/mine.toml", "name = \"mine\"\n")]);
+        // A damaged entry, so that the clone can't be fast-forwarded.
+        cli_common::write_files(clone, &[("packages/yaml.toml", "local edit\n")]);
+    });
+
+    assert!(kept.join("packages/mine.toml").is_file());
+}
+
+/// An editor's or the desktop's stray file is not work to keep.
+#[test]
+fn a_stray_file_keeps_no_copy() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    let clone = cached_clone(cache.path());
+    cli_common::write_files(&clone, &[("packages/.DS_Store", "junk")]);
+    // A damaged entry, so that the clone can't be fast-forwarded.
+    cli_common::write_files(&clone, &[("packages/yaml.toml", "local edit\n")]);
+    registry.publish("0.2.0");
+
+    let (stderr, _) = site(&registry, &envs);
+
+    assert!(!clone.with_file_name("index.kept-1").exists(), "{stderr}");
+}

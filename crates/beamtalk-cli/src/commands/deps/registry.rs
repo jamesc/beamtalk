@@ -533,8 +533,8 @@ fn ensure_git_index(
     // lock is released as soon as `ensure_git_index` returns, so another
     // process's swap can still start in the gap before `read_entry` runs.
     // That race only produces a spurious `Ok(None)` miss (the directory is
-    // momentarily absent mid-rename). Both lookups read again under the lock
-    // before saying "not found", which recovers from that.
+    // momentarily absent mid-rename). `read_entry_recovering` reads a miss
+    // again under the lock, which recovers from that.
     let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
@@ -711,27 +711,28 @@ fn has_local_work(index_dir: &Utf8Path) -> Option<bool> {
         "--remotes",
     ];
     args.extend(received.lines());
-    // A damaged file is never staged or untracked, and a damaged entry does not
-    // parse, so none of these keeps a clone that is only corrupt.
+    // A damaged file is never staged, and a damaged entry does not parse, so
+    // none of these keeps a clone that is only corrupt. An ignored file counts:
+    // an ignore rule is one way `git add` fails.
+    let written = [
+        git(&["ls-files", "--others", "--", "packages"])?,
+        git(&["diff", "--name-only", "--", "packages"])?,
+    ];
     Some(
         git(&args)? != "0"
             || !git(&["diff", "--cached", "--name-only"])?.is_empty()
-            || !git(&[
-                "ls-files",
-                "--others",
-                "--exclude-standard",
-                "--",
-                "packages",
-            ])?
-            .is_empty()
-            || git(&["diff", "--name-only", "--", "packages"])?
-                .lines()
+            || written
+                .iter()
+                .flat_map(|paths| paths.lines())
                 .any(|path| is_valid_entry(&index_dir.join(path))),
     )
 }
 
 /// Whether `path` is a `packages/<name>.toml` that reads as `name`'s entry.
 fn is_valid_entry(path: &Utf8Path) -> bool {
+    if path.extension() != Some("toml") {
+        return false;
+    }
     path.file_stem().is_some_and(|name| {
         std::fs::read_to_string(path).is_ok_and(|content| parse_index_entry(name, &content).is_ok())
     })
@@ -834,7 +835,8 @@ struct RecoveryHints {
 }
 
 /// Read a package's index entry (`Ok(None)` when it has none), recovering a
-/// corrupt cache: see [`with_index_recovery`].
+/// corrupt cache: see [`with_index_recovery`]. A miss in a cached clone is read
+/// again under its lock: another process may have been replacing it.
 pub(crate) fn read_entry_recovering(
     env: &Env,
     location: &RegistryLocation,
@@ -850,8 +852,32 @@ pub(crate) fn read_entry_recovering(
         ),
     };
     with_index_recovery(env, location, project_root, index_root, &hints, |root| {
-        read_entry_checked(root, name)
+        match read_entry_checked(root, name) {
+            Ok(None) if matches!(location, RegistryLocation::Git(_)) => {
+                let _lock =
+                    lock_index(env, location, project_root).map_err(IndexReadError::Other)?;
+                read_entry_checked(root, name)
+            }
+            read => read,
+        }
     })
+}
+
+/// Keep every other `beamtalk` process from refreshing or replacing the cached
+/// clone of a git registry while the guard lives. `None` for a local registry,
+/// which has no clone.
+pub(crate) fn lock_index(
+    env: &Env,
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+) -> Result<Option<crate::commands::dir_lock::DirLock>> {
+    let RegistryLocation::Git(url) = location else {
+        return Ok(None);
+    };
+    let cache_root = registry_cache_root(env, url, project_root);
+    let lock = lock_registry_cache(env, &cache_root)?;
+    recover_orphaned_index(&cache_root.join("index"));
+    Ok(Some(lock))
 }
 
 /// Every package entry in the index, sorted by name, recovering a corrupt
@@ -1167,7 +1193,7 @@ fn lookup_release(
         version, "Registry lookup miss, refreshing index and retrying"
     );
     let index_root = ensure_index(env, location, project_root, true)?;
-    let (index_root, entry) = read_entry_settled(env, location, project_root, index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -1257,7 +1283,7 @@ fn lookup_latest_release(
     name: &str,
 ) -> Result<RegistryRelease> {
     let index_root = ensure_index(env, location, project_root, true)?;
-    let (index_root, entry) = read_entry_settled(env, location, project_root, index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -1272,23 +1298,6 @@ fn lookup_latest_release(
     entry.latest_version().cloned().ok_or_else(|| {
         miette::miette!("Package '{name}' has no published versions in the registry ({location}).")
     })
-}
-
-/// [`read_entry_recovering`], reading again before a miss: another process may
-/// have been replacing the clone, and taking the cache lock waits it out.
-fn read_entry_settled(
-    env: &Env,
-    location: &RegistryLocation,
-    project_root: &Utf8Path,
-    index_root: Utf8PathBuf,
-    name: &str,
-) -> Result<(Utf8PathBuf, Option<RegistryEntry>)> {
-    let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
-    if entry.is_some() {
-        return Ok((index_root, entry));
-    }
-    let index_root = ensure_index(env, location, project_root, false)?;
-    read_entry_recovering(env, location, project_root, index_root, name)
 }
 
 /// List every package entry in the index, sorted by name.
@@ -1920,7 +1929,7 @@ git = "g"
 
     /// BT-7185: a read in the middle of another process's swap is not a miss.
     #[test]
-    fn test_read_entry_settled_reads_again_after_a_swap() {
+    fn test_a_read_during_a_swap_is_not_a_miss() {
         let cache = test_support::IsolatedRegistryCache::new();
         let _guard = cache.enter();
         let (_src, url) = make_git_index(&[(
@@ -1935,7 +1944,7 @@ git = "g"
         // Where `swap_in_index` leaves the clone between its two renames.
         std::fs::rename(&index, index.with_extension("previous")).unwrap();
 
-        let (_, entry) = read_entry_settled(&env, &location, &project, index, "json").unwrap();
+        let (_, entry) = read_entry_recovering(&env, &location, &project, index, "json").unwrap();
 
         assert!(entry.is_some());
     }

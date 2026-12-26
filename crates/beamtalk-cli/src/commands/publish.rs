@@ -152,17 +152,20 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     };
 
     let entry_path = index_root.join("packages").join(format!("{name}.toml"));
-    let new_entry_content = render_index_entry_content(
-        name,
-        manifest.package.description.as_deref(),
-        manifest.package.licenses.as_deref().unwrap_or_default(),
-        version,
-        &origin_url,
-        &tag,
-        manifest.package.min_beamtalk.as_deref(),
-        existing_entry.as_ref(),
-        &entry_path,
-    )?;
+    let render = |existing: Option<&RegistryEntry>| {
+        render_index_entry_content(
+            name,
+            manifest.package.description.as_deref(),
+            manifest.package.licenses.as_deref().unwrap_or_default(),
+            version,
+            &origin_url,
+            &tag,
+            manifest.package.min_beamtalk.as_deref(),
+            existing,
+            &entry_path,
+        )
+    };
+    let new_entry_content = render(existing_entry.as_ref())?;
 
     if dry_run {
         outln!("Would create tag: {tag}");
@@ -181,7 +184,15 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
 
     create_and_push_tag(env, &project_root, &tag, version)?;
 
-    write_index_entry(&entry_path, &new_entry_content)?;
+    // The tag push took a while, and another process may have refreshed the
+    // shared clone meanwhile: render again from what it holds now, and keep it
+    // still until the entry is pushed, or a release that arrived is lost.
+    let _lock = registry::lock_index(env, &location, &project_root)?;
+    let current_entry = registry::read_entry_checked(&index_root, name).map_err(|e| {
+        let (registry::IndexReadError::Corrupt(e) | registry::IndexReadError::Other(e)) = e;
+        e
+    })?;
+    write_index_entry(&entry_path, &render(current_entry.as_ref())?)?;
     match &location {
         RegistryLocation::Git(_) => {
             let (author_name, author_email) =
@@ -773,7 +784,7 @@ mod tests {
     struct TestFixture {
         _registry_cache: IsolatedRegistryCache,
         // Kept alive for the duration of the test — dropping deletes the tempdir.
-        _origin_bare: TempDir,
+        origin_bare: TempDir,
         // Read back by `index_dir()` — not just kept alive, hence no
         // leading underscore.
         index_bare: TempDir,
@@ -855,7 +866,7 @@ mod tests {
 
         TestFixture {
             _registry_cache: registry_cache,
-            _origin_bare: origin_bare,
+            origin_bare,
             index_bare,
             library,
         }
@@ -1415,6 +1426,54 @@ mod tests {
 
         let msg = flat_err(&result.unwrap_err());
         assert!(msg.contains("Failed to clone"), "{msg}");
+    }
+
+    /// BT-7185: a release that reaches the cached clone while `publish` is
+    /// running is kept, not overwritten. The `origin` hook stands in for another
+    /// process refreshing the shared clone during the tag push.
+    #[cfg(unix)]
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_keeps_a_release_that_arrives_while_it_runs() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let fixture = setup("greeting", "0.1.0", None);
+        let index = fixture.index_dir();
+        let other = TempDir::new().unwrap();
+        run_git(
+            other.path(),
+            &["clone", &file_url(fixture.index_bare.path()), "."],
+        );
+        configure_git_identity(other.path());
+        std::fs::write(
+            other.path().join("packages/greeting.toml"),
+            "name = \"greeting\"\n\n[[versions]]\nversion = \"0.0.9\"\n\
+             git = \"https://example.com/greeting\"\n",
+        )
+        .unwrap();
+        run_git(other.path(), &["add", "."]);
+        run_git(other.path(), &["commit", "-m", "greeting 0.0.9"]);
+        run_git(other.path(), &["push", "origin", "HEAD:incoming"]);
+
+        let hook = fixture.origin_bare.path().join("hooks/post-receive");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH\n\
+                 git -C '{}' update-ref refs/heads/main refs/heads/incoming\n\
+                 git -C '{index}' pull --quiet --ff-only\n",
+                fixture.index_bare.path().display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
+
+        let entry = std::fs::read_to_string(index.join("packages/greeting.toml")).unwrap();
+        assert!(entry.contains("0.0.9"), "{entry}");
+        assert!(entry.contains("0.1.0"), "{entry}");
     }
 
     #[test]
