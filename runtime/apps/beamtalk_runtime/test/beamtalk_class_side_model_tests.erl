@@ -91,6 +91,7 @@ after. It does not find an installer that skips its second check under the class
     known/1,
     loading/1,
     module_of/1,
+    names/0,
     ordinary/2,
     outcome/1,
     run/3
@@ -103,7 +104,10 @@ after. It does not find an installer that skips its second check under the class
 -define(A, 'BT6614SideA').
 -define(B, 'BT6614SideB').
 -define(C, 'BT6614SideC').
--define(RENAMED, 'BT6614SideR').
+% Its name is so long that no atom holds the chain of a class below it (`beamtalk_superclass_chain`).
+-define(RENAMED,
+    'BT6614SideRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+).
 -define(NAMES, [?A, ?B, ?C, ?RENAMED]).
 -define(MODULES, #{?A => bt6614_side_a, ?B => bt6614_side_b, ?C => bt6614_side_c}).
 -define(SELECTORS, [alpha, beta]).
@@ -255,6 +259,8 @@ literal(Name, Sel, N) -> list_to_atom(lists:concat([Name, "_", Sel, "_", N])).
 function(Sel) -> list_to_atom("class_" ++ atom_to_list(Sel)).
 
 tag(Name) -> beamtalk_class_registry:class_object_tag(Name).
+
+names() -> ?NAMES.
 
 module_of(Name) -> maps:get(Name, ?MODULES, bt6614_side_none).
 

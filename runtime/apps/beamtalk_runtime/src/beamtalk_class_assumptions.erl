@@ -51,12 +51,12 @@ worst that changes a guard for a fact that nobody relies on any more.
     recorded/1,
     chain_changes/2,
     getters_change/2,
-    class_funs_change/2,
+    class_side_changes/2,
     class_side_changed/1,
     check_class_side/0
 ]).
 
--export_type([assumption/0]).
+-export_type([assumption/0, class_side/0]).
 
 -define(TABLE, ?MODULE).
 
@@ -65,6 +65,10 @@ worst that changes a guard for a fact that nobody relies on any more.
     | {chain, Class :: atom(), Chain :: atom()}
     | {class_side, Class :: atom(), Selector :: atom(), module(), Fun :: atom()}
     | {getter, Class :: atom(), Selector :: atom()}.
+%% The class side of a class as its row will say. `selectors` has the ones of `funs` too.
+-type class_side() :: #{
+    module := module() | undefined, superclass := atom(), selectors := [atom()], funs := [atom()]
+}.
 
 -doc """
 The registrar starts. One that was killed between a write and the comparison left facts that nobody
@@ -251,25 +255,69 @@ getters_change(Class, New) ->
     ).
 
 -doc """
-`Class` is about to be published with funs for the class-side selectors `Selectors`, which run
-instead of a compiled method of `Class` or of a class above it, also for the classes below `Class`.
+The class side of `Class` is about to become `Next`, or to go (`gone`). The guards change of the
+classes that will run something else for a selector than a recorded fact says: `Class`, and the
+classes below it that inherit the method.
 """.
--spec class_funs_change(atom(), [atom()]) -> ok.
-class_funs_change(_Class, []) ->
-    ok;
-class_funs_change(Class, Selectors) ->
-    funs_shadow(Class, Selectors, [], #{}).
+-spec class_side_changes(atom(), class_side() | gone) -> ok.
+class_side_changes(Class, Next) ->
+    Whole = is_map(Next) andalso superclasses_answer(maps:get(superclass, Next)),
+    walk_class_side(Class, class_side_after(Next, Whole), [], #{}).
 
-%% `Below`: the modules of the classes from `Class` up to the one with the funs, whose own compiled
-%% methods still win.
--spec funs_shadow(atom(), [atom()], [module()], #{atom() => true}) -> ok.
-funs_shadow(Class, _Selectors, _Below, Seen) when is_map_key(Class, Seen) ->
+%% Before the runtime is ready no class answers (`check_absent/2`).
+-spec superclasses_answer(atom()) -> boolean().
+superclasses_answer(Superclass) ->
+    Superclass =:= none orelse
+        beamtalk_superclass_chain:has_all_superclasses(Superclass) orelse
+        not beamtalk_class_shadow_flags:is_ready().
+
+%% What a send of a selector will run that no class below `Class` answers.
+-spec class_side_after(class_side() | gone, boolean()) ->
+    nobody | fun((atom(), module(), atom()) -> ok | term()).
+class_side_after(_Next, false) ->
+    nobody;
+class_side_after(#{module := Own, superclass := Superclass, selectors := Sels, funs := Funs}, true) ->
+    fun(Selector, Module, Fun) ->
+        case {lists:member(Selector, Funs), lists:member(Selector, Sels)} of
+            {true, _} -> class_fun;
+            {false, true} when Own =:= Module -> ok;
+            {false, true} -> {class_side, Own};
+            {false, false} -> inherited(Superclass, Selector, Module, Fun)
+        end
+    end.
+
+-spec inherited(atom(), atom(), module(), atom()) -> ok | term().
+inherited(Superclass, Selector, Module, Fun) ->
+    case beamtalk_class_shadow_flags:class_side_target(Superclass, Selector) of
+        {Module, Fun} -> ok;
+        unknown when Superclass =/= none -> ok;
+        Other -> {class_side, Other}
+    end.
+
+%% `Below`: the modules of the classes from `Class` up to the one that changes, whose own methods
+%% still win. Not when that one goes: a class without all its superclasses answers nothing.
+-spec walk_class_side(
+    atom(),
+    nobody | fun((atom(), module(), atom()) -> ok | term()),
+    [module()],
+    #{atom() => true}
+) -> ok.
+walk_class_side(Class, _After, _Below, Seen) when is_map_key(Class, Seen) ->
     ok;
-funs_shadow(Class, Selectors, Below, Seen) ->
+walk_class_side(Class, After, Below, Seen) ->
     lists:foreach(
         fun({_, {Selector, Module, Fun}}) ->
-            lists:member(Selector, Selectors) andalso not lists:member(Module, Below) andalso
-                broken({class_side, Class, Selector, Module, Fun}, class_fun)
+            Now =
+                case After of
+                    nobody ->
+                        superclass_missing;
+                    _ ->
+                        case lists:member(Module, Below) of
+                            true -> ok;
+                            false -> After(Selector, Module, Fun)
+                        end
+                end,
+            Now =:= ok orelse broken({class_side, Class, Selector, Module, Fun}, Now)
         end,
         rows({class_side, Class})
     ),
@@ -280,15 +328,15 @@ funs_shadow(Class, Selectors, Below, Seen) ->
                     {ok, Module} -> [Module];
                     not_found -> []
                 end,
-            funs_shadow(Sub, Selectors, SubModules ++ Below, Seen#{Class => true})
+            walk_class_side(Sub, After, SubModules ++ Below, Seen#{Class => true})
         end,
         beamtalk_class_metadata:match_subclasses(Class)
     ).
 
 -doc """
 Something that decides which function a class-side send to `Class` runs has changed. Called where
-the keys of the call sites are erased (`beamtalk_class_shadow_flags:invalidate/1`), so a send by a
-fact is never wrong for longer than a send by a key.
+the keys of the call sites are erased (`beamtalk_class_shadow_flags:invalidate/1`). The guards have
+changed before (`class_side_changes/2`); this compares with what was written.
 """.
 -spec class_side_changed(atom()) -> ok.
 class_side_changed(Class) ->

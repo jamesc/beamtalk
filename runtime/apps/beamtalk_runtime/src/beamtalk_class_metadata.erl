@@ -558,19 +558,26 @@ publish_with(
 ) ->
     InstanceRecords = maps:get(instance, Records),
     ClassRecords = maps:get(class, Records),
+    HasFuns = map_size(Funs) > 0,
+    Row = BuildRow(HasFuns),
+    %% BT-7120: before anything can be seen. A class that has a fun already shows the next one as
+    %% soon as the table of the funs has it.
+    ok = beamtalk_class_assumptions:class_side_changes(Name, #{
+        module => Row#class_metadata.module,
+        superclass => Row#class_metadata.superclass,
+        selectors => Row#class_metadata.selectors,
+        funs => maps:keys(Funs)
+    }),
     %% BT-6689: a method that compiled code stands in for is raised before its record can be seen.
     beamtalk_inlined_method:note_publish(Name, Records),
     ok = write_method_records(Name, instance, InstanceRecords),
     ok = write_method_records(Name, class, ClassRecords),
     maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
-    HasFuns = map_size(Funs) > 0,
-    Row = BuildRow(HasFuns),
     %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
     case HasFuns of
         true -> beamtalk_class_shadow_flags:set(runtime_fun, Name);
         false -> ok
     end,
-    ok = beamtalk_class_assumptions:class_funs_change(Name, maps:keys(Funs)),
     insert_row(Row),
     _ = AfterInsert(Row),
     case HasFuns of
@@ -872,12 +879,14 @@ again (`unfinished/0`).
 -spec delete(class_name()) -> boolean().
 delete(Name) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
+    %% The guards first, before anything can be seen (BT-7120). Also when a removal that was cut
+    %% short is finished, and the row is gone already.
+    ok = beamtalk_superclass_module:note_gone(Name, removed),
+    ok = beamtalk_class_assumptions:class_side_changes(Name, gone),
     %% Before the row goes: a set flag implies a row.
     ok = beamtalk_class_exists_flag:clear(Name),
     %% The same for its chain, and its subclasses lose a superclass.
     ok = beamtalk_superclass_chain:clear(Name),
-    %% Also when a removal that was cut short is finished, and the row is gone already.
-    ok = beamtalk_superclass_module:note_gone(Name, removed),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []
@@ -1345,6 +1354,7 @@ reparent(Name, OldSuper, NewSuper) ->
     end,
     Head = list_to_tuple([class_metadata | [Element(Pos, true) || Pos <- Positions]]),
     Body = list_to_tuple([class_metadata | [Element(Pos, false) || Pos <- Positions]]),
+    %% No guard for the class side: a renamed superclass answers as it did.
     ok = insert_subclass_edge(NewSuper, Name),
     ok = beamtalk_superclass_chain:clear(Name),
     Replaced =

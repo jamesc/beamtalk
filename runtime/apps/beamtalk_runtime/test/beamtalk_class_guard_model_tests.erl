@@ -26,7 +26,6 @@ nothing runs.
 
 -define(MODEL, beamtalk_class_side_model_tests).
 -define(FACTS, beamtalk_class_assumptions).
--define(POOL, ['BT6614SideR' | ?COMPILED]).
 -define(COMPILED, ['BT6614SideA', 'BT6614SideB', 'BT6614SideC']).
 -define(CHAINS, [['Object', 'ProtoObject'], ['BT6614SideA', 'Object', 'ProtoObject']]).
 
@@ -36,7 +35,7 @@ nothing runs.
 %% Commands
 -export([step/2, caller/2]).
 %% For `beamtalk_class_assumptions_tests` and `beamtalk_class_guard_parallel_model_tests`
--export([teardown/1]).
+-export([teardown/1, watched/1]).
 
 %% Four tests, so that each keeps within the 5 seconds of a test on a busy machine: a load of a module
 %% waits for every scheduler, and 65 cases that take 1.3 seconds alone took 13 there.
@@ -53,7 +52,7 @@ soak_test_() ->
 
 teardown(Setup) ->
     ok = forget_facts(),
-    ok = beamtalk_test_class_guard:forget(?POOL),
+    ok = beamtalk_test_class_guard:forget(?MODEL:names()),
     ?MODEL:teardown(Setup).
 
 pull_request_enabled() -> true.
@@ -71,8 +70,8 @@ reset() ->
     ok = ?MODEL:reset(),
     ok = forget_facts(),
     %% A class that comes back after it was removed has moved.
-    _ = [persistent_term:erase(beamtalk_superclass_module:key(Class)) || Class <- ?POOL],
-    beamtalk_test_class_guard:forget(?POOL).
+    _ = [persistent_term:erase(beamtalk_superclass_module:key(Class)) || Class <- ?MODEL:names()],
+    beamtalk_test_class_guard:forget(?MODEL:names()).
 
 forget_facts() ->
     %% White-box: a case must not see the facts of the one before, and nothing removes a fact.
@@ -96,7 +95,58 @@ around_case(Fun) ->
 
 %% A command of the class-side model, and the callers after it.
 step(Command, Args) ->
-    {apply(?MODEL, Command, Args), after_command()}.
+    Change = fun() -> apply(?MODEL, Command, Args) end,
+    {Answer, Early} =
+        case beamtalk_test_model:concurrent() of
+            true -> {Change(), []};
+            false -> watched(Change)
+        end,
+    {Answer, Early ++ after_command()}.
+
+%% `Change()`, and what could be seen of it before a guard said so. Whoever changes a guard waits
+%% for the lock under which guards are loaded. So each time somebody waits for it, every fact whose
+%% guard still answers `false` must still hold.
+watched(Change) ->
+    Changer = self(),
+    {Watcher, Ref} = spawn_monitor(fun() -> watch(Changer, first) end),
+    receive
+        {Watcher, watching} -> ok
+    end,
+    Answer = Change(),
+    Watcher ! stop,
+    receive
+        {'DOWN', Ref, process, Watcher, {seen, Early}} -> {Answer, Early};
+        {'DOWN', Ref, process, Watcher, Why} -> {Answer, [{watcher, Why}]}
+    end.
+
+watch(Changer, Seen) ->
+    {ok, Next} = beamtalk_fifo_lock:with_lock(beamtalk_class_guard, infinity, fun() ->
+        _ = Seen =:= first andalso (Changer ! {self(), watching}),
+        case somebody_waits() of
+            true -> [{early, Fact} || Fact <- broken_facts()];
+            false -> stop
+        end
+    end),
+    case Next of
+        stop -> exit({seen, found(Seen)});
+        Early -> watch(Changer, Early ++ found(Seen))
+    end.
+
+found(first) -> [];
+found(Seen) -> Seen.
+
+somebody_waits() ->
+    case beamtalk_fifo_lock:queue(beamtalk_class_guard) of
+        [_, _ | _] ->
+            true;
+        _ ->
+            receive
+                stop -> false
+            after 0 ->
+                erlang:yield(),
+                somebody_waits()
+            end
+    end.
 
 %% A module is loaded that relies on `Fact`.
 caller(Kind, Args) ->
@@ -233,7 +283,10 @@ holding_caller(State) ->
         Selector <- [alpha, beta],
         {Definer, compiled} <- [definer(?MODEL:chain(Class, State), Selector, State)]
     ],
-    Chains = [[chain, [Class, now]] || Class <- Known],
+    Chains = [
+        [chain, [Class, now]]
+     || Class <- Known, not lists:member(lists:last(?MODEL:names()), tl(?MODEL:chain(Class, State)))
+    ],
     Getters = [
         [getter, [Class]]
      || Class := #{built := false, methods := #{alpha := {method, _}}} <- State

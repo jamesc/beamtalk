@@ -410,13 +410,15 @@ class (or its module) holds for that selector. A later redefinition drops it, as
 -spec shadow_class_method(atom(), atom(), fun()) -> ok.
 shadow_class_method(Name, Selector, Fun) ->
     beamtalk_class_shadow_flags:invalidate(Name),
-    ok = beamtalk_class_metadata:put_class_method_fun(Name, Selector, fun_info(Fun)),
     Selectors =
         case beamtalk_class_metadata:snapshot(Name) of
             {ok, #{selectors := Current}} -> Current;
             _ -> []
         end,
-    ok = set_runtime_class_methods(Name, lists:usort([Selector | Selectors])),
+    ok = update(Name, #{
+        selectors => lists:usort([Selector | Selectors]),
+        runtime_funs => (funs(Name))#{Selector => fun_info(Fun)}
+    }),
     beamtalk_protocol_registry:invalidate_conforms_cache().
 
 %% The source text of every method on `Side`, with `Selector`'s replaced.
@@ -481,13 +483,17 @@ update(Name, Changes) ->
             ),
             beamtalk_class_metadata:publish_update(
                 Name,
-                maps:merge(Current, Changes#{
-                    method_records => #{
-                        instance => beamtalk_class_metadata:lookup_method_records(Name, instance),
-                        class => beamtalk_class_metadata:lookup_method_records(Name, class)
+                maps:merge(
+                    Current#{
+                        method_records => #{
+                            instance =>
+                                beamtalk_class_metadata:lookup_method_records(Name, instance),
+                            class => beamtalk_class_metadata:lookup_method_records(Name, class)
+                        },
+                        runtime_funs => funs(Name)
                     },
-                    runtime_funs => funs(Name)
-                })
+                    Changes
+                )
             )
     end.
 

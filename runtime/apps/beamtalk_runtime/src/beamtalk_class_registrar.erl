@@ -340,6 +340,9 @@ finish_rename({OldName, NewName, Registrar}) ->
             {false, _} -> ok
         end
     catch
+        %% The comparison of all facts would end this registrar too. The mark stays.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Unfinished class rename could not be completed", #{
                 class => OldName,
@@ -700,9 +703,15 @@ rename_class(OldName, NewName) ->
     ok = beamtalk_class_registry:mark_renaming(OldName, NewName, self()),
     try
         ok = move_class(OldName, NewName),
+        ok = beamtalk_class_registry:clear_renaming(OldName, self()),
         {ok, NewName}
-    after
-        ok = beamtalk_class_registry:clear_renaming(OldName, self())
+    catch
+        %% This ends the registrar, and the mark tells the next one to finish the rename.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
+        Class:Reason:Stacktrace ->
+            ok = beamtalk_class_registry:clear_renaming(OldName, self()),
+            erlang:raise(Class, Reason, Stacktrace)
     end.
 
 %% Every step can be made again: `finish_rename/1` starts from the first one. The old row

@@ -71,8 +71,13 @@ has_all_superclasses(Name) ->
 note_publish(Name, Superclass) ->
     case of_class(Name) of
         undefined ->
-            %% Nothing below it has a chain either.
-            ok;
+            %% Nothing below it has a chain either. A fact about it can be there already.
+            Next =
+                case superclasses(Superclass) of
+                    {ok, Above} -> encode(Above);
+                    unknown -> undefined
+                end,
+            beamtalk_class_assumptions:chain_changes(Name, Next);
         Chain ->
             case superclasses(Superclass) of
                 {ok, Names} ->

@@ -22,6 +22,7 @@ callers (BT-7120). `beamtalk_class_guard_model_tests` runs the same classes thro
 -define(B, 'BT6614SideB').
 -define(FACT, {class_side, ?B, alpha, bt6614_side_a, class_alpha}).
 -define(C, 'BT6614SideC').
+-define(RENAMED, 'BT6614SideN').
 -define(CHAIN, 'BT6614SideA<Object<ProtoObject').
 -define(CHAIN_C, 'BT6614SideB<BT6614SideA<Object<ProtoObject').
 
@@ -46,16 +47,20 @@ facts_test_() ->
             {"a fun over a compiled class method", fun fun_over_compiled/0},
             {"somebody else loaded the guard", fun foreign_guard/0},
             {"a guard that can't be changed", fun stuck_guard/0},
+            {"a rename that a guard cut short", fun stuck_rename/0},
+            {"nothing is seen before the guard", fun nothing_early/0},
             {"changes while callers run", {timeout, 30, fun races/0}}
         ]}}.
 
+two_classes() -> two_classes([?FACT, {chain, ?B, ?CHAIN}]).
+
 %% `B` inherits `alpha` from `A`.
-two_classes() ->
+two_classes(Facts) ->
     ok = ?GUARD_MODEL:reset(),
     ok = beamtalk_test_class_guard:forget(['ClassFactsFx']),
     {ok, []} = ?MODEL:load(?A, 2, 'Object'),
     {ok, []} = ?MODEL:load(?B, 1, ?A),
-    ok = beamtalk_class_assumptions:record([?FACT, {chain, ?B, ?CHAIN}]).
+    ok = beamtalk_class_assumptions:record(Facts).
 
 changed() -> changed(?B).
 
@@ -244,6 +249,33 @@ foreign_guard() ->
 %% take the change for made.
 stuck_guard() ->
     ok = load_foreign_guard(),
+    ok = ends_registrar({remove, ?B}),
+    %% A new registrar compares the facts again.
+    ok = beamtalk_class_registrar:remove(?B),
+    ?assert(changed()).
+
+%% The next registrar finishes it.
+stuck_rename() ->
+    ok = load_foreign_guard(),
+    ok = ends_registrar({rename, ?B, ?RENAMED}),
+    try
+        ?assert(beamtalk_class_registry:class_exists(?B)),
+        {ok, _} = beamtalk_class_registrar:init([]),
+        ?assertEqual(
+            {false, true},
+            {
+                beamtalk_class_registry:class_exists(?B),
+                beamtalk_class_registry:class_exists(?RENAMED)
+            }
+        ),
+        ?assert(changed())
+    after
+        _ = beamtalk_class_registrar:remove(?RENAMED)
+    end.
+
+%% `Request` ends the registrar that runs it, because a process stays in the old version of `B`'s
+%% guard.
+ends_registrar(Request) ->
     Guard = beamtalk_class_guard:name(?B),
     {Inside, Ref} = spawn_monitor(fun() -> Guard:stay() end),
     try
@@ -251,20 +283,34 @@ stuck_guard() ->
             process_info(Inside, current_function) =:= {current_function, {Guard, stay, 0}}
         end),
         ok = load_foreign_guard(),
-        ?assertExit(
-            {guard_not_loaded, [{Guard, not_purged}]},
-            beamtalk_class_registrar:handle_call({remove, ?B}, {self(), make_ref()}, no_state)
-        ),
+        {Registrar, Ended} = spawn_monitor(fun() ->
+            beamtalk_class_registrar:handle_call(Request, {self(), make_ref()}, no_state)
+        end),
+        receive
+            {'DOWN', Ended, process, Registrar, Why} ->
+                ?assertEqual({guard_not_loaded, [{Guard, not_purged}]}, Why)
+        end,
         ?assert(is_process_alive(Inside))
     after
         exit(Inside, kill)
     end,
     receive
         {'DOWN', Ref, process, Inside, _} -> ok
-    end,
-    %% A new registrar compares the facts again.
-    ok = beamtalk_class_registrar:remove(?B),
-    ?assert(changed()).
+    end.
+
+%% The model checks this for its commands. It removes no class that has subclasses. Each fact alone:
+%% they share the guard, so one would hide that the other comes too late.
+nothing_early() ->
+    Changes = [{superclass_removed, {fun() -> ?MODEL:remove(?A) end, none}} | changes()],
+    Early = [
+        {Name, Seen}
+     || Fact <- [?FACT, {chain, ?B, ?CHAIN}],
+        {Name, {Change, _}} <- Changes,
+        ok <- [two_classes([Fact])],
+        {_, Seen} <- [?GUARD_MODEL:watched(Change)],
+        Seen =/= []
+    ],
+    ?assertEqual([], Early).
 
 load_foreign_guard() ->
     Guard = beamtalk_class_guard:name(?B),
