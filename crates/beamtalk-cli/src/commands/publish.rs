@@ -184,17 +184,16 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     // The lock is held until the entry is pushed.
     let _lock = write_entry_from_current(env, &location, &project_root, name, &entry_path, render)
         .wrap_err_with(|| {
-            format!(
-                "The release tag '{tag}' was already pushed, but no index entry was written. \
-                 Add this to '{entry_path}' by hand, then commit and push it (do not re-run \
-                 'beamtalk publish'):\n\n{}",
-                render_version_block(
-                    version,
-                    &origin_url,
-                    &tag,
-                    manifest.package.min_beamtalk.as_deref()
-                )
-            )
+            // A first release needs the whole file: a lone `[[versions]]` block
+            // has no `name`.
+            let addition = if existing_entry.is_none() {
+                new_entry_content.clone()
+            } else {
+                let min_beamtalk = manifest.package.min_beamtalk.as_deref();
+                render_version_block(version, &origin_url, &tag, min_beamtalk)
+            };
+            let first_release = existing_entry.is_none();
+            unwritten_entry_help(&tag, &location, &entry_path, first_release, &addition)
         })?;
     record_entry(
         env,
@@ -676,6 +675,32 @@ fn print_dry_run(tag: &str, origin_url: &str, appends: bool, entry_path: &Utf8Pa
     outln!("---");
     out!("{content}");
     outln!("---");
+}
+
+/// What to do by hand when the tag is pushed and the entry was not written.
+fn unwritten_entry_help(
+    tag: &str,
+    location: &RegistryLocation,
+    entry_path: &Utf8Path,
+    first_release: bool,
+    addition: &str,
+) -> String {
+    let finish = if first_release {
+        format!(
+            "Create '{entry_path}' with this (if it exists by now, add only the [[versions]] \
+             block):"
+        )
+    } else {
+        format!("Add this to '{entry_path}':")
+    };
+    let commit = match location {
+        RegistryLocation::Git(_) => "Then commit and push it. ",
+        RegistryLocation::LocalDir(_) => "",
+    };
+    format!(
+        "The release tag '{tag}' was already pushed, but no index entry was written. Finish \
+         by hand and do not re-run 'beamtalk publish'. {commit}{finish}\n\n{addition}"
+    )
 }
 
 /// Commit and push the written entry. A local-directory registry is not a git
@@ -1559,7 +1584,55 @@ mod tests {
 
         let msg = flat_err(&result.unwrap_err());
         assert!(msg.contains("'v0.1.0' was already pushed"), "{msg}");
+        // A first release: the whole file, or the entry would have no name.
+        assert!(msg.contains("name = \"greeting\""), "{msg}");
+        assert!(msg.contains("commit and push"), "{msg}");
+    }
+
+    /// The same with a plain directory as the registry: there is nothing to
+    /// commit, and an existing entry only needs the new block.
+    #[cfg(unix)]
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_failing_after_the_tag_push_to_a_local_registry() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let fixture = setup("greeting", "0.1.0", None);
+        let registry = TempDir::new().unwrap();
+        let entry = registry.path().join("packages/greeting.toml");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(
+            &entry,
+            "name = \"greeting\"\n\n[[versions]]\nversion = \"0.0.9\"\n\
+             git = \"https://example.com/greeting\"\n",
+        )
+        .unwrap();
+        let manifest = fixture.library.path().join("beamtalk.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(
+            &manifest,
+            text.replace(
+                &file_url(fixture.index_bare.path()),
+                &to_forward_slash(&registry.path().display().to_string()),
+            ),
+        )
+        .unwrap();
+        run_git(fixture.library.path(), &["commit", "-am", "local registry"]);
+        let hook = fixture.origin_bare.path().join("hooks/post-receive");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\necho broken > '{}'\n", entry.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
+
+        let msg = flat_err(&result.unwrap_err());
         assert!(msg.contains("[[versions]]"), "{msg}");
+        assert!(!msg.contains("name = "), "{msg}");
+        assert!(!msg.contains("commit and push"), "{msg}");
     }
 
     #[test]
