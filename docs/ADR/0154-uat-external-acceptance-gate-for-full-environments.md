@@ -710,6 +710,8 @@ them, which breaks the documented install path. Exposure is the smaller cost.
 - any red in a **blocking** contract, journey, adversarial or editor test on a
   target and OTP it declares;
 - any perf ratio over the limit on a gated target, in a blocking test;
+- a blocking perf test with no ratio to judge: the run is `inconclusive`, and
+  promotion needs `success` (amended 2026-12-26, BT-5407);
 - a J9 **build error or test failure** on a package's latest **tag** (owner
   decision 1, amended after review). A new warning, meaning a red only under
   `--warnings-as-errors`, files a Bug and does not block. Consumers don't build
@@ -1231,7 +1233,7 @@ These are the owner decisions of 2026-12-02, as merged in beamtalk-uat #134. The
 
 Owner decision, merged in beamtalk-uat #227. It replaces the **Method** part of § 8.
 
-**Method.** Each benchmark runs **2 warmup** iterations, which are discarded, then **5 measured** iterations. The candidate and the previous stable release (the highest `vX.Y.Z` older than the candidate; the newest one for a rolling build) run in the same job, iteration by iteration, alternating which goes first. The report shows **p50, p75 and p95** of each. The gate is the **paired ratio**, the median of the five candidate/previous ratios:
+**Method.** Each benchmark runs **2 warmup** iterations, which are discarded, then **5 measured** iterations. The candidate and the previous stable release (the highest published `vX.Y.Z` release older than the candidate, never a draft or pre-release, so a red candidate is not the baseline for its own fix; the newest one for a rolling build) run in the same job, iteration by iteration, alternating which goes first. The report shows **p50, p75 and p95** of each. The gate is the **paired ratio**, the median of the five candidate/previous ratios:
 
 ```text
 median(candidate[i] / previous[i]) ≤ ratio_limit

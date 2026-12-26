@@ -21,7 +21,9 @@ release beside the candidate and gates on the median candidate/previous ratio of
 `macos-arm64`; it is report-only elsewhere and with no previous release to
 measure. It does not see a slow drift over several releases, each below 1.5x.
 Edge runs skip perf. A nightly breach files a `performance` Bug, and a
-release-candidate breach blocks promotion once the test is `blocking`. See
+release-candidate breach blocks promotion once the test is `blocking`. So does a
+`blocking` test with no previous release to measure: the run is `inconclusive`,
+not `success`. See
 [testing-strategy.md § Acceptance gate (beamtalk-uat)](testing-strategy.md#acceptance-gate-beamtalk-uat).
 
 For where time goes in real programs (the examples, a BUnit slice, exdura and symphony) rather than in
