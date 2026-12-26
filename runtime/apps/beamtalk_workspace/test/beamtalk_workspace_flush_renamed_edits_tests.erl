@@ -736,7 +736,8 @@ edit_during_a_flush(Ctx) ->
             rename_class
         ],
         not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}])),
-        %% These change the class, whichever side the flushed method is on.
+        %% These change the whole class. Leaving out the class side saves time; it is not that
+        %% the two sides can't differ.
         Side =:= instance orelse not lists:member(Edit, [move, definition, rename_class])
     ].
 

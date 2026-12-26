@@ -23,7 +23,6 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 %% opacity does not apply; keep that by exempting exactly the functions that touch the record.
 -dialyzer({no_opaque, [entry_to_value/2, method_delta/1, dirtyMethods/0, dirty_selector/1]}).
 
-%% Exported for tests only.
 -export([body_delta/2]).
 
 -doc """
@@ -325,7 +324,7 @@ file-indented and doc-inclusive while the stored body is the compiler's
 canonical column-0 form, so without the dedent every doc-commented method would
 read as dirty with an indentation-noise diff. `Clean = true` (no diff) when the
 normalised bodies are equal — the revert-to-disk case that drops out of the
-pending view. Exported for tests. (A future change will make a single
+pending view. (A future change will make a single
 representation flow end-to-end and retire this normalisation.)
 """.
 -spec body_delta(binary(), binary()) -> {boolean(), binary() | undefined}.
