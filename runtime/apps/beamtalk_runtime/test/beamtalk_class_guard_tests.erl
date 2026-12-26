@@ -35,10 +35,7 @@ guard_test_() ->
         ]}.
 
 forget() ->
-    _ = [
-        persistent_term:erase(beamtalk_superclass_module:key(Class))
-     || Class <- [?CLASS, ?OTHER]
-    ],
+    ok = beamtalk_test_class:forget_moves([?CLASS, ?OTHER]),
     beamtalk_test_class_guard:forget([?CLASS, ?OTHER]).
 
 %% The bootstrap stubs give way to the modules of the standard library at each start. That is no
