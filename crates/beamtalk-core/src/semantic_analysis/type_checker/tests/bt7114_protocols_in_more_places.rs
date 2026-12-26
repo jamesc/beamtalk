@@ -293,3 +293,35 @@ fn a_map_shape_for_a_protocol_parameter_is_reported_once() {
         ]
     );
 }
+
+/// A class object where a protocol is expected is judged by its class side,
+/// also when a class type parameter stands for the protocol.
+#[test]
+fn a_class_object_is_judged_by_its_class_side_in_every_position() {
+    let factory = "Protocol define: Factory\n  make -> Integer\n";
+    let maker = "Value subclass: Maker\n  class make -> Integer => 1\n";
+    let instance_maker = "Value subclass: InstanceMaker\n  make -> Integer => 1\n";
+    let source = "type Maybe = Factory | Nil\n\
+         typed Actor subclass: User\n  \
+           state: slot :: Factory | Nil = nil\n  \
+           take: f :: Factory -> Integer => 1\n  \
+           takeNil: f :: Factory | Nil -> Integer => 1\n  \
+           ok -> Integer => self take: Maker\n  \
+           no -> Integer => self take: InstanceMaker // reported\n  \
+           okNil -> Integer => self takeNil: Maker\n  \
+           noNil -> Integer => self takeNil: InstanceMaker // reported\n  \
+           okAdd: fs :: List(Factory) => fs add: Maker\n  \
+           noAdd: fs :: List(Factory) => fs add: InstanceMaker // reported\n  \
+           okAddNil: fs :: List(Factory | Nil) => fs add: Maker\n  \
+           okResult -> Factory => Maker\n  \
+           noResult -> Factory => InstanceMaker // reported\n  \
+           okNilResult -> Maybe => Maker\n  \
+           okShape -> #{#f => Factory} => #{#f => Maker}\n  \
+           okSlot -> Integer =>\n    \
+             self.slot := Maker\n    \
+             1\n";
+    for protocol_entries in [false, true] {
+        let others = [factory, maker, instance_maker];
+        assert_marked_lines(source, &diags_beside(&others, source, protocol_entries));
+    }
+}

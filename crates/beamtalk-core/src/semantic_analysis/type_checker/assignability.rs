@@ -869,6 +869,19 @@ fn class_object_arm(
                 {
                     "Protocol"
                 }
+                // A class object conforms to a protocol by its class side, the
+                // rule for an argument (`check_protocol_argument_conformance`).
+                // Which class a `P class` value is, is unknown: not refused.
+                _ if cx.names_protocol(class_name)
+                    && let Some(registry) = cx.protocols() =>
+                {
+                    return match value {
+                        ClassObjectType::Class(name) => registry
+                            .check_class_side_conformance(name, class_name, cx.hierarchy())
+                            .is_ok(),
+                        ClassObjectType::Protocol(_) => true,
+                    };
+                }
                 _ => "Class",
             };
             known_in(runtime_class, &[], class_name, type_args, cx, mode)
