@@ -5,11 +5,17 @@
 // shutdown timeout either lets it finish (exit reason #shutdown) or kills it
 // first (exit reason #killed). Overriding terminate: makes it trap exits
 // (BT-3596), which is what gives it the shutdown window at all.
-// See stdlib/test/supervision_shutdown_test.bt.
+// With `gated`, terminate: goes on when the table holds `#open` and not after a
+// time, so a test decides which of the two comes first (BT-7174).
+// See stdlib/test/supervision_shutdown_test.bt and
+// stdlib/test/supervisor_stop_within_test.bt.
 
 Actor subclass: Bt3965SlowStopper
   state: tableName = nil
+  state: gated = false
 
   terminate: reason =>
-    Timer sleep: 200
+    self.gated
+      ifTrue: [Wait until: [((Ets named: self.tableName) at: #open) notNil]]
+      ifFalse: [Timer sleep: 200]
     self.tableName isNil ifFalse: [(Ets named: self.tableName) at: #terminated put: reason]

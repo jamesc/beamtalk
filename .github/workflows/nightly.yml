@@ -35,11 +35,11 @@ on:
         type: boolean
         default: false
       threshold_pct:
-        description: 'vs-elixir bench: override the regression threshold in percent (default 35; a tight value such as 0 exercises the confirming job)'
+        description: 'vs-elixir bench: override the regression threshold in percent (default 35; a tight value such as 0 exercises the confirming job, given three baseline nights)'
         type: string
         default: ''
       baseline_branch:
-        description: 'vs-elixir bench: take the baseline from the last night of this branch (default: the branch being run)'
+        description: 'vs-elixir bench: take the baseline from the last nights of this branch (default: the branch being run)'
         type: string
         default: ''
 
@@ -69,6 +69,11 @@ env:
   # its best and its median over them both are (see benchmarks/vs-elixir/README.md).
   BENCH_LAYOUTS: '5'
   THRESHOLD_PCT: ${{ inputs.threshold_pct || '35' }}
+  # Stored nights a row is compared with (their median): the runner alone moves row 7c from 1.9 to 3.6 times Elixir,
+  # so one night is no baseline (see benchmarks/vs-elixir/README.md).
+  BASELINE_NIGHTS: '7'
+  # A row that fewer stored nights than this have (a new branch or row, a renamed artifact) is reported and stored, not gated.
+  BASELINE_MIN_NIGHTS: '3'
   ARTIFACT_NAME: vs-elixir-nightly
 
 jobs:
@@ -641,12 +646,13 @@ jobs:
             runtime/beamtalk_test_warnings.log
           if-no-files-found: warn
 
-  # ─── vs-elixir actor rows: time compared with the previous night (BT-4844) ─
+  # ─── vs-elixir actor rows: time compared with the last nights (BT-4844) ─
   # Runs rows 7a-7d and 16a-16d of benchmarks/vs-elixir and compares each row's
   # Beamtalk ns/op, relative to the same row's Elixir control, at its best and
-  # median over BENCH_LAYOUTS code layouts, with the last stored night of the
-  # same branch. Runner speed and code layout are the noise sources, so a
-  # row over THRESHOLD_PCT does not fail the night on its own (BT-4853): when
+  # median over BENCH_LAYOUTS code layouts, with the median of the last
+  # BASELINE_NIGHTS stored nights of the same branch. Runner speed and code
+  # layout are the noise sources, so a row over THRESHOLD_PCT does not fail the
+  # night on its own (BT-4853): when
   # anything is over, job vs-elixir-confirm measures again on a fresh runner
   # and fails only the rows that are over in both. A normal night runs one job.
   # See benchmarks/vs-elixir/README.md § Nightly subset.
@@ -658,10 +664,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: read   # list and download the previous night's artifact
+      actions: read   # list and download the last nights' artifacts
     outputs:
       over: ${{ steps.compare.outputs.over }}
-      baseline_run_id: ${{ steps.baseline.outputs.run_id }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -677,35 +682,39 @@ jobs:
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 
-      - name: Fetch the previous night's results
-        id: baseline
+      - name: Fetch the last nights' results
         env:
           BASELINE_BRANCH: ${{ inputs.baseline_branch || github.ref_name }}
         run: |
           set -euo pipefail
-          # Newest unexpired artifact of that name uploaded from a run on the
-          # baseline branch. Artifacts exist only for passing nights.
-          run_id="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+          # The newest unexpired artifacts of that name uploaded from runs on the
+          # baseline branch, as bench-baseline/1.json (the newest), 2.json, ...
+          # Artifacts exist only for passing nights.
+          run_ids="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
             -f name="$ARTIFACT_NAME" -f per_page=100 \
-            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"$BASELINE_BRANCH\")] | first | .workflow_run.id // empty")"
-          if [ -z "$run_id" ]; then
+            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"$BASELINE_BRANCH\")] | .[:$BASELINE_NIGHTS][] | .workflow_run.id")"
+          if [ -z "$run_ids" ]; then
             echo "No earlier results for branch $BASELINE_BRANCH: first run."
             exit 0
           fi
           mkdir -p bench-baseline
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -n "$ARTIFACT_NAME" -D bench-baseline
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "Baseline: run $run_id"
+          n=0
+          for run_id in $run_ids; do
+            n=$((n + 1))
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -n "$ARTIFACT_NAME" -D "bench-night/$n"
+            mv "bench-night/$n/results.json" "bench-baseline/$n.json"
+            echo "Baseline night $n: run $run_id"
+          done
 
       # --defer: rows over the threshold are reported but do not fail here; the
       # confirming job decides. `over` is true when there is anything to confirm.
-      - name: Compare with the previous night
+      - name: Compare with the last nights
         id: compare
         run: |
           args=(bench-out/results.json --threshold "$THRESHOLD_PCT" --summary "$GITHUB_STEP_SUMMARY"
                 --defer --over-out bench-out/over.txt)
-          if [ -f bench-baseline/results.json ]; then
-            args+=(--baseline bench-baseline/results.json)
+          if [ -f bench-baseline/1.json ]; then
+            args+=(--baseline bench-baseline/*.json --min-nights "$BASELINE_MIN_NIGHTS")
           fi
           python3 scripts/ci/vs_elixir_nightly.py compare "${args[@]}"
           if [ -s bench-out/over.txt ]; then
@@ -725,13 +734,15 @@ jobs:
           path: bench-out/results.json
           retention-days: 30
 
-      # The first measurement, for the confirming job.
+      # The first measurement and the baseline it was compared with, for the confirming job.
       - name: Keep the first measurement
         if: steps.compare.outputs.over == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vs-elixir-first-measurement
-          path: bench-out/results.json
+          path: |
+            bench-out/results.json
+            bench-baseline/
           retention-days: 1
 
       - name: Keep the full report
@@ -759,7 +770,6 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      BASELINE_RUN_ID: ${{ needs.vs-elixir-bench.outputs.baseline_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -777,18 +787,14 @@ jobs:
         run: |
           set -euo pipefail
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n vs-elixir-first-measurement -D bench-first
-          if [ -n "$BASELINE_RUN_ID" ]; then
-            mkdir -p bench-baseline
-            gh run download "$BASELINE_RUN_ID" --repo "$GITHUB_REPOSITORY" -n "$ARTIFACT_NAME" -D bench-baseline
-          fi
 
       - name: Confirm the rows over the threshold
         run: |
           mkdir -p bench-out/merged
-          args=(bench-out/results.json --first bench-first/results.json --threshold "$THRESHOLD_PCT"
+          args=(bench-out/results.json --first bench-first/bench-out/results.json --threshold "$THRESHOLD_PCT"
                 --summary "$GITHUB_STEP_SUMMARY" --merged-out bench-out/merged/results.json)
-          if [ -f bench-baseline/results.json ]; then
-            args+=(--baseline bench-baseline/results.json)
+          if [ -f bench-first/bench-baseline/1.json ]; then
+            args+=(--baseline bench-first/bench-baseline/*.json --min-nights "$BASELINE_MIN_NIGHTS")
           fi
           python3 scripts/ci/vs_elixir_nightly.py confirm "${args[@]}"
 
@@ -935,17 +941,47 @@ jobs:
       # Embed `<VERSION>-nightly+<sha>`, as the core nightly does (BT-5767).
       channel: nightly
 
+  # ─── VS Code extension and IDE image for uat (BT-7006) ──────────────
+  # The build-and-attach halves that release.yml also calls, so uat tests both every
+  # night and not only for a release candidate. Like liveview-ide: after publish-nightly
+  # (whose cleanup would drop the .vsix), needed by nothing but the dispatch, and guarded
+  # by publish-guard.sh (`rolling`). Neither reaches the Marketplace, `latest` or a version tag.
+  vscode-extension:
+    needs: publish-nightly
+    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    permissions:
+      contents: write # attach the .vsix to the nightly release
+    uses: ./.github/workflows/release-vscode.yml
+    with:
+      ref: ${{ github.sha }}
+      attach_to_release: true
+      rolling: true
+      tag: nightly
+
+  # Pushes ghcr.io/<owner>/beamtalk-ide:nightly-<sha>; its digest is the payload's `ide_image`.
+  ide-image:
+    needs: publish-nightly
+    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write # push nightly-<sha>, delete old ones
+    uses: ./.github/workflows/liveview-docker.yml
+    with:
+      ref: ${{ github.sha }}
+      push_rc: true
+      tag_prefix: nightly
+
   # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
   # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.
   # A separate job so a failed dispatch can be re-run on its own, without
   # rebuilding or re-publishing the release.
-  # Runs once the IDE job has finished, pass or fail, so the payload lists
-  # whichever IDE archives got attached; it only needs the core publish to
-  # have succeeded (BT-5325).
+  # Runs once the IDE, extension and image jobs have finished, pass or fail, so the
+  # payload lists whichever files got attached, and `ide_image` only if the image was
+  # pushed; it only needs the core publish to have succeeded (BT-5325, BT-7006).
   # Re-run on its own after a newer nightly was published, or half published, it would
   # list that build's files under this commit, so it refuses then (BT-7065).
   notify-uat:
-    needs: [publish-nightly, liveview-ide]
+    needs: [publish-nightly, liveview-ide, vscode-extension, ide-image]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
@@ -959,9 +995,13 @@ jobs:
         id: uat
         env:
           GH_TOKEN: ${{ github.token }}
+          IDE_IMAGE: ${{ needs.ide-image.outputs.image }}
         run: |
           set -euo pipefail
           python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}" --same
+          if [ -z "${IDE_IMAGE}" ]; then
+            echo "::warning::no nightly IDE image was pushed; the payload has no ide_image"
+          fi
           SHORT_SHA="$(git rev-parse --short HEAD)"
           payload="$(scripts/ci/uat-dispatch-payload.sh nightly \
             "$(cat VERSION)-nightly+${SHORT_SHA}" nightly "${GITHUB_SHA}")"

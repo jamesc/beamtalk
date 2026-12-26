@@ -126,7 +126,7 @@ fn catch_all_dnu_class_does_not_ask_the_verdict() {
     ));
     let arm = default_arm(&code);
     assert!(
-        arm.contains(":'doesNotUnderstand:args:'(Self, Selector, Args)"),
+        arm.contains(":'__method_doesNotUnderstand:args:'(Self, Selector, Args)"),
         "the fixture must be a catch-all DNU class. Got:\n{arm}"
     );
     assert!(
@@ -158,7 +158,7 @@ fn user_dnu_override_leaves_the_default_arm_alone() {
     let arm = default_arm(&code);
     assert!(
         arm.contains("'inherited_target'('Bt6727Proxy', Selector)")
-            && !arm.contains("'doesNotUnderstand:args:'(Self, Selector, Args)"),
+            && !arm.contains("'__method_doesNotUnderstand:args:'(Self, Selector, Args)"),
         "Got:\n{arm}"
     );
 }

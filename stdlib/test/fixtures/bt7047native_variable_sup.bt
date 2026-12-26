@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7085: a Bt7047NativeSup whose child is started through a class in a variable.
+
+Bt7047NativeSup subclass: Bt7047NativeVariableSup
+
+  factory -> Symbol => #startVariableAt:recordIn:

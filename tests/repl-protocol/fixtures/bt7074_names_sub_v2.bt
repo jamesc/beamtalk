@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: bt7074_names_sub.bt with an override of `new`.
+
+Bt7074Names subclass: Bt7074NamesSub
+
+  new => "override"

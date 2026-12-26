@@ -35,7 +35,7 @@ pub(crate) fn build_dependencies(
     project_root: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<()> {
-    crate::commands::build_stamp::require_supported_otp()?;
+    crate::commands::build_stamp::require_usable_toolchain()?;
     let build_env = setup_maybe_empty_build_environment(project_root.as_str())?;
     let Some(package) = build_env.pkg_manifest() else {
         miette::bail!("No beamtalk.toml found in '{project_root}'");

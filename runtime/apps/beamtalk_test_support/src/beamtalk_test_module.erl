@@ -33,7 +33,8 @@ of abstract forms, or a parsed Core Erlang module (compile it with
     unload/1,
     with_module/3,
     meta_forms/2,
-    meta_module/2
+    meta_module/2,
+    load_value_class/2
 ]).
 
 -doc """
@@ -137,6 +138,34 @@ meta_forms(Name, Meta) ->
 meta_module(Name, Meta) ->
     ok = load(Name, meta_forms(Name, Meta)),
     Name.
+
+-doc """
+Compile and load a module `Name` with the shape of a compiled Value class whose
+instance methods read a field: `Accessors` is `[{Selector, Field}]`. Each is a
+`__method_<selector>/1`, reached through `dispatch/3`, as the compiler emits
+them (BT-7074). A selector that is not there is not understood.
+""".
+-spec load_value_class(module(), [{atom(), atom()}]) -> ok.
+load_value_class(Name, Accessors) ->
+    Function = fun(Selector) -> "'__method_" ++ atom_to_list(Selector) ++ "'" end,
+    load(Name, [
+        io_lib:format("-module(~tp).\n", [Name]),
+        "-export([dispatch/3, has_method/1]).\n",
+        [["-export([", Function(S), "/1]).\n"] || {S, _} <- Accessors],
+        [
+            [Function(S), io_lib:format("(Self) -> maps:get(~tp, Self).\n", [F])]
+         || {S, F} <- Accessors
+        ],
+        [
+            [io_lib:format("dispatch(~tp, [], Self) -> ", [S]), Function(S), "(Self);\n"]
+         || {S, _} <- Accessors
+        ],
+        "dispatch(Selector, Args, Self) ->\n"
+        "    beamtalk_dispatch:value_not_understood(Selector, Args, Self).\n",
+        io_lib:format("has_method(Selector) -> lists:member(Selector, ~tp).\n", [
+            [S || {S, _} <- Accessors]
+        ])
+    ]).
 
 %% Source text -> abstract forms; a list of tuples is already forms, and a
 %% bare tuple is a parsed Core Erlang module (`from_core`).

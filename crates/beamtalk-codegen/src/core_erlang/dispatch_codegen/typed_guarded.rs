@@ -15,6 +15,7 @@ use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
+use crate::core_erlang::selector_mangler::method_fn_name;
 use crate::core_erlang::sentinel_tags;
 use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
@@ -1152,7 +1153,7 @@ impl CoreErlangGenerator {
     }
 
     /// BT-4473: the local call of an own-class method arm's function —
-    /// `apply 'sel'/N(R, A1, …)`, which answers the send's result (BT-4503).
+    /// `apply '__method_sel'/N(R, A1, …)`, which answers the send's result (BT-4503).
     fn own_arm_call_doc(
         selector: &str,
         arm: crate::core_erlang::value_type_codegen::OwnDispatchArm,
@@ -1163,7 +1164,7 @@ impl CoreErlangGenerator {
         call_args.extend(arg_vars.iter().map(|var| leaf::var(var.clone())));
         docvec![
             "apply ",
-            leaf::fname(selector.to_string(), arm.arity + 1),
+            leaf::fname(method_fn_name(selector), arm.arity + 1),
             "(",
             Self::join_docs_with_commas(call_args),
             ")",

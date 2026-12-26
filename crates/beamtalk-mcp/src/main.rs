@@ -159,6 +159,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let env = beamtalk_env::Env::from_process();
         std::process::exit(run_remote(&env, address, &args));
     }
+    beamtalk_core::install_modules::set_toolchain_version(
+        beamtalk_repl_protocol::handshake::beamtalk_version(),
+    );
     run(&args)
 }
 

@@ -890,8 +890,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 - **Pull request: `beamtalk_test_model:check(sequential, ?MODULE)`.** Case `i` is generated from its
   own fixed seed with `proper_gen:pick/3`, so a change to one case shifts no other. A failing case is
   written to disk before shrinking starts, then shrunk with a small `max_shrinks`. It skips, and says
-  so, unless the model exports `pull_request_enabled/0` returning `true`; both class models
-  do (BT-6426, BT-6614). An optional `reset/0` runs before every case.
+  so, unless the model exports `pull_request_enabled/0` returning `true`; the class models
+  do (BT-6426, BT-6614), the edit executor's runs in the nightly only (BT-7198). An optional `reset/0` runs before every case.
 - **Nightly: `beamtalk_test_model:soak(?MODULE, Setup, Teardown)`.** Empty unless `BT_MODEL_CASES` is
   set. Then it prints a random seed (`BT_MODEL_SEED=A,B,C` pins one) and runs the sequential and the
   parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
@@ -905,7 +905,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   A model whose two properties need too long for one node gives each a module of its own with
   `soak/4`: `beamtalk_class_side_parallel_model_tests` holds only the parallel soak of
   `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
-  `beamtalk_class_guard_model_tests`.
+  `beamtalk_class_guard_model_tests`. A model with slow cases exports `soak_divisor/0` and runs one case
+  for `N` of another model's.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
@@ -1016,6 +1017,17 @@ registration (two processes cannot both register one name). Everything else is a
 interleave with. A race comes from an operation that **spans two** serialization points: read the
 row, then ask the registrar for a change (the class was removed between them). Each point alone is linearizable; the pair is not.
 
+**Edit executor contract.** `beamtalk_workspace_edit_executor:run/2` runs edits one at a time, in the
+order in which they were submitted. Two exceptions run beside the edit that waits for them: an edit
+submitted within an edit runs inline, and one from a constructor that an edit waits for starts at
+once. An edit whose submitter dies before it started never runs, one that started finishes also
+when its submitter or the executor dies, and `{error, _}` means that nothing ran. If the executor dies, a submitter that waits gets an
+error that does not say whether its edit ran, and the next executor waits for the edit that still
+runs. `beamtalk_workspace_edit_executor_model_tests` (BT-7198, ADR 0162 decision 2c) checks this with
+stub edits and kills of the submitters and the executor, in the nightly only. It has no journal, no
+interrupts and no kills of a job: `beamtalk_workspace_edit_interleaving_tests` and
+`beamtalk_workspace_install_job_tests` cover those.
+
 The house fixes, one per shape:
 
 - **Retry once.** When the second step finds the first step's result gone, run the whole
@@ -1032,7 +1044,7 @@ satisfies the model. That is serializability of the branches. It does not look a
 between branches, so on its own it is weaker than the contract: a history passes even if an
 operation that had returned before another was called only makes sense in the opposite order. A
 model that exports `real_time_order/0` returning `true` adds that check
-(`beamtalk_test_model:run_parallel/2,3`, BT-6436), and the class registry model does. The check
+(`beamtalk_test_model:run_parallel/2,3`, BT-6436), and the class registry and edit executor models do. The check
 is sound and incomplete: the recorded call and return times are wider than the true interval, so it
 can miss a violation and cannot invent one. The sequential property checks one point per answer
 (each answer is what the model says at the one instant of the call). Nothing checks a
@@ -1695,9 +1707,9 @@ half-published release with a complete one.
 **Re-running a nightly.** On `main`, `nightly.yml` has one run at a time: a re-run or a dispatch waits for the
 running one and never cancels it (GitHub keeps one waiting run, the newest). As long as `nightly` has no newer
 build, "Re-run failed jobs" works for any job. After a newer build was published, `publish-nightly` refuses the
-older commit, and `liveview-ide` and `notify-uat` refuse when `nightly` has any other commit than theirs
+older commit, and `liveview-ide`, `vscode-extension` and `notify-uat` refuse when `nightly` has any other commit than theirs
 (`bt-ci rolling-not-older --same`). They refuse too after a newer publish that failed halfway: the tag still names
-the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives nor send uat a mix of two
+the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives or the `.vsix` nor send uat a mix of two
 builds. To publish `nightly` again, dispatch `nightly.yml` on `main`. `test_merge_queue.py` pins this (BT-7065).
 
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
@@ -2080,6 +2092,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci prune-nightly-images --owner OWNER --package NAME [--keep N]` | deletes all but the newest nightly IDE images from ghcr; `liveview-docker.yml` runs it after a nightly push (BT-7006) | (new) |
 | `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |

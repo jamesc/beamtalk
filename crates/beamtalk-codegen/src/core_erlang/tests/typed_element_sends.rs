@@ -46,9 +46,9 @@ fn assert_guarded(what: &str, method: &str) {
         &["<~{'$beamtalk_class' := ", TAG_ARM],
     );
     assert_lacks(
-        &format!("{what}: no direct Mod:x/1 call."),
+        &format!("{what}: no direct Mod:__method_x/1 call."),
         &code,
-        &["call 'bt@body':'x'("],
+        &["call 'bt@body':'__method_x'("],
     );
     super::assert_compiles_through_erlc("test", &code);
 }

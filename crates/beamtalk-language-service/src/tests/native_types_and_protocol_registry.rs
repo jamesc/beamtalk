@@ -43,6 +43,7 @@ fn completions_use_native_type_registry() {
             return_type: InferredType::known("List"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     service.set_native_types(registry);

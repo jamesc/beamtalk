@@ -15,36 +15,67 @@ would replace every variable with the contents of the value, without an error.
 `eval/2` puts a private key with a fresh reference into the map and demands it
 back, so such a bug raises instead, and the caller keeps the bindings it had.
 
-This is a last line of defence. It cannot see a single lost write: the map is
+The variables also have to be small enough to be copied back to the session
+(`beamtalk_eval_limits:check_copies/1`, BT-7178).
+
+The check of the bindings is a last line of defence. It cannot see a single lost write: the map is
 the right one there, with an old value in it.
 """.
 
 -include("beamtalk.hrl").
 -include("beamtalk_sentinel_tags.hrl").
 
--export([eval/2, is_lost/1]).
+-export([eval/2, eval/3, is_lost/1]).
 
 -doc """
 `Module:eval(Bindings)`, with the bindings it answers checked.
 
 Raises an `internal_error` when the answered bindings are not the ones handed
 in (with what the input assigned), or when the value, a step of a traced input
-or a variable is a bindings map, or a tuple that holds one.
+or a variable is a bindings map, or a tuple that holds one. Raises a
+`resource_limit` error when a copy of them would take up too much memory.
 """.
 -spec eval(module(), map()) -> {term(), map()}.
 eval(Module, Bindings) ->
+    eval(Module, Bindings, value).
+
+-doc "`eval/2` of an input that answers one value, or of a traced one: `{Source, Value}` steps.".
+-spec eval(module(), map(), value | steps) -> {term(), map()}.
+eval(Module, Bindings, Answers) ->
     Ref = make_ref(),
     {Value, Answered} = Module:eval(Bindings#{?BT_REPL_BINDINGS_KEY => Ref}),
     case Answered of
         #{?BT_REPL_BINDINGS_KEY := Ref} ->
             Clean = maps:remove(?BT_REPL_BINDINGS_KEY, Answered),
             case holds_bindings(Value) orelse lists:any(fun holds_bindings/1, maps:values(Clean)) of
-                true -> raise_lost();
-                false -> {Value, Clean}
+                true ->
+                    raise_lost();
+                false ->
+                    ok = check_copies(answers(Answers, Value), Clean, Bindings),
+                    {Value, Clean}
             end;
         _ ->
             raise_lost()
     end.
+
+%% Each value alone, so what a session has already never makes it refuse a new variable. The
+%% variables that it had were checked before.
+-spec check_copies([term()], map(), map()) -> ok.
+check_copies(Values, Answered, Bindings) ->
+    IsNew = fun(Name, New) ->
+        case Bindings of
+            #{Name := Old} -> not erts_debug:same(Old, New);
+            _ -> true
+        end
+    end,
+    lists:foreach(
+        fun beamtalk_eval_limits:check_copies/1,
+        Values ++ maps:values(maps:filter(IsNew, Answered))
+    ).
+
+-spec answers(value | steps, term()) -> [term()].
+answers(value, Value) -> [Value];
+answers(steps, Steps) -> [Value || {_Source, Value} <- Steps].
 
 -doc "Whether `Error` is the one `eval/2` raises, bare or wrapped as an exception object.".
 -spec is_lost(term()) -> boolean().

@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-4067: every generated module exports and defines `module_info/0,1`
-//! exactly once, whatever generator built it, and still compiles. BT-7046: the
-//! other functions a generated module has beside the methods of its class.
+//! exactly once, whatever generator built it, and still compiles. BT-7074: the
+//! functions of a class's methods never collide with the module's own.
 
 use super::*;
+use std::fmt::Write as _;
 
-use beamtalk_core::semantic_analysis::validators::{
-    MODULE_INFO_FUNCTION, RESERVED_CLASS_MODULE_FUNCTIONS,
-};
 use beamtalk_core::test_helpers::test_support::parse_source as parse_module;
 
 fn generate_named(module: &Module, name: &str) -> String {
@@ -117,43 +115,85 @@ fn exported_functions(code: &str, arity: usize) -> Vec<String> {
         .collect()
 }
 
-/// A unary instance method `foo` compiles to `foo/1`, so semantic analysis has
-/// to refuse the name of every other `/1` function of the module: a new one
-/// belongs in `RESERVED_CLASS_MODULE_FUNCTIONS`.
+/// Every function that the module defines, exported or not, with its arity.
+fn defined_functions(code: &str) -> Vec<(String, usize)> {
+    code.lines()
+        .filter_map(|line| line.strip_prefix('\'')?.split_once(" = "))
+        .filter_map(|(function, _)| function.rsplit_once("'/"))
+        .filter_map(|(name, arity)| Some((name.to_string(), arity.parse().ok()?)))
+        .collect()
+}
+
+/// BT-7074: a class can define an instance method with the name of any function
+/// that its module has, of any arity: the module still compiles, and defines
+/// the function it had and the one of the method.
 #[test]
-fn every_generated_function_of_one_argument_is_a_reserved_selector() {
-    for (source, own) in [
-        (
-            "Value subclass: Point\n  field: x = 0\n  double => x * 2\n",
-            ["x", "double"].as_slice(),
-        ),
-        ("Value subclass: Empty\n", &[]),
-        (
-            "Object subclass: Greeter\n  hello => 1\n  class make => 1\n",
-            &["hello"],
-        ),
-        ("abstract Object subclass: Shape\n  area => 1\n", &["area"]),
+fn an_instance_method_can_have_the_name_of_any_generated_function() {
+    for head in [
+        "Value subclass: Thing\n  field: x = 0\n  class make => 1\n",
+        "Object subclass: Thing\n  class make => 1\n",
+        "abstract Object subclass: Thing\n",
+        "Supervisor subclass: Thing\n  class children => #()\n",
+        "Actor subclass: Thing\n  state: n = 0\n",
+        "sealed Actor subclass: Thing\n  state: n = 0\n",
     ] {
-        let mut generated = exported_functions(&generate_named(&parse_module(source), "bt@m"), 1);
-        for name in own.iter().chain(&RESERVED_CLASS_MODULE_FUNCTIONS) {
-            let index = generated.iter().position(|function| function == name);
-            generated.remove(index.unwrap_or_else(|| panic!("`{name}/1` missing: {source}")));
+        let plain = generate_named(&parse_module(head), "bt@thing");
+        let generated = defined_functions(&plain);
+        assert!(generated.len() > 5, "{head}: {generated:?}");
+        let mut names: Vec<&str> = generated
+            .iter()
+            .map(|(name, _)| name.as_str())
+            // Not the text of a selector: `class_make` and the rest are.
+            .filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut source = head.to_string();
+        for name in &names {
+            write!(source, "  {name} => 1\n  {name}: a => a\n").expect("write to a string");
         }
-        generated.retain(|name| {
-            name != MODULE_INFO_FUNCTION && !name.starts_with("__") && !name.starts_with("class_")
-        });
-        assert!(generated.is_empty(), "{source}: {generated:?} not reserved");
+        let code = generate_named(&parse_module(&source), "bt@thing");
+        let after = defined_functions(&code);
+        let mut unique = after.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), after.len(), "{head}: {after:?}");
+        assert_eq!(after.len(), generated.len() + 2 * names.len(), "{head}");
+        assert_compiles_through_erlc("bt@thing", &code);
     }
 }
 
-/// An instance `new:` takes the place of no constructor (BT-7046).
+/// A field can have such a name too: its getter is a method like another.
 #[test]
-fn instance_side_new_with_leaves_the_constructor() {
-    let module = parse_module("Value subclass: Point\n  field: x = 0\n  new: y => x + y\n");
+fn a_field_can_have_the_name_of_a_generated_function() {
+    let module = parse_module(
+        "Value subclass: Point\n  field: new = 0\n  field: module_info = 1\n  \
+         field: has_method = 2\n  sum => self.new + self.module_info + self.has_method\n",
+    );
+    let code = generate_named(&module, "bt@point");
+    let unary = exported_functions(&code, 1);
+    for name in ["new", "module_info", "has_method"] {
+        for function in [name.to_string(), format!("__method_{name}")] {
+            assert_eq!(
+                unary.iter().filter(|f| **f == function).count(),
+                1,
+                "{function}: {unary:?}"
+            );
+        }
+    }
+    assert_compiles_through_erlc("bt@point", &code);
+}
+
+/// An instance `new` or `new:` takes the place of no constructor (BT-7046).
+#[test]
+fn instance_side_new_leaves_the_constructors() {
+    let module =
+        parse_module("Value subclass: Point\n  field: x = 0\n  new => x\n  new: y => x + y\n");
     let code = generate_named(&module, "bt@point");
     assert!(exported_functions(&code, 0).contains(&"new".to_string()));
     assert!(exported_functions(&code, 1).contains(&"new".to_string()));
-    assert!(exported_functions(&code, 2).contains(&"new:".to_string()));
+    assert!(exported_functions(&code, 1).contains(&"__method_new".to_string()));
+    assert!(exported_functions(&code, 2).contains(&"__method_new:".to_string()));
     assert_compiles_through_erlc("bt@point", &code);
 }
 

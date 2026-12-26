@@ -386,7 +386,7 @@ Module:'__beamtalk_meta'() ->
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
-        module_abi            => 8,
+        module_abi            => 9,
         beamtalk_version      => <<"0.10.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
@@ -1218,6 +1218,8 @@ nil
 ### Variable Persistence and Name Resolution
 
 REPL variable bindings are **session-local** — each connected REPL session has its own variable scope. Bindings persist across expressions within the same session but are lost when the session disconnects.
+
+A stored block (`f := [x]`) keeps the variables it reads as they were when it was made, other stored blocks included. Blocks that each use two or more earlier ones double in size with each step. An input that would make them take more than 32 MB in this way ends with a `resource_limit` error, and the variables stay as they were. Write such code as methods of a class. The limit also counts a large value that a block reads and another block uses. It does not count large data itself, so a collection that each input doubles (`p := #(p, p)`) still grows. A collection that holds one large value many times is refused when its copy would take more than 32 MB and more than four times what it takes now.
 
 Workspace bindings (via `Workspace bind:as:`) are **workspace-level** — they persist across sessions and are visible to all connected clients.
 

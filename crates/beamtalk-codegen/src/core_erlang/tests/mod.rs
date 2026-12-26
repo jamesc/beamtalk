@@ -502,6 +502,17 @@ pub(crate) fn codegen(src: &str) -> String {
     codegen_named(src, "test")
 }
 
+/// The function name of `name` in a class module that is not a sealed actor's: a
+/// class method's (`class_<selector>`) as given, an instance method's selector
+/// as `__method_<selector>`.
+pub(crate) fn method_function(name: &str) -> String {
+    if name.starts_with("class_") {
+        name.to_string()
+    } else {
+        super::selector_mangler::method_fn_name(name)
+    }
+}
+
 /// The function of the actor instance method `selector` in `code`, from its
 /// name to the next function (BT-7056: `__method_<selector>`, or
 /// `__sealed_<selector>` in a sealed class).

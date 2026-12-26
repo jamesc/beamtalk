@@ -1,7 +1,7 @@
 # ADR 0170: Constructors Found by the Ordinary Look-up, and One Spawn Function
 
 ## Status
-Accepted (2026-12-24), BT-7018. Part (a), §1 and §2, is implemented (BT-7080 to BT-7084); part (b), §3, comes with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
+Accepted (2026-12-24), BT-7018. Implemented: part (a), §1 and §2, by BT-7080 to BT-7084; part (b), §3, by BT-7085, with `module_abi` 9. The owner's answers are under [Decided questions](#decided-questions).
 
 Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
 
@@ -59,7 +59,7 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 `new:` follows the same table with the class's `new/1`, which stays as it is: a checked merge over `new/0` for most classes, the argument itself for `Dictionary`, an error for primitives and opaque `native:` classes. So `Queue new: #{}`, `Integer new: #{}` and `Dictionary new: #{…}` answer or raise what they do today, and `Dictionary` gets no `class new:` and keeps its direct path.
 
-**Instance methods** need no rule. The compiler refuses a unary instance method `new` in a value class, and an instance method `new:` has a function of its own (BT-7046). A module with such a method that was compiled before that check needs to be compiled again, as today.
+**Instance methods** need no rule. An instance method of any class compiles to a function `__method_<selector>` (BT-7074), so one called `new` or `new:` has nothing to do with the class's `new/0` and `new/1`.
 
 **Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`, and also when the send is made through the metaclass (`x class new`). The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. The owner decided for this ([decided question 4](#decided-questions)).
 
@@ -100,19 +100,19 @@ The compiler keeps its own query "does a class in this chain define `new`?" for 
 
 ### 3. One function starts an actor
 
-`beamtalk_actor_start:spawn_instance(Class, Module, Args, Variant)` holds the argument check, the start, the wrapping and the error translation, once. **This part fixes none of the bugs above and does not depend on §1 and §2**, so it is a step of its own (§5). `Variant` is `plain`, `monitored` or `monitored_async`. Supervisors already work this way: `beamtalk_supervisor:class_start/4` is their one entry, and nothing changes for them.
+`beamtalk_actor_start:spawn_instance(Class, Module, InitArgs, Selector)` holds the argument check, the start, the wrapping and the error translation, once. **This part fixes none of the bugs above and does not depend on §1 and §2**, so it is a step of its own (§5). `Selector` is the spawn that was sent (`spawn`, `'spawnWith:'`, `spawnMonitored`, …): it says how to start, and an error names it. Supervisors already work this way: `beamtalk_supervisor:class_start/4` is their one entry, and nothing changes for them.
 
 An actor module keeps its `spawn*` functions, each one a single call:
 
 ```erlang
-spawn() -> beamtalk_actor_start:spawn_instance('Counter', 'bt@app@counter', #{}, plain).
+spawn() -> beamtalk_actor_start:spawn_instance('Counter', 'bt@app@counter', #{}, spawn).
 ```
 
 - `Counter spawn` with a literal class compiles as today, to a call of that function. It must not call `spawn_instance` itself: a class that is reloaded as abstract gets raising functions, and a call site that passed them by would still start it.
-- An abstract actor's functions call one raising function instead, so the normal path pays for no check. The dynamic route checks for abstract as today.
-- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there.
+- An abstract actor's functions call one raising function instead, `refuse_spawn/3`, so the normal path pays for no check. The dynamic route checks for abstract as today.
+- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms call `refuse_spawn/3` too: a backing module's own `start_link` has no atomic monitor.
 - **Linking** follows the one rule that all actors have today (BT-6706, BT-7047): a started actor is not linked to its caller, except in a supervised child's factory (`withClassMethod:`), where the caller is the supervisor and the link is what makes the restart work. The monitored forms never link.
-- `new/0,1` of an actor become one call to a runtime function that raises.
+- `new/0,1` of an actor become one call to a runtime function that raises, `refuse_new/1`.
 
 ### 4. Erlang callers
 
@@ -344,7 +344,7 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 
 **Part (b), its own issue, with the next change that raises `module_abi`**
 
-5. (M) `spawn_instance/4`, one raising function, thin spawn functions: `gen_server/spawn.rs`, `native_facade.rs`, `actor_codegen.rs`. `MODULE_ABI` up by one.
+5. (M, done) `spawn_instance/4`, the raising functions, thin spawn functions: `gen_server/spawn.rs`, `native_facade.rs`, `actor_codegen.rs`. `MODULE_ABI` up by one, to 9, together with BT-7074.
 
 Conditions for part (a):
 - every bug above has a test on every route: literal, variable, `self`, `super`, `perform:`, from Erlang;
@@ -363,7 +363,7 @@ For part (b):
 ## Implementation Tracking
 
 **Epic:** BT-7079
-**Status:** Part (a) implemented (2026-12-24); part (b) planned
+**Status:** Implemented (part (a) 2026-12-24, part (b) 2026-12-26)
 
 | Issue | Part | What | Step above | Blocked by |
 |---|---|---|---|---|
@@ -372,7 +372,7 @@ For part (b):
 | BT-7082 | (a) | Direct path for a literal `new:` | 2 | BT-7081 |
 | BT-7083 | (a) | The error for an override compiled before the seal | 3 | BT-7081 |
 | BT-7084 | (a) | Delete the rules that nothing reads any more | 4 | BT-7081, BT-7082, BT-7083 |
-| BT-7085 | (b) | `spawn_instance/4` and thin spawn functions | 5 | the next change that raises `module_abi` |
+| BT-7085 | (b) | `spawn_instance/4` and thin spawn functions | 5 | the next change that raises `module_abi` (BT-7074) |
 
 ## Migration Path
 

@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7085: starts a Bt7085Native; compiled once and never reloaded.
+
+Object subclass: Bt7085NativeCaller
+
+  class literal => Bt7085Native spawn
+
+  class literalWith => Bt7085Native spawnWith: #{}

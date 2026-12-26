@@ -19,6 +19,7 @@
 //!   stops `erlc` from merging repeated reads of one field.
 
 use super::super::expr_shape::is_field_assignment;
+use super::super::selector_mangler::method_fn_name;
 use super::super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -146,16 +147,16 @@ impl CoreErlangGenerator {
     ///   <~{'x' := Slot1}~> when 'true' -> Body
     ///   <_> when 'true' ->
     ///     let <Completed> = call 'beamtalk_value_shape':'complete'(Self, ['x']) in
-    ///     apply 'selector'/N(Completed, Arg1, …)
+    ///     apply '__method_selector'/N(Completed, Arg1, …)
     /// end
     /// ```
     ///
     /// `complete/2` answers a map that holds every field asked for, or raises,
-    /// so the second call always takes the first clause. `params` are the
-    /// function's parameters, `Self` first.
+    /// so the second call always takes the first clause. `fn_name` is the
+    /// method's function and `params` its parameters, `Self` first.
     pub(super) fn with_slot_head(
         &mut self,
-        selector: &str,
+        fn_name: &str,
         params: &[String],
         slots: &[SlotVar],
         body: Document<'static>,
@@ -175,7 +176,7 @@ impl CoreErlangGenerator {
             ),
             docvec![
                 "apply ",
-                leaf::fname(selector.to_string(), params.len()),
+                leaf::fname(fn_name.to_string(), params.len()),
                 "(",
                 join(args.map(leaf::var), &Document::Str(", ")),
                 ")",
@@ -188,7 +189,7 @@ impl CoreErlangGenerator {
     /// Generates an auto-getter function for a single slot.
     ///
     /// ```erlang
-    /// 'x'/1 = fun (Self) ->
+    /// '__method_x'/1 = fun (Self) ->
     ///   case Self of
     ///     <~{'x' := SlotValue}~> when 'true' -> SlotValue
     ///     <_> when 'true' -> call 'beamtalk_value_shape':'missing_field'('x', Self)
@@ -200,7 +201,7 @@ impl CoreErlangGenerator {
             var: "SlotValue".to_string(),
         };
         docvec![
-            leaf::fname(field_name.to_string(), 1),
+            leaf::fname(method_fn_name(field_name), 1),
             " = fun (Self) ->\n",
             read_slot(slot, "Self"),
             "\n\n",

@@ -766,7 +766,7 @@ fn written_fields_survive(src: &str, index: usize, code: &str) -> Result<(), Str
     }
     let method_header = format!("  probe{index} =>");
     let method_src = src.split_once(&method_header).map_or("", |(_, rest)| rest);
-    let fn_header = format!("'probe{index}'/1 = fun");
+    let fn_header = format!("'__method_probe{index}'/1 = fun");
     let fn_code = code.split_once(&fn_header).map_or("", |(_, rest)| {
         // The function ends at the next top-level definition (column-0 quoted name).
         rest.split("\n'").next().unwrap_or(rest)
@@ -1205,7 +1205,7 @@ fn parenthesised_non_last_statements_lower_exactly_like_their_bare_form() {
                     return Err(format!("{why}\n{src}"));
                 }
                 let fn_code = code
-                    .split_once(&format!("'probe{k}'/1 = fun"))
+                    .split_once(&format!("'__method_probe{k}'/1 = fun"))
                     .map_or("", |(_, rest)| rest.split("\n'").next().unwrap_or(rest))
                     .to_string();
                 Ok(Some(fn_code))
@@ -1261,7 +1261,7 @@ fn parenthesised_last_statements_compile_with_and_without_a_non_local_return() {
             VtOutcome::Compiles(code) => {
                 written_fields_survive(&src, k, &code).map_err(|why| format!("{why}\n{src}"))?;
                 Ok(Some(
-                    code.split_once(&format!("'probe{k}'/1 = fun"))
+                    code.split_once(&format!("'__method_probe{k}'/1 = fun"))
                         .map_or("", |(_, rest)| rest.split("\n'").next().unwrap_or(rest))
                         .to_string(),
                 ))

@@ -151,9 +151,9 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   always raises turns the call into a tail call.
 - **A frame can have a file but no line** when the failing operation is a
   BIF (`n / 0`) rather than a send; see BT-4836.
-- **Actor methods** are functions `'__method_<selector>'` (`'__sealed_<selector>'`
-  in a sealed class), and a frame shows the selector without the prefix. In a
-  module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
+- **Instance methods** of every class are functions `'__method_<selector>'`
+  (`'__sealed_<selector>'` in a sealed actor class), and a frame shows the selector without the prefix. In an
+  actor module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
   its selector through the module's line-to-selector table
   (`'__beamtalk_method_lines'/0`, BT-4817) and falls back to
   `Counter>>dispatch` when it has no line. An error that crosses the process
@@ -196,7 +196,7 @@ shows (below), then applies these rules:
 - **`beamtalk test --raw-mfa`** disables the cap and the visibility filter:
   every frame of the trace is printed, hidden ones included, each as its
   display name followed by the raw `module:function/arity` in brackets
-  (`Counter>>increment (counter.bt:12)  [bt@counter:increment/1]`).
+  (`Counter>>increment (counter.bt:12)  [bt@counter:__method_increment/2]`).
 - **The default output names the switch.** When the default trace left frames
   out (hidden by visibility, or dropped by the cap), the failure ends with
   `(N frames hidden; --raw-mfa shows all)`. It does not start with `  at `, so
@@ -277,7 +277,7 @@ An actor that crashes (a failed `initialize`, or an error in a `!` cast,
 `gen_server` terminate report, a `proc_lib` crash report, and a supervisor
 `child_terminated` report. `beamtalk_crash_report_filter` (a logger primary
 filter installed when the runtime starts) shows Beamtalk names in their text:
-`Counter>>handleInfo:` instead of `bt@pkg@counter:'handleInfo:'/2`. It
+`Counter>>handleInfo:` instead of `bt@pkg@counter:'__method_handleInfo:'/3`. It
 translates stacktrace frames, `initial_call` and the supervisor offender's
 `mfargs`. State, last message, mailbox and dictionary are printed as terms,
 and a report it does not recognise is printed unchanged.

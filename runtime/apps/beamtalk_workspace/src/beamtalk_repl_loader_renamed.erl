@@ -19,12 +19,39 @@ gets a ChangeLog entry, unless the pending renames write the new names in that f
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
--export([after_load/2, with_new_names/2]).
+-export([after_load/2, after_undone_removal/2, restore_records/0, with_new_names/2]).
 
 -define(ENTRIES, beamtalk_repl_loader_changelog_entries).
 -define(LOG, beamtalk_workspace_changelog).
 -define(SUPPORT, beamtalk_repl_loader_support).
+
+-doc """
+Have the old names of renamed classes lead to these again, where no class has the name now
+(BT-7189). A class that takes an old name ends that, and so does the removal of the renamed
+class. To be called once any of these is taken back, and when the class that took the name
+loses it by a rename or a removal: a file that was not written since the first rename still
+means the class that had the name then.
+""".
+-spec restore_records() -> ok.
+restore_records() ->
+    lists:foreach(
+        fun({Old, New}) ->
+            maybe
+                {ok, OldName} ?= beamtalk_repl_errors:safe_to_existing_atom(Old),
+                {ok, NewName} ?= beamtalk_repl_errors:safe_to_existing_atom(New),
+                {error, Reason} ?= beamtalk_runtime_api:restore_class_rename(OldName, NewName),
+                ?LOG_ERROR(
+                    "The old name of a renamed class could not be restored",
+                    #{class => New, old => Old, reason => Reason, domain => [beamtalk, runtime]}
+                )
+            else
+                _ -> ok
+            end
+        end,
+        ?LOG:renamed_classes()
+    ).
 
 -doc """
 `Source` with the new names of renamed classes in the declarations of `Classes`. An old name
@@ -84,6 +111,28 @@ after_load(Classes, Author) ->
         _ -> ok
     end.
 
+-doc """
+The same for a class whose removal was undone (BT-7189). A rename since the removal did not
+change it: the class was not there. Its file still says the old name, and nothing that is
+pending writes the new one. To be called inside the edit that undoes the removal.
+""".
+-spec after_undone_removal(binary(), beamtalk_refactor_support:author()) -> ok.
+after_undone_removal(Class, Author) ->
+    maybe
+        Kept = beamtalk_workspace_meta:get_class_source(Class),
+        true ?= Kept =/= undefined,
+        Source = ?SUPPORT:encode_source(Kept),
+        New = with_new_names(Source, [Class]),
+        New =:= Source orelse ?SUPPORT:store_class_source(Class, ?SUPPORT:source_text(New)),
+        File = ?ENTRIES:class_source_file(Class),
+        true ?= is_binary(File),
+        {ok, OnDisk} ?= file:read_file(beamtalk_native_text:to_native(File)),
+        true ?= with_new_names(OnDisk, [Class]) =/= OnDisk,
+        log(Class, OnDisk, New, Author)
+    else
+        _ -> ok
+    end.
+
 %% The file has an old name. When the pending entries leave it there, this is an edit of the
 %% declaration like any other.
 -spec log(binary(), binary(), binary(), beamtalk_refactor_support:author()) -> ok.
@@ -126,7 +175,7 @@ is_written_by_pending(File, Class) ->
         _ -> false
     end.
 
-%% `Source`, just loaded from `File`, as the entry finds it: after the pending renames that
+%% `Source`, which `File` says now, as the entry finds it: after the pending renames that
 %% are written before it. They can have changed some of the uses.
 -spec renamed_so_far(binary(), binary(), binary()) -> binary().
 renamed_so_far(File, Class, Source) ->

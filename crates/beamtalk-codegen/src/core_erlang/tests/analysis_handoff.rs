@@ -374,7 +374,7 @@ fn stale_hand_off_never_reflattens_against_the_stdlib() {
     )
     .expect("codegen should succeed");
     assert!(
-        code.contains("'foo'/1"),
+        code.contains("'__method_foo'/1"),
         "Rank must keep its own Comparable's `foo`; got:\n{code}"
     );
     assert!(

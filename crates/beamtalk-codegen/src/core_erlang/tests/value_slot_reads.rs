@@ -22,7 +22,7 @@ fn a_value_method_matches_its_fields_in_the_head() {
             "'x' := _Slot",
             "'y' := _Slot",
             "call 'beamtalk_value_shape':'complete'(Self, ['x', 'y'])",
-            "apply 'near:'/2(_Completed",
+            "apply '__method_near:'/2(_Completed",
         ],
     );
     assert_lacks(

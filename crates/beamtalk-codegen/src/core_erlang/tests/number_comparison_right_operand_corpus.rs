@@ -37,6 +37,7 @@
 //! dispatches the operator: an untyped `String`, and a raw binary wherever it
 //! stands (a `Binary` defines no `<`, BT-5261).
 
+use super::method_function;
 use super::value_type_fold_family_corpus::{core_module_name, run_erlang_probes};
 
 /// A value at run time, as the probes pass it and the reference reads it.
@@ -613,7 +614,8 @@ fn methods() -> Vec<Method> {
                             let mut all = vec![self_term];
                             all.extend(args);
                             format!(
-                                "bt_probe:observe(fun() -> {module}:'{selector}'({}) end)",
+                                "bt_probe:observe(fun() -> {module}:'{}'({}) end)",
+                                method_function(&selector),
                                 all.join(", ")
                             )
                         };

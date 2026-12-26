@@ -69,3 +69,30 @@ an_error_of_the_input_passes_unchanged_test() ->
 only_this_error_is_lost_test() ->
     ?assertNot(beamtalk_eval_bindings:is_lost(beamtalk_error:new(internal_error, 'REPL'))),
     ?assertNot(beamtalk_eval_bindings:is_lost(boom)).
+
+%% BT-7178: the session gets a copy, in which nothing is shared.
+variables_that_a_copy_makes_too_large_raise_test() ->
+    Doubled = lists:foldl(fun(_, A) -> {A, fun() -> A end} end, 1, lists:seq(1, 50)),
+    ?assertBtError(resource_limit, run(fun(B) -> {7, B#{y => Doubled}} end)),
+    ?assertBtError(resource_limit, run(fun(B) -> {Doubled, B} end)),
+    ?assertBtError(resource_limit, run(fun(B) -> {7, B#{x := Doubled}} end)).
+
+%% The answer, the variable and the list it is made of have five copies of the list (BT-7178).
+a_variable_with_large_data_twice_passes_test() ->
+    Long = lists:seq(1, 1_000_000),
+    Input = fun(#{long := L} = B) -> {[L, L], B#{y => [L, L]}} end,
+    ?assertMatch(
+        {_, #{y := [_, _]}},
+        beamtalk_eval_bindings:eval(?MODULE, #{run => Input, long => Long})
+    ).
+
+%% Five steps with one list: each is checked alone, as the variables are (BT-7178).
+traced_steps_with_the_same_large_data_pass_test() ->
+    Long = lists:seq(1, 1_000_000),
+    Input = fun(#{long := L} = B) ->
+        {[{<<"a := long">>, L} || _ <- lists:seq(1, 5)], B#{a => L}}
+    end,
+    ?assertMatch(
+        {[_, _, _, _, _], #{a := [_ | _]}},
+        beamtalk_eval_bindings:eval(?MODULE, #{run => Input, long => Long}, steps)
+    ).

@@ -1581,7 +1581,13 @@ pub fn check_after_hierarchy(
             if class.uses.is_empty() {
                 continue;
             }
-            check_class_trait_usage(class, &protocols, hierarchy, &mut diagnostics);
+            check_class_trait_usage(
+                class,
+                &protocols,
+                hierarchy,
+                protocol_registry,
+                &mut diagnostics,
+            );
         }
     }
 
@@ -1755,6 +1761,7 @@ fn check_class_trait_usage(
     class: &ClassDefinition,
     protocols: &ProtocolLookup<'_>,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let Some(class_info) = hierarchy.get_class(class.name.name.as_str()) else {
@@ -1788,7 +1795,14 @@ fn check_class_trait_usage(
             diagnostics,
         );
         check_required_selectors(class, use_, protocol, hierarchy, is_open_world, diagnostics);
-        check_dropped_provision_overrides(class, use_, protocol, hierarchy, diagnostics);
+        check_dropped_provision_overrides(
+            class,
+            use_,
+            protocol,
+            hierarchy,
+            protocol_registry,
+            diagnostics,
+        );
     }
 
     check_overriding_acknowledgement(class, class_info, hierarchy, is_open_world, diagnostics);
@@ -1940,6 +1954,7 @@ fn check_dropped_provision_overrides(
     use_: &ProtocolUse,
     protocol: &ProtocolDefinition,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let excluded: HashSet<&str> = use_.excluding.iter().map(|id| id.name.as_str()).collect();
@@ -1977,6 +1992,7 @@ fn check_dropped_provision_overrides(
             own_method,
             protocol,
             hierarchy,
+            protocol_registry,
             diagnostics,
         );
     }
@@ -1987,8 +2003,8 @@ fn check_dropped_provision_overrides(
 /// type that isn't compatible — `assignable`'s
 /// nominal-chain rule for parameters, the same one
 /// `check_override_param_compatibility` uses for a method overriding an
-/// inherited one (ADR 0127 §8), and [`TypeChecker::is_return_type_refinement`]
-/// for the return type, shared with `check_override_return_compatibility`
+/// inherited one (ADR 0127 §8), and [`TypeChecker::declared_return_refines`]
+/// for the return type, the rule of `check_override_return_compatibility`
 /// (BT-4175).
 fn check_signature_override_compatibility(
     class: &ClassDefinition,
@@ -1996,6 +2012,7 @@ fn check_signature_override_compatibility(
     own_method: &MethodDefinition,
     protocol: &ProtocolDefinition,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let selector = own_method.selector.name();
@@ -2015,12 +2032,9 @@ fn check_signature_override_compatibility(
         let dropped_name = dropped_ty.type_name();
         // Contravariant (BT-6320): the provision's parameter type fits the
         // class's, so the class-body method may widen it but not narrow it.
-        if !TypeChecker::declared_assignable(
-            &DeclaredType::from(dropped_ty),
-            &DeclaredType::from(own_ty),
-            hierarchy,
-        ) {
-            diagnostics.push(
+        let (own_ty, dropped_ty) = (DeclaredType::from(own_ty), DeclaredType::from(dropped_ty));
+        if !TypeChecker::declared_assignable(&dropped_ty, &own_ty, hierarchy, protocol_registry) {
+            diagnostics.push(TypeChecker::with_missing_declared_methods(
                 Diagnostic::warning(
                     format!(
                         "Parameter {} of `{selector}` in {} has type {own_name}, incompatible \
@@ -2035,19 +2049,21 @@ fn check_signature_override_compatibility(
                     "{} declares parameter type {dropped_name}",
                     protocol.name.name
                 )),
-            );
+                &dropped_ty,
+                &own_ty,
+                hierarchy,
+                protocol_registry,
+            ));
         }
     }
 
     if let (Some(own_rt), Some(dropped_rt)) = (&own_method.return_type, &dropped.return_type) {
         let own_name = own_rt.type_name();
         let dropped_name = dropped_rt.type_name();
-        if !TypeChecker::is_return_type_refinement(
-            &DeclaredType::from(own_rt),
-            &DeclaredType::from(dropped_rt),
-            hierarchy,
-        ) {
-            diagnostics.push(
+        let (own_rt, dropped_rt) = (DeclaredType::from(own_rt), DeclaredType::from(dropped_rt));
+        if !TypeChecker::declared_return_refines(&own_rt, &dropped_rt, hierarchy, protocol_registry)
+        {
+            diagnostics.push(TypeChecker::with_missing_declared_methods(
                 Diagnostic::warning(
                     format!(
                         "Return type of `{selector}` in {} is {own_name}, incompatible with {}'s \
@@ -2060,7 +2076,11 @@ fn check_signature_override_compatibility(
                     "{} declares return type {dropped_name}",
                     protocol.name.name
                 )),
-            );
+                &own_rt,
+                &dropped_rt,
+                hierarchy,
+                protocol_registry,
+            ));
         }
     }
 }

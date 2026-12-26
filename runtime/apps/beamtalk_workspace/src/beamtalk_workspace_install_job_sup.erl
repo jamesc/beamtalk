@@ -25,8 +25,9 @@ handler or shell that asked for the edit cannot stop it part-way.
 start_link() ->
     supervisor:start_link({local, ?MODULE}, ?MODULE, []).
 
--doc "Start one job under the supervisor.".
--spec start_job(beamtalk_workspace_install_job:job()) -> {ok, pid()} | {error, term()}.
+-doc "Start one job under the supervisor. `{ok, undefined}`: the executor that asked for it is dead.".
+-spec start_job(beamtalk_workspace_install_job:job()) ->
+    {ok, pid() | undefined} | {error, term()}.
 start_job(Job) ->
     supervisor:start_child(?MODULE, [Job]).
 

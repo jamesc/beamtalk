@@ -19,7 +19,8 @@
 # In a reusable workflow GITHUB_WORKFLOW_REF names the top-level caller, so a
 # publish job calls this first to learn who started the run.
 #
-# A rolling channel (the `nightly` release, BT-5325) has no promotion: it is
+# A rolling channel (the `nightly` release, BT-5325, and the `nightly-<sha>` IDE
+# image, BT-7006) has no promotion: it is
 # published by nightly.yml on main. Pass `rolling` as the second argument and
 # that caller is allowed in `promote` mode too; promote.yml still is, and any
 # other caller is refused.

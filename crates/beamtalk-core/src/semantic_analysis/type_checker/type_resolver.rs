@@ -302,6 +302,10 @@ pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     /// The class hierarchy, so a bare single-capital name is a type variable
     /// only when no class has that name (BT-6314). `None` decides by shape.
     hierarchy: Option<&'a ClassHierarchy>,
+    /// The checker's protocols, for the judgements made over what this context
+    /// resolved (BT-7116). `None` for a pass outside the checker, which makes
+    /// none.
+    protocols: Option<&'a ProtocolRegistry>,
     /// The unfold memo the judgements made over what this context resolved
     /// share (ADR 0164 §4): the checker's own, or a fresh one for a pass
     /// outside the checker.
@@ -357,29 +361,41 @@ impl<'a> ResolutionContext<'a> {
             alias_registry,
             referenced_aliases,
             hierarchy,
+            protocols: None,
             unfold: std::rc::Rc::default(),
         }
     }
 
-    /// This context sharing the unfold memo `unfold` (the checker's).
-    pub(in crate::semantic_analysis) fn with_unfold_memo(
+    /// This context with what the checker's judgements read besides the alias
+    /// table: its protocols, and its unfold memo `unfold`, which is shared.
+    pub(in crate::semantic_analysis) fn with_checker_state(
         mut self,
+        protocols: Option<&'a ProtocolRegistry>,
         unfold: std::rc::Rc<super::type_context::UnfoldMemo>,
     ) -> Self {
+        self.protocols = protocols;
         self.unfold = unfold;
         self
     }
 
     /// The context of a judgement over what this context resolved: its alias
-    /// table and unfold memo, with `hierarchy` and `protocols` (ADR 0164 §4).
+    /// table, protocols and unfold memo, with `hierarchy` (ADR 0164 §4).
     pub(in crate::semantic_analysis) fn cx<'b>(
         &'b self,
-        hierarchy: Option<&'b ClassHierarchy>,
-        protocols: Option<&'b ProtocolRegistry>,
+        hierarchy: &'b ClassHierarchy,
     ) -> TypeCx<'b> {
+        self.judgement_cx(Some(hierarchy))
+    }
+
+    /// [`Self::cx`] without a hierarchy, for the algebra steps that read none.
+    pub(in crate::semantic_analysis) fn structural_cx(&self) -> TypeCx<'_> {
+        self.judgement_cx(None)
+    }
+
+    fn judgement_cx<'b>(&'b self, hierarchy: Option<&'b ClassHierarchy>) -> TypeCx<'b> {
         TypeCx::with(
             hierarchy,
-            protocols,
+            self.protocols,
             self.alias_registry,
             std::rc::Rc::clone(&self.unfold),
         )
@@ -844,7 +860,7 @@ impl Resolver<'_> {
                     &base_ty,
                     &excluded_ty,
                     declared_type_provenance(self.ctx),
-                    &TypeCx::for_resolution(None, self.alias_registry),
+                    &TypeCx::for_resolution(self.protocol_registry, self.alias_registry),
                 )
             }
             DeclaredType::Intersection { left, right } => {

@@ -144,7 +144,7 @@ fn source(selector: &str, shape: &[String]) -> (Vec<String>, String) {
 /// The Core Erlang of `probe<n>`'s method in the module `core`.
 fn probe_core(core: &str, n: usize) -> &str {
     let start = core
-        .find(&format!("\n'probe{n}:"))
+        .find(&format!("\n'__method_probe{n}:"))
         .unwrap_or_else(|| panic!("no method for probe {n} in\n{core}"));
     let body = &core[start + 1..];
     body.find("\n'").map_or(body, |end| &body[..end])

@@ -69,7 +69,7 @@ Object subclass: Errs
 
 /// The body of the generated function `name/N`, up to the next function.
 fn function_body<'a>(out: &'a str, name: &str) -> &'a str {
-    let head = format!("'{name}'/");
+    let head = format!("'{}'/", super::method_function(name));
     let start = out
         .match_indices(&head)
         .map(|(at, _)| at)

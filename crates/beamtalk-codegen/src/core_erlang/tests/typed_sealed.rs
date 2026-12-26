@@ -313,7 +313,7 @@ fn open_value_self_send_sends_direct() {
         &code,
         &[
             "<~{'$beamtalk_class' := 'OpenPoint'}~> when 'true' ->",
-            "apply 'x'/1(",
+            "apply '__method_x'/1(",
         ],
     );
     super::assert_compiles_through_erlc("test", &code);
@@ -1216,7 +1216,7 @@ fn own_sealed_class_without_a_rival_sends_direct() {
     assert_has(
         "an unshadowed own sealed class should direct-call.",
         &code,
-        &["apply 'frobnicate'/1("],
+        &["apply '__method_frobnicate'/1("],
     );
 }
 
@@ -1242,7 +1242,7 @@ fn own_sealed_class_recompiled_over_its_live_self_sends_direct() {
     assert_has(
         "recompiling a class over its own live entry should still direct-call.",
         &code,
-        &["apply 'frobnicate'/1("],
+        &["apply '__method_frobnicate'/1("],
     );
 }
 
@@ -1566,7 +1566,7 @@ fn own_class_redefined_into_new_module_targets_the_emitted_module() {
     assert_has(
         "typed send must target the unit's own emitted module.",
         &code,
-        &["apply 'x'/1("],
+        &["apply '__method_x'/1("],
     );
     assert_lacks(
         "must not target the stale module from the pre-load index.",
@@ -1732,7 +1732,7 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
     );
     // Only the `classOf:` body: the value class's own `dispatch/3` follows it.
     let class_of_body = code
-        .split("'classOf:'/2 = fun")
+        .split("'__method_classOf:'/2 = fun")
         .nth(1)
         .and_then(|rest| rest.split("'dispatch'/3 = fun").next())
         .expect("classOf:/2 body");
@@ -1950,6 +1950,7 @@ fn extracted_provenance_is_trusted_for_union_members_only() {
         return_type,
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     };
     let mut registry = NativeTypeRegistry::new();
     registry.register_module(

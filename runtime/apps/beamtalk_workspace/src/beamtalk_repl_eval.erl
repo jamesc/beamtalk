@@ -549,9 +549,13 @@ do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
     PrevEntryGl = put(beamtalk_entry_group_leader, CapturePid),
     EvalResult =
         try dispatch_sync(ClassNameBin, SelectorBin, Argv) of
-            {ok, Value} -> {ok, Value, State};
-            {script_exit, Code} -> {script_exit, Code, State};
-            {error, Err} -> {error, Err, State}
+            {script_exit, Code} ->
+                {script_exit, Code, State};
+            {Kind, ValueOrError} ->
+                case beamtalk_eval_limits:try_copies(ValueOrError) of
+                    ok -> {Kind, ValueOrError, State};
+                    {error, TooLarge} -> {error, TooLarge, State}
+                end
         after
             %% Unlike the eval path there is no transient eval module to
             %% purge — the entry runs in already-loaded class code. The
@@ -1531,15 +1535,25 @@ eval_loaded_module(
                 %% ahead of the generic clause so it is never wrapped as an error.
                 {script_exit, Code, State};
             Class:Reason:Stacktrace ->
-                CaughtExObj = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stacktrace),
+                {CaughtClass, CaughtExObj} = error_to_send(
+                    Class, beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stacktrace)
+                ),
                 CaughtBindings = Bindings#{'_error' => CaughtExObj},
                 CaughtState = beamtalk_repl_state:set_bindings(CaughtBindings, State),
-                {error, {eval_error, Class, CaughtExObj}, CaughtState}
+                {error, {eval_error, CaughtClass, CaughtExObj}, CaughtState}
         after
             cleanup_module(ModuleName)
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
     apply_output_limit(inject_output(EvalResult, Output, Warnings), Bindings, State).
+
+%% An error can hold a value of the input, which goes to the session with it (BT-7178).
+-spec error_to_send(Class, map()) -> {Class | error, map()} when Class :: error | exit | throw.
+error_to_send(Class, ExObj) ->
+    case beamtalk_eval_limits:try_copies(ExObj) of
+        ok -> {Class, ExObj};
+        {error, TooLarge} -> {error, beamtalk_exception_handler:wrap(TooLarge)}
+    end.
 
 -doc """
 Execute module and process the result (assignments).
@@ -1566,7 +1580,7 @@ execute_and_process(
         State
     );
 execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
-    {Steps, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
+    {Steps, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings, steps),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
     FinalBindings = step_bindings(Steps, StepAssignments, CleanBindings),

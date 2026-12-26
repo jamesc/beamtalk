@@ -280,7 +280,7 @@ format_stacktrace_preserves_innermost_first_test() ->
     Frames = [
         {'bt@user@HttpServerTest', baseUrl, 0, [{file, "test/http_server_test.bt"}, {line, 20}]},
         {'bt@user@HttpServerTest', dispatch, 1, []},
-        {'bt@user@HttpServerTest', testNotFound, 0, [
+        {'bt@user@HttpServerTest', '__method_testNotFound', 1, [
             {file, "test/http_server_test.bt"}, {line, 73}
         ]}
     ],
@@ -431,7 +431,7 @@ test_failure_untraced_frames_match_text_test() ->
     ?assertEqual(1, length(binary:matches(Msg1, <<"\n  at ">>))),
     ?assertEqual(1, length(Frames1)),
     ?assertEqual(<<"testFoo">>, maps:get(selector, hd(Frames1))),
-    WithTestFrame = [{'bt@user@A', testFoo, 0, [{file, "a.bt"}, {line, 3}]}],
+    WithTestFrame = [{'bt@user@A', '__method_testFoo', 1, [{file, "a.bt"}, {line, 3}]}],
     {fail, testFoo, Msg2, Frames2} =
         beamtalk_test_case:test_failure_untraced(testFoo, <<"dnu">>, 'bt@user@A', WithTestFrame),
     ?assertEqual(0, length(binary:matches(Msg2, <<"\n  at ">>))),
@@ -442,7 +442,7 @@ test_failure_untraced_frames_match_text_test() ->
 %% test-method frame is needed, and for the untraced (DNU) shape.
 at_lines_match_frames_test_() ->
     Helper = {'bt@user@A', helper, 0, [{file, "a.bt"}, {line, 9}]},
-    TestFrame = {'bt@user@A', testFoo, 0, [{file, "a.bt"}, {line, 3}]},
+    TestFrame = {'bt@user@A', '__method_testFoo', 1, [{file, "a.bt"}, {line, 3}]},
     Deep = [
         {'bt@user@A', 'm1', 0, [{file, "a.bt"}, {line, 1}]},
         {'bt@user@A', 'm2', 0, [{file, "a.bt"}, {line, 2}]},
@@ -509,7 +509,7 @@ ensure_test_context_has_test_frame_test() ->
     FailMsg = <<"FAIL testFoo: some error\n  at A>>helper\n  at A>>testFoo">>,
     Stacktrace = [
         {'bt@user@A', helper, 0, []},
-        {'bt@user@A', testFoo, 0, []}
+        {'bt@user@A', '__method_testFoo', 1, []}
     ],
     Result = ensure_test_context(
         FailMsg, 'bt@user@A', testFoo, Stacktrace
@@ -637,7 +637,7 @@ has_raw_mfa_uses_the_shared_compiler_made_name_list_test() ->
 format_stacktrace_bare_location_uses_beamtalk_source_test() ->
     with_trace_fixture(fun(RelPath) ->
         Result = beamtalk_test_case:format_stacktrace([
-            {?TRACE_FIXTURE_MOD, testFoo, 0, []}
+            {?TRACE_FIXTURE_MOD, '__method_testFoo', 1, []}
         ]),
         Expected = iolist_to_binary(["\n  at bt@user@trace_fixture_test>>testFoo (", RelPath, ")"]),
         ?assertEqual(Expected, Result),
@@ -649,7 +649,7 @@ format_stacktrace_bare_location_uses_beamtalk_source_test() ->
 format_stacktrace_line_without_file_uses_beamtalk_source_test() ->
     with_trace_fixture(fun(RelPath) ->
         Result = beamtalk_test_case:format_stacktrace([
-            {?TRACE_FIXTURE_MOD, testFoo, 0, [{line, 12}]}
+            {?TRACE_FIXTURE_MOD, '__method_testFoo', 1, [{line, 12}]}
         ]),
         Expected = iolist_to_binary([
             "\n  at bt@user@trace_fixture_test>>testFoo (", RelPath, ":12)"
@@ -766,7 +766,7 @@ format_stacktrace_collapses_identical_adjacent_frames_test() ->
     Frames = [
         {'bt@user@A', 'timesRepeat:', 1, []},
         {'bt@user@A', 'timesRepeat:', 1, []},
-        {'bt@user@A', testLoop, 0, [{file, "a.bt"}, {line, 3}]}
+        {'bt@user@A', '__method_testLoop', 1, [{file, "a.bt"}, {line, 3}]}
     ],
     ?assertEqual(
         <<"\n  at bt@user@A>>timesRepeat: [x2]\n  at bt@user@A>>testLoop (a.bt:3)">>,
@@ -868,7 +868,7 @@ format_stacktrace_adds_snippet_for_readable_file_test() ->
     with_snippet_file(<<"a\nb := x at: 1\nc\nd\n">>, fun(Path) ->
         Frames = [
             {'bt@user@A', helper, 0, [{file, binary_to_list(Path)}, {line, 2}]},
-            {'bt@user@A', testFoo, 0, [{file, binary_to_list(Path)}, {line, 4}]}
+            {'bt@user@A', '__method_testFoo', 1, [{file, binary_to_list(Path)}, {line, 4}]}
         ],
         Text = beamtalk_test_case:format_stacktrace(Frames),
         %% Snippet only under the innermost frame, before the next `at` line.
@@ -887,7 +887,7 @@ format_stacktrace_skips_unreadable_to_next_frame_test() ->
     with_snippet_file(<<"a\nb\nc\n">>, fun(Path) ->
         Frames = [
             {'bt@user@A', gone, 0, [{file, "no/such/file.bt"}, {line, 2}]},
-            {'bt@user@A', testFoo, 0, [{file, binary_to_list(Path)}, {line, 2}]}
+            {'bt@user@A', '__method_testFoo', 1, [{file, binary_to_list(Path)}, {line, 2}]}
         ],
         Text = beamtalk_test_case:format_stacktrace(Frames),
         ?assertNotEqual(nomatch, binary:match(Text, <<"> 2 | b">>))
@@ -906,7 +906,7 @@ format_stacktrace_prefers_user_frame_over_stdlib_frame_test() ->
         with_snippet_file(<<"u1\nu2 := d at: #missing\nu3\n">>, fun(UserPath) ->
             Frames = [
                 {'bt@stdlib@dictionary', 'at:', 2, [{file, binary_to_list(StdPath)}, {line, 2}]},
-                {'bt@user@A', testFoo, 0, [{file, binary_to_list(UserPath)}, {line, 2}]}
+                {'bt@user@A', '__method_testFoo', 1, [{file, binary_to_list(UserPath)}, {line, 2}]}
             ],
             Text = beamtalk_test_case:format_stacktrace(Frames),
             ?assertNotEqual(nomatch, binary:match(Text, <<"> 2 | u2 := d at: #missing">>)),
@@ -923,7 +923,7 @@ format_stacktrace_prefers_user_frame_over_stdlib_frame_test() ->
             %% Fallback: the stdlib frame is used when the user frame is unreadable.
             Fallback = beamtalk_test_case:format_stacktrace([
                 {'bt@stdlib@dictionary', 'at:', 2, [{file, binary_to_list(StdPath)}, {line, 2}]},
-                {'bt@user@A', testFoo, 0, [{file, "no/such/file.bt"}, {line, 2}]}
+                {'bt@user@A', '__method_testFoo', 1, [{file, "no/such/file.bt"}, {line, 2}]}
             ]),
             ?assertNotEqual(nomatch, binary:match(Fallback, <<"> 2 | s2 stdlib internals">>))
         end)
@@ -951,7 +951,7 @@ source_snippet_none_one_past_end_of_newline_terminated_file_test() ->
 %% BT-4850: a failed test reports the raise-site stack an exception carries, plus the
 %% test module's own frames from the catch stack, but never twice.
 failure_stacktrace_appends_the_test_frames_once_test() ->
-    Test = [{'bt@user@t', testBoom, 0, [{line, 8}]}, {other, f, 1, []}],
+    Test = [{'bt@user@t', '__method_testBoom', 1, [{line, 8}]}, {other, f, 1, []}],
     Catch = [{beamtalk_actor, sync_call, 5, []} | Test],
     Ex = fun(Raw) ->
         (beamtalk_exception_handler:wrap(beamtalk_error:new(type_error, 'Object')))#{
@@ -972,7 +972,9 @@ failure_stacktrace_appends_the_test_frames_once_test() ->
     ),
     %% Taken in the test process, with the test frame at the raise line rather than
     %% the re-raise line: still not repeated.
-    OtherLine = [{beamtalk_erlang_proxy, apply, 6, []}, {'bt@user@t', testBoom, 0, [{line, 7}]}],
+    OtherLine = [
+        {beamtalk_erlang_proxy, apply, 6, []}, {'bt@user@t', '__method_testBoom', 1, [{line, 7}]}
+    ],
     ?assertEqual(
         OtherLine,
         beamtalk_test_case:failure_stacktrace('bt@user@t', Ex(OtherLine), Catch)

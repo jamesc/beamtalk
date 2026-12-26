@@ -9,7 +9,7 @@
 //! `gen_server`-based Erlang modules with async messaging, error isolation,
 //! and hot code reload support.
 
-use super::gen_server::SpawnVariant;
+use super::gen_server::{SpawnRefusal, SpawnVariant};
 use super::selector_mangler::{safe_class_method_fn_name, sealed_fn_name};
 use super::spec_codegen;
 use super::util::ClassIdentity;
@@ -234,23 +234,16 @@ impl CoreErlangGenerator {
         push_fn(self.generate_start_link_doc())?;
         push_fn(self.generate_start_link_named_doc())?;
 
-        // BT-4104/BT-4477: `spawn_monitored/0,1` and `spawn_monitored_async/0,1` mirror `spawn/0,1` (abstract stubs included).
-        for variant in [
-            SpawnVariant::Plain,
-            SpawnVariant::Monitored,
-            SpawnVariant::MonitoredAsync,
-        ] {
-            if is_abstract {
-                push_fn(self.generate_abstract_spawn_error_method(variant))?;
-                push_fn(self.generate_abstract_spawn_with_args_error_method(variant))?;
+        // BT-4104/BT-4477: `spawn_monitored/0,1` and `spawn_monitored_async/0,1`
+        // mirror `spawn/0,1`, in an abstract class too.
+        for variant in SpawnVariant::ALL {
+            push_fn(if is_abstract {
+                self.generate_refused_spawn_functions(variant, SpawnRefusal::Abstract)
             } else {
-                push_fn(self.generate_spawn_function(module, variant))?;
-                push_fn(self.generate_spawn_with_args_function(module, variant))?;
-            }
+                self.generate_spawn_functions(variant)
+            })?;
         }
-
-        push_fn(self.generate_actor_new_error_method())?;
-        push_fn(self.generate_actor_new_with_args_error_method())?;
+        push_fn(Self::generate_refused_new_functions())?;
         push_fn(self.generate_superclass_function(module))?;
         push_fn(self.generate_class_name_function(module))?;
         push_fn(self.generate_init_function(module)?)?;

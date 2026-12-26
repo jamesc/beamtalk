@@ -15,8 +15,9 @@
 //! (metadata + xref), which is what created the `methods.rs` ↔
 //! `value_type_codegen.rs` import cycle.
 
+use super::CoreErlangGenerator;
+use super::selector_mangler::{MAX_ATOM_BYTES, method_fn_name};
 use super::superclass_module::SuperclassModule;
-use super::{CoreErlangGenerator, selector_mangler::MAX_ATOM_BYTES};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, concat, form, join, leaf};
@@ -198,12 +199,12 @@ impl CoreErlangGenerator {
     /// Generates an auto `with*:` functional setter for a single slot.
     ///
     /// ```erlang
-    /// 'withX:'/2 = fun (Self, NewVal) -> call 'maps':'put'('x', NewVal, Self)
+    /// '__method_withX:'/2 = fun (Self, NewVal) -> call 'maps':'put'('x', NewVal, Self)
     /// ```
     pub(in crate::core_erlang) fn generate_slot_setter(field_name: &str) -> Document<'static> {
         let with_sel = AutoSlotMethods::with_star_selector(field_name);
         docvec![
-            leaf::fname(with_sel, 2),
+            leaf::fname(method_fn_name(&with_sel), 2),
             " = fun (Self, NewVal) ->\n",
             "    call 'maps':'put'(",
             leaf::atom(field_name.to_string()),
@@ -451,7 +452,7 @@ impl CoreErlangGenerator {
                 "            call ",
                 leaf::atom(mod_name.to_string()),
                 ":",
-                leaf::atom(field.clone()),
+                leaf::atom(method_fn_name(field)),
                 "(Self)\n",
             ]);
         }
@@ -470,7 +471,7 @@ impl CoreErlangGenerator {
                 "            call ",
                 leaf::atom(mod_name.to_string()),
                 ":",
-                leaf::atom(with_sel),
+                leaf::atom(method_fn_name(&with_sel)),
                 "(Self, DispArg0)\n",
             ]);
         }

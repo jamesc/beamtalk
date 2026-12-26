@@ -376,7 +376,8 @@ project. They say nothing about the class any more, and an undo must not go back
 The user is told which. They stay in the log.
 
 An edit that a flush can still write to a file of the project stays pending. So does a
-rename: it changed other classes too, which this load leaves as they are.
+rename: it changed other classes too, which this load leaves as they are. An edit that has
+nothing left to write is retired (`retire_settled_edits/1`).
 
 The loaded classes also get the new names of renamed classes
 (`beamtalk_repl_loader_renamed`, BT-7146). `Author` is who loads the file.
@@ -399,6 +400,7 @@ loading_from_file(Path, Author, Load) ->
             is_class_of_file(Name, Path)
         ],
         ok = beamtalk_repl_loader_renamed:after_load(Names, Author),
+        ok = retire_settled_edits(Names),
         {not_flushable, _} ?= classify_source_file(File),
         ok = retire_replaced_edits(Names, Path)
     else
@@ -413,6 +415,62 @@ is_class_of_file(Name, Path) ->
             false;
         File ->
             beamtalk_workspace_file:same_file(beamtalk_native_text:to_native(File), Path) =:= true
+    end.
+
+%% BT-7191: retire the edits of the classes `Names` that have nothing left to write: one that
+%% was undone, and one that the file has already, because someone made it there too. Until the
+%% load they are hidden as long as the file has the same text. Once the file changes again they
+%% would show as an unsaved edit that nobody made, and a flush would refuse them, or write an
+%% added method a second time. Nothing is lost, so nobody is told.
+%%
+%% Trials do not count: a flush never writes one, and an undo takes it back by itself. One
+%% made before the settled edit goes with it, or it would show again.
+-spec retire_settled_edits([binary()]) -> ok.
+retire_settled_edits(Names) ->
+    Edits = [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        is_edit_of_project_file(E),
+        lists:any(fun(Name) -> beamtalk_workspace_changelog:is_of_class(E, Name) end, Names)
+    ],
+    Targets = maps:groups_from_list(
+        fun({Key, _}) -> Key end,
+        fun({_, E}) -> E end,
+        beamtalk_workspace_changelog:with_shadow_keys(Edits)
+    ),
+    Seqs = lists:append([settled_seqs(Target) || Target <- maps:values(Targets)]),
+    case Seqs =/= [] andalso beamtalk_workspace_changelog:retire_entries(Seqs) of
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "Edits that have nothing left to write could not be retired",
+                #{seqs => Seqs, reason => Reason, domain => [beamtalk, runtime]}
+            );
+        _ ->
+            ok
+    end.
+
+-spec is_edit_of_project_file(beamtalk_workspace_changelog:entry()) -> boolean().
+is_edit_of_project_file(Entry) ->
+    is_binary(beamtalk_workspace_changelog:entry_source_file(Entry)) andalso
+        lists:member(
+            beamtalk_workspace_changelog:entry_kind(Entry),
+            [instance, class, 'remove-method', 'class-def']
+        ).
+
+%% The seqs that go when the last saved one of `Edits`, all of one target, has nothing left
+%% to write.
+-spec settled_seqs([beamtalk_workspace_changelog:entry(), ...]) -> [non_neg_integer()].
+settled_seqs(Edits) ->
+    Seq = fun beamtalk_workspace_changelog:entry_seq/1,
+    Saved = [E || E <- Edits, beamtalk_workspace_changelog:entry_intent(E) =:= durable],
+    case lists:sort(fun(A, B) -> Seq(A) >= Seq(B) end, Saved) of
+        [Newest | _] ->
+            case is_undone(Newest) orelse beamtalk_workspace_changelog:is_in_file(Newest) of
+                true -> [Seq(E) || E <- Edits, Seq(E) =< Seq(Newest)];
+                false -> []
+            end;
+        [] ->
+            []
     end.
 
 -spec retire_replaced_edits([binary()], string()) -> ok.
@@ -730,11 +788,17 @@ function's doc).
 -spec emit_rewrite_change_entry(map(), beamtalk_repl_loader_rewrite:rewrite_result()) ->
     emit_result().
 emit_rewrite_change_entry(Spec, RewriteResult) ->
-    append_entry(
+    Result = append_entry(
         "Failed to emit ChangeLog entry for multi-site rewrite (rewrite still installed)",
         #{spec => Spec},
         fun() -> rewrite_change_entry(Spec, RewriteResult) end
-    ).
+    ),
+    case Spec of
+        %% The old name leads to this class now, but a file may mean one that had it before.
+        #{kind := 'rename-class'} -> ok = beamtalk_repl_loader_renamed:restore_records();
+        _ -> ok
+    end,
+    Result.
 
 -spec rewrite_change_entry(map(), beamtalk_repl_loader_rewrite:rewrite_result()) -> map().
 rewrite_change_entry(Spec, #{definition := Definition, sites := Sites}) ->
@@ -1393,9 +1457,12 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
             {ok, {appended, Seq}} ->
                 %% The seq lets `remove-class` read this entry's `flushable`
                 %% flag without searching the log (BT-5819).
+                ok = beamtalk_repl_loader_renamed:restore_records(),
                 {appended, Seq};
             {ok, cancelled} ->
-                ok;
+                %% No file ever had this class, so one that says its name means the class that
+                %% was renamed away from it.
+                beamtalk_repl_loader_renamed:restore_records();
             {error, AppendReason} ->
                 ?LOG_ERROR(Label, Meta#{reason => AppendReason, domain => [beamtalk, runtime]}),
                 {warning, append_failure_warning(AppendReason, Meta)}

@@ -238,7 +238,7 @@ ns(Micros) -> Micros * 1000 / ?N.
 
 direct(0, _, Acc) -> Acc;
 direct(I, T, Acc) ->
-    direct(I - 1, T, Acc bxor ?GM:'at:'(self_placeholder, element((I band 3) + 1, T))).
+    direct(I - 1, T, Acc bxor ?GM:'__method_at:'(self_placeholder, element((I band 3) + 1, T))).
 
 via_dispatch(0, _, Acc) -> Acc;
 via_dispatch(I, T, Acc) ->

@@ -475,12 +475,6 @@ fn dynamic_calls() -> Vec<EmittedCall> {
             None,
             "SpawnVariant::class_self_helper",
         ));
-        out.push(call(
-            "beamtalk_actor",
-            v.runtime_function(),
-            None,
-            "SpawnVariant::runtime_function",
-        ));
     }
     for n in NamedSpawn::ALL {
         out.push(call(

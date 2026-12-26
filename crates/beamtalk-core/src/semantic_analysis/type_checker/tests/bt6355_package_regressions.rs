@@ -81,6 +81,7 @@ fn registry_with_option_list() -> NativeTypeRegistry {
             return_type: InferredType::known("Integer"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     reg

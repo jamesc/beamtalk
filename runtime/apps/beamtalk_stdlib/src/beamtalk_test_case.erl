@@ -776,7 +776,8 @@ build_trace_counted(Module, MethodName, Stacktrace) ->
     HasTestFrame = lists:any(
         fun(W) ->
             maps:get(module, W, undefined) =:= Module andalso
-                maps:get(function, W, undefined) =:= MethodName
+                beamtalk_stack_frame:method_selector(maps:get(function, W, undefined)) =:=
+                    MethodName
         end,
         Relevant
     ),

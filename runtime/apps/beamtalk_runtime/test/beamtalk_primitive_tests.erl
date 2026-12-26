@@ -675,26 +675,15 @@ value_type_inst_var_at_reads_slot_test() ->
 %%% ============================================================================
 
 -doc """
-Create a mock value type module with field accessor methods.
-FieldMethods: [{MethodName, FieldAtom}] - generates MethodName(Self) -> maps:get(Field, Self)
-Pass [] for a module with no instance methods.
+Load a mock value type module with field accessor methods, `[{Selector, Field}]`.
+Pass [] for a module with no instance methods, which is not a class's module.
 """.
+create_mock_value_type_module(ModuleName, _ClassName, []) ->
+    ok = beamtalk_test_module:load(ModuleName, [{attribute, 1, module, ModuleName}]),
+    ModuleName;
 create_mock_value_type_module(ModuleName, _ClassName, FieldMethods) ->
-    ModuleForm = {attribute, 1, module, ModuleName},
-    ExportForm = {attribute, 1, export, [{Name, 1} || {Name, _} <- FieldMethods]},
-    FunForms = [maps_get_form(Name, Field) || {Name, Field} <- FieldMethods],
-    AllForms = [ModuleForm, ExportForm | FunForms],
-    ok = beamtalk_test_module:load(ModuleName, AllForms),
+    ok = beamtalk_test_module:load_value_class(ModuleName, FieldMethods),
     ModuleName.
-
-maps_get_form(Name, Field) ->
-    {function, 1, Name, 1, [
-        {clause, 1, [{var, 1, 'Self'}], [], [
-            {call, 1, {remote, 1, {atom, 1, maps}, {atom, 1, get}}, [
-                {atom, 1, Field}, {var, 1, 'Self'}
-            ]}
-        ]}
-    ]}.
 
 %%% ============================================================================
 %%% print_string/1 Tests — Complex Types
@@ -1470,10 +1459,11 @@ value_type_responds_to_via_exports_test_() ->
         end
     ]}.
 
-%% BT-4067: module_info/0,1 is the BEAM's predefined reflection function,
-%% never a Beamtalk method — on the exports fallback (a class module with no
-%% has_method/1 or dispatch/3) it is neither understood nor sent.
-value_type_module_info_is_not_a_method_test_() ->
+%% BT-7074: a function of a class's module is never a method by its name. Only
+%% `dispatch/3` and `has_method/1` say what the class's methods are, so in a
+%% module without them neither `module_info` (the BEAM's own, BT-4067) nor any
+%% other function is understood or sent.
+value_type_module_function_is_not_a_method_test_() ->
     Module = 'bt@mod_info_plain_value',
     {foreach,
         fun() ->
@@ -1494,15 +1484,19 @@ value_type_module_info_is_not_a_method_test_() ->
             fun() ->
                 Value = #{'$beamtalk_class' => 'ModInfoPlainValue'},
                 ?assert(erlang:function_exported(Module, module_info, 1)),
-                ?assert(beamtalk_primitive:responds_to(Value, size)),
-                ?assertNot(beamtalk_primitive:responds_to(Value, module_info)),
-                ?assertEqual(3, beamtalk_primitive:send(Value, size, [])),
-                ?assertBtError(
-                    does_not_understand,
-                    _,
-                    module_info,
-                    beamtalk_primitive:send(Value, module_info, [])
-                )
+                ?assert(erlang:function_exported(Module, size, 1)),
+                [
+                    begin
+                        ?assertNot(beamtalk_primitive:responds_to(Value, Name)),
+                        ?assertBtError(
+                            does_not_understand,
+                            _,
+                            Name,
+                            beamtalk_primitive:send(Value, Name, [])
+                        )
+                    end
+                 || Name <- [size, module_info]
+                ]
             end
         ]}.
 

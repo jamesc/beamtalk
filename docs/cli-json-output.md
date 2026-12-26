@@ -40,7 +40,7 @@ empty and the error is on stderr.
                         "kind": "beamtalk", "block": false, "file": "test_case.bt",
                         "line": 222, "repeat": 1, "hidden": false,
                         "display": "TestCase>>assert:equals: (test_case.bt:222)",
-                        "module": "bt@stdlib@test_case", "function": "assert:equals:", "arity": 3 },
+                        "module": "bt@stdlib@test_case", "function": "__method_assert:equals:", "arity": 3 },
                       { "class": "GreeterTest", "selector": "testBye", "class_side": false,
                         "kind": "beamtalk", "block": false, "file": "test/greeter_test.bt",
                         "line": null, "repeat": 1, "hidden": false,

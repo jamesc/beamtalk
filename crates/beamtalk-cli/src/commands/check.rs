@@ -96,7 +96,7 @@ pub(crate) fn check_report_json(
 pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
     info!("Starting check");
 
-    crate::commands::build_stamp::require_supported_otp()?;
+    crate::commands::build_stamp::require_usable_toolchain()?;
     warn_if_otp_out_of_window();
 
     // `check` writes `_build/` (dependency builds, the class header and the

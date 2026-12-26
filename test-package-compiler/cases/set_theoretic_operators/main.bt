@@ -52,9 +52,9 @@ Object subclass: SetTheoreticOperatorsCase
   // explicitly; this is a documented limitation, not an oversight in this test.
   //
   // Recovery keeps building using the first-committed operator (`&`), so the
-  // annotation still resolves — to `Intersection{Printable, Comparable} & #foo`,
-  // which normalises to `Never` (a protocol intersection has no member in
-  // common with an unrelated singleton). That produces a *second*, knock-on
-  // semantic warning ("declares return type Never, but body returns Object") —
-  // an honest consequence of parse-error recovery, not a second bug to fix.
+  // annotation still resolves: to `Printable & Comparable & #foo`, which
+  // normalises to `#foo` (a `Symbol` conforms to both protocols). That
+  // produces a *second*, knock-on semantic warning ("declares return type
+  // #foo, but body returns ..."), an honest consequence of parse-error
+  // recovery, not a second bug to fix.
   bt2746MixedOperators -> Printable & Comparable \ #foo => self

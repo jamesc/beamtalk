@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// An Erlang module whose types name this package's protocols and an alias
+/// (BT-7149).
+declare native: parity_engine_ffi
+  drive: e :: Engine & Other -> Integer
+  configure: c :: EngineConf -> Integer

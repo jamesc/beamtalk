@@ -70,7 +70,7 @@ fn compiled(send: &str) -> Option<String> {
     );
     let code = generate_module(&parse_source(&source), CodegenOptions::new("probe")).ok()?;
     let start = code
-        .find("\n'probe:with:list:tuple:'/")
+        .find("\n'__method_probe:with:list:tuple:'/")
         .expect("the method's function");
     let method = &code[start + 1..];
     Some(method[..method.find("\n\n'").unwrap_or(method.len())].to_string())

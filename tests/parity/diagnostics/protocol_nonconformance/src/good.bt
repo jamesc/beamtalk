@@ -1,7 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// Conforms to `Engine`.
+/// Conforms to `Engine` and `Other`.
 typed Value subclass: Good
 
   start: n :: Integer -> Integer => n
+
+  other: n :: Integer -> Integer => n

@@ -1,0 +1,72 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: an instance method's function has a name of its own in the class's
+// module, so a method can have any name: one that the module's own functions
+// have, or `class_` and the selector of a class method.
+//
+// Fixtures: stdlib/test/fixtures/bt7074*.bt
+
+TestCase subclass: InstanceMethodNamesTest
+
+  testValueMethodsWithTheNamesOfGeneratedFunctions =>
+    v := Bt7074FreeNames new
+    self assert: v new equals: #new
+    self assert: (v new: 1) equals: #(#new, 1)
+    self assert: v module_info equals: #module_info
+    self assert: (v module_info: 1) equals: #(#module_info, 1)
+    self assert: v has_method equals: #has_method
+    self assert: (v has_method: 1) equals: #(#has_method, 1)
+    self assert: v has_method_local equals: #has_method_local
+    self assert: v method_table equals: #method_table
+    self assert: v register_class equals: #register_class
+    self assert: v __is_slot equals: #is_slot
+    self assert: v __beamtalk_meta equals: #meta
+    self assert: v __method_new equals: #method_new
+
+  testAnInstanceMethodBesideAClassMethodOfTheSameFunctionName =>
+    self assert: Bt7074FreeNames size equals: #classSide
+    self assert: Bt7074FreeNames new class_size equals: #instanceSide
+
+  testSelfSends =>
+    self
+      assert: Bt7074FreeNames new selfSends
+      equals: #(#new, #module_info, #has_method, #is_slot, #instanceSide, 1)
+
+  testFieldsWithTheNamesOfGeneratedFunctions =>
+    v := Bt7074FreeNames new: #{#dispatch => 5, #superclass => 6}
+    self assert: v dispatch equals: 5
+    self assert: v superclass equals: 6
+    self assert: (v withDispatch: 7) dispatch equals: 7
+
+  testReflectionAndDynamicSends =>
+    v := Bt7074FreeNames new
+    #(#new, #module_info, #has_method, #__is_slot) do: [:selector |
+      self assert: (v respondsTo: selector)
+      self assert: (Bt7074FreeNames includesSelector: selector)
+    ]
+    self assert: (v perform: #module_info) equals: #module_info
+    self assert: (v perform: #new) equals: #new
+
+  testAGeneratedFunctionIsNoMethod =>
+    // The class declares none of these, so the module's functions stay hidden.
+    v := Bt7074FreeNames new
+    #(#class_name, #__new_unchecked, #__method_has_method, #dispatch_new) do: [:name |
+      self deny: (v respondsTo: name)
+      self should: [v perform: name] raise: #does_not_understand
+    ]
+
+  testInheritedAndOverridden =>
+    v := Bt7074FreeNamesChild new
+    self assert: v new equals: #(#child, #new)
+    self assert: v has_method_local equals: #childLocal
+    self assert: v module_info equals: #module_info
+    self assert: v selfSends first equals: #(#child, #new)
+
+  testSupervisor =>
+    sup := Bt7074FreeNamesSup supervise unwrap
+    [
+      self assert: sup init equals: #init
+      self assert: sup start_link equals: #start_link
+      self assert: sup new equals: #new
+    ] ensure: [sup stop]
