@@ -169,9 +169,6 @@ add_export_only_entries(BeamFile, Specs) ->
             Specs
     end.
 
-%% The longest chain of calls within a module that `process_calls_of_forms/1` follows.
--define(SETTLE_ROUNDS, 100).
-
 -doc """
 Add `process_calls => [<<"ets:new/2">>, ...]` to the entry of every function of `BeamFile`
 that makes such a call itself or through functions of the same module (BT-7199).
@@ -272,7 +269,7 @@ process_calls_of_forms(Forms) ->
     ),
     #{
         {atom_to_binary(Name, utf8), Arity} => [call_text(Call) || Call <- Kept]
-     || {Name, Arity} := [_ | _] = Kept <- settle(Relevant, #{}, ?SETTLE_ROUNDS)
+     || {Name, Arity} := [_ | _] = Kept <- settle(Relevant)
     }.
 
 %% `?MODULE:open()` runs the module's own `open/0`.
@@ -289,21 +286,40 @@ relevant(Call, _Calls) ->
     [Call || is_traced(Call)].
 
 %% What each function does, with what the functions of the module that it calls do, each judged on
-%% its own first. Repeated until nothing changes, which takes as many rounds as the longest chain of
-%% calls; functions that call each other may never settle, so the rounds are limited.
-settle(_Calls, Settled, 0) ->
-    Settled;
-settle(Calls, Settled, Rounds) ->
-    Next = maps:map(
-        fun(_Function, Made) ->
-            net(lists:flatmap(fun(Call) -> settled_calls(Call, Settled) end, Made))
-        end,
-        Calls
-    ),
-    case Next of
-        Settled -> Settled;
-        _ -> settle(Calls, Next, Rounds - 1)
+%% its own first. Functions that call each other are judged as one: which of them runs last is not
+%% known.
+settle(Calls) ->
+    Graph = digraph:new(),
+    try
+        [digraph:add_vertex(Graph, Function) || Function := _ <- Calls],
+        [
+            digraph:add_edge(Graph, Function, Called)
+         || Function := Made <- Calls, {_, _} = Called <- Made
+        ],
+        Units = digraph_utils:condensation(Graph),
+        try
+            %% A postorder has the functions that a unit calls before the unit.
+            lists:foldl(
+                fun(Unit, Settled) -> settle_unit(Unit, Calls, Settled) end,
+                #{},
+                digraph_utils:postorder(Units)
+            )
+        after
+            digraph:delete(Units)
+        end
+    after
+        digraph:delete(Graph)
     end.
+
+%% A call of a function of the unit itself is not settled yet and adds nothing.
+settle_unit(Unit, Calls, Settled) ->
+    Made = net([
+        Call
+     || Function <- Unit,
+        Direct <- maps:get(Function, Calls),
+        Call <- settled_calls(Direct, Settled)
+    ]),
+    maps:merge(Settled, #{Function => Made || Function <- Unit}).
 
 settled_calls({_Name, _Arity} = Function, Settled) -> maps:get(Function, Settled, []);
 settled_calls(Call, _Settled) -> [Call].

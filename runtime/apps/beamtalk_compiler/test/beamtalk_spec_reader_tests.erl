@@ -2181,7 +2181,7 @@ otp_handle_specs_are_named_types_test_() ->
 
 %%% Process-tied calls (BT-7199)
 
-%% The compiler's half is `traced_calls_match_the_spec_reader` (`class_process_ffi_validators.rs`).
+%% The compiler's half is `given_up_by_matches_the_spec_reader` (`class_process_ffi_validators.rs`).
 given_up_by_conformance_test() ->
     Shared = beamtalk_test_corpus:load_json_fixture([
         "runtime",
@@ -2237,15 +2237,21 @@ process_calls_judge_each_function_on_its_own_test() ->
         "deletes_a_key(X) -> T = ets:new(X, []), ets:delete(T, k), T.\n"
         "ping(X) -> ets:new(X, []), pong(X).\n"
         "pong(X) -> ets:delete(X), ping(X).\n"
+        "calls_ping(X) -> ping(X).\n"
+        "odd(X) -> ets:new(X, []), even(X).\n"
+        "even(X) -> odd(X).\n"
+        "calls_even(X) -> even(X).\n"
     ),
-    Calls = beamtalk_spec_reader:process_calls_of_forms(Forms),
     ?assertEqual(
         #{
             {<<"keeps">>, 1} => [<<"ets:new/2">>],
             {<<"close">>, 1} => [<<"ets:delete/1">>],
-            {<<"deletes_a_key">>, 1} => [<<"ets:new/2">>]
+            {<<"deletes_a_key">>, 1} => [<<"ets:new/2">>],
+            {<<"odd">>, 1} => [<<"ets:new/2">>],
+            {<<"even">>, 1} => [<<"ets:new/2">>],
+            {<<"calls_even">>, 1} => [<<"ets:new/2">>]
         },
-        maps:without([{<<"ping">>, 1}, {<<"pong">>, 1}], Calls)
+        beamtalk_spec_reader:process_calls_of_forms(Forms)
     ).
 
 %% A module of one's own is read; an OTP module that makes a table (`digraph`) is not.
