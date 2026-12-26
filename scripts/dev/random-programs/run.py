@@ -33,9 +33,12 @@ GROUP = 20
 
 
 RUNNING = {}  # pid -> process, of this worker
+INTERRUPTED = False  # Ctrl-C reached this worker, which would take the next job of the queue
 
 
 def kill_all():
+    global INTERRUPTED
+    INTERRUPTED = True
     for pid, p in list(RUNNING.items()):
         if p.poll() is None: os.killpg(pid, signal.SIGKILL)
 
@@ -86,9 +89,13 @@ class Batch:
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)
             o, e = p.communicate()[0], "TIMEOUT"
+        except BaseException:  # Ctrl-C: end it here, the `finally` hides it from `kill_all`
+            if p.poll() is None: os.killpg(p.pid, signal.SIGKILL)
+            raise
         finally: RUNNING.pop(p.pid, None)
         if args[0] == "repl" and p.returncode:  # its workspace is a node of its own, which a killed client leaves running
-            subprocess.run([s.bt, "workspace", "stop", "--force"], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            try: subprocess.run([s.bt, "workspace", "stop", "--force"], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired: print(f"{cwd}: `beamtalk workspace stop --force` hangs, its node is still running", file=sys.stderr)
         return p.returncode, o, e or ""
 
     def write(s):
@@ -262,6 +269,7 @@ def closure_return(n, inside=False):
 
 
 def job(a):
+    if INTERRUPTED: raise KeyboardInterrupt
     out, bt, ids, size, prompt, types, kinds = a
     progs = {}
     for i in ids:
