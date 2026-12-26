@@ -10,7 +10,8 @@
 // Fixtures: stdlib/test/fixtures/bt4047patient_sup.bt
 //           stdlib/test/fixtures/bt4047patient_pool.bt
 //           (children reuse Bt3965SlowStopper from BT-3965, whose terminate:
-//           sleeps ~200 ms)
+//           waits here until the test calls `letChildStop`: no clock decides
+//           whether the child outlasts the wait, BT-7174)
 
 TestCase subclass: SupervisorStopWithinTest
 
@@ -20,6 +21,7 @@ TestCase subclass: SupervisorStopWithinTest
 
   // Stop anything a failed test left running, so the next test starts clean.
   tearDown =>
+    self letChildStop
     #(Bt4047PatientSup, Bt4047PatientPool) do: [:cls |
       sup := cls current
       sup isNil ifFalse: [[sup stop] on: Error do: [:_e | nil]]
@@ -28,18 +30,28 @@ TestCase subclass: SupervisorStopWithinTest
 
   table => Ets named: #bt4047Shutdown
 
+  // The child's terminate: goes on from now.
+  letChildStop => self table at: #open put: true
+
+  // Start a pool with one child that records into the shared table.
+  startPool =>
+    pool := (Bt4047PatientPool supervise) unwrap
+    (pool startChild: #{#tableName => #bt4047Shutdown, #gated => true}) unwrap
+    pool
+
   // Wait for `sup` to die.
   waitForDeathOf: sup => Wait until: [sup isAlive not]
 
   // === Static Supervisor ===
   testStopWithinTimeoutKeepsShuttingDownInBackground =>
     sup := (Bt4047PatientSup supervise) unwrap
-    // The child's terminate: sleeps ~200 ms; a 50 ms wait must time out.
+    // The child's terminate: is held, so a 50 ms wait must time out.
     result := sup stopWithin: 50
     self assert: result isError
     self assert: result error kind equals: #timeout
     // The supervisor outlived the wait: still shutting down in background.
     self assert: sup isAlive
+    self letChildStop
     self waitForDeathOf: sup
     self deny: sup isAlive
     // terminate: ran to completion inside the 10 s shutdown window.
@@ -52,18 +64,21 @@ TestCase subclass: SupervisorStopWithinTest
     child onExit: [:reason | t at: #exitReason put: reason]
     result := sup stopWithin: 50
     self assert: result error kind equals: #timeout
+    self letChildStop
     Wait until: [(t at: #exitReason) notNil]
     self assert: (t at: #exitReason) equals: #shutdown
     self assert: (t at: #terminated) equals: #shutdown
 
   testStopWithinGenerousWaitStopsCleanly =>
     sup := (Bt4047PatientSup supervise) unwrap
+    self letChildStop
     result := sup stopWithin: 10000
     self assert: (self assertOk: result) equals: nil
     self deny: sup isAlive
 
   testStopWithinInfinityStops =>
     sup := (Bt4047PatientSup supervise) unwrap
+    self letChildStop
     result := sup stopWithin: #infinity
     self assert: result isError equals: false
     self deny: sup isAlive
@@ -74,6 +89,7 @@ TestCase subclass: SupervisorStopWithinTest
     self assert: result isError
     self assert: result error kind equals: #timeout
     self assert: sup isAlive
+    self letChildStop
     self waitForDeathOf: sup
     self deny: sup isAlive
 
@@ -85,12 +101,14 @@ TestCase subclass: SupervisorStopWithinTest
     result := sup stopWithin: 1
     self assert: result isError
     self assert: result error kind equals: #timeout
+    self letChildStop
     self waitForDeathOf: sup
     self deny: sup isAlive
     self assert: (self table at: #terminated) equals: #shutdown
 
   testStopWithinDeadSupervisorGivesStaleHandle =>
     sup := (Bt4047PatientSup supervise) unwrap
+    self letChildStop
     sup stop
     result := sup stopWithin: 100
     self assert: result isError
@@ -102,48 +120,49 @@ TestCase subclass: SupervisorStopWithinTest
     self assert: result isError
     self assert: result error kind equals: #type_error
     self assert: sup isAlive
+    self letChildStop
     sup stop
 
   // === DynamicSupervisor ===
   testDynamicStopWithinTimeoutKeepsShuttingDownInBackground =>
-    pool := (Bt4047PatientPool supervise) unwrap
-    (pool startChild: #{#tableName => #bt4047Shutdown}) unwrap
+    pool := self startPool
     result := pool stopWithin: 50
     self assert: result isError
     self assert: result error kind equals: #timeout
     self assert: pool isAlive
+    self letChildStop
     self waitForDeathOf: pool
     self deny: pool isAlive
     self assert: (self table at: #terminated) equals: #shutdown
 
   // BT-4494: see testStopWithinOneMsTimesOut.
   testDynamicStopWithinOneMsTimesOut =>
-    pool := (Bt4047PatientPool supervise) unwrap
-    (pool startChild: #{#tableName => #bt4047Shutdown}) unwrap
+    pool := self startPool
     result := pool stopWithin: 1
     self assert: result isError
     self assert: result error kind equals: #timeout
+    self letChildStop
     self waitForDeathOf: pool
     self deny: pool isAlive
     self assert: (self table at: #terminated) equals: #shutdown
 
   testDynamicStopWithinAcceptsDuration =>
-    pool := (Bt4047PatientPool supervise) unwrap
-    (pool startChild: #{#tableName => #bt4047Shutdown}) unwrap
+    pool := self startPool
+    self letChildStop
     result := pool stopWithin: (Duration seconds: 10)
     self assert: (self assertOk: result) equals: nil
     self deny: pool isAlive
 
   testDynamicStopWithinDurationTimesOutLikeInteger =>
-    pool := (Bt4047PatientPool supervise) unwrap
-    (pool startChild: #{#tableName => #bt4047Shutdown}) unwrap
+    pool := self startPool
     result := pool stopWithin: (Duration milliseconds: 50)
     self assert: result error kind equals: #timeout
+    self letChildStop
     self waitForDeathOf: pool
 
   testDynamicStopWithinGenerousWaitStopsCleanly =>
-    pool := (Bt4047PatientPool supervise) unwrap
-    (pool startChild: #{#tableName => #bt4047Shutdown}) unwrap
+    pool := self startPool
+    self letChildStop
     result := pool stopWithin: 10000
     self assert: (self assertOk: result) equals: nil
     self deny: pool isAlive
@@ -151,6 +170,7 @@ TestCase subclass: SupervisorStopWithinTest
   // BT-5090: the wait may be a Duration
   testStopWithinAcceptsDuration =>
     sup := (Bt4047PatientSup supervise) unwrap
+    self letChildStop
     result := sup stopWithin: (Duration seconds: 10)
     self assert: (self assertOk: result) equals: nil
     self deny: sup isAlive
@@ -159,6 +179,7 @@ TestCase subclass: SupervisorStopWithinTest
     sup := (Bt4047PatientSup supervise) unwrap
     result := sup stopWithin: (Duration milliseconds: 50)
     self assert: result error kind equals: #timeout
+    self letChildStop
     self waitForDeathOf: sup
 
   testStopWithinNegativeDurationFailsLikeNegativeInteger =>
@@ -168,4 +189,5 @@ TestCase subclass: SupervisorStopWithinTest
     self assert: asDuration error kind equals: asInteger error kind
     self assert: asInteger error kind equals: #type_error
     self assert: sup isAlive
+    self letChildStop
     sup stop

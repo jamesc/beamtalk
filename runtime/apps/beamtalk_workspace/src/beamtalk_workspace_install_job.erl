@@ -114,6 +114,8 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 -type job() :: #{
     caller := pid(),
     wrapper => pid(),
+    %% The process that started the wrapper: the edit executor.
+    starter => pid(),
     ref := reference(),
     fun_ := fun(() -> term()),
     %% What a failure message calls the edit: the classes it touches, or a file.
@@ -266,9 +268,15 @@ interrupt(Caller) ->
 %%% Job process
 
 -doc false.
--spec start_link(job()) -> {ok, pid()}.
+%% Runs in the job supervisor, which a restarted executor asks for the jobs that are left. Not
+%% starting the job of a dead executor here is what keeps the two from overlapping (BT-7198): a job
+%% is either there when the new executor asks, or never starts.
+-spec start_link(job()) -> {ok, pid()} | ignore.
 start_link(Job) ->
-    {ok, proc_lib:spawn_link(?MODULE, job_main, [Job])}.
+    case is_process_alive(maps:get(starter, Job, self())) of
+        true -> {ok, proc_lib:spawn_link(?MODULE, job_main, [Job])};
+        false -> ignore
+    end.
 
 -doc false.
 %% The process that watches a job (ADR 0157, A1b). Started by the caller but
@@ -283,6 +291,8 @@ wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
     %% supervisor). Without one there is no journal: a table owned by this
     %% short-lived process would vanish under later jobs.
     case beamtalk_late_spawn:attempt(fun() -> start_job(Job#{wrapper => self()}) end) of
+        {ok, not_started} ->
+            ok;
         {ok, JobPid} ->
             watch_job(JobPid, Job);
         system_limit ->
@@ -427,6 +437,11 @@ run_job(
 Record `Caller`'s job as pending, before it starts (or is even admitted to the
 edit queue), so an `interrupt` that arrives meanwhile already finds it and
 cancels it.
+
+The row of a caller that is killed is dropped by whoever knows of its edit: the executor, or the
+wrapper. If the caller is killed before it has handed the edit over, or the executor is killed
+before it notices, the row stays until the job supervisor restarts. It names a dead process that
+nobody interrupts, so it has no effect.
 """.
 -spec track_caller(pid()) -> ok.
 track_caller(Caller) ->
@@ -504,7 +519,7 @@ it that sees every exit; the reply goes to the job's caller.
 """.
 -spec start_wrapper(job()) -> {pid(), reference()}.
 start_wrapper(Job) ->
-    proc_lib:spawn_opt(?MODULE, wrapper_main, [Job], [monitor]).
+    proc_lib:spawn_opt(?MODULE, wrapper_main, [Job#{starter => self()}], [monitor]).
 
 -doc """
 Finish `Job` once its wrapper was killed (`Reason`) and nothing sees to its journal
@@ -530,11 +545,10 @@ the caller waits on: the wrapper, or the edit executor that has queued the job.
 Answers `{done, Value}` (the ChangeLog warnings the job queued are queued here
 first) and re-raises what the job raised. `{refused, Error}` is an edit that never
 ran: refused by the executor, or by the wrapper or the job for want of a process
-(`no_room/0`). `Pid` going down before any reply raises a
-structured error: for a wrapper, that the edit stopped; for the executor, that
-the queue stopped.
+(`no_room/0`). `down`: `Pid` went down before any reply. That says how `Pid` ended, not how
+the edit did.
 """.
--spec await(job(), reference(), pid()) -> {done, term()} | {refused, #beamtalk_error{}}.
+-spec await(job(), reference(), pid()) -> {done, term()} | {refused, #beamtalk_error{}} | down.
 await(#{ref := Ref} = Job, Mon, Pid) ->
     receive
         {Ref, {refused, Error}, _} ->
@@ -551,17 +565,20 @@ await(#{ref := Ref} = Job, Mon, Pid) ->
                 {ok, Value} -> {done, Value};
                 {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
             end;
-        {'DOWN', Mon, process, Pid, Reason} ->
+        {'DOWN', Mon, process, Pid, _} ->
             untrack_caller(self()),
-            erlang:error(job_died_error(Job, Reason, []))
+            down
     end.
 
--spec start_job(job()) -> pid().
+%% `not_started`: the executor of the job is dead, and has told the submitter so by dying.
+-spec start_job(job()) -> pid() | not_started.
 start_job(Job) ->
     %% The supervisor can be down between the check and the call (its restart
     %% gap), or refuse the child: nothing has started then, so start the job
     %% unsupervised rather than crash the caller with a bare `badmatch`.
     try beamtalk_workspace_install_job_sup:start_job(Job) of
+        {ok, undefined} ->
+            not_started;
         {ok, Pid} ->
             Pid;
         _Refused ->
