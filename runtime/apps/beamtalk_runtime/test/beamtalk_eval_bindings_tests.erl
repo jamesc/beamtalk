@@ -85,3 +85,14 @@ a_variable_with_large_data_twice_passes_test() ->
         {_, #{y := [_, _]}},
         beamtalk_eval_bindings:eval(?MODULE, #{run => Input, long => Long})
     ).
+
+%% Five steps with one list: each is checked alone, as the variables are (BT-7178).
+traced_steps_with_the_same_large_data_pass_test() ->
+    Long = lists:seq(1, 1_000_000),
+    Input = fun(#{long := L} = B) ->
+        {[{<<"a := long">>, L} || _ <- lists:seq(1, 5)], B#{a => L}}
+    end,
+    ?assertMatch(
+        {[_, _, _, _, _], #{a := [_ | _]}},
+        beamtalk_eval_bindings:eval(?MODULE, #{run => Input, long => Long}, steps)
+    ).

@@ -1563,7 +1563,7 @@ execute_and_process(
         State
     );
 execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
-    {Steps, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
+    {Steps, UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings, steps),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
     FinalBindings = step_bindings(Steps, StepAssignments, CleanBindings),

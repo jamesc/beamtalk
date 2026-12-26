@@ -292,7 +292,8 @@ copies_error() ->
         <<
             "The variables are as they were before the input. A stored block keeps a copy of the "
             "variables it reads, other stored blocks too, so blocks that each use two or more "
-            "earlier ones double in size with each step. Write them as methods of a class."
+            "earlier ones double in size with each step. Write them as methods of a class. A "
+            "collection that holds one large value many times counts it as many times."
         >>
     ).
 
