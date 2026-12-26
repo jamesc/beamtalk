@@ -123,6 +123,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     without_undone/1,
     is_of_class/2,
     current_class/1,
+    renamed_classes/0,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -1302,6 +1303,29 @@ it was made.
 -spec current_class(entry()) -> binary().
 current_class(Entry) ->
     name_until(infinity, Entry, name_takers()).
+
+-doc """
+The old names that unsaved renames took away, each with the name its class has now: what a
+file means that still says the old one. Not of a class that was removed since, or renamed
+back, and not when a class that a file can mean had the old name later on.
+""".
+-spec renamed_classes() -> [{binary(), binary()}].
+renamed_classes() ->
+    Takers = name_takers(),
+    maps:to_list(
+        maps:from_list([
+            {Old, Current}
+         || #entry{kind = 'rename-class', class = New, old_class = Old, seq = Seq} = Rename <-
+                Takers,
+            is_active(Rename),
+            Later <- [name_events(Seq, infinity, Takers)],
+            {Current, undefined} <- [follow_name(New, Later)],
+            Current =/= Old,
+            not lists:any(
+                fun(E) -> E#entry.kind =:= 'remove-class' andalso E#entry.class =:= Old end, Later
+            )
+        ])
+    ).
 
 -spec method_shadow_key(
     class_key(), binary(), side() | undefined, non_neg_integer() | undefined

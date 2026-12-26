@@ -1395,7 +1395,9 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
                 %% flag without searching the log (BT-5819).
                 {appended, Seq};
             {ok, cancelled} ->
-                ok;
+                %% No file ever had this class, so one that says its name means the class that
+                %% was renamed away from it.
+                beamtalk_repl_loader_renamed:restore_records();
             {error, AppendReason} ->
                 ?LOG_ERROR(Label, Meta#{reason => AppendReason, domain => [beamtalk, runtime]}),
                 {warning, append_failure_warning(AppendReason, Meta)}

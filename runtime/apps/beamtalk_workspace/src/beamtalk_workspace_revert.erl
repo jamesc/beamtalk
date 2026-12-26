@@ -1245,7 +1245,7 @@ class_def_target(ClassNameBin, SelectorAtom, TargetSide) ->
 -spec retire_reverted_remove_class_entry(binary(), beamtalk_workspace_changelog:entry()) ->
     term().
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
-    retire_reverted_entries(
+    Class = retire_reverted_entries(
         ClassNameBin,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
@@ -1253,7 +1253,9 @@ retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
             "retired (ChangeLog unreachable); it may still show as "
             "pending until a future flush or manual cleanup"
         >>
-    ).
+    ),
+    ok = beamtalk_repl_loader_renamed:restore_records(),
+    Class.
 
 %% Retire the ChangeLog entries `Seqs` of a revert that is already live and answer
 %% the class object. `Failure` completes the message `revert: <class>...`.
@@ -1344,15 +1346,17 @@ refuse_uses_of_undone_name(Entry) ->
     of
         true ->
             ok = beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class),
-            refuse_uses_since_rename(Entry, Class);
+            refuse_uses_not_renamed(Entry, Class);
         false ->
             ok
     end.
 
 %% The undo changes back what the rename changed. A class that was loaded or edited since,
-%% and uses the present name, is not part of that: its use would name no class.
--spec refuse_uses_since_rename(beamtalk_workspace_changelog:entry(), binary()) -> ok.
-refuse_uses_since_rename(Rename, Class) ->
+%% and uses the present name, is not part of that: its use would name no class. Nor is a use
+%% from before the rename, left by an earlier class of that name (BT-7190). A load leaves no
+%% entry, so the two can't be told apart, and the message is one that holds for both.
+-spec refuse_uses_not_renamed(beamtalk_workspace_changelog:entry(), binary()) -> ok.
+refuse_uses_not_renamed(Rename, Class) ->
     Old = beamtalk_workspace_changelog:entry_old_class(Rename),
     [_Definition | Sites] = beamtalk_workspace_changelog:entry_sites(Rename),
     %% The sites have the names from before the rename, and a use the present ones.
@@ -1370,24 +1374,24 @@ refuse_uses_since_rename(Rename, Class) ->
             ok;
         [] ->
             ok;
-        Since ->
+        Others ->
             beamtalk_error:raise(
                 beamtalk_error:with_hint(
                     revert_state_error(
                         iolist_to_binary([
                             <<"Cannot undo the rename: ">>,
                             Class,
-                            <<" is used since by ">>,
-                            lists:join(<<", ">>, [use_text(Use) || Use <- Since]),
-                            <<". Nothing was changed.">>
+                            <<" is also used by ">>,
+                            lists:join(<<", ">>, [use_text(Use) || Use <- Others]),
+                            <<", which the rename did not change. Nothing was changed.">>
                         ])
                     ),
                     iolist_to_binary([
-                        <<"Rename it back instead, which changes them too: `">>,
+                        <<"If they mean this class, rename it back, which changes them too: `">>,
                         Class,
                         <<" renameTo: #">>,
                         Old,
-                        <<"`. Or take the class out of them first.">>
+                        <<"`. If not, take the name out of them first.">>
                     ])
                 )
             )

@@ -1591,6 +1591,13 @@ recover_from_beam_modules() ->
             true -> fun beamtalk_class_metadata:read_meta/1;
             false -> fun(_) -> not_available end
         end,
+    %% The class's row has the superclass that a rename gave it, the module the one its file
+    %% says (`beamtalk_class_registrar:notify_compiler/2`).
+    WithSuperclass =
+        case erlang:function_exported(beamtalk_class_metadata, lookup_superclass, 1) of
+            true -> fun with_registered_superclass/2;
+            false -> fun(_ClassName, Meta) -> Meta end
+        end,
     AllModules = code:all_loaded(),
     lists:foldl(
         fun({Module, _Path}, Acc) ->
@@ -1602,7 +1609,7 @@ recover_from_beam_modules() ->
                             is_atom(ClassName) andalso
                             not sets:is_element(ClassName, BuiltinSet)
                     of
-                        true -> Acc#{ClassName => Meta};
+                        true -> Acc#{ClassName => WithSuperclass(ClassName, Meta)};
                         false -> Acc
                     end;
                 not_available ->
@@ -1612,6 +1619,13 @@ recover_from_beam_modules() ->
         #{},
         AllModules
     ).
+
+-spec with_registered_superclass(atom(), map()) -> map().
+with_registered_superclass(ClassName, Meta) ->
+    case beamtalk_class_metadata:lookup_superclass(ClassName) of
+        {ok, Superclass} when Superclass =/= none -> Meta#{superclass => Superclass};
+        _ -> Meta
+    end.
 
 open_port() ->
     try

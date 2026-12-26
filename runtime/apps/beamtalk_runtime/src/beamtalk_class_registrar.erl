@@ -88,6 +88,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     create/2,
     update/2,
     rename/2,
+    restore_rename/2,
     reparent_subclasses_of/2,
     remove_class_method/2,
     set_doc/2,
@@ -111,6 +112,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     | {create, facts()}
     | {update, facts()}
     | {rename, class_name(), class_name()}
+    | {restore_rename, class_name(), class_name()}
     | {reparent_subclasses, class_name(), class_name()}
     | {remove_class_method, class_name(), selector()}
     | {set_doc, class_name(), term()}
@@ -196,6 +198,15 @@ Rename the class `OldName` to `NewName`. See
     {ok, class_name()} | {error, class_not_found | {already_registered, class_name()} | term()}.
 rename(OldName, NewName) ->
     call({rename, OldName, NewName}).
+
+-doc """
+Record again that the class `OldName` is named `NewName` now (BT-7189): a class that took the
+old name for a while ended the record (`create_class/2`), and is gone as if it had never been.
+`not_recorded` when a class has the old name, or none has the new one.
+""".
+-spec restore_rename(class_name(), class_name()) -> ok | not_recorded | {error, term()}.
+restore_rename(OldName, NewName) ->
+    call({restore_rename, OldName, NewName}).
 
 -doc """
 Make `NewName` the superclass of the classes whose superclass is `OldName`, after a rename
@@ -443,6 +454,14 @@ run({rename, OldName, NewName}) ->
         {false, _} -> {error, class_not_found};
         {true, true} -> {error, {already_registered, NewName}};
         {true, false} -> rename_checked(OldName, NewName)
+    end;
+run({restore_rename, OldName, NewName}) ->
+    case not class_exists(OldName) andalso class_exists(NewName) of
+        true ->
+            ok = beamtalk_class_registry:forget_renames_from(NewName),
+            beamtalk_class_registry:record_rename(OldName, NewName);
+        false ->
+            not_recorded
     end;
 run({remove_class_method, Name, Selector}) ->
     case beamtalk_class_metadata:lookup_class_method_fun(Name, Selector) of
