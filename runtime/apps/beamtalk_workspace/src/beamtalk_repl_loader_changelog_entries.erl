@@ -35,6 +35,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     emit_new_class_entry/4,
     emit_change_entry/1,
     emit_remove_change_entry/6,
+    removal_log/4,
     method_text_before/3,
     has_project_file/1,
     method_text_before/4,
@@ -1246,12 +1247,32 @@ span_error_entry(Base, _SourceFile, Reason) ->
 %%% ----------------------------------------------------------------------------
 
 -doc """
+What writes the ChangeLog entry of a method removal, once it is live. To be asked inside the
+removal's edit, before the edit takes away the text that an undo needs. A caller that records
+the removal itself passes `unlogged`.
+""".
+-spec removal_log(
+    binary(), binary(), instance | class, beamtalk_refactor_support:author() | unlogged
+) -> fun(() -> emit_result()).
+removal_log(_ClassNameBin, _SelectorBin, _Side, unlogged) ->
+    fun() -> ok end;
+removal_log(ClassNameBin, SelectorBin, Side, {Author, AuthorKind}) ->
+    Before = method_text_before(ClassNameBin, SelectorBin, Side),
+    fun() ->
+        Result = emit_remove_change_entry(
+            ClassNameBin, SelectorBin, Side, Before, Author, AuthorKind
+        ),
+        ok = beamtalk_refactor_support:note_changelog_result(Result),
+        Result
+    end.
+
+-doc """
 Emit a `"remove-method"` ChangeLog entry for a just-completed method
 removal.
 
 Called by `beamtalk_behaviour_intrinsics:remove_selector/2` (backing
 `Behaviour>>removeSelector:` / `removeSelector:ifAbsent:`) *after*
-`remove_method/3` has already spliced the method out and hot-reloaded the
+`remove_method/4` has already spliced the method out and hot-reloaded the
 class — mirrors `emit_change_entry/1`'s placement for a patch (step 3, after
 the memory install; ADR 0082's "install is authoritative, log is best-effort"
 ordering, reused verbatim for removal per ADR 0112 § ChangeLog interaction)
@@ -1264,7 +1285,7 @@ same classification `add_flushability/4` uses for a patch
 reused directly rather than re-derived) — stdlib/dynamic/dependency classes
 get `flushable: false` with the matching reason; an in-project class gets
 `flushable: true`. `span` / `prev_source` are resolved against the CURRENT
-on-disk file (not the in-memory source `remove_method/3` just spliced) —
+on-disk file (not the in-memory source `remove_method/4` just spliced) —
 matching how a patch's span is always resolved against disk rather than
 memory — since that is the byte span a future flush-excise step will
 need. A selector already absent from disk (the method being removed was

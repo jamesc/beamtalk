@@ -37,6 +37,18 @@ file load, inline class load, protocol load, reload, rewrite, `newClass:at:`
 and `save-class` (`beamtalk_repl_loader_{,reload,rewrite,newclass}`) call
 `install/2`, which runs the same sequence of markers and the same rule for a
 step that carries its own post-load work (`sources`, `track`, `log`).
+
+A class removal loads nothing, and its commit is the drop of the class's row. It
+runs through `remove_class/3` with a rule of its own (BT-7208): while the class
+exists nothing was removed, and once it is gone the rest of the removal is
+finished (`recover_removal/1`).
+
+**Not covered: an edit of several modules.** A rename, a method rename and a protocol
+edit install one class after another, each with a journal entry of its own. A job
+that dies between two of them leaves the ones before it changed and the ones after it
+not, with no ChangeLog entry for the whole. Nothing a user does ends a job there: an
+interrupt after the first load lets it finish. Only the job's deadline and memory
+bound (`beamtalk_workspace_install_job`) or a kill do.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -56,12 +68,13 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     has_entries/1,
     note/3,
     install/2,
+    remove_class/3,
     store_sources/1,
     log_change/1,
     is_installing/1
 ]).
 
--export_type([marker/0, step/0, id/0, outcome/0]).
+-export_type([marker/0, step/0, id/0, outcome/0, finish_removal/1]).
 
 -define(TABLE, beamtalk_workspace_install_journal).
 
@@ -95,28 +108,37 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     %% Other source bookkeeping that follows the store and that recovery must
     %% repeat (the protocol sources `beamtalk_workspace_meta` tracks).
     track => fun(() -> ok),
-    %% The ChangeLog entry of a path that is not a method save: `emit` writes
-    %% it, `class` and `kind` find it again (so a job killed between writing it
-    %% and marking `logged` does not write it twice).
+    %% The ChangeLog entry of a path that is not a method save: `emit` writes it, and the
+    %% entries of `class` tell whether it did (so a job killed between writing it and marking
+    %% `logged` does not write it twice).
     log => #{
         emit := fun(() -> beamtalk_repl_loader_changelog_entries:emit_result()),
-        class := binary(),
-        kind := atom()
+        class := binary()
     },
     %% The process that recovers the entry if the job dies: the job's wrapper, or the one
     %% that took its place (`adopt/0`).
     wrapper => pid(),
-    %% ChangeLog entries for the class and selector when the step was opened:
-    %% a job killed between writing its entry and marking `logged` must not
-    %% have it written twice.
-    logged_before => non_neg_integer(),
+    %% What to put back when the module was never loaded: something the edit noted
+    %% before the load, for a load that would read it.
+    undo => fun(() -> ok),
+    %% The step's ChangeLog entries (`logged/1`) when it was opened: a job killed between
+    %% writing its entry and marking `logged` must not have it written twice.
+    logged_before => [non_neg_integer()],
     capture => term(),
-    side => instance | class
+    side => instance | class,
+    %% A class removal (`remove_class/3`): the class, and the rest of its removal.
+    removes => atom(),
+    finish => finish_removal(term())
 }.
+
+%% Finish the removal of a class whose row is dropped. `recorded`: its ChangeLog entry is
+%% written already.
+-type finish_removal(T) :: fun((record | recorded) -> T).
 
 -type outcome() ::
     discarded
     | rolled_forward
+    | removed
     | superseded
     | {failed, term()}.
 
@@ -264,13 +286,17 @@ sources, write its ChangeLog entry, and mark each point as it is reached.
 `Load` is given the journal id so a load that learns something recovery needs
 (`note/3`) before the module is live can record it.
 
-Answers `{ok, Warnings}` or `{load_error, Reason}` (nothing took effect).
+Answers `{ok, Warnings}` or `{load_error, Reason}` (nothing took effect, and what
+the caller noted before the load is its own to undo).
+
+If the install raises, the entry stays for the job's wrapper, which finishes an
+install whose module is live and undoes one whose module is not (BT-7208).
 """.
 -spec install(step(), fun((id()) -> {ok, [binary()]} | {error, term()})) ->
     {ok, [binary()]} | {load_error, term()}.
 install(Step0, Load) ->
     Journal = open(Step0),
-    try
+    Answer =
         case Load(Journal) of
             {ok, NewlyNonLeaf} ->
                 Step = maps:put(newly_non_leaf, NewlyNonLeaf, Step0),
@@ -285,10 +311,36 @@ install(Step0, Load) ->
                 {ok, Warnings};
             {error, Reason} ->
                 {load_error, Reason}
-        end
-    after
-        close(Journal)
-    end.
+        end,
+    close(Journal),
+    Answer.
+
+-doc """
+Run the removal of `ClassName` from its commit on: `Drop()` drops the class's row, and
+`Finish(record)` does what is left (its code, its derived facts, its stored source, its
+ChangeLog entry). `Drop` raises if it removed nothing. If the job ends after `Drop`,
+recovery calls `Finish`, so all that `Finish` does may be done twice, except for the
+ChangeLog entry (`recorded`).
+""".
+-spec remove_class(atom(), fun(() -> ok), finish_removal(T)) -> T.
+remove_class(ClassName, Drop, Finish) ->
+    Journal = open(#{
+        module => ClassName,
+        classes => [],
+        sources => [],
+        removes => ClassName,
+        finish => Finish
+    }),
+    try
+        ok = Drop()
+    catch
+        Class:Reason:Stack ->
+            close(Journal),
+            erlang:raise(Class, Reason, Stack)
+    end,
+    Answer = Finish(record),
+    close(Journal),
+    Answer.
 
 -doc """
 Apply the recovery rule to every entry the (now dead) `Owner` job left, oldest
@@ -340,7 +392,10 @@ log_change(_Step) ->
 recover_entry({Id, _Owner, Marker, Step}) ->
     Outcome =
         try
-            guarded_rule(Marker, Step)
+            case Step of
+                #{removes := _} -> recover_removal(Step);
+                _ -> guarded_rule(Marker, Step)
+            end
         catch
             Class:Reason:Stack ->
                 ?LOG_ERROR(
@@ -358,6 +413,23 @@ recover_entry({Id, _Owner, Marker, Step}) ->
         end,
     close(Id),
     Outcome.
+
+%% The rule of a class removal: its commit is the drop of the class's row. The markers say
+%% nothing here, since a job can die inside the drop.
+-spec recover_removal(step()) -> outcome().
+recover_removal(#{removes := ClassName, finish := Finish, logged_before := Before} = Step) ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true ->
+            discarded;
+        false ->
+            _ = Finish(
+                case logged(Step) of
+                    Before -> record;
+                    _ -> recorded
+                end
+            ),
+            removed
+    end.
 
 %% Under the edit executor no other edit runs between the job's death and the
 %% end of its recovery; without one, another edit of the class may have landed
@@ -384,8 +456,8 @@ guarded_rule(Marker, #{module := Module, md5 := Md5} = Step) ->
 %%
 %%   journaled          the job may have died inside `code:load_binary/3`:
 %%                      equal md5 means it loaded, so continue as `loaded`;
-%%                      otherwise nothing took effect: roll the signature
-%%                      generation back and drop the entry
+%%                      otherwise nothing took effect: undo what the edit
+%%                      noted before the load and drop the entry
 %%   loaded|activating  the class is live: run `activate_module/2` once, then
 %%                      store and log
 %%   activated          store, then log
@@ -405,10 +477,10 @@ rule(activated, Step) ->
     ok = store_sources(Step),
     rule(stored, Step);
 rule(stored, #{logged_before := Before} = Step) ->
-    case logged_count(Step) > Before of
+    case logged(Step) of
+        Before -> log_recovered(Step);
         %% The job died between writing the entry and marking it.
-        true -> rolled_forward;
-        false -> log_recovered(Step)
+        _ -> rolled_forward
     end;
 rule(stored, Step) ->
     log_recovered(Step);
@@ -443,6 +515,11 @@ log_recovered(Step) ->
 -spec discard(step()) -> outcome().
 discard(Step) ->
     rollback_signature(Step),
+    ok =
+        case Step of
+            #{undo := Undo} -> Undo();
+            _ -> ok
+        end,
     discarded.
 
 -spec rollback_signature(step()) -> ok.
@@ -465,30 +542,35 @@ with_md5(Step) ->
 
 -spec with_logged_before(step()) -> step().
 with_logged_before(Step) ->
-    maps:put(logged_before, logged_count(Step), Step).
+    maps:put(logged_before, logged(Step), Step).
 
-%% The step's ChangeLog entries already written: by class and selector for a
-%% method save, by class and kind for the other paths.
--spec logged_count(step()) -> non_neg_integer().
-logged_count(#{method_info := #{class_name := ClassNameBin, selector := SelectorBin}}) ->
-    count_entries(fun(E) ->
+%% The pending ChangeLog entries that change when the step's entry is written, by sequence
+%% number. Not a count, and not only the new ones: the removal of something that was never in a
+%% file retires the entries that added it, and writes none.
+-spec logged(step()) -> [non_neg_integer()].
+logged(#{method_info := #{class_name := ClassNameBin, selector := SelectorBin}}) ->
+    entries_where(fun(E) ->
         beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin andalso
             beamtalk_workspace_changelog:entry_selector(E) =:= SelectorBin
     end);
-logged_count(#{log := #{class := ClassNameBin, kind := Kind}}) ->
-    count_entries(fun(E) ->
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin andalso
-            beamtalk_workspace_changelog:entry_kind(E) =:= Kind
+logged(#{log := #{class := ClassNameBin}}) ->
+    entries_where(fun(E) -> beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin end);
+logged(#{removes := ClassName}) ->
+    entries_where(fun(E) ->
+        beamtalk_workspace_changelog:entry_class(E) =:= atom_to_binary(ClassName)
     end);
-logged_count(_Step) ->
-    0.
+logged(_Step) ->
+    [].
 
--spec count_entries(fun((term()) -> boolean())) -> non_neg_integer().
-count_entries(Match) ->
+-spec entries_where(fun((term()) -> boolean())) -> [non_neg_integer()].
+entries_where(Match) ->
     try
-        length([E || E <- beamtalk_workspace_changelog:active_entries(), Match(E)])
+        [
+            beamtalk_workspace_changelog:entry_seq(E)
+         || E <- beamtalk_workspace_changelog:active_entries(), Match(E)
+        ]
     catch
-        _:_ -> 0
+        _:_ -> []
     end.
 
 -spec live_md5(atom()) -> binary() | undefined.

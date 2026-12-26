@@ -48,7 +48,9 @@ here (`new_job/2`, `start_wrapper/1`, `await/3`):
 A caller that is in an edit already (`in_edit/0`) runs the region inline.
 
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
-claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
+claims its commit with `claim_commit/0` immediately before `code:load_binary/3`
+(a class removal and the rename of a class without a file, before the class's row
+changes; BT-7208).
 `interrupt/1` is what the shell asks about the interrupted worker before it
 kills it: a job that has not claimed is cancelled (it raises at its claim, so
 nothing is installed), one that has claimed is past the point of no return and
@@ -109,6 +111,9 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 ).
 -define(ROLLED_FORWARD_HINT,
     <<"The class had already loaded, so the edit was completed by recovery: it is live, its source is stored and it is in the ChangeLog.">>
+).
+-define(REMOVED_HINT,
+    <<"The class was already gone, so its removal was completed by recovery: its code and its stored source are gone too, and the ChangeLog is up to date.">>
 ).
 
 -type job() :: #{
@@ -205,8 +210,9 @@ unmark_edit() ->
     ok.
 
 -doc """
-Claim the commit of the job the caller runs in: call it immediately before
-`code:load_binary/3`. Answers `ok` outside a job, and for a job that already
+Claim the commit of the job the caller runs in: call it immediately before the
+first change that an interrupt can no longer stop (`code:load_binary/3`, a change
+of the class's row). Answers `ok` outside a job, and for a job that already
 claimed (a module of several classes loads more than once). Raises
 `install_interrupted` when the caller was interrupted before the claim, so the
 install stops with nothing loaded. A job that an outer edit waits for claims that edit's
@@ -325,7 +331,7 @@ watch_job(JobPid, #{caller := Caller, ref := Ref} = Job) ->
 forward(Ref, {result, {raised, Class, Reason, _Stack} = Raised, Warnings}, Outcomes) ->
     %% A job that raised after the load and was rolled forward: say so, rather
     %% than hand the caller a failure for an edit that is live.
-    case lists:member(rolled_forward, Outcomes) of
+    case completed(Outcomes) of
         true -> {Ref, {died, {raised, Class, Reason}, Outcomes}, []};
         false -> {Ref, Raised, Warnings}
     end;
@@ -333,6 +339,10 @@ forward(Ref, {result, Result, Warnings}, _Outcomes) ->
     {Ref, Result, Warnings};
 forward(Ref, {died, Reason}, Outcomes) ->
     {Ref, {died, Reason, Outcomes}, []}.
+
+-spec completed([term()]) -> boolean().
+completed(Outcomes) ->
+    lists:member(rolled_forward, Outcomes) orelse lists:member(removed, Outcomes).
 
 -doc false.
 %% The wrapper's last part, without the wrapper (`start_recovery/2`).
@@ -640,11 +650,10 @@ env_deadline() ->
 -spec job_died_error(job(), term(), [term()]) -> #beamtalk_error{}.
 job_died_error(Job, Reason, Outcomes) ->
     Error = job_died_error(Job, Reason),
-    case lists:member(rolled_forward, Outcomes) of
-        true ->
-            beamtalk_error:with_hint(Error, ?ROLLED_FORWARD_HINT);
-        false ->
-            Error
+    case {lists:member(removed, Outcomes), completed(Outcomes)} of
+        {true, _} -> beamtalk_error:with_hint(Error, ?REMOVED_HINT);
+        {false, true} -> beamtalk_error:with_hint(Error, ?ROLLED_FORWARD_HINT);
+        {false, false} -> Error
     end.
 
 -spec job_died_error(job(), term()) -> #beamtalk_error{}.

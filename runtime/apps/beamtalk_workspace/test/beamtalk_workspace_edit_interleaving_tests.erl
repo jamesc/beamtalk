@@ -17,13 +17,14 @@ submitters land in, **the class table, the stored source and the ChangeLog
 agree afterwards**.
 
 Each seed is one scenario: a fresh set of classes (two actors, one that is
-renamed and its referencing class, a protocol with a user) and four
-submitters, each running a short script drawn from the seed of method saves,
-file loads, protocol installs, a class rename and `ClassBuilder`
-registrations. The submitters start together and race for the executor. The
-scripts are a pure function of the seed, so a failure names the seed and its
-scripts; the interleaving itself is the scheduler's, so a failing seed may need
-a few reruns to reproduce.
+removed, one that is renamed and its referencing class, a protocol with a user)
+and four submitters, each running a short script drawn from the seed of method
+saves and removals, file loads, protocol installs, a class rename, class removals
+and `ClassBuilder` registrations (BT-7208). About one edit in four is interrupted
+as a shell does it, before or after its job claimed the commit. The submitters
+start together and race for the executor. The scripts are a pure function of the
+seed, so a failure names the seed and its scripts; the interleaving itself is the
+scheduler's, so a failing seed may need a few reruns to reproduce.
 
 After every submitter has finished, for every class of the scenario:
 
@@ -31,17 +32,24 @@ After every submitter has finished, for every class of the scenario:
   stored source (the renamed class's old name has neither), and every selector
   the scenario can have added is live in the image exactly when it is in the
   stored source. A lost method, a stored source an install did not follow, or a
-  half-finished rename shows here.
+  half-finished rename shows here. A class that is gone has no loaded module
+  either, and a class or method whose removal landed is gone unless a later load
+  can have brought it back.
 * **Protocol.** The version of the protocol's stored source is the version its
   user's stored source was flattened from.
 * **Registrations.** A `ClassBuilder` registration answered `{ok, _}` exactly
   when the class is registered.
-* **ChangeLog.** Sequence numbers are unique and increasing; every successful
-  method save and the successful rename has an entry.
+* **ChangeLog.** Sequence numbers are unique and increasing; the rename and every
+  method save and class removal that landed has an entry, and one that did not land has
+  none. A method removal that landed has retired the entry of the save, which never
+  reached the file: a flush would write the method there.
+* **Interrupts.** An edit whose interrupt answered `cancelled` counts as not landed in
+  all of these checks, one that answered `committed` as landed.
 * **Executor.** The queue is empty and the next edit runs at once.
 
-`BT_CORPUS_SEEDS` (default 8) sets how many seeds run; the CI tier uses the
-default, a soak uses more. `BT_CORPUS_SEED` runs one seed, to reproduce a failure.
+`BT_CORPUS_SEEDS` (default 8) sets how many seeds run and `BT_CORPUS_FIRST` (default 1)
+the first of them; the CI tier uses the defaults, and the nightly (`just test-edits-soak`)
+more seeds, new ones each night. `BT_CORPUS_SEED` runs one seed, to reproduce a failure.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -51,30 +59,48 @@ default, a soak uses more. `BT_CORPUS_SEED` runs one seed, to reproduce a failur
 -define(OPS_PER_SUBMITTER, 5).
 -define(DEFAULT_SEEDS, 8).
 
+%% BT-7208: the seed alone gives the scripts, or a failure could not be repeated.
+scripts_are_a_function_of_the_seed_test() ->
+    Scripts = fun() -> [scripts(Seed, names(Seed)) || Seed <- lists:seq(1, 200)] end,
+    ?assertEqual(Scripts(), Scripts()).
+
+%% A workspace for each scenario: one that ran for hundreds of them would compile each edit with
+%% the protocols of all, and archive the first ones' ChangeLog entries (it keeps a limited number).
 corpus_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(Fixture) ->
-        [
+    ok = announce(seeds()),
+    [
+        {setup, fun setup/0, fun teardown/1, fun(Fixture) ->
             {
                 lists:flatten(io_lib:format("seed ~b", [Seed])),
                 {timeout, 300, fun() -> run_seed(Fixture, Seed) end}
             }
-         || Seed <- seeds()
-        ]
-    end}.
+        end}
+     || Seed <- seeds()
+    ].
 
 seeds() ->
     case os:getenv("BT_CORPUS_SEED") of
-        false -> seed_range();
-        One -> [list_to_integer(One)]
+        false ->
+            First = number(os:getenv("BT_CORPUS_FIRST"), 1),
+            lists:seq(First, First + number(os:getenv("BT_CORPUS_SEEDS"), ?DEFAULT_SEEDS) - 1);
+        One ->
+            [list_to_integer(One)]
     end.
 
-seed_range() ->
-    N =
-        case os:getenv("BT_CORPUS_SEEDS") of
-            false -> ?DEFAULT_SEEDS;
-            Text -> list_to_integer(Text)
-        end,
-    lists:seq(1, N).
+number(false, Default) -> Default;
+number(Text, _Default) -> list_to_integer(Text).
+
+%% A soak names its seeds before it runs them, for a run that is ended half-way.
+announce(Seeds) ->
+    os:getenv("BT_CORPUS_SEEDS") =/= false andalso
+        io:format(user, "edit corpus: seeds ~b to ~b~n", [hd(Seeds), lists:last(Seeds)]),
+    ok.
+
+%% How to run `Seed` again.
+repeat(Seed) ->
+    lists:flatten(
+        io_lib:format("BT_CORPUS_SEED=~b just test-isolation alone --only ~s", [Seed, ?MODULE])
+    ).
 
 %%% Fixture
 
@@ -100,15 +126,21 @@ setup() ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
-    persistent_term:put({?MODULE, classes_before}, live_class_names()),
+    persistent_term:put(
+        {?MODULE, classes_before}, beamtalk_class_registry:live_class_entries()
+    ),
     #{proj_dir => ProjDir, changelog_ws => ChangelogWs, sup => Sup, executor => Executor}.
 
 teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor}) ->
     Before = persistent_term:get({?MODULE, classes_before}, []),
     lists:foreach(
-        fun(Name) -> stop_class(Name) end,
-        [N || N <- live_class_names(), not lists:member(N, Before)]
+        fun({Name, Module}) ->
+            beamtalk_test_class:stop(Name),
+            beamtalk_class_lifecycle:class_removed(Name, Module)
+        end,
+        beamtalk_class_registry:live_class_entries() -- Before
     ),
+    beamtalk_compiler_server:clear_classes(),
     persistent_term:erase({?MODULE, classes_before}),
     beamtalk_test_proc:shutdown(Executor),
     beamtalk_test_proc:shutdown(Sup),
@@ -117,12 +149,6 @@ teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor}) ->
     ok = beamtalk_capability:clear(),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok.
-
-live_class_names() ->
-    [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
-
-stop_class(Name) ->
-    beamtalk_test_class:stop(Name).
 
 %%% One scenario
 
@@ -139,20 +165,19 @@ run_seed(#{proj_dir := ProjDir}, Seed) ->
                 maps:get(Key, Paths), State, beamtalk_repl_compiler:build_class_indexes()
             )
         end,
-        [proto, a, b, rename, ref, user]
+        [proto, a, b, gone, rename, ref, user]
     ),
+    GoneModule = beamtalk_object_class:module_name(list_to_atom(maps:get(gone, Names))),
     Results = race(Scripts, Names, Paths, State),
     try
-        check(Seed, Names, Scripts, Results)
+        check(Seed, Names#{gone_module => GoneModule}, Scripts, Results)
     catch
         Class:Reason:Stack ->
-            erlang:raise(
-                Class,
-                {corpus_failure, #{seed => Seed, scripts => Scripts, results => Results}, Reason},
-                Stack
-            )
-    after
-        cleanup(Names)
+            %% In full: EUnit shortens the term it prints.
+            io:format(user, "~nedit corpus: seed ~b failed. Repeat it with~n  ~s~n~p~n", [
+                Seed, repeat(Seed), #{results => Results, reason => Reason}
+            ]),
+            erlang:raise(Class, {corpus_failure, repeat(Seed), Scripts, Reason}, Stack)
     end.
 
 names(Seed) ->
@@ -161,6 +186,7 @@ names(Seed) ->
         tag => Tag,
         a => Tag ++ "A",
         b => Tag ++ "B",
+        gone => Tag ++ "Gone",
         rename => Tag ++ "R",
         renamed => Tag ++ "RenamedR",
         ref => Tag ++ "Ref",
@@ -199,11 +225,12 @@ proto_source(#{proto := P}, Version) ->
 user_source(#{user := U, proto := P}) ->
     iolist_to_binary(["Value subclass: ", U, "\n  uses: ", P, "\n"]).
 
-write_initial_files(Dir, #{a := A, b := B, rename := R} = Names) ->
+write_initial_files(Dir, #{a := A, b := B, gone := Gone, rename := R} = Names) ->
     Files = [
         {proto, "proto.bt", proto_source(Names, 0)},
         {a, "a.bt", actor_source(A, <<>>)},
         {b, "b.bt", actor_source(B, <<>>)},
+        {gone, "gone.bt", actor_source(Gone, <<>>)},
         {rename, "r.bt", value_source(R, <<>>)},
         {ref, "ref.bt", ref_source(Names, <<>>)},
         {user, "user.bt", user_source(Names)}
@@ -226,82 +253,81 @@ write_file_atomically(Path, Content) ->
 
 %%% Generated scripts
 
-%% The ops: `{save, Class, Selector}` (to the two actors and the class that is
-%% renamed), `{load, Class, Selector}` (the file of one of the two actors or of
-%% the class that references the renamed one is rewritten to define `Selector`
-%% and loaded; the renamed class's own file is never loaded after the start,
-%% since that would define its old name again),
-%% `{proto, Version}`, `{rename, From, To}` (at most one per scenario) and
-%% `{register, ClassName}`. Selectors are unique across the scenario, so a
-%% lost method is attributable.
+%% The ops:
+%%   {save, Class, Selector}     a method of an actor, the class that is removed or the one
+%%                               that is renamed
+%%   {load, Class, Selector}     the file of an actor, of the class that is removed or of the one
+%%                               that references the renamed class is rewritten to define
+%%                               `Selector` and loaded. The renamed class's own file is never
+%%                               loaded after the start: that would define its old name again.
+%%   {proto, Version}
+%%   {remove, Class, Selector}   a method that an earlier op saves. If another submitter does,
+%%                               it may not be there yet, and the removal is refused.
+%%   {remove_class, Class}
+%%   {rename, From, To}          exactly one per scenario
+%%   {register, ClassName}
+%%   {interrupt, When, Op}       `Op`, interrupted once it is `submitted`, while its job runs
+%%                               `before` the commit, or `'after'` the commit
+%% Selectors are unique across the scenario, so a lost method is attributable.
 scripts(Seed, Names) ->
-    Rand0 = rand:seed_s(exsss, {Seed, Seed * 7 + 1, Seed * 13 + 5}),
-    {Scripts, _} = lists:mapfoldl(
-        fun(Submitter, Rand) ->
-            {Ops, Rand1} = lists:mapfoldl(
-                fun(OpIndex, R) -> gen_op(Names, Submitter, OpIndex, R) end,
-                Rand,
-                lists:seq(1, ?OPS_PER_SUBMITTER)
-            ),
-            {Ops, Rand1}
-        end,
-        Rand0,
-        lists:seq(1, ?SUBMITTERS)
+    Rand = rand:seed_s(exsss, {Seed, Seed * 7 + 1, Seed * 13 + 5}),
+    Slots = [
+        [Submitter * 10 + Index || Index <- lists:seq(1, ?OPS_PER_SUBMITTER)]
+     || Submitter <- lists:seq(1, ?SUBMITTERS)
+    ],
+    {Scripts, #{renames := Renames}} = lists:mapfoldl(
+        fun(Ids, Acc) -> lists:mapfoldl(fun(Id, A) -> gen_op(Names, Id, A) end, Acc, Ids) end,
+        #{rand => Rand, saved => [], renames => false},
+        Slots
     ),
-    ensure_one_rename(Scripts, Names).
+    case {Renames, Scripts} of
+        {true, _} -> Scripts;
+        %% Every seed races a rename.
+        {false, [[_ | Ops] | Rest]} -> [[rename_op(Names) | Ops] | Rest]
+    end.
 
-gen_op(Names, Submitter, OpIndex, Rand) ->
-    Id = Submitter * 10 + OpIndex,
-    {Pick, Rand1} = rand:uniform_s(13, Rand),
-    {Target, Rand2} = rand:uniform_s(3, Rand1),
-    SaveClass = lists:nth(Target, [maps:get(a, Names), maps:get(b, Names), maps:get(rename, Names)]),
-    LoadClass = lists:nth(Target, [maps:get(a, Names), maps:get(b, Names), maps:get(ref, Names)]),
+rename_op(#{rename := From, renamed := To}) -> {rename, From, To}.
+
+%% `saved`: the methods that the ops before this one save. `renames`: whether one renames.
+gen_op(Names, Id, #{rand := Rand0, saved := Saved, renames := Renames} = Acc) ->
+    #{a := A, b := B, gone := Gone, rename := R, ref := Ref, tag := Tag} = Names,
+    {Pick, Rand1} = rand:uniform_s(18, Rand0),
+    {Target, Rand2} = rand:uniform_s(4, Rand1),
+    {Interrupt, Rand3} = rand:uniform_s(12, Rand2),
+    Text = integer_to_list(Id),
+    Save = {save, lists:nth(Target, [A, B, Gone, R]), "s" ++ Text},
     Op =
         if
-            Pick =< 6 -> {save, SaveClass, "s" ++ integer_to_list(Id)};
-            Pick =< 8 -> {load, LoadClass, "f" ++ integer_to_list(Id)};
+            Pick =< 6 -> Save;
+            Pick =< 8 -> {load, lists:nth(Target, [A, B, Gone, Ref]), "f" ++ Text};
             Pick =< 10 -> {proto, Id};
-            Pick =< 11 -> {rename, maps:get(rename, Names), maps:get(renamed, Names)};
-            true -> {register, maps:get(tag, Names) ++ "Built" ++ integer_to_list(Id)}
+            Pick =< 13, Saved =/= [] -> method_removal(lists:nth(1 + Id rem length(Saved), Saved));
+            Pick =< 13 -> Save;
+            Pick =< 15 -> {remove_class, Gone};
+            Pick =< 16, Renames -> Save;
+            Pick =< 16 -> rename_op(Names);
+            true -> {register, Tag ++ "Built" ++ Text}
         end,
-    {Op, Rand2}.
-
-%% At most one rename per scenario: drop later ones to a save of the same class,
-%% and make sure each scenario has one, so every seed races a rename.
-ensure_one_rename(Scripts, Names) ->
-    {Fixed, Seen} = lists:mapfoldl(
-        fun(Script, SeenAcc) ->
-            lists:mapfoldl(
-                fun
-                    ({rename, From, _To} = Op, false) ->
-                        _ = From,
-                        {Op, true};
-                    ({rename, From, _To}, true) ->
-                        {
-                            {save, From,
-                                "s9" ++ integer_to_list(erlang:phash2({From, make_ref()}, 90))},
-                            true
-                        };
-                    (Op, SeenInner) ->
-                        {Op, SeenInner}
-                end,
-                SeenAcc,
-                Script
-            )
-        end,
-        false,
-        Scripts
-    ),
-    case Seen of
-        true ->
-            Fixed;
-        false ->
-            [First | Rest] = Fixed,
-            [
-                [{rename, maps:get(rename, Names), maps:get(renamed, Names)} | tl(First)]
-                | Rest
-            ]
+    Next = Acc#{
+        rand => Rand3,
+        saved => [Op || element(1, Op) =:= save] ++ Saved,
+        renames => Renames orelse element(1, Op) =:= rename
+    },
+    case Interrupt of
+        1 -> {{interrupt, submitted, Op}, Next};
+        2 -> {{interrupt, before, Op}, Next};
+        3 -> {{interrupt, 'after', Op}, Next};
+        _ -> {Op, Next}
     end.
+
+method_removal({save, Class, Selector}) -> {remove, Class, Selector}.
+
+%% The ops of all scripts, without their interrupts.
+ops(Scripts) ->
+    [plain(Op) || Op <- lists:append(Scripts)].
+
+plain({interrupt, _When, Op}) -> Op;
+plain(Op) -> Op.
 
 %%% Running
 
@@ -327,6 +353,23 @@ race(Scripts, Names, Paths, State) ->
 
 %% The op, with what it answered: `{Op, ok | {error, Reason}}`. A raise is an
 %% outcome (a structured refusal), not a failure of the harness.
+run_op({interrupt, When, Op}, Names, Paths, State) ->
+    {Op, run_interrupted(When, fun() -> run_op(Op, Names, Paths, State) end)};
+run_op({remove, Class, Selector} = Op, _Names, _Paths, _State) ->
+    Result = guarded(fun() ->
+        case beamtalk_class_registry:resolve_class_object(list_to_atom(Class)) of
+            undefined ->
+                {error, class_not_found};
+            Object ->
+                {ok, beamtalk_class_refactor:classRemoveSelector(Object, list_to_atom(Selector))}
+        end
+    end),
+    {Op, answer(Result)};
+run_op({remove_class, Class} = Op, _Names, _Paths, _State) ->
+    Result = guarded(fun() ->
+        {ok, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(list_to_atom(Class))}
+    end),
+    {Op, answer(Result)};
 run_op({save, Class, Selector} = Op, _Names, _Paths, State) ->
     Result = beamtalk_repl_loader_methods:install_method(
         list_to_binary(Class),
@@ -374,10 +417,59 @@ run_op({register, ClassName} = Op, Names, _Paths, _State) ->
     end),
     {Op, answer(Result)}.
 
-path_of(Class, #{a := A, b := B, ref := Ref}, Paths) ->
+%% Run `Fun` as an eval that is interrupted: ask what became of its edit, then kill it. What
+%% counts is that answer: `ok` for an edit that was committed. An edit that was over before the
+%% interrupt has its own.
+run_interrupted(When, Fun) ->
+    Self = self(),
+    {Worker, Mon} = spawn_monitor(fun() -> Self ! {answer, self(), Fun()} end),
+    Verdict = interrupt(When, Worker),
+    exit(Worker, kill),
+    receive
+        {'DOWN', Mon, process, Worker, _} -> ok
+    end,
+    %% The job goes on without its caller. This edit runs after it.
+    {ok, over} = beamtalk_workspace_edit_executor:run(#{keys => []}, fun() -> over end),
+    receive
+        {answer, Worker, {_Op, Answer}} when Verdict =:= none -> Answer;
+        {answer, Worker, _} -> verdict(Verdict)
+    after 0 -> verdict(Verdict)
+    end.
+
+verdict(committed) -> ok;
+verdict(cancelled) -> {error, cancelled}.
+
+%% Interrupt the worker's edit at `When`. The scheduler may be late, and the answer says what
+%% became of the edit. `none`: it is over.
+interrupt(When, Worker) ->
+    case reached(When, Worker) andalso beamtalk_workspace_install_job:interrupt(Worker) of
+        Verdict when Verdict =:= cancelled; Verdict =:= committed ->
+            Verdict;
+        _ ->
+            case is_process_alive(Worker) of
+                true ->
+                    erlang:yield(),
+                    interrupt(When, Worker);
+                false ->
+                    none
+            end
+    end.
+
+reached(submitted, _Worker) ->
+    true;
+reached(When, Worker) ->
+    %% White-box: only the job knows that it runs and when it has claimed, and asking it with `interrupt/1` cancels.
+    case ets:lookup(beamtalk_install_job_commits, Worker) of
+        [{Worker, _Job, committed}] -> true;
+        [{Worker, Job, pending}] -> When =:= before andalso is_pid(Job);
+        _ -> false
+    end.
+
+path_of(Class, #{a := A, b := B, gone := Gone, ref := Ref}, Paths) ->
     case Class of
         A -> maps:get(a, Paths);
         B -> maps:get(b, Paths);
+        Gone -> maps:get(gone, Paths);
         Ref -> maps:get(ref, Paths)
     end.
 
@@ -418,9 +510,10 @@ check(Seed, Names, Scripts, Results) ->
     ),
     ?assertEqual(ok, probe_executor(Seed)),
     check_classes(Names, Scripts, RenameDone),
+    check_removals(Names, Succeeded),
     check_protocol(Names),
     check_registrations(Ops),
-    check_changelog(Succeeded, Names).
+    check_changelog(Ops, Names).
 
 %% The executor has nothing queued and runs the next edit at once.
 probe_executor(_Seed) ->
@@ -432,11 +525,12 @@ probe_executor(_Seed) ->
 
 %% Class table <-> stored source <-> live methods, for every class of the scenario.
 check_classes(Names, Scripts, RenameDone) ->
-    #{a := A, b := B, rename := R, renamed := Renamed, ref := Ref, user := U} = Names,
+    #{a := A, b := B, gone := Gone, rename := R, renamed := Renamed, ref := Ref, user := U} =
+        Names,
     Selectors = lists:usort(
         ["base", "make"] ++
-            [S || {save, _, S} <- lists:append(Scripts)] ++
-            [S || {load, _, S} <- lists:append(Scripts)]
+            [S || {save, _, S} <- ops(Scripts)] ++
+            [S || {load, _, S} <- ops(Scripts)]
     ),
     {RLive, RGone} =
         case RenameDone of
@@ -445,11 +539,54 @@ check_classes(Names, Scripts, RenameDone) ->
         end,
     lists:foreach(fun(Class) -> check_class(Class, Selectors) end, [A, B, RLive, Ref]),
     %% The name a rename left is neither live nor has stored source.
-    ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(RGone))),
-    ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(RGone))),
+    check_gone(RGone),
+    case beamtalk_class_registry:class_exists(list_to_atom(Gone)) of
+        true ->
+            check_class(Gone, Selectors);
+        false ->
+            check_gone(Gone),
+            ?assertEqual({Gone, false}, {Gone, erlang:module_loaded(maps:get(gone_module, Names))})
+    end,
     %% The user of the protocol is live and has source.
     ?assert(beamtalk_class_registry:class_exists(list_to_atom(U))),
     ?assertNotEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(U))).
+
+check_gone(Class) ->
+    ?assertEqual(
+        {Class, false, undefined},
+        {
+            Class,
+            beamtalk_class_registry:class_exists(list_to_atom(Class)),
+            beamtalk_workspace_meta:get_class_source(list_to_binary(Class))
+        }
+    ).
+
+%% A removal that landed: the method is gone, since nothing else defines its selector and it
+%% was saved once, before. The class is gone if no load brought it back.
+check_removals(#{gone := Gone, rename := R, renamed := Renamed}, Succeeded) ->
+    lists:foreach(
+        fun({Class, Selector}) ->
+            Live = [
+                C
+             || C <- [Class] ++ [Renamed || Class =:= R],
+                beamtalk_class_registry:class_exists(list_to_atom(C)),
+                is_map(
+                    beamtalk_object_class_read:compiled_method_safe(
+                        list_to_atom(C), instance, list_to_atom(Selector)
+                    )
+                )
+            ],
+            ?assertEqual({removed, Class, Selector, []}, {removed, Class, Selector, Live})
+        end,
+        [{Class, Selector} || {remove, Class, Selector} <- Succeeded]
+    ),
+    Removed = lists:member({remove_class, Gone}, Succeeded),
+    Loaded = [Op || {load, Class, _} = Op <- Succeeded, Class =:= Gone] =/= [],
+    case {Removed, Loaded} of
+        {true, false} -> check_gone(Gone);
+        {false, _} -> ?assert(beamtalk_class_registry:class_exists(list_to_atom(Gone)));
+        {true, true} -> ok
+    end.
 
 check_class(Class, Selectors) ->
     ClassName = list_to_atom(Class),
@@ -515,49 +652,56 @@ check_registrations(Ops) ->
         Ops
     ).
 
-%% Sequence numbers are unique and increasing, and every successful save and the
-%% successful rename has an entry.
-check_changelog(Succeeded, #{rename := R, renamed := Renamed}) ->
+%% Sequence numbers are unique and increasing, and the entries are those of the edits that landed.
+check_changelog(Ops, #{gone := Gone, rename := R, renamed := Renamed}) ->
     Entries = beamtalk_workspace_changelog:entries(),
     Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Entries],
     ?assertEqual(lists:usort(Seqs), Seqs),
-    Saved = [
-        {Class, Selector}
-     || {save, Class, Selector} <- Succeeded
-    ],
+    Of = fun(Class, Selector, Among) ->
+        Classes = [list_to_binary(Class)] ++ [list_to_binary(Renamed) || Class =:= R],
+        [
+            beamtalk_workspace_changelog:entry_kind(E)
+         || E <- Among,
+            lists:member(beamtalk_workspace_changelog:entry_class(E), Classes),
+            to_binary(beamtalk_workspace_changelog:entry_selector(E)) =:= list_to_binary(Selector)
+        ]
+    end,
+    Pending = beamtalk_workspace_changelog:active_entries(),
     lists:foreach(
-        fun({Class, Selector}) ->
-            Classes = [list_to_binary(Class)] ++ [list_to_binary(Renamed) || Class =:= R],
-            Found = [
-                E
-             || E <- Entries,
-                lists:member(beamtalk_workspace_changelog:entry_class(E), Classes),
-                to_binary(beamtalk_workspace_changelog:entry_selector(E)) =:=
-                    list_to_binary(Selector)
-            ],
-            ?assertNotEqual({Class, Selector, []}, {Class, Selector, Found})
+        fun
+            ({{save, Class, Selector} = Op, Answer}) ->
+                Expected = lists:duplicate(landed(Answer), instance),
+                ?assertEqual({Op, Expected}, {Op, Of(Class, Selector, Entries)});
+            ({{remove, Class, Selector} = Op, ok}) ->
+                ?assertEqual({Op, []}, {Op, Of(Class, Selector, Pending)});
+            (_) ->
+                ok
         end,
-        Saved
+        Ops
     ),
-    case [Op || {rename, _, _} = Op <- Succeeded] of
-        [] ->
-            ok;
-        _ ->
-            Kinds = [beamtalk_workspace_changelog:entry_kind(E) || E <- Entries],
-            ?assert(lists:member('rename-class', Kinds))
-    end.
+    ?assertEqual(
+        {remove_class, lists:sum([landed(Answer) || {{remove_class, _}, Answer} <- Ops])},
+        {remove_class, length(of_kind('remove-class', Gone, Entries))}
+    ),
+    ?assertEqual(
+        {rename, lists:sum([landed(Answer) || {{rename, _, _}, Answer} <- Ops])},
+        {rename,
+            length(
+                of_kind('rename-class', R, Entries) ++ of_kind('rename-class', Renamed, Entries)
+            )}
+    ).
+
+landed(ok) -> 1;
+landed({error, _}) -> 0.
+
+of_kind(Kind, Class, Entries) ->
+    [
+        E
+     || E <- Entries,
+        beamtalk_workspace_changelog:entry_kind(E) =:= Kind,
+        beamtalk_workspace_changelog:entry_class(E) =:= list_to_binary(Class)
+    ].
 
 to_binary(undefined) -> <<>>;
 to_binary(Value) when is_atom(Value) -> atom_to_binary(Value, utf8);
 to_binary(Value) when is_binary(Value) -> Value.
-
-cleanup(Names) ->
-    #{a := A, b := B, rename := R, renamed := Renamed, ref := Ref, user := U, tag := Tag} = Names,
-    Built = [
-        atom_to_list(N)
-     || N <- live_class_names(), lists:prefix(Tag ++ "Built", atom_to_list(N))
-    ],
-    lists:foreach(
-        fun(Class) -> stop_class(list_to_atom(Class)) end,
-        [A, B, R, Renamed, Ref, U | Built]
-    ).

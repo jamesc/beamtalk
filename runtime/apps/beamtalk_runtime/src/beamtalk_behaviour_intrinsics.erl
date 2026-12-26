@@ -1308,8 +1308,8 @@ remove_from_system_locked(ClassName, Author) ->
 
 -doc """
 The removal of a class: the safety checks, the stop of its actors and constructor owners, the
-drop of its row, the unload of its BEAM module, and then the purge of the registries and the
-notification of the workspace, so a failed unload notifies nobody.
+drop of its row, the unload of its BEAM module, and then the purge of the registries, the
+notification of the workspace and the ChangeLog entry (`finish_removal/3`).
 
 A define that brings the class back meanwhile does not win (a define does not take the class
 edit lock): the removal runs again on it (BT-6493), under the removal mark that the first pass
@@ -1357,29 +1357,15 @@ remove_class(ClassName, RunsIn, Author) ->
             {error, timeout} ->
                 beamtalk_refactor_support:raise_constructor_running(ClassName, removeFromSystem)
         end,
-        case beamtalk_class_registrar:remove(ClassName) of
-            {error, Reason} ->
-                %% Nothing is unloaded, and the user can remove the class again.
-                beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
-            gone ->
-                beamtalk_refactor_support:raise_class_not_found(ClassName);
-            ok ->
-                %% From here on a read that overlapped the removal answers the class gone; a
-                %% removal that raised before this point removed nothing (BT-6518).
-                ok = beamtalk_class_removal:row_dropped(ClassName),
-                ok = unload_module(ClassName, Module),
-                case beamtalk_class_registry:class_exists(ClassName) of
-                    true ->
-                        retry;
-                    false ->
-                        %% Purge every derived registry (xref, protocol registry,
-                        %% compiler cache, workspace class_sources), then notify the
-                        %% workspace and REPL.
-                        ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
-                        ok = publish_class_removed(ClassName, Module),
-                        record_removal(ClassNameBin, RemovalSnapshot, Author)
-                end
-        end
+        beamtalk_workspace_callback:commit_class_removal(
+            ClassName,
+            fun() -> drop_class_row(ClassName) end,
+            fun(Log) ->
+                finish_removal(ClassName, Module, fun() ->
+                    Log =:= record andalso record_removal(ClassNameBin, RemovalSnapshot, Author)
+                end)
+            end
+        )
     of
         %% BT-6497: the rerun holds this removal's mark, so a waiter
         %% (`beamtalk_class_removal:await/1`) never sees the class unmarked between passes.
@@ -1388,9 +1374,62 @@ remove_class(ClassName, RunsIn, Author) ->
         %% One frame per pass is accepted; a pass only repeats while a define keeps
         %% reviving the class.
         retry -> remove_from_system_locked(ClassName, Author);
-        Seq -> Seq
+        {removed, Seq, ok} -> Seq;
+        {removed, _Seq, {not_unloaded, Error}} -> beamtalk_error:raise(Error)
     after
         beamtalk_class_removal:unmark(ClassName)
+    end.
+
+-spec drop_class_row(atom()) -> ok.
+drop_class_row(ClassName) ->
+    case beamtalk_class_registrar:remove(ClassName) of
+        ok ->
+            ok;
+        {error, Reason} ->
+            %% Nothing is unloaded, and the user can remove the class again.
+            beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
+        gone ->
+            beamtalk_refactor_support:raise_class_not_found(ClassName)
+    end.
+
+-doc """
+The removal of a class from the drop of its row on. It runs again in another process if the edit
+is ended half-way (`beamtalk_workspace_callback:commit_class_removal/3`), so each step may be
+done twice, and `Record` decides for the ChangeLog entry.
+
+A module that cannot be unloaded, because a process still runs its code, does not stop it: the
+class is gone, so its stored source and the ChangeLog must say so too (BT-7208).
+""".
+-spec finish_removal(atom(), atom(), fun(() -> Seq)) ->
+    retry | {removed, Seq, ok | {not_unloaded, #beamtalk_error{}}}.
+finish_removal(ClassName, Module, Record) ->
+    %% From here on a read that overlapped the removal answers the class gone; a
+    %% removal that raised before this point removed nothing (BT-6518).
+    ok = beamtalk_class_removal:row_dropped(ClassName),
+    Unloaded = unload_removed(ClassName, Module),
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true ->
+            retry;
+        false ->
+            %% Purge every derived registry (xref, protocol registry,
+            %% compiler cache, workspace class_sources), then notify the
+            %% workspace and REPL.
+            ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
+            ok = publish_class_removed(ClassName, Module),
+            {removed, Record(), Unloaded}
+    end.
+
+-spec unload_removed(atom(), atom()) -> ok | {not_unloaded, #beamtalk_error{}}.
+unload_removed(ClassName, Module) ->
+    try
+        unload_module(ClassName, Module)
+    catch
+        error:#{error := #beamtalk_error{} = Error} ->
+            {not_unloaded,
+                beamtalk_error:with_hint(
+                    Error,
+                    <<"The class is removed. A process still runs one of its methods, so its code stays loaded until that process ends.">>
+                )}
     end.
 
 -spec record_removal(binary(), map(), remover()) -> non_neg_integer() | undefined.

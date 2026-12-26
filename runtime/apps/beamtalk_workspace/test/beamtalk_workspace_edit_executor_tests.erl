@@ -829,7 +829,7 @@ installer(Test, Recover) ->
             classes => [],
             md5 => lists:module_info(md5),
             sources => [],
-            log => #{emit => Recover, class => <<"Foo">>, kind => 'class-def'}
+            log => #{emit => Recover, class => <<"Foo">>}
         },
         Id = beamtalk_workspace_install_journal:open(Step),
         ok = beamtalk_workspace_install_journal:mark(Id, stored),

@@ -77,7 +77,7 @@ entry must go. This is a deliberate broadening of the ADR's explicit
 "clears on `Workspace changes revert:`" bullet: a revert re-installs a
 method through the exact same install path as any other patch (`do_revert/2`
 -> `install_revert_patch/4` / `revert_removal/3` -> `load_recompiled_method/8`
-/ `remove_method/3`), so covering "any install clears that class's own
+/ `remove_method/4`), so covering "any install clears that class's own
 findings" satisfies the revert case as a special instance, with no bespoke
 revert-specific hook, and also closes the same gap for a plain hand-edit
 that fixes what a reload broke.

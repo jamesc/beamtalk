@@ -579,7 +579,7 @@ live_redefinition_of_a_deeply_transitive_alias_triggers_recheck_test_() ->
 %% sibling of `compile_method_patch_registers_alias_dependency_test_` above.
 %%
 %% Unlike a class, a protocol has no live source tracked in
-%% `beamtalk_workspace_meta` (`load_protocol_module/3` never calls
+%% `beamtalk_workspace_meta` (`load_protocol_module/4` never calls
 %% `set_class_source/2` — only classes do), so `trigger_alias_change/1`'s
 %% re-check of the protocol as an owner degrades to `skipped` (no source to
 %% recompile against) rather than `ok`. That's a separate, larger gap

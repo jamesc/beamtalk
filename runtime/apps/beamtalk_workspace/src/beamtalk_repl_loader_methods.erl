@@ -19,7 +19,7 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     maybe_autoflush/1,
     install_method/8,
     install_method/9,
-    remove_method/3,
+    remove_method/4,
     restore_class_source/2,
     check_class_source/3,
     with_method/5,
@@ -595,25 +595,30 @@ span is resolved against the class's CURRENT in-memory merged source, spliced ou
 and the remaining class source is recompiled + hot-reloaded. Returns
 `{ok, ClassNameBin}` on success or `{error, Reason}` if the class source is
 unavailable, the selector cannot be located, or the recompile/reload fails (the
-live image is unchanged in the error cases). The removal does NOT itself emit a
-ChangeEntry — the caller curtails the original add entry separately (a
-`revert:`-of-an-add), or, for `removeSelector:` (ADR 0112 Phase 3),
-calls `emit_remove_change_entry/6` afterward.
+live image is unchanged in the error cases).
+
+With an author the edit writes a `'remove-method'` ChangeLog entry (`removeSelector:`,
+ADR 0112 Phase 3), so a removal that lands is recorded whatever happens to its caller
+(BT-7208). `unlogged` is for the revert of an add, which retires the add's entry instead.
 """.
--spec remove_method(binary(), atom() | binary(), instance | class) ->
-    {ok, binary()} | {error, term()}.
-remove_method(ClassNameBin, Selector, Side) ->
+-spec remove_method(
+    binary(),
+    atom() | binary(),
+    instance | class,
+    beamtalk_refactor_support:author() | unlogged
+) -> {ok, binary()} | {error, term()}.
+remove_method(ClassNameBin, Selector, Side, Author) ->
     SelectorBin = ?ENTRIES:method_selector_binary(Selector),
     case beamtalk_repl_loader_protocol:is_protocol_name(ClassNameBin) of
         true ->
             beamtalk_repl_loader_protocol:remove_protocol_provision(
-                ClassNameBin, SelectorBin, Side
+                ClassNameBin, SelectorBin, Side, Author
             );
         false ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
             beamtalk_repl_loader_support:edit_module_classes(
                 [ClassNameBin],
-                fun() -> remove_class_method(ClassNameBin, SelectorBin, Side) end,
+                fun() -> remove_class_method(ClassNameBin, SelectorBin, Side, Author) end,
                 fun(Busy) -> {error, Busy} end
             )
     end.
@@ -675,9 +680,10 @@ module_target(ClassNameBin, {_Module, undefined}) ->
 module_target(_ClassNameBin, {Module, File}) ->
     {Module, beamtalk_native_text:to_native(File)}.
 
--spec remove_class_method(binary(), binary(), instance | class) ->
-    {ok, binary()} | {error, term()}.
-remove_class_method(ClassNameBin, SelectorBin, Side) ->
+-spec remove_class_method(
+    binary(), binary(), instance | class, beamtalk_refactor_support:author() | unlogged
+) -> {ok, binary()} | {error, term()}.
+remove_class_method(ClassNameBin, SelectorBin, Side, Author) ->
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
         undefined ->
             {error,
@@ -700,11 +706,25 @@ remove_class_method(ClassNameBin, SelectorBin, Side) ->
                     %% still seeds the method's pre-removal signature from
                     %% __beamtalk_meta/0 rather than the just-recompiled module,
                     %% which no longer has this selector at all). Rolled back
-                    %% below if the recompile fails, so a failed removal never
-                    %% poisons the store with a removal that didn't happen.
+                    %% if the recompile fails or the install stops before the
+                    %% load, so a failed removal never poisons the store with a
+                    %% removal that didn't happen.
                     RemovalCapture = capture_signature_removal(ClassNameBin, SelectorBin, Side),
+                    Undo = fun() ->
+                        beamtalk_repl_loader_recheck:rollback_signature_generation(
+                            ClassNameBin, SelectorBin, Side, RemovalCapture
+                        )
+                    end,
+                    Record = #{
+                        undo => Undo,
+                        log => #{
+                            emit => ?ENTRIES:removal_log(ClassNameBin, SelectorBin, Side, Author),
+                            class => ClassNameBin
+                        }
+                    },
                     NewSourceBin = splice_out_span(ClassSourceBin, Span),
-                    case reload_class_source(ClassNameBin, NewSourceBin) of
+                    Target = beamtalk_repl_loader_support:patch_module_target(ClassNameBin),
+                    case reload_class_source(ClassNameBin, NewSourceBin, Target, Record) of
                         {ok, _} = Ok ->
                             %% ADR 0105 Phase 1: the removal is
                             %% live — re-check known dependents (mirrors the
@@ -722,9 +742,7 @@ remove_class_method(ClassNameBin, SelectorBin, Side) ->
                             ),
                             Ok;
                         {error, _} = Error ->
-                            beamtalk_repl_loader_recheck:rollback_signature_generation(
-                                ClassNameBin, SelectorBin, Side, RemovalCapture
-                            ),
+                            ok = Undo(),
                             Error
                     end;
                 {error, Reason, Msg} ->
@@ -765,20 +783,24 @@ capture_signature_removal(ClassNameBin, SelectorBin, Side) ->
 %% class's package-qualified module name and on-disk source path so it stays a
 %% project class. Updates the workspace_meta class-source cache so subsequent
 %% patches resolve against the new source.
--spec reload_class_source(binary(), binary()) -> {ok, binary()} | {error, term()}.
-reload_class_source(ClassNameBin, NewSourceBin) ->
-    reload_class_source(
-        ClassNameBin, NewSourceBin, beamtalk_repl_loader_support:patch_module_target(ClassNameBin)
-    ).
-
 -spec reload_class_source(binary(), binary(), {binary() | undefined, string() | undefined}) ->
     {ok, binary()} | {error, term()}.
-reload_class_source(ClassNameBin, NewSourceBin, {ModuleNameOverride, SourcePath}) ->
+reload_class_source(ClassNameBin, NewSourceBin, Target) ->
+    reload_class_source(ClassNameBin, NewSourceBin, Target, #{}).
+
+%% `Record`: what the install does beyond the class (`install_reload_result/2`).
+-spec reload_class_source(
+    binary(),
+    binary(),
+    {binary() | undefined, string() | undefined},
+    beamtalk_repl_loader_reload:install_record()
+) -> {ok, binary()} | {error, term()}.
+reload_class_source(ClassNameBin, NewSourceBin, {ModuleNameOverride, SourcePath}, Record) ->
     LoadPath = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
     NewSourceStr = unicode:characters_to_list(NewSourceBin),
     case
         beamtalk_repl_loader_reload:reload_compile_and_load(
-            NewSourceStr, LoadPath, ModuleNameOverride, undefined
+            NewSourceStr, LoadPath, ModuleNameOverride, undefined, #{install_record => Record}
         )
     of
         {ok, ClassNames} ->

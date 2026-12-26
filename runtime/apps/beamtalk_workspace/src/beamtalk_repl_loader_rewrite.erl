@@ -25,7 +25,7 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
 
 -export([
     %% ADR 0114: the shared multi-site rewrite mechanism —
-    %% generalizes `beamtalk_repl_loader_methods:remove_method/3` for
+    %% generalizes `beamtalk_repl_loader_methods:remove_method/4` for
     %% `renameTo:`/`renameSelector:to:` to call with different site lists. See
     %% rewrite_sites/2's doc for the in-memory atomicity protocol.
     rewrite_sites/2,
@@ -63,7 +63,7 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
 %% One site a multi-site rewrite must touch: `Class`'s CURRENT
 %% `beamtalk_workspace_meta:get_class_source/1` text has `NewText` spliced in
 %% at `Span` (the same "current in-memory merged source" convention
-%% `remove_method/3` already uses for its own single-site span — NOT
+%% `remove_method/4` already uses for its own single-site span — NOT
 %% necessarily the on-disk byte offsets; resolving a site's span against
 %% whatever source a caller's site-discovery step used is that step's own
 %% responsibility, out of scope here).
@@ -118,7 +118,7 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
 
 -doc """
 Rewrite a definition site plus N reference/sender sites transactionally, in
-memory, generalizing `remove_method/3`'s single-site splice+recompile+
+memory, generalizing `remove_method/4`'s single-site splice+recompile+
 hot-reload for the multi-site case ADR 0114's `renameTo:`/
 `renameSelector:to:` both need (not yet built — this is the
 shared mechanism both will call with different, already-computed site lists;
@@ -154,7 +154,7 @@ function's answer, per the ADR's own steer:
 2. **Validate every class-group's rewritten source FIRST — a pure,
    non-mutating pass.** Each group's post-splice source is compiled via
    `compile_reload_source/4` (the same `beamtalk_repl_compiler:compile_file/4`
-   + `verify_class_present/3` step `reload_compile_and_load/4` already runs
+   + `verify_class_present/3` step `reload_compile_and_load/5` already runs
    for the single-site case) but NEVER installed at this stage — no
    `code:load_binary/3`, no `activate_module/4`, nothing observable to any
    other process. If ANY group fails to compile, `rewrite_sites/2` returns
@@ -237,7 +237,7 @@ compiled class's `referenced_aliases` into `beamtalk_alias_xref`
 A class-group that validates but is never installed (because an earlier or
 later group in the same batch failed validation) can therefore still leave a
 stale alias-xref registration behind. This is not a regression this protocol
-introduces — `reload_compile_and_load/4`'s existing single-site path already
+introduces — `reload_compile_and_load/5`'s existing single-site path already
 has this exact property today (compile-time alias registration happens
 before the install half runs) — so generalizing to N sites does not make it
 qualitatively worse. Fixing it is `beamtalk_alias_xref` bookkeeping
@@ -247,7 +247,7 @@ to design.
 ## What this function does NOT do
 
 No ChangeLog entry (see `emit_rewrite_change_entry/2`, a separate best-effort
-call mirroring `emit_remove_change_entry/6`'s placement after `remove_method/3`)
+call mirroring `emit_remove_change_entry/6`'s placement after `remove_method/4`)
 and no `beamtalk_class_lifecycle`-style purge of a class's OLD registered
 name — that only applies when a rename changes what name a class is
 registered under, which is `renameTo:`'s own concern (out of scope: this

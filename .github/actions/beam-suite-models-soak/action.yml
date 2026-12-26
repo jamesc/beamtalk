@@ -55,6 +55,13 @@ runs:
         if [ -n "$SEED" ]; then export BT_MODEL_SEED="$SEED"; fi
         timeout --kill-after=60s "${SOAK_TIMEOUT_MINUTES}m" just test-models-soak
 
+    # BT-7208: about 2 minutes on a 4-core machine; the timeout is the most that it may cost a night. Runs after a
+    # failed model soak too: neither depends on the other.
+    - name: Edit soak (new corpus scenarios, every job kill, OTP ${{ inputs.otp }})
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: timeout --kill-after=10s 5m just test-edits-soak
+
     - name: Upload model counterexamples
       if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
