@@ -38,8 +38,9 @@ onto Beamtalk.
   - concurrency;
   - resource exhaustion and corrupt or read-only state.
 - **Performance gates.** Each benchmark runs 2 warmup and 5 measured iterations,
-  reports p50, p75 and p95, and gates on the ratio to the previous stable
-  release, measured in the same job (amended 2026-12-26, BT-5407).
+  reports p50, p75 and p95, and gates on p75 against a user-experience threshold
+  scaled by a CI slowness multiplier. (Beamtalk replaced this gate on
+  2026-12-26, BT-5407.)
 - **Governance.** The UAT repository's `CLAUDE.md` opens with "Tests are more
   accurate than the code under test." It also says: "Never weaken, relax, or
   update a test to match current behavior unless the user explicitly asks you to

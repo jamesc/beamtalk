@@ -81,7 +81,7 @@ The repository variable `RELEASE_PUBLISH_MODE` is the owner's kill switch. `scri
 The whole flow (`RELEASE_PUBLISH_MODE` is `promote`):
 
 1. **Pre-release.** A `v*` tag push builds every target and attaches it to a pre-release (above). Nothing is published, and the release is not `latest`.
-2. **uat.** `notify-uat` sends `beamtalk-artifact` to beamtalk-uat. uat's Gate run tests the exact attached bytes. When the run completes, uat's `handshake.yml` sends `repository_dispatch: uat-gate` back with `{tag, sha, version, assets, ide_image, result, run_id}`. `result` is `success`, `failure` or `inconclusive` (only infra-classed reds; uat re-runs the failed jobs once and sends a fresh dispatch). A cancelled Gate run sends nothing.
+2. **uat.** `notify-uat` sends `beamtalk-artifact` to beamtalk-uat. uat's Gate run tests the exact attached bytes. When the run completes, uat's `handshake.yml` sends `repository_dispatch: uat-gate` back with `{tag, sha, version, assets, ide_image, result, run_id}`. `result` is `success`, `failure` or `inconclusive` (infra-classed reds, where uat re-runs the failed jobs once and sends a fresh dispatch; or a `blocking` perf test with no ratio to the previous release, ADR 0154 amendment of 2026-12-26, which a re-run may not fix). A cancelled Gate run sends nothing.
 3. **Promote.** `promote.yml` runs on `uat-gate`. It ignores commit statuses (uat's `uat/release/<version>` status is display only) and never uses `GITHUB_SHA`. `bt-ci promote-verify` (`scripts/ci/ci_tool/promote_verify.py`) checks every claim in the payload and refuses unless **all** of these hold:
    - `result` is `success`;
    - the tag still resolves to `sha`, and its release is still a published pre-release;
