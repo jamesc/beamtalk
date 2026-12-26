@@ -72,6 +72,8 @@ Accepts a map with the following keys:
 
 Additional keys for compiled classes (ADR 0038 Phase 3):
   - `moduleName`   — atom: compiled Erlang module name (default: className)
+  - `superclassPackage` — binary: the package written before the superclass
+    (`json@Parser subclass: ...`), where the compiler did not know whose class it is
   - `classMethods` — map: class method specs (default: #{})
   - `methodSource`  — map: selector => binary source text (default: #{})
   - `classDoc`     — binary | none: class doc comment (default: none)
@@ -145,6 +147,7 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                     ),
                     Register = fun() ->
                         maybe
+                            ok ?= check_superclass_package(ClassInfo, BuilderState),
                             ok ?= check_superclass(ClassInfo, BuilderState),
                             ok ?= check_sealed_methods(ClassInfo, BuilderState),
                             {ok, _} ?= do_register(ClassName, ClassInfo),
@@ -189,6 +192,29 @@ forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
             _ -> old_source
         end,
     beamtalk_class_lifecycle:class_source_replaced(ClassName, CompilerKnows).
+
+%% BT-7134: `json@Late subclass: X` names a class of `json` only, as `json@Late new` does. The
+%% error is also parked for the loaders: inside `-on_load` the code server reports only that it
+%% failed. A superclass that is not there yet passes.
+-spec check_superclass_package(map(), map()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_package(#{name := ClassName, superclass := Superclass}, #{
+    superclassPackage := Package
+}) ->
+    %% The registration takes the class that a renamed one is now.
+    Current =
+        case beamtalk_class_registry:current_name(Superclass) of
+            {ok, Name} -> Name;
+            not_found -> Superclass
+        end,
+    try
+        beamtalk_class_dispatch:require_class_of_package(Package, Current, undefined)
+    catch
+        error:#{error := #beamtalk_error{} = Error} ->
+            ok = beamtalk_class_registry:record_pending_load_error(ClassName, Error),
+            {error, Error}
+    end;
+check_superclass_package(_ClassInfo, _BuilderState) ->
+    ok.
 
 %% The check that the compiler makes for a class with a source (BT-7100): a class that is there
 %% already is not moved below a missing one. (A new class may name a superclass that comes

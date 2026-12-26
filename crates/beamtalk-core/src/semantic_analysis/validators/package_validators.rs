@@ -90,9 +90,8 @@ fn other_package_error(
 
 /// The part of [`check_package_qualifiers`] that needs no package set, for a
 /// class defined at the prompt or in a file outside a package: a superclass
-/// that is another package's class (BT-7121). The superclass is settled when
-/// the class is compiled, so unlike a reference in an expression it has no
-/// run-time check behind it.
+/// that is another package's class (BT-7121). One whose package the compiler
+/// does not know is checked when the class is registered (BT-7134).
 pub fn check_superclass_packages(
     module: &Module,
     hierarchy: &ClassHierarchy,
