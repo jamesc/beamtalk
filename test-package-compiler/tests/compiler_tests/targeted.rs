@@ -445,7 +445,7 @@ fn self_send_open_actor(core: &Core) {
     );
     assert_lacks(
         bar,
-        "call 'self_send_open_actor':'foo'",
+        "call 'self_send_open_actor':'__method_foo'",
         "open-actor self-send is never a direct module call (subclass may override)",
     );
     assert_has(
@@ -1111,14 +1111,14 @@ fn typed_value_type(core: &Core) {
     ] {
         assert_has(
             attrs,
-            &format!("[{{{{'{selector}', {arity}}}, [{{'type', 0, 'fun',"),
+            &format!("[{{{{'__method_{selector}', {arity}}}, [{{'type', 0, 'fun',"),
             "a typed method has a spec keyed by selector/arity",
         );
         assert_has(attrs, ret, "the spec carries the declared return type");
     }
     assert_lacks(
         attrs,
-        "{{'printString', 1}",
+        "{{'__method_printString', 1}",
         "an untyped method has no spec",
     );
     assert_has(
@@ -2037,7 +2037,7 @@ fn annotated_local_vars(core: &Core) {
     );
     assert_has(
         attrs,
-        "[{{'eventId', 1}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'map', 'any'}]}, {'type', 0, 'integer', []}]}]}]",
+        "[{{'__method_eventId', 1}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'map', 'any'}]}, {'type', 0, 'integer', []}]}]}]",
         "the typed `eventId -> Integer` accessor has an integer-returning spec",
     );
     assert_has(
@@ -2141,9 +2141,9 @@ fn stdlib_dictionary(core: &Core) {
         dispatch,
         &[
             "<'size'> when 'true' ->",
-            "call 'stdlib_class_dictionary':'size'(Self)",
+            "call 'stdlib_class_dictionary':'__method_size'(Self)",
             "<'at:'> when 'true' ->",
-            "call 'stdlib_class_dictionary':'at:'(Self, DispArg0)",
+            "call 'stdlib_class_dictionary':'__method_at:'(Self, DispArg0)",
         ],
         "dispatch/3 maps each primitive selector to a direct module call",
     );
@@ -2192,7 +2192,7 @@ fn stdlib_list(case: &str, core: &Core) {
         assert_has(
             attrs,
             &format!(
-                "[{{{{'{selector}', 2}}, [{{'type', 0, 'fun', [{{'type', 0, 'product', [{{'type', 0, 'map', 'any'}}, {{'type', 0, 'any', []}}]}}, {{'atom', 0, 'nil'}}]}}]}}]"
+                "[{{{{'__method_{selector}', 2}}, [{{'type', 0, 'fun', [{{'type', 0, 'product', [{{'type', 0, 'map', 'any'}}, {{'type', 0, 'any', []}}]}}, {{'atom', 0, 'nil'}}]}}]}}]"
             ),
             "a method returning nil by fallthrough has a nil spec",
         );

@@ -2,34 +2,34 @@
 source: test-package-compiler/tests/compiler_tests.rs
 expression: function
 ---
-== 'oneLocal:'/2
-'oneLocal:'/2 = fun (Self, _coll@1) ->
+== '__method_oneLocal:'/2
+'__method_oneLocal:'/2 = fun (Self, _coll@1) ->
     let Sum@ = 0 in
 let _temp@3 = _coll@1 in let _temp@4 = case call 'erlang':'is_list'(_temp@3) of <'true'> when 'true' -> _temp@3 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@3) end in let _temp@5 = fun (Each@, _AccSt@2) -> let Sum@ = _AccSt@2 in let _Sum@13 = let _BinLeft@6 = Sum@ in let _BinRight@7 = Each@ in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@6, _BinRight@7) of <_BinCoerceTry@8> -> _BinCoerceTry@8 catch <_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11> -> case {_BinCoerceType@9, _BinCoerceError@10} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@7) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@7, 'plusFromNumber:', [_BinLeft@6], '+') end <_BinCoerceOther@12> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '+', [_BinRight@7]) end in _Sum@13 in let _FoldResult@14 = call 'lists':'foldl'(_temp@5, Sum@, _temp@4) in let Sum@ = _FoldResult@14 in     Sum@
 
 
 
-== 'readsField:'/2
-'readsField:'/2 = fun (Self, _coll@15) ->
+== '__method_readsField:'/2
+'__method_readsField:'/2 = fun (Self, _coll@15) ->
 case Self of
     <~{'base' := _Slot@16}~> when 'true' ->
             let Sum@ = 0 in
 let _temp@18 = _coll@15 in let _temp@19 = case call 'erlang':'is_list'(_temp@18) of <'true'> when 'true' -> _temp@18 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@18) end in let _temp@20 = fun (Each@, _AccSt@17) -> let Sum@ = _AccSt@17 in let _Sum@28 = let _BinLeft@21 = Sum@ in let _BinRight@22 = _Slot@16 in case call 'erlang':'is_number'(_BinLeft@21) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@21, _BinRight@22) of <_BinCoerceTry@23> -> _BinCoerceTry@23 catch <_BinCoerceType@24, _BinCoerceError@25, _BinCoerceStack@26> -> case {_BinCoerceType@24, _BinCoerceError@25} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@22) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@24, _BinCoerceError@25, _BinCoerceStack@26) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@22, 'plusFromNumber:', [_BinLeft@21], '+') end <_BinCoerceOther@27> when 'true' -> primop 'raw_raise'(_BinCoerceType@24, _BinCoerceError@25, _BinCoerceStack@26) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@21, '+', [_BinRight@22]) end in _Sum@28 in let _FoldResult@29 = call 'lists':'foldl'(_temp@20, Sum@, _temp@19) in let Sum@ = _FoldResult@29 in     Sum@
     <_> when 'true' ->
         let _Completed@30 = call 'beamtalk_value_shape':'complete'(Self, ['base']) in
-        apply 'readsField:'/2(_Completed@30, _coll@15)
+        apply '__method_readsField:'/2(_Completed@30, _coll@15)
 
 
-== 'twoLocals:'/2
-'twoLocals:'/2 = fun (Self, _coll@31) ->
+== '__method_twoLocals:'/2
+'__method_twoLocals:'/2 = fun (Self, _coll@31) ->
     let Sum@ = 0 in
     let Count@ = 0 in
 let _temp@33 = _coll@31 in let _temp@34 = case call 'erlang':'is_list'(_temp@33) of <'true'> when 'true' -> _temp@33 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@33) end in let _temp@35 = fun (Each@, _AccSt@32) -> let Count@ = ( call 'erlang':'element'(1, _AccSt@32) -| ['compiler_generated'] ) in let Sum@ = ( call 'erlang':'element'(2, _AccSt@32) -| ['compiler_generated'] ) in let _Sum@43 = let _BinLeft@36 = Sum@ in let _BinRight@37 = Each@ in case call 'erlang':'is_number'(_BinLeft@36) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@36, _BinRight@37) of <_BinCoerceTry@38> -> _BinCoerceTry@38 catch <_BinCoerceType@39, _BinCoerceError@40, _BinCoerceStack@41> -> case {_BinCoerceType@39, _BinCoerceError@40} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@37) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@39, _BinCoerceError@40, _BinCoerceStack@41) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@37, 'plusFromNumber:', [_BinLeft@36], '+') end <_BinCoerceOther@42> when 'true' -> primop 'raw_raise'(_BinCoerceType@39, _BinCoerceError@40, _BinCoerceStack@41) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@36, '+', [_BinRight@37]) end in let _Count@46 = let _BinLeft@44 = Count@ in let _BinRight@45 = 1 in case call 'erlang':'is_number'(_BinLeft@44) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@44, _BinRight@45) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@44, '+', [_BinRight@45]) end in {_Count@46, _Sum@43} in let _FoldResult@47 = call 'lists':'foldl'(_temp@35, {Count@, Sum@}, _temp@34) in let Count@ = ( call 'erlang':'element'(1, _FoldResult@47) -| ['compiler_generated'] ) in let Sum@ = ( call 'erlang':'element'(2, _FoldResult@47) -| ['compiler_generated'] ) in     let _BinLeft@48 = Sum@ in let _BinRight@49 = Count@ in case call 'erlang':'is_number'(_BinLeft@48) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@48, _BinRight@49) of <_BinCoerceTry@50> -> _BinCoerceTry@50 catch <_BinCoerceType@51, _BinCoerceError@52, _BinCoerceStack@53> -> case {_BinCoerceType@51, _BinCoerceError@52} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@49) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@51, _BinCoerceError@52, _BinCoerceStack@53) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@49, 'plusFromNumber:', [_BinLeft@48], '+') end <_BinCoerceOther@54> when 'true' -> primop 'raw_raise'(_BinCoerceType@51, _BinCoerceError@52, _BinCoerceStack@53) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@48, '+', [_BinRight@49]) end
 
 
 
-== 'base'/1
-'base'/1 = fun (Self) ->
+== '__method_base'/1
+'__method_base'/1 = fun (Self) ->
 case Self of
     <~{'base' := SlotValue}~> when 'true' ->
         SlotValue
@@ -37,6 +37,6 @@ case Self of
         call 'beamtalk_value_shape':'missing_field'('base', Self)
 
 
-== 'withBase:'/2
-'withBase:'/2 = fun (Self, NewVal) ->
+== '__method_withBase:'/2
+'__method_withBase:'/2 = fun (Self, NewVal) ->
     call 'maps':'put'('base', NewVal, Self)
