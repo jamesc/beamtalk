@@ -47,7 +47,7 @@ mod junit;
 mod monitor;
 mod property;
 pub(crate) use execution::load_modules_fragment;
-use execution::{TestResults, execute_tests, failure_line};
+use execution::{TestResults, execute_tests, unfinished_log};
 use fixture_cache::{FixtureSources, spelled_from_cwd};
 pub use property::{PropertyFlags, PropertyRun};
 
@@ -2132,13 +2132,6 @@ fn report_class(pipeline: &TestPipeline, name: &str, passed: usize, failed: usiz
     }
 }
 
-/// The log that no failure took: of a native module that failed, or of a test
-/// whose class was killed.
-fn unfinished_log(log: &mut monitor::RunLog) -> Option<String> {
-    let rest = log.take_rest();
-    (!rest.is_empty()).then(|| rest.trim_end().to_string())
-}
-
 /// Phase 4: Aggregate and report test results.
 ///
 /// Displays the failures, each with what the test logged, and the summary of the
@@ -2175,18 +2168,7 @@ fn report_results(
 
             match test.status.as_str() {
                 "pass" => *passed += 1,
-                "fail" => {
-                    *failed += 1;
-                    let display_name = test
-                        .class
-                        .as_ref()
-                        .map_or(test.name.clone(), |c| format!("{c} {}", test.name));
-                    if let Some(error) = &test.error {
-                        let class = test.class.as_ref().unwrap_or(&test.name);
-                        let log = result.log.take_for_failure(class, &test.name);
-                        failed_details.push(failure_line(&display_name, error, &log));
-                    }
-                }
+                "fail" => *failed += 1,
                 "skip" => *skipped += 1,
                 _ => {}
             }
@@ -2202,7 +2184,7 @@ fn report_results(
             }
         }
 
-        failed_details.extend(unfinished_log(&mut result.log));
+        failed_details.extend(result.take_failures());
         logs_of_passed += result.log.of_passed();
         total_tests += result.total;
         total_passed += result.passed;
@@ -2350,6 +2332,7 @@ mod tests {
     /// leading `FAIL ` marker.
     #[test]
     fn failure_line_format() {
+        use super::execution::failure_line;
         let line = failure_line("HTTPTest testFoo", "assertion failed", "");
         assert_eq!(line, "FAIL HTTPTest testFoo: assertion failed");
         let line = failure_line("HTTPTest testFoo", "assertion failed", "  log:\n    a\n");

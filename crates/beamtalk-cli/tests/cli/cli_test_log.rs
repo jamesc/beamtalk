@@ -252,6 +252,77 @@ fn a_stopped_run_shows_what_it_was_doing() {
     assert_eq!(child.wait().expect("wait").signal(), Some(libc::SIGTERM));
 }
 
+/// A run that is stopped in its native modules still shows the failures it had, of
+/// test classes and of modules, and the native test that ran.
+#[cfg(unix)]
+#[test]
+fn a_run_stopped_in_a_native_module_shows_the_failures_so_far() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::process::ExitStatusExt;
+
+    let project = project(&[(
+        "SadTest.bt",
+        "TestCase subclass: SadTest
+  testFails =>
+    Logger warning: \"from the class\"
+    self assert: 1 equals: 2
+",
+    )]);
+    let native = project.path().join("native/test");
+    std::fs::create_dir_all(&native).expect("mkdir");
+    for (module, body) in [
+        ("a_tests", "?assertEqual(sad, happy)"),
+        (
+            "b_tests",
+            "logger:warning(\"about to hang\"),
+    io:format(standard_error, \"it hangs~n\", []),
+    receive never -> ok end",
+        ),
+    ] {
+        std::fs::write(
+            native.join(format!("{module}.erl")),
+            format!(
+                "-module({module}).
+-include_lib(\"eunit/include/eunit.hrl\").
+only_test_() -> {{timeout, 25, fun only/0}}.
+only() ->
+    {body}.
+"
+            ),
+        )
+        .expect("write a native test");
+    }
+    let mut child = cli_common::beamtalk_std()
+        .current_dir(project.path())
+        .arg("test")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run the tests");
+    let mut stderr = BufReader::new(child.stderr.take().expect("piped"));
+    let mut line = String::new();
+    while !line.contains("it hangs") {
+        line.clear();
+        assert_ne!(stderr.read_line(&mut line).expect("read stderr"), 0);
+    }
+    let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
+    // SAFETY: as in `a_stopped_run_shows_what_it_was_doing`.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let mut rest = String::new();
+    stderr.read_to_string(&mut rest).expect("read stderr");
+    for expected in [
+        "FAIL SadTest testFails: ",
+        "[warning] from the class",
+        "{expected,sad}",
+        "still running: b_tests",
+        "b_tests: only",
+        "[warning] about to hang",
+    ] {
+        assert!(rest.contains(expected), "{expected}\n{rest}");
+    }
+    assert_eq!(child.wait().expect("wait").signal(), Some(libc::SIGTERM));
+}
+
 /// Tests that a test runs are part of it: they are not reported as classes of the
 /// run, and what they log is the outer test's.
 #[test]

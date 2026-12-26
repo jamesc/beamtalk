@@ -47,6 +47,33 @@ pub(super) struct BunitResult {
     pub(super) reported: HashSet<String>,
 }
 
+impl BunitResult {
+    /// The failures, each with what its test logged, and then the log that no
+    /// failure took: of a test whose class was killed.
+    pub(super) fn take_failures(&mut self) -> Vec<String> {
+        let mut shown = Vec::new();
+        for test in self.tests.iter().filter(|test| test.status == "fail") {
+            let Some(error) = &test.error else { continue };
+            let display_name = test
+                .class
+                .as_ref()
+                .map_or(test.name.clone(), |c| format!("{c} {}", test.name));
+            let class = test.class.as_ref().unwrap_or(&test.name);
+            let log = self.log.take_for_failure(class, &test.name);
+            shown.push(failure_line(&display_name, error, &log));
+        }
+        shown.extend(unfinished_log(&mut self.log));
+        shown
+    }
+}
+
+/// The log that no failure took: of a native module that failed, or of a test
+/// whose class was killed.
+pub(super) fn unfinished_log(log: &mut RunLog) -> Option<String> {
+    let rest = log.take_rest();
+    (!rest.is_empty()).then(|| rest.trim_end().to_string())
+}
+
 /// The report of a profiled run (BT-6061), as the runtime renders it: the
 /// JSON document (`beamtalk_tracing:profile_json/1`) and its text table
 /// (`beamtalk_tracing:profile_text/1`). Neither is built here, so the CLI
@@ -108,7 +135,8 @@ pub(super) struct TestResults {
 pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestResults> {
     crate::commands::human_line(pipeline.format, "Running tests...\n");
 
-    let bunit = if pipeline.compiled_tests.is_empty() && pipeline.compiled_doc_test_classes == 0 {
+    let mut bunit = if pipeline.compiled_tests.is_empty() && pipeline.compiled_doc_test_classes == 0
+    {
         None
     } else {
         Some(run_bunit_tests(env, pipeline)?)
@@ -117,10 +145,21 @@ pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestRe
     let native = if pipeline.native_test_modules.is_empty() {
         None
     } else {
-        Some(run_native_eunit_tests(env, pipeline)?)
+        let native = run_native_eunit_tests(env, pipeline, || show_failures(bunit.as_mut()));
+        if native.is_err() {
+            show_failures(bunit.as_mut());
+        }
+        Some(native?)
     };
 
     Ok(TestResults { bunit, native })
+}
+
+/// Show the failures of a finished `BUnit` run whose report will not come.
+fn show_failures(bunit: Option<&mut BunitResult>) {
+    for detail in bunit.map(BunitResult::take_failures).unwrap_or_default() {
+        errln!("{detail}");
+    }
 }
 
 /// Run tests via `beamtalk_test_runner:runAll(Jobs)` in a single BEAM process.
@@ -456,7 +495,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, false))
+    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, false), || ())
         .wrap_err("Failed to run BUnit tests")?;
     let result = run
         .result
@@ -568,7 +607,13 @@ fn native_result(run: monitor::Run, native_test_modules: &[String]) -> NativeEun
 /// Executes `eunit:test/2` for each discovered native test module and
 /// collects per-module pass/fail counts by parsing `EUnit`'s verbose
 /// summary output.
-fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEunitResult> {
+///
+/// `show_earlier`: see [`monitor::run_node`].
+fn run_native_eunit_tests(
+    env: &Env,
+    pipeline: &TestPipeline,
+    show_earlier: impl FnOnce(),
+) -> Result<NativeEunitResult> {
     debug!(
         count = pipeline.native_test_modules.len(),
         "Running native EUnit tests"
@@ -622,7 +667,7 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, true))
+    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, true), show_earlier)
         .wrap_err("Failed to run native EUnit tests")?;
     Ok(native_result(run, &pipeline.native_test_modules))
 }

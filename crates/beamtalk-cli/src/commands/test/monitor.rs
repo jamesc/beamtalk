@@ -21,7 +21,7 @@ use crate::commands::OutputFormat;
 use beamtalk_process::{errln, tether};
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::collections::{HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::process::Command;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
@@ -31,6 +31,8 @@ const SILENCE: Duration = Duration::from_secs(30);
 
 /// How often the run looks for a signal while the node writes nothing.
 const TICK: Duration = Duration::from_millis(200);
+/// How long the last output of a stopped node is read, if it writes on and on.
+const LAST_OUTPUT: Duration = Duration::from_secs(1);
 
 /// The most kept of one test's log, in bytes: half from its start, half from its
 /// end.
@@ -466,6 +468,11 @@ impl<'a> Monitor<'a> {
     /// Show all that a run which ends without a result has told: the failures, what
     /// was running, and what those logged. `with_output` adds what they printed.
     fn report_unfinished(&mut self, with_output: bool) {
+        for module in std::mem::take(&mut self.run.native) {
+            if module.counts.1 > 0 {
+                self.say(To::Stderr, module.output.trim_end());
+            }
+        }
         for (scope, message) in std::mem::take(&mut self.failures) {
             let test = scope.test.unwrap_or_default();
             let log = self.run.log.take_for_failure(&scope.class, &test);
@@ -484,6 +491,11 @@ impl<'a> Monitor<'a> {
             .collect();
         for line in running {
             self.say(To::Stderr, &line);
+        }
+        // `EUnit`'s, which names the test that runs.
+        let native_output = std::mem::take(&mut self.run.unfinished_output);
+        if !native_output.is_empty() {
+            self.say(To::Stderr, native_output.trim_end());
         }
         let rest = self.run.log.take_rest();
         if !rest.is_empty() {
@@ -529,14 +541,20 @@ pub(super) struct Reporting {
     pub(super) native: bool,
 }
 
-/// Run the test node `cmd`, whose records start with `mark`, to its end.
+/// Run the test node `cmd`, whose records start with `mark`, to its end. If a signal
+/// stops the run, `show_earlier` shows the failures of the nodes before this one.
 ///
 /// # Errors
 ///
 /// The node can't be run, or test classes end without a result; what the node was
 /// doing is on stderr then. (A run of native modules that ends early is an answer:
 /// it lacks the modules that did not end.)
-pub(super) fn run_node(cmd: &mut Command, mark: &str, reporting: Reporting) -> Result<Run> {
+pub(super) fn run_node(
+    cmd: &mut Command,
+    mark: &str,
+    reporting: Reporting,
+    show_earlier: impl FnOnce(),
+) -> Result<Run> {
     let signal = StopSignal::watch();
     let spawned = tether::spawn_node(cmd.stdout(std::process::Stdio::piped()));
     let (mut child, _tether) = spawned
@@ -556,6 +574,7 @@ pub(super) fn run_node(cmd: &mut Command, mark: &str, reporting: Reporting) -> R
         .into_diagnostic()
         .wrap_err("Failed to read from the test node")?;
     if let Some(stopped) = stopped {
+        show_earlier();
         monitor.report_unfinished(false);
         // The node ends with this process (`tether`).
         StopSignal::stop(stopped);
@@ -572,36 +591,72 @@ pub(super) fn run_node(cmd: &mut Command, mark: &str, reporting: Reporting) -> R
 }
 
 /// Hand each line of `stdout` to `monitor` until it ends (`None`) or `stopped`
-/// answers a signal.
+/// answers a signal. What the node had written by then is still read.
 fn follow(
     monitor: &mut Monitor<'_>,
-    stdout: impl Read + Send + 'static,
+    mut stdout: impl Read + Send + 'static,
     silence: Duration,
-    stopped: impl Fn() -> Option<i32>,
+    mut stopped: impl FnMut() -> Option<i32>,
 ) -> std::io::Result<Option<i32>> {
     // Bounded: a node that writes faster than its log is shown must wait.
-    let (send, lines) = sync_channel(1024);
+    let (send, chunks) = sync_channel(64);
     std::thread::spawn(move || {
-        let mut stdout = BufReader::new(stdout);
+        let mut chunk = vec![0; 16 * 1024];
         loop {
-            // Bytes: what a test prints need not be UTF-8.
-            let mut line = Vec::new();
-            let read = stdout.read_until(b'\n', &mut line);
-            if matches!(read, Ok(0)) || send.send(read.map(|_| line)).is_err() {
+            let read = match stdout.read(&mut chunk) {
+                Ok(0) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                read => read.map(|n| chunk[..n].to_vec()),
+            };
+            let failed = read.is_err();
+            if send.send(read).is_err() || failed {
                 return;
             }
         }
     });
+    // Bytes: what a test prints need not be UTF-8.
+    let mut unfinished = Vec::new();
+    let mut signal = None;
+    let mut deadline = None;
     loop {
-        if let Some(signal) = stopped() {
-            return Ok(Some(signal));
+        if signal.is_none() {
+            signal = stopped();
         }
-        match lines.recv_timeout(TICK) {
-            Ok(line) => monitor.line(&line?),
+        if signal.is_some() {
+            let deadline = *deadline.get_or_insert_with(|| Instant::now() + LAST_OUTPUT);
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        match chunks.recv_timeout(TICK) {
+            Ok(chunk) => take_lines(monitor, &mut unfinished, &chunk?),
+            // Nothing more was written.
+            Err(RecvTimeoutError::Timeout) if signal.is_some() => break,
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Disconnected) => {
+                // The signal may have ended the node as well.
+                signal = signal.or_else(&mut stopped);
+                break;
+            }
         }
-        monitor.note_silence(silence);
+        if signal.is_none() {
+            monitor.note_silence(silence);
+        }
+    }
+    if !unfinished.is_empty() {
+        monitor.line(&unfinished);
+    }
+    Ok(signal)
+}
+
+/// Hand the lines that `chunk` completes to `monitor`; the rest stays in `unfinished`.
+fn take_lines(monitor: &mut Monitor<'_>, unfinished: &mut Vec<u8>, chunk: &[u8]) {
+    for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+        unfinished.extend_from_slice(part);
+        if part.ends_with(b"\n") {
+            monitor.line(unfinished);
+            unfinished.clear();
+        }
     }
 }
 
@@ -903,8 +958,21 @@ mod tests {
         let stopped = follow(&mut monitor, input, SILENCE, || None).unwrap();
         assert_eq!(stopped, None);
         assert!(monitor.run.result.is_some());
-        let input = std::io::Cursor::new(Vec::new());
+        let input = std::io::Cursor::new("printed before the signal");
+        let mut monitor = Monitor::new(MARK, false, true, |_, _| {});
         let stopped = follow(&mut monitor, input, SILENCE, || Some(15)).unwrap();
         assert_eq!(stopped, Some(15));
+        assert_eq!(monitor.run.unfinished_output, "printed before the signal");
+        // A signal that is seen only after the output ended.
+        let mut asked = 0;
+        let signal = || {
+            asked += 1;
+            (asked > 1).then_some(15)
+        };
+        let input = std::io::Cursor::new(Vec::new());
+        assert_eq!(
+            follow(&mut monitor, input, SILENCE, signal).unwrap(),
+            Some(15)
+        );
     }
 }
