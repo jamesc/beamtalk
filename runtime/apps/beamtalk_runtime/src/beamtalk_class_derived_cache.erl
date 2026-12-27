@@ -313,6 +313,8 @@ so they share an owner and heir and are lost together.
 -define(SETTLED_SLOT, 2).
 %% Held while that array is made.
 -define(LOADS_LOCK, beamtalk_class_derived_cache_loads).
+%% In the process dictionary of an `-on_load` that has paused the caches.
+-define(PAUSED_BY_LOAD, {beamtalk_class_derived_cache, paused}).
 %% The name of the process that ends the pauses (`settler/0`).
 -define(SETTLER, beamtalk_class_derived_cache_settler).
 %% Versions up to 0.11 had such a count of pauses here (`old_version_paused/0`).
@@ -387,6 +389,8 @@ pause() ->
         system_limit ->
             system_limit;
         Loads ->
+            %% First: the settler takes a load it counts to be marked.
+            put(?PAUSED_BY_LOAD, true),
             ok = atomics:add(Loads, ?STARTED_SLOT, 1),
             ok = put_generation(),
             resume()
@@ -405,7 +409,7 @@ is being upgraded that version can still be there.
 """.
 -spec resume() -> ok | system_limit.
 resume() ->
-    case paused() andalso whereis(?SETTLER) =:= undefined of
+    case unsettled() andalso whereis(?SETTLER) =:= undefined of
         true ->
             case beamtalk_late_spawn:attempt(fun() -> spawn(fun settler/0) end) of
                 {ok, _Pid} -> ok;
@@ -414,6 +418,13 @@ resume() ->
         false ->
             ok
     end.
+
+%% Paused, or a settler was killed after it noted the loads and before it put a generation.
+-spec unsettled() -> boolean().
+unsettled() ->
+    paused() orelse
+        (?DERIVED_CACHE_GENERATION =:= undefined andalso
+            persistent_term:get(?LOADS_KEY, undefined) =/= undefined).
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -822,8 +833,7 @@ make_loads() ->
             Loads = atomics:new(2, [{signed, true}]),
             %% Where such a version has paused, a load can be under way that is not counted here,
             %% and the process that would have ended its pause can be gone.
-            persistent_term:get(?OLD_PAUSES_KEY, undefined) =:= undefined orelse
-                atomics:put(Loads, ?STARTED_SLOT, 1),
+            old_version_was_here() andalso atomics:put(Loads, ?STARTED_SLOT, 1),
             persistent_term:put(?LOADS_KEY, Loads);
         _ ->
             ok
@@ -867,7 +877,8 @@ settle(Loads) ->
         false -> ok
     end.
 
-%% Return once the code server has made the switch for every `-on_load` that had begun.
+%% Return once the code server has made the switch for every `-on_load` that had paused the
+%% caches. Another one, which may take long, is not waited for.
 %%
 %% It makes the switch when it handles the `'DOWN'` message of the process that ran the
 %% `-on_load`. When it no longer monitors that process the message is in its queue, so it answers
@@ -880,21 +891,31 @@ await_loads(CodeServer) ->
     _ = code:root_dir(),
     ok.
 
-%% Wait for the end of `Pid`, if it runs an `-on_load`. The code server also monitors clients
-%% that load a module themselves; those can live on, and answer `false`.
+%% Wait for the end of `Pid`, if it runs an `-on_load` that has paused the caches. The code server
+%% also monitors clients that load a module themselves; those can live on, and answer `false`.
 -spec await_on_load(pid(), pid()) -> boolean().
 await_on_load(Pid, CodeServer) ->
-    case erlang:process_info(Pid, parent) of
-        {parent, CodeServer} ->
-            Ref = erlang:monitor(process, Pid),
-            receive
-                {'DOWN', Ref, process, Pid, _} -> true
+    case erlang:process_info(Pid, [parent, {dictionary, ?PAUSED_BY_LOAD}]) of
+        [{parent, CodeServer}, {_, Paused}] ->
+            case Paused =:= true orelse old_version_was_here() of
+                true ->
+                    Ref = erlang:monitor(process, Pid),
+                    receive
+                        {'DOWN', Ref, process, Pid, _} -> true
+                    end;
+                false ->
+                    false
             end;
-        {parent, _} ->
+        [{parent, _}, _] ->
             false;
         undefined ->
             true
     end.
+
+%% A version up to 0.11 paused from another process than the `-on_load`, which has no mark then.
+-spec old_version_was_here() -> boolean().
+old_version_was_here() ->
+    persistent_term:get(?OLD_PAUSES_KEY, undefined) =/= undefined.
 
 -spec await_unmonitored([pid()], pid()) -> ok.
 await_unmonitored(Pids, CodeServer) ->

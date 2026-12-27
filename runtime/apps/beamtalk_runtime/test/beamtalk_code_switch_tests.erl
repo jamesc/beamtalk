@@ -37,7 +37,9 @@ code_switch_test_() ->
                 {"a module unloaded at once", fun unloaded_at_once/1},
                 {"the same code loaded again and purged at once", fun same_code/1},
                 {"the process that ends the pause is killed", fun killed_settler/1},
+                {"it is killed just before the caches work again", fun killed_last/1},
                 {"the module that ends the pause is purged", fun purged_settler/1},
+                {"a load of another module that goes on", fun unrelated_load/1},
                 {"a code server that is late", fun late_code_server/1},
                 {"an upgrade from version 0.11 during a load", fun upgraded/1}
             ]
@@ -157,6 +159,38 @@ killed_settler(Fixture) ->
     ok = beamtalk_test_wait:dead(Settler),
     ?assert(beamtalk_class_derived_cache:is_paused()),
     caches_again().
+
+%% The state it leaves then: no load is under way, and there is no generation.
+killed_last(_Fixture) ->
+    caches_again(),
+    persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, undefined),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    caches_again().
+
+%% Its `-on_load` defines no class, and does not keep the caches paused after a class load.
+unrelated_load(#{module := ClassMod} = Fixture) ->
+    Mod = beamtalk_test_unique:atom("code_switch_unrelated"),
+    {Mod, Bin} = beamtalk_test_module:compile(
+        io_lib:format(
+            "-module(~p).\n"
+            "-on_load(on_load/0).\n"
+            "-export([on_load/0]).\n"
+            "on_load() -> ~p ! {held, ~p, self()}, receive go -> ok end.\n",
+            [Mod, ?MODULE, Mod]
+        )
+    ),
+    Loader = spawn_monitor(fun() -> exit({loaded, code:load_binary(Mod, "", Bin)}) end),
+    OnLoad =
+        receive
+            {held, Mod, Pid} -> Pid
+        after 4000 -> error(not_held)
+        end,
+    ok = finish(hold(fun load_file/1, Fixture, [added], ok)),
+    caches_again(),
+    ?assert(is_process_alive(OnLoad)),
+    ?assert(erlang:module_loaded(ClassMod)),
+    ok = finish({Loader, OnLoad}),
+    beamtalk_test_module:unload(Mod).
 
 %% As a release upgrade that replaces the runtime does.
 purged_settler(Fixture) ->
