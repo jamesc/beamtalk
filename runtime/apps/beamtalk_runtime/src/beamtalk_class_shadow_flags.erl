@@ -142,8 +142,8 @@ is only the "installed" witness. `new` is process-bound, so `in_caller_owner/2` 
 instead the key needs the dynamic path's own answer,
 `beamtalk_class_dispatch:lookup_direct_constructor/3`, to be `{ok, Module}`, so the static and
 dynamic paths ask one question. Every class-metadata write of the class or an ancestor erases the
-key; a constructor that came with it is then answered by the fallback, which runs it in the
-class's constructor owner (`beamtalk_class_constructor`) unless it is proven.
+key; a constructor that came with it is then answered by the fallback, which runs it
+(`beamtalk_class_constructor`).
 
 `static_call_target/4` (the call site's miss path) derives all four and, under
 the class's tag lock, records the tag in the per-tag index

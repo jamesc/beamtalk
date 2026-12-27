@@ -56,8 +56,6 @@ init([]) ->
             type => worker,
             modules => [beamtalk_xref]
         },
-        %% Supervisor of the constructor owners (ADR 0167 §4).
-        beamtalk_constructor_owner_sup:child_spec(),
         %% The one writer of class metadata (ADR 0167 §1). Before anything that registers a class.
         #{
             id => beamtalk_class_registrar,

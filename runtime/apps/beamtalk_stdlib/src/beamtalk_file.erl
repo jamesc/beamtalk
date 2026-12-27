@@ -1123,36 +1123,21 @@ open_mode(Path, Mode) ->
 Resolve the owner `open:mode:` registers its handle against.
 
 One rule, whatever the boot context (REPL, `beamtalk run`, `beamtalk test`, a
-release) and whatever the dispatch path (a direct call in the caller's
-process, or a constructor in its class's constructor owner):
+release):
 
 1. `beamtalk_session_pid`, if set — the long-lived REPL/workspace session
    shell pid. It is `put/2` into each REPL eval worker's own process
-   dictionary at spawn (`beamtalk_repl_shell:seed_session_context/3`) and
-   mirrored into a constructor owner for the duration of a constructor
-   (`beamtalk_class_session:with_caller/3`, ADR 0081), so `get/1` answers correctly on either
-   path. It outlives the per-statement eval worker, which is what lets a handle
-   survive across REPL turns.
-2. Otherwise the caller. In a constructor owner (ADR 0167 §4) that is
-   `beamtalk_class_session:dispatch_caller_pid/0`, mirrored by
-   `beamtalk_class_session:with_caller/3` from the `From` of the `handle_call`. With no
-   mirror the key is unset, and `self()` *is* the caller: a direct call, and
-   (ADR 0142, BT-4300) a dynamic send, since `File` declares no class variables
-   and so runs its class methods in the calling process. Any process can own a handle:
+   dictionary at spawn (`beamtalk_repl_shell:seed_session_context/3`, ADR 0081). It
+   outlives the per-statement eval worker, which is what lets a handle survive
+   across REPL turns.
+2. Otherwise `self()`, the caller: `File`'s class methods run in the process that
+   sends them, as every class method does (ADR 0142, ADR 0167 §4). Any process can own a handle:
    an actor, a supervisor worker, or the plain process a `beamtalk test` method
    or `beamtalk run` script executes in. The registry monitors pids
    generically; nothing about reclamation is actor-specific.
 
 So this always returns a pid. `beamtalk_file_handle_registry:owner()` keeps
 `undefined` in its type for defensiveness only.
-
-Tier 2 reaches back one gen_server hop at most. A `File open:mode:`, static or
-dynamic, runs in whatever process issued it and reads *that* process's
-mirrored caller. Say an actor with no session uses `Logger`, which opens a file:
-if a class method of `Logger` opens it, that method runs in the actor and
-`self()` is the actor; if a constructor of `Logger` opens it and runs in the
-class's constructor owner, the File call runs there with the actor mirrored in,
-and the actor owns the handle as well.
 """.
 -spec resolve_owner() -> pid().
 resolve_owner() ->
@@ -1160,10 +1145,7 @@ resolve_owner() ->
         SessionPid when is_pid(SessionPid) ->
             SessionPid;
         _ ->
-            case beamtalk_class_session:dispatch_caller_pid() of
-                CallerPid when is_pid(CallerPid) -> CallerPid;
-                undefined -> self()
-            end
+            self()
     end.
 
 -doc """

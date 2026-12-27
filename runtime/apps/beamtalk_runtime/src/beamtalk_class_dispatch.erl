@@ -66,7 +66,6 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_method_call_timeout/1,
     class_reply/1,
     instantiation_call_timeout/1,
-    local_session_context/0,
     missing_class_error/1,
     no_class_error/2,
     raise_undefined_class/1,
@@ -75,7 +74,6 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
-    raise_class_unavailable/3,
     raised_reply/3,
     run_class_method/3
 ]).
@@ -148,9 +146,8 @@ Send a message to a class object synchronously (ADR 0013 Phase 1). The receiver 
 name (a class literal in compiled code, `class_object_send/4`).
 
 The method runs in the caller (ADR 0142, ADR 0167 §3), so a class that is removed
-while it runs does not end it. A constructor (`new`, `new:`, `startLink`, `startLink:`) that is
-not proven to need no process of its own runs in the class's constructor owner
-(`beamtalk_class_dispatch_caller:construct/4`).
+while it runs does not end it. That holds for a constructor (`new`, `new:`, `startLink`,
+`startLink:`) too, so what it creates belongs to the caller (ADR 0167 §4).
 
 A class whose code is loading is waited for, and a name that no class has raises
 `class_not_found`. Nothing of the send has run before that, so it is never made twice.
@@ -165,11 +162,10 @@ default of the send's route. `Timeout` bounds:
 
 - the wait for the class's module to load (BT-6804). Running out of it raises that the class is
   loading;
-- a constructor that runs in the class's constructor owner, and a `spawn`
-  (`instantiation_call_timeout/1`, `beamtalk_class_dispatch_caller`);
+- a `spawn` (`instantiation_call_timeout/1`, `beamtalk_class_dispatch_caller`);
 - a `TestCase` run (`beamtalk_class_dispatch_caller:run_tests/4`).
 
-Any other class method runs in the caller and has no bound of its own. Supervisor starts
+Any other class method, a constructor included, runs in the caller and has no bound of its own. Supervisor starts
 (`supervise`, ...) keep their own route.
 """.
 -spec class_send(class_name(), atom(), list(), call_timeout()) -> term().
@@ -230,10 +226,9 @@ class_send_plain(ClassName, 'new', [], Timeout) ->
 class_send_plain(ClassName, 'new:', [Arg], Timeout) ->
     %% same for `new:` with a map argument, via `Module:new/1`. A non-map
     %% argument never builds directly (see `lookup_direct_constructor/3`).
-    %% BT-4475: either way, a class whose own explicit class-side `new:` needs
-    %% no process that outlives the caller (codegen leaves `new:` out of its
-    %% published process-bound selectors) runs that class method in the
-    %% caller, behind the same guard as every in-caller class method.
+    %% BT-4475: either way, a class whose own explicit class-side `new:` codegen
+    %% leaves out of its published process-bound selectors runs that class
+    %% method behind the same guard as every other class method.
     %% Anything else goes to `instantiate/4`.
     case lookup_direct_constructor(ClassName, 'new:', [Arg]) of
         {ok, Module} ->
@@ -268,12 +263,11 @@ class_send_plain(ClassName, Selector, Args, Timeout) ->
     %% included (BT-5161).
     in_caller_or(ClassName, Selector, Args, Timeout, dispatch).
 
-%% `new` and `new:` when no direct call answers them (ADR 0167 §4): in the class's
-%% constructor owner when they run user code that is not proven to create nothing, else here.
+%% `new` and `new:` when no direct call answers them.
 -spec instantiate(class_name(), selector(), list(), call_timeout()) -> term().
 instantiate(ClassName, Selector, Args, Timeout) ->
     class_reply(
-        beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, Timeout)
+        beamtalk_class_dispatch_caller:run_method(ClassName, Selector, Args, Timeout)
     ).
 
 %% The one in-caller rule of a class send (ADR 0142 §2-§3, ADR 0153 §5): the
@@ -667,7 +661,7 @@ builds_directly('new:', ClassName) ->
 -doc """
 What `new` or `new:` sent to the class runs (ADR 0170 §1), by the one class-side look-up
 (`find_class_side_method_from_class/2`). Every route of a constructor asks this: the direct
-call, the constructor owner, and `self new`.
+call, `beamtalk_class_constructor:run/3`, and `self new`.
 
 - `user`: a method that a user wrote, own or inherited, compiled, an extension or a run-time
   fun. It runs like any class method.
@@ -1023,8 +1017,7 @@ Dispatch a class method call (the main logic for the catch-all clause).
 - `{class_chain, ClassName}` (BT-4073): no local or inherited class method and no
   runtime-installed class-method fun has the selector, so the `Class`/`Behaviour` method runs;
 - `{test_run, _}` runs the tests and `{named_spawn, _}` starts the actor (ADR 0167 §3);
-- anything else settles nothing yet: a constructor goes to `construct/4`, and any other
-  selector to `settled_send/4`.
+- anything else settles nothing yet (`settled_send/4`).
 """.
 -spec class_send_dispatch(class_name(), selector(), list(), call_timeout(), verdict()) -> term().
 class_send_dispatch(ClassName, Selector, Args, _Timeout, {class_chain, _}) ->
@@ -1034,25 +1027,11 @@ class_send_dispatch(ClassName, Selector, Args, Timeout, {test_run, _}) ->
 class_send_dispatch(ClassName, Selector, Args, Timeout, {named_spawn, _}) ->
     beamtalk_class_dispatch_caller:spawn_actor(ClassName, Selector, Args, Timeout);
 class_send_dispatch(ClassName, Selector, Args, Timeout, _Verdict) ->
-    case beamtalk_class_constructor:is_constructor(Selector) of
-        true ->
-            %% `startLink` and `startLink:` (`new` and `new:` have their own clauses of
-            %% `class_send_plain/4`): not proven to create nothing, so the class's
-            %% constructor owner runs them (ADR 0167 §4).
-            class_method_result(
-                ClassName,
-                Selector,
-                Args,
-                beamtalk_class_dispatch_caller:construct(
-                    ClassName, Selector, Args, Timeout
-                )
-            );
-        false ->
-            settled_send(ClassName, Selector, Args, Timeout)
-    end.
+    settled_send(ClassName, Selector, Args, Timeout).
 
-%% A send that the memo did not settle: no class has the name, its module is still loading, or
-%% the runtime is not up. A class method runs here once its module's code is loaded.
+%% A send that the memo did not settle: no class has the name, its module is still loading, the
+%% runtime is not up, or the class publishes the selector as process-bound. A class method runs
+%% here once its module's code is loaded.
 -spec settled_send(class_name(), selector(), list(), call_timeout()) -> term().
 settled_send(ClassName, Selector, Args, Timeout) ->
     case class_method_owner(ClassName, Selector) of
@@ -1148,32 +1127,6 @@ on the class itself or a superclass's class side?
 -spec class_dnu_override(class_name()) -> boolean().
 class_dnu_override(ClassName) ->
     find_class_side_method_from_class('doesNotUnderstand:args:', ClassName) =/= not_found.
-
-%% The class exists but its constructor owner could not run this send (`Reason`, in the
-%% details). Not `class_not_found`, which is kept for a class that is gone.
--spec raise_class_unavailable(
-    class_name(),
-    selector(),
-    {constructor_owner, term()} | {constructor_owner_not_started, term()}
-) ->
-    no_return().
-raise_class_unavailable(ClassName, Selector, Reason) ->
-    Message =
-        case Reason of
-            {constructor_owner, _} ->
-                <<"The process that runs the class's constructors ended before it answered; the constructor may have run">>;
-            {constructor_owner_not_started, noproc} ->
-                <<"The process that runs the class's constructors could not be started (the runtime is not up, or is stopping); the constructor did not run">>;
-            {constructor_owner_not_started, Why} ->
-                beamtalk_error:format_text(
-                    "The process that runs the class's constructors could not be started (~tp); the constructor did not run",
-                    [Why]
-                )
-        end,
-    Error0 = beamtalk_error:with_message(
-        beamtalk_error:new(class_unavailable, ClassName, Selector), Message
-    ),
-    beamtalk_error:raise(beamtalk_error:with_details(Error0, #{reason => Reason})).
 
 %% Raise `class_not_found` when a removal has taken `ClassName` since `Generation` was read. One
 %% that is running is waited for (BT-6499): the class still has its row until the removal
@@ -1339,8 +1292,8 @@ no_class_hint(Name, Otherwise) ->
     end.
 
 -doc """
-BT-5021: the bound of a constructor or a `spawn` send. Either may start an actor, whose
-`initialize` may take up to the initialize timeout and then answers a structured error, so the
+BT-5021: the bound of a `spawn` send, and of the wait of `new` or `new:` for a class that is
+loading. A `spawn` starts an actor, whose `initialize` may take up to the initialize timeout and then answers a structured error, so the
 default is that timeout plus a margin: the error reaches the caller before its own wait ends.
 An explicit timeout is honoured.
 """.
@@ -1352,8 +1305,7 @@ instantiation_call_timeout(Timeout) ->
 
 -doc """
 The default bound on the waits of a class send (BT-4556 exposes an override through
-`class_send/4`): for a class that is loading, and for a constructor that runs in
-the class's constructor owner, which can do arbitrary I/O. Test selectors get 5 minutes
+`class_send/4`): for a class that is loading, and for a run of tests. Test selectors get 5 minutes
 because a full suite can run hundreds of tests sequentially.
 """.
 -spec class_method_call_timeout(selector()) -> timeout().
@@ -1396,8 +1348,7 @@ class_reply({error, {beamtalk_script_exit, _} = ScriptExit}) ->
     throw(ScriptExit);
 class_reply({error, Nlr}) when ?IS_NLR(Nlr) ->
     %% A `^` inside a block that this class method ran on our
-    %% behalf. The matching catch frame is ours, also when a constructor owner
-    %% ran the method. Re-throw so the enclosing method unwinds; without this the
+    %% behalf. The matching catch frame is ours. Re-throw so the enclosing method unwinds; without this the
     %% raw `{'$bt_nlr', ...}` tuple surfaces to user code as an error value.
     %% A metaclass receiver (`SomeClass class class`, which
     %% `beamtalk_behaviour_intrinsics:classClass/1` tags `'Metaclass'`) needs
@@ -1448,7 +1399,7 @@ metaclass_object_send(ClassName, Selector, Args) ->
 
 -spec metaclass_construct(class_name(), selector(), list()) -> term().
 metaclass_construct(ClassName, Selector, Args) ->
-    case beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, default) of
+    case beamtalk_class_dispatch_caller:run_method(ClassName, Selector, Args, default) of
         no_method -> metaclass_chain_send(ClassName, Selector, Args);
         Reply -> class_reply(Reply)
     end.
@@ -1477,54 +1428,6 @@ metaclass_chain_send(ClassName, Selector, Args) ->
         {error, Error} ->
             %% A real error from a method in the chain. Wrap idempotently.
             beamtalk_exception_handler:reraise(Error)
-    end.
-
--doc """
-Read this process's session context (`beamtalk_session_pid` /
-`beamtalk_session_id` / `beamtalk_session_meta` / `beamtalk_entry_group_leader`)
-for explicit propagation into a class-method call.
-
-ADR 0081: the eval worker seeds these keys
-(`beamtalk_repl_shell:seed_session_context/3`). A constructor can run in the
-class's constructor owner (ADR 0167 §4), so it needs the caller's context there — including the origin metadata so `Session current kind`
-reports the real client surface rather than `unknown`. We read our own keys
-cheaply with `get/1` and pass them in the message tuple, avoiding a
-`process_info(CallerPid, dictionary)` full-dictionary copy on the receiving
-side.
-
-The fourth element is the *entry group leader* — the IO sink a
-connected `beamtalk run … --connect` dispatch wants its `Console` output to
-reach. It is seeded only by `beamtalk_repl_eval:do_dispatch/5` (the `run-entry`
-op) and is `undefined` everywhere else, including ordinary REPL `eval`, so no
-other dispatch path changes where its output goes. Carrying it alongside the
-session context makes it propagate transitively: a class method that calls
-*another* class method re-emits the key it was seeded with, so nested output
-keeps streaming to the same client.
-
-Returns `{undefined, undefined, undefined, undefined}` when this process has no
-seeded context (the common non-REPL case).
-""".
--spec local_session_context() ->
-    {pid() | undefined, binary() | undefined, map() | undefined, pid() | undefined}.
-local_session_context() ->
-    {
-        get(beamtalk_session_pid),
-        get(beamtalk_session_id),
-        session_meta_with_author(),
-        get(beamtalk_entry_group_leader)
-    }.
-
-%% BT-5842: the session metadata, carrying the session author this process acts
-%% for, so a process-bound class method an actor or forked block calls records
-%% that author too. A process with session metadata already carries its own.
--spec session_meta_with_author() -> map() | undefined.
-session_meta_with_author() ->
-    case {beamtalk_refactor_support:session_author(), get(beamtalk_session_meta)} of
-        {undefined, Meta} -> Meta;
-        %% Its kind says already that it is an agent's (ADR 0169).
-        {_Author, #{kind := <<"mcp">>} = Meta} -> Meta;
-        {Author, Meta} when is_map(Meta) -> Meta#{author => Author};
-        {Author, _NoMeta} -> #{author => Author}
     end.
 
 -doc """

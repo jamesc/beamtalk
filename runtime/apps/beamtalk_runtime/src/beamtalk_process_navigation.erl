@@ -615,7 +615,6 @@ infra_deny_list() ->
             beamtalk_stdlib,
             beamtalk_trace_store,
             beamtalk_reactive_subprocess_sup,
-            beamtalk_constructor_owner_sup,
             %% Workspace plumbing: the workspace supervisor itself, the
             %% ChangeLog, the compiler server/port, the REPL compiler.
             beamtalk_workspace_sup,

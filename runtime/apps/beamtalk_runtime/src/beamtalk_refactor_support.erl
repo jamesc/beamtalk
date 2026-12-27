@@ -12,8 +12,6 @@ Leaf module: depends on nothing in `beamtalk_behaviour_intrinsics`,
 `beamtalk_class_refactor` or `beamtalk_selector_refactor`, all of which call
 into it. It holds only what two or more of those modules need:
 
-* reentrancy guards: `refuse_in_own_constructor/2`,
-  `require_class_responsive/3` (BT-4262, BT-4290);
 * capability guards: `require_class_capability/3`,
   `require_method_capability/3`;
 * removal change-log helpers: `has_runtime_class_fun/2`,
@@ -57,14 +55,11 @@ verbatim.
     unique_sites/1,
     method_site/5,
     indentation/1,
-    refuse_in_own_constructor/2,
     raise_class_not_found/1,
     class_not_found_error/1,
     current_name_and_module/1,
     argument_class/1,
     current_class/1,
-    require_class_responsive/3,
-    raise_constructor_running/2,
     require_class_capability/3,
     require_method_capability/3,
     has_runtime_class_fun/2,
@@ -97,23 +92,6 @@ verbatim.
     %% The new-name check of `renameTo:` and `renameSelector:to:` (BT-5728).
     invalid_new_name_error/4
 ]).
-
-%% A constructor that runs in its class's constructor owner (ADR 0167 §4) cannot make an edit
-%% that stops the owner: it would wait for itself. Refused up front, before any side effect.
--spec refuse_in_own_constructor(atom(), atom()) -> ok.
-refuse_in_own_constructor(ClassName, Selector) ->
-    case beamtalk_constructor_owner:is_owner_of(ClassName) of
-        true ->
-            Error = beamtalk_error:new(dispatch_error, ClassName, Selector),
-            beamtalk_error:raise(
-                beamtalk_error:with_hint(
-                    Error,
-                    <<"A constructor of the class sent this, and removing the class waits for that constructor to end. The class can be removed once the constructor has returned.">>
-                )
-            );
-        false ->
-            ok
-    end.
 
 %% The structured `class_not_found` an edit raises when no class holds the name (BT-6443):
 %% an edit to a class that is not there fails loudly. The one raise for every such edit.
@@ -160,130 +138,6 @@ current_class(Self) ->
     case beamtalk_class_registry:class_exists(ClassName) of
         true -> ClassName;
         false -> raise_class_not_found(ClassName)
-    end.
-
-%% BT-4290: `removeFromSystem` stops the class's constructor owner
-%% (`beamtalk_constructor_owner`). When the owner is itself blocked waiting on
-%% the caller (a block passed to a constructor, run by an actor while the
-%% constructor waits on it, removes the class), that stop would wait for a
-%% constructor that cannot return. A process blocked in `gen_server:call/3`
-%% sits in `gen:do_call/4` and monitors the process it waits on, so follow that
-%% wait chain from the owner, through other processes (bounded). If it reaches
-%% the caller, ask the owner to answer, bounded, before any side effect, and
-%% raise a structured `timeout` if it does not (the probe guards against a
-%% monitor held for another reason). An owner that is merely busy is not
-%% waiting on the caller, so it is left to the stop.
-%%
-%% Limits: the walk follows every monitor of a waiting process, so a busy owner
-%% whose wait chain passes a process that monitors the caller for another
-%% reason is probed and times out if it stays busy past the probe; and the
-%% check is one-shot, so an owner that starts waiting on the caller after it is
-%% found out by the stop, which gives up after the same time
-%% (`raise_constructor_running/2`).
--define(WAIT_CHAIN_MAX_PROCESSES, 64).
-
--spec require_class_responsive(pid(), atom(), atom()) -> ok.
-require_class_responsive(OwnerPid, ClassName, Selector) ->
-    case waits_on([OwnerPid], self(), #{OwnerPid => true}, ?WAIT_CHAIN_MAX_PROCESSES) of
-        false -> ok;
-        true -> probe_class(OwnerPid, ClassName, Selector)
-    end.
-
-%% Whether the processes in `Queue` are blocked in a `gen_server:call/3`
-%% chain that reaches `Target`: a breadth-first walk with one visited set,
-%% examining at most `Budget` processes. Local processes only.
--spec waits_on([pid()], pid(), #{pid() => true}, non_neg_integer()) -> boolean().
-waits_on([], _Target, _Seen, _Budget) ->
-    false;
-waits_on(_Queue, _Target, _Seen, 0) ->
-    false;
-waits_on([Pid | Rest], Target, Seen, Budget) ->
-    Callees = callees(Pid),
-    case lists:member(Target, Callees) of
-        true ->
-            true;
-        false ->
-            New = [Callee || Callee <- Callees, not maps:is_key(Callee, Seen)],
-            Seen1 = maps:merge(Seen, maps:from_keys(New, true)),
-            waits_on(Rest ++ New, Target, Seen1, Budget - 1)
-    end.
-
--spec callees(pid()) -> [pid()].
-callees(Pid) when node(Pid) =:= node() ->
-    case erlang:process_info(Pid, [current_function, monitors]) of
-        [{current_function, {gen, do_call, 4}}, {monitors, Monitors}] ->
-            [Callee || {process, Callee} <- Monitors, is_pid(Callee)];
-        _ ->
-            []
-    end;
-callees(_Pid) ->
-    [].
-
--doc """
-Raise the structured `timeout` of a removal that gave up on a running constructor of the class
-(`beamtalk_constructor_owner:stop_all/1`), which started after `require_class_responsive/3`
-looked. The class's actors have been stopped by then.
-""".
--spec raise_constructor_running(atom(), atom()) -> no_return().
-raise_constructor_running(ClassName, Selector) ->
-    beamtalk_error:raise(
-        class_busy_error(
-            ClassName,
-            Selector,
-            <<" is running a constructor and">>,
-            <<" was given up: the class is still there, and its actors were stopped">>,
-            <<
-                "End the constructor, or wait until it has ended, and remove the class "
-                "again."
-            >>
-        )
-    ).
-
-%% The class's constructor owner did not answer in time. `Doing` says what it does, and `Outcome`
-%% what became of the edit `Selector`.
--spec class_busy_error(atom(), atom(), binary(), binary(), binary()) -> #beamtalk_error{}.
-class_busy_error(ClassName, Selector, Doing, Outcome, Hint) ->
-    Message = iolist_to_binary([
-        <<"Class '">>,
-        atom_to_binary(ClassName, utf8),
-        <<"'">>,
-        Doing,
-        <<" did not answer within ">>,
-        integer_to_binary(beamtalk_constructor_owner:responsive_timeout() div 1000),
-        <<" seconds; ">>,
-        atom_to_binary(Selector, utf8),
-        Outcome
-    ]),
-    beamtalk_error:with_hint(
-        beamtalk_error:with_message(
-            beamtalk_error:new(timeout, ClassName, Selector), Message
-        ),
-        Hint
-    ).
-
--spec probe_class(pid(), atom(), atom()) -> ok.
-probe_class(OwnerPid, ClassName, Selector) ->
-    try gen_server:call(OwnerPid, class_name, beamtalk_constructor_owner:responsive_timeout()) of
-        _ -> ok
-    catch
-        exit:{timeout, _} ->
-            beamtalk_error:raise(
-                class_busy_error(
-                    ClassName,
-                    Selector,
-                    <<" is waiting on this process and">>,
-                    <<" was not started and nothing was changed">>,
-                    <<
-                        "A block from one of its class methods, run by another class or actor "
-                        "while the class waits on it, cannot change that class. Change it from "
-                        "outside."
-                    >>
-                )
-            );
-        exit:_ ->
-            %% The owner exited before or during the probe: nothing is
-            %% waiting on the caller any more.
-            ok
     end.
 
 %% BT-4438: whether `ClassName` itself (not an ancestor) has an ADR 0084
@@ -543,8 +397,7 @@ take_changelog_warnings() ->
 %%
 %% BT-5805: between the two, the `author' the evaluating session was started
 %% with (a LiveView session carries its signed-in user), read from the session
-%% metadata the eval worker is seeded with and a process-bound class method
-%% carries into the constructor owner (`beamtalk_class_session').
+%% metadata the eval worker is seeded with.
 %%
 %% BT-5842: an actor message sent on behalf of that session carries the author
 %% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the

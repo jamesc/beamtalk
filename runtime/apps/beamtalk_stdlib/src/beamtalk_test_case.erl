@@ -855,7 +855,7 @@ error_head(Class, Reason) ->
 
 -doc """
 The stack a failed test reports (BT-4850): the exception's raise-site stack when it
-carries one (an actor or a constructor owner raised it), followed by the test module's own
+carries one (an actor raised it), followed by the test module's own
 frames from the catch stack, so the report shows both where the error was raised
 and which line of the test made the call. Without a carried stack it is the catch
 stack as before.
@@ -1512,7 +1512,7 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
                         MethodName, decode_beam_error(UndefError), Module, TestST
                     );
                 TestClass:TestReason:TestST ->
-                    %% BT-4850: an error raised in an actor or a constructor owner keeps
+                    %% BT-4850: an error raised in an actor keeps
                     %% that process's stack; show it, as `beamtalk run` does.
                     test_failure(
                         MethodName,
