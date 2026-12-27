@@ -120,7 +120,9 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
           {[class: "Other", files: ["src/Other.bt", "/work/shop/src/Stock.bt"]], true},
           {[class: "Stock", files: []], true},
           {[class: "Other", files: ["src/Other.bt"]], false},
-          {[class: "Other", files: ["src/BigStock.bt"]], false}
+          {[class: "Other", files: ["src/BigStock.bt"]], false},
+          # Moved, not renamed: no method changes.
+          {[class: "Stock", selector: nil, was: "Stock"], false}
         ] do
       rename = change("Other", "n", "", [what: "Renamed from o", was: "o"] ++ over)
       rows = [%{"name" => "Stock", "source_file" => "/work/shop/src/Stock.bt"} | @rows]

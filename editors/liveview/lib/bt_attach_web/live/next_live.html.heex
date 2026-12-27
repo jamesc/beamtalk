@@ -756,7 +756,13 @@
           <.trouble :if={@save_error}>{@save_error}</.trouble>
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 
-          <Review.list changes={@changes} rows={@rows} closed={@closed_changes} role={@role} />
+          <Review.list
+            changes={@changes}
+            cut={@changes_cut}
+            rows={@rows}
+            closed={@closed_changes}
+            role={@role}
+          />
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
           <.drafts drafts={Code.open_drafts(@drafts)} />

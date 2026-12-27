@@ -1989,6 +1989,13 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       assert has_element?(view, ".same .name", "Checked: nothing else changed in them")
       refute has_element?(view, ".same .name", "A rename")
+
+      # A change that is not in the list can be of one of them.
+      Stub.set_changes_truncated(true)
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .name", "The same edit in 2 methods")
+      assert has_element?(view, ".page .mute", "the list is cut")
+      refute has_element?(view, ".same .name", "Checked")
     end
 
     test "an edit made in several methods is undone in one of them", %{conn: conn} do

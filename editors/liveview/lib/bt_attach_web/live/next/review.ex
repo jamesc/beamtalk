@@ -41,7 +41,8 @@ defmodule BtAttachWeb.Live.Next.Review do
   defp test?(rows, class), do: "TestCase" in Code.ancestors(rows, class)
 
   defp groups(changes, all, rows, part) do
-    renames = Enum.filter(all, & &1.was)
+    # A class that only moved is logged as a rename that keeps the name.
+    renames = Enum.filter(all, &(&1.was && {&1.selector, &1.was} != {nil, &1.class}))
 
     same =
       changes
@@ -93,9 +94,7 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   defp method(change), do: {change.class, change.side, change.selector}
 
-  # A class that only moved is a rename that keeps the name.
-  defp named_before?(%{selector: nil} = rename, change),
-    do: rename.was == change.class and rename.was != rename.class
+  defp named_before?(%{selector: nil} = rename, change), do: rename.was == change.class
 
   defp named_before?(rename, change),
     do: {rename.class, rename.side, rename.was} == method(change)
@@ -170,11 +169,13 @@ defmodule BtAttachWeb.Live.Next.Review do
   attr :closed, :any, required: true, doc: "the keys that are folded"
   attr :role, :atom, required: true
 
+  attr :cut, :boolean, default: false, doc: "whether there are changes that are not in the list"
+
   def list(assigns) do
     assigns = assign(assigns, :sorted, sort(assigns.changes, assigns.rows))
 
     ~H"""
-    <.group :for={group <- @sorted.code} group={group} closed={@closed} role={@role} />
+    <.group :for={group <- @sorted.code} group={group} cut={@cut} closed={@closed} role={@role} />
     <%= if @sorted.code != [] and @sorted.tests != [] do %>
       <h2 class="sort tests-part">
         <.fold key="tests" closed={@closed}>
@@ -183,7 +184,7 @@ defmodule BtAttachWeb.Live.Next.Review do
       </h2>
     <% end %>
     <%= if @sorted.code == [] or "tests" not in @closed do %>
-      <.group :for={group <- @sorted.tests} group={group} closed={@closed} role={@role} />
+      <.group :for={group <- @sorted.tests} group={group} cut={@cut} closed={@closed} role={@role} />
     <% end %>
     """
   end
@@ -216,6 +217,7 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   attr :group, :map, required: true
+  attr :cut, :boolean, required: true
   attr :closed, :any, required: true
   attr :role, :atom, required: true
 
@@ -264,7 +266,7 @@ defmodule BtAttachWeb.Live.Next.Review do
           <span class="mono">{heading(@group)}</span>
           <span class="small">The same edit in {length(@group.changes)} methods</span>
           <span class="mute small">{Enum.join(@by, ", ")}</span>
-          <span :if={not @group.renamed} class="good small">
+          <span :if={not @group.renamed and not @cut} class="good small">
             Checked: nothing else changed in them
           </span>
           <span :if={@group.renamed} class="mute small">A rename changes their files too</span>
