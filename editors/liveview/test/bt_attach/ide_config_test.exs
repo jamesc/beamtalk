@@ -321,6 +321,20 @@ defmodule BtAttach.IdeConfigTest do
       assert IdeConfig.agent(write!(tmp, "[agent]\nprovider = 1\n")) == nil
       assert IdeConfig.agent(Path.join(tmp, "none.toml")) == nil
     end
+
+    test "the longest turn", %{tmp: tmp} do
+      on_exit(fn -> System.delete_env("BT_IDE_AGENT_TURN_MINUTES") end)
+      path = write!(tmp, ~s([agent]\nturn_minutes = "60"\n))
+      assert IdeConfig.agent_turn_minutes(path) == "60"
+      System.put_env("BT_IDE_AGENT_TURN_MINUTES", "5")
+      assert IdeConfig.agent_turn_minutes(path) == "5"
+
+      assert BtAttach.Agent.turn_ms("5") == {:ok, 300_000}
+      assert BtAttach.Agent.turn_ms(nil) == {:ok, 1_800_000}
+
+      for bad <- ["0", "-1", "ten", "5m", "1.5", "99999"],
+          do: assert({:error, "The agent's longest turn" <> _} = BtAttach.Agent.turn_ms(bad))
+    end
   end
 
   describe "read_file/1 further error branches (BT-3311)" do

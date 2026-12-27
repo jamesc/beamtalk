@@ -216,8 +216,14 @@ defmodule BtAttach.Agent.Claude do
   def step(name, input) do
     input = if is_map(input), do: input, else: %{}
     tool = String.replace_prefix(name, "mcp__#{@server}__", "")
-    %{tool: tool, label: tool |> String.replace("_", " ") |> String.downcase(), what: what(input)}
+    %{tool: tool, label: label(tool), what: what(input)}
   end
+
+  # These two change the running program only. To a reader of the IDE, saving is writing
+  # to disk, which the agent can't do.
+  defp label("save_method"), do: "change method"
+  defp label("save_class"), do: "define class"
+  defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 
   # One line that says what a step is about.
   defp what(input) do
