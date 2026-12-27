@@ -26,6 +26,8 @@
 # Needs: gh authenticated (GH_TOKEN), GITHUB_REPOSITORY, jq, sha256sum.
 
 set -euo pipefail
+# macOS before 15 has `shasum` only; its output and its `-c` are the same.
+command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
 
 read_otp() {
     local toml="${OTP_SUPPORT_TOML:-otp-support.toml}" min max

@@ -230,7 +230,7 @@ def windows_ci_roots(justfile_text: str) -> list[str]:
     return m.group(1).split() if m else []
 
 
-_ATTRIBUTE = re.compile(r"^\[([^\]\n]*)\]\s*$")
+_ATTRIBUTE = re.compile(r"^\[([^\]\n]*)\]\s*(?:#.*)?$")
 _RECIPE_NAME = re.compile(r"^@?([A-Za-z_][\w-]*)\b.*:(?!=)")
 
 

@@ -50,11 +50,22 @@ If you prefer a local setup:
    (or asdf): `mise install` from the repo root reads the pinned versions in
    `.tool-versions`
 3. Install [Just](https://github.com/casey/just): `cargo install just`
-4. Build and test:
+4. Install the rest: Python 3.11 or newer with PyYAML, `jq` and
+   [cargo-nextest](https://nexte.st). On a Mac:
+   ```bash
+   brew install jq cargo-nextest
+   python3 -m pip install --user --break-system-packages pyyaml
+   ```
+5. Check that nothing is missing. This names every missing tool at once, with the
+   command that installs it:
+   ```bash
+   just check-tools
+   ```
+6. Build and test:
    ```bash
    just ci
    ```
-5. _(Optional, for the LiveView IDE)_ `just web-setup` — the pinned Elixir
+7. _(Optional, for the LiveView IDE)_ `just web-setup` — the pinned Elixir
    from step 2 covers it; never use the distro `elixir` package.
 
 ### GitHub & Git Setup

@@ -9,7 +9,7 @@ unnoticed. The Justfile keeps a one-line dispatch:
     python scripts/ci/just_recipes.py <command> [args...]
 
 Commands: runtime, runtime-paths, rust,
-check-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
+check-path-modules, linux-only, unix-only, stamp, git-bash, rm-rf, clean-rust,
 purge-cargo-cache, erlang-compile, hex-bridge, build-vscode, test-desktop,
 dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
 
@@ -1112,6 +1112,18 @@ def cmd_doctests(args):
 AND = "--and"
 
 
+def cmd_linux_only(args):
+    """Run the command on Linux; elsewhere say in one line what is left out and which CI job runs it.
+
+    For the test of a script that itself only runs on Linux (BT-7246). A check that merely
+    uses a GNU option is made portable instead.
+    """
+    if not sys.platform.startswith("linux"):
+        out(f"⏭️  {args.name}: left out here, {args.why}. CI's `{args.job}` job runs it on Linux.")
+        return 0
+    return run(args.command)
+
+
 def cmd_unix_only(args):
     """Run the commands (separated by `--and`) on Unix; on Windows say the recipe is skipped.
 
@@ -1633,6 +1645,12 @@ def main(argv=None):
     s.add_argument("script")
     s.add_argument("script_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_git_bash)
+    s = sub.add_parser("linux-only")
+    s.add_argument("--job", required=True)
+    s.add_argument("--why", required=True)
+    s.add_argument("name")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_linux_only)
     s = sub.add_parser("unix-only")
     s.add_argument("--message", default="")
     s.add_argument("name")

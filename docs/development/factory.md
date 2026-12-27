@@ -81,9 +81,11 @@ triage's output says what was not changed. If Linear can't be reached at all, or
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
    has to include [#107](https://github.com/jamesc/beamtalk-factory/pull/107): an older one refuses this
    definition, or if it is running, goes on with the one it had. The machine also needs what `just ci-changed` needs here, see
-   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). If you use `mise`, each new workspace is
-   trusted when it is made (`factory/runners/checkout.yaml`). One from before that needs
-   `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
+   `just check-tools`** in a checkout of this repository: it names each missing tool with the command
+   that installs it. Every task's `just ci-changed` starts with it and fails without them. If you use
+   `mise`, each new workspace is trusted when it is made (`factory/runners/checkout.yaml`). One from
+   before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a
    branch switch in the clone you work in would change the running factory.

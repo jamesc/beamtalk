@@ -8,6 +8,8 @@
 # publish-mode.sh.
 # shellcheck disable=SC2015  # pass/fail always return 0, so A && B || C is if/else here
 set -euo pipefail
+# macOS before 15 has `shasum` only; its output and its `-c` are the same.
+command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
@@ -97,7 +99,8 @@ guard - "${NIGHTLY}" rolling && fail "unset mode: nightly.yml was allowed (rolli
 # checkout step that sparse-checks-out publish-guard.sh must also check out
 # publish-mode.sh, which the guard runs.
 wf="${here}/../../.github/workflows"
-if out="$(python3 - "${wf}" <<'PY' 2>&1
+# Not a heredoc inside `$(...)`: bash 3.2 (macOS) loses track of the quotes in it.
+cat > "${tmp}/check1.py" <<'PY'
 import pathlib, re, sys
 import yaml
 
@@ -126,7 +129,7 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("*.y*ml")):
 print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
-)"; then
+if out="$(python3 "${tmp}/check1.py" "${wf}" 2>&1)"; then
     pass "workflows read RELEASE_PUBLISH_MODE only as a step env, and check out publish-mode.sh with the guard"
 else
     fail "workflow use of RELEASE_PUBLISH_MODE:
@@ -141,7 +144,7 @@ fi
 # rc-<sha> push and the dry-run discard in release.yml, nightly.yml's
 # nightly-<sha> push (refused elsewhere by the guard's `rolling`), promote.yml's
 # Environment-gated retag, and the two liveview-docker.yml jobs they call.
-if out="$(python3 - "${wf}" <<'PY' 2>&1
+cat > "${tmp}/check2.py" <<'PY'
 import pathlib, re, sys
 import yaml
 
@@ -191,7 +194,7 @@ if "RELEASE_PUBLISH_MODE" in "\n".join(l for l in text.splitlines() if not l.lst
 print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
-)"; then
+if out="$(python3 "${tmp}/check2.py" "${wf}" 2>&1)"; then
     pass "release.yml has no ungated publish path; packages: write only on the rc and nightly push, dry-run discard and promote retag"
 else
     fail "release.yml publish path / packages: write:

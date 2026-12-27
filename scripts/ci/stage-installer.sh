@@ -11,6 +11,8 @@
 # Writes <out-dir>/install.sh and <out-dir>/install.sh.sha256 (`sha256sum -c` format).
 
 set -euo pipefail
+# macOS before 15 has `shasum` only; its output and its `-c` are the same.
+command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
 
 OUT="${1:?Usage: stage-installer.sh <out-dir>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

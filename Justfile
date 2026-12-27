@@ -154,7 +154,7 @@ ci: build pack-build
     # dir, overwriting the debug binaries and test executables every other group is
     # using, so it runs alone, once they are done.
     ci_group ci-group-relocation 4386
-    wait "${pids[-1]}" || true
+    wait "$!" || true
     echo
     for group in "${names[@]}"; do
         read -r rc secs < "target/ci-logs/$group.status" || { rc=1; secs=0; }
@@ -287,6 +287,7 @@ ci: build pack-build clippy fmt-check-rust run-test-rust test-doctests run-test-
 ci-changed:
     #!/usr/bin/env bash
     set -euo pipefail
+    just check-tools
     just build
     just lint
     # BT-3149: `verify-threaded-ir`'s prerequisites (test-stdlib, test-bunit)
@@ -1050,6 +1051,7 @@ lint-repo: \
     test-cache-keys \
     test-check-ci-recipes \
     test-check-stdlib-class-beams \
+    test-check-tools \
     test-ci-ok \
     test-core-diff-normalise \
     test-determine-version \
@@ -1173,7 +1175,7 @@ test-liveview-workspace-files:
 # Test (BT-4813): scripts/refresh-edge.sh reinstalls only when the published
 # edge checksum differs from the install marker, and never fails the session.
 test-refresh-edge:
-    @{{py}} -I scripts/ci/just_recipes.py unix-only test-refresh-edge bash scripts/ci/test-refresh-edge.sh
+    @{{py}} -I scripts/ci/just_recipes.py linux-only --job=lint --why='scripts/refresh-edge.sh runs in Linux cloud sessions only (flock, timeout)' test-refresh-edge bash scripts/ci/test-refresh-edge.sh
 
 # Test (BT-5094): determine-version.sh ignores rolling tags and rejects
 # non-version tags.
@@ -1237,6 +1239,10 @@ test-sign-macos-nested-binaries:
 # with a diagnostic on an empty one.
 test-check-stdlib-class-beams:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-stdlib-class-beams bash scripts/ci/test-check-stdlib-class-beams.sh
+
+# Test (BT-7246): `check-tools` names every missing tool in one run, with its install command.
+test-check-tools:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-tools bash scripts/ci/test-check-tools.sh
 
 # Test (BT-5341): scripts/setup-cloud.sh installs/verifies only the tools the
 # resolved .tool-versions pins (a satellite checkout pinning only erlang+rebar
@@ -1547,6 +1553,7 @@ fmt-check-rust:
 [working-directory: 'editors/liveview']
 fmt-check-elixir:
     @echo "📋 Checking Elixir formatting..."
+    @mix local.hex --if-missing --force
     mix deps.get --quiet
     mix format --check-formatted
     @echo "✅ Elixir formatting check passed"
@@ -2831,19 +2838,11 @@ install-tools:
     @command -v just >/dev/null 2>&1 || cargo install just
     @echo "✅ Tools installed"
 
-# Unix-only: uses command -v (bash built-in)
-# Check for required tools
+# Check that every tool `just ci-changed` needs is installed: names all that are missing at
+# once, each with the command that installs it (BT-7246). Run it once in a new environment.
 [unix]
 check-tools:
-    @echo "🔍 Checking for required tools..."
-    @command -v cargo >/dev/null 2>&1 || (echo "❌ cargo not found" && exit 1)
-    @command -v rustc >/dev/null 2>&1 || (echo "❌ rustc not found" && exit 1)
-    @command -v erl >/dev/null 2>&1 || (echo "❌ erl not found" && exit 1)
-    @command -v rebar3 >/dev/null 2>&1 || (echo "❌ rebar3 not found" && exit 1)
-    @command -v node >/dev/null 2>&1 || (echo "❌ node not found (needed for VS Code extension)" && exit 1)
-    @command -v npm >/dev/null 2>&1 || (echo "❌ npm not found (needed for VS Code extension)" && exit 1)
-    @command -v npx >/dev/null 2>&1 || (echo "❌ npx not found (needed for VS Code extension)" && exit 1)
-    @echo "✅ All required tools found"
+    @bash scripts/check-tools.sh
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Release & Installation

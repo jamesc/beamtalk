@@ -280,6 +280,16 @@ class StampAndGitBash(unittest.TestCase):
         self.assertEqual((rc, cmd), (1, None))
         self.assertIn("Git Bash not found", lines[0])
 
+    def test_linux_only_runs_on_linux_and_names_the_ci_job_elsewhere(self):
+        args = j.argparse.Namespace(name="test-x", job="lint", why="it needs flock", command=["bash", "x.sh"])
+        for platform, ran in (("linux", True), ("darwin", False), ("win32", False)):
+            with self.subTest(platform), mock.patch.object(j.sys, "platform", platform), \
+                    mock.patch.object(j, "run", return_value=3) as run, mock.patch.object(j, "out") as out:
+                self.assertEqual(j.cmd_linux_only(args), 3 if ran else 0)
+                self.assertEqual(run.called, ran)
+                self.assertEqual([c.args[0] for c in out.call_args_list], [] if ran else [
+                    "⏭️  test-x: left out here, it needs flock. CI's `lint` job runs it on Linux."])
+
     def test_unix_only_message_can_be_overridden(self):
         args = j.argparse.Namespace(name="n", message="custom", command=["x"])
         with mock.patch.object(j, "IS_WINDOWS", True), mock.patch.object(j, "out") as out:
