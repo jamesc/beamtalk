@@ -643,13 +643,30 @@ impl ReplClient {
         selector: &str,
         source: &str,
         class_side: bool,
+        base_version: Option<&str>,
     ) -> Result<ReplResponse, String> {
         let mut request =
             RequestBuilder::save_method_by(class, selector, source, MCP_SAVE_METHOD_AUTHOR);
         if class_side {
             request = RequestBuilder::on_class_side(request);
         }
+        if let Some(version) = base_version {
+            request = RequestBuilder::from_version(request, version);
+        }
         self.send_with_timeout(&request, eval_io_timeout()).await
+    }
+
+    /// Send a `browse-method-source` operation: a method's source and version.
+    pub async fn method_source(
+        &self,
+        class: &str,
+        selector: &str,
+        class_side: bool,
+    ) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::browse_method_source(
+            class, selector, class_side,
+        ))
+        .await
     }
 
     /// Send a `save-class` operation: create a class from source at a path
@@ -2926,6 +2943,54 @@ mod tests {
         .await;
         client.close().await;
         result
+    }
+
+    /// ADR 0169: an agent's save from the version it read is refused once
+    /// somebody else has changed the method, and nothing is lost.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_save_method_from_an_old_version_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const CLASS: &str = "McpStaleSaveTarget";
+        let version = |resp: &ReplResponse| {
+            resp.value.as_ref().expect("a value")["version"]
+                .as_str()
+                .expect("a version")
+                .to_string()
+        };
+        let (port, cookie) = test_port_and_cookie()?;
+        let agent = ReplClient::connect(port, &cookie, None).await?;
+        let person = ReplClient::connect(port, &cookie, None).await?;
+        let resp = person
+            .eval("Object subclass: McpStaleSaveTarget\n  class answer => 1")
+            .await?;
+        assert!(!resp.is_error(), "{:?}", resp.error_message());
+
+        let read = version(&agent.method_source(CLASS, "answer", true).await?);
+        let resp = person
+            .eval("McpStaleSaveTarget class >> answer => 2")
+            .await?;
+        assert!(!resp.is_error(), "{:?}", resp.error_message());
+
+        let source = "class answer => 3";
+        let resp = agent
+            .save_method(CLASS, "answer", source, true, Some(&read))
+            .await?;
+        assert_eq!(resp.error_kind(), Some("stale_edit"));
+        let resp = person.eval("McpStaleSaveTarget answer").await?;
+        assert_eq!(resp.value_string(), "2");
+
+        let now = version(&agent.method_source(CLASS, "answer", true).await?);
+        let resp = agent
+            .save_method(CLASS, "answer", source, true, Some(&now))
+            .await?;
+        assert!(!resp.is_error(), "{:?}", resp.error_message());
+        assert_eq!(resp.value.as_ref().expect("a value")["replaced"], now);
+        assert_ne!(version(&resp), now);
+
+        agent.close().await;
+        person.close().await;
+        Ok(())
     }
 
     // --- ADR 0112 Phase 4: remove_method MCP tool round-trip ---

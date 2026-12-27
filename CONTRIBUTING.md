@@ -56,6 +56,10 @@ If you prefer a local setup:
    brew install jq cargo-nextest
    python3 -m pip install --user --break-system-packages pyyaml
    ```
+   Keep cargo-nextest at 0.9.152 or newer: an older one can hang while it lists or runs the
+   tests, and prints a warning in this repository. Update it with
+   `brew upgrade cargo-nextest`, or with `cargo nextest self update` if you didn't
+   install it with Homebrew.
 5. Check that nothing is missing. This names every missing tool at once, with the
    command that installs it:
    ```bash

@@ -3,6 +3,11 @@
 # `cargo llvm-cov` owns the `--profile` flag) and writes a JUnit report whose
 # per-binary times the leg prints in its job summary (BT-5356).
 
+# BT-7272: before 0.9.152 nextest can stop reading a test binary's output and wait forever (see
+# .github/actions/install-nextest). An older one still runs, with a warning on stderr that says how
+# to update. This is the oldest good version, not the pin.
+nextest-version = { recommended = "0.9.152" }
+
 # BT-6937: the archive carries the version its test binaries were built at, which
 # `just_recipes.py` writes before `cargo nextest archive`. A run-only recipe whose tests talk
 # to a workspace node compares it with the runtime build's before running anything.
