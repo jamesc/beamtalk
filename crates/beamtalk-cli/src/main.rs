@@ -421,7 +421,11 @@ enum Command {
 
     /// Run `BUnit` tests — discover and run `TestCase` subclasses
     Test {
-        /// Test file or directory containing .bt test files
+        /// Test file or directory containing .bt test files.
+        ///
+        /// A directory covers everything below it, except a folder that holds
+        /// another project (its own `beamtalk.toml`) when the directory lies in
+        /// a project. Name that folder to test it.
         #[arg(default_value = "test")]
         path: String,
 
@@ -518,7 +522,11 @@ enum Command {
 
     /// Generate HTML API documentation from source files
     Doc {
-        /// Source file or directory containing .bt files
+        /// Source file or directory containing .bt files.
+        ///
+        /// A directory covers everything below it, except a folder that holds
+        /// another project (its own `beamtalk.toml`) when the directory lies in
+        /// a project. Name that folder to document it.
         #[arg(default_value = "src")]
         path: String,
 

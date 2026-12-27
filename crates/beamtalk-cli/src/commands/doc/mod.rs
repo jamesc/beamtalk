@@ -377,6 +377,22 @@ mod tests {
     }
 
     #[test]
+    fn test_find_source_files_skips_a_nested_project_bt_7268() {
+        // A project kept in a folder below this one is not this package's API.
+        let temp = TempDir::new().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::create_dir_all(dir.join(".factory/other/src")).unwrap();
+        fs::write(dir.join("beamtalk.toml"), "").unwrap();
+        fs::write(dir.join("src/Aa.bt"), "// stub").unwrap();
+        fs::write(dir.join(".factory/other/beamtalk.toml"), "").unwrap();
+        fs::write(dir.join(".factory/other/src/Bb.bt"), "// stub").unwrap();
+
+        let files = find_source_files(&dir).unwrap();
+        assert_eq!(files, vec![dir.join("src/Aa.bt")]);
+    }
+
+    #[test]
     fn test_parse_class_info() {
         let temp = TempDir::new().unwrap();
         let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();

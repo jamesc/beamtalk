@@ -28,6 +28,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
+beamtalk test .             # Every test in the project; skips a folder holding another project (its own beamtalk.toml)
 beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)

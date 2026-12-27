@@ -53,8 +53,15 @@ pub struct MethodInfo {
 /// `src/` subdirectory, but `doc` walks whatever path it is handed, so
 /// pointing it at a package root would otherwise pull in every dependency's
 /// classes from `_build/deps/`.
+///
+/// A folder below `path` that holds another project (its own
+/// `beamtalk.toml`) is skipped when `path` lies in a project (BT-7268,
+/// `FileWalker::skip_nested_packages`): `doc .` documents the project, not one
+/// kept inside it.
 pub(super) fn find_source_files(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-    beamtalk_core::file_walker::FileWalker::source_files().walk(path)
+    beamtalk_core::file_walker::FileWalker::source_files()
+        .skip_nested_packages(true)
+        .walk(path)
 }
 
 /// Parse a `.bt` source file and extract class documentation info.

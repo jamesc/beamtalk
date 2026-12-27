@@ -332,6 +332,50 @@ pub fn manifest(name: &str, rest: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
 }
 
+/// Write into `root` a project `outer` (class `Aa`, test `AaTest`) that keeps
+/// another project in `.factory/other` (class `Bb`, test `BbTest`), with its
+/// own `beamtalk.toml` and no `.git` (BT-7268). `with_gitignore` adds a `.git/`
+/// and a `.gitignore` holding `.factory/` to `outer`.
+#[allow(dead_code)]
+pub fn write_outer_with_nested_project(root: &Path, with_gitignore: bool) {
+    let class = |name: &str| {
+        format!(
+            "// Copyright 2026 James Casey\n\
+             // SPDX-License-Identifier: Apache-2.0\n\
+             \n\
+             /// The class {name}.\n\
+             Value subclass: {name}\n\
+             \n\
+             \x20\x20name => \"{name}\"\n"
+        )
+    };
+    let test = |name: &str| {
+        format!(
+            "// Copyright 2026 James Casey\n\
+             // SPDX-License-Identifier: Apache-2.0\n\
+             \n\
+             TestCase subclass: {name}Test\n\
+             \n\
+             \x20\x20testName => self assert: {name} new name equals: \"{name}\"\n"
+        )
+    };
+    write_files(
+        root,
+        &[
+            ("beamtalk.toml", &manifest("outer", "")),
+            ("src/Aa.bt", &class("Aa")),
+            ("test/AaTest.bt", &test("Aa")),
+            (".factory/other/beamtalk.toml", &manifest("other", "")),
+            (".factory/other/src/Bb.bt", &class("Bb")),
+            (".factory/other/test/BbTest.bt", &test("Bb")),
+        ],
+    );
+    if with_gitignore {
+        std::fs::create_dir_all(root.join(".git")).expect("mkdir .git");
+        std::fs::write(root.join(".gitignore"), ".factory/\n").expect("write .gitignore");
+    }
+}
+
 /// Create a fresh temp directory holding a minimal Beamtalk library project.
 ///
 /// The project has:
