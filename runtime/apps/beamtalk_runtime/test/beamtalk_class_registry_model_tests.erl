@@ -7,8 +7,8 @@
 -moduledoc """
 The class registry model (ADR 0162, decision 2; BT-6425): a state-machine model
 of what the class registry and the class row answer while a class is defined,
-redefined, renamed, removed and sent to, and while the registrar and its constructor
-owner are killed (ADR 0167 stage 2, BT-6711).
+redefined, renamed, removed and sent to, and while the registrar is killed
+(ADR 0167 stage 2, BT-6711).
 
 It is a `proper_statem` callback module that builds every generator through
 `beamtalk_test_model` and so includes no PropEr header.
@@ -26,7 +26,7 @@ without) and three selectors. Collisions are where the bugs are.
 | Command | Runtime call |
 |---|---|
 | `define/2`, `redefine/2` | `beamtalk_class_registrar:register/2`, as a module's load and `ClassBuilder` do; `update_class/2` |
-| `remove/1` | the runtime's removal order: the removal mark, a stop of the constructor owners, then `beamtalk_class_registrar:remove/1` |
+| `remove/1` | the runtime's removal order: the removal mark, then `beamtalk_class_registrar:remove/1` |
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`class_exists/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, a held class object fails as the old name does, and a read already under way follows the move (BT-6486, BT-6712) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a removal allowed between the two (BT-6432) |
@@ -38,8 +38,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `set_doc/1` | `beamtalk_class_registrar:set_doc/2`, an edit of the row that is not a definition |
 | `kill_registrar/0` | kills the registrar, whatever it is doing; its supervisor starts the next one |
 | `define_interrupted/3`, `rename_interrupted/3` | the write, with the registrar killed right before or right after the new row is there |
-| `construct/1`, then `read_made/1` | a constructor that makes an ETS table, sent by the normal dispatch path, so it runs in the class's constructor owner; then a read of that table |
-| `kill_owner/1` | kills the constructor owner of the class |
+| `construct/1` | a constructor (`startLink:`) sent by the normal dispatch path; it runs in the process that sends it (ADR 0167 §4) |
 
 ## The registrar (ADR 0167 §1, BT-6711)
 
@@ -55,14 +54,13 @@ Every write of a class is one request to `beamtalk_class_registrar`. The model c
 * **The next registrar repairs what the last one left.** `define_interrupted/3` and
   `rename_interrupted/3` can leave a rename half done. The
   commands that follow must see the finished state, and `nothing_left/0` fails a case that leaves
-  a class, a rename record, an owner or a table behind once every class is removed.
+  a class or a rename record behind once every class is removed.
 
-## The constructor owner (ADR 0167 §4, BT-6711)
+## Constructors (ADR 0167 §4, BT-7200)
 
-`construct/1` answers `{made, Table, Key}` (or that the owner was killed under it), never a value made
-outside an owner. `read_made/1` must find the table with its key for as long as the class it was made
-by exists, under whatever name, **also after `kill_owner/1`**: the owner has given it the ETS heir.
-Once the class is removed the table is gone.
+A constructor runs in the process that sends it, like every class method: `construct/1` answers
+`made`, and `{made_elsewhere, Pid}` for a constructor that ran in another process, which no
+postcondition accepts.
 
 A removal refuses new constructors from its first step (`beamtalk_class_removal:mark/1`), and the
 class's row goes some steps later. So a constructor that overlaps it finds no class while the readers
@@ -113,7 +111,7 @@ the rename record leads from it to another name *and* another definition at the 
 alone the answer is judged as any other.
 
 The model catches these mutations (each run to a failing property): a new registrar that repairs
-nothing and a constructor's table without the heir (both properties, within 250 cases); two row
+nothing (both properties, within 250 cases); two row
 inserts instead of one and a doc edit made outside the registrar (the parallel property, within some
 thousand cases).
 
@@ -211,9 +209,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     kill_registrar/0,
     define_interrupted/3,
     rename_interrupted/3,
-    construct/1,
-    kill_owner/1,
-    read_made/1
+    construct/1
 ]).
 %% The constructor of the stub modules, and the supervisor of the fixture's registrar.
 -export([make/0, init/1]).
@@ -233,10 +229,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 -define(EDGES, #{'BT0162RegB' => 'BT0162RegC', 'BT0162RegC' => 'BT0162RegA'}).
 %% How often one `row/1` reads the row.
 -define(ROW_READS, 50).
-%% The constructor every pool class has. It is process-bound, so it runs in the class's
-%% constructor owner (ADR 0167 §4), and makes a table of this name.
+%% The constructor every pool class has. It answers the process that it runs in.
 -define(CONSTRUCTOR, 'startLink:').
--define(MADE, bt0162_made).
 %% What the hooks in `setup/1` have seen, and the registrar kills that are armed.
 -define(EFFECTS, bt0162_effects).
 %% A static call site's key names the class's module and the compiled class function.
@@ -308,27 +302,24 @@ held_object_follows_name() ->
     ?assertEqual({ok, true}, class_includes(Held, beta)).
 
 %% BT-6712: a send and a constructor do not follow the rename: an object held across it finds no
-%% class until a new one has the old name. What was made before moved with the renamed class.
+%% class until a new one has the old name.
 held_object_is_sent_to_across_a_rename_test_() ->
     a_case(fun() ->
         ok = define('BT0162RegD', [alpha]),
         Held = resolve('BT0162RegD'),
         Answered = {ran, fun_, free, [alpha]},
         ?assertEqual(Answered, send_held(Held, alpha)),
-        Made = construct_held(Held),
+        ?assertEqual(made, construct_held(Held)),
         ok = rename('BT0162RegD', 'BT0162RegE'),
         ?assertEqual(class_not_found, send_held(Held, alpha)),
         ?assertEqual(class_not_found, construct_held(Held)),
-        ?assertEqual(kept, read_made(Made)),
         ok = define('BT0162RegD', [beta]),
         ?assertEqual({ran, fun_, free, [beta]}, send_held(Held, beta)),
         ?assertEqual(does_not_understand, send_held(Held, alpha)),
         ok = remove('BT0162RegD'),
         ?assertEqual(class_not_found, send_held(Held, beta)),
-        ?assertEqual(kept, read_made(Made)),
         ok = remove('BT0162RegE'),
-        ?assertEqual(class_not_found, construct_held(Held)),
-        ?assertEqual(gone, read_made(Made))
+        ?assertEqual(class_not_found, construct_held(Held))
     end).
 
 %% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
@@ -1280,17 +1271,17 @@ load_source_module() ->
 
 %% A removal that raises after its mark has removed nothing (BT-6518): the row was never
 %% dropped, so a read that overlapped it answers the class. The removal here is the runtime's
-%% own (`classRemoveFromSystemByName/1`), made to raise after `mark/1`, in the stop
-%% of the constructor owners. It runs, start to finish, inside the read: after the read has read the removal
+%% own (`classRemoveFromSystemByName/1`), made to raise after `mark/1`, where it
+%% claims its commit. It runs, start to finish, inside the read: after the read has read the removal
 %% generation and before it reads the row. The read used to count the removal's unmark as a
 %% finished removal and raise `class_not_found` for a class that was still there.
 held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
-    a_case([beamtalk_constructor_owner, beamtalk_object_class_read], fun() ->
+    a_case([beamtalk_workspace_callback, beamtalk_object_class_read], fun() ->
         ok = define('BT0162RegC', [alpha, beta, gamma]),
         Held = resolve('BT0162RegC'),
         ?assertNotEqual(undefined, Held),
         try
-            ok = meck:expect(beamtalk_constructor_owner, stop_all, fun(_) ->
+            ok = meck:expect(beamtalk_workspace_callback, claim_commit, fun() ->
                 error(injected_after_mark)
             end),
             ok = meck:expect(beamtalk_object_class_read, lookup_named_selectors, fun(K, N) ->
@@ -1306,7 +1297,7 @@ held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
             ?assertEqual({ok, true}, class_includes(Held, beta))
         after
             unmock(beamtalk_object_class_read, lookup_named_selectors, 2),
-            unmock(beamtalk_constructor_owner, stop_all, 1)
+            unmock(beamtalk_workspace_callback, claim_commit, 0)
         end
     end).
 
@@ -1531,7 +1522,7 @@ constructor_during_a_removal_finds_no_class_test_() ->
         ?assertEqual(being_removed, construct('BT0162RegA')),
         ?assert(lookup('BT0162RegA')),
         ok = beamtalk_class_removal:unmark('BT0162RegA'),
-        ?assert(is_made(construct('BT0162RegA')))
+        ?assertEqual(made, construct('BT0162RegA'))
     end).
 
 %% A define ends the rename away from its name for good, also when the new class is removed at
@@ -1598,7 +1589,6 @@ pull_request_enabled() -> true.
 setup() ->
     beamtalk_test_boot:registry(),
     ?EFFECTS = ets:new(?EFFECTS, [named_table, public, set]),
-    StopOwners = beamtalk_test_boot:constructor_owners(),
     Registrar = supervise_registrar(),
     maps:foreach(
         fun(Name, Mod) ->
@@ -1639,8 +1629,7 @@ setup() ->
     reset(),
     #{
         registrar => Registrar,
-        ready => Ready,
-        stop_owners => StopOwners
+        ready => Ready
     }.
 
 %% The registrar runs under a supervisor of the fixture's own, which restarts it however often
@@ -1719,7 +1708,7 @@ stub_module(Name, Mod) ->
     ],
     ok = beamtalk_test_module:load(Mod, Source).
 
-teardown(#{registrar := Registrar, ready := Ready, stop_owners := StopOwners}) ->
+teardown(#{registrar := Registrar, ready := Ready}) ->
     reset(),
     case Ready of
         true -> ok;
@@ -1728,7 +1717,6 @@ teardown(#{registrar := Registrar, ready := Ready, stop_owners := StopOwners}) -
     ok = meck:unload(beamtalk_class_publish),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
     ok = release_registrar(Registrar),
-    ok = StopOwners(),
     true = ets:delete(?EFFECTS),
     ok.
 
@@ -1741,45 +1729,20 @@ reset() ->
     lists:foreach(fun reset_class/1, ?NAMES),
     nothing_left().
 
-%% With every class of the pool gone, so is what they left behind: a constructor owner, a table
-%% one of its constructors made, or the mark of a rename.
+%% With every class of the pool gone, so is what they left behind, such as the mark of a rename.
 nothing_left() ->
     Left = fun() ->
         #{
-            owners => [N || N <- ?NAMES, beamtalk_constructor_owner:owners(N) =/= []],
-            tables => [T || T <- ets:all(), ets:info(T, name) =:= ?MADE],
             renames => beamtalk_class_registry:unfinished_renames(),
             classes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)],
             flags => [N || N <- ?NAMES, beamtalk_class_exists_flag:is_set(N)]
         }
     end,
-    None = #{owners => [], tables => [], renames => [], classes => [], flags => []},
-    try
-        %% A removal tells an owner that a constructor started meanwhile to stop, and does not
-        %% wait for it.
-        beamtalk_test_wait:until(fun() -> Left() =:= None end)
-    catch
-        error:{wait_timeout, _} ->
-            #{tables := Tables} = Found = Left(),
-            Known = known_owners(Tables),
-            %% The next case is not to fail for the same table.
-            lists:foreach(fun beamtalk_ets_heir:drop/1, Tables),
-            erlang:error({left_behind, Found, Known})
+    None = #{renames => [], classes => [], flags => []},
+    case Left() of
+        None -> ok;
+        Found -> erlang:error({left_behind, Found})
     end.
-
-%% For the counterexample: who owns each table, and what the owners' registry says.
-known_owners(Tables) ->
-    #{
-        table_owners => [{T, ets:info(T, owner), ets:info(T, heir)} || T <- Tables],
-        ets_heir => whereis(beamtalk_ets_heir),
-        %% There is none before the first constructor owner.
-        registry => [
-            Row
-         || T <- [ets:whereis(beamtalk_constructor_owners)],
-            T =/= undefined,
-            Row <- ets:tab2list(T)
-        ]
-    }.
 
 reset_class(Name) ->
     _ = beamtalk_class_registrar:remove(Name),
@@ -1826,11 +1789,10 @@ initial_state() ->
         renames => #{},
         patched => #{},
         docs => #{},
-        made => [],
         renaming => none
     }.
 
-command(S = #{handles := Handles, made := Made}) ->
+command(S = #{handles := Handles}) ->
     There = there(S),
     Readers = [
         {3, ?M:call(?MODULE, lookup, [There])},
@@ -1841,11 +1803,6 @@ command(S = #{handles := Handles, made := Made}) ->
         {2, ?M:call(?MODULE, patch, [There, sel()])},
         {3, ?M:call(?MODULE, row, [There])}
     ],
-    MadeReaders =
-        case Made of
-            [] -> [];
-            _ -> [{6, ?M:call(?MODULE, read_made, [?M:elements([T || {T, _} <- Made])])}]
-        end,
     HeldReaders =
         case Handles of
             [] ->
@@ -1881,9 +1838,8 @@ command(S = #{handles := Handles, made := Made}) ->
             {1, ?M:call(?MODULE, set_doc, [There])},
             {1, ?M:call(?MODULE, kill_registrar, [])},
             {2, ?M:call(?MODULE, restore_rename, [free_name(), free_name()])},
-            {3, ?M:call(?MODULE, construct, [There])},
-            {1, ?M:call(?MODULE, kill_owner, [There])}
-        ] ++ Renames ++ Readers ++ HeldReaders ++ MadeReaders
+            {3, ?M:call(?MODULE, construct, [There])}
+        ] ++ Renames ++ Readers ++ HeldReaders
     ).
 
 %% A name to use, more often than not one that has a class.
@@ -1898,8 +1854,6 @@ point() -> ?M:elements([before_row, after_row]).
 
 precondition(S, {call, M, rename_interrupted, [O, N, _Point]}) ->
     precondition(S, {call, M, rename, [O, N]});
-precondition(#{made := Made}, {call, _, read_made, [T]}) ->
-    lists:keymember(T, 1, Made);
 precondition(S, {call, _, rename, [O, N]}) ->
     O =/= N andalso moves(S, O, N);
 precondition(#{handles := Handles}, {call, _, F, [H | _]}) when
@@ -1915,7 +1869,7 @@ precondition(_, _) ->
 
 next_state(S, R, Call) ->
     Step = effect_of(S, Call),
-    note_history(S, note_made(S, Step, note_docs(S, Step, next_state_up(S, R, Step)))).
+    note_history(S, note_docs(S, Step, next_state_up(S, R, Step))).
 
 %% The first instant of a rename, for the parallel property: the class has both names
 %% (`beamtalk_class_registrar:move_class/2` drops the old row last).
@@ -1982,33 +1936,6 @@ note_docs(Old, Step, S = #{docs := Docs, classes := C}) ->
                 Docs
         end,
     S#{docs := maps:with(maps:keys(C), New)}.
-
-%% The tables the constructors of each class made: `{Made, Class}`, `gone` once the class was
-%% removed. A kill of the owner does not take them.
-note_made(Old, Step, S = #{made := Made}) ->
-    Relabel = fun(From, To) ->
-        S#{
-            made := [
-                {T,
-                    case N of
-                        From -> To;
-                        _ -> N
-                    end}
-             || {T, N} <- Made
-            ]
-        }
-    end,
-    case Step of
-        {call, _, remove, [N]} ->
-            Relabel(N, gone);
-        {call, _, rename, [O, N]} ->
-            case moves(Old, O, N) of
-                true -> Relabel(O, N);
-                false -> S
-            end;
-        _ ->
-            S
-    end.
 
 %% Whether a rename of `O` to `N` takes effect. Not in a parallel run where the class or the
 %% target is not as it was generated.
@@ -2104,13 +2031,6 @@ next_state_up(S = #{classes := C, handles := Hs}, R, {call, _, resolve, [N]}) ->
         #{N := _} -> S#{handles := [{R, N} | Hs]};
         _ -> S
     end;
-next_state_up(S = #{classes := C, made := Made}, R, {call, _, construct, [N]}) ->
-    case is_map_key(N, C) of
-        true -> S#{made := [{R, N} | Made]};
-        false -> S
-    end;
-next_state_up(S, R, {call, M, construct_held, [H]}) ->
-    next_state_up(S, R, {call, M, construct, [sent_name(S, H)]});
 next_state_up(S, _R, _Call) ->
     S.
 
@@ -2167,8 +2087,7 @@ postcondition(_S, {call, _, F, _}, moved_on) when
 postcondition(#{classes := C}, {call, _, construct, [N]}, R) ->
     case C of
         #{N := _} ->
-            is_made(R) orelse
-                ((R =:= owner_killed orelse R =:= being_removed) andalso ?M:concurrent());
+            R =:= made orelse (R =:= being_removed andalso ?M:concurrent());
         _ ->
             R =:= class_not_found orelse (R =:= being_removed andalso ?M:concurrent())
     end;
@@ -2179,16 +2098,6 @@ postcondition(S, {call, M, construct_held, [H]}, R) ->
     postcondition(S, {call, M, construct, [sent_name(S, H)]}, R);
 postcondition(S, {call, _, send_held, [H, Sel]}, R) ->
     sent(S, sent_name(S, H), Sel, R);
-postcondition(_S, {call, _, kill_owner, _}, R) ->
-    R =:= ok;
-postcondition(#{made := Made}, {call, _, read_made, [T]}, R) ->
-    case lists:keyfind(T, 1, Made) of
-        _ when R =:= unresolved -> not is_made(T);
-        %% The row goes first and the owner's tables next: a removal is not one step for a
-        %% reader that overlaps it. `nothing_left/0` finds a table that stays.
-        {_, gone} -> R =:= gone orelse (R =:= kept andalso ?M:concurrent());
-        {_, _Class} -> R =:= kept
-    end;
 postcondition(_S, {call, _, remove, _}, R) ->
     R =:= ok;
 postcondition(#{classes := C}, {call, _, lookup, [N]}, R) ->
@@ -2229,9 +2138,6 @@ row_is(#{classes := C, docs := Docs}, N, R) ->
             #{N := Sels} -> {row, Sels, maps:get(N, Docs)};
             _ -> not_found
         end.
-
-is_made({made, _Table, _Key}) -> true;
-is_made(_) -> false.
 
 %% A class object stands for its class name (BT-6432): every read
 %% through it resolves the name and answers for whichever class holds it now, or raises
@@ -2803,7 +2709,6 @@ remove(Name) ->
 remove_class(Name) ->
     ok = beamtalk_class_removal:mark(Name),
     try
-        ok = beamtalk_constructor_owner:stop_all(Name),
         ok = drop_class(Name),
         beamtalk_class_removal:row_dropped(Name)
     after
@@ -2987,7 +2892,7 @@ send_held(undefined, _Sel) ->
 send_held(Obj, Sel) ->
     to_held(Obj, fun() -> send_dynamic(Obj, Sel) end).
 
-%% A constructor sent the same way. The table it makes belongs to the class that answers.
+%% A constructor sent the same way.
 construct_held(undefined) ->
     unresolved;
 construct_held(Obj) ->
@@ -3009,7 +2914,7 @@ held_read(Read) ->
     end.
 
 %%% ---------------------------------------------------------------------------
-%%% The row, and what constructors make (ADR 0167)
+%%% The row, and constructors (ADR 0167)
 %%% ---------------------------------------------------------------------------
 
 %% Reads of the class's row, as every reader makes them.
@@ -3093,8 +2998,7 @@ set_doc_of(Name) ->
         Other -> {set_doc, Other}
     end.
 
-%% A constructor sent to the class by the normal dispatch path. It runs in the class's
-%% constructor owner and makes a table there: `{made, Table, Key}`.
+%% A constructor sent to the class by the normal dispatch path.
 construct(Name) ->
     constructed(beamtalk_class_object:new(Name)).
 
@@ -3113,61 +3017,14 @@ constructed(Obj) ->
     end.
 
 send_constructor(Obj) ->
-    try
-        beamtalk_message_dispatch:send(Obj, ?CONSTRUCTOR, [beamtalk_class_object:name(Obj)])
+    Self = self(),
+    try beamtalk_message_dispatch:send(Obj, ?CONSTRUCTOR, [beamtalk_class_object:name(Obj)]) of
+        {made, Self} -> made;
+        {made, Pid} -> {made_elsewhere, Pid}
     catch
-        error:#{
-            error := #beamtalk_error{
-                kind = class_unavailable, details = #{reason := {constructor_owner, killed}}
-            }
-        } ->
-            owner_killed;
         error:Raised ->
             raised_send(Raised)
     end.
 
 %% The body of every pool class's constructor.
-make() ->
-    case beamtalk_constructor_owner:is_owner() of
-        true ->
-            Key = beamtalk_test_unique:id(),
-            Table = ets:new(?MADE, [public]),
-            true = ets:insert(Table, {key, Key}),
-            {made, Table, Key};
-        false ->
-            {not_in_an_owner, self()}
-    end.
-
-%% Kill the constructor owner of the class, if it has one. A table that the owner has not given
-%% its heir yet dies with it (`beamtalk_constructor_owner`: a table that was hidden by the
-%% deletion of another is found once the owner is idle), so that is waited for.
-kill_owner(Name) ->
-    case beamtalk_constructor_owner:lookup(Name) of
-        {ok, Owner} ->
-            ok = beamtalk_test_wait:until(fun() ->
-                [
-                    T
-                 || T <- ets:all(),
-                    ets:info(T, owner) =:= Owner,
-                    ets:info(T, heir) =:= none
-                ] =:= []
-            end),
-            beamtalk_test_proc:kill_and_wait(Owner);
-        not_found ->
-            ok
-    end.
-
-read_made({made, Table, Key}) ->
-    try ets:lookup(Table, key) of
-        [{key, Key}] -> kept;
-        Other -> {not_kept, Other}
-    catch
-        error:badarg ->
-            %% BY DESIGN: a removal stops the owner before it drops the row, because what a
-            %% constructor linked may still run the class's code. So the tables go first, and
-            %% `gone` is the answer once the removal is done.
-            lists:foreach(fun beamtalk_class_removal:await/1, ?NAMES),
-            gone
-    end;
-read_made(_) ->
-    unresolved.
+make() -> {made, self()}.
