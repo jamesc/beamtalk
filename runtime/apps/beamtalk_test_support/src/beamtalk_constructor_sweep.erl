@@ -154,15 +154,13 @@ clean_up('AtomicCounter', Counter) ->
 clean_up(_Class, _Instance) ->
     ok.
 
-%% The process that a `startLink` answered would outlive the sweep.
+%% The process that a `startLink` answered would outlive the sweep, and a registered one would be in
+%% the way of the next constructor. One that answers its caller must not stop this process.
 -spec stop([{link, pid()}]) -> ok.
 stop(Linked) ->
     lists:foreach(
-        fun({link, Pid}) ->
-            true = unlink(Pid),
-            true = exit(Pid, kill)
-        end,
-        Linked
+        fun({link, Pid}) -> beamtalk_test_proc:kill_and_wait(Pid) end,
+        Linked -- [{link, self()}]
     ).
 
 %% A fresh process owns nothing, so all it has now is the constructor's.

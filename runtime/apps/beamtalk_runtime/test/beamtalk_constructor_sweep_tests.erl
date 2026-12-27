@@ -78,6 +78,13 @@ sweep_test_() ->
                 beamtalk_constructor_sweep:sweep(['CheckedStartLink'])
             )
         end},
+        {"a startLink that answers its caller does not stop the sweep", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLinkSelf', 'bt@checked_start_link_self'
+            ),
+            %% Its generated `new` and `new:` too.
+            ?assertEqual({3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkSelf']))
+        end},
         {"a constructor without representative arguments fails and is not skipped", fun() ->
             ok = beamtalk_test_class:ensure_fixture_loaded(
                 'CheckedConstructor', 'bt@checked_constructor'

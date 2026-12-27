@@ -214,6 +214,21 @@ check_test_() ->
             after 0 -> error(not_sent)
             end
         end},
+        {"a named table that is made again after a deletion is reported again", fun() ->
+            Leave = fun() ->
+                Before = beamtalk_constructor_check:snapshot(),
+                _ = ets:new(left_named, [named_table]),
+                beamtalk_constructor_check:check(?CLASS, new, Before, nil)
+            end,
+            ?assertMatch(
+                [{?CLASS, new, [table], _}, {?CLASS, new, [table], _}],
+                warnings(fun() ->
+                    ok = Leave(),
+                    true = ets:delete(left_named),
+                    ok = Leave()
+                end)
+            )
+        end},
         {"the check in a class that 0.11 compiled still works", fun() ->
             ?assertMatch(
                 [{?CLASS, new, [table], _}],

@@ -173,7 +173,8 @@ main([]) ->
         "checked_default_value",
         "checked_constructor",
         "checked_items",
-        "checked_start_link"
+        "checked_start_link",
+        "checked_start_link_self"
     ],
     lists:foreach(
         fun(Basename) -> build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename) end,
