@@ -158,6 +158,9 @@ purged_watcher(Fixture) ->
 watcher({_Loader, OnLoad}) ->
     {monitored_by, Pids} = process_info(OnLoad, monitored_by),
     [Watcher] = Pids -- [whereis(code_server)],
+    %% The watcher goes by this to know when the code server has heard of the end.
+    {monitors, Monitored} = process_info(whereis(code_server), monitors),
+    ?assert(lists:member({process, OnLoad}, Monitored)),
     ok = beamtalk_test_wait:idle(Watcher),
     Watcher.
 
