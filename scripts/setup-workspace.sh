@@ -51,7 +51,12 @@ else
     fi
   done
   mkdir "$workspace/.cargo"
-  printf '%s\n' "$cargo_setting" > "$cargo_config"
+  printf '%s\n' "$cargo_setting" > "$cargo_config" || {
+    # A full disk, say. Left behind, it would look like somebody's own and stop the next run.
+    rm -f "$cargo_config"
+    rmdir "$workspace/.cargo"
+    exit 1
+  }
 fi
 
 # mise runs nothing in a clone that it doesn't trust, so each `just` recipe would fail at once. This

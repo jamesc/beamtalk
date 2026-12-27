@@ -18,7 +18,7 @@ SETTING='[build]
 incremental = false'
 
 mkdir -p "$T/bin" "$T/none" "$T/home"
-for tool in bash dirname cat mkdir; do
+for tool in bash dirname cat mkdir rm rmdir; do
   ln -s "$(command -v "$tool")" "$T/bin/$tool"
   ln -s "$(command -v "$tool")" "$T/none/$tool"
 done
@@ -65,6 +65,18 @@ check "without mise: cargo's setting alone" is_set
 
 fresh mise-fails; MISE_RC=3 run .
 check "mise fails: so does the script" test "$RC" -eq 3
+
+# The new folder gets a link to nowhere, so the write into it fails, as on a full disk.
+fresh write-fails; mkdir "$T/full"
+for tool in bash dirname cat rm rmdir; do ln -s "$T/bin/$tool" "$T/full/$tool"; done
+printf '#!/bin/sh\n"%s/bin/mkdir" "$1" && ln -s nowhere/file "$1/config.toml"\n' "$T" > "$T/full/mkdir"
+ln -s "$(command -v ln)" "$T/full/ln"
+chmod +x "$T/full/mkdir"
+USE_PATH="$T/full" run .
+check "the write fails: so does the script" test "$RC" -eq 1
+check "the write fails: leaves nothing behind" no_cargo
+run .
+check "the write fails: the next run mends it" is_set
 
 fresh no-argument; run
 check "no argument, as by mistake: refuses" refused "not for your own checkout"
