@@ -165,6 +165,8 @@ In §1 the agent did read outside the project. Those runs went through ACP, in a
 
 Without `--allowedTools mcp__beamtalk`, `evaluate` was refused by Claude Code itself. A `SessionStart` hook in the project's settings did not run, and no `beamtalk-mcp` was left after the program ended.
 
+**A stopped agent leaves its evaluation running.** `evaluate` ran a loop that writes a counter to a file four times a second, and the process group of `beamtalk-mcp` was ended after two seconds, as stopping the agent would. Once each with `TERM` and `KILL`, the counter stood at 10 shortly afterwards and at 19 and 20 two and a half seconds later. The workspace keeps the session of a lost connection for a client that comes back, and never ends one that is evaluating.
+
 ## 9. The Beamtalk runtime inside a built front
 
 Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to a running workspace, the runtime of an installed Beamtalk 0.12.0-edge (`c9dc637`), and `beamtalk-agents` 0.2.0 driving a stand-in for `claude`. The code was a throwaway. One or two runs of each case.
@@ -172,6 +174,7 @@ Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to
 | Question | Result |
 |---|---|
 | Can the runtime be started later in a release? | Only with `RELEASE_MODE=interactive`. In the default, embedded mode it fails, or starts without most of its classes |
+| How long does the installed `beamtalk build` take for `agents`? | 3.1 s for its 17 files, once |
 | What does it cost? | 0.65 s to start, 0.12 s to load `agents`; memory 40 to 64 MB, processes 462 to 483, atoms 18,700 to 26,600. `/next` still answered |
 | Does it join the workspace's runtime? | No. The front stayed a hidden node, the workspace saw no node, and the workspace's classes were not in the front |
 | Does a whole session work? | Start, turn, three events, end |
