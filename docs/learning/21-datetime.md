@@ -63,6 +63,15 @@ now := DateTime now  // => _
 now year > 2024      // => true
 ```
 
+`now` is in UTC. `toLocal` answers the same instant in the machine's time zone,
+with the offset the zone has at that instant:
+
+```beamtalk
+utc := DateTime fromString: "2026-07-25T12:30:00Z"  // => _
+utc toLocal                       // => _  // DateTime(2026-07-25T13:30:00+01:00) in London
+utc toLocal sameInstant: utc      // => true
+```
+
 ## Arithmetic
 
 Add or subtract time:
