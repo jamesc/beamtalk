@@ -66,6 +66,18 @@ sweep_test_() ->
                 ),
                 ?assertEqual([link, monitor, table], lists:sort([Kind || {Kind, _} <- Left]))
             end},
+        {"a startLink may leave the process it answers, and nothing else", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLink', 'bt@checked_start_link'
+            ),
+            ?assertMatch(
+                {3, [
+                    {{'CheckedStartLink', new}, {left, [{link, _}, {table, checked_start_link}]}},
+                    {{'CheckedStartLink', 'startLink:'}, no_arguments}
+                ]},
+                beamtalk_constructor_sweep:sweep(['CheckedStartLink'])
+            )
+        end},
         {"a constructor without representative arguments fails and is not skipped", fun() ->
             ok = beamtalk_test_class:ensure_fixture_loaded(
                 'CheckedConstructor', 'bt@checked_constructor'

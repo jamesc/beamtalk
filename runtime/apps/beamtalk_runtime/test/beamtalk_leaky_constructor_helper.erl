@@ -18,5 +18,5 @@ new() ->
     _ = ets:new(?MODULE, []),
     {ok, _} = gen_udp:open(0),
     _ = erlang:monitor(process, whereis(kernel_sup)),
-    ok = beamtalk_constructor_check:check(?MODULE, new, Before),
+    ok = beamtalk_constructor_check:check(?MODULE, new, Before, nil),
     self().

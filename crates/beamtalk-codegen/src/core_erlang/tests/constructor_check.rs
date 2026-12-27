@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0167 §4: the development check of a constructor. It is around `new`,
-//! `new:` and the generated `new` whose defaults run code, and code generated without
+//! ADR 0167 §4: the development check of a constructor. It is around every
+//! constructor and the generated `new` whose defaults run code, and code generated without
 //! [`CodegenOptions::with_constructor_check`] does not name it.
 
 use crate::core_erlang::{CodegenOptions, generate_module};
@@ -41,14 +41,13 @@ fn checked(source: &str) -> Vec<String> {
     selectors
 }
 
-/// Whatever they do: no proof is asked for.
 #[test]
-fn new_and_new_with_an_argument_are_checked() {
+fn every_constructor_is_checked_and_no_other_class_method() {
     assert_eq!(
         checked(
-            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang my_native) open: x\n\n  class make => (Erlang erlang) make_ref\n",
+            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang erlang) make_ref\n\n  class startLink: x => (Erlang my_native) open: x\n\n  class make => (Erlang erlang) make_ref\n",
         ),
-        ["new", "new:"]
+        ["new", "new:", "startLink", "startLink:"]
     );
 }
 

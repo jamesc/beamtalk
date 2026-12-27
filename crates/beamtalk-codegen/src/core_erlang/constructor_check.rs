@@ -1,37 +1,40 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! The development check of a constructor that runs in the caller (ADR 0167 §4).
+//! The development check of a constructor (ADR 0167 §4).
 //!
 //! **DDD Context:** Code Generation
 //!
 //! What a class-side constructor creates belongs to the process that calls it.
-//! In a build that is not optimised, the body of a `new` or `new:` is bracketed
-//! by `beamtalk_constructor_check:snapshot/0` and `check/3`, which log a warning
-//! when it left something there. The check is part of the constructor's own
+//! In a build that is not optimised, the body of a constructor
+//! ([`ClassInfo::is_constructor_selector`]) is bracketed
+//! by `beamtalk_constructor_check:snapshot/0` and `check/4`, which log a warning
+//! when it left something there. `check/4` is given the constructor's answer: a
+//! `startLink` may answer a process that it linked to its caller. The check is part of the constructor's own
 //! function, so every route to it (static, dynamic, `perform:`) is covered.
 //!
-//! The constructor a `Value` class gets from the compiler runs in the caller too.
-//! It is checked when one of its field defaults runs code: a literal creates
+//! The constructor a `Value` class gets from the compiler
+//! is checked when one of its field defaults runs code: a literal creates
 //! nothing.
 
 use super::CoreErlangGenerator;
 use beamtalk_cerl_doc::form::{Layout, call, let_in, seq};
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::ClassDefinition;
+use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 
 const CHECK_MODULE: &str = "beamtalk_constructor_check";
 
 impl CoreErlangGenerator {
     /// `body`, the body of the class-side method `selector` of `class`, checked
-    /// when that method is `new` or `new:`.
+    /// when that method is a constructor.
     pub(in crate::core_erlang) fn checked_class_method_body(
         &self,
         class: &ClassDefinition,
         selector: &str,
         body: Document<'static>,
     ) -> Document<'static> {
-        if matches!(selector, "new" | "new:") {
+        if ClassInfo::is_constructor_selector(selector) {
             self.checked_constructor_body(class, selector, body)
         } else {
             body
@@ -77,6 +80,7 @@ impl CoreErlangGenerator {
                 leaf::atom(class.name.name.to_string()),
                 leaf::atom(selector.to_string()),
                 before(),
+                result(),
             ],
         );
         let_in(

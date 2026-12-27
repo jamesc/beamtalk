@@ -701,7 +701,7 @@ mod tests {
         assert!(content.contains("module 'test'"));
     }
 
-    /// ADR 0167 §4: the check of constructors that run in the caller is in a
+    /// ADR 0167 §4: the check of constructors is in a
     /// development build only. An optimised build (`beamtalk release`, an
     /// escript, `--optimize`) and the stdlib, which every release ships, must
     /// not name it.

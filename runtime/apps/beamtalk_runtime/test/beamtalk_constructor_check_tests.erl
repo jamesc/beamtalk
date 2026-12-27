@@ -11,6 +11,7 @@ compiled by `beamtalk build` without `--optimize`, so these tests cover the gene
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include("beamtalk.hrl").
 
 -define(CLASS, 'CheckedConstructor').
 
@@ -20,6 +21,7 @@ setup() ->
         'CheckedDefaultValue', 'bt@checked_default_value'
     ),
     ok = beamtalk_test_class:ensure_fixture_loaded('CheckedItems', 'bt@checked_items'),
+    ok = beamtalk_test_class:ensure_fixture_loaded('CheckedStartLink', 'bt@checked_start_link'),
     ok = beamtalk_test_class:ensure_fixture_loaded(?CLASS, 'bt@checked_constructor').
 
 %% The warnings of the check logged by `Fun`, which runs in a process of its own: what it
@@ -43,12 +45,15 @@ warnings(Fun) ->
 message(#{msg := {Format, Args}}) ->
     unicode:characters_to_binary(io_lib:format(Format, Args)).
 
-%% What `check/3` logs for a constructor that did `Create`.
+%% What `check/4` logs for the constructor `new:` that did `Create`.
 checked(Create) ->
+    checked('new:', Create).
+
+checked(Selector, Create) ->
     warnings(fun() ->
         Before = beamtalk_constructor_check:snapshot(),
-        _ = Create(),
-        beamtalk_constructor_check:check(?CLASS, 'new:', Before)
+        Answer = Create(),
+        beamtalk_constructor_check:check(?CLASS, Selector, Before, Answer)
     end).
 
 send(Class, Selector, Args) ->
@@ -94,7 +99,7 @@ check_test_() ->
                     _ = ets:new(before, []),
                     _ = erlang:monitor(process, whereis(kernel_sup)),
                     beamtalk_constructor_check:check(
-                        ?CLASS, new, beamtalk_constructor_check:snapshot()
+                        ?CLASS, new, beamtalk_constructor_check:snapshot(), nil
                     )
                 end)
             )
@@ -116,8 +121,79 @@ check_test_() ->
                 [{'CheckedDefaultValue', new, [table], _}],
                 warnings(fun() -> send('CheckedDefaultValue', new, []) end)
             )
+        end},
+        {"a process that a startLink answers is meant to be linked", fun() ->
+            Answers = [
+                fun(Pid) -> Pid end,
+                fun(Pid) -> {ok, Pid} end,
+                fun(Pid) -> #beamtalk_object{class = 'Counter', class_mod = counter, pid = Pid} end,
+                fun(Pid) -> {beamtalk_supervisor, 'Tree', tree, Pid} end,
+                fun(Pid) ->
+                    beamtalk_result:from_tagged_tuple({ok, {beamtalk_supervisor, 'Tree', tree, Pid}})
+                end
+            ],
+            [
+                begin
+                    Create = fun() -> Answer(start_linked()) end,
+                    ?assertEqual([], checked(Selector, Create)),
+                    ?assertMatch([{?CLASS, 'new:', [link], _}], checked('new:', Create))
+                end
+             || Selector <- [startLink, 'startLink:'], Answer <- Answers
+            ],
+            ?assertMatch(
+                [{?CLASS, startLink, [link], _}],
+                checked(startLink, fun() ->
+                    _ = start_linked(),
+                    nil
+                end)
+            ),
+            ?assertEqual([], warnings(fun() -> stop(send('CheckedStartLink', startLink, [])) end))
+        end},
+        {"a startLink: that leaves a table besides the process is caught", fun() ->
+            ?assertMatch(
+                [{'CheckedStartLink', 'startLink:', [table], _}],
+                warnings(fun() -> stop(send('CheckedStartLink', 'startLink:', [t])) end)
+            )
+        end},
+        {"each resource is reported once, by the innermost constructor that leaves it", fun() ->
+            ?assertMatch(
+                [
+                    {'CheckedStartLink', 'startLink:', [table], _},
+                    {'CheckedStartLink', new, [link], _}
+                ],
+                warnings(fun() ->
+                    made = send('CheckedStartLink', new, []),
+                    {links, Links} = process_info(self(), links),
+                    [stop(Pid) || Pid <- Links]
+                end)
+            )
+        end},
+        {"another resource like a reported one is reported too", fun() ->
+            Monitor = fun() ->
+                Before = beamtalk_constructor_check:snapshot(),
+                _ = erlang:monitor(process, whereis(kernel_sup)),
+                beamtalk_constructor_check:check(?CLASS, new, Before, nil)
+            end,
+            ?assertMatch(
+                [{?CLASS, new, [monitor], _}, {?CLASS, new, [monitor], _}],
+                warnings(fun() -> [Monitor(), Monitor()] end)
+            )
+        end},
+        {"the check in a class that 0.11 compiled still works", fun() ->
+            ?assertMatch(
+                [{?CLASS, new, [table], _}],
+                warnings(fun() ->
+                    Before = beamtalk_constructor_check:snapshot(),
+                    _ = ets:new(left_here, []),
+                    beamtalk_constructor_check:check(?CLASS, new, Before)
+                end)
+            )
         end}
     ]}.
+
+stop(Pid) ->
+    true = unlink(Pid),
+    exit(Pid, kill).
 
 %% A linked process that ends with the calling one, whose normal exit does not end it.
 start_linked() ->
