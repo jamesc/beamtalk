@@ -14,37 +14,14 @@ defmodule BtAttach.Agent.RuntimeTest do
   alias BtAttach.Agent.{Installation, Runtime}
   alias BtAttach.Workspace
 
-  @checkout Path.expand("../../../../../target/debug/beamtalk", __DIR__)
-
-  @root Path.expand("../../../../..", __DIR__)
-
   @moduletag :workspace
   @moduletag timeout: 120_000
 
-  # This checkout's build when there is one, as in CI; else the installed one.
-  defp find do
-    env = System.get_env()
-
-    if File.regular?(@checkout) and env["BEAMTALK_CLI_PATH"] in [nil, ""],
-      do: Installation.find(Map.put(env, "BEAMTALK_CLI_PATH", @checkout)),
-      else: Installation.find(env)
-  end
-
-  setup_all do
-    # What `just dist-liveview` puts into the release, from the build the workspace uses.
-    python = System.find_executable("python3") || "python"
-    recipe = ["-I", "scripts/ci/just_recipes.py", "liveview-agent-files"]
-    {out, status} = System.cmd(python, recipe, cd: @root, stderr_to_stdout: true)
-    assert status == 0, out
-
-    on_exit(fn ->
-      for app <- [:beamtalk_stdlib, :beamtalk_runtime], do: Application.stop(app)
-    end)
-  end
+  setup_all do: BtAttach.AgentSetup.files!()
 
   setup do
     assert :ok = Workspace.connect()
-    server = start_supervised!({Runtime, name: __MODULE__, find: &find/0})
+    server = start_supervised!({Runtime, name: __MODULE__, find: &BtAttach.AgentSetup.find/0})
     {:ok, server: server}
   end
 

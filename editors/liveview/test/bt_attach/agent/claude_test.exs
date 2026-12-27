@@ -10,15 +10,14 @@ defmodule BtAttach.Agent.ClaudeTest do
     beamtalk: "/b/beamtalk",
     version: "1",
     exec: "/b/beamtalk-exec",
-    mcp: "/b/beamtalk-mcp",
-    ebins: []
+    mcp: "/b/beamtalk-mcp"
   }
   @target %Target{id: "abc", project: "/p"}
 
   @init %{
     "tools" => ["Read", "Grep", "Glob", "mcp__beamtalk__evaluate"],
     "mcp_servers" => [%{"name" => "beamtalk", "status" => "connected"}],
-    "permissionMode" => "dontAsk"
+    "permissionMode" => "default"
   }
 
   defp config(env \\ %{}, session \\ nil),
@@ -29,8 +28,8 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     assert %{
              "tools" => ["Read", "Grep", "Glob"],
-             "allowedTools" => ["mcp__beamtalk"],
-             "permissionMode" => "dontAsk",
+             "askPermission" => true,
+             "permissionMode" => "default",
              "settingSources" => [],
              "strictMcpConfig" => true,
              "cleanEnv" => true
@@ -45,6 +44,7 @@ defmodule BtAttach.Agent.ClaudeTest do
              }
            }
 
+    refute Map.has_key?(config, "allowedTools")
     refute Map.has_key?(config, "resumeSessionId")
     assert config(%{}, "s")["resumeSessionId"] == "s"
   end
@@ -64,7 +64,10 @@ defmodule BtAttach.Agent.ClaudeTest do
     }
 
     given = config(env)
-    assert given["env"] |> Map.keys() |> Enum.sort() == ~w(HOME PATH USER)
+
+    assert given["env"] |> Map.keys() |> Enum.sort() ==
+             ~w(CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME PATH USER)
+
     assert given["mcpServers"]["beamtalk"]["env"] == %{"BEAMTALK_HOME" => "/bh"}
     refute inspect(given) =~ "secret"
   end

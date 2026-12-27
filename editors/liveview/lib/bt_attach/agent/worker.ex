@@ -10,10 +10,15 @@ defmodule BtAttach.Agent.Worker do
   the conversation, always with its own pid:
 
     * `{:agent_message, pid, message}`: a message of Claude Code, unchanged;
+    * `{:agent_withdrew, pid, id}`: Claude Code took a question back;
     * `{:agent_turn, pid, :ok | {:error, sentence}}`: a question is answered, and it
       takes the next one;
     * `{:agent_ended, pid, sentence}`: it could not go on, and takes no other;
     * and it exits when the agent is gone.
+
+  When Claude Code asks for permission, the worker calls the conversation with
+  `{:may, pid, request, reading}` and passes the answer on. `:wait` means that the person
+  decides, and `answer/3` brings that later.
 
   The agent's process belongs to neither the runtime nor this process, and would
   outlive both. So a second process, the guard, ends it: when it is asked to
@@ -27,7 +32,20 @@ defmodule BtAttach.Agent.Worker do
   # not lost with it: the next question resumes it.
   @idle_ms 30 * 60 * 1000
 
-  defstruct [:conversation, :guard, :guard_ref, :backend, checked: false, said: nil]
+  # The longest a turn may work. While a question waits for the person, it doesn't count.
+  @turn_ms 30 * 60 * 1000
+
+  defstruct [
+    :conversation,
+    :guard,
+    :guard_ref,
+    :backend,
+    :turn_ms,
+    :began,
+    reading: [],
+    checked: false,
+    said: nil
+  ]
 
   @doc "Start one that answers `prompt`. `session` is the one to go on with, or nil."
   def start(prompt, session, opts \\ []) do
@@ -40,6 +58,10 @@ defmodule BtAttach.Agent.Worker do
 
   @doc "Ask the next question of a worker that has answered the one before."
   def ask(pid, prompt), do: send(pid, {:ask, prompt})
+
+  @doc "What the person decided about a question that was told to wait."
+  @spec answer(pid(), String.t(), :allow | {:deny, String.t()}) :: term()
+  def answer(pid, id, answer), do: send(pid, {:answer, id, answer})
 
   @doc "End the agent, whatever it is doing. The worker notices and exits."
   def stop(guard), do: send(guard, :stop)
@@ -75,7 +97,8 @@ defmodule BtAttach.Agent.Worker do
     state = %__MODULE__{
       conversation: conversation,
       guard: guard,
-      guard_ref: Process.monitor(guard)
+      guard_ref: Process.monitor(guard),
+      turn_ms: Keyword.get(opts, :turn_ms, @turn_ms)
     }
 
     case start_agent(state, session, opts) do
@@ -90,6 +113,7 @@ defmodule BtAttach.Agent.Worker do
     with {:ok, claude} <- Keyword.get(opts, :claude, &Claude.find/0).(),
          {:ok, target} <- Keyword.get(opts, :target, &Target.find/0).(),
          {:ok, %Installation{} = installation} <- Runtime.ensure_started(runtime),
+         {:ok, reading} <- Installation.reading_tools(installation),
          config = Claude.config(claude, installation, target, session),
          nil <- Claude.problem_in_settings(Backend.settings(config), config) do
       worker = self()
@@ -109,7 +133,7 @@ defmodule BtAttach.Agent.Worker do
       case unless_stopped(state, fn ->
              Backend.start_session(backend, Claude.start_timeout_ms() + 5_000)
            end) do
-        :ok -> {:ok, %{state | backend: backend}}
+        :ok -> {:ok, %{state | backend: backend, reading: reading}}
         {:error, error} -> {:error, Claude.sentence(error, last_said(nil))}
       end
     else
@@ -132,7 +156,7 @@ defmodule BtAttach.Agent.Worker do
 
   defp turn(state, prompt) do
     case unless_stopped(state, fn -> Backend.ask(state.backend, prompt) end) do
-      :ok -> follow(%{state | said: nil})
+      :ok -> follow(%{state | said: nil, began: now()})
       {:error, error} -> ended(state, Claude.sentence(error, nil))
     end
   end
@@ -143,7 +167,7 @@ defmodule BtAttach.Agent.Worker do
     case relay(state) do
       {:ok, state} ->
         case ended do
-          :more -> follow(state)
+          :more -> if too_long?(state), do: ended(state, too_long(state)), else: follow(state)
           :ok -> answered(state, :ok)
           {:error, error} -> failed(state, error)
         end
@@ -151,6 +175,19 @@ defmodule BtAttach.Agent.Worker do
       {:error, sentence} ->
         ended(state, sentence)
     end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # Asks how long it waited only when it matters.
+  defp too_long?(state) do
+    over = now() - state.began - state.turn_ms
+    over > 0 and over > unless_stopped(state, fn -> Backend.waited_ms(state.backend) end)
+  end
+
+  defp too_long(state) do
+    "The agent was stopped: it worked for #{max(1, div(state.turn_ms, 60_000))} minutes. " <>
+      "Ask it to go on if you want that."
   end
 
   # A turn that failed leaves the program running, unless it is what failed.
@@ -207,8 +244,26 @@ defmodule BtAttach.Agent.Worker do
             relay(%{state | checked: true})
         end
 
-      {:said, %{"type" => type}} when type in ["assistant", "user"] and not state.checked ->
+      {:said, %{"type" => type}}
+      when type in ["assistant", "user", "permission_request"] and not state.checked ->
         {:error, "The agent was stopped: it did not say which tools it has."}
+
+      # Never logged: the input can hold anything.
+      {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
+        case GenServer.call(state.conversation, {:may, self(), request, state.reading}) do
+          :wait -> :ok
+          answer -> tell(state, id, answer)
+        end
+
+        relay(state)
+
+      {:said, %{"type" => "permission_withdrawn", "request_id" => id}} ->
+        send(state.conversation, {:agent_withdrew, self(), id})
+        relay(state)
+
+      {:answer, id, answer} ->
+        tell(state, id, answer)
+        relay(state)
 
       {:said, message} ->
         send(state.conversation, {:agent_message, self(), message})
@@ -217,6 +272,9 @@ defmodule BtAttach.Agent.Worker do
       0 -> {:ok, state}
     end
   end
+
+  defp tell(state, id, answer),
+    do: unless_stopped(state, fn -> Backend.answer(state.backend, id, answer) end)
 
   defp failure_text(%{"type" => "result"} = result) do
     case result do

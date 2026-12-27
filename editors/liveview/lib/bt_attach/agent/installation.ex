@@ -66,6 +66,22 @@ defmodule BtAttach.Agent.Installation do
     end
   end
 
+  @doc "The names of the tools of `beamtalk-mcp` that only read, as it says itself."
+  @spec reading_tools(t(), map()) :: {:ok, [String.t()]} | {:error, {atom(), String.t()}}
+  def reading_tools(installation, env \\ System.get_env()) do
+    args = ["--print-read-only-tools"]
+
+    # Lines that are no name are warnings, and only names of this list are allowed.
+    with {:ok, out} <- Tool.run(installation.mcp, args, directory(env), @timeout_ms, env),
+         [_ | _] = names <- Regex.scan(~r/^[a-z_]+$/m, String.replace(out, "\r", "")) do
+      {:ok, List.flatten(names)}
+    else
+      _ ->
+        {:error,
+         unusable(installation.beamtalk, "beamtalk-mcp doesn't say which of its tools only read")}
+    end
+  end
+
   defp ask(beamtalk, option, env) do
     case Tool.run(beamtalk, [option], directory(env), @timeout_ms, env) do
       # A shim may print a warning before the answer.

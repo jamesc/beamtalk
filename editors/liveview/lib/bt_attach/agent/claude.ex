@@ -9,6 +9,7 @@ defmodule BtAttach.Agent.Claude do
   The agent has `beamtalk-mcp` with the access classes `read` and `change`, and
   Claude Code's own `Read`, `Grep` and `Glob`: no shell, no writing, no network, no
   settings files, and no MCP server of the project or of the person's account.
+  What it may do with them, `BtAttach.Agent.Permission` answers call by call.
   `problem_in_settings/2` and `problem_in_init/1` check that it got exactly this, as
   every default of Claude Code is an agent with more.
   """
@@ -18,6 +19,7 @@ defmodule BtAttach.Agent.Claude do
   @own_tools ~w(Read Grep Glob)
   @server "beamtalk"
   @access "read,change"
+  @mode "default"
 
   # What the program needs to find its sign-in and a place for its files, and Windows
   # to run it at all. Everything else stays here: this node holds SECRET_KEY_BASE and
@@ -32,7 +34,8 @@ defmodule BtAttach.Agent.Claude do
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
   in the running system at once and stays in memory. You can't save to disk: the \
   person reviews your changes in the IDE and saves or undoes them there. Don't try to \
-  write files, save or commit in another way. Keep your answers short.\
+  write files, save or commit in another way. The person may be asked before a \
+  change or before code runs, and may say no. Keep your answers short.\
   """
 
   @doc "The `claude` program, or a sentence that says where it was looked for."
@@ -71,11 +74,11 @@ defmodule BtAttach.Agent.Claude do
   def config(claude, installation, target, session, env \\ System.get_env()) do
     %{
       "command" => claude,
-      "permissionMode" => "dontAsk",
+      # Nothing is allowed in advance: reading in the project needs no permission, and
+      # about everything else the front is asked (`BtAttach.Agent.Permission`).
+      "permissionMode" => @mode,
+      "askPermission" => true,
       "tools" => @own_tools,
-      # Read, Grep and Glob are deliberately not here: they then work in the project
-      # and are refused outside it, the workspace's cookie included.
-      "allowedTools" => ["mcp__" <> @server],
       "settingSources" => [],
       "strictMcpConfig" => true,
       "systemPrompt" => @instructions,
@@ -96,6 +99,8 @@ defmodule BtAttach.Agent.Claude do
     env
     |> Map.filter(fn {name, value} -> String.upcase(name) in @environment and value != "" end)
     |> Map.put("PATH", Environment.path(env))
+    # Else it reads what other sessions noted about this project, without a word.
+    |> Map.put("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
   end
 
   defp server(installation, target, env) do
@@ -141,7 +146,7 @@ defmodule BtAttach.Agent.Claude do
       extra = Enum.find(tools, &(not allowed?.(&1))) ->
         "it has the tool #{extra}"
 
-      init["permissionMode"] != "dontAsk" ->
+      init["permissionMode"] != @mode ->
         "its permission mode is #{inspect(init["permissionMode"])}"
 
       other = Enum.find(servers, &(&1["name"] != @server)) ->
@@ -206,7 +211,9 @@ defmodule BtAttach.Agent.Claude do
 
   defp plain(_), do: ""
 
-  defp step(name, input) do
+  @doc "A tool and what it is used on: the name, the same in plain words, and one line."
+  @spec step(String.t(), term()) :: %{tool: String.t(), label: String.t(), what: String.t()}
+  def step(name, input) do
     input = if is_map(input), do: input, else: %{}
     tool = String.replace_prefix(name, "mcp__#{@server}__", "")
     %{tool: tool, label: tool |> String.replace("_", " ") |> String.downcase(), what: what(input)}

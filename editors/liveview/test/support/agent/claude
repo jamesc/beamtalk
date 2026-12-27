@@ -6,7 +6,8 @@
 It takes only the command line that the IDE is meant to use, writes down its
 arguments, environment and pid beside itself, and answers a question by what the
 question says (see `answer`). Like Claude Code it starts the MCP servers of its
-config itself, so `mcp ...` goes through the real beamtalk-mcp.
+config itself, so `mcp ...` goes through the real beamtalk-mcp. It asks for permission
+before each tool.
 """
 
 import json
@@ -19,8 +20,8 @@ import time
 HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
 FIXED = [
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--permission-prompt-tool", "stdio", "--permission-mode", "dontAsk",
-    "--tools=Read,Grep,Glob", "--allowedTools", "mcp__beamtalk",
+    "--permission-prompt-tool", "stdio", "--permission-mode", "default",
+    "--tools=Read,Grep,Glob",
 ]  # fmt: skip
 
 
@@ -81,13 +82,34 @@ def result(session, **fields):
     say({"type": "result", "subtype": "success", "is_error": False, "session_id": session, **fields})
 
 
+def allowed(name, given, use_id):
+    """Ask for permission as Claude Code does, and wait for the answer."""
+    ask = {"subtype": "can_use_tool", "tool_name": name, "input": given, "tool_use_id": use_id}
+    say({"type": "control_request", "request_id": f"ask-{time.time_ns()}", "request": ask})
+    answer = json.loads(sys.stdin.readline())["response"]["response"]
+    if answer["behavior"] == "allow":
+        assert answer.get("updatedInput", given) == given
+        return None
+    return answer["message"]
+
+
+def step(name, given, run):
+    """One use of a tool: announced, asked about, and run if that is allowed."""
+    use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
+    say({"type": "assistant", "message": {"content": [use]}})
+    refusal = allowed(name, given, use["id"])
+    got = {"content": refusal, "isError": True} if refusal else run()
+    done = {"type": "tool_result", "tool_use_id": use["id"], "content": got["content"], "is_error": got.get("isError", False)}
+    say({"type": "user", "message": {"content": [done]}})
+
+
 def answer(question, session, config):
     word, _, rest = question.partition(" ")
     init = {
         "type": "system",
         "subtype": "init",
         "session_id": session,
-        "permissionMode": "dontAsk",
+        "permissionMode": "default",
         "tools": ["Glob", "Grep", "Read", "mcp__beamtalk__evaluate"],
         "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
     }
@@ -101,14 +123,21 @@ def answer(question, session, config):
         say(init)
 
     if word == "mcp":
-        tool, _, given = rest.partition(" ")
-        use = {"type": "tool_use", "id": "t1", "name": "mcp__beamtalk__" + tool, "input": json.loads(given)}
-        say({"type": "assistant", "message": {"content": [use]}})
-        got = mcp.request("tools/call", name=tool, arguments=json.loads(given))
-        done = {"type": "tool_result", "tool_use_id": "t1", "content": got["content"], "is_error": got.get("isError", False)}
-        say({"type": "user", "message": {"content": [done]}})
+        for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
+            tool, _, given = call.partition(" ")
+            given = json.loads(given)
+            step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
         mcp.process.stdin.close()
         mcp.process.wait()
+    elif word == "tool":  # tool NAME {arguments}, one of Claude Code's own
+        tool, _, given = rest.partition(" ")
+        step(tool, json.loads(given), lambda: {"content": "it ran"})
+    elif word == "withdraw":
+        ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
+        say({"type": "control_request", "request_id": "ask-w", "request": ask})
+        time.sleep(1)
+        say({"type": "control_cancel_request", "request_id": "ask-w"})
+        time.sleep(1)
     elif word == "hang":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         say({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.bt"}}]}})

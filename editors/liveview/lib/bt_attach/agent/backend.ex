@@ -59,6 +59,22 @@ defmodule BtAttach.Agent.Backend do
     end
   end
 
+  @doc "Answer a permission question. One that is no longer open is not worth a word."
+  @spec answer(t(), String.t(), :allow | {:deny, String.t()}) :: :ok
+  def answer(backend, id, :allow), do: say(backend, :"allowPermission:", [id])
+  def answer(backend, id, {:deny, why}), do: say(backend, :"denyPermission:message:", [id, why])
+
+  defp say(backend, selector, arguments) do
+    case result(patiently(backend, 15_000, selector, Enum.map(arguments, &to_beamtalk/1))) do
+      :ok -> :ok
+      {:error, %{kind: "unknown_request"}} -> :ok
+    end
+  end
+
+  @doc "For how long questions were open in this turn, in milliseconds."
+  @spec waited_ms(t()) :: non_neg_integer()
+  def waited_ms(backend), do: patiently(backend, 15_000, :permissionWaitMs, [])
+
   @doc """
   End the actor and with it the agent's process group. It works without the runtime,
   too, which may be what is ending.

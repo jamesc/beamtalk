@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, Tool};
+use rmcp::model::CallToolRequestParams;
 
 use super::*;
 
@@ -49,12 +49,6 @@ fn arguments(tool: &str) -> serde_json::Value {
 
 /// Tools that read files, not the workspace. Running them would lint this crate.
 const OFFLINE: [&str; 2] = ["lint", "diagnostic_summary"];
-
-fn is_read_only(tool: &Tool) -> bool {
-    tool.annotations
-        .as_ref()
-        .is_some_and(|a| a.read_only_hint == Some(true))
-}
 
 #[tokio::test]
 async fn every_read_only_tool_needs_only_read_access() {
@@ -103,4 +97,19 @@ async fn every_read_only_tool_needs_only_read_access() {
     );
     client.cancel().await.unwrap();
     server.abort();
+}
+
+#[test]
+fn the_printed_list_leaves_out_a_tool_that_changes_something() {
+    let names = read_only_tools();
+    assert!(names.contains(&"read_method".to_string()));
+    for name in [
+        "evaluate",
+        "save_method",
+        "test",
+        "flush",
+        "supervision_tree",
+    ] {
+        assert!(!names.contains(&name.to_string()), "{name}");
+    }
 }
