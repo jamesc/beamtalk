@@ -709,13 +709,15 @@ processor(Processor) -> Processor.
 Whether a helper for `Platform` runs on `Host`, as far as the names tell. macOS
 (Rosetta) and Windows also run `x86_64` programs on an ARM processor, and a
 `beamtalk` for `x86_64` beside an Erlang for ARM is a set-up people have. A
-helper built for musl holds its C library, so it also runs beside glibc.
+helper for musl does not count as one for glibc: it runs there only when it was
+linked statically, which its name does not tell, and one that cannot run would
+keep `BEAMTALK_EXEC_PORT_BIN` and `PATH` from being tried.
 """.
 -spec runs_on(string(), string()) -> boolean().
 runs_on(Platform, Platform) -> true;
 runs_on("windows-" ++ _, "windows") -> true;
 runs_on("macos-x86_64", "macos-aarch64") -> true;
-runs_on(Platform, Host) -> Platform =:= Host ++ "-musl".
+runs_on(_Platform, _Host) -> false.
 
 find_exec_binary_dev() ->
     ExeName = exe_name(),

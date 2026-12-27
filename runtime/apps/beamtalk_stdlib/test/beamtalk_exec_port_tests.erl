@@ -182,8 +182,8 @@ platform_matches_the_shared_fixture_test() ->
 runs_on_only_a_platform_that_can_test() ->
     RunsOn = fun beamtalk_exec_port:runs_on/2,
     ?assert(RunsOn("macos-x86_64", "macos-aarch64")),
-    ?assert(RunsOn("linux-x86_64-musl", "linux-x86_64")),
-    %% So that an override or an installed Beamtalk is used on Alpine.
+    %% So that an override or an installed Beamtalk is used there.
+    ?assertNot(RunsOn("linux-x86_64-musl", "linux-x86_64")),
     ?assertNot(RunsOn("linux-x86_64", "linux-x86_64-musl")),
     ?assertNot(RunsOn("macos-aarch64", "macos-x86_64")),
     ?assertNot(RunsOn("linux-x86_64", "linux-aarch64")),
