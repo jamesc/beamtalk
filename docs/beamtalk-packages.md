@@ -357,6 +357,7 @@ Update Beamtalk, or depend on versions that support this one. To continue anyway
 ```
 
 - A development build counts as its release: `0.10.0-dev+…`, `0.10.0-edge+…` and `0.10.0-nightly+…` all satisfy `min-beamtalk = "0.10.0"`.
+- `beamtalk new` writes the version of the Beamtalk that made the package, the only one it is known to work with. Raise it when the package uses something newer. Lower it only after running the tests with that older version. A package made with a development build therefore needs the release that build counts as, even before it is out.
 - A package without the key is not checked, and neither is a dependency whose value is malformed.
 - The check needs no network. The suggested version comes from the registry index already on the machine, and is left out when there is none.
 - `BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1` turns the error into a warning with the same text.
