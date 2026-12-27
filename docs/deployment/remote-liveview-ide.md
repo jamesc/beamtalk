@@ -77,6 +77,8 @@ for `/`. *Old screen* at the top goes back.
   what was removed or renamed first; then an edit that several methods have in common,
   shown once with a link to each and an undo for each; then the tests. An edit counts as
   the same only when the same lines changed and nothing else in any of the methods did.
+  When a rename that waits writes to one of their files, that is said instead, because
+  the rename can have changed the methods too.
   *Fold all* leaves a line for each class and each such edit.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to

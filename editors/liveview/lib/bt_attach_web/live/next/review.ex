@@ -10,7 +10,8 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   Every change is in exactly one place. An edit is shown once for several methods
   only when their diffs were compared: the same lines go and come, and nothing else
-  changed in any of them.
+  changed in any of them. A rename can change methods without a row of their own, so
+  when one writes to their files, that is said instead.
   """
 
   use Phoenix.Component
@@ -19,6 +20,7 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.PendingFile
 
   # ── Sorting ─────────────────────────────────────────────────────────────────
 
@@ -31,17 +33,19 @@ defmodule BtAttachWeb.Live.Next.Review do
     classes = changes |> Enum.map(& &1.class) |> Enum.uniq()
     test_classes = Enum.filter(classes, &test?(rows, &1))
     {tests, code} = Enum.split_with(changes, &(&1.class in test_classes))
-    %{code: groups(code, changes, "code"), tests: groups(tests, changes, "tests")}
+    %{code: groups(code, changes, rows, "code"), tests: groups(tests, changes, rows, "tests")}
   end
 
   # Also a class that only other test classes inherit from, which cannot run itself.
   # A class that is gone is not known to be one, and is read with the code.
   defp test?(rows, class), do: "TestCase" in Code.ancestors(rows, class)
 
-  defp groups(changes, all, part) do
+  defp groups(changes, all, rows, part) do
+    renames = Enum.filter(all, & &1.was)
+
     same =
       changes
-      |> Enum.filter(&comparable?(&1, all))
+      |> Enum.filter(&comparable?(&1, all, renames))
       |> Enum.group_by(&edit(&1.lines))
       |> Enum.filter(fn {_edit, places} -> length(places) > 1 end)
 
@@ -56,7 +60,8 @@ defmodule BtAttachWeb.Live.Next.Review do
       |> Enum.sort_by(&if(Enum.any?(&1.changes, fn c -> c.what != nil end), do: 0, else: 1))
 
     # By name, so that undoing one of its places does not move an edit.
-    classes ++ (same |> Enum.map(&same(&1, part)) |> Enum.sort_by(&{heading(&1), &1.key}))
+    classes ++
+      (same |> Enum.map(&same(&1, part, renames, rows)) |> Enum.sort_by(&{heading(&1), &1.key}))
   end
 
   # In the order in which the classes come, which is the latest change first. `below`
@@ -78,13 +83,29 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   # Only an edit of a method that is all that happened to it. A rename waits as a
-  # change of its own beside the edit, and what saving leaves out says so in its row.
-  defp comparable?(change, all) do
+  # change of its own beside the edit, under the new name also when the edit has the
+  # old one, and what saving leaves out says so in its row.
+  defp comparable?(change, all, renames) do
     change.selector != nil and change.what == nil and change.savable and change.lines != [] and
-      Enum.count(all, &(method(&1) == method(change))) == 1
+      Enum.count(all, &(method(&1) == method(change))) == 1 and
+      not Enum.any?(renames, &named_before?(&1, change))
   end
 
   defp method(change), do: {change.class, change.side, change.selector}
+
+  # A class that only moved is a rename that keeps the name.
+  defp named_before?(%{selector: nil} = rename, change),
+    do: rename.was == change.class and rename.was != rename.class
+
+  defp named_before?(rename, change),
+    do: {rename.class, rename.side, rename.was} == method(change)
+
+  # Whether a rename writes to a file of `change`: it may have changed the method, and
+  # its row does not say which methods it changed.
+  defp renamed_in?(change, renames, rows) do
+    own = for %{"name" => name, "source_file" => file} <- rows, name == change.class, do: file
+    Enum.any?(own ++ change.files, &PendingFile.touched?(renames, rows, &1))
+  end
 
   # What goes and comes, without the lines around it: one list for each run of
   # lines, so an edit in two places of a method is not the same as in one.
@@ -95,7 +116,7 @@ defmodule BtAttachWeb.Live.Next.Review do
     |> Enum.map(fn run -> Enum.map(run, &{&1.kind, &1.text}) end)
   end
 
-  defp same({edit, [first | others] = places}, part) do
+  defp same({edit, [first | others] = places}, part, renames, rows) do
     whole = Enum.all?(others, &(&1.lines == first.lines))
 
     %{
@@ -104,6 +125,7 @@ defmodule BtAttachWeb.Live.Next.Review do
       changes: places,
       selector: if(Enum.all?(others, &(&1.selector == first.selector)), do: first.selector),
       whole: whole,
+      renamed: Enum.any?(places, &renamed_in?(&1, renames, rows)),
       lines: if(whole, do: first.lines, else: only_changed(first.lines))
     }
   end
@@ -242,7 +264,10 @@ defmodule BtAttachWeb.Live.Next.Review do
           <span class="mono">{heading(@group)}</span>
           <span class="small">The same edit in {length(@group.changes)} methods</span>
           <span class="mute small">{Enum.join(@by, ", ")}</span>
-          <span class="good small">Checked: nothing else changed in them</span>
+          <span :if={not @group.renamed} class="good small">
+            Checked: nothing else changed in them
+          </span>
+          <span :if={@group.renamed} class="mute small">A rename changes their files too</span>
         </.fold>
       </h2>
       <%= if @group.key not in @closed do %>

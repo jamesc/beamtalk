@@ -1968,7 +1968,9 @@ defmodule BtAttachWeb.NextLiveTest do
 
       # The one edit, and where it was made.
       assert has_element?(view, ".same .name", "The same edit in 3 methods")
-      assert has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      # In the file of the renamed method.
+      refute has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      assert has_element?(view, ".same .name", "A rename changes their files too")
       # Once in the heading, as the methods have different names, and once in the diff.
       assert length(Regex.scan(~r/increment =&gt; 2/, page_text(view))) == 2
 
@@ -1979,6 +1981,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert [_, tests] = String.split(text, "tests-part")
       assert tests =~ "CounterTest » testReset"
       refute tests =~ "The same edit"
+    end
+
+    test "an edit in several methods, and nothing renamed, is all that changed in them",
+         %{conn: conn} do
+      for class <- ["Counter", "Account"], do: Stub.seed_change_row(row(class: class))
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      refute has_element?(view, ".same .name", "A rename")
     end
 
     test "an edit made in several methods is undone in one of them", %{conn: conn} do

@@ -76,6 +76,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       selector: if(method?, do: row.selector),
       name: name(row, method?),
       what: what(shown, Map.get(row, :was)),
+      was: Map.get(row, :was),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
       lines: lines,
