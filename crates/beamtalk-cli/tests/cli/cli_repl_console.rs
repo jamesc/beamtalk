@@ -606,7 +606,8 @@ fn apply_uat_env(cmd: &mut std::process::Command, home: &std::path::Path, epmd: 
         .env("TEMP", home)
         .env("TMP", home)
         .env("NO_COLOR", "1")
-        .env("ERL_EPMD_PORT", epmd.to_string());
+        .env("ERL_EPMD_PORT", epmd.to_string())
+        .envs(cli_common::mise_dirs_of_real_home());
 }
 
 /// Stops the project's workspace in the same home and epmd the REPL used.
