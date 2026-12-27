@@ -165,10 +165,29 @@ In §1 the agent did read outside the project. Those runs went through ACP, in a
 
 Without `--allowedTools mcp__beamtalk`, `evaluate` was refused by Claude Code itself. A `SessionStart` hook in the project's settings did not run, and no `beamtalk-mcp` was left after the program ended.
 
+## 9. The Beamtalk runtime inside a built front
+
+Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to a running workspace, the runtime of an installed Beamtalk 0.12.0-edge (`c9dc637`), and `beamtalk-agents` 0.2.0 driving a stand-in for `claude`. The code was a throwaway. One or two runs of each case.
+
+| Question | Result |
+|---|---|
+| Can the runtime be started later in a release? | Only with `RELEASE_MODE=interactive`. In the default, embedded mode it fails, or starts without most of its classes |
+| What does it cost? | 0.65 s to start, 0.12 s to load `agents`; memory 40 to 64 MB, processes 462 to 483, atoms 18,700 to 26,600. `/next` still answered |
+| Does it join the workspace's runtime? | No. The front stayed a hidden node, the workspace saw no node, and the workspace's classes were not in the front |
+| Does a whole session work? | Start, turn, three events, end |
+| What environment does the child get? | `HOME`, `PATH`, `USER`, and `PWD` |
+| Is anything left when the front stops? | No, neither after an ordinary stop nor after `kill -9` |
+| Is the agent ended when only the runtime stops? | **No.** It went on running. Its owner has to end it |
+| What is left in the front when the runtime stops? | Its log filters and handler, until the front restarts |
+
+**A setting that is not recognised is dropped without a word.** In the first run the keys were plain binaries, while `agents` now expects tagged strings. It fell back to its defaults and started the container's own, signed-in Claude Code, with every tool and the front's environment. It answered one "hi" and used no tool. A front must check what it is about to start.
+
+Not tried: macOS, Windows, and code loading in the workspace while the front's runtime runs.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on a server from a browser.
 - On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
 - Windows, and the desktop app.
-- LiveView itself: no conversation panel was built.
+- LiveView itself: no conversation panel was built. §9 ran the runtime beside it.
