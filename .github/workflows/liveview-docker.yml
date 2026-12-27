@@ -198,6 +198,21 @@ jobs:
             -t "${IMAGE}:${HANDLE}" \
             editors/liveview
 
+      # What the release inside says, not the label: 0.10.0 shipped as 0.0.0.
+      # Before the push, as liveview-release.yml checks its archives before the upload.
+      - name: Check the version the image reports
+        env:
+          IMAGE: ${{ steps.params.outputs.image }}
+          VERSION: ${{ steps.params.outputs.version }}
+          HANDLE: ${{ steps.params.outputs.handle }}
+        run: |
+          got="$(docker run --rm "${IMAGE}:${HANDLE}" version)"
+          echo "${got}"
+          if [ "${got}" != "bt_attach ${VERSION}" ]; then
+            echo "::error::the image reports '${got}', expected 'bt_attach ${VERSION}'"
+            exit 1
+          fi
+
       # The digest is the identity uat tests and promote.yml retags; the
       # rc-<sha> tag is only a handle to find it.
       - name: Push <prefix>-<sha> and record its digest
