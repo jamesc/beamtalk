@@ -69,6 +69,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     resolve_module_or_raise/2,
     resolve_spawn_module_or_raise/3,
     resolve_qualified_spawn_module_or_raise/4,
+    not_spawnable_error/2,
     check_init_args/5,
     check_spawn_args/5,
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
@@ -1492,13 +1493,33 @@ resolve_qualified_spawn_module_or_raise(Package, ClassName, Selector, Kind) ->
 
 %% The structured error for a spawn-family send to a class that is neither an
 %% Actor nor a Supervisor (`beamtalk_supervisor:spawn_kind/1` answers `none`),
-%% shared by every spawn route (BT-4404, BT-4443).
+%% shared by every spawn route (BT-4404, BT-4443). The code of such a class can still be an
+%% actor's: one that did not compile again when its superclass became another kind (BT-7128).
 -spec not_spawnable_error(class_name(), atom()) -> #beamtalk_error{}.
 not_spawnable_error(ClassName, Selector) ->
+    Hint =
+        case former_actor(ClassName) of
+            {ok, Superclass} -> beamtalk_error:former_actor_hint(Superclass);
+            none -> <<"Only Actor and Supervisor classes can be spawned">>
+        end,
     beamtalk_error:with_hint(
-        beamtalk_error:new(does_not_understand, ClassName, Selector),
-        <<"Only Actor and Supervisor classes can be spawned">>
+        beamtalk_error:new(does_not_understand, ClassName, Selector), Hint
     ).
+
+%% The nearest superclass of `ClassName` without the code of an actor, when `ClassName` has it.
+-spec former_actor(class_name()) -> {ok, class_name()} | none.
+former_actor(ClassName) ->
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        true ?= erlang:function_exported(Module, spawn, 0),
+        {ok, Superclass} ?= beamtalk_class_metadata:lookup_superclass(ClassName),
+        case former_actor(Superclass) of
+            none -> {ok, Superclass};
+            Found -> Found
+        end
+    else
+        _ -> none
+    end.
 
 %% An actor or a supervisor is a process that runs the class's module, and a class made with
 %% ClassBuilder has none.

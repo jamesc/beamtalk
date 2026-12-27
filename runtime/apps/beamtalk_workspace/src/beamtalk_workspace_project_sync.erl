@@ -473,7 +473,7 @@ do_sync_project_clean(
     LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
     BtErrors =
         name_stale_uses(
-            name_old_versions(FileErrors, BatchInfos, LiveSources, ProjectMtimes), FileUses
+            name_old_versions(FileErrors, BatchInfos, LiveSources), FileUses
         ) ++ OtherErrors ++ SubclassErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
@@ -809,11 +809,11 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
 %% Say in the first error of a file that the old version of its class stays loaded, when another file
 %% that was loaded names the class: that file was checked against the version with the error.
 -spec name_old_versions(
-    [map()], [bt_file_info()], #{string() => string()}, beamtalk_workspace_meta:file_mtimes()
+    [map()], [bt_file_info()], #{string() => string()}
 ) -> [map()].
-name_old_versions([], _Infos, _LiveSources, _Recorded) ->
+name_old_versions([], _Infos, _LiveSources) ->
     [];
-name_old_versions(Errors, Infos, LiveSources, Recorded) ->
+name_old_versions(Errors, Infos, LiveSources) ->
     PathOf = fun(#{<<"path">> := PathBin}) -> beamtalk_native_text:to_native(PathBin) end,
     Failed = lists:usort([PathOf(E) || E <- Errors]),
     Loaded = [
@@ -825,8 +825,9 @@ name_old_versions(Errors, Infos, LiveSources, Recorded) ->
             Path => Names
          || #{path := Path, defined := Defined} <- Infos,
             lists:member(Path, Failed),
-            is_map_key(Path, Recorded),
-            Names <- [[N || N <- Defined, is_binary(N), is_named_in(N, Loaded)]],
+            Names <- [
+                [N || N <- Defined, is_binary(N), is_file_class(N), is_named_in(N, Loaded)]
+            ],
             Names =/= []
         },
     {Named, _} = lists:mapfoldl(
@@ -840,6 +841,11 @@ name_old_versions(Errors, Infos, LiveSources, Recorded) ->
         Errors
     ),
     Named.
+
+%% Whether a class of that name is loaded from a file.
+-spec is_file_class(binary()) -> boolean().
+is_file_class(Name) ->
+    beamtalk_repl_loader_changelog_entries:class_source_file(Name) =/= nil.
 
 -spec name_old_version(map(), [binary()]) -> map().
 name_old_version(#{<<"message">> := Message} = Error, Names) ->

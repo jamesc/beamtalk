@@ -463,7 +463,7 @@ fn test_class_method_call_generation() {
     // longer registers the pid anywhere (ADR 0150, BT-4951).
     assert_has(
         &code3,
-        "<'bt@init_counter'> when 'true' -> 'bt@init_counter' <_>",
+        "<'bt@init_counter'> when 'true' -> call 'bt@init_counter':'spawn'() <_>",
     );
     assert_lacks(&code3, "register_spawned");
 }

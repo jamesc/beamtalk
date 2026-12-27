@@ -168,7 +168,8 @@ callers_that_did_not_change(Ctx) ->
     ?assertEqual(1, eval(Ctx, Started)).
 
 %% The other files are checked against the version with the error, as `beamtalk build` checks
-%% them, and the error says that the old one stays.
+%% them, and the error says that the old one stays. `Alone`'s file has the class `Renamed` now, of
+%% which no version is loaded.
 a_file_with_an_error(Ctx) ->
     write(Ctx, "Walk", "Object subclass: Walk\n  class go => 1\n"),
     write(Ctx, "Outcome", "Object subclass: Outcome\n  class make => 1\n"),
@@ -177,9 +178,11 @@ a_file_with_an_error(Ctx) ->
     Outcome = fun(Body) ->
         write(Ctx, "Outcome", ["Object subclass: Outcome\n  class build => ", Body, "\n"])
     end,
-    write(Ctx, "Walk", "Object subclass: Walk\n  class go => Outcome build\n"),
+    write(Ctx, "Walk", [
+        "Object subclass: Walk\n  class go => Outcome build\n  class other => Renamed make\n"
+    ]),
     Outcome("^missing"),
-    write(Ctx, "Alone", "Object subclass: Alone\n  class make => missing\n"),
+    write(Ctx, "Alone", "Object subclass: Renamed\n  class make => missing\n"),
     {Errors, []} = sync(Ctx),
     Old = ["The old version of ", named(Ctx, "Outcome"), " stays loaded"],
     ?assertEqual(
@@ -194,9 +197,10 @@ a_file_with_an_error(Ctx) ->
     ?assertEqual(1, eval(Ctx, "Outcome make")),
     ?assertEqual(does_not_understand, failure(Ctx, "Walk go")),
     Outcome("2"),
-    write(Ctx, "Alone", "Object subclass: Alone\n  class make => 3\n"),
-    ?assertEqual({[], []}, sync(Ctx)),
-    ?assertEqual(2, eval(Ctx, "Walk go")).
+    write(Ctx, "Alone", "Object subclass: Renamed\n  class make => 3\n"),
+    %% It warns that the file of `Alone` has no such class now.
+    ?assertMatch({[], [_]}, sync(Ctx)),
+    ?assertEqual([2, 3], eval(Ctx, "#(Walk go, Walk other)")).
 
 %% `Child` has the fields of the `Base` that is loaded, whose methods read them.
 a_subclass_fits_the_superclass_that_is_loaded(Ctx) ->

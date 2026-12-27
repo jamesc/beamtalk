@@ -1094,17 +1094,31 @@ class_chain_send(ClassName, Selector, Args) ->
                         ClassName, 'doesNotUnderstand:args:', [Selector, Args], default
                     );
                 none ->
-                    Error = beamtalk_error:new(
-                        does_not_understand,
-                        ClassName,
-                        Selector,
-                        <<"Class does not understand this message">>
-                    ),
+                    Error = class_send_error(ClassName, Selector),
                     %% `class` alone reads like an instance of it was the receiver.
                     beamtalk_error:raise(
                         beamtalk_error:with_details(Error, #{side => class})
                     )
             end
+    end.
+
+%% The `does_not_understand` of a class. That of `spawnMonitored` and its variants says which
+%% classes can be spawned, as that of `spawn` does (`beamtalk_class_instantiation`).
+-spec class_send_error(class_name(), selector()) -> #beamtalk_error{}.
+class_send_error(ClassName, Selector) ->
+    IsSpawn = lists:member(Selector, [
+        spawnMonitored, 'spawnMonitoredWith:', spawnMonitoredAsync, 'spawnMonitoredAsyncWith:'
+    ]),
+    case IsSpawn andalso beamtalk_supervisor:spawn_kind(ClassName) =:= none of
+        true ->
+            beamtalk_class_instantiation:not_spawnable_error(ClassName, Selector);
+        false ->
+            beamtalk_error:new(
+                does_not_understand,
+                ClassName,
+                Selector,
+                <<"Class does not understand this message">>
+            )
     end.
 
 -doc """

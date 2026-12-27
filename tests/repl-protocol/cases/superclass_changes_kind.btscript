@@ -131,6 +131,9 @@ Value subclass: Bt7128Bad
 Bt7128BadKid spawn
 // => ERROR: its superclass Bt7128Bad was an actor and is not one any more
 
+Bt7128BadKid spawnMonitored
+// => ERROR: its superclass Bt7128Bad was an actor and is not one any more
+
 // ===========================================================================
 // A SUPERCLASS OF THE WRONG PACKAGE ARRIVES
 // ===========================================================================
