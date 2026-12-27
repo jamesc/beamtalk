@@ -130,6 +130,36 @@ ops() ->
             always,
             read
         ),
+        %% What a Beamtalk message answers, without evaluating code (BT-7274), so
+        %% that a connection with only `read` can ask. Each value is on the wire
+        %% as `eval` puts it.
+        e(
+            <<"help">>,
+            beamtalk_repl_ops_tools,
+            [],
+            [<<"class">>, <<"module">>, <<"selector">>],
+            always,
+            read,
+            <<"The text of `Beamtalk help:` (`class`) or `Beamtalk erlangHelp:` (`module`), or of one `selector` of it. One of `class` / `module` is required.">>
+        ),
+        e(
+            <<"packages">>,
+            beamtalk_repl_ops_tools,
+            [],
+            [],
+            always,
+            read,
+            <<"Loaded packages as `{packages: [{name, version, class_count, dependencies}]}`.">>
+        ),
+        e(
+            <<"package-classes">>,
+            beamtalk_repl_ops_tools,
+            [<<"package">>],
+            [],
+            always,
+            read,
+            <<"`Package classes:`; empty for a package that is not loaded.">>
+        ),
         %% --- Tests ---
         %% BT-5728: `run` names a run `cancel-tests` can stop.
         e(
@@ -194,6 +224,15 @@ ops() ->
             compiler,
             change
         ),
+        e(
+            <<"load-path">>,
+            beamtalk_repl_ops_tools,
+            [<<"path">>],
+            [],
+            compiler,
+            change,
+            <<"`Workspace load:`: load a `.bt` file, or the files of a directory.">>
+        ),
         e(<<"unload">>, beamtalk_repl_ops_load, [<<"module">>], [], workspace, change),
         %% Edit, compile, reload and write back a project-owned native module.
         e(
@@ -226,6 +265,26 @@ ops() ->
             change,
             <<"Durably install a method; `source` is the body right of `=>`.">>
         ),
+        %% The other edits and checks a tool makes by a message, with the names as
+        %% params (BT-7274).
+        e(
+            <<"try-method">>,
+            beamtalk_repl_ops_tools,
+            [<<"class">>, <<"selector">>, <<"source">>],
+            [<<"side">>, <<"author">>, <<"author_kind">>],
+            compiler,
+            change,
+            <<"`tryCompile:source:`: install a method that `flush` never writes.">>
+        ),
+        e(
+            <<"precheck-method">>,
+            beamtalk_repl_ops_tools,
+            [<<"class">>, <<"selector">>, <<"source">>],
+            [],
+            compiler,
+            read,
+            <<"`precheckCompile:source:`: what an edit would make stale. Installs nothing.">>
+        ),
         e(
             <<"save-class">>,
             beamtalk_repl_ops_edit,
@@ -253,6 +312,15 @@ ops() ->
             <<"Undo a set of unsaved ChangeLog entries in one step; `seqs` lists their `seq`.">>
         ),
         e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, change),
+        e(
+            <<"reload-class">>,
+            beamtalk_repl_ops_tools,
+            [<<"class">>],
+            [],
+            compiler,
+            change,
+            <<"`reload` on the class: compile its source file again and migrate its actors.">>
+        ),
         %% Structural refactors (BT-5728): the class and selector names travel as
         %% params and are looked up, never spliced into an `eval` expression. Each
         %% calls the primitive behind `removeSelector:`, `removeFromSystem`,
@@ -444,6 +512,15 @@ ops() ->
         e(<<"list-classes">>, beamtalk_repl_ops_dev, [], [<<"filter">>], always, read),
         %% Reload-induced findings snapshot read (ADR 0105 surface-parity gap).
         e(<<"reload-findings">>, beamtalk_repl_ops_dev, [], [], always, read),
+        e(
+            <<"recheck-image">>,
+            beamtalk_repl_ops_tools,
+            [],
+            [],
+            compiler,
+            read,
+            <<"`Workspace recheckImage`: check every live class again. Installs nothing.">>
+        ),
         e(
             <<"nav-query">>,
             beamtalk_repl_ops_nav,

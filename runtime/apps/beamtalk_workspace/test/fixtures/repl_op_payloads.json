@@ -1110,6 +1110,26 @@
           "error"
         ]
       }
+    },
+    "packages": {
+      "op": "packages",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "packages": [
+            {
+              "class_count": 120,
+              "dependencies": [],
+              "name": "stdlib",
+              "version": "0.4.0"
+            }
+          ]
+        }
+      }
     }
   },
   "unpinned": {
@@ -1128,14 +1148,20 @@
     "export-traces": "`{value, Map}` carrying the written path and a count; no nested rows.",
     "git-revert-file": "Same `{value, #{path}}` reply as `git-stage`, which pins it.",
     "git-unstage": "Same `{value, #{path}}` reply as `git-stage`, which pins it.",
+    "help": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "hover": "Same `{docs, binary()}` encoder as `erlang-help`.",
     "interrupt": "Replies `{status, ok}` (`\"value\": \"ok\"`), the wire form pinned by the `close` payload.",
     "kill": "Replies `{status, ok}` (`\"value\": \"ok\"`), the wire form pinned by the `close` payload.",
+    "load-path": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "nodes": "`{value, [Map]}` of flat `name` / `skewCount` rows; no nested shape.",
+    "package-classes": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "pid-stats": "`{value, Map}` of process counters, a flat scalar map.",
-    "profile": "`{value, Map}`: `value`, `wall_ms` and `methods`, the rows flat scalar maps (the `beamtalk_tracing:profile_json/1` document, with the block's value added); the MCP `profile` tool is the one client that decodes it.",
+    "precheck-method": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "process-tree": "`{value, #{nodes => [Row], truncated => boolean()}}`: at most 500 `SupervisionTree>>asDictionariesUpTo:` rows rendered by `term_to_json` (BT-5821), and whether the tree had more; no client decodes the rows.",
     "process-tree-system": "Same reply as `process-tree`.",
+    "profile": "`{value, Map}`: `value`, `wall_ms` and `methods`, the rows flat scalar maps (the `beamtalk_tracing:profile_json/1` document, with the block's value added); the MCP `profile` tool is the one client that decodes it.",
+    "recheck-image": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
+    "reload-class": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "remove-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it; `flushable` is a boolean.",
     "rename-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
     "rename-method": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
@@ -1146,6 +1172,7 @@
     "stdin": "WebSocket transport op: a successful `stdin` has no reply of its own (the waiting `eval` continues); only an `invalid_stdin` / `no_pending_input` error is sent, in the `error` shape `eval/error` pins.",
     "subscribe-logs": "WebSocket transport op, answered by `beamtalk_ws_handler` with the `encode_status` reply `close` pins (`\"value\": \"ok\"`); the log entries themselves arrive as `logs` push frames, which are not op replies.",
     "test-all": "Same `{test_results, _}` encoder as `test`.",
+    "try-method": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "unload": "Same `{ok, Value, Output, Warnings}` encoder as `eval`.",
     "unsubscribe-logs": "WebSocket transport op, answered by `beamtalk_ws_handler` with the `encode_status` reply `close` pins (`\"value\": \"ok\"`)."
   }

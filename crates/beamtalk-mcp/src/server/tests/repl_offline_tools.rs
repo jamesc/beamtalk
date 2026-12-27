@@ -581,7 +581,10 @@ fn plain() -> Parameters<ListPackagesParams> {
 /// JSON document (an array of strings) that clients parse, not prose.
 #[tokio::test]
 async fn list_packages_default_text_is_a_json_array_of_names() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!(["stdlib", "counter_live"]))).await;
+    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!({"packages": [
+        {"name": "stdlib"}, {"name": "counter_live"}
+    ]})))
+    .await;
     let result = mcp.list_packages(plain()).await.unwrap();
     let names: Vec<String> = serde_json::from_str(&call_text(&result)).expect("JSON document");
     assert_eq!(names, ["stdlib", "counter_live"]);
@@ -602,41 +605,25 @@ async fn package_classes_text_is_a_json_array_that_finds_counter() {
 
 #[tokio::test]
 async fn list_packages_success_with_details() {
-    let (_fake, mcp) = fake_mcp(respond_by_code(vec![
-        (
-            "(Package all collect:",
-            serde_json::json!({"value": "stdlib v1 (10 classes)"}),
-        ),
-        ("Package all", serde_json::json!({"value": "#(\"stdlib\")"})),
-    ]))
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "packages"}),
+        serde_json::json!({"value": {"packages": [
+            {"name": "stdlib", "version": "1.2", "class_count": 10, "dependencies": []},
+            {"name": "app", "version": "0.1", "class_count": 2, "dependencies": ["stdlib", "http"]}
+        ]}}),
+    ))
     .await;
     let result = mcp.list_packages(detail()).await.unwrap();
     assert_eq!(result.is_error, Some(false));
-    assert!(call_text(&result).contains("stdlib v1"));
-}
-
-#[tokio::test]
-async fn list_packages_detail_failure_falls_back_to_names() {
-    let (_fake, mcp) = fake_mcp(respond_by_code(vec![
-        (
-            "(Package all collect:",
-            serde_json::json!({"status": ["done", "error"], "error": "boom"}),
-        ),
-        ("Package all", serde_json::json!({"value": "#(\"stdlib\")"})),
-    ]))
-    .await;
-    let result = mcp.list_packages(detail()).await.unwrap();
-    assert_eq!(result.is_error, Some(false));
-    let text = call_text(&result);
-    assert!(text.contains("stdlib"));
-    // The fallback says it is one, and why.
-    assert!(text.contains("names only"), "got: {text}");
-    assert!(text.contains("boom"), "got: {text}");
+    assert_eq!(
+        call_text(&result),
+        "stdlib v1.2 (10 classes) deps: none\napp v0.1 (2 classes) deps: stdlib, http"
+    );
 }
 
 #[tokio::test]
 async fn list_packages_none_loaded() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({"value": "nil"}))).await;
+    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!({"packages": []}))).await;
     let result = mcp.list_packages(plain()).await.unwrap();
     assert_eq!(call_text(&result), "No packages loaded");
 }

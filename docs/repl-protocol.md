@@ -1001,6 +1001,9 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
+| `help` | — | `class`, `module`, `selector` | `always` | `read` | `beamtalk_repl_ops_tools` |
+| `packages` | — | — | `always` | `read` | `beamtalk_repl_ops_tools` |
+| `package-classes` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
@@ -1008,14 +1011,18 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name` | `compiler` | `change` | `beamtalk_repl_ops_load` |
+| `load-path` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |
 | `unload` | `module` | — | `workspace` | `change` | `beamtalk_repl_ops_load` |
 | `save-native-source` | `module`, `source` | — | `workspace` | `save` | `beamtalk_repl_ops_load` |
 | `save-section` | `class`, `new_name` | `old_name`, `before_selector`, `before_side` | `workspace` | `save` | `beamtalk_repl_ops_load` |
 | `save-method` | `class`, `selector`, `source` | `side`, `author`, `author_kind`, `base_version` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `try-method` | `class`, `selector`, `source` | `side`, `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_tools` |
+| `precheck-method` | `class`, `selector`, `source` | — | `compiler` | `read` | `beamtalk_repl_ops_tools` |
 | `save-class` | `source`, `path` | `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
 | `revert-method` | `class`, `selector` | `side` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `revert-entries` | `seqs` | — | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `reload-file` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `reload-class` | `class` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |
 | `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
 | `remove-class` | `class` | `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `rename-class` | `class`, `new_name` | `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
@@ -1048,6 +1055,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `inherited-methods` | `class` | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `list-classes` | — | `filter` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `reload-findings` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
+| `recheck-image` | — | — | `compiler` | `read` | `beamtalk_repl_ops_tools` |
 | `nav-query` | `kind` | `selector`, `class`, `module`, `code`, `before`, `suffix` | `always` | `read` | `beamtalk_repl_ops_nav` |
 | `nav-symbols` | — | `scope` | `always` | `read` | `beamtalk_repl_ops_nav_symbols` |
 | `enable-tracing` | — | — | `always` | `change` | `beamtalk_repl_ops_perf` |
@@ -1076,6 +1084,8 @@ one after the other, in one session, for the result of each. Together they do wh
 `code` does, except that what comes before a part that fails has run. A text that
 does not parse is one part, so that nothing of it runs. So is a class definition,
 and everything from a statement with a `^` that would end the evaluation.
+
+**What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies"}]}`.
 
 `diagnostics` with no `source_path` and `mode` `expression` (the default) checks
 `code` as the session would evaluate it: names bound in the session or with
@@ -1185,11 +1195,11 @@ contract; the table gives the shape per operation family.
 | Family | Operations | Success term |
 |--------|------------|--------------|
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
-| Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
+| Evaluation (other) | `unload`, `help`, `package-classes`, `precheck-method`, `recheck-image`, `try-method`, `reload-class`, `load-path`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name}`, or `null` without a package |
+| Workspace state | `flush`, `changes`, `info`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name}`, or `null` without a package |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
 | Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
