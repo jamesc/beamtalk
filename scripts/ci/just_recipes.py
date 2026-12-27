@@ -838,25 +838,31 @@ def stream_lines(cmd, prefix, env, cwd, idle=60):
 
     libtest prints `test NAME ... ` before the test and the result after it. A line still
     unfinished after `idle` seconds without output is printed too, so a run that is cut off
-    names the test it hung in. Unix-only (`select` on a pipe), like the recipe that uses it.
+    names the test it hung in. The run ends with `cmd`, not with the pipe: a node a test left
+    behind can hold it open, and write to it. Unix-only (`select` on a pipe), like the recipe.
     """
     proc = subprocess.Popen(resolve(cmd), env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    pending = b""
+    pending, last_output, drain_until = b"", time.monotonic(), None
     while True:
-        if not select.select([proc.stdout], [], [], idle)[0]:
+        # Asked before reading, so what `cmd` wrote before it exited is still read below.
+        if drain_until is None and proc.poll() is not None:
+            drain_until = time.monotonic() + 5
+        chunk = None
+        if select.select([proc.stdout], [], [], 0 if drain_until else min(idle, 1))[0]:
+            chunk = os.read(proc.stdout.fileno(), 65536)
+        if chunk:
+            last_output = time.monotonic()
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                out(f"{prefix} {line.decode('utf-8', 'replace')}")
+        if chunk == b"" or (drain_until and (chunk is None or time.monotonic() > drain_until)):
             if pending:
-                out(f"{prefix} still running: {pending.decode('utf-8', 'replace')}")
-            if proc.poll() is not None:  # a node it left behind holds the pipe open
-                return proc.returncode
-            continue
-        chunk = os.read(proc.stdout.fileno(), 65536)
-        *lines, pending = (pending + chunk).split(b"\n")
-        if not chunk and pending:
-            lines, pending = [pending], b""
-        for line in lines:
-            out(f"{prefix} {line.decode('utf-8', 'replace')}")
-        if not chunk:
+                out(f"{prefix} {pending.decode('utf-8', 'replace')}")
+            proc.stdout.close()
             return proc.wait()
+        if pending and time.monotonic() - last_output >= idle:
+            out(f"{prefix} still running: {pending.decode('utf-8', 'replace')}")
+            last_output = time.monotonic()
 
 
 def cmd_coverage_live_suites(args):

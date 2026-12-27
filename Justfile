@@ -2490,8 +2490,9 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # everything else starves them of CPU/RAM and produces spurious
 # "Evaluation crashed: killed" failures. Pass 2 (`coverage-live-suites` in
 # scripts/ci/just_recipes.py, BT-7237) therefore runs each binary with one test at a
-# time, and only whole binaries side by side, each lane with its own epmd. Forcing the
-# *entire* workspace
+# time, and only whole binaries side by side, each lane with its own epmd. It mostly
+# waits, so it runs beside pass 1, which yields the CPU to it (`nice`, as the Rust
+# groups of `just ci` do). Forcing the *entire* workspace
 # (beamtalk-core's ~5,300 tests included) single-threaded to accommodate
 # them would blow past the coverage job's time budget for no reason, so
 # the fast suites keep default parallelism in pass 1 and only the
@@ -2536,29 +2537,37 @@ _coverage-rust-run-tests:
     set -euo pipefail
     cargo llvm-cov clean --workspace
     build_dir="$PWD/target/llvm-cov-target"
+    # Without `%p` the processes of one binary add their counts to a pool of 4 files. One
+    # file each was 24 GB in about 18,000 files, which the report then had to merge.
+    export LLVM_PROFILE_FILE_NAME='beamtalk-%4m.profraw'
     # Runs a command with the environment `cargo llvm-cov` gives the ones it starts.
     instrumented() (
         # Two steps: `eval "$(…)"` would hide a failure of show-env.
         coverage_env="$(cargo llvm-cov show-env --sh)"
         eval "$coverage_env"
-        export LLVM_PROFILE_FILE="$build_dir/beamtalk-%p-%4m.profraw"
+        export LLVM_PROFILE_FILE="$build_dir/$LLVM_PROFILE_FILE_NAME"
         "$@"
     )
     instrumented cargo build --workspace --bins --target-dir "$build_dir"
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo llvm-cov --no-report nextest --lib --bins --tests --workspace --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }})'
-    else
-        echo "⚠️  cargo-nextest not found; coverage pass 1 falls back to cargo test (runs the slow corpus tier too)"
-        cargo llvm-cov --no-report --lib --bins --tests --workspace
-    fi
     # Pass 2 collects Rust coverage for the ignored suites only; it deliberately
     # does NOT set E2E_COVER=1. The Erlang E2E coverdata is collected by the
     # coverage-erlang CI leg (`just coverage-all` → `coverage-e2e`) on its own
     # runner — handing the files across legs via artifacts would serialize the
     # legs (download-artifact has no wait/retry) and defeat the split.
     if command -v cargo-nextest >/dev/null 2>&1; then
-        instrumented {{py}} -I scripts/ci/just_recipes.py coverage-live-suites --target-dir "$build_dir" --epmd-port 4390 -- {{coverage_rust_skip}}
+        # The two share one test build: the second waits for the first's build lock.
+        instrumented {{py}} -I scripts/ci/just_recipes.py coverage-live-suites --target-dir "$build_dir" --epmd-port 4390 -- {{coverage_rust_skip}} &
+        live=$!
+        fast_rc=0 live_rc=0
+        nice -n 10 cargo llvm-cov --no-report nextest --lib --bins --tests --workspace --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }})' || fast_rc=$?
+        wait "$live" || live_rc=$?
+        if [ "$fast_rc" -ne 0 ] || [ "$live_rc" -ne 0 ]; then
+            echo "❌ coverage-rust: fast tier exit $fast_rc, live suites exit $live_rc" >&2
+            exit 1
+        fi
     else
+        echo "⚠️  cargo-nextest not found; coverage pass 1 falls back to cargo test (runs the slow corpus tier too)"
+        cargo llvm-cov --no-report --lib --bins --tests --workspace
         cargo llvm-cov --no-report --lib --bins --tests --workspace -- --ignored --test-threads=1 {{coverage_rust_skip}}
     fi
 

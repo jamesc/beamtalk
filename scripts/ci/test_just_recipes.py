@@ -725,11 +725,14 @@ class StreamLines(unittest.TestCase):
                          ["[lane 0] one", "[lane 0] test hangs ... ok", "[lane 0] end"])
 
     def test_a_process_left_behind_does_not_hold_the_run(self):
-        code = "import subprocess; subprocess.Popen(['sleep', '30'])"
-        start = time.monotonic()
-        with mock.patch.object(j, "out"):
-            self.assertEqual(j.stream_lines([sys.executable, "-c", code], "", None, None, idle=0.1), 0)
-        self.assertLess(time.monotonic() - start, 20)
+        # Silent, then one that keeps writing to the pipe.
+        for left_behind in ("sleep 20", "for i in $(seq 200); do echo x; sleep 0.1; done"):
+            code = f"import subprocess; subprocess.Popen(['sh', '-c', {left_behind!r}]); print('last', flush=True)"
+            start = time.monotonic()
+            with self.subTest(left_behind), mock.patch.object(j, "out") as out:
+                self.assertEqual(j.stream_lines([sys.executable, "-c", code], "", None, None), 0)
+                self.assertIn(mock.call(" last"), out.call_args_list)
+                self.assertLess(time.monotonic() - start, 15)
 
 
 class ArchiveMatchesRuntime(unittest.TestCase):
