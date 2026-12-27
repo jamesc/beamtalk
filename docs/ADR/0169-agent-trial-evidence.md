@@ -185,7 +185,29 @@ Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to
 
 **A setting that is not recognised is dropped without a word.** In the first run the keys were plain binaries, while `agents` now expects tagged strings. It fell back to its defaults and started the container's own, signed-in Claude Code, with every tool and the front's environment. It answered one "hi" and used no tool. A front must check what it is about to start.
 
-Not tried: macOS, Windows, and code loading in the workspace while the front's runtime runs.
+Not tried here: macOS, Windows, and code loading in the workspace while the front's runtime runs.
+
+## 10. A second review of the decision
+
+Run on 2026-12-27 on Linux by a second reviewer, for the owner. One run of each.
+
+| Question | Result |
+|---|---|
+| Does an evaluation end with `beamtalk-mcp --access read,change`? | No. `Timer sleep: 9000` followed by a write went on and wrote its file after the process group was killed at 4 s, as in §8 |
+| Can code in the workspace reach a front? | Yes. A hidden node connected with the workspace's cookie, as a front does. An `erpc` call evaluated in the workspace then read a value from that node's application environment |
+| What would a child program cost? | About 25 lines around `ClaudeBackend`, built with `beamtalk build --escript`: 3.7 MB, 1.06 s to start, 119 MB resident. Nothing was left after `kill -9` |
+
+## 11. The runtime in a release that stays in embedded mode
+
+Run on 2026-12-27 on Linux with a release from `just dist-liveview` started as usual, the compiled runtime of a source checkout (0.12.0-dev) and `agents` compiled beforehand. One run of each case.
+
+| Question | Result |
+|---|---|
+| Does it start without `RELEASE_MODE=interactive`? | Not by itself: class modules fail to load with `embedded`, as in §9 |
+| And if the front loads the modules itself? | Yes: first the runtime's 213 modules, then, with the runtime up, the class modules one at a time. Every module of the standard library was loaded, and a `ClaudeBackend` could be made |
+| What does it cost? | 1.5 s with much logging about the failed first attempts; about 26 MB. `/next` still answered |
+
+The runtime tries to load the class modules when it starts and logs a warning for each. That is to be avoided when this is built. No session with an agent was run in this mode yet.
 
 ## Not covered (BT-6903)
 

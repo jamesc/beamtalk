@@ -411,7 +411,10 @@ info "Installing system packages..."
 case "$OS_ID" in
   ubuntu|debian)
     PKGS=""
-    for pkg in git gettext-base curl wget jq htop strace socat netcat-openbsd lsof unzip shellcheck; do
+    # From build-essential on: what a bare base image lacks and the cloud's has, the C linker for
+    # Rust and what `just check-tools` asks for (BT-7273).
+    for pkg in git gettext-base curl wget jq htop strace socat netcat-openbsd lsof unzip shellcheck \
+      build-essential pkg-config xz-utils procps openssl python3 python3-yaml; do
       if ! dpkg -s "$pkg" &>/dev/null; then
         PKGS="$PKGS $pkg"
       fi
