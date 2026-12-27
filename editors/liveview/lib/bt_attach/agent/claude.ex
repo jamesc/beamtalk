@@ -1,0 +1,276 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.Claude do
+  @moduledoc """
+  How Claude Code is started for the IDE, and what its messages mean (ADR 0169
+  Decision 2). Nothing here starts a process.
+
+  The agent has `beamtalk-mcp` with the access classes `read` and `change`, and
+  Claude Code's own `Read`, `Grep` and `Glob`: no shell, no writing, no network, no
+  settings files, and no MCP server of the project or of the person's account.
+  `problem_in_settings/2` and `problem_in_init/1` check that it got exactly this, as
+  every default of Claude Code is an agent with more.
+  """
+
+  alias BtAttach.Agent.{Environment, Installation, Target}
+
+  @own_tools ~w(Read Grep Glob)
+  @server "beamtalk"
+  @access "read,change"
+
+  # What the program needs to find its sign-in and a place for its files, and Windows
+  # to run it at all. Everything else stays here: this node holds SECRET_KEY_BASE and
+  # may hold the workspace's cookie.
+  @environment ~w(HOME USER LOGNAME TMPDIR LANG LC_ALL LC_CTYPE CLAUDE_CONFIG_DIR
+                  USERPROFILE APPDATA LOCALAPPDATA TEMP TMP SYSTEMROOT SYSTEMDRIVE COMSPEC PATHEXT)
+
+  @start_timeout_ms 30_000
+
+  @instructions """
+  You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
+  those of the `beamtalk` MCP server. Change code with them; the change takes effect \
+  in the running system at once and stays in memory. You can't save to disk: the \
+  person reviews your changes in the IDE and saves or undoes them there. Don't try to \
+  write files, save or commit in another way. Keep your answers short.\
+  """
+
+  @doc "The `claude` program, or a sentence that says where it was looked for."
+  @spec find(%{String.t() => String.t()}) :: {:ok, String.t()} | {:error, {atom(), String.t()}}
+  def find(env \\ System.get_env()) do
+    names = if match?({:win32, _}, :os.type()), do: ["claude.exe"], else: ["claude"]
+    dirs = Environment.path_dirs(env)
+
+    case Enum.find(for(dir <- dirs, name <- names, do: Path.join(dir, name)), &executable?/1) do
+      nil ->
+        {:error,
+         {:no_claude,
+          "Claude Code isn't installed on this machine, or not where the IDE looks. Install it " <>
+            "(https://code.claude.com/docs/en/setup), then ask again. " <>
+            "The IDE looked in #{Enum.join(dirs, ", ")}."}}
+
+      path ->
+        {:ok, path}
+    end
+  end
+
+  defp executable?(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, mode: mode}} ->
+        match?({:win32, _}, :os.type()) or Bitwise.band(mode, 0o111) != 0
+
+      _ ->
+        false
+    end
+  end
+
+  def start_timeout_ms, do: @start_timeout_ms
+
+  @doc "The config for `ClaudeBackend`. `session` is the one to go on with, or nil."
+  @spec config(String.t(), Installation.t(), Target.t(), String.t() | nil, map()) :: map()
+  def config(claude, installation, target, session, env \\ System.get_env()) do
+    %{
+      "command" => claude,
+      "permissionMode" => "dontAsk",
+      "tools" => @own_tools,
+      # Read, Grep and Glob are deliberately not here: they then work in the project
+      # and are refused outside it, the workspace's cookie included.
+      "allowedTools" => ["mcp__" <> @server],
+      "settingSources" => [],
+      "strictMcpConfig" => true,
+      "systemPrompt" => @instructions,
+      "readTimeoutMs" => @start_timeout_ms,
+      "cleanEnv" => true,
+      "env" => environment(env),
+      "mcpServers" => %{@server => server(installation, target, env)}
+    }
+    |> put_unless_nil("resumeSessionId", session)
+  end
+
+  defp put_unless_nil(map, _key, nil), do: map
+  defp put_unless_nil(map, key, value), do: Map.put(map, key, value)
+
+  @doc "The whole environment of the agent."
+  @spec environment(map()) :: %{String.t() => String.t()}
+  def environment(env) do
+    env
+    |> Map.filter(fn {name, value} -> String.upcase(name) in @environment and value != "" end)
+    |> Map.put("PATH", Environment.path(env))
+  end
+
+  defp server(installation, target, env) do
+    home = env["BEAMTALK_HOME"]
+
+    %{
+      "type" => "stdio",
+      "command" => installation.mcp,
+      "args" => [
+        "--workspace-id",
+        target.id,
+        "--access",
+        @access,
+        # Stopping the agent also stops what it is evaluating in the workspace.
+        "--interrupt-on-disconnect"
+      ],
+      "env" => if(home in [nil, ""], do: %{}, else: %{"BEAMTALK_HOME" => home})
+    }
+  end
+
+  @doc """
+  What `agents` made of `config`, compared with it: the first key that did not arrive
+  as it was given, or nil. `agents` could drop a key it does not know, and its default
+  is an agent with every tool.
+  """
+  @spec problem_in_settings(map(), map()) :: String.t() | nil
+  def problem_in_settings(settings, config) do
+    Enum.find(Enum.sort(Map.keys(config)), &(settings[&1] != config[&1])) ||
+      if(settings["configProblem"], do: "configProblem")
+  end
+
+  @doc """
+  What is wrong with the tools and servers that Claude Code reports at the start of a
+  session, or nil.
+  """
+  @spec problem_in_init(map()) :: String.t() | nil
+  def problem_in_init(init) do
+    tools = List.wrap(init["tools"])
+    servers = List.wrap(init["mcp_servers"])
+    allowed? = &(&1 in @own_tools or String.starts_with?(&1, "mcp__#{@server}__"))
+
+    cond do
+      extra = Enum.find(tools, &(not allowed?.(&1))) ->
+        "it has the tool #{extra}"
+
+      init["permissionMode"] != "dontAsk" ->
+        "its permission mode is #{inspect(init["permissionMode"])}"
+
+      other = Enum.find(servers, &(&1["name"] != @server)) ->
+        "it has the MCP server #{other["name"]}"
+
+      not Enum.any?(servers, &(&1["name"] == @server)) ->
+        "it has no connection to the workspace"
+
+      true ->
+        nil
+    end
+  end
+
+  @doc "Did `beamtalk-mcp` fail to start or to reach the workspace, according to `init`?"
+  def disconnected?(init) do
+    Enum.any?(List.wrap(init["mcp_servers"]), &(&1["status"] == "failed"))
+  end
+
+  @doc """
+  What the person sees of a message: texts of the agent, the steps it takes, and how a
+  step ended. Everything else (thinking, hooks, limits, sizes) is left out.
+  """
+  @spec entries(map()) :: [
+          {:text, String.t()}
+          | {:step, String.t(), map()}
+          | {:step_done, String.t(), atom(), String.t()}
+        ]
+  def entries(%{"type" => "assistant", "message" => %{"content" => content}})
+      when is_list(content) do
+    Enum.flat_map(content, fn
+      %{"type" => "text", "text" => text} when is_binary(text) ->
+        if String.trim(text) == "", do: [], else: [{:text, text}]
+
+      %{"type" => "tool_use", "id" => id, "name" => name} = use ->
+        [{:step, id, step(name, use["input"])}]
+
+      _ ->
+        []
+    end)
+  end
+
+  def entries(%{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
+    for %{"type" => "tool_result", "tool_use_id" => id} = result <- content do
+      {:step_done, id, if(result["is_error"] == true, do: :failed, else: :ok),
+       plain(result["content"])}
+    end
+  end
+
+  def entries(_message), do: []
+
+  defp plain(text) when is_binary(text), do: clip(text, 4_000)
+
+  defp plain(parts) when is_list(parts) do
+    parts
+    |> Enum.flat_map(fn
+      %{"type" => "text", "text" => text} when is_binary(text) -> [text]
+      _ -> []
+    end)
+    |> Enum.join("\n")
+    |> clip(4_000)
+  end
+
+  defp plain(_), do: ""
+
+  defp step(name, input) do
+    input = if is_map(input), do: input, else: %{}
+    tool = String.replace_prefix(name, "mcp__#{@server}__", "")
+    %{tool: tool, label: tool |> String.replace("_", " ") |> String.downcase(), what: what(input)}
+  end
+
+  # One line that says what a step is about.
+  defp what(input) do
+    class = text(input, ~w(class class_name))
+    selector = text(input, ~w(selector method))
+
+    cond do
+      class && selector -> "#{class}#{if input["side"] == "class", do: " class"}>>#{selector}"
+      class -> class
+      true -> text(input, ~w(code expression pattern path file_path query name selector)) || ""
+    end
+    |> String.split("\n", trim: true)
+    |> List.first("")
+    |> clip(160)
+  end
+
+  defp text(input, names) do
+    Enum.find_value(names, fn name ->
+      case input[name] do
+        value when is_binary(value) and value != "" -> value
+        _ -> nil
+      end
+    end)
+  end
+
+  @doc "A sentence for a turn that failed: what happened, and what to do."
+  @spec sentence(
+          %{kind: String.t(), text: String.t(), stderr: String.t() | nil},
+          String.t() | nil
+        ) ::
+          String.t()
+  def sentence(%{kind: kind, text: text, stderr: stderr}, said) do
+    all = Enum.join([said, stderr, text], "\n")
+
+    cond do
+      all =~
+          ~r/not logged in|run \/login|auth login|invalid api key|oauth token|authentication_error/i ->
+        "Claude Code isn't signed in. Open a terminal, run `claude` and sign in there " <>
+          "(`/login`), then ask again."
+
+      said && said =~ ~r/\blimit\b/i ->
+        "Your Claude account's limit is used up. Ask again when it is reset. " <>
+          "Claude Code says: #{clip(String.trim(said), 300)}"
+
+      kind == "unknown_session" ->
+        "Claude Code no longer has this conversation. Your next question starts a new one."
+
+      all =~ ~r/unknown option|error: option/i ->
+        "This Claude Code doesn't know an option the IDE needs. Update it (`claude update`), " <>
+          "then ask again."
+
+      said ->
+        "Claude Code ended with an error: #{clip(String.trim(said), 300)}"
+
+      true ->
+        "Claude Code ended unexpectedly (#{clip(text, 300)}). Ask again to start it anew."
+    end
+  end
+
+  defp clip(text, max) do
+    if String.length(text) > max, do: String.slice(text, 0, max) <> "…", else: text
+  end
+end

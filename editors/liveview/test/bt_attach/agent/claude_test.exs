@@ -1,0 +1,177 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.ClaudeTest do
+  use ExUnit.Case, async: true
+
+  alias BtAttach.Agent.{Claude, Installation, Target}
+
+  @installation %Installation{
+    beamtalk: "/b/beamtalk",
+    version: "1",
+    exec: "/b/beamtalk-exec",
+    mcp: "/b/beamtalk-mcp",
+    ebins: []
+  }
+  @target %Target{id: "abc", project: "/p"}
+
+  @init %{
+    "tools" => ["Read", "Grep", "Glob", "mcp__beamtalk__evaluate"],
+    "mcp_servers" => [%{"name" => "beamtalk", "status" => "connected"}],
+    "permissionMode" => "dontAsk"
+  }
+
+  defp config(env \\ %{}, session \\ nil),
+    do: Claude.config("/c/claude", @installation, @target, session, env)
+
+  test "limits the agent to reading and to beamtalk-mcp with read and change" do
+    config = config()
+
+    assert %{
+             "tools" => ["Read", "Grep", "Glob"],
+             "allowedTools" => ["mcp__beamtalk"],
+             "permissionMode" => "dontAsk",
+             "settingSources" => [],
+             "strictMcpConfig" => true,
+             "cleanEnv" => true
+           } = config
+
+    assert config["mcpServers"] == %{
+             "beamtalk" => %{
+               "type" => "stdio",
+               "command" => "/b/beamtalk-mcp",
+               "args" => ~w(--workspace-id abc --access read,change --interrupt-on-disconnect),
+               "env" => %{}
+             }
+           }
+
+    refute Map.has_key?(config, "resumeSessionId")
+    assert config(%{}, "s")["resumeSessionId"] == "s"
+  end
+
+  test "hands over no variable that is not needed" do
+    env = %{
+      "HOME" => "/h",
+      "USER" => "u",
+      "PATH" => "/bin",
+      "SECRET_KEY_BASE" => "secret",
+      "BT_WORKSPACE_COOKIE" => "secret",
+      "BT_WORKSPACE_COOKIE_FILE" => "/cookie",
+      "RELEASE_COOKIE" => "secret",
+      "OIDC_CLIENT_SECRET" => "secret",
+      "ANTHROPIC_API_KEY" => "secret",
+      "BEAMTALK_HOME" => "/bh"
+    }
+
+    given = config(env)
+    assert given["env"] |> Map.keys() |> Enum.sort() == ~w(HOME PATH USER)
+    assert given["mcpServers"]["beamtalk"]["env"] == %{"BEAMTALK_HOME" => "/bh"}
+    refute inspect(given) =~ "secret"
+  end
+
+  test "names a setting that agents did not take" do
+    config = config()
+    assert Claude.problem_in_settings(config, config) == nil
+    assert Claude.problem_in_settings(Map.delete(config, "tools"), config) == "tools"
+    assert Claude.problem_in_settings(%{config | "cleanEnv" => false}, config) == "cleanEnv"
+
+    assert Claude.problem_in_settings(Map.put(config, "configProblem", "x"), config) ==
+             "configProblem"
+  end
+
+  test "names a tool or server that the agent should not have" do
+    assert Claude.problem_in_init(@init) == nil
+
+    for {change, problem} <- [
+          {%{"tools" => ["Read", "Bash"]}, "it has the tool Bash"},
+          {%{"tools" => ["mcp__mail__send"]}, "it has the tool mcp__mail__send"},
+          {%{"mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "mail"}]},
+           "it has the MCP server mail"},
+          {%{"mcp_servers" => []}, "it has no connection to the workspace"},
+          {%{"permissionMode" => "acceptEdits"}, ~s(its permission mode is "acceptEdits")}
+        ] do
+      assert Claude.problem_in_init(Map.merge(@init, change)) == problem
+    end
+
+    assert Claude.disconnected?(%{
+             "mcp_servers" => [%{"name" => "beamtalk", "status" => "failed"}]
+           })
+  end
+
+  test "each failure that has a remedy names it" do
+    failed = %{kind: "turn_failed", text: "ClaudeError(turn_failed)", stderr: nil}
+    says = &Claude.sentence(failed, &1)
+
+    assert says.("Not logged in · Please run /login") =~ "run `claude` and sign in"
+    assert says.("Invalid API key") =~ "sign in"
+    assert says.("You've hit your session limit · resets 3pm") =~ ~r/limit is used up.*resets 3pm/
+
+    assert says.("Internal server error") ==
+             "Claude Code ended with an error: Internal server error"
+
+    assert Claude.sentence(%{failed | kind: "unknown_session"}, nil) =~ "starts a new one"
+
+    assert Claude.sentence(%{failed | stderr: "error: unknown option '--tools'"}, nil) =~
+             "Update it"
+
+    assert Claude.sentence(%{failed | kind: "port_exit", text: "exit code 3"}, nil) =~
+             "exit code 3"
+  end
+
+  test "says where it looked for a missing program" do
+    assert {:error, {:no_claude, sentence}} =
+             Claude.find(%{"PATH" => "/nowhere/bin", "HOME" => "/nowhere"})
+
+    assert sentence =~ "Install it"
+    assert sentence =~ "/nowhere/bin, /nowhere/.beamtalk/bin, /nowhere/.cargo/bin, /nowhere/.local/bin"
+  end
+
+  test "texts and steps are shown, the rest is not" do
+    use = fn name, input ->
+      %{
+        "type" => "assistant",
+        "message" => %{
+          "content" => [%{"type" => "tool_use", "id" => "1", "name" => name, "input" => input}]
+        }
+      }
+    end
+
+    for {name, input, label, what} <- [
+          {"mcp__beamtalk__save_method",
+           %{"class" => "Account", "selector" => "withdraw:", "side" => "instance"},
+           "save method", "Account>>withdraw:"},
+          {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
+          {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
+          {"Glob", nil, "glob", ""}
+        ] do
+      assert [{:step, "1", %{label: ^label, what: ^what}}] = Claude.entries(use.(name, input))
+    end
+
+    assert Claude.entries(%{
+             "type" => "assistant",
+             "message" => %{
+               "content" => [
+                 %{"type" => "thinking", "thinking" => "hm"},
+                 %{"type" => "text", "text" => " "},
+                 %{"type" => "text", "text" => "Done."}
+               ]
+             }
+           }) == [{:text, "Done."}]
+
+    assert Claude.entries(%{
+             "type" => "user",
+             "message" => %{
+               "content" => [
+                 %{
+                   "type" => "tool_result",
+                   "tool_use_id" => "1",
+                   "is_error" => true,
+                   "content" => [%{"type" => "text", "text" => "no"}]
+                 }
+               ]
+             }
+           }) == [{:step_done, "1", :failed, "no"}]
+
+    assert Claude.entries(%{"type" => "rate_limit_event"}) == []
+  end
+end

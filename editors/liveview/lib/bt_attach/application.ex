@@ -64,8 +64,9 @@ defmodule BtAttach.Application do
     end
   end
 
-  # The agent's one process, and only while the agent is switched on (BT-7277).
-  defp agent_children({:on, _provider}), do: [BtAttach.Agent.Runtime]
+  # The agent's two processes, and only while the agent is switched on (BT-7277).
+  defp agent_children({:on, _provider}),
+    do: [BtAttach.Agent.Runtime, BtAttach.Agent.Conversation]
 
   defp agent_children({:off, reason}) do
     if sentence = BtAttach.Agent.describe_off(reason) do

@@ -192,11 +192,11 @@ defmodule BtAttach.Agent.InstallationTest do
       assert {:error, {:no_home, _}} = Package.ebin(installed, Keyword.put(opts, :home, nil))
     end
 
-    test "the pinned source is there, and is the version mix.exs names" do
+    test "the pinned source is there, and is the one mix.exs names" do
       source = Package.source_dir()
       assert File.read!(Path.join(source, "beamtalk.toml")) =~ ~s(name = "agents")
-      [version] = Regex.run(~r/tag: "v([^"]+)"/, File.read!("mix.exs"), capture: :all_but_first)
-      assert File.read!(Path.join(source, "beamtalk.toml")) =~ ~s(version = "#{version}")
+      [pin] = Regex.run(~r/ref: "([0-9a-f]{40})"/, File.read!("mix.exs"), capture: :all_but_first)
+      assert File.read!("mix.lock") =~ pin
     end
   end
 end

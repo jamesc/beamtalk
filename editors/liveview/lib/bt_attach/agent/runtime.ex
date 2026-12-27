@@ -58,6 +58,10 @@ defmodule BtAttach.Agent.Runtime do
   @spec monitor() :: reference()
   def monitor, do: Process.monitor(@supervisor)
 
+  @doc "The running runtime, to monitor it from another process."
+  @spec whereis() :: pid() | atom()
+  def whereis, do: Process.whereis(@supervisor) || @supervisor
+
   @impl true
   def init(opts) do
     Logger.metadata(domain: [:beamtalk, :liveview])
@@ -119,6 +123,10 @@ defmodule BtAttach.Agent.Runtime do
 
   defp start_applications(installation) do
     Enum.each(installation.ebins, &:code.add_pathz(String.to_charlist(&1)))
+
+    # As the CLI does for the nodes it starts, so that the helper needn't be on PATH.
+    if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [nil, ""],
+      do: System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
 
     # A runtime that ended leaves the stdlib application marked as started, without
     # its classes: it has to start again after the runtime.

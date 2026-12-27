@@ -170,7 +170,7 @@ defmodule BtAttach.MixProject do
       # fetches the pinned version. See `copy_agent_source/1` and `BtAttach.Agent.Package`.
       {:beamtalk_agents,
        git: "https://github.com/jamesc/beamtalk-agents.git",
-       tag: "v0.2.0",
+       ref: "b92bca7485785de64768f7f69a123b28bd42990d",
        app: false,
        compile: false,
        runtime: false},
