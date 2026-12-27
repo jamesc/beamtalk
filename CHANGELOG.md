@@ -120,6 +120,7 @@ Upgrading from 0.10? See the [upgrade guide](docs/beamtalk-upgrading.md).
 - **When the workspace's edit queue is restarted while an edit waits or runs, the error says that the queue stopped (BT-7198, #7328).** It no longer blames the edit's memory use, and it no longer says that nothing changed when the edit may have started: it says to check what the edit changes before trying again.
 - **Fix: a restart of the workspace application in a release no longer brings back classes that were removed, renamed or moved (BT-7176, #7297).**
 - **Fix: a named supervisor under a `spawn`ed one appears under its parent in the supervision tree, not as a root of its own (BT-7214, #7347).**
+- **A `ClassBuilder` class renamed to the name of a missing superclass is logged (#7320).**
 
 ### Internal
 

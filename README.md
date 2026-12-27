@@ -61,7 +61,7 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 - **Every package is compiled again (`module_abi` 9).** The first build does it by itself. A release is upgraded by a restart.
 - **Dependencies that fit together.** A registry version means "at least this version, within the same series", so two packages that need 0.4.0 and 0.4.1 of a third no longer conflict. `[overrides]` in `beamtalk.toml` has the last word, and `beamtalk deps upgrade` moves your versions to the newest that fit.
 - **Quieter tests.** `beamtalk test` shows a test's log only when it fails, reports each class as it finishes, and shows the hint of an error.
-- **Faster programs.** Typed getters, class-side sends, `match:`, `super` calls, and reading lists and tuples skip work that a class that has not changed does not need. Lox in Beamtalk takes 30 to 42 % less time.
+- **Faster programs.** Typed getters, class-side sends, `match:` and `super` calls skip the look-up of a class that has not changed, and lists and tuples are read in place. Lox in Beamtalk takes 30 to 42 % less time.
 - **The compiler finds more mistakes:** a value that lacks a protocol's methods in more places, a field write in a test that would be lost, and a constructor that creates a resource tied to its process.
 - **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed.
 - **In the LiveView IDE's preview at `/next`:** a "Try it" button on the examples in the documentation.
