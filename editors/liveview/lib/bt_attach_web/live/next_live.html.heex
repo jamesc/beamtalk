@@ -62,17 +62,22 @@
           {class}
         </.link>
       </div>
-      <div class="order seg" role="group" aria-label="Order">
-        <button
-          :for={{order, label} <- [{"tree", "Tree"}, {"az", "A to Z"}]}
-          type="button"
-          class={@class_order == order && "on"}
-          aria-pressed={to_string(@class_order == order)}
-          phx-click="class_order"
-          phx-value-order={order}
-        >
-          {label}
-        </button>
+      <div class="order">
+        <div class="seg" role="group" aria-label="Order">
+          <button
+            :for={{order, label} <- [{"tree", "Tree"}, {"az", "A to Z"}]}
+            type="button"
+            class={@class_order == order && "on"}
+            aria-pressed={to_string(@class_order == order)}
+            phx-click="class_order"
+            phx-value-order={order}
+          >
+            {label}
+          </button>
+        </div>
+        <.link patch={Paths.tests()} class="link end" aria-current={@place == :tests && "page"}>
+          Tests
+        </.link>
       </div>
       <button
         :if={@role == :owner and @attached}
@@ -163,7 +168,10 @@
 
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
-          :if={@view == :code and @page == nil and @uses == nil and @erlang == nil and @attached}
+          :if={
+            @view == :code and @place != :tests and @page == nil and @uses == nil and
+              @erlang == nil and @attached
+          }
           class="empty"
         >
           <h1>Code</h1>
@@ -203,6 +211,10 @@
           </nav>
           <div class="title">
             <h1>{@page.name}</h1>
+            <%= if Tests.test_class?(@rows, @page.name) do %>
+              <Tests.control of={@page.name} id="run-class" state={assigns} />
+              <Tests.outcome of={@page.name} state={assigns} />
+            <% end %>
             <span :if={@page.origin != "project"} class="mute">
               {if @page.origin == "stdlib",
                 do: "Standard library",
@@ -238,6 +250,11 @@
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
           <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
+          <Tests.failures
+            :if={Tests.test_class?(@rows, @page.name)}
+            of={@page.name}
+            state={assigns}
+          />
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             {Code.note(@edit_note, @page)}
           </p>
@@ -359,6 +376,8 @@
               else: "No method matches."}
           </p>
         </section>
+
+        <Tests.page :if={@place == :tests and @attached} state={assigns} />
 
         <%!-- ── Code: the Erlang file behind a class ─────────────────── --%>
         <section :if={@view == :code and @erlang}>
@@ -685,6 +704,11 @@
         <section :if={@view == :changes and @attached}>
           <div class="title">
             <h1>Changes</h1>
+            <span class="line">
+              <Tests.control of={:all} id="run-tests" state={assigns} />
+              <.link patch={Paths.tests()} class="link">Tests</.link>
+              <Tests.outcome of={:all} state={assigns} />
+            </span>
             <button
               :if={@role == :owner and Enum.any?(@changes, &(&1.savable and &1.confirm == nil))}
               type="button"
@@ -867,44 +891,6 @@
           <p :if={match?({:none, _}, @git)} class="mute small block">
             No commit from here: {elem(@git, 1)}
           </p>
-
-          <div class="block">
-            <h2 class="part">Tests</h2>
-            <div :if={@role == :owner} class="line">
-              <button :if={not @tests_running} type="button" class="btn" phx-click="run_tests">
-                Run all tests
-              </button>
-              <button :if={not @tests_running} type="button" class="link" phx-click="load_tests">
-                Load them from disk
-              </button>
-              <button :if={@tests_running} type="button" class="btn" phx-click="tests_stop">
-                Stop
-              </button>
-              <span :if={@tests_running} class="mute" role="status">Running…</span>
-            </div>
-            <p :if={@test_results && not @tests_running} role="status">
-              <span class={if @test_results["failed"] > 0, do: "bad", else: "good"}>
-                {test_summary(@test_results)}
-              </span>
-              <span class="mute">{test_line(@test_results)}</span>
-            </p>
-            <.trouble :if={@tests_error}>{@tests_error}</.trouble>
-            <p :if={@tests_warning} class="mute">{@tests_warning}</p>
-            <div
-              :for={test <- if(@test_results, do: failed(@test_results), else: [])}
-              class="failed"
-            >
-              <.link
-                :if={test["class"] not in [nil, ""]}
-                patch={Paths.method(test["class"], "instance", test["name"])}
-                class="link mono"
-              >
-                {test["class"]} » {test["name"]}
-              </.link>
-              <span :if={test["class"] in [nil, ""]} class="mono">{test["name"]}</span>
-              <p class="mono small">{test["detail"]}</p>
-            </div>
-          </div>
         </section>
       </div>
     </main>
