@@ -218,3 +218,23 @@ receive_exit(Port, ChildId, Timeout) ->
     after Timeout ->
         error({timeout_waiting_for_exit, ChildId})
     end.
+
+%%% ============================================================================
+%%% replace_file/2 (BT-6379)
+%%% ============================================================================
+
+%% A helper from before the mode refuses the option with status 2. That, and a
+%% helper that cannot run, means that nothing was tried; a helper that ended
+%% early may have replaced the file.
+replace_answer_tells_not_tried_from_unknown_test() ->
+    Helper = unicode:characters_to_binary(beamtalk_exec_port:find_exec_binary()),
+    Unknown = beamtalk_exec_port:run(Helper, [<<"--no-such-mode=x">>], #{timeout => 5000}),
+    ?assertMatch({ok, 2, _, _}, Unknown),
+    ?assertMatch({error, {no_helper, _}}, beamtalk_exec_port:replace_answer(Unknown)),
+    ?assertEqual(
+        {error, {no_helper, <<"gone">>}},
+        beamtalk_exec_port:replace_answer({error, {no_helper, <<"gone">>}})
+    ),
+    ?assertEqual({error, etimedout}, beamtalk_exec_port:replace_answer({error, timeout})),
+    ?assertEqual({error, eio}, beamtalk_exec_port:replace_answer({error, <<"ended early">>})),
+    ?assertEqual({error, eio}, beamtalk_exec_port:replace_answer({ok, 1, <<"eio">>, <<>>})).
