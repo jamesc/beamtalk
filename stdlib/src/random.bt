@@ -7,12 +7,15 @@
 /// Class-side methods use the process dictionary seed (simple, shared).
 /// Instance-side methods use explicit state (reproducible, isolated).
 ///
-/// **NOT cryptographically secure** — use Erlang's `crypto` module for
-/// security-sensitive randomness.
+/// **Only `secureBytes:` is safe for secrets** (keys, tokens, passwords, salts).
+/// Everything else here, `new` and `atRandom` of a collection included, is
+/// **NOT cryptographically secure**: whoever sees some of the values can work out
+/// the next ones.
 ///
 /// ## BEAM Mapping
 /// Class methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).
 /// Instance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).
+/// `secureBytes:` uses `crypto:strong_rand_bytes/1`.
 ///
 /// ## Examples
 /// <!-- btskip: nondeterministic: the result is random -->
@@ -73,6 +76,28 @@ sealed typed Value subclass: Random native: beamtalk_random
   /// Random nextInteger: 100      // => 1..100
   /// ```
   class nextInteger: max :: Integer -> Integer => self delegate
+
+  // === Secrets ===
+
+  /// Return `count` random bytes that are safe for keys and tokens (class
+  /// method).
+  ///
+  /// They come from the cryptographically secure generator of Erlang's `crypto`
+  /// and can't be seeded. For a token as text, encode them: `asHex`,
+  /// `asBase64UrlUnpadded`. 16 bytes (128 bits) can't be guessed; 32 are usual
+  /// for a key.
+  ///
+  /// A `count` of 0 answers the empty Binary. Raises `type_error` if `count` is
+  /// negative or above 2147483647.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Random secureBytes: 32) size              // => 32
+  /// (Random secureBytes: 16) asHex length      // => 32
+  /// (Random secureBytes: 0) size               // => 0
+  /// (Random secureBytes: 16) =:= (Random secureBytes: 16)  // => false
+  /// ```
+  class secureBytes: count :: Integer -> Binary => self delegate
 
   // === Instance Construction ===
 

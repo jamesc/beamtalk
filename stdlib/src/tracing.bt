@@ -331,6 +331,9 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// Live process info: queue depth, memory, reductions, status.
   /// Returns status=dead for dead actors.
   ///
+  /// For one of these about any process, or where the process is now, send
+  /// `mailboxSize`, `memory` or `stackTrace` to its `Pid`.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// // Tracing healthFor: myCounter
@@ -339,6 +342,9 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   class healthFor: actor :: Actor -> Dictionary => self delegate
 
   /// VM overview: scheduler count, memory breakdown, process count, run queue lengths.
+  ///
+  /// For one number, there are `System processorCount`, `System memory` (in bytes)
+  /// and `System processCount`.
   ///
   /// ## Examples
   /// ```beamtalk
