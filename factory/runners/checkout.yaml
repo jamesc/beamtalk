@@ -7,15 +7,8 @@ setupCommands:
   - git -C beamtalk switch -c "factory/$(basename "$PWD")"
   - git -C beamtalk config user.name "factory"
   - git -C beamtalk config user.email "factory@localhost"
-  # mise runs nothing in a clone that it doesn't trust, so `just ci-changed` would fail at once. This
-  # trusts the file of this one clone, also after the coder has changed it. The coder can run anything
-  # with `just` as it is.
-  - if command -v mise >/dev/null 2>&1; then mise trust --quiet beamtalk/mise.toml; fi
-  # As in CI, cargo compiles without incremental compilation here: with it a build in a workspace that had
-  # merged a newer `main` ended with a linker error on macOS. Cargo reads this file, which is next to
-  # the clone and not in it, for all that runs in the clone. So the coder's builds and the service's checks
-  # have the same setting and use each other's results, and nobody's own checkout changes.
-  - mkdir -p .cargo && printf '[build]\nincremental = false\n' > .cargo/config.toml
+  # What a fresh clone needs before it can be built is the repository's business.
+  - beamtalk/scripts/setup-workspace.sh .
 platform:
   os: linux
   linux:
