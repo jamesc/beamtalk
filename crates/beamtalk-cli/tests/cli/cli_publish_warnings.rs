@@ -86,6 +86,37 @@ fn a_missing_min_beamtalk_is_warned_about() {
     assert!(!said.contains("min-beamtalk"), "{said}");
 }
 
+/// BT-7249: what `beamtalk new` makes can be published as it is.
+#[test]
+fn a_new_package_has_no_warnings() {
+    let (registry, _) = linear();
+    for args in [vec!["new", "fresh_lib"], vec!["new", "fresh_app", "--app"]] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        beamtalk()
+            .current_dir(dir.path())
+            .args(&args)
+            .assert()
+            .success();
+        let project = dir.path().join(args[1]);
+        let manifest = std::fs::read_to_string(project.join("beamtalk.toml")).expect("manifest");
+        // A development build writes the release it counts as.
+        let min = concat!("\nmin-beamtalk = \"", env!("CARGO_PKG_VERSION"), "\"\n");
+        assert!(manifest.contains(min), "{manifest}");
+        git(&project, &["init", "--quiet"]);
+        git(&project, &["config", "user.name", "test"]);
+        git(&project, &["config", "user.email", "test@example.com"]);
+        git(&project, &["remote", "add", "origin", &file_url(&project)]);
+        commit(&project, "new");
+        beamtalk()
+            .current_dir(&project)
+            .env("BEAMTALK_REGISTRY", file_url(&registry.index()))
+            .args(["publish", "--dry-run"])
+            .assert()
+            .success()
+            .stderr("");
+    }
+}
+
 #[test]
 fn the_overrides_of_the_package_are_mentioned() {
     let (registry, clone) = linear();
