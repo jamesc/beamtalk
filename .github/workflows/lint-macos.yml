@@ -27,8 +27,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  lint:
-    name: just lint (macOS)
+  # Not `lint`: ci-triage.yml calls a red `lint` urgent, as ci.yml's blocks every merge.
+  lint-macos:
     runs-on: macos-latest
     # Measured: 15 and 17 minutes.
     timeout-minutes: 45
@@ -74,8 +74,11 @@ jobs:
           failed=0
           while IFS= read -r script; do
             bash -n "$script" || { echo "::error file=$script::bash 3.2 can't read this script"; failed=1; }
-          done < <(git ls-files '*.sh')
+          done < <({ git ls-files '*.sh'; git grep -InE '^#!.*[/ ](ba)?sh( |$)' | sed -n 's/:1:.*//p'; } | sort -u)
           exit "$failed"
 
+      # A limit of its own, so that a hang ends as a failure, which ci-triage.yml sees; the
+      # job's limit would end it as cancelled.
       - name: just lint
+        timeout-minutes: 35
         run: just lint
