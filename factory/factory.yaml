@@ -131,8 +131,9 @@ blueprint:
             left open. What the owner has said so far when asked about a push, word for word.
           # The service runs these itself, so the coder needs an entry for each in the permissions. The
           # first three run before the coder starts, on code that nobody has changed. If one fails, this
-          # machine or `main` is the cause, and the task is held. They are what `just ci-changed`
-          # begins with. `just ci-changed` runs on what was committed, and nothing is pushed before it passes.
+          # machine or `main` is the cause, and the task is held. They are what `just ci-changed` begins
+          # with, and here the workspace is built for the first time. `just ci-changed` runs on what was
+          # committed, and nothing is pushed before it passes.
           x-beamtalk:
             entryChecks:
               - run: just check-tools
@@ -140,8 +141,10 @@ blueprint:
                 timeout: 5m
               - run: just build
                 in: beamtalk
+                timeout: 120m
               - run: just lint
                 in: beamtalk
+                timeout: 120m
             exitChecks:
               - run: just ci-changed
                 in: beamtalk

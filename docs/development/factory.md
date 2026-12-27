@@ -82,8 +82,13 @@ triage's output says what was not changed. If Linear can't be reached at all, or
   what the other has built. The price: after a change in `beamtalk-core` or `beamtalk-codegen` a build takes about
   3 minutes longer (3.5 minutes instead of half a minute on 4 cores), and after one in `beamtalk-cli` 15 seconds longer. The first
   build takes no longer, and a workspace needs less than half the space. A
-  workspace that was made before this still compiles incrementally. If a check fails there with that error, run
-  `cargo clean` in its `beamtalk`, then `factory retry <task>`.
+  workspace that was made before this still compiles incrementally. If a check fails there with that error, enter this in
+  its `beamtalk`, which gives it the same setting, and then `factory retry <task>`:
+
+  ```bash
+  mkdir -p ../.cargo && printf '[build]\nincremental = false\n' > ../.cargo/config.toml && cargo clean
+  ```
+
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
 - **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
