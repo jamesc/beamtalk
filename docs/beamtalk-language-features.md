@@ -7095,6 +7095,16 @@ pending entries remain in the log`); the patch call itself still succeeds.
 
 Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
+Autoflush waits while an edit is pending that was made on a connection without
+`save` access, such as an agent's on `beamtalk-mcp --access read,change`: a flush
+writes everything that is pending, so it would write that edit too. Your own edits
+wait with it. Once it is saved (`Workspace flush`), undone
+(`Workspace changes revert: anEntry`) or replaced by your own edit of the same
+method, the next edit is written at once again, with all that waited. On such a
+connection, `Workspace flush` and `Workspace autoflush: true` raise
+`permission_denied`. That prevents accidents; it is no protection from code that
+means to write files, since evaluated code can write them itself.
+
 #### Changing a class definition
 
 A definition without methods (the header and the `state:` or `field:` lines) typed

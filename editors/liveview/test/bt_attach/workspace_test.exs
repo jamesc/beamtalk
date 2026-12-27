@@ -257,6 +257,13 @@ defmodule BtAttach.WorkspaceTest do
       assert [%{selector: "increment", agent_seqs: [1, 2]}] = rows
     end
 
+    test "a row knows whether autoflush waits because of it" do
+      holds = Map.put(entry(1, :reset, []), :holdsAutoflush, true)
+
+      assert [%{holds_autoflush: true}, %{holds_autoflush: false}] =
+               Workspace.pending_rows([entry(0, :increment, []), holds])
+    end
+
     test "a missing shadowed key (older workspace build) is treated as not shadowed" do
       raw = %{
         seq: 0,

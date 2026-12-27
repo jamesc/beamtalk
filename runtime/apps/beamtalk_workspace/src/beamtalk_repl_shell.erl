@@ -128,7 +128,7 @@ node is unaffected.
     | {error, term(), binary(), [binary()]}
     | {script_exit, non_neg_integer(), binary(), [binary()]}.
 eval(SessionPid, Expression) ->
-    gen_server:call(SessionPid, {eval, Expression}, 30000).
+    gen_server:call(SessionPid, for_this_grant({eval, Expression}), 30000).
 
 -doc """
 Evaluate an expression in trace mode.
@@ -139,7 +139,7 @@ Returns `{ok, Steps, Output, Warnings}' or `{error, Reason, Output, Warnings}'.
     | {error, term(), binary(), [binary()]}
     | {script_exit, non_neg_integer(), binary(), [binary()]}.
 eval_trace(SessionPid, Expression) ->
-    gen_server:call(SessionPid, {eval_trace, Expression}, 30000).
+    gen_server:call(SessionPid, for_this_grant({eval_trace, Expression}), 30000).
 
 -doc """
 Evaluate an expression with streaming subscriber.
@@ -163,7 +163,7 @@ names it (`interrupt/2`) to cancel this eval and no other shell's.
 }) ->
     ok.
 eval_async(SessionPid, Expression, Subscriber, Opts) ->
-    gen_server:cast(SessionPid, {eval_async, Expression, Subscriber, Opts}).
+    gen_server:cast(SessionPid, for_this_grant({eval_async, Expression, Subscriber, Opts})).
 
 -doc """
 Dispatch a class entry method with streaming output (ADR 0099 §3).
@@ -193,8 +193,19 @@ session, like a streaming eval (BT-5768).
 ) -> ok.
 dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId) ->
     gen_server:cast(
-        SessionPid, {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId}
+        SessionPid,
+        for_this_grant({dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId})
     ).
+
+%% A request to the shell, marked when it is for a connection that may not save (ADR 0169
+%% Decision 4). The mark is on the request, not on the session: connections with different
+%% grants can share one.
+-spec for_this_grant(tuple()) -> tuple().
+for_this_grant(Request) ->
+    case beamtalk_refactor_support:may_save() of
+        true -> Request;
+        false -> {without_save, Request}
+    end.
 
 -doc """
 Compile expression and return Core Erlang source.
@@ -551,12 +562,12 @@ left its classes on the old provisions (BT-5776).
 """.
 -spec load_file(pid(), string(), map()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_file(SessionPid, Path, PrebuiltIndexes) ->
-    gen_server:call(SessionPid, {load_file, Path, PrebuiltIndexes}, 30000).
+    gen_server:call(SessionPid, for_this_grant({load_file, Path, PrebuiltIndexes}), 30000).
 
 -doc "Load Beamtalk source from an inline binary string; replies as `load_file/3`.".
 -spec load_source(pid(), binary()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_source(SessionPid, Source) ->
-    gen_server:call(SessionPid, {load_source, Source}, 30000).
+    gen_server:call(SessionPid, for_this_grant({load_source, Source}), 30000).
 
 -ifdef(TEST).
 -doc "Start a REPL shell session (origin metadata defaults to `kind => unknown`).".
@@ -616,6 +627,8 @@ init({SessionId, Meta}) when is_map(Meta) ->
     touch_unattached(),
     {ok, {SessionId, State0c, undefined}}.
 
+handle_call({without_save, Request}, From, FullState) ->
+    beamtalk_refactor_support:without_save(fun() -> handle_call(Request, From, FullState) end);
 handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
         beamtalk_repl_eval:do_eval(Expression, State)
@@ -746,6 +759,8 @@ handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 -doc "Async eval with streaming subscriber".
+handle_cast({without_save, Request}, FullState) ->
+    beamtalk_refactor_support:without_save(fun() -> handle_cast(Request, FullState) end);
 handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
     Trace = maps:get(trace, Opts, false) =:= true,
     %% ADR 0081: the worker context is seeded on the streaming path too, so
@@ -927,11 +942,11 @@ start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    Work = fun() ->
+    Work = beamtalk_refactor_support:keep_save_mark(fun() ->
         seed_session_context(Self, SessionId, SessionMeta),
         Result = Run(),
         Self ! {eval_result, self(), Result}
-    end,
+    end),
     case beamtalk_late_spawn:attempt(fun() -> Spawn(Work) end) of
         {ok, {WorkerPid, MonRef}} ->
             {noreply, {SessionId, State, {WorkerPid, MonRef, Reply}}};
@@ -1165,7 +1180,7 @@ enqueue_if_joined(Req) ->
     case lifecycle() of
         #{joined := true} ->
             {Subscriber, MsgId} = request_parts(Req),
-            put(?QUEUE_KEY, queue:in({Subscriber, MsgId, Req}, queue_get())),
+            put(?QUEUE_KEY, queue:in({Subscriber, MsgId, for_this_grant(Req)}, queue_get())),
             queued;
         _ ->
             refused

@@ -2228,6 +2228,17 @@ defmodule BtAttachWeb.NextLiveTest do
       refute render(undo) =~ "Ledger"
     end
 
+    test "the page says why autoflush waits, while it does", %{conn: conn} do
+      Stub.seed_change_row(row(author_kind: "agent"))
+      refute conn |> open("/next/changes") |> has_element?("p", "Autoflush is on")
+
+      Stub.seed_change_row(row(selector: "reset", author_kind: "agent", holds_autoflush: true))
+
+      assert conn
+             |> open("/next/changes")
+             |> has_element?("p", "Autoflush is on, but writes nothing")
+    end
+
     test "a cut list offers no undo of the agent's changes", %{conn: conn} do
       Stub.seed_change_row(row(author_kind: "agent", agent_seqs: [4]))
       Stub.set_changes_truncated(true)

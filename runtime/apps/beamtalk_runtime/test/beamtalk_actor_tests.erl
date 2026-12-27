@@ -1922,6 +1922,72 @@ with_session_author_test() ->
         erase(beamtalk_session_meta)
     end.
 
+%% ADR 0169 Decision 4: the mark of a request that may not save goes wherever the author goes,
+%% next to the author, and is gone when the request is done.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry `session_author/0` reads.
+save_mark_travels_with_the_author_test_() ->
+    Mcp = #{kind => <<"mcp">>, author => <<"claude">>},
+    [
+        ?_test(begin
+            _ = put(beamtalk_session_meta, Meta),
+            Self = self(),
+            Seen = fun() ->
+                {
+                    beamtalk_refactor_support:may_save(),
+                    beamtalk_refactor_support:current_author_context()
+                }
+            end,
+            ?assertEqual({true, Author}, Seen()),
+            {Ctx, Class} = beamtalk_refactor_support:without_save(fun() ->
+                ?assertEqual({false, Author}, Seen()),
+                spawn(
+                    beamtalk_refactor_support:with_session_author(fun() ->
+                        Self ! {forked, Seen()}
+                    end)
+                ),
+                spawn(
+                    beamtalk_refactor_support:keep_save_mark(fun() ->
+                        Self ! {marked, Seen()}
+                    end)
+                ),
+                {
+                    beamtalk_actor_send:get_propagated_ctx(),
+                    beamtalk_class_dispatch:local_session_context()
+                }
+            end),
+            ?assertEqual({true, Author}, Seen()),
+            spawn(fun() ->
+                ok = beamtalk_actor:restore_propagated_ctx(Ctx),
+                During = Seen(),
+                ok = beamtalk_actor:clear_propagated_author(),
+                Self ! {actor, During, Seen()}
+            end),
+            spawn(fun() ->
+                _ = beamtalk_class_session:seed_session_context_from(Class),
+                Self ! {class, Seen()}
+            end),
+            NoAuthor = {<<"repl">>, human},
+            [
+                receive
+                    M when element(1, M) =:= element(1, Expected) -> ?assertEqual(Expected, M)
+                after 5000 -> ?assert(false)
+                end
+             || Expected <- [
+                    {forked, {false, Author}},
+                    {marked, {false, NoAuthor}},
+                    {actor, {false, Author}, {true, NoAuthor}},
+                    {class, {false, Author}}
+                ]
+            ]
+        end)
+     || {Meta, Author} <- [
+            {undefined, {<<"repl">>, human}},
+            {#{kind => <<"repl">>}, {<<"repl">>, human}},
+            {#{author => <<"alice">>}, {<<"alice">>, human}},
+            {Mcp, {<<"claude">>, agent}}
+        ]
+    ].
+
 %% ADR 0169: code evaluated on an MCP connection edits as an agent, any other
 %% session as a person. The same in a forked block, in an actor the session
 %% messages and in a class method that runs in its constructor owner.

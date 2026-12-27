@@ -415,6 +415,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// log for manual reconciliation — the BEAM module install is not rolled
   /// back (live actors may hold references to the new closures).
   ///
+  /// It waits while an edit is pending that was made on a connection without
+  /// `save` access (ADR 0169), because a flush would write that edit too.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Workspace autoflush   // => false
@@ -425,7 +428,8 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// `enabled` must be a Boolean. Persists to the workspace metadata.json so
   /// the setting survives workspace restart. Returns the new value so the
-  /// caller can confirm the effective state.
+  /// caller can confirm the effective state. Code evaluated on a connection
+  /// without `save` access cannot turn it on (`permission_denied`).
   ///
   /// ## Examples
   /// ```beamtalk

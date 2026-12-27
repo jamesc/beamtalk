@@ -2443,7 +2443,8 @@ defmodule BtAttach.Workspace do
   # Keys are mapped by name from a fixed list, so remote text never makes an atom.
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
-                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files),
+                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
+                   holdsAutoflush),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2891,6 +2892,8 @@ defmodule BtAttach.Workspace do
       flushable: Map.get(entry, :flushable, false) == true,
       flushed: Map.get(entry, :flushed, false) == true,
       author_kind: to_string(Map.get(entry, :authorKind, "")),
+      # Autoflush is on and waits because of this change (ADR 0169 Decision 4).
+      holds_autoflush: Map.get(entry, :holdsAutoflush, false) == true,
       diff: present_diff(Map.get(entry, :diff)),
       # Every file the change still has to be written to (`PendingFile`).
       files: Map.get(entry, :files) || [],

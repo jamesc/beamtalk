@@ -10612,13 +10612,13 @@
       {
         "selector": "autoflush",
         "signature": "autoflush",
-        "doc": "Read the `autoflush` workspace setting (ADR 0082 Phase 4).\n\nDefault is `false`. When `true`, every successful durable in-memory patch\n(via `>>` / `compile:source:` / `newClass:at:`) immediately triggers a\n`Workspace flush` after the install, collapsing the model to write-through\nat the workspace level. The setting persists across workspace restarts.\n\nAutoflush is best-effort: on flush failure (external-edit conflict,\nwrite error) memory and disk diverge and the ChangeEntry remains in the\nlog for manual reconciliation — the BEAM module install is not rolled\nback (live actors may hold references to the new closures).\n\n## Examples\n```beamtalk\nWorkspace autoflush   // => false\n```",
+        "doc": "Read the `autoflush` workspace setting (ADR 0082 Phase 4).\n\nDefault is `false`. When `true`, every successful durable in-memory patch\n(via `>>` / `compile:source:` / `newClass:at:`) immediately triggers a\n`Workspace flush` after the install, collapsing the model to write-through\nat the workspace level. The setting persists across workspace restarts.\n\nAutoflush is best-effort: on flush failure (external-edit conflict,\nwrite error) memory and disk diverge and the ChangeEntry remains in the\nlog for manual reconciliation — the BEAM module install is not rolled\nback (live actors may hold references to the new closures).\n\nIt waits while an edit is pending that was made on a connection without\n`save` access (ADR 0169), because a flush would write that edit too.\n\n## Examples\n```beamtalk\nWorkspace autoflush   // => false\n```",
         "class_side": true
       },
       {
         "selector": "autoflush:",
         "signature": "autoflush: enabled",
-        "doc": "Set the `autoflush` workspace setting (ADR 0082 Phase 4).\n\n`enabled` must be a Boolean. Persists to the workspace metadata.json so\nthe setting survives workspace restart. Returns the new value so the\ncaller can confirm the effective state.\n\n## Examples\n```beamtalk\nWorkspace autoflush: true    // => true\nWorkspace autoflush: false   // => false\n```",
+        "doc": "Set the `autoflush` workspace setting (ADR 0082 Phase 4).\n\n`enabled` must be a Boolean. Persists to the workspace metadata.json so\nthe setting survives workspace restart. Returns the new value so the\ncaller can confirm the effective state. Code evaluated on a connection\nwithout `save` access cannot turn it on (`permission_denied`).\n\n## Examples\n```beamtalk\nWorkspace autoflush: true    // => true\nWorkspace autoflush: false   // => false\n```",
         "class_side": true
       },
       {

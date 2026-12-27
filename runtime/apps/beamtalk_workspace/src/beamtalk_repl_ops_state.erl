@@ -54,9 +54,11 @@ whether any were left out, and only the kept entries are built.
 `pending_truncated` says whether a pending one may be among those left out: when
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
-`flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`.
+`flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
+`holdsAutoflush`.
 `files` lists every file the entry still has to change on disk: for a rename, also those
-of the other classes it rewrote.
+of the other classes it rewrote. `holdsAutoflush` is whether autoflush is on and waits because of
+the entry: it is not saved, and was made on a connection without `save` access (ADR 0169 Decision 4).
 
 ## `info`
 
@@ -92,7 +94,11 @@ handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
     handle_flush(Params);
 handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
-    Wire = [wire(E) || E <- Entries],
+    Holding = holding_autoflush(),
+    Wire = [
+        (wire(E))#{<<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)}
+     || E <- Entries
+    ],
     {value, #{
         <<"entries">> => Wire,
         <<"truncated">> => Truncated,
@@ -110,6 +116,19 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         },
         <<"project">> => project()
     }}.
+
+%% Nothing waits where autoflush is off.
+-spec holding_autoflush() -> [non_neg_integer()].
+holding_autoflush() ->
+    case autoflush_setting() of
+        true ->
+            [
+                beamtalk_workspace_changelog:entry_seq(E)
+             || E <- beamtalk_workspace_changelog:waiting_for_save()
+            ];
+        false ->
+            []
+    end.
 
 -spec dirty_methods() -> #{binary() => [binary()]}.
 dirty_methods() ->

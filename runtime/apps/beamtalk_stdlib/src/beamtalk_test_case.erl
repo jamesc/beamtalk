@@ -1124,6 +1124,10 @@ run_test_method_limited(
     PropertyOptions = property_options(),
     Relay = beamtalk_test_report:start_test(ClassName, MethodName),
     Start = erlang:monotonic_time(millisecond),
+    %% ADR 0169: a run that may not save makes no edit that may.
+    RunBody = beamtalk_refactor_support:keep_save_mark(fun() ->
+        run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)
+    end),
     %% The test process starts its own watcher before any user code, so there
     %% is no gap in which a killed caller leaves the test running (BT-5189).
     {Pid, MonRef} = spawn_monitor(fun() ->
@@ -1135,7 +1139,7 @@ run_test_method_limited(
         %% its progress, and the reference that names this run.
         put(?PD_PROPERTY_CTX, {Parent, ResultRef}),
         put(?PD_PROPERTY_OPTIONS, PropertyOptions),
-        Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
+        Parent ! {ResultRef, RunBody()}
     end),
     Wait = #{
         ref => ResultRef,
@@ -1811,7 +1815,7 @@ process does not reach the one that asked for the run.
 """.
 -spec spawn_test_execution(atom(), list(), atom(), atom(), map(), {pid(), term()}) -> pid().
 spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) ->
-    spawn(fun() ->
+    Run = beamtalk_refactor_support:keep_save_mark(fun() ->
         try
             %% FlatMethods holds only the class's own instance methods; add the
             %% inherited ones (BT-3768).
@@ -1846,7 +1850,8 @@ spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) -
                 ),
                 gen_server:reply(From, {error, Error})
         end
-    end).
+    end),
+    spawn(Run).
 
 %%====================================================================
 %% Properties (ADR 0163 decision 2): forAll:check: and friends

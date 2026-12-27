@@ -1006,7 +1006,9 @@ handle_protocol(Data, SessionPid, State) ->
                     %% checked against this connection's access grant.
                     case check_access(Op, Msg, State) of
                         ok ->
-                            dispatch_protocol_op(Op, Msg, SessionPid, State);
+                            beamtalk_repl_ops:with_grant(State#ws_state.grant, fun() ->
+                                dispatch_protocol_op(Op, Msg, SessionPid, State)
+                            end);
                         {error, Refusal} ->
                             {[{text, beamtalk_repl_json:encode_error(Refusal, Msg)}], State}
                     end
@@ -1135,7 +1137,9 @@ A request whose `id` is a live job's is refused (`duplicate_request_id`, W10), a
 so is one the node has no room for (`resource_error`, BT-6917).
 """.
 start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
-    Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
+    Work = beamtalk_refactor_support:keep_save_mark(fun() ->
+        beamtalk_repl_server:handle_protocol_request(Msg, SessionPid)
+    end),
     %% A test op is also registered under its `run` id, so `cancel-tests` finds it (BT-5934).
     Alias = beamtalk_repl_test_runs:job_alias(Msg),
     Detached = job_survives_connection(Msg),
