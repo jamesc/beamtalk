@@ -181,6 +181,7 @@ check_test_() ->
                 warnings(fun() -> [Monitor(), Monitor()] end)
             )
         end},
+        %% White-box: reads what the check remembers, which must not grow in a process that lives long.
         {"what is gone is not remembered, and a reported table is not reported again", fun() ->
             Leave = fun(Name) ->
                 Before = beamtalk_constructor_check:snapshot(),
