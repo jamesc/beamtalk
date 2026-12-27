@@ -20,6 +20,8 @@ method that is not in the row.
 -include("beamtalk.hrl").
 -include("beamtalk_class_derived_cache.hrl").
 
+-define(OLD_PAUSES, {beamtalk_class_derived_cache, pauses}).
+
 code_switch_test_() ->
     {setup, fun() -> {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime) end, fun(_) -> ok end,
         [
@@ -31,7 +33,15 @@ code_switch_test_() ->
                 {"a load that fails keeps the old code's answers", fun failed_load/1},
                 {"two loads at once", fun two_loads/1},
                 {"a generation that shows during a load", fun generation_shows/1},
-                {"a load that defines another module's class", fun other_module/1}
+                {"a load that defines another module's class", fun other_module/1},
+                {"a module unloaded at once", fun unloaded_at_once/1},
+                {"the same code loaded again and purged at once", fun same_code/1},
+                {"the process that ends the pause is killed", fun killed_settler/1},
+                {"it is killed just before the caches work again", fun killed_last/1},
+                {"the module that ends the pause is purged", fun purged_settler/1},
+                {"a load of another module that goes on", fun unrelated_load/1},
+                {"a code server that is late", fun late_code_server/1},
+                {"an upgrade from version 0.11 during a load", fun upgraded/1}
             ]
         ]}.
 
@@ -115,6 +125,157 @@ other_module(#{class := Class, module := Mod}) ->
     ),
     {module, Mod} = code:load_binary(Mod, "", Bin),
     ?assertNot(beamtalk_class_derived_cache:is_paused()).
+
+%% The module looks as it did before the load when the settler (the process that ends the pause)
+%% first looks: it is suspended until then. The caches still resume at once.
+unloaded_at_once(#{module := Mod} = Fixture) ->
+    hidden_switch(Fixture, fun() -> beamtalk_test_module:unload(Mod) end).
+
+same_code(#{module := Mod} = Fixture) ->
+    ok = finish(hold(fun load_file/1, Fixture, [added], ok)),
+    caches_again(),
+    hidden_switch(Fixture, fun() -> code:purge(Mod) end).
+
+hidden_switch(Fixture, Hide) ->
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    Settler = settler(Held),
+    true = erlang:suspend_process(Settler),
+    ok = finish(Held),
+    _ = Hide(),
+    ?assert(beamtalk_class_derived_cache:is_paused()),
+    true = erlang:resume_process(Settler),
+    ok = beamtalk_test_wait:dead(Settler, 2000),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    caches_again().
+
+%% Whenever it is killed, the caches stay paused for the load, and resume after it.
+killed_settler(Fixture) ->
+    ends_without_settler(Fixture, fun(Settler) -> exit(Settler, kill) end),
+    Held = hold(fun load_file/1, Fixture, [removed], ok),
+    Settler = settler(Held),
+    true = erlang:suspend_process(Settler),
+    ok = finish(Held),
+    exit(Settler, kill),
+    ok = beamtalk_test_wait:dead(Settler),
+    ?assert(beamtalk_class_derived_cache:is_paused()),
+    caches_again().
+
+%% The state it leaves then: no load is under way, and there is no generation.
+killed_last(_Fixture) ->
+    caches_again(),
+    persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, undefined),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    caches_again().
+
+%% Its `-on_load` defines no class, and does not keep the caches paused after a class load.
+unrelated_load(#{module := ClassMod} = Fixture) ->
+    Mod = beamtalk_test_unique:atom("code_switch_unrelated"),
+    {Mod, Bin} = beamtalk_test_module:compile(
+        io_lib:format(
+            "-module(~p).\n"
+            "-on_load(on_load/0).\n"
+            "-export([on_load/0]).\n"
+            "on_load() -> ~p ! {held, ~p, self()}, receive go -> ok end.\n",
+            [Mod, ?MODULE, Mod]
+        )
+    ),
+    Loader = spawn_monitor(fun() -> exit({loaded, code:load_binary(Mod, "", Bin)}) end),
+    OnLoad =
+        receive
+            {held, Mod, Pid} -> Pid
+        after 4000 -> error(not_held)
+        end,
+    ok = finish(hold(fun load_file/1, Fixture, [added], ok)),
+    caches_again(),
+    ?assert(is_process_alive(OnLoad)),
+    ?assert(erlang:module_loaded(ClassMod)),
+    ok = finish({Loader, OnLoad}),
+    beamtalk_test_module:unload(Mod).
+
+%% As a release upgrade that replaces the runtime does.
+purged_settler(Fixture) ->
+    ends_without_settler(Fixture, fun(_) ->
+        _ = code:purge(beamtalk_class_derived_cache),
+        {module, _} = code:load_file(beamtalk_class_derived_cache),
+        ?assert(code:purge(beamtalk_class_derived_cache))
+    end).
+
+ends_without_settler(Fixture, End) ->
+    ok = finish(hold(fun load_file/1, Fixture, [removed], ok)),
+    caches_again(),
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    Settler = settler(Held),
+    _ = End(Settler),
+    ok = beamtalk_test_wait:dead(Settler),
+    ?assertEqual({true, 1}, ask(Fixture, removed)),
+    ?assert(beamtalk_class_derived_cache:is_paused()),
+    ok = finish(Held),
+    ?assertEqual({false, not_understood}, ask(Fixture, removed)),
+    ?assertEqual({true, 1}, ask(Fixture, added)),
+    caches_again().
+
+%% The `-on_load` has ended, and the switch is still to come: the old code answers.
+late_code_server(Fixture) ->
+    ok = finish(hold(fun load_file/1, Fixture, [removed], ok)),
+    {_, OnLoad} = Held = hold(fun load_file/1, Fixture, [added], ok),
+    Settler = settler(Held),
+    ?assertEqual({true, 1}, ask(Fixture, removed)),
+    CodeServer = whereis(code_server),
+    true = erlang:suspend_process(CodeServer),
+    try
+        OnLoad ! go,
+        ok = beamtalk_test_wait:dead(OnLoad),
+        ok = beamtalk_test_wait:idle(Settler),
+        ?assert(beamtalk_class_derived_cache:is_paused()),
+        ?assertEqual({true, 1}, ask(Fixture, removed))
+    after
+        erlang:resume_process(CodeServer)
+    end,
+    ok = finish(Held),
+    ?assertEqual({false, not_understood}, ask(Fixture, removed)),
+    ?assertEqual({true, 1}, ask(Fixture, added)),
+    caches_again().
+
+%% Versions up to 0.11 counted the pauses under another key, and its process that would have ended this
+%% one was killed by the purge.
+upgraded(Fixture) ->
+    ok = finish(hold(fun load_file/1, Fixture, [removed], ok)),
+    caches_again(),
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    Settler = settler(Held),
+    Pauses = atomics:new(1, [{signed, true}]),
+    ok = atomics:put(Pauses, 1, 1),
+    exit(Settler, kill),
+    ok = beamtalk_test_wait:dead(Settler),
+    try
+        persistent_term:put(?OLD_PAUSES, Pauses),
+        true = persistent_term:erase({beamtalk_class_derived_cache, loads}),
+        ?assert(beamtalk_class_derived_cache:is_paused()),
+        ?assertEqual({true, 1}, ask(Fixture, removed)),
+        ?assert(beamtalk_class_derived_cache:is_paused()),
+        ok = finish(Held),
+        ?assertEqual({false, not_understood}, ask(Fixture, removed)),
+        ?assertEqual({true, 1}, ask(Fixture, added)),
+        caches_again()
+    after
+        persistent_term:erase(?OLD_PAUSES)
+    end.
+
+%% The process that ends the pause of this load, once it waits for the `-on_load`.
+settler({_Loader, OnLoad}) ->
+    %% The settler goes by this to know when the code server has heard of the end.
+    {monitors, Monitored} = process_info(whereis(code_server), monitors),
+    ?assert(lists:member({process, OnLoad}, Monitored)),
+    beamtalk_test_wait:value(
+        fun() ->
+            {monitored_by, Pids} = process_info(OnLoad, monitored_by),
+            case Pids -- [whereis(code_server)] of
+                [Settler] -> {ok, Settler};
+                Other -> Other
+            end
+        end,
+        2000
+    ).
 
 %% Answers are cached again soon after a load.
 caches_again() ->

@@ -156,9 +156,7 @@ no_generation_computes_every_time() ->
     %% The state after a hot upgrade from a version without the memo
     %% generation, until the next invalidate/0 creates it.
     Key = key(),
-    Gen = beamtalk_class_derived_cache:generation(),
-    try
-        persistent_term:erase(?DERIVED_CACHE_GENERATION_KEY),
+    beamtalk_test_module:without_generation(fun() ->
         ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
         ?assertEqual(b, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, b} end)),
         ?assertEqual(c, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, c} end)),
@@ -168,11 +166,9 @@ no_generation_computes_every_time() ->
         ),
         ?assertEqual(
             e, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, e} end, fun(_) -> true end)
-        )
-    after
-        persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen),
-        ok = beamtalk_class_derived_cache:invalidate()
-    end,
+        ),
+        ?assertEqual(undefined, beamtalk_class_derived_cache:generation())
+    end),
     %% Nothing was stored against the missing generation.
     ?assertEqual(f, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, f} end)).
 
@@ -390,9 +386,7 @@ generation_moves_on_invalidate_test() ->
 pause_overtakes_a_write_test_() ->
     {setup, fun() -> ok end,
         fun(_) ->
-            persistent_term:erase({?MODULE, busy}),
-            %% A round that was cut off leaves its pause, and nothing is cached after it.
-            beamtalk_class_derived_cache:is_paused() andalso beamtalk_class_derived_cache:resume()
+            persistent_term:erase({?MODULE, busy})
         end,
         fun() ->
             ok = beamtalk_class_derived_cache:new(),
@@ -411,7 +405,7 @@ pause_overtakes_a_write() ->
     end),
     {Writer, Ref} = spawn_monitor(fun beamtalk_class_derived_cache:invalidate/0),
     Suspended = suspend_waiting(put_helper(Writer)),
-    ok = beamtalk_class_derived_cache:pause(),
+    Load = beamtalk_test_module:hold_load(),
     [erlang:resume_process(Pid) || Pid <- Suspended],
     receive
         {'DOWN', Ref, process, Writer, Reason} -> ?assertEqual(normal, Reason)
@@ -420,7 +414,7 @@ pause_overtakes_a_write() ->
         {'DOWN', OtherRef, process, Other, OtherReason} -> ?assertEqual(normal, OtherReason)
     end,
     ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
-    ok = beamtalk_class_derived_cache:resume(),
+    ok = beamtalk_test_module:finish_load(Load),
     After = beamtalk_class_derived_cache:generation(),
     ?assert(is_integer(After)),
     ?assertNotEqual(Before, After),

@@ -437,10 +437,18 @@ removed(Class) ->
 The loaded classes whose code was compiled for something else than their superclass hands down now,
 a superclass before its subclasses, each with the class above it that changed last. Not one that
 `ClassBuilder` has made since: it has no compiled code. Nor one whose superclass is missing, nor one
-that was given up after the last change (`given_up/2`).
+that was given up after the last change (`given_up/2`). No classes when the table is not there (the
+runtime has not started).
 """.
 -spec stale() -> [{class_name(), class_name()}].
 stale() ->
+    case ets:whereis(?COMPILED_FOR) of
+        undefined -> [];
+        _ -> stale_in_table()
+    end.
+
+-spec stale_in_table() -> [{class_name(), class_name()}].
+stale_in_table() ->
     Stale = [
         {depth(Class), Class, Changed}
      || {Class, CompiledFor, LastChange, Changed, GivenUp} <- ets:tab2list(?COMPILED_FOR),

@@ -63,7 +63,7 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 - **Quieter tests.** `beamtalk test` shows a test's log only when it fails, reports each class as it finishes, and shows the hint of an error.
 - **Faster programs.** Typed getters, class-side sends, `match:` and `super` calls skip the look-up of a class that has not changed, and lists and tuples are read in place. Lox in Beamtalk takes 30 to 42 % less time.
 - **The compiler finds more mistakes:** a value that lacks a protocol's methods in more places, a field write in a test that would be lost, and a constructor that creates a resource tied to its process.
-- **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed.
+- **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed. On Windows, a workspace killed while it saved could lose a source file; [look for one before you upgrade](docs/beamtalk-upgrading.md#on-windows-look-for-a-lost-source-file-first).
 - **In the LiveView IDE's preview at `/next`:** a "Try it" button on the examples in the documentation.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.

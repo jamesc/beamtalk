@@ -232,11 +232,12 @@ concurrent writers can put theirs in either order, so compare with `=:=` only.
 The advance runs in a short-lived process that `invalidate/0` waits for, so it
 completes even if the caller dies. On a node at its process limit there is no room
 for one, and the caller puts the value itself (BT-6917): a class write whose
-metadata has landed must never leave the old generation behind. `pause/0` and
-`resume/0` always put it themselves.
+metadata has landed must never leave the old generation behind. `pause/0` and the
+process that ends a pause always put it themselves.
 
 After a hot code upgrade from a version without the key, `generation/0`
-answers `undefined` until the next `invalidate/0` creates it: memoise nothing,
+answers `undefined` until the next `invalidate/0` creates it, or the first `fetch`
+after this version has counted a class load (`resume/0`): memoise nothing,
 every send takes the slow path, and `fetch/2,3` and `fetch_cold/2,3` compute on
 every call (BT-6629, they used to be unaffected). A class load or reload, which
 is what an upgrade is followed by, creates it.
@@ -304,11 +305,21 @@ so they share an owner and heir and are lost together.
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
 -define(MAX_PROMOTED, 4096).
 -define(PT_KEY(Key), ?DERIVED_CACHE_WARM_KEY(Key)).
-%% How many pauses there are (`pause/0`): an `atomics` array, so that it depends on no process.
--define(PAUSES_KEY, {beamtalk_class_derived_cache, pauses}).
--define(PAUSED_SLOT, 1).
+%% The loads of class modules (`pause/0`): an `atomics` array, so that it depends on no process.
+%% How many have started, and how many of those had their code switched when that was last looked
+%% at. The caches are paused while the two differ. A count to lower at the end of each load would
+%% be wrong for good once a process that has to lower it is killed.
+-define(LOADS_KEY, {beamtalk_class_derived_cache, loads}).
+-define(STARTED_SLOT, 1).
+-define(SETTLED_SLOT, 2).
 %% Held while that array is made.
--define(PAUSES_LOCK, beamtalk_class_derived_cache_pauses).
+-define(LOADS_LOCK, beamtalk_class_derived_cache_loads).
+%% In the process dictionary of an `-on_load` that has paused the caches.
+-define(PAUSED_BY_LOAD, {beamtalk_class_derived_cache, paused}).
+%% The name of the process that ends the pauses (`settler/0`).
+-define(SETTLER, beamtalk_class_derived_cache_settler).
+%% Versions up to 0.11 had such a count of pauses here (`old_version_paused/0`).
+-define(OLD_PAUSES_KEY, {beamtalk_class_derived_cache, pauses}).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -361,26 +372,60 @@ invalidate() ->
     end.
 
 -doc """
-Cache nothing until a matching `resume/0`. Pauses nest.
+Cache nothing while the calling process, the `-on_load` of a class module, is under way, and
+until the module's new code is current. See `beamtalk_code_switch`.
 
 There is no generation meanwhile, so `fetch` and every per-process memo compute each time. An
-answer whose computation began before the pause is stale on arrival afterwards. The caller
-makes sure that `resume/0` follows. See `beamtalk_code_switch`.
+answer whose computation began before the pause is stale on arrival afterwards.
 
-Neither starts a process: at the node's process limit the pause would never end. A process can
-have only one name, and the first pause of a node takes one for a moment, so call this from a
-process that has none.
+`system_limit` when the node has no room for the process that ends the pause (`resume/0`). The
+caches stay paused then, until a reader finds room for it.
+
+The `beamtalk_code_switch` of versions up to 0.11 calls this from a process of its own, for an
+`-on_load` that waits for it: that is as good.
 """.
--spec pause() -> ok.
+-spec pause() -> ok | system_limit.
 pause() ->
-    ok = atomics:add(pauses(), ?PAUSED_SLOT, 1),
-    put_generation().
+    case loads() of
+        system_limit ->
+            system_limit;
+        Loads ->
+            %% First: the settler takes a load it counts to be marked.
+            put(?PAUSED_BY_LOAD, true),
+            ok = atomics:add(Loads, ?STARTED_SLOT, 1),
+            ok = put_generation(),
+            resume()
+    end.
 
--doc "End one `pause/0`. After the last one the cache works again, with a new generation.".
--spec resume() -> ok.
+-doc """
+Make sure that a pause ends: start the process that ends it, unless there is one.
+
+`pause/0` calls this, and so do `fetch` and `is_paused/0` when they find the caches paused. The
+process may have been killed, and nothing is lost with it: what it does can be found out again
+at any time. It is right to call this too early or too often, as the `beamtalk_code_switch` of
+versions up to 0.11 does.
+
+Do not call it from another module: in those versions it ends one pause at once, and on a node that
+is being upgraded that version can still be there.
+""".
+-spec resume() -> ok | system_limit.
 resume() ->
-    ok = atomics:sub(pauses(), ?PAUSED_SLOT, 1),
-    put_generation().
+    case unsettled() andalso whereis(?SETTLER) =:= undefined of
+        true ->
+            case beamtalk_late_spawn:attempt(fun() -> spawn(fun settler/0) end) of
+                {ok, _Pid} -> ok;
+                system_limit -> system_limit
+            end;
+        false ->
+            ok
+    end.
+
+%% Paused, or a settler was killed after it noted the loads and before it put a generation.
+-spec unsettled() -> boolean().
+unsettled() ->
+    paused() orelse
+        (?DERIVED_CACHE_GENERATION =:= undefined andalso
+            persistent_term:get(?LOADS_KEY, undefined) =/= undefined).
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -409,8 +454,7 @@ the defining class's derived flag from `persistent_term`
 fetch_cold(Key, Compute) ->
     case ?DERIVED_CACHE_GENERATION of
         undefined ->
-            {_, Value} = Compute(),
-            Value;
+            compute_only(Compute);
         Gen ->
             fetch_ets(Key, Gen, Compute, always, cold)
     end.
@@ -428,8 +472,7 @@ without a class write (e.g. the loaded-module list), so repairs are frequent.
 fetch_cold(Key, Compute, Valid) ->
     case ?DERIVED_CACHE_GENERATION of
         undefined ->
-            {_, Value} = Compute(),
-            Value;
+            compute_only(Compute);
         Gen ->
             fetch_ets(Key, Gen, Compute, Valid, cold)
     end.
@@ -453,8 +496,7 @@ fetch_valid(Key, Compute, Valid) ->
     %% Read the generation before computing (see the moduledoc).
     case ?DERIVED_CACHE_GENERATION of
         undefined ->
-            {_, Value} = Compute(),
-            Value;
+            compute_only(Compute);
         Gen ->
             case persistent_term:get(?PT_KEY(Key), undefined) of
                 {Gen, Value} when Valid =:= always ->
@@ -468,6 +510,13 @@ fetch_valid(Key, Compute, Valid) ->
                     fetch_ets(Key, Gen, Compute, Valid, warm)
             end
     end.
+
+%% There is no generation. If that is a pause, see to it that it ends.
+-spec compute_only(fun(() -> {cache | nocache, Value})) -> Value.
+compute_only(Compute) ->
+    _ = resume(),
+    {_, Value} = Compute(),
+    Value.
 
 %% The ETS tier: a hit promotes the key into the warm tier.
 -spec fetch_ets(
@@ -709,14 +758,14 @@ advance_memo_generation() ->
 %% generation must ask `is_paused/0`: such a moment would let it keep an old answer.
 -spec put_generation() -> ok.
 put_generation() ->
-    Paused = is_paused(),
+    Paused = paused(),
     Generation =
         case Paused of
             true -> undefined;
             false -> unused_generation()
         end,
     ok = persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Generation),
-    case is_paused() of
+    case paused() of
         Paused -> ok;
         _ -> put_generation()
     end.
@@ -729,37 +778,161 @@ put_generation() ->
 unused_generation() ->
     -((1 bsl 40) + (erlang:unique_integer([positive, monotonic]) bsl 16)).
 
--doc "Whether a load has paused the caches (`pause/0`).".
+-doc "Whether a load has paused the caches (`pause/0`). If so, see to it that the pause ends.".
 -spec is_paused() -> boolean().
 is_paused() ->
-    case persistent_term:get(?PAUSES_KEY, undefined) of
+    case paused() of
+        true ->
+            _ = resume(),
+            true;
+        false ->
+            false
+    end.
+
+-spec paused() -> boolean().
+paused() ->
+    case persistent_term:get(?LOADS_KEY, undefined) of
+        undefined ->
+            old_version_paused();
+        Loads ->
+            %% In this order: `started` never falls, and `settled` never passes it.
+            Settled = atomics:get(Loads, ?SETTLED_SLOT),
+            atomics:get(Loads, ?STARTED_SLOT) =/= Settled
+    end.
+
+%% Whether a version up to 0.11 has paused the caches, on a node upgraded while it runs.
+-spec old_version_paused() -> boolean().
+old_version_paused() ->
+    case persistent_term:get(?OLD_PAUSES_KEY, undefined) of
         undefined -> false;
-        Ref -> atomics:get(Ref, ?PAUSED_SLOT) > 0
+        Pauses -> atomics:get(Pauses, 1) > 0
     end.
 
 %% Made by the first pause, not by `new/0`: a node that has been upgraded to this version while
-%% it runs does not call that again. The name keeps two first pauses from making one each.
--spec pauses() -> atomics:atomics_ref().
-pauses() ->
-    case persistent_term:get(?PAUSES_KEY, undefined) of
+%% it runs does not call that again. A process of its own makes it: a caller can have a name
+%% already, and the name keeps two of them from making one each.
+-spec loads() -> atomics:atomics_ref() | system_limit.
+loads() ->
+    case persistent_term:get(?LOADS_KEY, undefined) of
         undefined ->
-            try register(?PAUSES_LOCK, self()) of
-                true -> make_pauses()
-            catch
-                error:badarg -> erlang:yield()
-            end,
-            pauses();
-        Ref ->
-            Ref
+            case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(fun make_loads/0) end) of
+                {ok, {Pid, Ref}} ->
+                    receive
+                        {'DOWN', Ref, process, Pid, _} -> loads()
+                    end;
+                system_limit ->
+                    system_limit
+            end;
+        Loads ->
+            Loads
     end.
 
--spec make_pauses() -> true.
-make_pauses() ->
-    case persistent_term:get(?PAUSES_KEY, undefined) of
-        undefined -> persistent_term:put(?PAUSES_KEY, atomics:new(1, [{signed, true}]));
-        _ -> ok
-    end,
-    unregister(?PAUSES_LOCK).
+-spec make_loads() -> ok.
+make_loads() ->
+    case claim_name(?LOADS_LOCK) andalso persistent_term:get(?LOADS_KEY, undefined) of
+        undefined ->
+            Loads = atomics:new(2, [{signed, true}]),
+            %% Where such a version has paused, a load can be under way that is not counted here,
+            %% and the process that would have ended its pause can be gone.
+            old_version_was_here() andalso atomics:put(Loads, ?STARTED_SLOT, 1),
+            persistent_term:put(?LOADS_KEY, Loads);
+        _ ->
+            ok
+    end.
+
+-spec claim_name(atom()) -> boolean().
+claim_name(Name) ->
+    try
+        register(Name, self())
+    catch
+        error:badarg -> false
+    end.
+
+%% The process that ends the pauses, one at a time on the node.
+-spec settler() -> ok.
+settler() ->
+    case loads() of
+        system_limit ->
+            ok;
+        Loads ->
+            case claim_name(?SETTLER) of
+                true ->
+                    ok = settle(Loads),
+                    unregister(?SETTLER),
+                    %% A pause that began meanwhile may have seen the name.
+                    _ = resume(),
+                    ok;
+                false ->
+                    ok
+            end
+    end.
+
+-spec settle(atomics:atomics_ref()) -> ok.
+settle(Loads) ->
+    Started = atomics:get(Loads, ?STARTED_SLOT),
+    ok = await_loads(whereis(code_server)),
+    ok = atomics:put(Loads, ?SETTLED_SLOT, Started),
+    ok = put_generation(),
+    case paused() of
+        true -> settle(Loads);
+        false -> ok
+    end.
+
+%% Return once the code server has made the switch for every `-on_load` that had paused the
+%% caches. Another one, which may take long, is not waited for.
+%%
+%% It makes the switch when it handles the `'DOWN'` message of the process that ran the
+%% `-on_load`. When it no longer monitors that process the message is in its queue, so it answers
+%% a later call only after the switch. The module itself does not tell: one that is unloaded at
+%% once, or loaded again with the same code, looks as it did before.
+-spec await_loads(pid()) -> ok.
+await_loads(CodeServer) ->
+    OnLoads = [Pid || Pid <- monitored(CodeServer), await_on_load(Pid, CodeServer)],
+    ok = await_unmonitored(OnLoads, CodeServer),
+    _ = code:root_dir(),
+    ok.
+
+%% Wait for the end of `Pid`, if it runs an `-on_load` that has paused the caches. The code server
+%% also monitors clients that load a module themselves; those can live on, and answer `false`.
+-spec await_on_load(pid(), pid()) -> boolean().
+await_on_load(Pid, CodeServer) ->
+    case erlang:process_info(Pid, [parent, {dictionary, ?PAUSED_BY_LOAD}]) of
+        [{parent, CodeServer}, {_, Paused}] ->
+            case Paused =:= true orelse old_version_was_here() of
+                true ->
+                    Ref = erlang:monitor(process, Pid),
+                    receive
+                        {'DOWN', Ref, process, Pid, _} -> true
+                    end;
+                false ->
+                    false
+            end;
+        [{parent, _}, _] ->
+            false;
+        undefined ->
+            true
+    end.
+
+%% A version up to 0.11 paused from another process than the `-on_load`, which has no mark then.
+-spec old_version_was_here() -> boolean().
+old_version_was_here() ->
+    persistent_term:get(?OLD_PAUSES_KEY, undefined) =/= undefined.
+
+-spec await_unmonitored([pid()], pid()) -> ok.
+await_unmonitored(Pids, CodeServer) ->
+    Monitored = monitored(CodeServer),
+    case lists:any(fun(Pid) -> lists:member(Pid, Monitored) end, Pids) of
+        true ->
+            erlang:yield(),
+            await_unmonitored(Pids, CodeServer);
+        false ->
+            ok
+    end.
+
+-spec monitored(pid()) -> [pid()].
+monitored(CodeServer) ->
+    {monitors, Monitors} = erlang:process_info(CodeServer, monitors),
+    [Pid || {process, Pid} <- Monitors, is_pid(Pid)].
 
 -doc """
 Cached `beamtalk_class_registry:inherits_from/2`: true if `Class` is
