@@ -36,11 +36,12 @@ re-derivable from the in-memory ChangeLog and the source tree. This helper is
 the one place the workspace syncs; its callers (flush, ChangeLog bodies,
 `metadata.json`, native saves) add no sync of their own.
 
-A leaf module: it calls only OTP, and `beamtalk_file` to read a broken link on
-Windows.
+A leaf module: it calls only OTP and, on Windows, `beamtalk_file` to read a
+broken link and `beamtalk_exec_port` to replace a file.
 """.
 
 -include_lib("kernel/include/file.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([
     path_inside/2,
@@ -68,7 +69,8 @@ Windows.
     case_insensitive_fs/1,
     parts_inside/4,
     root_folds/2,
-    windows_move_args/2,
+    replace_existing/2,
+    replace_without_helper/3,
     is_otp_swap_name/1,
     link_step/3,
     long_name/3,
@@ -817,29 +819,68 @@ sweep_stale_temps_in(Dir, MaxAgeSeconds) ->
 `sweep_stale_temps_in/2` over `Dir` and every directory beneath it (symlinked
 directories are not followed). For a workspace that has just started: no flush
 of this node can own a file older than `MaxAgeSeconds`, so what is left is a
-killed writer's (BT-6379). Besides the workspace's own staging names it deletes
-OTP's Windows rename scratch files (`is_otp_swap_name/1`).
+killed writer's (BT-6379).
+
+It also looks at OTP's Windows rename scratch files (`is_otp_swap_name/1`),
+which older versions left in source trees. Such a file is the previous text of
+a source file, and its only copy when the writer was killed before the new file
+was in place. So it is deleted only when it is empty or a file beside it has the
+same bytes. Answers the deleted files and the scratch files that were kept.
 """.
--spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) -> [string()].
+-spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) ->
+    {Deleted :: [string()], Kept :: [string()]}.
 sweep_stale_temps_tree(Dir, MaxAgeSeconds) ->
-    Deleted = sweep(
-        Dir,
-        fun(Name) -> is_any_temp_name(Name) orelse is_otp_swap_name(Name) end,
-        MaxAgeSeconds
-    ),
-    Subs =
+    Names =
         case file:list_dir(Dir) of
-            {ok, Names} ->
-                [
-                    Sub
-                 || Name <- Names,
-                    Sub <- [filename:join(Dir, Name)],
-                    {ok, #file_info{type = directory}} <- [file:read_link_info(Sub)]
-                ];
-            {error, _} ->
-                []
+            {ok, Ns} -> Ns;
+            {error, _} -> []
         end,
-    lists:append([Deleted | [sweep_stale_temps_tree(Sub, MaxAgeSeconds) || Sub <- Subs]]).
+    Temps = sweep(Dir, fun is_any_temp_name/1, MaxAgeSeconds),
+    Now = erlang:system_time(second),
+    {Spare, Unique} = lists:partition(
+        fun(Swap) -> is_spare_copy(Swap, Dir, Names) end,
+        [
+            Swap
+         || Name <- Names,
+            is_otp_swap_name(Name),
+            Swap <- [filename:join(Dir, Name)],
+            older_than(Swap, Now, MaxAgeSeconds)
+        ]
+    ),
+    Deleted = [Swap || Swap <- Spare, file:delete(Swap) =:= ok],
+    Below = [
+        sweep_stale_temps_tree(Sub, MaxAgeSeconds)
+     || Name <- Names,
+        Sub <- [filename:join(Dir, Name)],
+        {ok, #file_info{type = directory}} <- [file:read_link_info(Sub)]
+    ],
+    {DeletedBelow, KeptBelow} = lists:unzip(Below),
+    {lists:append([Temps, Deleted | DeletedBelow]), lists:append([Unique | KeptBelow])}.
+
+%% Nothing is lost with `Swap`: it is empty, or one of the files `Names` in its
+%% directory, not itself a scratch file, has the same bytes. A file that cannot
+%% be read is no copy.
+-spec is_spare_copy(string(), string(), [string()]) -> boolean().
+is_spare_copy(Swap, Dir, Names) ->
+    case file:read_file(Swap) of
+        {ok, <<>>} ->
+            true;
+        {ok, Text} ->
+            Size = byte_size(Text),
+            lists:any(
+                fun(Name) ->
+                    File = filename:join(Dir, Name),
+                    (not is_otp_swap_name(Name)) andalso
+                        (not is_any_temp_name(Name)) andalso
+                        filelib:is_regular(File) andalso
+                        filelib:file_size(File) =:= Size andalso
+                        file:read_file(File) =:= {ok, Text}
+                end,
+                Names
+            );
+        {error, _} ->
+            false
+    end.
 
 %% `erl-<hex pid>-<hex counter>.tmp`: exactly what OTP's Windows
 %% `efile_rename` names the scratch file it moves a destination to (BT-6379).
@@ -866,96 +907,46 @@ Windows, OTP's `file:rename/2` over an existing file does not replace it: its
 `efile_rename` (`erts/emulator/nifs/win32/win_prim_file.c`) moves the old file
 to `erl-<pid>-<n>.tmp` in the destination's directory, moves the new one in,
 then deletes the scratch file. A process killed in between (Windows has no
-SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`. The
-shell's `move /Y` replaces in one step (`MoveFileEx` with
-`MOVEFILE_REPLACE_EXISTING`), with no scratch file, so Windows uses it, and
-falls back to `file:rename/2` for a path `cmd.exe` would mangle or when the
-command fails.
+SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`, and for a
+moment there is no `Path`. So the `beamtalk-exec` helper replaces the file in
+one step there (`beamtalk_exec_port:replace_file/2`).
+
+Without that helper, or with one too old to do this, it is `file:rename/2`, with
+a warning in the log. An error of the helper is the answer: no other way is tried
+after it.
 """.
 -spec replace_file(string(), string()) -> ok | {error, term()}.
 replace_file(Tmp, Path) ->
     case os:type() of
         {win32, _} ->
-            case filelib:is_regular(Path) andalso windows_move_args(Tmp, Path) of
-                {ok, Args} ->
-                    case run_cmd(Args) of
-                        ok -> ok;
-                        error -> file:rename(Tmp, Path)
-                    end;
-                _ ->
-                    file:rename(Tmp, Path)
+            case filelib:is_regular(Path) of
+                true -> replace_existing(Tmp, Path);
+                false -> file:rename(Tmp, Path)
             end;
         _ ->
             file:rename(Tmp, Path)
     end.
 
-%% The arguments of `cmd.exe` for `move /Y Tmp Path`, or `unsafe` when a path
-%% holds a character `cmd.exe` would expand or treat as syntax, or a non-ASCII
-%% one (the code page decides how it reads those).
--spec windows_move_args(string(), string()) -> {ok, [string()]} | unsafe.
-windows_move_args(Tmp, Path) ->
-    Bad = "%^&|<>!\"",
-    Safe = fun(P) ->
-        lists:all(fun(C) -> C >= 32 andalso C < 127 andalso not lists:member(C, Bad) end, P)
-    end,
-    case Safe(Tmp) andalso Safe(Path) of
-        true -> {ok, ["/D", "/C", "move", "/Y", Tmp, Path]};
-        false -> unsafe
+-spec replace_existing(string(), string()) -> ok | {error, term()}.
+replace_existing(Tmp, Path) ->
+    From = beamtalk_native_text:from_native(Tmp),
+    To = beamtalk_native_text:from_native(Path),
+    case beamtalk_exec_port:replace_file(From, To) of
+        {error, {no_helper, Reason}} ->
+            replace_without_helper(Tmp, Path, Reason);
+        Result ->
+            Result
     end.
 
--spec run_cmd([string()]) -> ok | error.
-run_cmd(Args) ->
-    case os:getenv("ComSpec") of
-        false ->
-            error;
-        Cmd ->
-            try
-                Port = erlang:open_port(
-                    {spawn_executable, Cmd},
-                    [{args, Args}, exit_status, hide, stderr_to_stdout, binary]
-                ),
-                await_exit(Port)
-            catch
-                error:_ -> error
-            end
-    end.
-
--spec await_exit(port()) -> ok | error.
-await_exit(Port) ->
-    Result = await_exit_loop(Port),
-    drain_port(Port),
-    Result.
-
--spec await_exit_loop(port()) -> ok | error.
-await_exit_loop(Port) ->
-    receive
-        {Port, {exit_status, 0}} -> ok;
-        {Port, {exit_status, _}} -> error;
-        {Port, {data, _}} -> await_exit_loop(Port)
-    after 10000 ->
-        close_port(Port),
-        error
-    end.
-
-%% Best effort: remove what the port already sent from the caller's mailbox, so
-%% a caller that traps exits (a gen_server) is unlikely to see a late
-%% `{'EXIT', Port, _}` in `handle_info`. A port signal still in flight can land
-%% after this; such a caller ignores `'EXIT'` of ports it does not own.
--spec close_port(port()) -> ok.
-close_port(Port) ->
-    try erlang:port_close(Port) of
-        true -> ok
-    catch
-        error:badarg -> ok
-    end.
-
--spec drain_port(port()) -> ok.
-drain_port(Port) ->
-    receive
-        {Port, _} -> drain_port(Port);
-        {'EXIT', Port, _} -> drain_port(Port)
-    after 0 -> ok
-    end.
+%% OTP's rename, for when the helper did not run.
+-spec replace_without_helper(string(), string(), binary()) -> ok | {error, term()}.
+replace_without_helper(Tmp, Path, Reason) ->
+    ?LOG_WARNING("Replacing a file with OTP's rename, which is not one step on Windows", #{
+        file => beamtalk_native_text:from_native(Path),
+        no_helper => Reason,
+        domain => [beamtalk, runtime]
+    }),
+    file:rename(Tmp, Path).
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
 sweep(Dir, IsTemp, MaxAgeSeconds) ->

@@ -42,6 +42,7 @@ A file a killed writer still left in `src/` or `test/` (that `exdev` window, or
 a build from before BT-6348) is reclaimed at the next start (BT-6379,
 `reclaim_source_trees/1`). That is a backstop only: it cannot make a check right
 after a kill true, which is why the staging directory is never `src/`.
+An `erl-<hex>-<hex>.tmp` that may hold the only copy of a source text is kept.
 A `beamtalk clean` that deletes `_build` between the staging write and the
 rename makes that flush fail with `rename_failed`; its entries stay pending
 and the next flush writes them.
@@ -344,22 +345,28 @@ set_staging_root(_None) ->
 %% next start reclaims it once it is `?RECLAIM_MIN_AGE_SECONDS` old, which keeps
 %% a live writer's file safe. This cannot satisfy a check made right after the kill; that
 %% holds only because nothing is staged in `src/` (see `staging_name/1`).
+%% A scratch file of OTP that may be the only copy of the user's text is never
+%% deleted: the user is told of it at each start.
 -spec reclaim_source_trees(string()) -> [string()].
 reclaim_source_trees(Root) ->
-    Deleted = lists:append([
+    {Deleted0, Kept0} = lists:unzip([
         beamtalk_workspace_file:sweep_stale_temps_tree(
             filename:join(Root, Sub), ?RECLAIM_MIN_AGE_SECONDS
         )
      || Sub <- ["src", "test"]
     ]),
-    case Deleted of
-        [] ->
-            ok;
-        _ ->
-            ?LOG_INFO("Removed flush staging files a killed writer left in the source tree", #{
-                files => Deleted
-            })
-    end,
+    Deleted = lists:append(Deleted0),
+    Kept = lists:append(Kept0),
+    Deleted =/= [] andalso
+        ?LOG_INFO("Removed flush staging files a killed writer left in the source tree", #{
+            files => Deleted
+        }),
+    Kept =/= [] andalso
+        ?LOG_WARNING(
+            "~ts: may be the previous text of a file whose save was interrupted; "
+            "compare it, then rename or delete it",
+            [lists:join(", ", [beamtalk_native_text:shown_path(File) || File <- Kept])]
+        ),
     Deleted.
 
 %% After a commit through the project's staging directory, sweep it of

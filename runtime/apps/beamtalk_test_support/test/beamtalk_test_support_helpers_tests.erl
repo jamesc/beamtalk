@@ -114,7 +114,8 @@ registry_and_runtime_test() ->
 
 %% Without the runtime, a change of a class runs in its caller, which then owns each table that it
 %% has to make. A runtime that starts while that process lives takes the table as it is, and is
-%% without it once the process ends: no class can be loaded any more. So `registry/0` makes them all.
+%% without it once the process ends: no class can be loaded any more. So `registry/0` makes
+%% them. `beamtalk_class_assumptions` is not one of them (see its doc).
 %% In a node of its own, since here an earlier module may have made them.
 registry_leaves_no_class_table_to_a_test_process_test_() ->
     {setup,

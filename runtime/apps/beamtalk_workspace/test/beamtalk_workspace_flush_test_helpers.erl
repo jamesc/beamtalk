@@ -4,8 +4,9 @@
 -module(beamtalk_workspace_flush_test_helpers).
 
 -moduledoc """
-The fixture and the edits that `beamtalk_workspace_flush_renamed_edits_tests` and
-`beamtalk_workspace_flush_edit_rename_orders_tests` share.
+The fixture, the edits and the flushes that `beamtalk_workspace_flush_renamed_edits_tests`,
+`beamtalk_workspace_flush_edit_rename_orders_tests` and
+`beamtalk_workspace_flush_two_class_orders_tests` share.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -15,6 +16,7 @@ The fixture and the edits that `beamtalk_workspace_flush_renamed_edits_tests` an
     caller/2,
     eval/1,
     fixture/1,
+    follow_advice/1,
     in_steps/0,
     load/2,
     methods/2,
@@ -81,6 +83,38 @@ in_steps() ->
         accounted(fun beamtalk_workspace_flush:flush/0),
         #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0)
     ].
+
+%% Flush what `Filter` takes, and what the conflict says, in turns until there is none.
+follow_advice(Filter) ->
+    Command =
+        case Filter of
+            all ->
+                "Workspace flushIncludingDestructive";
+            _ ->
+                lists:flatten(
+                    io_lib:format("Workspace flush: #'~ts' confirmDestructive: true", [Filter])
+                )
+        end,
+    follow_advice(Command, Command, 9, []).
+
+follow_advice(_Command, _All, 0, Done) ->
+    error({advice_does_not_help, lists:reverse(Done)});
+follow_advice(Command, All, Tries, Done) ->
+    #{conflicts := Conflicts} = eval(Command),
+    case Conflicts of
+        [] when Command =:= All ->
+            ok;
+        [] ->
+            follow_advice(All, All, Tries - 1, [Command | Done]);
+        [#{detail := {beamtalk_string, Detail}} | _] ->
+            follow_advice(advice(Detail), All, Tries - 1, [{Command, Detail} | Done])
+    end.
+
+%% The command that the text of a conflict gives.
+advice(Detail) ->
+    {{match, [Command]}, _} =
+        {re:run(Detail, "`(Workspace [^`]*)`", [{capture, all_but_first, list}]), Detail},
+    Command.
 
 %% Flush, and check that every entry pending before is marked or named.
 accounted(Flush) ->
