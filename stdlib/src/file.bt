@@ -463,8 +463,8 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// On Windows the separator in the answer is `/`, a leading `\\?\` in front of
   /// a drive or a network share is left out, and the link is read by the
-  /// `beamtalk-exec` helper that every Beamtalk install has. A `beamtalk
-  /// release` or an escript does not contain it: there, put it on `PATH` or
+  /// `beamtalk-exec` helper that every Beamtalk install and every `beamtalk
+  /// release` has. An escript does not contain it: there, put it on `PATH` or
   /// name it in `BEAMTALK_EXEC_PORT_BIN`, or the answer is an `io_error` with
   /// reason `#enotsup`.
   ///

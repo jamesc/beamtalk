@@ -129,7 +129,8 @@ it cannot overtake a child's.
     run/3,
     read_link/1,
     replace_file/3,
-    with_replacer/1
+    with_replacer/1,
+    other_platform/0
 ]).
 
 -export_type([run_options/0, replacer/0, replace_error/0]).
@@ -142,6 +143,9 @@ it cannot overtake a child's.
     find_exec_binary/0,
     find_project_root/0,
     find_in_project/1,
+    bundled_exec/2,
+    platform/2,
+    runs_on/2,
     read_link/2,
     await_replaced/3
 ]).
@@ -577,11 +581,20 @@ flush_port(Port) ->
     end.
 
 -doc """
-Find the exec binary.
-Checks BEAMTALK_EXEC_PORT_BIN env var first, then dev/release build dirs,
-then PATH.
+Find the exec binary: the one an OTP release holds (`bundled_exec/2`), then the
+BEAMTALK_EXEC_PORT_BIN env var, then dev/release build dirs, then PATH.
+
+A release's own helper comes before the variable, since the helper and this
+module speak one protocol: a release started by a node of `beamtalk run`
+inherits the variable, which names the helper of that Beamtalk (BT-7278).
 """.
 find_exec_binary() ->
+    case bundled_exec() of
+        {ok, Path} -> Path;
+        _ -> find_exec_binary_env()
+    end.
+
+find_exec_binary_env() ->
     case os:getenv("BEAMTALK_EXEC_PORT_BIN") of
         false ->
             find_exec_binary_dev();
@@ -594,12 +607,105 @@ find_exec_binary() ->
             end
     end.
 
-find_exec_binary_dev() ->
-    ExeName =
-        case os:type() of
-            {win32, _} -> "beamtalk-exec.exe";
-            _ -> "beamtalk-exec"
+-spec exe_name() -> string().
+exe_name() ->
+    case os:type() of
+        {win32, _} -> "beamtalk-exec.exe";
+        _ -> "beamtalk-exec"
+    end.
+
+-doc """
+Why the helper of this release cannot be used here: it is only there for another
+platform. `none` when there is one for this machine, or none at all.
+""".
+-spec other_platform() -> none | binary().
+other_platform() ->
+    case bundled_exec() of
+        {other_platform, Theirs} ->
+            beamtalk_error:format_text(
+                "the 'beamtalk-exec' in this release is for ~ts, and this machine is ~ts",
+                [lists:join(", ", Theirs), host_platform()]
+            );
+        _ ->
+            none
+    end.
+
+-spec bundled_exec() -> {ok, file:filename()} | {other_platform, [string(), ...]} | none.
+bundled_exec() ->
+    case code:priv_dir(beamtalk_stdlib) of
+        {error, bad_name} -> none;
+        Priv -> bundled_exec(Priv, host_platform())
+    end.
+
+-doc """
+The helper that `beamtalk release` put into this application's `priv` directory
+(BT-7278): `<Priv>/exec/<platform>/beamtalk-exec`, with one directory for each
+platform (`platform/2`).
+
+It is in the versioned directory of the application, so an upgrade of a running
+node (`release_handler`) brings its own beside it. A helper that runs at that
+moment keeps its file, and the next start finds the new one, because
+`code:priv_dir/1` then answers the new directory.
+""".
+-spec bundled_exec(file:filename(), string()) ->
+    {ok, file:filename()} | {other_platform, [string(), ...]} | none.
+bundled_exec(Priv, Host) ->
+    ExecDir = filename:join(Priv, "exec"),
+    case file:list_dir(ExecDir) of
+        {ok, [_ | _] = Platforms} ->
+            Sorted = lists:sort(Platforms),
+            %% The exact one before one that also runs here.
+            Usable = [Host | [P || P <- Sorted, P =/= Host, runs_on(P, Host)]],
+            Files = [filename:join([ExecDir, P, exe_name()]) || P <- Usable],
+            case lists:filter(fun filelib:is_regular/1, Files) of
+                [File | _] -> {ok, File};
+                [] -> {other_platform, Sorted}
+            end;
+        %% No release: a source tree, an installed toolchain or an escript.
+        _ ->
+            none
+    end.
+
+-spec host_platform() -> string().
+host_platform() ->
+    platform(os:type(), erlang:system_info(system_architecture)).
+
+-doc """
+The name of a platform: `linux-x86_64`, `macos-aarch64`. `beamtalk release` makes
+the same names (`provenance::platform_dir`); the fixture
+`exec_platform_conformance.json` holds both to it. Erlang does not tell the
+processor on Windows, so the name is `windows` there.
+""".
+-spec platform({unix | win32, atom()}, string()) -> string().
+platform({win32, _}, _Architecture) ->
+    "windows";
+platform({unix, Name}, Architecture) ->
+    Os =
+        case Name of
+            darwin -> "macos";
+            _ -> atom_to_list(Name)
         end,
+    Os ++ "-" ++ processor(hd(string:split(Architecture, "-"))).
+
+processor("amd64") -> "x86_64";
+processor("arm64") -> "aarch64";
+%% What `config.guess` answers on a Mac with Apple's processor.
+processor("arm") -> "aarch64";
+processor(Processor) -> Processor.
+
+-doc """
+Whether a helper for `Platform` runs on `Host`, as far as the names tell. macOS
+(Rosetta) and Windows also run `x86_64` programs on an ARM processor, and a
+`beamtalk` for `x86_64` beside an Erlang for ARM is a set-up people have.
+""".
+-spec runs_on(string(), string()) -> boolean().
+runs_on(Platform, Platform) -> true;
+runs_on("windows-" ++ _, "windows") -> true;
+runs_on("macos-x86_64", "macos-aarch64") -> true;
+runs_on(_Platform, _Host) -> false.
+
+find_exec_binary_dev() ->
+    ExeName = exe_name(),
     case find_in_project(ExeName) of
         {ok, Path} ->
             Path;
@@ -607,7 +713,10 @@ find_exec_binary_dev() ->
             %% Use ExeName (includes ".exe" on Windows) when searching PATH.
             case os:find_executable(ExeName) of
                 false ->
-                    error({exec_not_found, "beamtalk-exec binary not found"});
+                    case other_platform() of
+                        none -> error({exec_not_found, "beamtalk-exec binary not found"});
+                        Text -> error({exec_not_found, Text})
+                    end;
                 Path ->
                     Path
             end

@@ -27,6 +27,7 @@ use crate::commands::priv_dir::{PrivBudget, PrivSource, stage_priv_dir};
 use crate::commands::util::to_forward_slash;
 
 use super::closure::{AppClosure, StagedApp};
+use super::provenance::{current_platform, platform_dir};
 
 /// Copy every staged app's compiled `ebin/` contents into
 /// `<release_dir>/lib/<app>-<vsn>/ebin/`.
@@ -1183,6 +1184,67 @@ pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<U
     Ok(dest)
 }
 
+/// Stage `beamtalk-exec`, the helper through which a node starts programs, as
+/// `lib/beamtalk_stdlib-<vsn>/priv/exec/<platform>/beamtalk-exec[.exe]`
+/// (BT-7278). `beamtalk_exec_port` looks there first, so a release starts
+/// programs on a machine without Beamtalk.
+///
+/// Inside the application, so its directory has the application's version: a
+/// release that `release_handler` installs into a running node brings its helper
+/// beside the old one, whose file may be in use.
+///
+/// Returns the path relative to `release_dir`.
+///
+/// # Errors
+///
+/// Returns an error if this install has no `beamtalk-exec`, or if it cannot be
+/// copied.
+pub fn stage_exec_helper(
+    env: &Env,
+    release_dir: &Utf8Path,
+    closure: &AppClosure,
+) -> Result<Utf8PathBuf> {
+    let Some(src) = beamtalk_process::erl::exec_helper(env) else {
+        miette::bail!(
+            "no beamtalk-exec was found beside the beamtalk executable. The release needs it \
+             to start programs.\n\n\
+             \x20 Install Beamtalk again, build it (cargo build --bin beamtalk-exec), or set \
+             {} to its path.",
+            beamtalk_process::erl::EXEC_PORT_BIN_ENV
+        );
+    };
+    stage_exec_helper_from(&src, release_dir, closure)
+}
+
+fn stage_exec_helper_from(
+    src: &std::path::Path,
+    release_dir: &Utf8Path,
+    closure: &AppClosure,
+) -> Result<Utf8PathBuf> {
+    let stdlib = closure
+        .staged_apps
+        .iter()
+        .find(|app| app.name == "beamtalk_stdlib")
+        .ok_or_else(|| miette::miette!("the release has no beamtalk_stdlib application"))?;
+    let rel = Utf8PathBuf::from("lib")
+        .join(format!("{}-{}", stdlib.name, stdlib.vsn))
+        .join("priv")
+        .join("exec")
+        .join(platform_dir(&current_platform()))
+        .join(beamtalk_env::binary_file_name("beamtalk-exec"));
+    let dest = release_dir.join(&rel);
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir.as_std_path())
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to create '{dir}'"))?;
+    }
+    // Copies the permissions too.
+    std::fs::copy(src, dest.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to stage '{}' to '{dest}'", src.display()))?;
+    Ok(rel)
+}
+
 /// Write `releases/<vsn>/shapes.json` (ADR 0125 §2.2/§3.4) via
 /// `beamtalk_release_shapes:write_shapes_json/4` (`beamtalk_runtime`),
 /// through a single `erl -noshell` invocation — the build-time shape
@@ -1621,6 +1683,51 @@ mod tests {
             fs::read_to_string(dest.join("orders.app").as_std_path()).unwrap(),
             "app content"
         );
+    }
+
+    /// BT-7278: beside the application's beams, with its right to run.
+    #[test]
+    fn stage_exec_helper_puts_it_into_the_stdlib_application() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let src = root.join("helper");
+        fs::write(src.as_std_path(), b"helper").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(src.as_std_path(), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut closure = AppClosure {
+            host_apps: Vec::new(),
+            staged_apps: vec![app("orders", "1.0.0", root)],
+        };
+        let release_dir = root.join("release");
+        assert!(stage_exec_helper_from(src.as_std_path(), &release_dir, &closure).is_err());
+
+        closure
+            .staged_apps
+            .push(app("beamtalk_stdlib", "0.4.0", root));
+        let rel = stage_exec_helper_from(src.as_std_path(), &release_dir, &closure).unwrap();
+        assert_eq!(
+            to_forward_slash(rel.as_str()),
+            format!(
+                "lib/beamtalk_stdlib-0.4.0/priv/exec/{}-{}/beamtalk-exec{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                std::env::consts::EXE_SUFFIX
+            )
+        );
+        let staged = release_dir.join(&rel);
+        assert_eq!(fs::read(staged.as_std_path()).unwrap(), b"helper");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(staged.as_std_path())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0o111, "{mode:o}");
+        }
     }
 
     /// The exact shape a project's own build produces: `layout.ebin_dir()`

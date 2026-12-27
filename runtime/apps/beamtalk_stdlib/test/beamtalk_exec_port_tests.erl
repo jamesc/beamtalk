@@ -27,6 +27,9 @@ shaped and kept in runtime/apps/beamtalk_runtime/test/beamtalk_exec_port_io_test
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% Called in a node of its own.
+-export([upgrade_in_this_node/1]).
+
 %%% ============================================================================
 %%% Internal helpers
 %%% ============================================================================
@@ -151,6 +154,149 @@ find_exec_binary_env_var_invalid_path_test() ->
         ?assert(filelib:is_regular(Result))
     after
         restore_env("BEAMTALK_EXEC_PORT_BIN", Prev)
+    end.
+
+%%% ============================================================================
+%%% The helper of a release (BT-7278)
+%%% ============================================================================
+
+platform_matches_the_shared_fixture_test() ->
+    Path = filename:join([
+        beamtalk_exec_port:find_project_root(),
+        "runtime/apps/beamtalk_runtime/test/fixtures/exec_platform_conformance.json"
+    ]),
+    {ok, Json} = file:read_file(Path),
+    #{<<"cases">> := [_ | _] = Cases} = json:decode(Json),
+    lists:foreach(
+        fun(#{<<"dir">> := Dir, <<"os_type">> := [Family, Name], <<"architecture">> := Arch}) ->
+            Host = beamtalk_exec_port:platform(
+                {binary_to_atom(Family), binary_to_atom(Name)}, binary_to_list(Arch)
+            ),
+            ?assert(beamtalk_exec_port:runs_on(binary_to_list(Dir), Host), {Dir, Host}),
+            %% The exact name too, except where Erlang cannot know the processor.
+            ?assert(Host =:= binary_to_list(Dir) orelse Host =:= "windows")
+        end,
+        Cases
+    ).
+
+runs_on_only_a_platform_that_can_test() ->
+    RunsOn = fun beamtalk_exec_port:runs_on/2,
+    ?assert(RunsOn("macos-x86_64", "macos-aarch64")),
+    ?assertNot(RunsOn("macos-aarch64", "macos-x86_64")),
+    ?assertNot(RunsOn("linux-x86_64", "linux-aarch64")),
+    ?assertNot(RunsOn("linux-x86_64", "macos-x86_64")),
+    ?assertNot(RunsOn("windows-x86_64", "linux-x86_64")).
+
+bundled_exec_test_() ->
+    {setup, fun() -> beamtalk_test_fs:tmp_dir("bt7278") end, fun beamtalk_test_fs:rm_rf/1, fun(
+        Priv
+    ) ->
+        Bundled = fun(Host) -> beamtalk_exec_port:bundled_exec(Priv, Host) end,
+        [
+            ?_test(begin
+                ?assertEqual(none, Bundled("macos-aarch64")),
+                Intel = bundle(Priv, "macos-x86_64"),
+                ?assertEqual({ok, Intel}, Bundled("macos-aarch64")),
+                Arm = bundle(Priv, "macos-aarch64"),
+                ?assertEqual({ok, Arm}, Bundled("macos-aarch64")),
+                ?assertEqual({ok, Intel}, Bundled("macos-x86_64")),
+                ?assertEqual(
+                    {other_platform, ["macos-aarch64", "macos-x86_64"]},
+                    Bundled("linux-x86_64")
+                )
+            end)
+        ]
+    end}.
+
+%% An empty file where a release has its helper for `Platform`.
+bundle(Priv, Platform) ->
+    Name =
+        case os:type() of
+            {win32, _} -> "beamtalk-exec.exe";
+            _ -> "beamtalk-exec"
+        end,
+    File = filename:join([Priv, "exec", Platform, Name]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, <<>>),
+    File.
+
+%% `release_handler` unpacks the new version of the application beside the old
+%% one, points the code path at it and may remove the old one later. In a node
+%% of its own, since it changes the code path.
+an_upgrade_replaces_the_helper_and_keeps_programs_test_() ->
+    case os:type() of
+        {unix, _} -> {timeout, 60, fun an_upgrade_replaces_the_helper/0};
+        %% No `cat`. A running file cannot be removed there, but stays beside.
+        {win32, _} -> []
+    end.
+
+an_upgrade_replaces_the_helper() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt7278_upgrade"),
+    {ok, Peer, _Node} = peer:start(#{
+        name => peer:random_name("bt7278"),
+        connection => standard_io,
+        args => lists:append([["-pa", P] || P <- code:get_path()]),
+        wait_boot => 60000
+    }),
+    try
+        ?assertEqual(ok, peer:call(Peer, ?MODULE, upgrade_in_this_node, [Dir], 30000))
+    after
+        peer:stop(Peer),
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+upgrade_in_this_node(Dir) ->
+    Helper = beamtalk_exec_port:find_exec_binary(),
+    Versions = [Old, New] = [filename:join(Dir, "beamtalk_stdlib-" ++ V) || V <- ["1", "2"]],
+    %% The whole application, so that modules load from either version.
+    Ebin = filename:dirname(code:which(beamtalk_exec_port)),
+    {ok, Beams} = file:list_dir(Ebin),
+    [File1, File2] = [
+        begin
+            [copy(filename:join(Ebin, B), filename:join([V, "ebin", B])) || B <- Beams],
+            File = bundle(
+                filename:join(V, "priv"),
+                beamtalk_exec_port:platform(
+                    os:type(), erlang:system_info(system_architecture)
+                )
+            ),
+            copy(Helper, File),
+            ok = file:change_mode(File, 8#755),
+            File
+        end
+     || V <- Versions
+    ],
+    true = code:replace_path(beamtalk_stdlib, filename:join(Old, "ebin")),
+    ?assertEqual(File1, beamtalk_exec_port:find_exec_binary()),
+    Port = beamtalk_exec_port:open(),
+    ok = beamtalk_exec_port:start_child(Port, 1, <<"cat">>, [], #{}),
+    ?assertEqual({started, 1}, event(Port)),
+
+    true = code:replace_path(beamtalk_stdlib, filename:join(New, "ebin")),
+    ok = file:del_dir_r(Old),
+    ?assertEqual(File2, beamtalk_exec_port:find_exec_binary()),
+    ?assertMatch({ok, 0, <<"new\n">>, _}, beamtalk_exec_port:run(<<"echo">>, [<<"new">>], #{})),
+    true = beamtalk_exec_port:write_stdin(Port, 1, <<"still here">>),
+    ?assertEqual({stdout, 1, <<"still here">>}, stdout_event(Port)),
+    true = beamtalk_exec_port:close(Port),
+    ok.
+
+copy(From, To) ->
+    ok = filelib:ensure_dir(To),
+    {ok, _} = file:copy(From, To).
+
+event(Port) ->
+    receive
+        {Port, {data, Packet}} -> binary_to_term(Packet);
+        {Port, Other} -> Other
+    after 10000 -> timeout
+    end.
+
+%% The next event that is no report about the write.
+stdout_event(Port) ->
+    case event(Port) of
+        {Report, 1} when Report =:= stdin_queued; Report =:= stdin_written -> stdout_event(Port);
+        Event -> Event
     end.
 
 %%% ============================================================================

@@ -518,6 +518,33 @@ for `release`, since a release is an artifact whose validity you can't
 otherwise state); the boot-time check above governs what the *artifact*
 runs on, which is a fact about the bytecode, not a policy choice.
 
+## Starting programs
+
+`Subprocess` and `ReactiveSubprocess` start programs through a helper,
+`beamtalk-exec`, and on Windows so does replacing a file. A release holds the
+helper of the platform it was built on, in
+`lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/`, so the target machine needs
+no Beamtalk. It comes before `BEAMTALK_EXEC_PORT_BIN` and `PATH`.
+`exec_helper` in `beamtalk-provenance.json` names the file.
+
+**A release that starts programs runs only on the platform it was built on, also
+with `--no-include-erts`.** The rest of such a release can run elsewhere, but
+starting a program there answers an error that names both platforms:
+
+```
+cannot start a program: the 'beamtalk-exec' in this release is for linux-x86_64, and this machine is linux-aarch64
+```
+
+Build the release on the target platform, or install Beamtalk there and put its
+`bin` directory on `PATH`. The names do not tell Linux systems with different C
+libraries apart: for Alpine (musl), build on Alpine. Otherwise the helper cannot
+run there, and the error is `beamtalk-exec exited before starting the process`.
+
+An upgrade that OTP's `release_handler` installs into a running node (Beamtalk
+makes no relup itself) unpacks a new version of `beamtalk_stdlib`, with its
+helper, beside the old one. Programs that run at that moment go on, and the next
+start uses the new helper.
+
 ## `--upgrade-from` as a deploy gate
 
 Moving a running release from Beamtalk 0.10 to 0.11? See

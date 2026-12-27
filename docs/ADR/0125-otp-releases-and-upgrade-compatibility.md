@@ -380,6 +380,15 @@ Build on the target platform, or use --no-include-erts to require a
 host Erlang/OTP 28, 29 or 30 (§3.2).
 ```
 
+**Amendment (BT-7278): `beamtalk-exec` goes along.** `Subprocess` starts programs
+through this helper, so a release holds the one of the platform it is built on, as
+`lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/beamtalk-exec`. The runtime looks
+there first. In `priv/`, `systools` packs it with its mode, and the version in the
+directory name lets `release_handler` unpack the next helper beside one that is
+running. The directory for the platform lets the runtime say that a release was
+moved to another one. That is possible with `--no-include-erts`: such a release
+runs elsewhere, but starts no programs there.
+
 #### 1.4 Release-mode runtime — resolving the ADR 0061 constraint
 
 **Decision: a third mode on `beamtalk_workspace_sup`, not an extracted
@@ -741,6 +750,7 @@ collectively:
   "erts_version": "16.0.2",
   "platform": "linux/x86_64",
   "built_at": "2026-09-21T09:14:03Z",   // informational only
+  "exec_helper": "lib/beamtalk_stdlib-0.4.0/priv/exec/linux-x86_64/beamtalk-exec",  // BT-7278
   "apps": [ { "name": "orders", "vsn": "1.4.0" }, … ]
 }
 ```
