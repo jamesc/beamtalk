@@ -49,6 +49,7 @@ REVIEW_CHECK = "Claude BeamTalk Review"
 # its merge_group counterpart is claude-review-queue.yml (see ReviewWorkflow).
 NOT_REQUIRED = {
     "label-checks.yml": "label-gated (by-label.yml: the corpus tier, core-diff, `ci:uat` and the platform checks); the queue runs the corpus tier as ci.yml's test-corpus (BT-5915)",
+    "dev-image.yml": "path-filtered to what the image of the tools is made from",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview",
     "liveview.yml": "path-filtered to editors/liveview",
@@ -183,7 +184,8 @@ class NewestMergeOnMain(unittest.TestCase):
     """Pushes to main: a running run finishes, only the newest waiting one is kept (2026-12-23)."""
 
     # Every workflow a push to main starts that builds or tests (docs.yml deploys the site).
-    TESTED = ("ci.yml", "corpus.yml", "full-env.yml", "ci-platforms.yml", "liveview.yml", "liveview-e2e.yml", "edge.yml")
+    TESTED = ("ci.yml", "corpus.yml", "full-env.yml", "ci-platforms.yml", "liveview.yml", "liveview-e2e.yml", "edge.yml",
+              "dev-image.yml")
 
     def test_every_workflow_a_push_to_main_starts_is_listed(self):
         started = {

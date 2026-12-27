@@ -147,6 +147,7 @@ pub mod fmt;
 pub(crate) mod fs_retry;
 pub mod generate;
 pub(crate) mod git_exec;
+pub mod ide;
 pub mod lint;
 pub mod logs;
 pub(crate) mod native_beams;

@@ -20,6 +20,12 @@ For the security model and trust path, see
 
 ## Installing the IDE
 
+**On your own machine** you need none of this guide: `beamtalk ide` in your project's
+folder gets the IDE, starts it for the project's workspace on this machine only, and opens
+the browser. See [LiveView IDE](../beamtalk-tooling.md#liveview-ide). The rest of this
+guide is for an IDE that others reach over a network; `beamtalk ide` refuses to start one
+that is set up for sign-in.
+
 The IDE ships on its **own release lane** (separate from the `beamtalk-<version>`
 toolchain bundle — it runs as its own BEAM node and attaches over distribution).
 Three ways to get it, from most turnkey to most hands-on:
@@ -60,7 +66,7 @@ identically however you installed it.
 The IDE has a second screen. It is a preview: the screen at `/` stays the default,
 and both work on the same workspace.
 
-**Open it** with *New screen* in the top bar of `/`, or by adding `/next` to the address
+**Open it** with `beamtalk ide`, which goes straight to it, with *New screen* in the top bar of `/`, or by adding `/next` to the address
 of your IDE, for example `http://localhost:4000/next`. Sign-in and roles are the same as
 for `/`. *Old screen* at the top goes back.
 

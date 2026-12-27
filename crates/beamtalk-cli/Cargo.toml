@@ -54,6 +54,9 @@ beamtalk-process.workspace = true
 # rename map by beamtalk-core's identifier name type (EcoString) directly,
 # rather than converting to/from String at every AST field.
 ecow.workspace = true
+# why: BT-7276 -- `beamtalk ide` starts, probes and cleans up the LiveView IDE by the
+# desktop app's rules (loopback bind, port report, readiness, orphan records).
+beamtalk-desktop-broker.workspace = true
 clap.workspace = true
 camino.workspace = true
 miette.workspace = true

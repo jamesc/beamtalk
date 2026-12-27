@@ -5,7 +5,7 @@
 //!
 //! Every production git call in `beamtalk-cli` goes through [`run`] (or
 //! [`run_unchecked`] when the caller wants to branch on the exit status). That
-//! gives them all the same three guarantees:
+//! gives them all the same four guarantees:
 //!
 //! * **No prompts.** `GIT_TERMINAL_PROMPT=0` (and `GCM_INTERACTIVE=never`) is always set, so a remote
 //!   that needs credentials fails instead of waiting on a prompt the user may
@@ -13,6 +13,8 @@
 //! * **A deadline.** The child and its pipes are bounded by
 //!   [`beamtalk_process::bounded_output::output_within`]. A timeout names the
 //!   operation and, for network operations, the remote ([`GitError::TimedOut`]).
+//! * **The repository of the directory.** git works in the repository `cwd` is in,
+//!   not in one the environment names ([`REPOSITORY_VARIABLES`]).
 //! * **One error shape**, [`GitError`], whatever the command.
 //!
 //! The transport hardening lives here too: [`clone_plan`] is the only place the
@@ -258,6 +260,22 @@ fn wanted_credentials(stderr: &str) -> bool {
         || s.contains("authentication failed")
 }
 
+/// The variables that say which repository git works in. git sets them for a hook,
+/// so in a hook every call here would act on the repository of the hook, also in a
+/// dependency's checkout. git clears them too when it goes to another repository
+/// (`git rev-parse --local-env-vars`, which also lists the `GIT_CONFIG*` ones; those
+/// are the user's settings and stay).
+const REPOSITORY_VARIABLES: [&str; 8] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+];
+
 /// The only `Command::new("git")` in production CLI code.
 fn command(args: &[&str], cwd: &Path) -> Command {
     let mut cmd = Command::new("git");
@@ -268,6 +286,9 @@ fn command(args: &[&str], cwd: &Path) -> Command {
         // Git Credential Manager (Windows, some macOS installs) opens a GUI
         // prompt that GIT_TERMINAL_PROMPT does not cover.
         .env("GCM_INTERACTIVE", "never");
+    for variable in REPOSITORY_VARIABLES {
+        cmd.env_remove(variable);
+    }
     cmd
 }
 

@@ -331,20 +331,46 @@ fn run_start(
     format: crate::commands::OutputFormat,
     idle_timeout: Option<u64>,
 ) -> Result<()> {
+    use crate::commands::OutputFormat;
+
+    let project_root = crate::commands::repl::startup_project_root()?;
+    let (node_info, workspace_id) =
+        start_project_workspace(env, paths, &project_root, None, format, idle_timeout)?;
+
+    if format == OutputFormat::Json {
+        let start = beamtalk_workspace::WorkspaceStart {
+            port: node_info.port,
+            workspace_id,
+        };
+        outln!("{}", start.to_json());
+    }
+    Ok(())
+}
+
+/// Start the workspace of the project at `project_root` (called `name` if it
+/// was created with one), or reuse the one that runs, and say which. Returns its
+/// node and id. `beamtalk workspace start` and `beamtalk ide` share it.
+pub(crate) fn start_project_workspace(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    project_root: &std::path::Path,
+    name: Option<&str>,
+    format: crate::commands::OutputFormat,
+    idle_timeout: Option<u64>,
+) -> Result<(super::storage::NodeInfo, String)> {
+    use crate::commands::human_line;
     use crate::commands::repl::{
         auto_compile_package, bind::resolve_bind_addr, collect_hex_dep_names_for_project,
-        otp_app_name_for, root_package_for, startup_project_root,
+        otp_app_name_for, root_package_for,
     };
-    use crate::commands::{OutputFormat, human_line};
 
-    let project_root = startup_project_root()?;
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
     } = beamtalk_cli::repl_startup::discover_beam_paths()?;
-    let extra_code_paths = auto_compile_package(env, &project_root, format);
-    let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
-    let otp_app_name = otp_app_name_for(&project_root);
-    let root_package = root_package_for(&project_root);
+    let extra_code_paths = auto_compile_package(env, project_root, format);
+    let hex_dep_names = collect_hex_dep_names_for_project(project_root)?;
+    let otp_app_name = otp_app_name_for(project_root);
+    let root_package = root_package_for(project_root);
 
     let config = super::WorkspaceConfig {
         port: 0,
@@ -360,8 +386,8 @@ fn run_start(
     let (node_info, is_new, workspace_id) = get_or_start_workspace(
         env,
         paths,
-        &project_root,
-        None,
+        project_root,
+        name,
         &beam_paths,
         &extra_code_paths,
         &config,
@@ -375,14 +401,7 @@ fn run_start(
             node_info.port
         ),
     );
-    if format == OutputFormat::Json {
-        let start = beamtalk_workspace::WorkspaceStart {
-            port: node_info.port,
-            workspace_id,
-        };
-        outln!("{}", start.to_json());
-    }
-    Ok(())
+    Ok((node_info, workspace_id))
 }
 
 /// Replace a leading home directory with `~` for compact display.

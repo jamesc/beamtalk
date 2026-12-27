@@ -273,6 +273,7 @@ What's in the cockpit:
 It ships on its **own release lane** — a self-contained release archive and a
 Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bundle.
 
+- On your machine: `beamtalk ide` in your project's folder starts it and opens the browser. The first time, it offers to download the IDE.
 - From source (contributors): `just web <workspace>` — see [editors/liveview/README.md](editors/liveview/README.md).
 - Prebuilt archive: extract and run `bin/server <workspace-id>` — resolves the workspace's node + cookie like `just web` does. Archive/Docker install and remote (OIDC) deployment: [docs/deployment/remote-liveview-ide.md](docs/deployment/remote-liveview-ide.md).
 
