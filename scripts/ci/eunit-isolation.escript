@@ -102,10 +102,11 @@
 %% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
 %% job. `otp-window-runtime` builds first in its 20 minutes, so it can be cut off; the
 %% uploaded `node.log` then holds the output so far. Fewer groups (a machine with fewer cores) are larger and get more, up to 30.
-%% Windows takes about three times as long as Linux.
+%% Windows takes about three times as long: a third of the suite ran 14 minutes. Its 30
+%% minutes for three groups and the build before them end within the nightly job's 50.
 group_timeout_ms(Groups) ->
     case os:type() of
-        {win32, _} -> 40;
+        {win32, _} -> max(30, 90 div Groups);
         _ -> min(30, max(12, 48 div Groups))
     end * 60000.
 

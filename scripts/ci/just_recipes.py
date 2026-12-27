@@ -1603,7 +1603,7 @@ def main(argv=None):
     s = sub.add_parser("runtime")
     s.add_argument("--epmd-port", required=True)
     s.add_argument("--run-only", action="store_true")
-    s.add_argument("--one-node", action="store_true", help="`rebar3 eunit` in one node, as on Windows")
+    s.add_argument("--one-node", action="store_true", help="`rebar3 eunit` in one node")
     s.add_argument("--check-groups", action="store_true",
                    help="run one node, then the node groups, and compare the test cases of both")
     s.set_defaults(fn=cmd_runtime)
