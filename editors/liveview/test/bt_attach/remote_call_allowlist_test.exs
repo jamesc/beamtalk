@@ -114,7 +114,6 @@ defmodule BtAttach.RemoteCallAllowlistTest do
   # workspace itself: a test below checks that.
   @own_runtime_calls %{
     {"bt_attach/agent/runtime.ex", {:beamtalk_module_activation, :activate_ebin}} => :local,
-    {"bt_attach/agent/runtime.ex", {:beamtalk_module_activation, :activate_ebin}} => :local,
     {"bt_attach/agent/runtime.ex", {:beamtalk_class_registry, :class_exists}} => :local,
     {"bt_attach/agent/backend.ex", {:beamtalk_class_dispatch, :class_send}} => :local,
     {"bt_attach/agent/backend.ex", {:beamtalk_message_dispatch, :send}} => :local

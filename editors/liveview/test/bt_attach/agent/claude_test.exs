@@ -123,7 +123,9 @@ defmodule BtAttach.Agent.ClaudeTest do
              Claude.find(%{"PATH" => "/nowhere/bin", "HOME" => "/nowhere"})
 
     assert sentence =~ "Install it"
-    assert sentence =~ "/nowhere/bin, /nowhere/.beamtalk/bin, /nowhere/.cargo/bin, /nowhere/.local/bin"
+
+    assert sentence =~
+             "/nowhere/bin, /nowhere/.beamtalk/bin, /nowhere/.cargo/bin, /nowhere/.local/bin"
   end
 
   test "texts and steps are shown, the rest is not" do
