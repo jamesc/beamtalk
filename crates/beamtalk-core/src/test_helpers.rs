@@ -164,6 +164,23 @@ pub mod test_support {
         );
     }
 
+    /// Builds the [`ClassHierarchy`](crate::semantic_analysis::ClassHierarchy)
+    /// of `module` and returns it, panicking if the build reports any Error
+    /// diagnostic. The one strict hierarchy builder for `beamtalk-core` tests.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the hierarchy build produces an Error diagnostic.
+    #[must_use]
+    pub fn build_hierarchy_ok(module: &Module) -> crate::semantic_analysis::ClassHierarchy {
+        let (hierarchy, diagnostics) = crate::semantic_analysis::ClassHierarchy::build(module);
+        assert!(
+            diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "Hierarchy build produced errors: {diagnostics:?}"
+        );
+        hierarchy
+    }
+
     /// Returns a zero-length [`Span`] suitable for test AST nodes.
     #[must_use]
     pub fn test_span() -> Span {
