@@ -86,10 +86,11 @@ jobs:
     # build again (cargo-llvm-cov cannot merge profiles across runners without
     # the instrumented binaries), so sharding costs runner-minutes to save
     # wall-clock a nightly trend job does not need. Run-to-run variance on the
-    # hosted runners is large (the same config took 29 and 38 min in two
-    # dispatches, Erlang 27 and 19), so the generate step is capped at 50 (35 min
-    # worst seen: 30% headroom) and the job at 70, above setup (~1 min) + the
-    # two step caps (12 + 50), so a slow leg trips a step timeout first.
+    # hosted runners is large (on 2026-12-26 the generate step took 38 min on one
+    # and was cut off at 50 on another), so the step needs about a third of its
+    # cap as headroom. When it runs short, make the step do less or overlap more
+    # (BT-7237) rather than raise the cap. The job is capped at 70, above setup
+    # (~1 min) + the two step caps (12 + 50), so a slow leg trips a step timeout first.
     #
     # The long steps carry their own timeout-minutes: a step timeout fails the
     # step and so the job and the run (red, triaged), while this job-level

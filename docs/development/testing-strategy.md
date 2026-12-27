@@ -67,8 +67,10 @@ just coverage-open             # open that report in a browser
 just coverage-rust-cobertura   # Cobertura XML (coverage.cobertura.xml), what the coverage-rust CI leg publishes
 ```
 Both run the private `_coverage-rust-run-tests` recipe: a `cargo llvm-cov nextest` pass over the
-fast tier (the `corpus_tests` slow tier left out), then a single-threaded pass over the `--ignored`
-suites that spawn a REPL or BEAM node. The tests it skips, each with its reason, are the
+fast tier (the `corpus_tests` slow tier left out) and, beside it, a pass over the `--ignored` suites
+that spawn a REPL or BEAM node. That second pass runs each test binary with one test at a time and up to three
+binaries side by side, each lane with its own epmd (`coverage-live-suites` in
+`scripts/ci/just_recipes.py`, BT-7237). The tests it skips, each with its reason, are the
 `coverage_rust_skip` list in the Justfile.
 
 **Erlang coverage:**
