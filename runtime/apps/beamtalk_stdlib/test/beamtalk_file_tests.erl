@@ -968,9 +968,10 @@ rename_over_a_file_on_another_volume_test() ->
     Dst = filename:join(Dir, "old.txt"),
     Old = {{2020, 1, 2}, {3, 4, 6}},
     ok = file:write_file(Src, <<"new">>),
-    ok = file:change_time(Src, Old),
-    %% Windows does not delete a read-only file as it is.
+    %% Windows does not delete a read-only file as it is. The mode comes first,
+    %% since setting it changes the time.
     ok = file:change_mode(Src, 8#444),
+    ok = file:change_time(Src, Old),
     ok = file:write_file(Dst, <<"old">>),
     try
         ?assertEqual(ok, beamtalk_file_replace:replace_from_other_volume(Src, Dst)),
