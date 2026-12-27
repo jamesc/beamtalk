@@ -10,9 +10,9 @@ ADR 0142 Phase 1b (BT-4300), ADR 0153 Phase 3a (BT-5158): a dynamic class
 send (`beamtalk_class_dispatch:class_send/3`) to a class that nothing shadows
 runs the class method in the caller, resolved through the
 `[ClassName | Selector]` owner memo. Class variables, in the class
-or its chain, are no input. Each decline (a process-bound selector, a
-class-side extension) keeps the class
-process. An error has the same value on both paths.
+or its chain, are no input. Where the memo declines (a process-bound selector, a
+class-side extension) the caller looks the method up itself. An error has the same value
+on both paths.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -184,8 +184,7 @@ errors_match() ->
     end).
 
 %% ADR 0153 §5 (BT-5161): a class method that is an ADR 0084 runtime fun runs
-%% in the caller, like any other class method, unless its selector is
-%% process-bound.
+%% in the caller, like any other class method.
 runtime_fun_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"a ClassBuilder class's own fun, shadowing nothing, runs in the caller", fun() ->
@@ -213,14 +212,13 @@ runtime_fun_test_() ->
                         {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder'}, 3},
                         send(Receiver, 'echo:', [3])
                     ),
-                    %% A constructor's fun runs in the class's constructor owner.
-                    Owner = send(Receiver, 'startLink:', [x]),
-                    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161Builder')),
+                    %% So does a constructor's fun, which the owner memo does not take.
+                    ?assertEqual(self(), send(Receiver, 'startLink:', [x])),
                     ?assertEqual(decline, memo(Receiver, 'startLink:'))
                 end
             )
         end},
-        {"a fun that replaces a proven constructor runs in the constructor owner", fun() ->
+        {"a fun that replaces a proven constructor runs in the caller", fun() ->
             %% The compiled class's list leaves `new:` out because its method is proven to
             %% create nothing (ADR 0167 §4). The class the builder puts in its place has no
             %% list of its own and takes its ancestors', which name every constructor.
@@ -237,9 +235,7 @@ runtime_fun_test_() ->
                     methodSpecs => #{},
                     classMethods => #{'new:' => fun(_Self, _Items) -> self() end}
                 }),
-                Owner = send(Class, 'new:', [[]]),
-                ?assertNotEqual(self(), Owner),
-                ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class))
+                ?assertEqual(self(), send(Class, 'new:', [[]]))
             after
                 ok = beamtalk_test_class:stop(Class)
             end
@@ -344,10 +340,7 @@ runtime_fun_test_() ->
                     'Bt5161NoNew1Root',
                     #{'new:' => fun(_Self, _X) -> self() end},
                     fun(Leaf) ->
-                        Owner = send(Leaf, 'new:', [#{}]),
-                        ?assertEqual(
-                            {ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161NoNew1Leaf')
-                        ),
+                        ?assertEqual(self(), send(Leaf, 'new:', [#{}])),
                         ?assertEqual(decline, memo(Leaf, 'new:')),
                         %% The parent's compiled method runs in the caller.
                         ?assertEqual(self(), send(Leaf, testSelf, []))

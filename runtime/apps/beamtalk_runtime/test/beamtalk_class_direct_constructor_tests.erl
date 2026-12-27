@@ -11,8 +11,8 @@ EUnit tests for direct construction on dynamic `new` / `new:` sends.
 `beamtalk_class_dispatch:class_send/3` asks what the look-up of the selector ends at
 (`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170) and calls `Module:new()` /
 `Module:new(Map)` in the caller when that is no user's method, or the class's own `class new`
-that the compiler proved (`direct_constructors`); a user's constructor that is not proven runs
-in the class's constructor owner (ADR 0167 §4). So a test describes a class by its methods
+that the compiler proved (`direct_constructors`); every
+other constructor is an ordinary class method, which the caller runs too (ADR 0167 §4). So a test describes a class by its methods
 (`class_method_info`) and the compiler's facts about them.
 Keyword constructors are ordinary class methods: the in-caller path of ADR
 0142 runs them (BT-4300), and a static send is the guarded direct call
@@ -41,11 +41,6 @@ setup() ->
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 
-%% The process that runs the constructors of `Class` that are not direct.
-owner(Class) ->
-    {ok, Owner} = beamtalk_constructor_owner:ensure(Class),
-    Owner.
-
 class_info(Meta) ->
     class_info_with_module(?HELPER, Meta).
 
@@ -54,7 +49,7 @@ class_info_with_module(Module, Meta) ->
 
 class_info_with_module(Module, Superclass, Meta) ->
     %% `function_exported/3` only inspects loaded code: a class whose module
-    %% nobody has touched yet fails the export check and takes one owner
+    %% nobody has touched yet fails the export check and takes one ordinary
     %% fallback (which loads it) before going direct. Production classes hit
     %% that fallback naturally; the tests preload so the FIRST send is direct.
     {module, Module} = code:ensure_loaded(Module),
@@ -90,11 +85,11 @@ direct_constructor_test_() ->
                 beamtalk_test_class:stop(Class)
             end
         end},
-        {"a class new of its own that is not proven runs in the class's owner", fun() ->
+        {"a class new of its own that is not proven runs in the caller", fun() ->
             Class = beamtalk_test_class:start('BT4099Gated', class_info(?OWN_NEW([]))),
             try
                 ?assertEqual(
-                    owner('BT4099Gated'), beamtalk_class_dispatch:class_send(Class, new, [])
+                    self(), beamtalk_class_dispatch:class_send(Class, new, [])
                 )
             after
                 beamtalk_test_class:stop(Class)
@@ -121,10 +116,10 @@ direct_constructor_test_() ->
             ),
             try
                 ?assertEqual(
-                    owner('BT4099NoKey'), beamtalk_class_dispatch:class_send(Class, new, [])
+                    self(), beamtalk_class_dispatch:class_send(Class, new, [])
                 ),
                 ?assertEqual(
-                    {ancestor_new1, owner('BT4099NoKey'), #{a => 1}},
+                    {ancestor_new1, self(), #{a => 1}},
                     beamtalk_class_dispatch:class_send(Class, 'new:', [#{a => 1}])
                 )
             after
@@ -167,7 +162,7 @@ direct_constructor_test_() ->
                 'BT4099NonMap', class_info(#{direct_constructors => [new, 'new:']})
             ),
             try
-                %% The owner path has the legacy fallbacks for this
+                %% The ordinary send has the legacy fallbacks for this
                 %% shape; the direct path must decline before the export check.
                 ?assertEqual(
                     error,
@@ -215,7 +210,7 @@ direct_constructor_test_() ->
                     module => ?HELPER, meta => ?OWN_NEW([])
                 }),
                 ?assertEqual(
-                    owner('BT4099Reload'), beamtalk_class_dispatch:class_send(Class, new, [])
+                    self(), beamtalk_class_dispatch:class_send(Class, new, [])
                 ),
                 {ok, _} = beamtalk_object_class:update_class('BT4099Reload', #{
                     module => ?HELPER, meta => ?OWN_NEW([new])
@@ -354,7 +349,7 @@ new1_chain_test_() ->
                     user, beamtalk_class_dispatch:constructor_answer('BT4409Child', 'new:')
                 ),
                 ?assertEqual(
-                    {ancestor_new1, owner('BT4409Child'), #{a => 1}},
+                    {ancestor_new1, self(), #{a => 1}},
                     beamtalk_class_dispatch:class_send(Child, 'new:', [#{a => 1}])
                 ),
                 %% `new/0` is its own override slot: `new` stays direct.
@@ -402,7 +397,7 @@ new1_chain_test_() ->
                 [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
-        {"an ancestor that never published the fact keeps new: in the owner", fun() ->
+        {"an ancestor that never published the fact keeps new: off the direct path", fun() ->
             %% Whose `new:` it is, is unknown, so it counts as a user's.
             Parent = beamtalk_test_class:start(
                 'BT4409OldParent',
@@ -413,7 +408,7 @@ new1_chain_test_() ->
             }),
             try
                 ?assertEqual(
-                    {ancestor_new1, owner('BT4409OldChild'), #{a => 1}},
+                    {ancestor_new1, self(), #{a => 1}},
                     beamtalk_class_dispatch:class_send(Child, 'new:', [#{a => 1}])
                 ),
                 ?assertEqual(self(), beamtalk_class_dispatch:class_send(Child, new, []))
@@ -553,7 +548,7 @@ constructor_answer_is_not_remembered_test_() ->
     end}.
 
 %% BT-4479: a class with no `new` of its own runs an ancestor's user
-%% class-side `new`, on the direct path and in the class's owner alike.
+%% class-side `new`, on the direct path and on the ordinary send alike.
 new0_chain_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"an ancestor's user new is honoured by a loaded descendant, both paths", fun() ->
@@ -587,11 +582,10 @@ new0_chain_test_() ->
                 ?assertEqual(
                     error, beamtalk_class_dispatch:lookup_direct_constructor('BT4479Grand', new, [])
                 ),
-                %% ...and the dynamic send runs the ancestor's `new`, in the owner.
+                %% ...and the dynamic send runs the ancestor's `new`.
                 ?assertMatch(
                     {ancestor_new0, _}, beamtalk_class_dispatch:class_send(Child, new, [])
                 ),
-                ?assertMatch({ok, _}, beamtalk_constructor_owner:lookup('BT4479Child')),
                 ?assertMatch(
                     {ancestor_new0, _}, beamtalk_class_dispatch:class_send(Grand, new, [])
                 ),
@@ -703,7 +697,7 @@ static_new_key_test_() ->
                 ?assertEqual(false, ctor_key_value(Name)),
                 ?assertEqual(false, ctor_target(Name)),
                 ?assertEqual(
-                    owner('BT4409ReloadNew'), beamtalk_class_dispatch:class_send(Class, new, [])
+                    self(), beamtalk_class_dispatch:class_send(Class, new, [])
                 )
             after
                 beamtalk_test_class:stop(Class)
@@ -728,7 +722,7 @@ static_new_key_test_() ->
                 ok = reload_with(Name, ?HELPER, ?OWN_NEW([])),
                 ?assertEqual(false, ctor_key_value(Name)),
                 ?assertEqual(
-                    owner('BT4409RaceNew'), beamtalk_class_dispatch:class_send(Class, new, [])
+                    self(), beamtalk_class_dispatch:class_send(Class, new, [])
                 )
             after
                 meck:unload(beamtalk_class_shadow_flags),
@@ -833,8 +827,8 @@ indirect_value_subclass_test_() ->
                     direct_constructors => [new],
                     defines_user_class_new1 => true
                 }),
-                %% The loaded Leaf's dynamic `new:` routes through Mid's user `new:` in
-                %% Leaf's owner, without being compiled again.
+                %% The loaded Leaf's dynamic `new:` routes through Mid's user `new:`,
+                %% without being compiled again.
                 ?assertEqual(
                     user, beamtalk_class_dispatch:constructor_answer('BT4132Leaf', 'new:')
                 ),
@@ -845,7 +839,7 @@ indirect_value_subclass_test_() ->
                     ])
                 ),
                 ?assertEqual(
-                    {ancestor_new1, owner('BT4132Leaf'), #{a => 1}},
+                    {ancestor_new1, self(), #{a => 1}},
                     beamtalk_class_dispatch:class_send(Leaf, 'new:', [#{a => 1}])
                 ),
                 %% `new/0` is its own override slot: Leaf's `new` stays direct.
@@ -912,7 +906,7 @@ explicit_class_new_test_() ->
             %% `Announcer` is not here (BT-4479): its `class new` passes
             %% `self` to the FFI so a subclass's instances carry the
             %% subclass name. That is not a literal-argument FFI forward, so
-            %% it takes the owner like any other explicit `new`.
+            %% it takes the ordinary send like any other explicit `new`.
         ]
     ]}.
 
