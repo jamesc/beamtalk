@@ -129,7 +129,9 @@ check_test_() ->
                 fun(Pid) -> #beamtalk_object{class = 'Counter', class_mod = counter, pid = Pid} end,
                 fun(Pid) -> {beamtalk_supervisor, 'Tree', tree, Pid} end,
                 fun(Pid) ->
-                    beamtalk_result:from_tagged_tuple({ok, {beamtalk_supervisor, 'Tree', tree, Pid}})
+                    beamtalk_result:from_tagged_tuple(
+                        {ok, {beamtalk_supervisor, 'Tree', tree, Pid}}
+                    )
                 end
             ],
             [
