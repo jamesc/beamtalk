@@ -649,9 +649,19 @@ web-remote name:
 # the artifact the packaging lane ships (BT-2515 archive, BT-2516 Docker),
 # separate from the core `just dist` bundle (BT-2512), which is why it does
 # not share the dist/ directory (`just dist` wipes it).
+# With a finished `just build` it includes what the coding agent needs
+# (`liveview-agent-files`); without one it says so and leaves it out.
+# BEAMTALK_AGENT_FILES=<dir> takes them from there instead (made on another machine).
 #   just dist-liveview
 dist-liveview:
     @{{py}} -I scripts/ci/just_recipes.py dist-liveview
+
+# The IDE's own Beamtalk runtime for the coding agent (ADR 0169, BT-7277): the
+# compiled runtime, stdlib and pinned `agents` package in editors/liveview/priv/agent/.
+# `dist-liveview` runs it; on its own it is for `mix phx.server`. Needs `just build`
+# and `mix deps.get` in editors/liveview.
+liveview-agent-files:
+    @{{py}} -I scripts/ci/just_recipes.py liveview-agent-files
 
 # Usage: just dist-desktop-platform appimage,deb
 # Build the desktop app (Tauri shell, ADR 0097) bundle(s) for specific Tauri

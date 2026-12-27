@@ -29,8 +29,10 @@ This is the productionised successor to the BT-2394 spike
   `assets/css/next.css`; it shares the connection and session code
   (`workspace_session.ex`), the sign-in and the facade.
 - `lib/bt_attach/agent.ex` and `lib/bt_attach/agent/` — the coding agent (ADR 0169
-  Decision 2): the switch, the installed Beamtalk, the pinned `agents` package
-  (`mix.exs`), and the Beamtalk runtime in the front's own node. Off by default;
+  Decision 2): the switch, the Beamtalk runtime in the front's own node, the compiled code
+  for it (`priv/agent/`, made by `just liveview-agent-files`, with the version of the
+  `agents` package that `mix.exs` pins), and the two programs it needs from the
+  Beamtalk installed on the machine. Off by default;
   nothing uses it yet.
 - `test/bt_attach_web/workspace_live_test.exs` — `:workspace`-tagged end-to-end
   tests against a real workspace (eval round-trip, session persistence, live

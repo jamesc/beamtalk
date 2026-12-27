@@ -16,6 +16,8 @@ defmodule BtAttach.Agent.RuntimeTest do
 
   @checkout Path.expand("../../../../../target/debug/beamtalk", __DIR__)
 
+  @root Path.expand("../../../../..", __DIR__)
+
   @moduletag :workspace
   @moduletag timeout: 120_000
 
@@ -29,6 +31,12 @@ defmodule BtAttach.Agent.RuntimeTest do
   end
 
   setup_all do
+    # What `just dist-liveview` puts into the release, from the build the workspace uses.
+    python = System.find_executable("python3") || "python"
+    recipe = ["-I", "scripts/ci/just_recipes.py", "liveview-agent-files"]
+    {out, status} = System.cmd(python, recipe, cd: @root, stderr_to_stdout: true)
+    assert status == 0, out
+
     on_exit(fn ->
       for app <- [:beamtalk_stdlib, :beamtalk_runtime], do: Application.stop(app)
     end)

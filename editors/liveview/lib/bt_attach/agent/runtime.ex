@@ -7,12 +7,16 @@ defmodule BtAttach.Agent.Runtime do
   first use (ADR 0169 Decision 2, BT-7277).
 
   This process exists only while the agent is switched on (`BtAttach.Agent`), and
-  nothing is found, compiled or loaded before the first `ensure_started/0`.
+  nothing is looked for or loaded before the first `ensure_started/0`. The code is the
+  front's own (`BtAttach.Agent.Files`); only two programs come from the machine
+  (`BtAttach.Agent.Installation`).
 
   How it stays out of the front's way:
 
-    * The installation's directories go to the **end** of the code path, so a
+    * The directories go to the **end** of the code path, so a
       module the front has, too (`telemetry`), stays the front's.
+    * A release loads no code on demand. So the runtime's modules are loaded here, and
+      the runtime then loads the classes itself.
     * The applications start as `:temporary`: when one of them ends, the front goes
       on. The next `ensure_started/0` starts it again.
     * The front's node is hidden (`BtAttach.Workspace`), so the runtime's node
@@ -26,11 +30,11 @@ defmodule BtAttach.Agent.Runtime do
 
   use GenServer
 
-  alias BtAttach.Agent.{Installation, Package}
+  alias BtAttach.Agent.{Files, Installation}
 
   require Logger
 
-  # Modules of the installed Beamtalk, on the code path only once it is started.
+  # Modules of the Beamtalk runtime, on the code path only once it is started.
   @compile {:no_warn_undefined, [:beamtalk_module_activation, :beamtalk_class_registry]}
 
   @supervisor :beamtalk_runtime_sup
@@ -43,8 +47,8 @@ defmodule BtAttach.Agent.Runtime do
   @doc """
   Have the runtime and the package running. Answers the installation in use, or
   `{:error, {reason, sentence}}` with a sentence for the person; a failure is
-  not remembered, so the next call tries again. The first call can take several
-  seconds: never call it from a LiveView process.
+  not remembered, so the next call tries again. The first call takes about a second:
+  never call it from a LiveView process.
   """
   @spec ensure_started(GenServer.server()) ::
           {:ok, Installation.t()} | {:error, {atom(), String.t()}}
@@ -63,12 +67,17 @@ defmodule BtAttach.Agent.Runtime do
     Logger.metadata(domain: [:beamtalk, :liveview])
 
     {:ok,
-     %{installation: nil, monitor: nil, find: Keyword.get(opts, :find, &Installation.find/0)}}
+     %{
+       installation: nil,
+       monitor: nil,
+       find: Keyword.get(opts, :find, &Installation.find/0),
+       files: Keyword.get(opts, :files, &Files.find/0)
+     }}
   end
 
   @impl true
   def handle_call(:ensure_started, _from, %{installation: nil} = state) do
-    case start(state.find) do
+    case start(state) do
       {:ok, installation} ->
         {:reply, {:ok, installation}, %{state | installation: installation, monitor: monitor()}}
 
@@ -88,82 +97,67 @@ defmodule BtAttach.Agent.Runtime do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp start(find) do
+  defp start(%{find: find, files: files}) do
     began = System.monotonic_time(:millisecond)
 
-    with :ok <- interactive(),
+    with {:ok, dirs} <- files.(),
          {:ok, installation} <- find.(),
-         {:ok, ebin} <- Package.ebin(installation),
+         :ok <- load_runtime(dirs),
          :ok <- start_applications(installation),
-         :ok <- load_or_discard(ebin) do
+         :ok <- load_package(dirs.agents) do
       took = System.monotonic_time(:millisecond) - began
       Logger.info("The Beamtalk runtime for the agent started in #{took} ms")
       {:ok, installation}
     end
   end
 
-  # A release loads its code at boot and nothing later, unless rel/env.sh.eex (or
-  # env.bat.eex) saw that the agent is switched on.
-  defp interactive do
-    case :code.get_mode() do
-      :interactive ->
-        :ok
+  # The Erlang modules only: a class registers itself when it is loaded, so the
+  # runtime has to be up by then. Loads nothing twice.
+  defp load_runtime(dirs) do
+    Enum.each([dirs.runtime, dirs.stdlib], &:code.add_pathz(String.to_charlist(&1)))
 
-      :embedded ->
-        {:error,
-         {:embedded,
-          "This IDE was started before the agent was switched on, or with " <>
-            "RELEASE_MODE=embedded. Start it again."}}
+    beams =
+      Path.wildcard("#{dirs.runtime}/*.beam") ++ Path.wildcard("#{dirs.stdlib}/beamtalk_*.beam")
+
+    # A fixed set of names, the front's own files.
+    case :code.ensure_modules_loaded(
+           for b <- beams, do: String.to_atom(Path.basename(b, ".beam"))
+         ) do
+      :ok -> :ok
+      {:error, [{module, reason} | _]} -> start_failed("#{module}: #{inspect(reason)}")
     end
   end
 
   defp start_applications(installation) do
-    Enum.each(installation.ebins, &:code.add_pathz(String.to_charlist(&1)))
+    # The runtime starts every subprocess through this program.
+    if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [nil, ""],
+      do: System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
 
     # A runtime that ended leaves the stdlib application marked as started, without
     # its classes: it has to start again after the runtime.
     if Process.whereis(@supervisor) == nil, do: Application.stop(:beamtalk_stdlib)
 
-    # The first module decides: code from a newer Erlang/OTP than the front's does
-    # not load, and the application would only say that it could not start.
-    with {:module, _} <- :code.ensure_loaded(:beamtalk_runtime_app),
-         {:ok, _started} <- Application.ensure_all_started(:beamtalk_stdlib, :temporary) do
-      :ok
-    else
-      {:error, :badfile} ->
-        {:error,
-         {:newer_otp,
-          "The Beamtalk at #{installation.beamtalk} was built for a newer Erlang/OTP than " <>
-            "this IDE runs on (#{System.otp_release()}). Update the IDE."}}
-
-      {:error, reason} ->
-        {:error,
-         {:start_failed,
-          "The Beamtalk runtime of #{installation.version} did not start in the IDE: " <>
-            "#{inspect(reason)}"}}
-    end
-  end
-
-  defp load_or_discard(ebin) do
-    with {:error, _} = error <- load_package(ebin) do
-      Package.discard(ebin)
-      error
+    case Application.ensure_all_started(:beamtalk_stdlib, :temporary) do
+      {:ok, _started} -> :ok
+      {:error, reason} -> start_failed(inspect(reason))
     end
   end
 
   defp load_package(ebin) do
     case :beamtalk_module_activation.activate_ebin(String.to_charlist(ebin)) do
-      # A directory that is gone has no errors either.
       {:ok, []} ->
         if :beamtalk_class_registry.class_exists(:ClaudeBackend),
           do: :ok,
-          else: {:error, {:load_failed, "The agent's code was not found in #{ebin}. Ask again."}}
+          else: start_failed("ClaudeBackend is not in #{ebin}")
 
-      {:ok, [{module, reason} | _] = errors} ->
-        {:error,
-         {:load_failed,
-          "The agent's code did not load (#{length(errors)} modules, first #{module}: " <>
-            "#{inspect(reason)}). Updating Beamtalk usually helps."}}
+      {:ok, [{module, reason} | _]} ->
+        start_failed("#{module}: #{inspect(reason)}")
     end
+  end
+
+  defp start_failed(detail) do
+    {:error,
+     {:start_failed,
+      "The IDE's own Beamtalk runtime did not start (#{detail}). Please report it as a bug."}}
   end
 end

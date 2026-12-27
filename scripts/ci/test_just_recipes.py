@@ -608,6 +608,67 @@ class DistRecipes(unittest.TestCase):
             self.assertTrue(all(e["MIX_ENV"] == "prod" for _, e in envs))
             self.assertEqual("ELIXIR_ERL_OPTIONS" in envs[0][1], not windows)
 
+    def agent_checkout(self, d, vsn="1.2.3-dev+abc"):
+        """A checkout with a build and the fetched `agents` source, and a `run` that builds both."""
+        root = Path(d)
+        for path in ("target/debug", "editors/liveview/deps/beamtalk_agents/src"):
+            (root / path).mkdir(parents=True)
+        (root / "VERSION").write_text("1.2.3\n")
+        (root / f"target/debug/beamtalk{j.EXE}").write_text("")
+        for name in ("beamtalk.toml", "LICENSE", "src/a.bt"):
+            (root / "editors/liveview/deps/beamtalk_agents" / name).write_text("x")
+
+        def app(ebin, name):
+            ebin.mkdir(parents=True)
+            (ebin / f"{name}.app").write_text(f'{{application, {name}, [{{vsn, "{vsn}"}}]}}.')
+            (ebin / f"{name}.core").write_text("x")
+
+        def run(cmd, cwd=None, env=None):
+            if cmd[1:] == ["build"]:
+                self.assertTrue((Path(cwd) / "src/a.bt").is_file())
+                app(Path(cwd) / "_build/dev/ebin", "agents")
+            elif "install-otp-apps" in " ".join(cmd):
+                for name in ("beamtalk_runtime", "beamtalk_stdlib", "beamtalk_compiler"):
+                    app(Path(cmd[-1]) / name / "ebin", name)
+            return 0
+        return root, run
+
+    def test_agent_files_hold_the_runtime_the_stdlib_and_the_agents(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "ROOT", Path(d)), mock.patch.object(j, "out"):
+            root, run = self.agent_checkout(d)
+            with mock.patch.object(j, "run", side_effect=run):
+                self.assertEqual(j.cmd_liveview_agent_files(None), 0)
+            target = root / j.AGENT_FILES
+            self.assertEqual(sorted(p.name for p in target.iterdir()), sorted(j.AGENT_APPS))
+            self.assertFalse((target / "agents/ebin/agents.core").exists())
+            self.assertTrue((target / "agents/LICENSE").is_file())
+            # Made elsewhere, as in the release jobs: copied as it is, and complete or refused.
+            given = root / "given"
+            target.rename(given)
+            with mock.patch.dict(j.os.environ, {"BEAMTALK_AGENT_FILES": str(given)}):
+                self.assertEqual(j.provide_agent_files(), 0)
+                self.assertEqual(j.agent_files_missing(target), [])
+                (given / "agents/ebin/agents.app").unlink()
+                self.assertEqual(j.provide_agent_files(), 1)
+
+    def test_agent_files_of_another_version_are_refused(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "ROOT", Path(d)), \
+                mock.patch.object(j, "out") as out:
+            root, run = self.agent_checkout(d, vsn="1.2.2")
+            with mock.patch.object(j, "run", side_effect=run):
+                self.assertEqual(j.cmd_liveview_agent_files(None), 1)
+            self.assertIn("it is 1.2.2, not 1.2.3", out.call_args.args[0])
+            self.assertFalse((root / j.AGENT_FILES).exists())
+
+    def test_dist_liveview_without_a_build_has_no_agent_files(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(j, "ROOT", Path(d)), \
+                mock.patch.object(j, "out") as out, mock.patch.dict(j.os.environ, {}, clear=False):
+            j.os.environ.pop("BEAMTALK_AGENT_FILES", None)
+            (Path(d) / j.AGENT_FILES).mkdir(parents=True)
+            self.assertEqual(j.provide_agent_files(), 0)
+            self.assertFalse((Path(d) / j.AGENT_FILES).exists())
+            self.assertIn("can't run the coding agent", out.call_args.args[0])
+
     def test_dist_vscode_platform_builds_the_vsix(self):
         calls = []
         with mock.patch.object(j, "have", return_value=True), mock.patch.object(j, "out") as out, \

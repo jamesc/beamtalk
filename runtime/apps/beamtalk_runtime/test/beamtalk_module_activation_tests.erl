@@ -828,3 +828,42 @@ remove_temp_dir(Dir) ->
         _ ->
             ok
     end.
+
+%%% ============================================================================
+%%% A node that loads no code on demand (BT-7277)
+%%% ============================================================================
+
+%% The LiveView front is a release in embedded mode and brings the runtime along: it loads
+%% the Erlang modules, and the runtime then has to load the classes itself.
+embedded_mode_loads_the_classes_test_() ->
+    {setup,
+        fun() ->
+            {ok, Peer, _Node} = peer:start_link(#{
+                connection => standard_io, args => ["-mode", "embedded", "-pa" | code:get_path()]
+            }),
+            Peer
+        end,
+        fun peer:stop/1, fun(Peer) ->
+            {timeout, 30, fun() ->
+                embedded = peer:call(Peer, code, get_mode, []),
+                [
+                    ok = peer:call(Peer, code, ensure_modules_loaded, [erlang_modules(App)], 15000)
+                 || App <- [telemetry, telemetry_poller, beamtalk_runtime, beamtalk_stdlib]
+                ],
+                {ok, _} = peer:call(
+                    Peer, application, ensure_all_started, [beamtalk_stdlib], 20000
+                ),
+                [
+                    ?assert(peer:call(Peer, beamtalk_class_registry, class_exists, [Class]))
+                 || Class <- ['Object', 'Actor', 'Array', 'Subprocess']
+                ]
+            end}
+        end}.
+
+erlang_modules(App) ->
+    Beams = filelib:wildcard(filename:join(code:lib_dir(App), "ebin/*.beam")),
+    [
+        list_to_atom(Name)
+     || Name <- [filename:basename(Beam, ".beam") || Beam <- Beams],
+        not lists:prefix("bt@", Name)
+    ].

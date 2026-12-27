@@ -6,6 +6,9 @@ defmodule BtAttach.Agent.Tool do
   Runs the installed `beamtalk` for the agent: with the environment of
   `BtAttach.Agent.Environment`, and only for so long. A version manager's shim can
   wait for a download, and nobody would hear of it.
+
+  When the time is up only the waiting ends, not the program: it is asked for its version
+  and its place, and a shim may as well finish its download.
   """
 
   alias BtAttach.Agent.Environment
