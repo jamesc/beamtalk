@@ -14,9 +14,6 @@ on:
   schedule:
     - cron: '37 3 * * 1'
   workflow_dispatch:
-  # TEMPORARY, to measure it
-  push:
-    branches: [claude/bt-7256-lint-macos]
 
 permissions:
   contents: read
@@ -33,6 +30,7 @@ jobs:
   lint:
     name: just lint (macOS)
     runs-on: macos-latest
+    # Measured: 15 and 17 minutes.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
