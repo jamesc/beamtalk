@@ -83,29 +83,26 @@ pub fn nearest_package_root(dir: &Path) -> Option<&Path> {
 }
 
 /// Whether `dir` is the root of a git repository of its own: a clone (`.git` is
-/// a directory) or a worktree (`.git` is a file that names its git directory).
+/// a directory) or a worktree (`.git` is a file that names a git directory
+/// directly in a `worktrees/`).
 ///
 /// A submodule's root is not one. Its files are part of the repository that
 /// holds it, and a package builds the sources in a submodule below its `src/`
-/// as its own. Git keeps a submodule's git directory below the `modules/` of
-/// the outer repository's, and a worktree's directly in a `worktrees/`.
+/// as its own. Nor is a directory whose `.git` file can't be read or understood.
 #[must_use]
 pub fn is_repository_root(dir: &Path) -> bool {
     let dot_git = dir.join(".git");
-    if !dot_git.is_file() {
-        return dot_git.exists();
+    if dot_git.is_dir() {
+        return true;
     }
-    // A `.git` file that can't be read or understood still marks a repository.
     let Ok(content) = std::fs::read(&dot_git) else {
-        return true;
+        return false;
     };
-    let content = String::from_utf8_lossy(&content);
-    let Some(git_dir) = content.trim().strip_prefix("gitdir:") else {
-        return true;
-    };
-    let mut outer = git_dir.trim().split(['/', '\\']).rev().skip(1).peekable();
-    let is_worktree = outer.peek() == Some(&"worktrees");
-    is_worktree || !outer.any(|segment| segment == "modules")
+    String::from_utf8_lossy(&content)
+        .trim()
+        .strip_prefix("gitdir:")
+        .and_then(|git_dir| git_dir.rsplit(['/', '\\']).nth(1))
+        == Some("worktrees")
 }
 
 /// The path a compiled module embeds as its source location (the

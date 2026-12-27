@@ -110,9 +110,25 @@
     "root": "pkg"
   },
   {
-    "name": "a .git file that names no git directory marks a repository",
-    "files": {"outer/beamtalk.toml": "", "outer/clone/.git": "", "outer/clone/a.bt": ""},
-    "start": "outer/clone/a.bt",
+    "name": "a worktree's git directory with Windows separators",
+    "files": {
+      "outer/beamtalk.toml": "",
+      "outer/tree/.git": "gitdir: C:\\repo\\.git\\worktrees\\tree\r\n",
+      "outer/tree/a.bt": ""
+    },
+    "start": "outer/tree/a.bt",
     "root": null
+  },
+  {
+    "name": "an empty .git file does not end the walk",
+    "files": {"pkg/beamtalk.toml": "", "pkg/odd/.git": "", "pkg/odd/a.bt": ""},
+    "start": "pkg/odd/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a .git file that names a git directory elsewhere does not end the walk",
+    "files": {"pkg/beamtalk.toml": "", "pkg/odd/.git": "gitdir: /srv/git/odd\n", "pkg/odd/a.bt": ""},
+    "start": "pkg/odd/a.bt",
+    "root": "pkg"
   }
 ]

@@ -43,6 +43,8 @@ workspace project root when there is one, else returned unchanged, still
 relative; callers that open the file treat that as "not found".
 """.
 
+-include_lib("kernel/include/file.hrl").
+
 -export([find_package_root/1, resolve_strict/2, is_absolute/1]).
 -ifdef(TEST).
 -export([normalize/1, real_dir/1]).
@@ -295,27 +297,23 @@ walk(Dir) ->
     end.
 
 %% Whether `Dir` is the root of a git repository of its own: `.git` is a directory
-%% (a clone), or a file that names a worktree's git directory (directly in a
-%% `worktrees/`). A submodule's is below the `modules/` of the outer repository's.
-%% A `.git` file that can't be read or understood still marks a repository.
+%% (a clone), or a file that names a git directory directly in a `worktrees/` (a
+%% worktree). A submodule's root is not one, nor is a directory whose `.git` file
+%% can't be read or understood.
 -spec is_repository_root(file:filename_all()) -> boolean().
 is_repository_root(Dir) ->
-    case file:read_file(filename:join(Dir, ".git"), [raw]) of
-        {ok, Content} ->
-            case re:run(Content, "^\\s*gitdir:(.*\\S)", [{capture, all_but_first, binary}]) of
-                {match, [GitDir]} ->
-                    [_ | Outer] = lists:reverse(re:split(GitDir, "[/\\\\]")),
-                    case Outer of
-                        [<<"worktrees">> | _] -> true;
-                        _ -> not lists:member(<<"modules">>, Outer)
-                    end;
-                nomatch ->
-                    true
+    DotGit = filename:join(Dir, ".git"),
+    case file:read_file_info(DotGit, [raw, {time, posix}]) of
+        {ok, #file_info{type = directory}} ->
+            true;
+        {ok, _} ->
+            case file:read_file(DotGit, [raw]) of
+                {ok, Content} ->
+                    Worktree = "^\\s*gitdir:(.*[/\\\\])?\\s*worktrees[/\\\\][^/\\\\]*$",
+                    re:run(Content, Worktree, [{capture, none}]) =:= match;
+                {error, _} ->
+                    false
             end;
-        {error, enoent} ->
-            false;
-        {error, enotdir} ->
-            false;
         {error, _} ->
-            true
+            false
     end.
