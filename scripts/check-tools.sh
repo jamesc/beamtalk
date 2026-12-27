@@ -12,6 +12,9 @@
 
 set -uo pipefail
 
+# mise asks the network for its latest version, up to a second for each call.
+export MISE_OFFLINE=1
+
 system="$(uname -s)"
 missing=0
 
