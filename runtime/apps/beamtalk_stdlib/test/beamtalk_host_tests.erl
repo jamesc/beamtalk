@@ -260,12 +260,18 @@ to_local_test_() ->
         %% South of the equator: summer time over the new year.
         zone("AEST-10AEDT,M10.1.0,M4.1.0/3", "AUS Eastern Standard Time", [
             {"2026-07-15T12:00:00Z", "2026-07-15T22:00:00+10:00"},
-            {"2026-01-15T13:30:00Z", "2026-01-16T00:30:00+11:00"}
+            {"2026-01-15T13:30:00Z", sydney_summer(os:type())}
         ]),
         zone("IST-5:30", "India Standard Time", [
             {"2026-01-15T20:00:00Z", "2026-01-16T01:30:00+05:30"}
         ])
     ] ++ seconds_zone(os:type()).
+
+%% OTP on Windows applies summer time from its start until its end within one year
+%% (`sys_localtime_r` in erts/emulator/sys/win32/sys_time.c), which is never true here.
+%% `toLocal` documents it. If this fails, OTP was fixed: change the documentation too.
+sydney_summer({win32, _}) -> "2026-01-15T23:30:00+10:00";
+sydney_summer(_) -> "2026-01-16T00:30:00+11:00".
 
 %% Amsterdam until 1937. No zone of Windows has an offset with seconds.
 seconds_zone({win32, _}) ->

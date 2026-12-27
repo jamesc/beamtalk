@@ -276,8 +276,12 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   ///
   /// The zone is read when the node starts. An offset with seconds, as some zones
   /// had long ago, is rounded to the minute. Raises `type_error` for a date
-  /// before 1902. On Windows the rules of today apply to every year, so a date
-  /// from before a zone changed its rules can be off.
+  /// before 1902.
+  ///
+  /// On Windows two limits of Erlang apply. The rules of today count for every
+  /// year, so a date from before a zone changed its rules can be off. And where
+  /// summer time runs over the new year, as in Sydney, it is never applied: the
+  /// answer there has the offset of winter all year. It is still the same instant.
   ///
   /// ## Examples
   /// ```beamtalk
