@@ -457,6 +457,8 @@ Native code sometimes has to call back into Beamtalk: an Erlang library takes a 
 
 Selectors are atoms spelled as in Beamtalk (`size`, `'at:put:'`, `'request:url:options:'`), and `Args` has one element per keyword part.
 
+Start the `beamtalk_runtime` application before your code loads or changes a class. A process that does so earlier owns the runtime's class tables, and they are lost when it ends, even if the runtime has started since.
+
 ### Example: an adapter handed a class object
 
 Pass the class from Beamtalk rather than looking it up by name. The Beamtalk side then decides exactly which class the native code uses, and a test can hand in a stub:

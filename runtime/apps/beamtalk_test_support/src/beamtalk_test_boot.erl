@@ -160,6 +160,10 @@ node-local class scope `beamtalk_local_pg` and every ETS table that a change of 
 class makes) without starting the runtime
 application — the boot ~60 suites copy by hand (BT-4677). Idempotent.
 
+It leaves out `beamtalk_class_assumptions`, which a starting registrar makes, or without one the
+`-on_load` of a compiled class. When that one is lost, the facts in it are gone, and the
+registrar notices only when it starts again (`beamtalk_class_assumptions:start/0`).
+
 Returns a teardown handle: calling it stops each scope only if this call
 started it. (The ETS tables are heir-owned and deliberately survive teardown,
 as the hand-written boots did.)
