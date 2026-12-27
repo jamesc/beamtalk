@@ -384,20 +384,43 @@ generation_moves_on_invalidate_test() ->
 %% (BT-6956). Another put makes the writer wait for its turn, and it is suspended there. Without
 %% the writer's second look at the pauses half of the rounds or more end with a generation.
 pause_overtakes_a_write_test_() ->
+    overtaken(fun(Resume) ->
+        Before = beamtalk_class_derived_cache:generation(),
+        Load = beamtalk_test_module:hold_load(),
+        ok = Resume(),
+        ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
+        ok = beamtalk_test_module:finish_load(Load),
+        After = beamtalk_class_derived_cache:generation(),
+        ?assert(is_integer(After)),
+        ?assertNotEqual(Before, After)
+    end).
+
+%% Nor does it leave its own generation when the pause has ended too by the time it looks again.
+%% Had it shown during the pause, an answer from the old code could carry it. A later generation
+%% is a lower number.
+load_overtakes_a_write_test_() ->
+    overtaken(fun(Resume) ->
+        ok = beamtalk_test_module:finish_load(beamtalk_test_module:hold_load()),
+        AfterLoad = beamtalk_class_derived_cache:generation(),
+        ok = Resume(),
+        ?assert(beamtalk_class_derived_cache:generation() < AfterLoad)
+    end).
+
+overtaken(Round) ->
     {setup, fun() -> ok end,
         fun(_) ->
             persistent_term:erase({?MODULE, busy})
         end,
         fun() ->
             ok = beamtalk_class_derived_cache:new(),
-            Waited = [pause_overtakes_a_write() || _ <- lists:seq(1, 20)],
+            Waited = [overtake_a_write(Round) || _ <- lists:seq(1, 20)],
             ?assert(lists:member(true, Waited)),
             ?assertNot(beamtalk_class_derived_cache:is_paused())
         end}.
 
-%% Whether the writer was suspended while it waited to put its generation.
-pause_overtakes_a_write() ->
-    Before = beamtalk_class_derived_cache:generation(),
+%% Whether the writer was suspended while it waited to put its generation. `Round` gets a fun that
+%% lets the writer go on, and returns when it is done.
+overtake_a_write(Round) ->
     %% One put a round. The node wakes all who wait for their turn at once, and a process that
     %% puts in a loop is nearly always first again: a round could then take seconds.
     {Other, OtherRef} = spawn_monitor(fun() ->
@@ -405,20 +428,25 @@ pause_overtakes_a_write() ->
     end),
     {Writer, Ref} = spawn_monitor(fun beamtalk_class_derived_cache:invalidate/0),
     Suspended = suspend_waiting(put_helper(Writer)),
-    Load = beamtalk_test_module:hold_load(),
-    [erlang:resume_process(Pid) || Pid <- Suspended],
-    receive
-        {'DOWN', Ref, process, Writer, Reason} -> ?assertEqual(normal, Reason)
+    Resume = fun() ->
+        [erlang:resume_process(Pid) || Pid <- Suspended],
+        receive
+            {'DOWN', Ref, process, Writer, Reason} -> ?assertEqual(normal, Reason)
+        end,
+        receive
+            {'DOWN', OtherRef, process, Other, OtherReason} -> ?assertEqual(normal, OtherReason)
+        end,
+        ok
     end,
-    receive
-        {'DOWN', OtherRef, process, Other, OtherReason} -> ?assertEqual(normal, OtherReason)
-    end,
-    ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
-    ok = beamtalk_test_module:finish_load(Load),
-    After = beamtalk_class_derived_cache:generation(),
-    ?assert(is_integer(After)),
-    ?assertNotEqual(Before, After),
-    Suspended =/= [].
+    case Suspended of
+        [] ->
+            %% Too late to be overtaken.
+            ok = Resume(),
+            false;
+        [_] ->
+            ok = Round(Resume),
+            true
+    end.
 
 %% The process that puts the generation for `Writer`, which monitors it.
 put_helper(Writer) ->
