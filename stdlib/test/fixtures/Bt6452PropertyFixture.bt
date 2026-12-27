@@ -21,6 +21,12 @@ abstract TestCase subclass: Bt6452PropertyFixture
   // The block raises an assertion failure.
   testRaises => self forAll: Arbitrary integer check: [:n | self assert: n < 10]
 
+  // The block raises an error with a hint (BT-7238).
+  testRaisesWithAHint =>
+    self
+      forAll: Arbitrary integer
+      check: [:n | (File readAll: "bt7238_missing_{n}.txt") unwrap isEmpty]
+
   testTwoArguments =>
     self
       forAll: (Arbitrary integerFrom: 0 to: 100)

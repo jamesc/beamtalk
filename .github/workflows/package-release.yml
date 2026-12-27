@@ -10,8 +10,11 @@
 #   1. checks (refusing by default; `resume` finishes a release whose registry
 #      step failed after tagging) that `[package] version` changed (push only), is X.Y.Z, and that
 #      the tag v<version> is free;
-#   2. creates the tag and a GitHub release with generated notes;
-#   3. adds the version to packages/<name>.toml in the registry on a branch,
+#   2. shows what `beamtalk publish --dry-run` warns about as annotations
+#      (BT-7241); they do not stop the release. This is a job of its own, so
+#      that the toolchain it installs never runs beside a token that can write;
+#   3. creates the tag and a GitHub release with generated notes;
+#   4. adds the version to packages/<name>.toml in the registry on a branch,
 #      opens a PR there and enables auto-merge (squash); the registry's review
 #      gates the merge. If the version is already listed, no PR is opened.
 # It never pushes to a protected branch: the only push is the registry's
@@ -64,7 +67,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  warnings:
+    name: Warnings of beamtalk publish
+    # A resumed release has its tag already, which `publish` refuses.
+    if: inputs.resume != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      TOOL: .package-release-tooling/scripts/ci/package_release.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          # The tags too: one check reads beamtalk.toml of the last release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jamesc/beamtalk
+          ref: ${{ inputs.tooling-ref }}
+          path: .package-release-tooling
+          sparse-checkout: scripts/ci/package_release.py
+          persist-credentials: false
+
+      - name: Detect a version change
+        id: detect
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 "$TOOL" detect --before "$BEFORE"
+
+      # The latest release. `publish` needs no Erlang.
+      - name: Install Beamtalk
+        if: steps.detect.outputs.changed != 'false'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --prefix "$RUNNER_TEMP/beamtalk"
+          "$RUNNER_TEMP/beamtalk/bin/beamtalk" --version
+
+      - name: Show the warnings
+        if: steps.detect.outputs.changed != 'false'
+        env:
+          REGISTRY: ${{ inputs.registry-repository }}
+        run: |
+          set -euo pipefail
+          # `publish` wants a clean tree.
+          echo "/.package-release-tooling/" >> .git/info/exclude
+          # The index that the release job writes to, whatever the manifest says.
+          export BEAMTALK_REGISTRY="https://github.com/$REGISTRY.git"
+          python3 "$TOOL" warnings --beamtalk "$RUNNER_TEMP/beamtalk/bin/beamtalk"
+
   release:
+    needs: warnings
+    # Also when the warnings were skipped or could not be shown.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The caller must grant this too: a reusable workflow cannot exceed it.

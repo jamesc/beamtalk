@@ -11,8 +11,10 @@
 //! in the parent module renders. Moved out of `commands/test.rs` (BT-4700);
 //! behaviour is unchanged.
 
+use super::failure::{Failure, paint_log};
 use super::monitor::{self, NativeModule, Reporting, RunLog, RunnerResult};
 use super::{TestPipeline, util};
+use crate::commands::repl::color::Painter;
 use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use beamtalk_process::errln;
@@ -50,28 +52,34 @@ pub(super) struct BunitResult {
 impl BunitResult {
     /// The failures, each with what its test logged, and then the log that no
     /// failure took: of a test whose class was killed.
-    pub(super) fn take_failures(&mut self) -> Vec<String> {
+    pub(super) fn take_failures(&mut self, painter: Painter) -> Vec<String> {
         let mut shown = Vec::new();
         for test in self.tests.iter().filter(|test| test.status == "fail") {
             let Some(error) = &test.error else { continue };
-            let display_name = test
-                .class
-                .as_ref()
-                .map_or(test.name.clone(), |c| format!("{c} {}", test.name));
             let class = test.class.as_ref().unwrap_or(&test.name);
             let log = self.log.take_for_failure(class, &test.name);
-            shown.push(failure_line(&display_name, error, &log));
+            let failure = Failure {
+                class: test.class.as_deref(),
+                test: &test.name,
+                error,
+                frames: test
+                    .frames
+                    .as_ref()
+                    .and_then(|frames| Some(frames.as_array()?.len())),
+                log: &log,
+            };
+            shown.push(failure.render(painter));
         }
-        shown.extend(unfinished_log(&mut self.log));
+        shown.extend(unfinished_log(&mut self.log, painter));
         shown
     }
 }
 
 /// The log that no failure took: of a native module that failed, or of a test
 /// whose class was killed.
-pub(super) fn unfinished_log(log: &mut RunLog) -> Option<String> {
+pub(super) fn unfinished_log(log: &mut RunLog, painter: Painter) -> Option<String> {
     let rest = log.take_rest();
-    (!rest.is_empty()).then(|| rest.trim_end().to_string())
+    (!rest.is_empty()).then(|| paint_log(painter, rest.trim_end()))
 }
 
 /// The report of a profiled run (BT-6061), as the runtime renders it: the
@@ -145,9 +153,11 @@ pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestRe
     let native = if pipeline.native_test_modules.is_empty() {
         None
     } else {
-        let native = run_native_eunit_tests(env, pipeline, || show_failures(bunit.as_mut()));
+        let native = run_native_eunit_tests(env, pipeline, || {
+            show_failures(pipeline, bunit.as_mut());
+        });
         if native.is_err() {
-            show_failures(bunit.as_mut());
+            show_failures(pipeline, bunit.as_mut());
         }
         Some(native?)
     };
@@ -156,9 +166,22 @@ pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestRe
 }
 
 /// Show the failures of a finished `BUnit` run whose report will not come.
-fn show_failures(bunit: Option<&mut BunitResult>) {
-    for detail in bunit.map(BunitResult::take_failures).unwrap_or_default() {
-        errln!("{detail}");
+fn show_failures(pipeline: &TestPipeline, bunit: Option<&mut BunitResult>) {
+    if let Some(bunit) = bunit {
+        print_failures(&bunit.take_failures(pipeline.colors.stderr));
+    }
+}
+
+/// Print `failures` to stderr, an empty line between two. The output of native
+/// modules brings its own.
+pub(super) fn print_failures(failures: &[String]) {
+    let mut separate = false;
+    for failure in failures {
+        if separate {
+            errln!();
+        }
+        errln!("{failure}");
+        separate = !failure.ends_with('\n');
     }
 }
 
@@ -517,6 +540,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
 fn reporting(pipeline: &TestPipeline, native: bool) -> Reporting {
     Reporting {
         format: pipeline.format,
+        colors: pipeline.colors,
         quiet: pipeline.shown.quiet,
         native,
     }
@@ -678,14 +702,6 @@ fn run_native_eunit_tests(
     let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, true), show_earlier)
         .wrap_err("Failed to run native EUnit tests")?;
     Ok(native_result(run, &pipeline.native_test_modules))
-}
-
-/// Format one failing-test detail line, followed by the test's `log` (as
-/// [`RunLog::take_for_failure`] gives it).
-pub(super) fn failure_line(display_name: &str, error: &str, log: &str) -> String {
-    let log = log.trim_end();
-    let separator = if log.is_empty() { "" } else { "\n" };
-    format!("FAIL {display_name}: {error}{separator}{log}")
 }
 
 #[cfg(test)]

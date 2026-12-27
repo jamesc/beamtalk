@@ -64,10 +64,17 @@ fn a_patch_that_moves_a_dependency_to_a_new_series_is_warned_about() {
     // Without the tag there is nothing to compare with.
     git(&clone, &["tag", "-d", "v0.1.4"]);
     let said = publish("0.1.7", "http = \"0.4.0\"");
+    assert!(said.contains("`git fetch --tags` gets it"), "{said}");
+    // The tag is there, but its manifest is of no use: the reason, no such advice.
+    git(&clone, &["rm", "--quiet", "beamtalk.toml"]);
+    commit(&clone, "no manifest");
+    git(&clone, &["tag", "v0.1.4"]);
+    let said = publish("0.1.8", "http = \"0.4.0\"");
     assert!(
-        said.contains("could not read beamtalk.toml of 0.1.4"),
+        said.contains("could not read beamtalk.toml of 0.1.4") && said.contains("fatal: "),
         "{said}"
     );
+    assert!(!said.contains("fetch --tags"), "{said}");
 }
 
 #[test]

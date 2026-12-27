@@ -7,6 +7,10 @@ setupCommands:
   - git -C beamtalk switch -c "factory/$(basename "$PWD")"
   - git -C beamtalk config user.name "factory"
   - git -C beamtalk config user.email "factory@localhost"
+  # mise runs nothing in a clone that it doesn't trust, so `just ci-changed` would fail at once. This
+  # trusts the file of this one clone, also after the coder has changed it. The coder can run anything
+  # with `just` as it is.
+  - if command -v mise >/dev/null 2>&1; then mise trust --quiet beamtalk/mise.toml; fi
 platform:
   os: linux
   linux:

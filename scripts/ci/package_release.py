@@ -10,6 +10,7 @@ tested instead of living in YAML:
   detect    did `[package] version` change since a base commit?
   check     is the version publishable (X.Y.Z) and is the tag still free?
   registry  add the version to `packages/<name>.toml` in a registry checkout.
+  warnings  what `beamtalk publish --dry-run` warns about, as annotations (BT-7241).
   notes     the release body: the `## <version>` section of CHANGELOG.md (BT-6384).
 
 The registry entry is the one `beamtalk publish` writes (`render_*` in
@@ -309,6 +310,40 @@ def cmd_registry(args):
     return 0
 
 
+def annotate(message):
+    """Print `message` as a warning annotation of the run."""
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::warning title=beamtalk publish::{escaped}")
+
+
+def cmd_warnings(args):
+    """Show the warnings; never fail, since none of them stops a release."""
+    env = dict(os.environ)
+    # `publish` asks for an identity for the registry commit, also in a dry run.
+    identity = {"user.name": "package-release", "user.email": "package-release@example.invalid"}
+    env["GIT_CONFIG_COUNT"] = str(len(identity))
+    for i, (key, value) in enumerate(identity.items()):
+        env[f"GIT_CONFIG_KEY_{i}"] = key
+        env[f"GIT_CONFIG_VALUE_{i}"] = value
+    try:
+        done = subprocess.run(
+            [args.beamtalk, "publish", "--dry-run"],
+            capture_output=True, text=True, env=env, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        annotate(f"The checks of `beamtalk publish` did not run: {e}")
+        return 0
+    prefix = "warning: "
+    found = [line[len(prefix):] for line in done.stderr.splitlines() if line.startswith(prefix)]
+    for message in found:
+        annotate(message)
+    if done.returncode != 0:
+        annotate(f"The checks of `beamtalk publish` did not run: {done.stderr.strip()}")
+    elif not found:
+        print("`beamtalk publish` has no warnings")
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -333,6 +368,10 @@ def main(argv=None):
     n.add_argument("--out", required=True, help="where to write the notes")
     n.add_argument("--dry-run", action="store_true")
     n.set_defaults(fn=cmd_notes)
+
+    w = sub.add_parser("warnings", help="show what `beamtalk publish --dry-run` warns about")
+    w.add_argument("--beamtalk", default="beamtalk", help="the program to run")
+    w.set_defaults(fn=cmd_warnings)
 
     r = sub.add_parser("registry", help="add the version to packages/<name>.toml")
     r.add_argument("--manifest", default="beamtalk.toml")

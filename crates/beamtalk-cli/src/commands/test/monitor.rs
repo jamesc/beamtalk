@@ -16,8 +16,10 @@
 //!
 //! **DDD Context:** CLI / Test System
 
-use super::execution::{eunit_counts, failure_line};
+use super::execution::{eunit_counts, unfinished_log};
+use super::failure::{Colors, Failure};
 use crate::commands::OutputFormat;
+use crate::commands::repl::color::Painter;
 use beamtalk_process::{errln, tether};
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::collections::{HashSet, VecDeque};
@@ -278,6 +280,8 @@ struct Monitor<'a> {
     mark: Vec<u8>,
     quiet: bool,
     native: bool,
+    /// The colours of stderr.
+    painter: Painter,
     say: Say<'a>,
     last_said: Instant,
     running: Vec<(Scope, Instant)>,
@@ -294,6 +298,7 @@ impl<'a> Monitor<'a> {
             mark: mark.as_bytes().to_vec(),
             quiet,
             native,
+            painter: Painter::PLAIN,
             say: Box::new(say),
             last_said: Instant::now(),
             running: Vec::new(),
@@ -473,11 +478,20 @@ impl<'a> Monitor<'a> {
                 self.say(To::Stderr, module.output.trim_end());
             }
         }
-        for (scope, message) in std::mem::take(&mut self.failures) {
-            let test = scope.test.unwrap_or_default();
-            let log = self.run.log.take_for_failure(&scope.class, &test);
-            let line = failure_line(&format!("{} {test}", scope.class), &message, &log);
-            self.say(To::Stderr, &line);
+        for (i, (scope, message)) in std::mem::take(&mut self.failures).iter().enumerate() {
+            let test = scope.test.as_deref().unwrap_or_default();
+            let log = self.run.log.take_for_failure(&scope.class, test);
+            let failure = Failure {
+                class: Some(&scope.class),
+                test,
+                error: message,
+                frames: None,
+                log: &log,
+            };
+            if i > 0 {
+                self.say(To::Stderr, "");
+            }
+            self.say(To::Stderr, &failure.render(self.painter));
         }
         let running: Vec<String> = self
             .running_scopes()
@@ -497,9 +511,8 @@ impl<'a> Monitor<'a> {
         if !native_output.is_empty() {
             self.say(To::Stderr, native_output.trim_end());
         }
-        let rest = self.run.log.take_rest();
-        if !rest.is_empty() {
-            self.say(To::Stderr, rest.trim_end());
+        if let Some(rest) = unfinished_log(&mut self.run.log, self.painter) {
+            self.say(To::Stderr, &rest);
         }
         if with_output {
             let printed = std::mem::take(&mut self.printed);
@@ -535,6 +548,7 @@ pub(super) fn new_mark() -> String {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Reporting {
     pub(super) format: OutputFormat,
+    pub(super) colors: Colors,
     /// `--quiet`: no line for a class whose tests all passed.
     pub(super) quiet: bool,
     /// The node runs native `EUnit` modules, not test classes.
@@ -570,6 +584,7 @@ pub(super) fn run_node(
             To::Stderr => errln!("{line}"),
         },
     );
+    monitor.painter = reporting.colors.stderr;
     let stopped = follow(&mut monitor, stdout, SILENCE, || signal.received())
         .into_diagnostic()
         .wrap_err("Failed to read from the test node")?;
@@ -887,6 +902,7 @@ mod tests {
             start(r#""class":"A","test":"bad""#),
             log("A", "bad", "first") + "\n",
             test_end("A", "bad", "fail") + "\n",
+            test_end("A", "worse", "fail") + "\n",
             start(r#""class":"A","test":"hangs""#),
             log("A", "hangs", "second") + "\n",
             start(r#""class":"B""#),
@@ -899,7 +915,7 @@ mod tests {
         drop(monitor);
         let said = said.into_inner();
         for expected in [
-            "FAIL A bad: why\n  log of A>>bad:\n    first\n",
+            "FAIL A bad: why\n  log of A>>bad:\n    first\n\nFAIL A worse: why\n",
             "still running: A>>hangs (",
             "still running: B (",
             "  log of A>>hangs:\n    second\n",

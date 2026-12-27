@@ -1546,6 +1546,26 @@ A flag beats its variable. The same options are the `test` operation's `property
 
 Each class is reported when it finishes, so with parallel classes the order varies from run to run; failures and the summary come at the end. When nothing was reported for 30 seconds, a line on stderr says how many tests are done and which are running.
 
+#### How a failure is shown
+
+A failure has the message, the hint of the error if it has one, the stack trace with the source around the line that failed, and what the test logged. An empty line separates two failures:
+
+```text
+FAIL TransferTest testRetries: Expected 3, got 2
+  at TestCase>>assert:equals: (test_case.bt:274)
+  at TransferTest>>testRetries (test/transfer_test.bt:14)
+      13 |     transfer run
+    > 14 |     self assert: transfer tries equals: 3
+      15 |
+  (4 frames hidden; --raw-mfa shows all)
+
+FAIL TransferTest testReads: File 'readAll:': file not found
+Hint: Check that the file exists
+  at TransferTest>>testReads (test/transfer_test.bt:17)
+```
+
+On a terminal, `FAIL` and the number of failures are red, the class, the test and the line that failed are bold, and the frames outside the test class, the source around that line and the log are dim. The colours follow the REPL's rules: none if `NO_COLOR` is set, if `TERM` is `dumb`, or for a stream that is not a terminal. `--format json` has none either.
+
 #### What a test logs
 
 What a test logs is kept, and shown below its failure if it fails:

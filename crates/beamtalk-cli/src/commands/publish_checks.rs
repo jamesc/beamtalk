@@ -64,12 +64,15 @@ fn moved_dependencies(
     }) else {
         return Vec::new();
     };
-    let Some(before) = dependencies_at(project_root, &previous.tag) else {
-        return vec![format!(
-            "could not read beamtalk.toml of {}, so it was not checked whether a dependency moved \
-             to a new series since. `git fetch --tags` gets its tag '{}'.",
-            previous.version, previous.tag
-        )];
+    let before = match dependencies_at(project_root, &previous.tag) {
+        Ok(before) => before,
+        Err(why) => {
+            return vec![format!(
+                "could not read beamtalk.toml of {}, so it was not checked whether a dependency \
+                 moved to a new series since: {why}",
+                previous.version
+            )];
+        }
     };
     let registry_version = |dependencies: &DependencyMap, name: &str| {
         dependencies.get(name).and_then(|spec| match &spec.source {
@@ -95,12 +98,27 @@ fn moved_dependencies(
         .collect()
 }
 
-/// `[dependencies]` of the package in `project_root` at `tag`.
-fn dependencies_at(project_root: &Utf8Path, tag: &str) -> Option<DependencyMap> {
-    let file = format!("refs/tags/{tag}:./beamtalk.toml");
-    let shown = git_exec::run_local_unchecked(&["show", &file], project_root.as_std_path()).ok()?;
-    if !shown.success {
-        return None;
+/// `[dependencies]` of the package in `project_root` at `tag`, or on one line
+/// why it cannot be read.
+fn dependencies_at(project_root: &Utf8Path, tag: &str) -> Result<DependencyMap, String> {
+    let git = |args: &[&str]| {
+        git_exec::run_local_unchecked(args, project_root.as_std_path())
+            .map_err(|error| format!("git failed: {error}"))
+    };
+    let tag_ref = format!("refs/tags/{tag}");
+    if !git(&["rev-parse", "--verify", "--quiet", &tag_ref])?.success {
+        return Err(format!(
+            "this clone does not have its tag '{tag}'. `git fetch --tags` gets it."
+        ));
     }
-    parse_manifest_dependencies(&shown.stdout, Utf8Path::new("beamtalk.toml")).ok()
+    let shown = git(&["show", &format!("{tag_ref}:./beamtalk.toml")])?;
+    if !shown.success {
+        return Err(one_line(&shown.stderr));
+    }
+    parse_manifest_dependencies(&shown.stdout, Utf8Path::new("beamtalk.toml"))
+        .map_err(|error| one_line(&format!("{error:#}")))
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
