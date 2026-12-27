@@ -16,14 +16,19 @@ system="$(uname -s)"
 missing=0
 
 need() { # tool, install command on macOS, install command elsewhere
-  local path
+  local path target mise
   if path="$(command -v "$1" 2>/dev/null)"; then
     # A mise shim is there for every tool mise knows, also when the pinned version isn't
     # installed or this checkout's mise.toml isn't trusted. Then each call fails.
-    case "$path $(readlink "$path" 2>/dev/null)" in
+    target="$(readlink "$path" 2>/dev/null)"
+    case "$path $target" in
       */mise/shims/*)
-        mise which "$1" >/dev/null 2>&1 ||
-          absent "mise can't run $1 in this checkout" "mise trust && mise install" ;;
+        # A shim is a link to mise and runs without it on PATH, as in a service.
+        mise="$(command -v mise 2>/dev/null)" || mise="$target"
+        case "$mise" in
+          */mise) "$mise" which "$1" >/dev/null 2>&1 ||
+            absent "mise can't run $1 in this checkout" "mise trust && mise install" ;;
+        esac ;;
     esac
     return 0
   fi

@@ -67,6 +67,16 @@ expect "a mise shim that can't run here" "mise trust && mise install"
 stub mise 'exit 0'; run
 expect_rc "a mise shim that runs" 0
 
+# As in a service: the shims are on PATH, mise is not. The shim is a link to mise.
+fresh service Darwin; mkdir -p "$T/service/mise/shims" "$T/home"; rm "$BIN/mix"
+printf '#!/bin/sh\nexit 0\n' > "$T/home/mise"; chmod +x "$T/home/mise"
+ln -s "$T/home/mise" "$BIN/mise/shims/mix"
+OUT="$(PATH="$BIN:$BIN/mise/shims" "$BASH_BIN" "$SCRIPT" 2>&1)"; RC=$?
+expect_rc "a shim that runs, without mise on PATH" 0
+printf '#!/bin/sh\nexit 1\n' > "$T/home/mise"
+OUT="$(PATH="$BIN:$BIN/mise/shims" "$BASH_BIN" "$SCRIPT" 2>&1)"; RC=$?
+expect "a shim that can't run, without mise on PATH" "mise can't run mix"
+
 fresh pyshim Darwin; mv "$BIN/python3" "$T/mise/shims/python3"; stub mise 'exit 1'
 ln -s "$T/mise/shims/python3" "$BIN/python3"
 printf '#!/bin/sh\nexit 1\n' > "$T/mise/shims/python3"; run
