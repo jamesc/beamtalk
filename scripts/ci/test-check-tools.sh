@@ -67,5 +67,11 @@ expect "a mise shim that can't run here" "mise trust && mise install"
 stub mise 'exit 0'; run
 expect_rc "a mise shim that runs" 0
 
+fresh pyshim Darwin; mv "$BIN/python3" "$T/mise/shims/python3"; stub mise 'exit 1'
+ln -s "$T/mise/shims/python3" "$BIN/python3"
+printf '#!/bin/sh\nexit 1\n' > "$T/mise/shims/python3"; run
+expect "python3 as a mise shim that can't run here" "mise can't run python3"
+expect_lines "python3 as a mise shim: one finding, not a second about its version" 1
+
 if [ "$failures" -ne 0 ]; then echo "$failures failed" >&2; exit 1; fi
 echo "✅ check-tools.sh names all that is missing"

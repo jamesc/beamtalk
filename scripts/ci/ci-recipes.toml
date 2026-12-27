@@ -42,7 +42,7 @@ verify-threaded-ir = "`ci-changed` runs `test`, whose test-stdlib and test-bunit
 # the two lists differ and a recipe is on neither side of this table.
 
 [[windows_ci_skips]]
-reason = "The recipe is Unix-only (`just_recipes.py unix-only`, bash/escript/npm tooling): on Windows it prints `skipped on Windows (covered by Linux CI)` and Linux CI runs it."
+reason = "The recipe is Unix-only (`just_recipes.py unix-only` or `linux-only`, bash/escript/npm tooling): on Windows it prints in one line that it is left out, and Linux CI runs it."
 recipes = [
   "lint-arg-ratchet",
   "check-generated",

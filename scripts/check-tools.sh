@@ -54,8 +54,10 @@ need npm "$MISE" "$MISE"
 need jq "brew install jq" "sudo apt-get install jq"
 
 # The scripts in scripts/ci read TOML with `tomllib` (Python 3.11) and the workflows with PyYAML.
-if ! command -v python3 >/dev/null 2>&1; then
-  need python3 "brew install python3" "sudo apt-get install python3 python3-yaml"
+before=$missing
+need python3 "brew install python3" "sudo apt-get install python3 python3-yaml"
+if [ "$missing" -ne "$before" ]; then
+  : # not there, or a mise shim that can't run: named above
 elif ! python3 -c 'import tomllib' 2>/dev/null; then
   absent "python3 is older than 3.11 ($(python3 --version 2>&1), $(command -v python3))" \
     "$([ "$system" = Darwin ] && echo "brew install python3" || echo "from your distribution, or mise use -g python@3.13")"
