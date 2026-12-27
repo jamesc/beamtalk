@@ -132,7 +132,7 @@ impl BeamtalkMcp {
         let mut text = match (value["source"].as_str(), version) {
             (Some(source), _) => source.to_string(),
             (None, Some("none")) => format!(
-                "{} has no source for {selector} of its own: the method is inherited, generated, or does not exist.",
+                "{} has no source for {selector} of its own: the method is inherited or generated, was added without source, or does not exist.",
                 params.class
             ),
             (None, _) => format!(
@@ -236,7 +236,7 @@ impl BeamtalkMcp {
     /// `save_method` with the same source.
     #[tool(
         description = concat!(
-            "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. ",
+            "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. The try gives the method a new version, so for 'base_version' call 'read_method' again after it. ",
             method_body_rule!(),
             " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). (ADR 0082 Phase 3, BT-2288.)"
         ),
