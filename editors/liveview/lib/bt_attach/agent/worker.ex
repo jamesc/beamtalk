@@ -13,6 +13,7 @@ defmodule BtAttach.Agent.Worker do
     * `{:agent_withdrew, pid, id}`: Claude Code took a question back;
     * `{:agent_turn, pid, :ok | {:error, sentence}}`: a question is answered, and it
       takes the next one;
+    * `{:agent_forgot, pid}`: Claude Code no longer has the session;
     * `{:agent_ended, pid, sentence}`: it could not go on, and takes no other;
     * and it exits when the agent is gone.
 
@@ -136,7 +137,7 @@ defmodule BtAttach.Agent.Worker do
              Backend.start_session(backend, Claude.start_timeout_ms() + 5_000)
            end) do
         :ok -> {:ok, %{state | backend: backend, reading: reading}}
-        {:error, error} -> {:error, Claude.sentence(error, last_said(nil))}
+        {:error, error} -> {:error, explain(state, error, last_said(nil))}
       end
     else
       {:error, {_reason, sentence}} ->
@@ -159,7 +160,7 @@ defmodule BtAttach.Agent.Worker do
   defp turn(state, prompt) do
     case unless_stopped(state, fn -> Backend.ask(state.backend, prompt) end) do
       :ok -> follow(%{state | said: nil, began: now()})
-      {:error, error} -> ended(state, Claude.sentence(error, nil))
+      {:error, error} -> ended(state, explain(state, error, nil))
     end
   end
 
@@ -194,11 +195,18 @@ defmodule BtAttach.Agent.Worker do
 
   # A turn that failed leaves the program running, unless it is what failed.
   defp failed(state, error) do
-    sentence = Claude.sentence(error, state.said)
+    sentence = explain(state, error, state.said)
 
-    if error.kind == "port_exit",
+    # A program that was told to resume a session it doesn't have is of no more use.
+    if error.kind in ["port_exit", "unknown_session"],
       do: ended(state, sentence),
       else: answered(state, {:error, sentence})
+  end
+
+  # Without this every later question would ask for the lost session again.
+  defp explain(state, error, said) do
+    if error.kind == "unknown_session", do: send(state.conversation, {:agent_forgot, self()})
+    Claude.sentence(error, said)
   end
 
   defp answered(state, how) do

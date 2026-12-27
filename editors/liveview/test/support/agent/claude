@@ -157,6 +157,10 @@ def main():
     with open(path) as file:
         config = json.load(file)
     record("started.json", {"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(), "mcp": config})
+    if resume and os.path.exists(os.path.join(HERE, "forgotten")):
+        lost = f"No conversation found with session ID: {resume}"
+        say({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": "other", "errors": [lost]})
+        sys.exit(1)
     session = resume or "session-1"
     for line in sys.stdin:
         message = json.loads(line)

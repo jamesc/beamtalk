@@ -197,6 +197,9 @@ defmodule BtAttach.Agent.Conversation do
   def handle_info({:agent_withdrew, pid, id}, %{worker: {pid, _, _}} = state),
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
+  def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, %{state | session: nil}}
+
   def handle_info({:agent_turn, pid, how}, %{worker: {pid, _, _}, status: :running} = state) do
     state = finish_steps(state)
 

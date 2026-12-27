@@ -216,7 +216,7 @@ defmodule BtAttach.Agent.Claude do
   def step(name, input) do
     input = if is_map(input), do: input, else: %{}
     tool = String.replace_prefix(name, "mcp__#{@server}__", "")
-    %{tool: tool, label: label(tool), what: what(input)}
+    %{tool: tool, label: label(tool), what: what(tool, input)}
   end
 
   # These two change the running program only. To a reader of the IDE, saving is writing
@@ -225,13 +225,19 @@ defmodule BtAttach.Agent.Claude do
   defp label("save_class"), do: "define class"
   defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 
+  @sided ~w(save_method try_method read_method)
+
+  @doc "Whether a tool works on the class side. The other tools of a method ignore `side`."
+  @spec class_side?(String.t(), map()) :: boolean()
+  def class_side?(tool, input), do: tool in @sided and input["side"] == "class"
+
   # One line that says what a step is about.
-  defp what(input) do
+  defp what(tool, input) do
     class = text(input, ~w(class class_name))
     selector = text(input, ~w(selector method))
 
     cond do
-      class && selector -> "#{class}#{if input["side"] == "class", do: " class"}>>#{selector}"
+      class && selector -> "#{class}#{if class_side?(tool, input), do: " class"}>>#{selector}"
       class -> class
       true -> text(input, ~w(code expression pattern path file_path query name selector)) || ""
     end
