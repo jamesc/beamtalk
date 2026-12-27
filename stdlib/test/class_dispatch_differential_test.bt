@@ -23,8 +23,7 @@
 //
 // Some rows also pin what the outcome is, where ADR 0142 says it must not
 // change: the ancestor's
-// method being reached (runtime fun), and the process-bound
-// selectors (§1 rule 3). One row pins the outcome ADR 0142 changes: the
+// method being reached (runtime fun), and the constructors. One row pins the outcome ADR 0142 changes: the
 // re-entrant block (`testReentrantBlock`) used to raise `dispatch_error` and
 // answers a value since BT-4300 runs stateless class methods in the caller;
 // that is the only expected change.
@@ -212,7 +211,7 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       self assert: outcome equals: #(#returned, #fromRuntimeFun)
     ] ensure: [GuardedDiffClassFunRoot class removeSelector: #viaRuntimeFun]
 
-  // ADR 0142 §1, rule 3: the process-bound selectors keep their routing.
+  // The constructors.
   // `new` and `new:` (a Value constructor's BT-4099 direct path).
   testConstructors =>
     self
@@ -227,8 +226,8 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       on: GuardedDiffPoint
 
   // `startLink` and `startLink:` are never direct-called, even as `class
-  // sealed` methods of a sealed stateless class: they run in the class
-  // process, so `Pid current` there is not the caller.
+  // sealed` methods of a sealed stateless class, but run in the caller too
+  // (ADR 0167 §4).
   testStartLink =>
     outcome := self
       classSend: #startLink
@@ -236,7 +235,7 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       dynamic: [:cls | cls startLink]
       on: GuardedDiffClassSealed
     self assert: (outcome at: 1) equals: #returned
-    self deny: ((outcome at: 2) =:= Pid current)
+    self assert: (outcome at: 2) equals: Pid current
     outcome := self
       classSend: #startLinkWith
       literal: [GuardedDiffClassSealed startLink: #tag]
@@ -244,7 +243,7 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       on: GuardedDiffClassSealed
     self assert: (outcome at: 1) equals: #returned
     self assert: ((outcome at: 2) at: 1) equals: #tag
-    self deny: (((outcome at: 2) at: 2) =:= Pid current)
+    self assert: ((outcome at: 2) at: 2) equals: Pid current
 
   // `spawn` and `spawnWith:` on an actor class.
   testActorSpawn =>
