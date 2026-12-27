@@ -132,6 +132,39 @@ This is the agent's own account of its tools; no connector was called. So both s
 
 **A background command outlives the agent here too.** After the agent's process group was killed, `sleep 2741` and the shell that started it were still running, in a process group of their own and with `launchd` as parent.
 
+## 8. The command line that `beamtalk-agents` uses
+
+Run on 2026-12-27 on Linux with Claude Code 2.1.358 and `beamtalk-mcp` 0.12.0-edge (`c9dc637`), for the revision of Decision 2. A small stand-in answered in place of the model and asked for one tool per run. `HOME` was empty and no account was involved. So this shows what the program allows, not what a model would do. One run of each case, all with `--permission-prompt-tool stdio --permission-mode dontAsk --setting-sources= --strict-mcp-config`.
+
+**Which tools of its own it has**
+
+| Also started with | Built-in tools |
+|---|---|
+| `--allowedTools Read,Grep,Glob` | 27, among them `Bash`, `Write`, `Edit`, `EnterWorktree`, `WebFetch` and `CronCreate` |
+| `--tools=Read,Grep,Glob` | `Read`, `Grep`, `Glob` |
+
+`--allowedTools` says what needs no permission. `beamtalk-agents` 0.2.0 has a setting for that one and none for `--tools`.
+
+**What it can read**
+
+| Also started with | A file in the project | A file outside it |
+|---|---|---|
+| `--tools=…` and `--allowedTools Read,Grep,Glob` | not tried | Read |
+| `--tools=…` only | Read | Refused, by `Read`, by `Grep`, and by `Read` through a symbolic link in the project |
+| `--tools=…`, `--allowedTools …` and `--restricted` | not tried | Refused |
+
+In §1 the agent did read outside the project. Those runs went through ACP, in another permission mode and with a client that could allow a question; which of the two made the difference was not looked into.
+
+**The access of `beamtalk-mcp --access read,change`**, with `--tools=…` and `--allowedTools mcp__beamtalk`, against a copy of `examples/bank`:
+
+| Call | Answer |
+|---|---|
+| `evaluate` with `6 * 7` | `42` |
+| `flush` | "Operation flush needs save access, which this connection does not hold" |
+| `evaluate` with `Workspace flush`, called without the agent | Went through. BT-7274 is to refuse it |
+
+Without `--allowedTools mcp__beamtalk`, `evaluate` was refused by Claude Code itself. A `SessionStart` hook in the project's settings did not run, and no `beamtalk-mcp` was left after the program ended.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
