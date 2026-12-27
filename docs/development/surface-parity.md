@@ -133,6 +133,8 @@ requests or renders results. "Covered by" says whether an operation in
 process navigation onto operations (below), so the allowlist holds only
 `permanent` rows, and BT-5206 closed out the epic: the test enforces that every
 entry is permanent and names the operation layer or the subscription facade.
+The Beamtalk runtime that the front starts in its own node for the agent (ADR 0169
+Decision 2) is no remote target: the test lists the calls of it by file.
 
 | Target | Class | What it does | Covered by | Migrating issue |
 |--------|-------|--------------|------------|-----------------|

@@ -13,6 +13,9 @@
 # to run: the front boots and serves its pages without one (it attaches on
 # LiveView mount). SECRET_KEY_BASE is left unset, so the launcher's own key
 # generation is exercised too.
+#
+# BT-7277: also that the release carries the agent's pinned source, and that an
+# agent asked for in ide.toml (and nothing else) changes how the release loads code.
 set -euo pipefail
 
 dist=${1:?usage: liveview-server-smoke.sh <dist-liveview-dir>}
@@ -36,6 +39,30 @@ printf '{"node_name": "beamtalk_workspace_%s@localhost"}\n' "$ws_id" >"$ws_dir/m
 printf 'ci-smoke-cookie\n' >"$ws_dir/cookie"
 port_file="$work/port"
 log="$work/server.log"
+
+# What the release says about the agent: the code-loading mode it would start in
+# (`eval` itself always loads on demand), whether the agent is on, and whether its
+# source is there.
+agent_says() {
+    env -u RELEASE_MODE -u BT_IDE_AGENT -u BT_IDE_CONFIG BEAMTALK_HOME="$work/home" \
+        SECRET_KEY_BASE=ci-smoke PORT=0 "$dist/bin/bt_attach" eval '
+          Application.load(:bt_attach)
+          files = Path.wildcard(Path.join(BtAttach.Agent.Package.source_dir(), "**/*.{toml,bt}"))
+          IO.puts("#{System.get_env("RELEASE_MODE")} #{inspect(BtAttach.Agent.status())} #{length(files) > 10}")' | tail -n 1
+}
+expect_agent() { # label, expected
+    local said
+    said=$(agent_says)
+    if [ "$said" != "$2" ]; then
+        echo "❌ $1: expected '$2', the release says '$said'" >&2
+        exit 1
+    fi
+    echo "✅ $1: $said"
+}
+expect_agent "agent off" "embedded {:off, :not_configured} true"
+printf '[agent]\nprovider = "claude"\n' >"$work/home/ide.toml"
+expect_agent "agent on" "interactive {:on, :claude} true"
+rm "$work/home/ide.toml"
 
 env -u SECRET_KEY_BASE \
     BEAMTALK_HOME="$work/home" \

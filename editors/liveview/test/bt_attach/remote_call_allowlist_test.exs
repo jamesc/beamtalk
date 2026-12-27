@@ -108,6 +108,14 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {"bt_attach/port_report.ex", "endpoint"} => :phoenix_endpoint
   }
 
+  # Calls of the Beamtalk runtime the front starts in its own node for the agent
+  # (ADR 0169 Decision 2): local calls, not remote ones, so no operation could
+  # stand for them. Allowed in the file named only, which must not reach the
+  # workspace itself: a test below checks that.
+  @own_runtime_calls %{
+    {"bt_attach/agent/runtime.ex", {:beamtalk_module_activation, :activate_ebin}} => :local
+  }
+
   @lib Path.expand("../../lib", __DIR__)
   @inventory Path.expand("../../../../docs/development/surface-parity.md", __DIR__)
 
@@ -173,6 +181,23 @@ defmodule BtAttach.RemoteCallAllowlistTest do
 
       assert stale == [],
              "@dynamic_receivers entries nothing uses, delete them: #{inspect(stale)}"
+    end
+
+    test "the agent's own runtime is called locally, and no exemption is stale" do
+      files = for {{file, _target}, :local} <- @own_runtime_calls, uniq: true, do: file
+
+      used =
+        for {path, {kind, target, line}} <- remote_calls(),
+            file = Path.relative_to(path, @lib),
+            file in files do
+          assert kind == :call and Map.has_key?(@own_runtime_calls, {file, target}),
+                 "#{file}:#{line} calls something else than the front's own runtime"
+
+          {file, target}
+        end
+
+      assert Enum.sort(Enum.uniq(used)) == Enum.sort(Map.keys(@own_runtime_calls))
+      for file <- files, do: refute(File.read!(Path.join(@lib, file)) =~ ~r/:erpc|:rpc|rpc\(/)
     end
 
     test "every entry is the operation layer or the subscription facade (BT-5206)" do
@@ -418,6 +443,11 @@ defmodule BtAttach.RemoteCallAllowlistTest do
 
   defp permitted?({:dynamic_receiver, receiver, _line}, file),
     do: Map.has_key?(@dynamic_receivers, {Path.relative_to(file, @lib), receiver})
+
+  defp permitted?({:call, target, _line}, file) do
+    Map.has_key?(@own_runtime_calls, {Path.relative_to(file, @lib), target}) or
+      permitted?(:call, target, allowed_set())
+  end
 
   defp permitted?({kind, target, _line}, _file), do: permitted?(kind, target, allowed_set())
 

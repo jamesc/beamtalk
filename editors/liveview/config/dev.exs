@@ -69,3 +69,7 @@ config :phoenix_live_view,
   debug_heex_annotations: true,
   # Enable helpful, but potentially expensive runtime checks
   enable_expensive_runtime_checks: true
+
+# The agent's pinned source, which a release carries in its priv directory
+# (mix.exs, copy_agent_source/1).
+config :bt_attach, :agents_source, Path.expand("../deps/beamtalk_agents", __DIR__)
