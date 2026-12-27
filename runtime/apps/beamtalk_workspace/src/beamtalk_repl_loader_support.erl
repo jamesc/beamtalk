@@ -1027,15 +1027,14 @@ track_declared(Module, Registered, Source, Path) ->
 
 -spec has_tracked_protocols(module(), string()) -> boolean().
 has_tracked_protocols(Module, Path) ->
-    File = beamtalk_repl_paths:project_file(Path),
-    lists:any(
-        fun
-            (#{module := M}) when M =:= Module -> true;
-            (#{path := P}) -> beamtalk_repl_paths:project_file(P) =:= File;
-            (_) -> false
-        end,
-        beamtalk_workspace_meta:all_protocol_sources()
-    ).
+    Sources = beamtalk_workspace_meta:all_protocol_sources(),
+    lists:any(fun(#{module := M}) -> M =:= Module end, Sources) orelse
+        begin
+            [File | Files] = beamtalk_repl_paths:project_files(
+                [Path | [P || #{path := P} <- Sources]]
+            ),
+            lists:member(File, Files)
+        end.
 
 -spec with_file_source(module(), file:filename(), fun((string()) -> ok)) -> ok.
 with_file_source(Module, SourcePath, Fun) ->

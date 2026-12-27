@@ -9,7 +9,7 @@
 Small filesystem helpers shared by the workspace's file writers and path
 checks (BT-4683).
 
-  * `path_inside/2` and `relative_parts/2`: component-wise path containment
+  * `path_inside/2`, `paths_inside/3` and `relative_parts/2`: component-wise path containment
     (`"/a/bc"` is not inside `"/a/b"`), used wherever the workspace asks
     "is this file under that directory?".
   * `atomic_write/3` and `write_temp/2`: write through a temp file in the
@@ -45,8 +45,10 @@ broken link and `beamtalk_file_replace` to replace a file.
 
 -export([
     path_inside/2,
+    paths_inside/3,
     path_from/2,
     listed_path/2,
+    listed_paths/2,
     same_file/2,
     same_dir/2,
     relative_parts/2,
@@ -98,7 +100,7 @@ callers pass paths in the same form (normally both from
 A path with a `..` component is never inside (BT-5070): `filename:absname/1`
 does not collapse it, so `/proj/src/../../x/Foo.bt` would otherwise pass a
 component-prefix test. Symlinks are resolved on both sides before comparing
-(each existing component is read with `file:read_link_all/1`), so a link
+(each existing component is read as `file:read_link_all/1` does), so a link
 inside the root that points outside it is not inside either. A component that
 does not exist yet is taken as written, so a file about to be created is
 judged by its real parent.
@@ -133,6 +135,34 @@ path_inside(Root, Path) ->
     real_parts_inside(Root, Path) =/= false.
 
 -doc """
+Those of `Paths` that are inside `Root` by the rule of `path_inside/2`, in their order.
+
+Looks at `Root` and at each directory above the paths once for all of them (BT-7291), and
+then at the last component of each path, which can be a link too. `IsPlain` answers `true`
+for a path whose last component the caller has just seen to be no link; it isn't looked at
+again.
+""".
+-spec paths_inside(file:filename_all(), [Path], fun((Path) -> boolean())) -> [Path] when
+    Path :: file:filename_all().
+paths_inside(Root, Paths, IsPlain) ->
+    case real_root(Root, #{}) of
+        {false, _} ->
+            [];
+        {RealRoot, Seen} ->
+            {Inside, _} = lists:foldl(
+                fun(Path, {Acc, Seen1}) ->
+                    case real_parts_below(RealRoot, Path, IsPlain(Path), Seen1) of
+                        {{ok, _}, Seen2} -> {[Path | Acc], Seen2};
+                        {false, Seen2} -> {Acc, Seen2}
+                    end
+                end,
+                {[], Seen},
+                Paths
+            ),
+            lists:reverse(Inside)
+    end.
+
+-doc """
 `Path` written from `Root`, or `false` when it is not inside `Root` by the rule of
 `path_inside/2`.
 
@@ -164,25 +194,41 @@ while the file exists.
 """.
 -spec listed_path(file:filename(), file:filename()) -> file:filename().
 listed_path(Root, Path) ->
-    case relative_parts(Root, Path) of
-        {ok, Parts} ->
-            lists:foldl(
-                fun(Name, Dir) ->
-                    Given = filename:join(Dir, Name),
-                    case file:list_dir(Dir) of
-                        {ok, Names} ->
-                            Exists = fun() -> element(1, file:read_link_info(Given)) =:= ok end,
-                            Listed = filename:join(Dir, listed_name(Name, Names, Exists)),
-                            expand_short_name(os:type(), Dir, filename:basename(Listed), Listed);
-                        {error, _} ->
-                            Given
-                    end
-                end,
-                Root,
-                Parts
-            );
-        false ->
-            Path
+    [Listed] = listed_paths(Root, [Path]),
+    Listed.
+
+-doc "`listed_path/2` of each of `Paths`. Lists each directory once for all of them.".
+-spec listed_paths(file:filename(), [file:filename()]) -> [file:filename()].
+listed_paths(Root, Paths) ->
+    {Listed, _} = lists:mapfoldl(
+        fun(Path, Listings) ->
+            case relative_parts(Root, Path) of
+                {ok, Parts} -> lists:foldl(fun listed_in/2, {Root, Listings}, Parts);
+                false -> {Path, Listings}
+            end
+        end,
+        #{},
+        Paths
+    ),
+    Listed.
+
+%% `Name` in `Dir` as the directory lists it.
+-spec listed_in(file:filename(), {file:filename(), Listings}) -> {file:filename(), Listings} when
+    Listings :: #{file:filename() => {ok, [file:filename()]} | {error, term()}}.
+listed_in(Name, {Dir, Listings0}) ->
+    Given = filename:join(Dir, Name),
+    Listings =
+        case Listings0 of
+            #{Dir := _} -> Listings0;
+            #{} -> Listings0#{Dir => prim_file:list_dir(Dir)}
+        end,
+    case Listings of
+        #{Dir := {ok, Names}} ->
+            Exists = fun() -> element(1, file:read_link_info(Given)) =:= ok end,
+            Listed = filename:join(Dir, listed_name(Name, Names, Exists)),
+            {expand_short_name(os:type(), Dir, filename:basename(Listed), Listed), Listings};
+        #{Dir := {error, _}} ->
+            {Given, Listings}
     end.
 
 %% The one of `Names`, what a directory lists, that `Name` stands for. A name that isn't
@@ -204,34 +250,61 @@ listed_name(Name, Names, Exists) ->
 same_spelling(A, B) ->
     string:equal(A, B, true, nfc).
 
+%% What one call has found out about path components, by the component's path with the
+%% links above it followed: where a link leads, or the path with its long name.
+-type seen() :: #{
+    file:filename() => {link, file:filename_all()} | {plain, file:filename()} | unreadable
+}.
+%% A root's components with every link followed, and whether they compare case-folded.
+-type real_root() :: {[file:filename()], boolean()}.
+
 %% The components of `Path` below `Root` with every link followed, or `false` when it is
 %% not inside.
 -spec real_parts_inside(file:filename_all(), file:filename_all()) ->
     {ok, [file:filename()]} | false.
 real_parts_inside(Root, Path) ->
-    case {to_list(Root), to_list(Path)} of
-        {{ok, R}, {ok, P}} ->
-            case has_dotdot(R) orelse has_dotdot(P) of
-                true ->
-                    false;
-                false ->
-                    OsType = os:type(),
-                    case {real_path(R), real_path(P)} of
-                        {{ok, RealRoot}, {ok, RealPath}} ->
-                            RootParts = filename:split(RealRoot),
-                            PathParts = filename:split(RealPath),
-                            Folds = root_folds(RealRoot, OsType),
-                            case parts_inside(RootParts, PathParts, OsType, Folds) of
-                                true -> {ok, lists:nthtail(length(RootParts), PathParts)};
-                                false -> false
-                            end;
-                        _ ->
-                            false
-                    end
-            end;
-        _ ->
-            %% Not valid unicode: cannot be judged, so not inside.
-            false
+    {Parts, _} = real_parts_inside(Root, Path, #{}),
+    Parts.
+
+-spec real_parts_inside(file:filename_all(), file:filename_all(), seen()) ->
+    {{ok, [file:filename()]} | false, seen()}.
+real_parts_inside(Root, Path, Seen) ->
+    case real_root(Root, Seen) of
+        {false, _} = Refused -> Refused;
+        {RealRoot, Seen1} -> real_parts_below(RealRoot, Path, false, Seen1)
+    end.
+
+-spec real_root(file:filename_all(), seen()) -> {real_root() | false, seen()}.
+real_root(Root, Seen) ->
+    maybe
+        {ok, R} ?= to_list(Root),
+        false ?= has_dotdot(R),
+        {{ok, RealRoot}, Seen1} ?= real_path(R, Seen),
+        {{filename:split(RealRoot), root_folds(RealRoot, os:type())}, Seen1}
+    else
+        _ -> {false, Seen}
+    end.
+
+-spec real_parts_below(real_root(), file:filename_all(), boolean(), seen()) ->
+    {{ok, [file:filename()]} | false, seen()}.
+real_parts_below({RootParts, Folds}, Path, IsPlain, Seen) ->
+    maybe
+        %% Not valid unicode: cannot be judged, so not inside.
+        {ok, P} ?= to_list(Path),
+        false ?= has_dotdot(P),
+        {{ok, RealPath}, Seen1} ?=
+            case IsPlain of
+                true -> real_plain_path(P, Seen);
+                false -> real_path(P, Seen)
+            end,
+        PathParts = filename:split(RealPath),
+        case parts_inside(RootParts, PathParts, os:type(), Folds) of
+            true -> {{ok, lists:nthtail(length(RootParts), PathParts)}, Seen1};
+            false -> {false, Seen1}
+        end
+    else
+        {error, Seen2} -> {false, Seen2};
+        _ -> {false, Seen}
     end.
 
 -doc """
@@ -310,7 +383,9 @@ same_listed_name(Dir, A, B) ->
 -doc "Whether `A` and `B` are names of one directory, by the rule of `path_inside/2`.".
 -spec same_dir(file:filename_all(), file:filename_all()) -> boolean().
 same_dir(A, B) ->
-    path_inside(A, B) andalso path_inside(B, A).
+    {BInA, Seen} = real_parts_inside(A, B, #{}),
+    {AInB, _} = real_parts_inside(B, A, Seen),
+    BInA =/= false andalso AInB =/= false.
 
 -doc """
 `Path`'s components below `Root` (`[]` when `Path` is `Root` itself), or
@@ -350,36 +425,64 @@ to_list(Path) ->
 -define(MAX_LINK_HOPS, 40).
 
 %% `Path` with every existing symlink component replaced by its target, or
-%% `error` when one of them cannot be read.
--spec real_path(file:filename()) -> {ok, file:filename()} | error.
-real_path(Path) ->
-    real_path(filename:split(Path), "", 0).
+%% `error` when one of them cannot be read. What is in `Seen` isn't looked at again.
+-spec real_path(file:filename(), seen()) -> {{ok, file:filename()} | error, seen()}.
+real_path(Path, Seen) ->
+    real_path(filename:split(Path), "", 0, Seen).
 
--spec real_path([file:filename()], string(), non_neg_integer()) ->
-    {ok, file:filename()} | error.
-real_path([], Acc, _Hops) ->
-    {ok, Acc};
-real_path(Rest, Acc, Hops) when Hops > ?MAX_LINK_HOPS ->
-    {ok, filename:join([Acc | Rest])};
-real_path(["." | Rest], Acc, Hops) ->
-    real_path(Rest, Acc, Hops);
-real_path([".." | Rest], Acc, Hops) ->
+%% `real_path/2` of a path whose last component is known to be no link.
+-spec real_plain_path(file:filename(), seen()) -> {{ok, file:filename()} | error, seen()}.
+real_plain_path(Path, Seen) ->
+    Name = filename:basename(Path),
+    case real_path(filename:dirname(Path), Seen) of
+        {{ok, ""}, Seen1} ->
+            {{ok, Name}, Seen1};
+        {{ok, Dir}, Seen1} ->
+            {{ok, expand_short_name(os:type(), Dir, Name, filename:join(Dir, Name))}, Seen1};
+        {error, _} = Error ->
+            Error
+    end.
+
+-spec real_path([file:filename()], string(), non_neg_integer(), seen()) ->
+    {{ok, file:filename()} | error, seen()}.
+real_path([], Acc, _Hops, Seen) ->
+    {{ok, Acc}, Seen};
+real_path(Rest, Acc, Hops, Seen) when Hops > ?MAX_LINK_HOPS ->
+    {{ok, filename:join([Acc | Rest])}, Seen};
+real_path(["." | Rest], Acc, Hops, Seen) ->
+    real_path(Rest, Acc, Hops, Seen);
+real_path([".." | Rest], Acc, Hops, Seen) ->
     %% Only reachable from a link target; Acc is already a real path.
-    real_path(Rest, filename:dirname(Acc), Hops);
-real_path([C | Rest], Acc, Hops) ->
+    real_path(Rest, filename:dirname(Acc), Hops, Seen);
+real_path([C | Rest], Acc, Hops, Seen0) ->
     Cur =
         case Acc of
             "" -> C;
             _ -> filename:join(Acc, C)
         end,
-    case link_step(os:type(), Cur, file:read_link_all(Cur)) of
+    Seen =
+        case Seen0 of
+            #{Cur := _} -> Seen0;
+            #{} -> Seen0#{Cur => look_at(Acc, C, Cur)}
+        end,
+    case maps:get(Cur, Seen) of
         {link, Target} ->
             Abs = filename:absname(Target, filename:dirname(Cur)),
-            real_path(filename:split(Abs) ++ Rest, "", Hops + 1);
-        not_a_link ->
-            real_path(Rest, expand_short_name(os:type(), Acc, C, Cur), Hops);
+            real_path(filename:split(Abs) ++ Rest, "", Hops + 1, Seen);
+        {plain, Real} ->
+            real_path(Rest, Real, Hops, Seen);
         unreadable ->
-            error
+            {error, Seen}
+    end.
+
+%% `Cur`, which is `Name` in `Dir`. `file:read_link_all/1` waits for its turn at the node's
+%% one file server; the call it makes there does not (BT-7291).
+-spec look_at(string(), file:filename(), file:filename()) ->
+    {link, file:filename_all()} | {plain, file:filename()} | unreadable.
+look_at(Dir, Name, Cur) ->
+    case link_step(os:type(), Cur, prim_file:read_link_all(Cur)) of
+        not_a_link -> {plain, expand_short_name(os:type(), Dir, Name, Cur)};
+        LinkOrUnreadable -> LinkOrUnreadable
     end.
 
 %% `Cur`, which is `Name` in `Dir`, with an 8.3 short name replaced by the long one
@@ -529,7 +632,7 @@ probe_case(Dir) ->
         false ->
             Parent = filename:dirname(Dir),
             Other = filename:join(Parent, Swapped),
-            case {file:read_file_info(Dir), file:read_file_info(Other)} of
+            case {file:read_file_info(Dir, [raw]), file:read_file_info(Other, [raw])} of
                 {{ok, #file_info{inode = 0}}, {ok, #file_info{inode = 0}}} ->
                     listed_case(Parent, Base, Swapped);
                 {{ok, A}, {ok, B}} ->

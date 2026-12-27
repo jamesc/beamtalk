@@ -14,10 +14,15 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048). Sits above `beamtalk_w
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% The last class index of each project: `{{SrcDir, PackageName}, #{Path => indexed()}}`.
+-define(TABLE, beamtalk_workspace_class_index).
+
 -export([
     compile_native_erl_files/2,
     check_native_erl_file/3,
+    ensure_table/0,
     regenerate_native_class_header/2,
+    regenerate_native_class_header/3,
     build_source_class_module_index/2,
     find_project_root/1,
     maybe_recompile_native_deps/2,
@@ -275,10 +280,17 @@ header. The header is written to `_build/dev/native/include/beamtalk_classes.hrl
 """.
 -spec regenerate_native_class_header(string(), binary() | undefined) -> boolean().
 regenerate_native_class_header(ProjectRoot, PackageName) ->
+    regenerate_native_class_header(ProjectRoot, PackageName, source_files(ProjectRoot)).
+
+-doc "`regenerate_native_class_header/2` when `Files`, the `.bt` files in `src/`, are known.".
+-spec regenerate_native_class_header(
+    string(), binary() | undefined, [beamtalk_workspace_project_files:found_file()]
+) -> boolean().
+regenerate_native_class_header(ProjectRoot, PackageName, Files) ->
     %% Union the source-AST-derived index (complete on a cold load)
     %% with the live registry (canonical module atoms on the warm path). The
     %% registry wins on conflict via the second arg to maps:merge/2.
-    SourceIndex = build_source_class_module_index(ProjectRoot, PackageName),
+    SourceIndex = build_source_class_module_index(ProjectRoot, PackageName, Files),
     RegistryIndex = beamtalk_repl_compiler:build_class_module_index(),
     Index = maps:merge(SourceIndex, RegistryIndex),
     IncludeDir = native_generated_include_dir(ProjectRoot),
@@ -373,36 +385,92 @@ the same best-effort contract the previous implementation had.
 """.
 -spec build_source_class_module_index(string(), binary() | undefined) ->
     #{binary() => binary()}.
-build_source_class_module_index(ProjectRoot, PackageName0) ->
-    case PackageName0 of
-        undefined ->
-            #{};
-        PackageName ->
-            SrcDir = filename:join(ProjectRoot, "src"),
-            BtFiles = beamtalk_workspace_project_files:find_bt_files(SrcDir),
-            lists:foldl(
-                fun(Path, Acc) -> index_bt_file(Path, SrcDir, PackageName, Acc) end,
-                #{},
-                BtFiles
-            )
+build_source_class_module_index(ProjectRoot, PackageName) ->
+    build_source_class_module_index(ProjectRoot, PackageName, source_files(ProjectRoot)).
+
+-spec source_files(string()) -> [beamtalk_workspace_project_files:found_file()].
+source_files(ProjectRoot) ->
+    #{files := Files} = beamtalk_workspace_project_files:scan(
+        filename:join(ProjectRoot, "src"), ".bt"
+    ),
+    Files.
+
+%% What a file adds to the index, with the version of the file that it was read from.
+-type indexed() :: {beamtalk_workspace_project_files:file_stamp(), binary(), [binary()]}.
+
+%% Only a file that changed since the last index is read and parsed (BT-7291).
+-spec build_source_class_module_index(
+    string(), binary() | undefined, [beamtalk_workspace_project_files:found_file()]
+) -> #{binary() => binary()}.
+build_source_class_module_index(_ProjectRoot, undefined, _Files) ->
+    #{};
+build_source_class_module_index(ProjectRoot, PackageName, Files) ->
+    SrcDir = filename:join(ProjectRoot, "src"),
+    Key = {SrcDir, PackageName},
+    Before = last_index(Key),
+    Indexed = [
+        {Path, Entry}
+     || #{path := Path} = File <- Files,
+        {ok, Entry} <- [index_bt_file(File, SrcDir, PackageName, Before)]
+    ],
+    HasTable = has_table(),
+    HasTable andalso ets:insert(?TABLE, {Key, maps:from_list(Indexed)}),
+    #{Class => Module || {_Path, {_Stamp, Module, Classes}} <- Indexed, Class <- Classes}.
+
+-doc """
+Create the table of the last index of each project's classes if it is not there. Its owner
+is the caller: `beamtalk_workspace_sup`. Without it every file is read each time.
+""".
+-spec ensure_table() -> ok.
+ensure_table() ->
+    case has_table() of
+        true ->
+            ok;
+        false ->
+            _ = ets:new(?TABLE, [named_table, public, set]),
+            ok
     end.
 
-%% Index one `src/**/*.bt` file's classes into `Acc` via the compiler port
-%% Best-effort: an unreadable file, an indexing failure, or a
-%% compiler-port transport failure is logged and skipped rather than failing
-%% the whole cold-load index.
--spec index_bt_file(string(), string(), binary(), #{binary() => binary()}) ->
-    #{binary() => binary()}.
-index_bt_file(Path, SrcDir, PackageName, Acc) ->
-    case file:read_file(Path) of
+-spec has_table() -> boolean().
+has_table() ->
+    ets:whereis(?TABLE) =/= undefined.
+
+-spec last_index({string(), binary()}) -> #{string() => indexed()}.
+last_index(Key) ->
+    case has_table() andalso ets:lookup(?TABLE, Key) of
+        [{_, Index}] -> Index;
+        _ -> #{}
+    end.
+
+%% One `src/**/*.bt` file's classes: as `Before` has them if the file is still that
+%% version, else via the compiler port. Best-effort: an unreadable file, an indexing
+%% failure, or a compiler-port transport failure is logged and skipped rather than failing
+%% the whole cold-load index, and tried again the next time.
+-spec index_bt_file(
+    beamtalk_workspace_project_files:found_file(), string(), binary(), #{string() => indexed()}
+) -> {ok, indexed()} | error.
+index_bt_file(#{path := Path, mtime := Mtime}, SrcDir, PackageName, Before) ->
+    maybe
+        #{Path := {Stamp, Module, Classes}} ?= Before,
+        Settled = beamtalk_workspace_project_files:settled_stamp(Stamp),
+        true ?= beamtalk_workspace_project_files:is_current(Path, Stamp, Mtime),
+        {ok, {Settled, Module, Classes}}
+    else
+        _ -> parse_bt_file(Path, Mtime, SrcDir, PackageName)
+    end.
+
+-spec parse_bt_file(string(), calendar:datetime(), string(), binary()) ->
+    {ok, indexed()} | error.
+parse_bt_file(Path, Mtime, SrcDir, PackageName) ->
+    case beamtalk_workspace_project_files:read_stamped(Path, Mtime) of
         {error, Reason} ->
             ?LOG_WARNING(
                 "build-source-class-module-index: could not read ~ts: ~p",
                 [Path, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
-            Acc;
-        {ok, Source} ->
+            error;
+        {ok, Source, Stamp} ->
             RelativePath = relative_bt_path(Path, SrcDir),
             case
                 beamtalk_compiler:build_class_module_index_in_source(
@@ -410,18 +478,14 @@ index_bt_file(Path, SrcDir, PackageName, Acc) ->
                 )
             of
                 {ok, ModuleName, Classes} ->
-                    lists:foldl(
-                        fun(ClassName, InnerAcc) -> InnerAcc#{ClassName => ModuleName} end,
-                        Acc,
-                        Classes
-                    );
+                    {ok, {Stamp, ModuleName, Classes}};
                 {error, Reason, Message} ->
                     ?LOG_WARNING(
                         "build-source-class-module-index: skipping ~ts (~p): ~ts",
                         [Path, Reason, Message],
                         #{domain => [beamtalk, runtime]}
                     ),
-                    Acc
+                    error
             end
     end.
 
@@ -436,8 +500,8 @@ re-derived here.
 """.
 -spec relative_bt_path(string(), string()) -> binary().
 relative_bt_path(Path, SrcDir) ->
-    AbsPath = filename:absname(Path),
-    AbsSrc = filename:absname(SrcDir),
+    AbsPath = beamtalk_source_path:absname(Path),
+    AbsSrc = beamtalk_source_path:absname(SrcDir),
     RelSegments =
         case beamtalk_workspace_file:relative_parts(AbsSrc, AbsPath) of
             {ok, Parts} ->

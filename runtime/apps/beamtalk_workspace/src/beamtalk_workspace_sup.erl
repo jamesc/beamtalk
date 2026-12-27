@@ -141,6 +141,7 @@ init(Config) ->
 
     %% Owned here, so a restarted child finds what the node has loaded.
     ok = beamtalk_workspace_dependency_sync:ensure_table(),
+    ok = beamtalk_workspace_native_build:ensure_table(),
 
     %% Set up file logging before children start (they may log during init).
     %% Workspace mode only — run and release modes create no workspace

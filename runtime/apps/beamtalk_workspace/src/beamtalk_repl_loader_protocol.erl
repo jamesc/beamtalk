@@ -26,6 +26,7 @@ single-site class paths share; the loader modules call into this module from
 
 -export([
     reload_protocol_fanout/3,
+    sources_with_files/0,
     has_users/1,
     uses_of/1,
     reload_users/3,
@@ -210,7 +211,10 @@ warning.
 reload_users_of_gone(Path, Load) ->
     Before = protocols_of_file(Path),
     Result = Load(),
-    case Before -- protocols_of_file(Path) of
+    %% With none before, none is gone: no need to look at every protocol's file again.
+    case Before =/= [] andalso Before -- protocols_of_file(Path) of
+        false ->
+            ok;
         [] ->
             ok;
         Gone ->
@@ -236,9 +240,17 @@ protocols_of_file(Path) ->
     File = beamtalk_repl_paths:project_file(Path),
     lists:usort([
         Name
-     || #{name := Name, path := P} <- beamtalk_workspace_meta:all_protocol_sources(),
-        beamtalk_repl_paths:project_file(P) =:= File
+     || {F, #{name := Name}} <- sources_with_files(), F =:= File
     ]).
+
+-doc """
+The stored source of every protocol that is from a file, each with the project's name for
+that file as it is now (`beamtalk_repl_paths:project_files/1`).
+""".
+-spec sources_with_files() -> [{file:filename(), beamtalk_workspace_meta:protocol_source()}].
+sources_with_files() ->
+    Sources = [S || #{path := _} = S <- beamtalk_workspace_meta:all_protocol_sources()],
+    lists:zip(beamtalk_repl_paths:project_files([P || #{path := P} <- Sources]), Sources).
 
 %% One protocol edit by name (`P >> sel =>`, `P removeSelector:`): it reads the
 %% source and fans out inside one edit of the single writer (BT-5775, BT-5954).

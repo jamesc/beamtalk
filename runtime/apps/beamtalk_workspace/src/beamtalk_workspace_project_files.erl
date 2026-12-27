@@ -12,18 +12,22 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048) as the leaf below `beam
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/file.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 -export([
+    scan/2,
+    erl_modules/3,
     find_bt_files/1,
-    left_out/1,
     find_erl_files/2,
     scan_bt_file/1,
     scan_bt_source/2,
     extract_bt_class_infos/1,
     get_file_mtime/1,
     file_stamp/1,
+    read_stamped/2,
     is_current/2,
+    is_current/3,
     settled_stamp/1
 ]).
 
@@ -37,66 +41,105 @@ while the file can still change without another time.
 -type file_stamp() :: calendar:datetime() | {recent, calendar:datetime(), binary()}.
 -export_type([file_stamp/0]).
 
+%% A file as `scan/2` finds it: its modification time, and whether its name is a link.
+-type found_file() :: #{path := string(), mtime := calendar:datetime(), is_link := boolean()}.
+-export_type([found_file/0]).
+
+-doc """
+The files below `Dir` whose names end in `Extension`, and the `.bt` and `.erl` files there
+that can't be used because their names, or their folders' names, are not valid UTF-8
+(BT-6867). Links are followed. A `Dir` that is not there has no files.
+
+Asks the file system once for each folder and each entry, twice for a link, and not through
+the node's file server (BT-7291). A caller that needs the time of a file, or whether it is a
+link, takes it from here.
+""".
+-spec scan(string(), string()) -> #{files := [found_file()], left_out := [binary()]}.
+scan(Dir, Extension) ->
+    DirBin = beamtalk_native_text:from_native(Dir),
+    {Files, LeftOut} =
+        case beamtalk_primitive:is_utf8(DirBin) of
+            true -> scan_dir(Dir, Extension, {[], []});
+            false -> {[], left_out(DirBin)}
+        end,
+    #{files => Files, left_out => LeftOut}.
+
+-spec scan_dir(string(), string(), Found) -> Found when Found :: {[found_file()], [binary()]}.
+scan_dir(Dir, Extension, Found) ->
+    case prim_file:list_dir_all(Dir) of
+        {ok, Names} ->
+            lists:foldl(
+                fun(Raw, {Files, LeftOut} = Acc) ->
+                    Name = beamtalk_native_text:from_native(Raw),
+                    case beamtalk_primitive:is_utf8(Name) of
+                        true ->
+                            scan_entry(filename:join(Dir, Raw), Extension, Acc);
+                        false ->
+                            Path = filename:join(beamtalk_native_text:from_native(Dir), Name),
+                            {Files, left_out(Path, Name) ++ LeftOut}
+                    end
+                end,
+                Found,
+                Names
+            );
+        {error, _} ->
+            Found
+    end.
+
+-spec scan_entry(string(), string(), Found) -> Found when
+    Found :: {[found_file()], [binary()]}.
+scan_entry(Path, Extension, Found) ->
+    case file:read_link_info(Path, [raw]) of
+        {ok, #file_info{type = symlink}} ->
+            case file:read_file_info(Path, [raw]) of
+                {ok, Info} -> scan_entry(Path, Info, true, Extension, Found);
+                {error, _} -> Found
+            end;
+        {ok, Info} ->
+            scan_entry(Path, Info, false, Extension, Found);
+        {error, _} ->
+            Found
+    end.
+
+-spec scan_entry(string(), file:file_info(), boolean(), string(), Found) -> Found when
+    Found :: {[found_file()], [binary()]}.
+scan_entry(Path, #file_info{type = directory}, _IsLink, Extension, Found) ->
+    scan_dir(Path, Extension, Found);
+scan_entry(Path, #file_info{type = regular, mtime = Mtime}, IsLink, Extension, Found) ->
+    case lists:suffix(Extension, Path) of
+        true ->
+            {Files, LeftOut} = Found,
+            {[#{path => Path, mtime => Mtime, is_link => IsLink} | Files], LeftOut};
+        false ->
+            Found
+    end;
+scan_entry(_Path, _Info, _IsLink, _Extension, Found) ->
+    Found.
+
 -doc "Recursively find all .bt files in a directory.".
 -spec find_bt_files(string()) -> [string()].
 find_bt_files(Dir) ->
-    case filelib:is_dir(Dir) of
-        false ->
-            [];
-        true ->
-            files_named(Dir, ".*\\.bt$")
-    end.
+    #{files := Files} = scan(Dir, ".bt"),
+    [Path || #{path := Path} <- Files].
 
--doc """
-The `.bt` and `.erl` files below `Dirs` whose names, or whose folders' names, are not
-valid UTF-8. `find_bt_files/1` and `find_erl_files/2` don't answer those (BT-6867).
-""".
--spec left_out([file:filename_all()]) -> [binary()].
-left_out(Dirs) ->
-    lists:sort(
-        lists:append([
-            left_out(Dir, beamtalk_primitive:is_utf8(Dir))
-         || Dir <- lists:map(fun beamtalk_native_text:from_native/1, Dirs)
-        ])
-    ).
-
-%% `file:list_dir/1` leaves a name that is not UTF-8 out by itself, except in a VM with
-%% Latin-1 file names.
--spec files_named(string(), string()) -> [string()].
-files_named(Dir, RegExp) ->
-    filelib:fold_files(
-        Dir,
-        RegExp,
-        true,
-        fun(File, Acc) ->
-            case beamtalk_primitive:is_utf8(beamtalk_native_text:from_native(File)) of
-                true -> [File | Acc];
-                false -> Acc
-            end
-        end,
-        []
-    ).
-
--spec left_out(binary(), boolean()) -> [binary()].
-left_out(Dir, Utf8) ->
-    case file:list_dir_all(Dir) of
+%% The `.bt` and `.erl` files in `Dir`, whose name isn't valid UTF-8, or at `Path`.
+-spec left_out(binary()) -> [binary()].
+left_out(Dir) ->
+    case prim_file:list_dir_all(Dir) of
         {ok, Names} ->
             lists:append([
-                left_out(
-                    filename:join(Dir, Name), Name, Utf8 andalso beamtalk_primitive:is_utf8(Name)
-                )
+                left_out(filename:join(Dir, Name), Name)
              || Raw <- Names, Name <- [beamtalk_native_text:from_native(Raw)]
             ]);
         {error, _} ->
             []
     end.
 
--spec left_out(binary(), binary(), boolean()) -> [binary()].
-left_out(Path, Name, Utf8) ->
+-spec left_out(binary(), binary()) -> [binary()].
+left_out(Path, Name) ->
     case lists:member(filename:extension(Name), [<<".bt">>, <<".erl">>]) of
-        true when Utf8 -> [];
         true -> [Path];
-        false -> left_out(Path, Utf8)
+        false -> left_out(Path)
     end.
 
 -doc """
@@ -114,23 +157,25 @@ Returns an empty list if the directory does not exist.
 """.
 -spec find_erl_files(string(), boolean()) -> [string()].
 find_erl_files(Dir, IncludeTests) ->
-    case filelib:is_dir(Dir) of
-        false ->
-            [];
-        true ->
-            AllErl0 = files_named(Dir, ".*\\.erl$"),
-            %% BT-5017: `save-native-source` stages its compile in a
-            %% `.bt-staging.*` directory under native/; a crash can leave one
-            %% behind and it is never a project module.
-            AllErl = [F || F <- AllErl0, not in_staging_dir(Dir, F)],
-            case IncludeTests of
-                true ->
-                    AllErl;
-                false ->
-                    TestPrefix = filename:join(Dir, "test") ++ "/",
-                    [F || F <- AllErl, not lists:prefix(TestPrefix, F)]
-            end
-    end.
+    #{files := Files} = scan(Dir, ".erl"),
+    [Path || #{path := Path} <- erl_modules(Dir, Files, IncludeTests)].
+
+-doc """
+Those of `Files`, the `.erl` files that `scan/2` found below `Dir`, that
+`find_erl_files/2` answers.
+""".
+-spec erl_modules(string(), [found_file()], boolean()) -> [found_file()].
+erl_modules(Dir, Files, IncludeTests) ->
+    TestPrefix = filename:join(Dir, "test") ++ "/",
+    [
+        File
+     || #{path := Path} = File <- Files,
+        %% BT-5017: `save-native-source` stages its compile in a
+        %% `.bt-staging.*` directory under native/; a crash can leave one
+        %% behind and it is never a project module.
+        not in_staging_dir(Dir, Path),
+        IncludeTests orelse not lists:prefix(TestPrefix, Path)
+    ].
 
 %% True iff `File` lies under a `.bt-staging.*` directory below `Dir`
 %% (`beamtalk_workspace_file:staging_dir_name/1`'s naming).
@@ -196,9 +241,9 @@ Returns {{0,0,0},{0,0,0}} if the file doesn't exist or can't be read.
 """.
 -spec get_file_mtime(string()) -> calendar:datetime().
 get_file_mtime(Path) ->
-    case filelib:last_modified(Path) of
-        0 -> {{0, 0, 0}, {0, 0, 0}};
-        Mtime -> Mtime
+    case file:read_file_info(Path, [raw]) of
+        {ok, #file_info{mtime = Mtime}} -> Mtime;
+        {error, _} -> {{0, 0, 0}, {0, 0, 0}}
     end.
 
 -doc "The stamp of the file at `Path`, to compare with `is_current/2` later.".
@@ -212,10 +257,30 @@ file_stamp(Path) ->
 
 -doc "Whether the file at `Path` is still the version that `Stamp` was taken of.".
 -spec is_current(string(), file_stamp()) -> boolean().
-is_current(Path, {recent, Mtime, Hash}) ->
-    get_file_mtime(Path) =:= Mtime andalso content_hash(Path) =:= Hash;
-is_current(Path, Mtime) ->
-    get_file_mtime(Path) =:= Mtime.
+is_current(Path, Stamp) ->
+    is_current(Path, Stamp, get_file_mtime(Path)).
+
+-doc "`is_current/2` of a file whose modification time was just found to be `Mtime`.".
+-spec is_current(string(), file_stamp(), calendar:datetime()) -> boolean().
+is_current(Path, {recent, Mtime, Hash}, Mtime) ->
+    content_hash(Path) =:= Hash;
+is_current(_Path, Stamp, Mtime) ->
+    Stamp =:= Mtime.
+
+-doc """
+The content of the file at `Path`, with the stamp of that version. `Mtime` is the time the
+file was just found to have; if it changed since, the stamp isn't current.
+""".
+-spec read_stamped(string(), calendar:datetime()) ->
+    {ok, binary(), file_stamp()} | {error, term()}.
+read_stamped(Path, Mtime) ->
+    %% Asked before the file is read: what is written later has another time.
+    IsRecent = is_recent(Mtime),
+    case file:read_file(Path, [raw]) of
+        {ok, Content} when IsRecent -> {ok, Content, {recent, Mtime, hash(Content)}};
+        {ok, Content} -> {ok, Content, Mtime};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 What to keep of `Stamp` once the file was found to be current: the time is enough from
@@ -237,7 +302,11 @@ is_recent(Mtime) ->
 
 -spec content_hash(string()) -> binary().
 content_hash(Path) ->
-    case file:read_file(Path) of
-        {ok, Content} -> crypto:hash(sha256, Content);
+    case file:read_file(Path, [raw]) of
+        {ok, Content} -> hash(Content);
         {error, _} -> <<>>
     end.
+
+-spec hash(binary()) -> binary().
+hash(Content) ->
+    crypto:hash(sha256, Content).
