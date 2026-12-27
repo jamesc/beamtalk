@@ -692,6 +692,21 @@ class JustfileBuildSources(unittest.TestCase):
             self.assertIn("build-erlang", self.reaches(name), name)
 
 
+class LiveLanes(unittest.TestCase):
+    """BT-7237: the ignored suites of `just coverage-rust` run side by side, none left out."""
+
+    def test_every_binary_is_in_one_lane(self):
+        ids = [*j.LIVE_LANES, "beamtalk-mcp::bin/beamtalk-mcp", "a-new-crate"]
+        lanes = j.live_lanes(ids)
+        self.assertEqual(sorted(i for lane in lanes for i in lane), sorted(ids))
+        self.assertEqual(lanes[-1], ["a-new-crate", "beamtalk-mcp::bin/beamtalk-mcp"])
+
+    def test_a_renamed_binary_is_reported(self):
+        with self.assertRaises(SystemExit) as raised:
+            j.live_lanes(["beamtalk-cli::cli"])
+        self.assertIn("beamtalk-cli::repl_protocol", str(raised.exception))
+
+
 class ArchiveMatchesRuntime(unittest.TestCase):
     """BT-6937: an archive packed at another commit than the runtime is named, not run."""
 

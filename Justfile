@@ -2488,7 +2488,10 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # `test-integration` already run them with `--test-threads=1` for exactly
 # this reason — running them at cargo's default parallelism alongside
 # everything else starves them of CPU/RAM and produces spurious
-# "Evaluation crashed: killed" failures. Forcing the *entire* workspace
+# "Evaluation crashed: killed" failures. Pass 2 (`coverage-live-suites` in
+# scripts/ci/just_recipes.py, BT-7237) therefore runs each binary with one test at a
+# time, and only whole binaries side by side, each lane with its own epmd. Forcing the
+# *entire* workspace
 # (beamtalk-core's ~5,300 tests included) single-threaded to accommodate
 # them would blow past the coverage job's time budget for no reason, so
 # the fast suites keep default parallelism in pass 1 and only the
@@ -2523,20 +2526,23 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # tests spawn nothing usable and contribute zero coverage for
 # beamtalk-cli/-lsp/-mcp — silently, since the drivers report a normal
 # "compiler/LSP/MCP not available" test failure, not a missing-binary error.
+# One `cargo build --workspace --bins` builds them all (BT-7237): `cargo llvm-cov run -p X`
+# for each selects the features of that package alone, so the shared crates were compiled
+# again for every one of them and once more for the tests. `show-env` gives the build the
+# instrumentation of `cargo llvm-cov`, so the passes find it up to date.
 [private]
 _coverage-rust-run-tests:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo llvm-cov clean --workspace
-    cargo llvm-cov run --no-report -p beamtalk-lsp --bin beamtalk-lsp -- --help > /dev/null 2>&1 || true
-    cargo llvm-cov run --no-report -p beamtalk-mcp --bin beamtalk-mcp -- --help > /dev/null 2>&1 || true
-    cargo llvm-cov run --no-report -p beamtalk-compiler-port --bin beamtalk-compiler-port -- --help > /dev/null 2>&1 || true
-    # The parity e2e drivers spawn the plain `beamtalk` binary next to their
-    # own test binary (see beamtalk_binary() in
-    # crates/beamtalk-parity-tests/src/pool.rs); force-build it instrumented
-    # too, so pass 2 never depends on which binaries pass 1 happened to
-    # materialize in the llvm-cov target dir.
-    cargo llvm-cov run --no-report -p beamtalk-cli --bin beamtalk -- --help > /dev/null 2>&1 || true
+    build_dir="$PWD/target/llvm-cov-target"
+    # Runs a command with the environment `cargo llvm-cov` gives the ones it starts.
+    instrumented() (
+        eval "$(cargo llvm-cov show-env --sh)"
+        export LLVM_PROFILE_FILE="$build_dir/beamtalk-%p-%4m.profraw"
+        "$@"
+    )
+    instrumented cargo build --workspace --bins --target-dir "$build_dir"
     if command -v cargo-nextest >/dev/null 2>&1; then
         cargo llvm-cov --no-report nextest --lib --bins --tests --workspace --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }})'
     else
@@ -2548,7 +2554,11 @@ _coverage-rust-run-tests:
     # coverage-erlang CI leg (`just coverage-all` → `coverage-e2e`) on its own
     # runner — handing the files across legs via artifacts would serialize the
     # legs (download-artifact has no wait/retry) and defeat the split.
-    cargo llvm-cov --no-report --lib --bins --tests --workspace -- --ignored --test-threads=1 {{coverage_rust_skip}}
+    if command -v cargo-nextest >/dev/null 2>&1; then
+        instrumented {{py}} -I scripts/ci/just_recipes.py coverage-live-suites --target-dir "$build_dir" --epmd-port 4390 -- {{coverage_rust_skip}}
+    else
+        cargo llvm-cov --no-report --lib --bins --tests --workspace -- --ignored --test-threads=1 {{coverage_rust_skip}}
+    fi
 
 # Generate Rust coverage (requires cargo-llvm-cov)
 coverage-rust: _coverage-rust-run-tests

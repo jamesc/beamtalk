@@ -13,6 +13,8 @@ check-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
 purge-cargo-cache, erlang-compile, hex-bridge, build-vscode, test-desktop,
 dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
 
+Also `coverage-live-suites` (BT-7237): the `--ignored` pass of `just coverage-rust*`, in lanes.
+
 Also `slow-cli` (BT-6049): checks the slow `beamtalk-cli` tier's test names against the archive.
 
 And the build-once recipes (BT-6089, ADR 0159 step B): `pack-build` and `unpack-build`
@@ -27,6 +29,7 @@ pull requests).
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -816,6 +819,64 @@ def cmd_run_archived(args):
     return 0
 
 
+# The binaries of the live suites that take minutes; `run_live_lanes` gives each its own lane.
+# Every other binary, a new one included, runs in the last lane.
+LIVE_LANES = ("beamtalk-cli::repl_protocol", "beamtalk-cli::cli")
+
+
+def live_lanes(ids):
+    """The binary ids split into lanes: one for each id of LIVE_LANES, then all the others."""
+    missing = [i for i in LIVE_LANES if i not in ids]
+    if missing:
+        sys.exit(f"❌ coverage-live-suites: no test binary {', '.join(missing)}; update LIVE_LANES")
+    return [[i] for i in LIVE_LANES] + [sorted(i for i in ids if i not in LIVE_LANES)]
+
+
+def cmd_coverage_live_suites(args):
+    """The `--ignored` suites of `just coverage-rust*`, which boot workspaces (BT-7237).
+
+    Each binary runs as `cargo test` would run it, one test at a time, because its tests share
+    a workspace. The binaries don't share one, so the lanes run side by side, each with an epmd
+    of its own (as the groups of `just ci`): node names of one lane never meet another's.
+    Every lane runs to its end; its output is printed when it is done. Needs the environment
+    of `cargo llvm-cov show-env`, so that listing the binaries finds them built.
+    """
+    cmd = ["cargo", "nextest", "list", "--workspace", "--lib", "--bins", "--tests",
+           "--target-dir", args.target_dir, "--list-type", "binaries-only", "--message-format", "json"]
+    proc = subprocess.run(resolve(cmd), stdout=subprocess.PIPE, encoding="utf-8", errors="replace", cwd=ROOT)
+    if proc.returncode != 0:
+        return proc.returncode
+    meta = subprocess.run(resolve(["cargo", "metadata", "--no-deps", "--format-version", "1"]),
+                          stdout=subprocess.PIPE, encoding="utf-8", check=True, cwd=ROOT)
+    dirs = {p["id"]: str(Path(p["manifest_path"]).parent) for p in json.loads(meta.stdout)["packages"]}
+    suites = {bid: {"path": b["binary-path"], "cwd": dirs[b["package-id"]]}
+              for bid, b in json.loads(proc.stdout)["rust-binaries"].items()}
+    flags = ["--ignored", "--test-threads=1", *args.libtest_args]
+
+    def lane(number, ids):
+        env = {**os.environ, "ERL_EPMD_PORT": str(args.epmd_port + number)}
+        start, text, failed = time.monotonic(), "", []
+        for bid in ids:
+            suite = suites[bid]
+            rc, output = capture([suite["path"], *flags], cwd=suite["cwd"],
+                                 env={**env, "CARGO_MANIFEST_DIR": suite["cwd"]})
+            text += f"     Running {bid}\n{output}"
+            if rc != 0:
+                failed.append(bid)
+        return text, failed, time.monotonic() - start
+
+    lanes = live_lanes(suites)
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(len(lanes)) as pool:
+        for done in concurrent.futures.as_completed(pool.submit(lane, n, ids) for n, ids in enumerate(lanes)):
+            text, lane_failed, seconds = done.result()
+            out(f"{text}── lane done in {seconds:.0f} s ──")
+            failed += lane_failed
+    if failed:
+        out(f"❌ live suites failed: {', '.join(sorted(failed))}")
+    return 1 if failed else 0
+
+
 def cmd_run_hermetic_home(args):
     """`run-test-hermetic-home` (BT-5035): the beamtalk-cli lib and bin tests, from the archive,
     with HOME at an empty directory; fails if anything was written under it.
@@ -1575,6 +1636,11 @@ def main(argv=None):
     s.add_argument("suite", choices=sorted(ARCHIVED))
     s.add_argument("--archive", required=True)
     s.set_defaults(fn=cmd_run_archived)
+    s = sub.add_parser("coverage-live-suites")
+    s.add_argument("--target-dir", required=True)
+    s.add_argument("--epmd-port", type=int, required=True)
+    s.add_argument("libtest_args", nargs="*")
+    s.set_defaults(fn=cmd_coverage_live_suites)
     s = sub.add_parser("run-hermetic-home")
     s.add_argument("--archive", required=True)
     s.set_defaults(fn=cmd_run_hermetic_home)
