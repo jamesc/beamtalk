@@ -63,9 +63,10 @@ RUN set -eux; \
 
 # bt_attach version tracks the repo VERSION (BT-2514). The build context is the
 # editors/liveview dir, so it is injected and written where mix.exs reads it
-# (../../VERSION, relative to mix.exs at /src/app/mix.exs).
-ARG VERSION=0.0.0
-RUN mkdir -p /src && printf '%s' "${VERSION}" > /src/VERSION
+# (../../VERSION, relative to the directory /src/app). No default: an image must
+# not be built without its version; mix.exs refuses a prod build that has none.
+ARG VERSION
+RUN printf '%s' "${VERSION:?pass --build-arg VERSION=<version>}" > /VERSION
 
 WORKDIR /src/app
 
