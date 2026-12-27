@@ -230,14 +230,16 @@ fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option
         .find(|dir| dir.join("beamtalk.toml").is_file())
 }
 
-/// Whether `file`, found below the directory `source_path` of a package, is in a
-/// clone or worktree that is no part of the package and has no package of its own
-/// (BT-7258): nobody asked to check that project.
+/// Whether `file`, found below the directory `source_path`, is in a clone or
+/// worktree below a package that is no part of it and has no package of its own
+/// (BT-7258): nobody asked to check that project. The package holds `source_path`
+/// or lies below it. Not so when `source_path` is in that clone itself.
 #[must_use]
 pub fn is_of_other_project(source_path: &Utf8Path, file: &Utf8Path) -> bool {
     file.parent()
         .is_some_and(|dir| find_package_root(dir).is_none())
-        && find_package_root(source_path).is_some()
+        && (nested_package_root(source_path, file).is_some()
+            || find_package_root(source_path).is_some())
 }
 
 /// Read and lint one native `.erl` file.
@@ -894,7 +896,7 @@ mod tests {
         ] {
             write(path);
         }
-        // Not in a package: every file below the directory, as before.
+        // In no package: every file below the directory, as before.
         assert_eq!(
             files(&root),
             ["src/a.bt", "src/clone/b.bt", "work/clone/lib/c.bt"]
@@ -903,6 +905,22 @@ mod tests {
         write("beamtalk.toml");
         assert_eq!(files(&root), ["src/a.bt", "src/clone/b.bt"]);
         assert_eq!(files(&root.join("work/clone")), ["work/clone/lib/c.bt"]);
+
+        // The same from a directory above the package, where a clone in no
+        // package is checked too.
+        write("above/app/beamtalk.toml");
+        write("above/app/src/d.bt");
+        write("above/app/clone/.git/HEAD");
+        write("above/app/clone/lib/e.bt");
+        write("above/loose/.git/HEAD");
+        write("above/loose/f.bt");
+        std::fs::remove_file(root.join("beamtalk.toml")).unwrap();
+        assert_eq!(
+            files(&root.join("above")),
+            ["above/app/src/d.bt", "above/loose/f.bt"]
+        );
+        std::fs::remove_dir_all(root.join("above")).unwrap();
+        write("beamtalk.toml");
 
         // A clone with a package of its own is checked as that package (BT-7096).
         write("work/clone/beamtalk.toml");
