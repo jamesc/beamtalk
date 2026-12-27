@@ -578,10 +578,10 @@ impl FileWalker {
     }
 }
 
-/// Whether the directory at canonical `dir`, below the walk root, holds a
-/// package other than the one at `package_root` that the walk started in
-/// (see [`FileWalker::skip_nested_packages`]). Always `false` without a
-/// `package_root`.
+/// Whether `dir`, below `package_root` and spelled like it, holds a package
+/// other than the one at `package_root` (see
+/// [`FileWalker::skip_nested_packages`] and [`is_project_source`]). Always
+/// `false` without a `package_root`.
 fn is_other_package(package_root: Option<&Path>, dir: Option<&Path>) -> bool {
     let (Some(package_root), Some(dir)) = (package_root, dir) else {
         return false;
@@ -599,7 +599,10 @@ fn is_other_package(package_root: Option<&Path>, dir: Option<&Path>) -> bool {
 /// - a package's `test/`, which only `beamtalk test` compiles. As source, a
 ///   dependency's tests would end up in the builds and releases that use it
 ///   (BT-7027);
-/// - clones and worktrees of other projects ([`is_in_other_repository`]).
+/// - clones and worktrees of other projects ([`is_in_other_repository`]);
+/// - other projects with a `beamtalk.toml` of their own, the same ones
+///   [`FileWalker::skip_nested_packages`] keeps `beamtalk test <dir>` and
+///   `beamtalk doc <dir>` out of (BT-7268).
 ///
 /// A directory without a `beamtalk.toml` has no such tests or other projects.
 #[must_use]
@@ -609,7 +612,15 @@ pub fn is_project_source(project_root: &Utf8Path, file: &Utf8Path) -> bool {
     let is_test = file.starts_with(project_root.join("test")) && is_package();
     let is_other = || {
         file.parent().is_some_and(|dir| {
-            is_in_other_repository(project_root.as_std_path(), dir.as_std_path()) && is_package()
+            let (root, dir) = (project_root.as_std_path(), dir.as_std_path());
+            let is_in_nested_package = || {
+                dir.starts_with(root)
+                    && dir
+                        .ancestors()
+                        .take_while(|dir| *dir != root)
+                        .any(|dir| is_other_package(Some(root), Some(dir)))
+            };
+            (is_in_other_repository(root, dir) || is_in_nested_package()) && is_package()
         })
     };
     !is_stub && !is_test && !is_other()
@@ -1412,5 +1423,46 @@ mod tests {
 
         std::fs::write(root.join("beamtalk.toml"), "").unwrap();
         assert_eq!(sources(), ["a.bt", "util/b.bt", "util/test/c.bt"]);
+    }
+
+    /// BT-7268: a package without `src/` is not built from a project kept in
+    /// a folder below it, with its own `beamtalk.toml`, unless that folder is
+    /// in one of the package's source directories.
+    #[test]
+    fn a_package_without_src_leaves_out_a_nested_project_bt_7268() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        for file in [
+            "a.bt",
+            "util/b.bt",
+            ".factory/other/beamtalk.toml",
+            ".factory/other/src/c.bt",
+            ".factory/other/d.bt",
+            "native/sub/beamtalk.toml",
+            "native/sub/e.bt",
+        ] {
+            write_file(&root.join(file), "");
+        }
+        let sources = || relative_names(root, &collect_project_source_files(root).unwrap());
+
+        // Not a package: nothing below it is another project.
+        assert_eq!(
+            sources(),
+            [
+                ".factory/other/d.bt",
+                ".factory/other/src/c.bt",
+                "a.bt",
+                "native/sub/e.bt",
+                "util/b.bt"
+            ]
+        );
+
+        write_file(&root.join("beamtalk.toml"), "");
+        assert_eq!(sources(), ["a.bt", "native/sub/e.bt", "util/b.bt"]);
+        assert!(!is_project_source(
+            root,
+            &root.join(".factory/other/src/c.bt")
+        ));
+        assert!(is_project_source(root, &root.join("util/b.bt")));
     }
 }
