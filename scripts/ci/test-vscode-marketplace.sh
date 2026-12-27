@@ -64,7 +64,9 @@ grep -q '^::notice::Marketplace publish is off (.*not set' <<<"${notice}" \
 
 # ─── The workflows ───────────────────────────────────────────────────────
 wf="${here}/../../.github/workflows"
-if out="$(python3 - "${wf}" <<'PY' 2>&1
+# In a file of its own: bash 3.2 (macOS) can't read a here-document with quotes like these
+# inside $(...). It stops with a syntax error there, and exits 0 after the EXIT trap.
+cat > "${tmp}/check.py" <<'PY'
 import pathlib, re, sys
 import yaml
 
@@ -118,7 +120,7 @@ if "needs.publish-vscode.result == 'success'" in nu or "needs.publish-vscode.res
 print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
-)"; then
+if out="$(python3 "${tmp}/check.py" "${wf}" 2>&1)"; then
     pass "workflows read VSCODE_MARKETPLACE only as a step env, and off works on the promote path"
 else
     fail "workflow use of VSCODE_MARKETPLACE:
