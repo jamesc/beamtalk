@@ -24,6 +24,7 @@ join_test_() ->
         fun joined_session_survives_first_leaving_and_notifies_peer/1,
         fun leaving_order_does_not_matter/1,
         fun unjoined_session_keeps_detach_behaviour/1,
+        fun a_gone_client_ends_only_its_own_eval_and_only_when_asked/1,
         fun busy_unjoined_session_refuses_second_eval/1,
         fun joined_session_queues_evals_in_arrival_order/1,
         fun queued_eval_of_a_departed_shell_is_skipped/1,
@@ -102,6 +103,9 @@ worker_of(Session) ->
     Worker.
 
 fake_worker(Session) ->
+    fake_worker(Session, self()).
+
+fake_worker(Session, Subscriber) ->
     Worker = spawn(fun() ->
         receive
             stop -> ok
@@ -110,7 +114,7 @@ fake_worker(Session) ->
     %% Monitored from inside the shell, as a real eval worker is, so its death
     %% reaches the shell's `DOWN` clause.
     beamtalk_test_repl:inject_shell_worker(
-        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, self()}
+        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, Subscriber}
     ),
     Worker.
 
@@ -197,6 +201,36 @@ unjoined_session_keeps_detach_behaviour(_) ->
         ?assert(is_process_alive(S)),
         ?assertMatch({ok, S}, beamtalk_session_table:lookup_alive(<<"j-5">>))
     end}.
+
+a_gone_client_ends_only_its_own_eval_and_only_when_asked(_) ->
+    {"interrupt_on_disconnect ends the eval of the client that asked, in a shared session too",
+        fun() ->
+            Run = fun(Id, Asks, Runner, Leaver, Leave) ->
+                S = new_session(Id),
+                Clients = #{agent => new_client(), person => new_client()},
+                [{ok, _} = beamtalk_repl_shell:join(S, C) || C <- maps:values(Clients)],
+                [
+                    ok = beamtalk_repl_shell:interrupt_on_disconnect(S, maps:get(agent, Clients))
+                 || Asks
+                ],
+                W = fake_worker(S, maps:get(Runner, Clients)),
+                Leave(S, maps:get(Leaver, Clients)),
+                beamtalk_test_wait:until(fun() ->
+                    beamtalk_repl_shell:connections(S) =:= {ok, 1}
+                end),
+                Alive = is_process_alive(W),
+                ?assertEqual(Alive, worker_of(S) =/= undefined),
+                ?assert(is_process_alive(S)),
+                Alive
+            end,
+            Lost = fun(_, C) -> disconnect(C) end,
+            Closed = fun(S, C) -> left = beamtalk_repl_shell:leave(S, C) end,
+            ?assertNot(Run(<<"j-5a">>, true, agent, agent, Lost)),
+            ?assertNot(Run(<<"j-5b">>, true, agent, agent, Closed)),
+            ?assert(Run(<<"j-5c">>, false, agent, agent, Lost)),
+            ?assert(Run(<<"j-5d">>, true, person, agent, Lost)),
+            ?assert(Run(<<"j-5e">>, true, person, person, Lost))
+        end}.
 
 busy_unjoined_session_refuses_second_eval(_) ->
     {"an unjoined session still answers eval_busy to a concurrent eval", fun() ->
