@@ -34,6 +34,7 @@ of abstract forms, or a parsed Core Erlang module (compile it with
     with_module/3,
     hold_load/0,
     finish_load/1,
+    without_generation/1,
     meta_forms/2,
     meta_module/2,
     load_value_class/2
@@ -158,6 +159,25 @@ finish_load({Name, OnLoad, Loader}) ->
     ok = beamtalk_test_wait:dead(Loader),
     ok = beamtalk_test_wait:caching(),
     unload(Name).
+
+-doc """
+Run `Fun` in the state after a hot upgrade from a version of `beamtalk_class_derived_cache`
+without a memo generation: there is none, and no class load has been counted. (With one counted,
+the first reader would have a generation made, at some time while `Fun` runs.)
+""".
+-spec without_generation(fun(() -> Result)) -> Result.
+without_generation(Fun) ->
+    ok = beamtalk_test_wait:caching(),
+    Keys = [{beamtalk_class_derived_cache, Name} || Name <- [memo_generation, loads]],
+    Held = [{Key, Value} || Key <- Keys, Value <- [persistent_term:get(Key, none)], Value =/= none],
+    lists:foreach(fun persistent_term:erase/1, Keys),
+    try
+        Fun()
+    after
+        lists:foreach(fun({Key, Value}) -> persistent_term:put(Key, Value) end, Held),
+        %% To a generation that nothing has been tagged with.
+        ok = beamtalk_class_derived_cache:invalidate()
+    end.
 
 -doc """
 Abstract forms for a module `Name` whose `'__beamtalk_meta'/0` returns the

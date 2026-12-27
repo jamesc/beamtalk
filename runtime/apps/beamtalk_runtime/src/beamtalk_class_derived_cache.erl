@@ -236,7 +236,8 @@ metadata has landed must never leave the old generation behind. `pause/0` and th
 process that ends a pause always put it themselves.
 
 After a hot code upgrade from a version without the key, `generation/0`
-answers `undefined` until the next `invalidate/0` creates it: memoise nothing,
+answers `undefined` until the next `invalidate/0` creates it, or the first `fetch`
+after this version has counted a class load (`resume/0`): memoise nothing,
 every send takes the slow path, and `fetch/2,3` and `fetch_cold/2,3` compute on
 every call (BT-6629, they used to be unaffected). A class load or reload, which
 is what an upgrade is followed by, creates it.

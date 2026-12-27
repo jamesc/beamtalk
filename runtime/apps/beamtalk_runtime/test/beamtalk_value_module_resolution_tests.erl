@@ -583,23 +583,19 @@ no_generation_memoises_nothing() ->
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     GenKey = ?DERIVED_CACHE_GEN_KEY,
     Ref = persistent_term:get(GenKey),
-    %% BT-6608: per-process memos are tagged with the memo generation, which
-    %% is also missing right after a hot upgrade from a version without it.
-    MemoGenKey = ?DERIVED_CACHE_GENERATION_KEY,
-    MemoGen = persistent_term:get(MemoGenKey),
     try
-        erase({beamtalk_primitive, tagged_class_dispatch, ?CLASS}),
-        persistent_term:erase(GenKey),
-        persistent_term:erase(MemoGenKey),
-        ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
-        ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
-        ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
-        ?assertEqual(undefined, memo(?CLASS))
+        %% BT-6608: per-process memos are tagged with the memo generation, which
+        %% is also missing right after a hot upgrade from a version without it.
+        beamtalk_test_module:without_generation(fun() ->
+            erase({beamtalk_primitive, tagged_class_dispatch, ?CLASS}),
+            persistent_term:erase(GenKey),
+            ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
+            ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
+            ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
+            ?assertEqual(undefined, memo(?CLASS))
+        end)
     after
         persistent_term:put(GenKey, Ref),
-        %% Put back the value it had, so the `invalidate/0` below moves it to
-        %% one no memo has ever been tagged with.
-        persistent_term:put(MemoGenKey, MemoGen),
         beamtalk_class_derived_cache:invalidate(),
         beamtalk_test_class:stop(Class)
     end.

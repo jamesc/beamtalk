@@ -156,9 +156,7 @@ no_generation_computes_every_time() ->
     %% The state after a hot upgrade from a version without the memo
     %% generation, until the next invalidate/0 creates it.
     Key = key(),
-    Gen = beamtalk_class_derived_cache:generation(),
-    try
-        persistent_term:erase(?DERIVED_CACHE_GENERATION_KEY),
+    beamtalk_test_module:without_generation(fun() ->
         ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
         ?assertEqual(b, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, b} end)),
         ?assertEqual(c, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, c} end)),
@@ -168,11 +166,9 @@ no_generation_computes_every_time() ->
         ),
         ?assertEqual(
             e, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, e} end, fun(_) -> true end)
-        )
-    after
-        persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen),
-        ok = beamtalk_class_derived_cache:invalidate()
-    end,
+        ),
+        ?assertEqual(undefined, beamtalk_class_derived_cache:generation())
+    end),
     %% Nothing was stored against the missing generation.
     ?assertEqual(f, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, f} end)).
 
