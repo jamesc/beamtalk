@@ -52,6 +52,7 @@ helpers called by that generated code: `wrap/1` and `matches_class/2`.
     wrap/1,
     wrap_raw/1,
     wrap_raw/2,
+    expired_block/1,
     ensure_wrapped/1,
     ensure_wrapped/2,
     ensure_wrapped/3,
@@ -566,8 +567,41 @@ wrap_raw(Reason, Context) when
     Message = located(Sel, Cls, <<"the operation timed out">>),
     Hint = <<"The operation did not complete within its time limit.">>,
     wrap_classified(classify_kind(Reason), Cls, Sel, Message, Hint, #{reason => Reason});
-%%% --- Fallback: unclassified ---------------------------------------------
+%% BT-7286
+wrap_raw({badfun, Fun} = Reason, Context) when is_function(Fun) ->
+    case expired_block(Fun) of
+        {ok, Message, Hint} ->
+            wrap_classified(classify_kind(Reason), 'Block', undefined, Message, Hint, #{
+                reason => Reason
+            });
+        none ->
+            wrap_unclassified(Reason, Context)
+    end;
 wrap_raw(Other, Context) ->
+    wrap_unclassified(Other, Context).
+
+-doc """
+The message and hint for a block that an evaluation on this node made and whose code is
+no longer loaded, because the name of its module was used again
+(`beamtalk_eval_module_pool`). `none` for any other fun.
+""".
+-spec expired_block(fun()) -> {ok, binary(), binary()} | none.
+expired_block(Fun) ->
+    {module, Module} = erlang:fun_info(Fun, module),
+    {pid, Maker} = erlang:fun_info(Fun, pid),
+    case beamtalk_module_name:repl_eval_index(Module) of
+        {ok, _} when is_pid(Maker), node(Maker) =/= node() ->
+            none;
+        {ok, _} ->
+            {ok, <<"this block comes from an old evaluation, whose code is no longer loaded">>,
+                <<"Evaluate the block again. To keep it for good, put its code in a method of a class.">>};
+        error ->
+            none
+    end.
+
+%%% --- Fallback: unclassified ---------------------------------------------
+-spec wrap_unclassified(term(), map()) -> map().
+wrap_unclassified(Other, Context) ->
     {Sel, Cls} = breadcrumb(Context),
     wrap_classified(
         classify_kind(Other),
