@@ -11,6 +11,9 @@
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
+%% Called in a peer node.
+-export([tables_of_a_class_change/0]).
+
 until_returns_ok_when_true_test() ->
     ?assertEqual(ok, beamtalk_test_wait:until(fun() -> true end, 100)).
 
@@ -108,6 +111,35 @@ registry_and_runtime_test() ->
     %% Idempotent.
     Teardown2 = beamtalk_test_boot:registry(),
     ?assertEqual(ok, Teardown2()).
+
+%% Without the runtime, a change of a class runs in its caller, which then owns each table that it
+%% has to make. A runtime that starts while that process lives takes the table as it is, and is
+%% without it once the process ends: no class can be loaded any more. So `registry/0` makes them all.
+%% In a node of its own, since here an earlier module may have made them.
+registry_leaves_no_class_table_to_a_test_process_test_() ->
+    {setup,
+        fun() ->
+            {ok, Peer, _Node} = peer:start_link(#{
+                connection => standard_io, args => ["-pa" | code:get_path()]
+            }),
+            Peer
+        end,
+        fun peer:stop/1, fun(Peer) ->
+            ?_assertEqual([], peer:call(Peer, ?MODULE, tables_of_a_class_change, []))
+        end}.
+
+%% The tables that a process owns after it has defined, changed, renamed and removed classes.
+tables_of_a_class_change() ->
+    _ = beamtalk_test_boot:registry(),
+    undefined = whereis(beamtalk_runtime_sup),
+    [Parent, Child, Renamed] = ['BtSupportParent', 'BtSupportChild', 'BtSupportRenamed'],
+    Parent = beamtalk_test_class:start(Parent, #{superclass => none}),
+    Child = beamtalk_test_class:start(Child, #{superclass => Parent}),
+    {ok, [x]} = beamtalk_class_registrar:update(Parent, #{superclass => none, fields => [x]}),
+    {ok, Renamed} = beamtalk_class_registrar:rename(Parent, Renamed),
+    ok = beamtalk_test_class:stop(Child),
+    ok = beamtalk_test_class:stop(Renamed),
+    [Table || Table <- ets:all(), ets:info(Table, owner) =:= self()].
 
 class_start_stop_wait_test() ->
     Teardown = beamtalk_test_boot:registry(),
