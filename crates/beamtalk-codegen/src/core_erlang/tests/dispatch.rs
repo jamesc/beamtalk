@@ -4631,46 +4631,28 @@ fn test_new_without_eligible_entry_falls_back_to_class_send() {
     );
 }
 
+/// Where a constructor runs, and whether a send may call it directly, are not
+/// facts of the class (ADR 0167 §4, ADR 0170): the metadata says only which
+/// constructors a user wrote.
 #[test]
-fn test_value_meta_bakes_direct_constructors() {
-    // end to end: a stateless Value subclass bakes its
-    // constructor verdicts into `__beamtalk_meta` — `new` (and `new:`,
-    // whose chain here is just the builtin-Value router) under
-    // `direct_constructors`. The keyword ctor is an ordinary class method
-    // (BT-4301: no `direct_class_methods` table is baked any more).
-    let src = "Value subclass: Pt\n  field: x = 0\n  field: y = 0\n";
-    let code = codegen_source(src);
-    assert_has(
-        "stateless Value must bake new/new: verdicts.",
-        &code,
-        &["'direct_constructors' => ['new', 'new:']"],
-    );
-    assert_lacks(
-        "no direct_class_methods table is baked (BT-4301).",
-        &code,
-        &["direct_class_methods"],
-    );
-    super::assert_compiles_through_erlc("test", &code);
-}
-
-/// BT-4132: an indirect Value subclass (here under the abstract stdlib
-/// `Collection`, whose chain has no user `new:`) bakes the same verdicts as a
-/// direct `Value subclass:`, and a `TestCase` subclass does too.
-#[test]
-fn test_indirect_value_meta_bakes_direct_constructors() {
-    let code = codegen_source("Collection subclass: MyBag\n  field: n = 0\n");
-    assert_has(
-        "an indirect Value subclass must bake new/new: verdicts.",
-        &code,
-        &["'direct_constructors' => ['new', 'new:']"],
-    );
-    super::assert_compiles_through_erlc("test", &code);
-    let test_case = codegen_source("TestCase subclass: MyTest\n  testOne => nil\n");
-    assert_has(
-        "a TestCase subclass is an indirect Value subclass.",
-        &test_case,
-        &["'direct_constructors' => ['new', 'new:']"],
-    );
+fn test_meta_carries_no_constructor_routing() {
+    for source in [
+        "Value subclass: Pt\n  field: x = 0\n  field: y = 0\n",
+        "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => x\n",
+        "Actor subclass: Srv\n  state: value = 0\n",
+    ] {
+        let code = codegen_source(source);
+        assert_lacks(
+            "no fact says where a constructor runs.",
+            &code,
+            &[
+                "direct_constructors",
+                "process_bound_class_selectors",
+                "direct_class_methods",
+            ],
+        );
+        super::assert_compiles_through_erlc("test", &code);
+    }
 }
 
 /// BT-4409: every class bakes its own `defines_user_class_new1` fact (the
@@ -4712,310 +4694,61 @@ fn test_meta_bakes_defines_user_class_new0() {
     );
 }
 
+/// A static `Tag new` calls the module's `new/0`, which calls the class's own
+/// class-side `new`, whatever that does: no proof is asked for. The class may
+/// be another file's.
 #[test]
-fn test_value_with_custom_new_omits_it_from_baked_constructors() {
-    // fail-closed: a user-defined class-side `new` removes only
-    // `new` from the baked verdicts.
-    let src = "Value subclass: Custom\n  field: x = 0\n\n  class new => self x: 41\n";
-    let code = codegen_source(src);
-    assert_lacks(
-        "custom `new` must not bake a direct `new` verdict.",
-        &code,
-        &["'direct_constructors' => ['new'"],
-    );
-}
-
-/// BT-4464: an explicit class-side `new` that is a plain FFI forward (the
-/// `Reference new` shape) bakes a direct `new` verdict, so a dynamic
-/// `Tag new` builds in the caller behind the BT-4409 guard, and the
-/// module's own static `Tag new` takes the guarded `Module:new()` call.
-#[test]
-fn test_explicit_ffi_class_new_bakes_direct_new() {
-    let src = "sealed Object subclass: Tag\n\n  class sealed new -> Tag => (Erlang erlang) make_ref\n\n  class fresh -> Tag => Tag new\n";
-    let code = codegen_source(src);
-    assert_has(
-        "an FFI-forward class `new` bakes a direct `new` verdict.",
-        &code,
-        &["'direct_constructors' => ['new']"],
-    );
-    assert_has(
-        "the module's own static `Tag new` uses the guarded constructor key.",
-        &code,
-        &["'Tag class static calls', ~{}~) of <~{{'bt@tag', 'new', 'Tag class'}"],
-    );
-    super::assert_compiles_through_erlc("test", &code);
-
-    // The verdict is sound only because `new/0` is the `class_new` delegate
-    // a dynamic `new` would call: pin that shape for
-    // both accepted bodies, so a change to `generate_delegating_new` cannot
-    // leave the verdict stale silently.
-    let native = codegen_source(
-        "Value subclass: Q native: beamtalk_queue\n\n  class sealed new -> Q => self delegate\n",
-    );
-    for (what, class, module) in [
-        ("FFI forward", "Tag", &code),
-        ("native `self delegate`", "Q", &native),
+fn test_own_class_new_is_called_through_new0() {
+    for body in [
+        "(Erlang erlang) make_ref",
+        "self basicNew",
+        "(Erlang ets) new: #tags options: #()",
     ] {
+        let code = codegen_source(&format!(
+            "sealed Object subclass: Tag\n\n  class sealed new => {body}\n\n  class fresh => Tag new\n"
+        ));
         assert_has(
-            &format!("{what}: bakes a direct `new` verdict"),
-            module,
-            &["'direct_constructors' => ['new']"],
+            body,
+            &code,
+            &[
+                "'Tag class static calls', ~{}~) of <~{{'bt@tag', 'new', 'Tag class'}",
+                "'new'/0 = fun () ->\n    call 'test':'class_new'({'$beamtalk_class', 'Tag'})",
+            ],
         );
-        assert_has(
-            &format!("{what}: `new/0` must delegate to `class_new/1`"),
-            module,
-            &[&format!(
-                "'new'/0 = fun () ->\n    call 'test':'class_new'({{'$beamtalk_class', '{class}'}})"
-            )],
-        );
+        super::assert_compiles_through_erlc("test", &code);
     }
-
-    // A body that sends to `self` is not called directly.
-    let basic = codegen_source("Object subclass: Tag\n\n  class new => self basicNew\n");
-    assert_lacks(
-        "`self basicNew` must not bake a direct `new` verdict.",
-        &basic,
-        &["'direct_constructors' => ['new'"],
+    let native = codegen_source(
+        "Value subclass: Q native: my_queue\n\n  class sealed new -> Q => self delegate\n",
+    );
+    assert_has(
+        "native `self delegate`",
+        &native,
+        &["'new'/0 = fun () ->\n    call 'test':'class_new'({'$beamtalk_class', 'Q'})"],
     );
 }
 
-/// BT-4475: an explicit class-side `new:` forwarding to one of the class's
-/// own in-caller class methods leaves `new:` out of the class's published
-/// `process_bound_class_selectors`, so a `new:` send takes the ADR 0142
-/// in-caller path; any other `new:` keeps the full list.
+/// The constructors that a user wrote with an argument, and `startLink`, are
+/// class methods: a static send is the guarded direct call of one, inherited or
+/// not. An abstract class refuses `new:`, so nothing is called directly.
 #[test]
-fn test_explicit_forwarding_class_new1_is_not_process_bound() {
-    let full = "'process_bound_class_selectors' => ['new', 'new:', ";
-    let without = "'process_bound_class_selectors' => ['new', 'startLink', ";
-    let code = codegen_source(
-        "Object subclass: Bag2\n\n  class withAll: xs => (Erlang lists) reverse: xs\n\n  class new: xs => self withAll: xs\n",
-    );
+fn test_user_constructors_are_guarded_class_calls() {
+    let maker = "Object subclass: Maker\n\n  class new: x => (Erlang ets) new: x options: #()\n\n  \
+                 class startLink => (Erlang my_server) start_link\n\n  \
+                 class one => Maker new: 1\n\n  class two => Maker startLink\n";
+    let code = codegen_source(maker);
     assert_has(
-        "a forwarding `new:` is not process-bound",
+        "a static send of a user's constructor",
         &code,
-        &[without],
+        &[
+            "'Maker class static calls', ~{}~) of <~{{'bt@maker', 'class_new:', 'Maker class'}",
+            "'Maker class static calls', ~{}~) of <~{{'bt@maker', 'class_startLink', 'Maker class'}",
+        ],
     );
-    assert_lacks("a forwarding `new:` is not process-bound", &code, &[full]);
     super::assert_compiles_through_erlc("test", &code);
-    let basic = codegen_source("Object subclass: Tag\n\n  class new: xs => self basicNew\n");
-    assert_has(
-        "`self basicNew` keeps `new:` process-bound",
-        &basic,
-        &[full],
+    let outline = codegen_source(
+        "abstract Object subclass: Outline\n\n  class new: x => x\n\n  class one => Outline new: 1\n",
     );
-}
-
-/// ADR 0167 §4: a class-side constructor leaves the class's published
-/// `process_bound_class_selectors` only when every call it makes is on the
-/// safe table, and `startLink` / `startLink:` follow the same rule as `new:`.
-#[test]
-fn test_unproven_constructors_stay_process_bound() {
-    let published = |source: &str| {
-        let code = codegen_source(source);
-        let list = code
-            .lines()
-            .find_map(|l| l.split("'process_bound_class_selectors' => [").nth(1))
-            .and_then(|rest| rest.split(']').next())
-            .expect("process_bound_class_selectors in meta")
-            .to_string();
-        ["new:", "startLink", "startLink:"]
-            .into_iter()
-            .filter(|s| list.split(", ").any(|entry| entry == format!("'{s}'")))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        published(
-            "Object subclass: Tag\n\n  class new: x => (Erlang lists) reverse: x\n\n  class startLink => (Erlang erlang) make_ref\n\n  class startLink: x => (Erlang lists) reverse: x\n",
-        ),
-        Vec::<&str>::new(),
-        "proven constructors run in the caller"
-    );
-    assert_eq!(
-        published(
-            "Object subclass: Tag\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class startLink: x => (Erlang my_native) start_link: x\n",
-        ),
-        ["new:", "startLink", "startLink:"],
-        "a call nobody has looked at goes to the constructor owner"
-    );
-}
-
-/// BT-4501: the compile-time rule and the published per-class list agree.
-/// For every stdlib class, `ClassHierarchy::runs_class_method_in_caller(c,
-/// "new:")` (read by block-escape analysis, `actor-state-abroad` and the
-/// class-method FFI lints, here through the generated builtin snapshot a
-/// referencing module sees) is `true` exactly when codegen leaves `new:` out
-/// of that class's `process_bound_class_selectors`.
-#[test]
-fn test_runs_class_method_in_caller_new1_agrees_with_published_list_over_stdlib() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
-    let dir = beamtalk_workspace::cargo_workspace_root!().join("stdlib/src");
-    let hierarchy = ClassHierarchy::with_builtins();
-    let mut in_caller = Vec::new();
-    let mut checked = 0;
-    for entry in std::fs::read_dir(&dir).expect("read stdlib/src") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().is_none_or(|e| e != "bt") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).expect("read stdlib source");
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-        let [class] = module.classes.as_slice() else {
-            continue;
-        };
-        let name = class.name.name.as_str();
-        let Ok(code) = crate::core_erlang::generate_module(
-            &module,
-            crate::core_erlang::CodegenOptions::new("test"),
-        ) else {
-            continue;
-        };
-        let list = code
-            .lines()
-            .find_map(|l| l.split("'process_bound_class_selectors' => [").nth(1))
-            .and_then(|rest| rest.split(']').next())
-            .unwrap_or_else(|| panic!("{name}: no process_bound_class_selectors in meta"));
-        let published_bound = list.split(", ").any(|s| s == "'new:'");
-        let rule = hierarchy.runs_class_method_in_caller(name, "new:");
-        assert_eq!(
-            rule,
-            !published_bound,
-            "{name}: runs_class_method_in_caller(\"new:\") = {rule}, but codegen {} `new:` \
-             from process_bound_class_selectors",
-            if published_bound { "keeps" } else { "omits" }
-        );
-        if rule {
-            in_caller.push(name.to_string());
-        }
-        checked += 1;
-    }
-    assert!(checked > 50, "expected to check the stdlib, got {checked}");
-    in_caller.sort();
-    assert_eq!(
-        in_caller,
-        ["Array", "AtomicCounter", "List", "Set", "Tuple"]
-    );
-}
-
-/// BT-4640: with the superclass in a sibling file, a caller file that only has
-/// the Pass 1 `ClassInfo`s (and, for the `add_external_superclasses` branch,
-/// just the superclass index) answers `runs_class_method_in_caller(c, "new:")`
-/// exactly as the defining module's codegen publishes
-/// `process_bound_class_selectors`.
-#[test]
-fn test_new1_verdict_agrees_across_files_with_sibling_parent() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
-    use std::collections::HashMap;
-    let parse = |src: &str| {
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-        beamtalk_core::source_analysis::parse(tokens).0
-    };
-    let fwd_src = "Base subclass: Fwd\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n";
-    let fwd = parse(fwd_src);
-    let published_bound = |code: &str| {
-        let list = code
-            .lines()
-            .find_map(|l| l.split("'process_bound_class_selectors' => [").nth(1))
-            .and_then(|rest| rest.split(']').next())
-            .expect("process_bound_class_selectors in meta");
-        list.split(", ").any(|s| s == "'new:'")
-    };
-    let index: HashMap<String, String> = HashMap::from([
-        ("Fwd".to_string(), "Base".to_string()),
-        ("Base".to_string(), "Object".to_string()),
-    ]);
-    let cases = [
-        ("Object subclass: Base\n", true),
-        ("Actor subclass: Base\n", false),
-        ("Value subclass: Base\n", true),
-    ];
-    for (base_src, with_infos_expected) in cases {
-        let base = parse(base_src);
-        for use_infos in [true, false] {
-            // Defining module's codegen.
-            let mut options = crate::core_erlang::CodegenOptions::new("test")
-                .with_class_superclass_index(index.clone());
-            if use_infos {
-                options = options.with_class_hierarchy(ClassHierarchy::extract_class_infos(&base));
-            }
-            let code = crate::core_erlang::generate_module(&fwd, options).expect("codegen");
-            let codegen_in_caller = !published_bound(&code);
-            // A sibling caller's view: its own module, plus the same injection.
-            let caller = parse("Object subclass: Caller\n");
-            let (mut h, _) = ClassHierarchy::build(&caller);
-            let mut infos = ClassHierarchy::extract_class_infos(&fwd);
-            if use_infos {
-                infos.extend(ClassHierarchy::extract_class_infos(&base));
-            }
-            h.add_from_beam_meta(infos);
-            h.add_external_superclasses(&index);
-            assert_eq!(
-                h.runs_class_method_in_caller("Fwd", "new:"),
-                codegen_in_caller,
-                "use_infos={use_infos}, base={base_src}"
-            );
-            if use_infos {
-                assert_eq!(codegen_in_caller, with_infos_expected, "{base_src}");
-            }
-        }
-    }
-}
-
-/// BT-4644: a superclass-index stub ancestor (`add_external_superclasses`)
-/// is a cross-file parent with an unknown surface, so neither codegen nor
-/// analysis treats the subclass's explicit `new:` as in-caller (ADR 0153
-/// removed the class-variable half of that doubt; the constructor chain rule
-/// still fails closed). Both must agree through the self-sufficient `generate_module`
-/// path with a sibling superclass known only from `class_superclass_index`.
-#[test]
-fn test_stub_ancestor_new1_is_process_bound_and_verdicts_agree() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
-    let src = "Sibling subclass: Kid\n  class new: xs => (Erlang lists) reverse: xs\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let mut index = std::collections::HashMap::new();
-    index.insert("Sibling".to_string(), "Object".to_string());
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("kid").with_class_superclass_index(index.clone()),
-    )
-    .expect("codegen");
-    let list = code
-        .lines()
-        .find_map(|l| l.split("'process_bound_class_selectors' => [").nth(1))
-        .and_then(|rest| rest.split(']').next())
-        .expect("process_bound_class_selectors in meta");
-    let published_bound = list.split(", ").any(|s| s == "'new:'");
-    assert!(
-        published_bound,
-        "stub ancestor must keep `new:` bound: {list}"
-    );
-
-    // Analysis side, as `generate_module` builds it: register `Kid`, inject
-    // the index stub, then ask about `Kid`.
-    let (built, _) = ClassHierarchy::build(&module);
-    let mut hierarchy = built;
-    let _ = hierarchy.add_external_superclasses(&index);
-    // An ordinary class method of the stub runs in the caller (ADR 0153).
-    assert!(hierarchy.runs_class_method_in_caller("Sibling", "foo"));
-    assert_eq!(
-        hierarchy.runs_class_method_in_caller("Kid", "new:"),
-        !published_bound,
-        "analysis and codegen must agree on Kid's new:"
-    );
-}
-
-#[test]
-fn test_actor_meta_omits_direct_constructors() {
-    // actor classes have no constructor anchor, so no key is
-    // baked at all (only eligible classes change).
-    let src = "Actor subclass: Srv\n  state: value = 0\n";
-    let code = codegen_source(src);
-    assert_lacks(
-        "actor modules must not bake a direct_constructors key.",
-        &code,
-        &["direct_constructors"],
-    );
+    assert_lacks("an abstract class", &outline, &["static_call_target"]);
 }
 
 #[test]

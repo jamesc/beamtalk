@@ -719,45 +719,20 @@ pub fn generate(module: &Module) -> Result<String> {
 }
 
 impl CoreErlangGenerator {
-    /// Computes `direct_call_eligible` and, from it, the compiled class's own
-    /// `own_direct_constructors` so the runtime's dynamic `class_send/3` shares
-    /// the constructor verdict via `__beamtalk_meta/0`.
+    /// Starts the module's `direct_call_eligible` table and records the compiled
+    /// class's own facts for `__beamtalk_meta/0`.
     fn set_direct_call_eligible(
         &mut self,
         hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
         module: &Module,
     ) {
         self.direct_call_eligible = DirectCallTable::lazy();
-        self.add_explicit_class_new_verdicts(hierarchy, module);
         if let Some(class) = module.classes.first() {
-            self.own_direct_constructors = self.own_direct_constructors_for(&class.name.name);
             self.own_stdlib_trait_methods = self.own_stdlib_trait_methods_for(hierarchy, class);
             self.own_overrides_collection_selector =
                 self.overrides_collection_selector_for(hierarchy, class);
             self.own_overrides_species_construction =
                 self.overrides_species_construction_for(hierarchy, class);
-            self.own_in_caller_constructors = hierarchy.in_caller_constructors_of(class);
-        }
-    }
-
-    /// BT-4464: mark `direct_new0` for each class compiled here whose own
-    /// explicit class-side `new` may build in the caller
-    /// (`ClassHierarchy::explicit_class_new_builds_in_caller`, which needs the
-    /// method body and so only answers for classes with their AST in hand).
-    /// The verdict reaches the class's baked `direct_constructors` (so a
-    /// dynamic `X new` from any module builds in the caller behind the
-    /// BT-4409 guard) and this module's own static `X new` sites.
-    fn add_explicit_class_new_verdicts(
-        &mut self,
-        hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
-        module: &Module,
-    ) {
-        for class in &module.classes {
-            if !hierarchy.explicit_class_new_builds_in_caller(class) {
-                continue;
-            }
-            self.direct_call_eligible
-                .mark_explicit_new0(class.name.name.to_string());
         }
     }
 
@@ -853,23 +828,6 @@ impl CoreErlangGenerator {
             })
     }
 
-    /// The class's own directly-callable constructors for `__beamtalk_meta`:
-    /// `new` and/or `new:`, in that order. Empty for classes with
-    /// none (and for native facades).
-    fn own_direct_constructors_for(&self, class_name: &str) -> Vec<String> {
-        let Some(info) = self.direct_call_info(class_name) else {
-            return Vec::new();
-        };
-        let mut own = Vec::new();
-        if info.direct_new0 {
-            own.push("new".to_string());
-        }
-        if info.direct_new1 {
-            own.push("new:".to_string());
-        }
-        own
-    }
-
     /// Computes the classes whose class methods may run in the caller (ADR
     /// 0142 §1), each compiled to a guarded direct call at static call sites
     /// (ADR 0142 §2), for every class of `hierarchy`.
@@ -913,18 +871,7 @@ impl CoreErlangGenerator {
             return None;
         }
         let hierarchy = self.class_hierarchy.as_ref()?;
-        let mut info = Self::direct_call_info_for(hierarchy, self, class_name);
-        if self.direct_call_eligible.is_explicit_new0(class_name) {
-            // BT-4464: the class's own explicit class-side `new` builds in the caller.
-            info.get_or_insert_with(|| DirectCallClassInfo {
-                module_name: EcoString::from(self.compiled_module_name(class_name)),
-                selectors: std::collections::HashSet::new(),
-                direct_new0: false,
-                direct_new1: false,
-            })
-            .direct_new0 = true;
-        }
-        let info = info.map(std::rc::Rc::new);
+        let info = Self::direct_call_info_for(hierarchy, self, class_name).map(std::rc::Rc::new);
         self.direct_call_eligible.remember(class_name, info.clone());
         info
     }
@@ -932,8 +879,7 @@ impl CoreErlangGenerator {
     /// The per-class eligibility rule behind [`Self::direct_call_info`].
     ///
     /// Eligibility is `ClassHierarchy::is_direct_call_eligible` in
-    /// `beamtalk-core` (the class defines the method, not a process-bound
-    /// selector); the class must also have
+    /// `beamtalk-core` (the class defines the method); the class must also have
     /// class methods or a direct constructor.
     fn direct_call_info_for(
         hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
@@ -945,7 +891,7 @@ impl CoreErlangGenerator {
         // Skip the method scan (but not the constructor rule below) for
         // method-less classes: a method-less Value still gets a direct `new/0`.
         for method in &class_info.class_methods {
-            // ADR 0142 §1: own method, not process-bound. The single rule
+            // ADR 0142 §1: own method. The single rule
             // shared with REPL codegen and the lints.
             if hierarchy.is_direct_call_eligible(class_name, &method.selector) {
                 selectors.insert(method.selector.to_string());
@@ -953,8 +899,8 @@ impl CoreErlangGenerator {
         }
         // Keyword constructors share the guarded direct `(ClassRef, args...)`
         // shape, so they join the selector set; `new`/`new:` need
-        // arity-specific emission/lookup and travel in dedicated flags instead
-        // (never in `selectors`).
+        // arity-specific emission/lookup and travel in dedicated flags instead.
+        // A `new:` that a user wrote is a class method like any other.
         let ctors = hierarchy.direct_constructors(class_name);
         if let Some(keyword) = &ctors.keyword {
             selectors.insert(keyword.to_string());

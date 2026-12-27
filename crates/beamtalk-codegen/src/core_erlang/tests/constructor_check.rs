@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0167 §4: the development check of a constructor that runs in the
-//! caller. It is around exactly those constructors, and code generated without
+//! ADR 0167 §4: the development check of a constructor. It is around `new`,
+//! `new:` and the generated `new` whose defaults run code, and code generated without
 //! [`CodegenOptions::with_constructor_check`] does not name it.
 
 use crate::core_erlang::{CodegenOptions, generate_module};
@@ -41,13 +41,14 @@ fn checked(source: &str) -> Vec<String> {
     selectors
 }
 
+/// Whatever they do: no proof is asked for.
 #[test]
-fn proven_constructors_are_checked() {
+fn new_and_new_with_an_argument_are_checked() {
     assert_eq!(
         checked(
-            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang lists) reverse: x\n\n  class startLink => (Erlang erlang) make_ref\n\n  class startLink: x => (Erlang lists) reverse: x\n",
+            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang my_native) open: x\n\n  class make => (Erlang erlang) make_ref\n",
         ),
-        ["new", "new:", "startLink", "startLink:"]
+        ["new", "new:"]
     );
 }
 
@@ -58,16 +59,6 @@ fn a_constructor_that_forwards_is_checked_but_not_the_method_it_calls() {
             "Object subclass: Tag\n\n  class withAll: xs => (Erlang lists) reverse: xs\n\n  class new: xs => self withAll: xs\n",
         ),
         ["new:"]
-    );
-}
-
-#[test]
-fn unproven_constructors_run_in_the_owner_and_are_not_checked() {
-    assert_eq!(
-        checked(
-            "Object subclass: Tag\n\n  class new => (Erlang my_native) open\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class make => (Erlang erlang) make_ref\n",
-        ),
-        Vec::<String>::new()
     );
 }
 

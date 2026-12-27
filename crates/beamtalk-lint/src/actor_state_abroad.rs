@@ -14,14 +14,13 @@
 //!
 //! - **writes.** A block that writes a field (`self.name := v`, `self
 //!   fieldAt: #name put: v` or `self clearField: #name`) and is passed to
-//!   `Timer`, to a send whose receiver is statically another actor, or to a
-//!   class-side method that is not direct-called, "raises
-//!   `actor_state_unreachable`".
+//!   `Timer`, or to a send whose receiver is statically another actor,
+//!   "raises `actor_state_unreachable`".
 //! - **reads.** A block that reads a `state:` field (`self.name` or `self
 //!   fieldAt: #name`), or probes with `self hasField:`, in the same
 //!   positions, "reads the values captured at creation". A synchronous call blocks the actor, so the capture is live
-//!   unless the callee keeps the block and runs it later: the actor and
-//!   class-method clauses say "may keep it". `Parallel all:`/`any:` always
+//!   unless the callee keeps the block and runs it later: the actor
+//!   clause says "may keep it". `Parallel all:`/`any:` always
 //!   blocks, so reads there are exempt outright.
 //! - **self-sends.** A block that makes a synchronous `self` send, directly
 //!   or through a local bound to `self` (a cast is fine, and so is a
@@ -39,16 +38,14 @@
 //! writes. A block that stays home never fires: self-sends and casts to `self`,
 //! inlined control flow, same-process collection operations, `on:do:`/`ensure:`
 //! and `Result tryDo:` (their receivers are `self`, the block, a local or a
-//! stdlib class), class methods that run in the caller (judged by
-//! [`ClassHierarchy::runs_class_method_in_caller`], ADR 0142 §1), and blocks
+//! stdlib class), class methods, which run in the caller, constructors
+//! included (ADR 0142 §1, ADR 0167 §4), and blocks
 //! that touch no field and send nothing to `self`.
 //!
 //! Differences from the former `class-state-abroad` lint this was modelled on
 //! (removed with class variables, ADR 0153): there is no stored/returned rule
-//! (ADR 0137: the lint sees only blocks passed directly to `Timer`, another
-//! actor or a class method); a send to the actor's *own* class's class-side
-//! method that runs in the class's constructor owner is abroad (that is not
-//! the actor process), like any other; and there is no transitive write
+//! (ADR 0137: the lint sees only blocks passed directly to `Timer` or another
+//! actor); and there is no transitive write
 //! analysis (a `self` send from an away block messages home, where its writes
 //! are kept — only direct field writes raise). Field reads, writes and
 //! `hasField:` probes are read off [`self_slot_accesses`], which is generic
@@ -333,8 +330,6 @@ enum AbroadShape {
     /// A send to statically another actor: runs the block in that actor's
     /// process.
     Actor { selector: String },
-    /// A class-side send that runs in the target class's constructor owner.
-    ClassMethod { target: String, selector: String },
 }
 
 impl AbroadShape {
@@ -356,9 +351,6 @@ impl AbroadShape {
             Self::Actor { selector } => format!(
                 "handed to another actor by '{selector}', which runs it outside {class}'s process"
             ),
-            Self::ClassMethod { target, selector } => {
-                format!("passed to '{target} {selector}', which runs it in {target}'s process")
-            }
         }
     }
 
@@ -368,9 +360,6 @@ impl AbroadShape {
         match self {
             Self::Actor { selector } => {
                 format!("handed to another actor by '{selector}', which may keep it")
-            }
-            Self::ClassMethod { target, selector } => {
-                format!("passed to '{target} {selector}', which may keep it")
             }
             Self::Spawned { .. } | Self::Forked { .. } | Self::Parallel { .. } => {
                 self.run_clause(class)
@@ -423,12 +412,6 @@ fn check_send(
     }
     // Shape B: a send to statically another actor.
     if let Some(shape) = ctx.actor_shape(receiver, sel, actors) {
-        for block in direct_blocks() {
-            check_block(ctx, block, &shape, false, report);
-        }
-    }
-    // Shape C: a class-side send that is not direct-called.
-    if let Some(shape) = ctx.class_side_shape(receiver, sel) {
         for block in direct_blocks() {
             check_block(ctx, block, &shape, false, report);
         }
@@ -534,64 +517,6 @@ impl ClassCtx<'_> {
             } => is_actor_spawn(self.hierarchy, inner, &spawn.name()).then(to_actor),
             _ => None,
         }
-    }
-
-    /// Shape C: a class-side send that runs in the target class's constructor owner.
-    /// The target is any user-defined class whose method does not run in the
-    /// caller — the actor's own class included: such a method runs in the
-    /// constructor owner, away from an instance method's actor process — reached
-    /// as a class reference or through `self class` / `super class`. A
-    /// stdlib class is stateless and its blocks run at home (`Result tryDo:`,
-    /// `Array`, ...; `Timer` and `Parallel` are Shape A, not this shape).
-    ///
-    /// A class reference asks `ClassHierarchy::class_reference_send_runs_in_caller`,
-    /// which a shadowed name never satisfies (BT-4283): one last-wins runtime
-    /// class that a reference reaches through the class registry, qualified
-    /// or not, so this hierarchy's single entry cannot say the block stays
-    /// home. `self class` is the running class itself.
-    fn class_side_shape(&self, receiver: &Expression, selector: &str) -> Option<AbroadShape> {
-        let (target, is_reference) = match receiver.unwrap_parens() {
-            Expression::ClassReference { name, package, .. }
-                if package.is_none() || self.hierarchy.is_shadowed_class(&name.name) =>
-            {
-                (name.name.as_str(), true)
-            }
-            Expression::MessageSend {
-                receiver: inner,
-                selector: class,
-                arguments,
-                ..
-            } if class.name() == "class"
-                && arguments.is_empty()
-                && (inner.is_self() || inner.is_super()) =>
-            {
-                (self.class_name, false)
-            }
-            _ => return None,
-        };
-        if ClassHierarchy::is_builtin_class(target) {
-            return None;
-        }
-        // A shadowed name's entry is only one of its rivals: whether it
-        // defines the method says nothing about the class that answers.
-        if !(is_reference && self.hierarchy.is_shadowed_class(target)) {
-            let method = self.hierarchy.find_class_method(target, selector)?;
-            if ClassHierarchy::is_builtin_class(method.defined_in.as_str()) {
-                return None;
-            }
-        }
-        // Runs in the caller (ADR 0142 §1, the one rule): the block stays home.
-        // Anything else runs in `target`'s process.
-        let runs_in_caller = if is_reference {
-            self.hierarchy
-                .class_reference_send_runs_in_caller(target, selector)
-        } else {
-            self.hierarchy.runs_class_method_in_caller(target, selector)
-        };
-        (!runs_in_caller).then(|| AbroadShape::ClassMethod {
-            target: target.to_string(),
-            selector: selector.to_string(),
-        })
     }
 }
 

@@ -37,10 +37,6 @@ pub(super) enum Escape {
     /// it in place (BT-3798: its receiver is statically not a `Dictionary`,
     /// or the lookup is not in a producer position).
     Lookup(EcoString),
-    /// An argument of a process-bound class-side selector (`new:`,
-    /// `startLink:`, ...), which can run in the class's constructor owner rather than the
-    /// caller's (ADR 0153). Every other class method runs in the caller.
-    ClassMethod(EcoString),
     /// An argument of an Erlang FFI send (`Erlang <module> <selector>`): the
     /// block is handed to Erlang as a plain fun (BT-3917).
     Ffi(EcoString, EcoString),
@@ -100,9 +96,6 @@ impl Escape {
                 "passed to `{selector}` where the compiler does not thread it (the receiver is \
                  not known to be a `Dictionary`, or the lookup is not where it is lowered in place)"
             ),
-            Self::ClassMethod(selector) => {
-                format!("passed to a class method (`{selector}`); it would run in another process")
-            }
             Self::Ffi(module, selector) => {
                 format!("passed to Erlang `{module}` `{selector}`, which calls it as a plain fun")
             }
@@ -158,10 +151,7 @@ impl Escape {
                 "send `{selector}` to the collection itself (`self.items {selector} [...]`), \
                  or return the new value from the block and assign it where it is called"
             ),
-            Self::Passed(selector)
-            | Self::Lookup(selector)
-            | Self::ClassMethod(selector)
-            | Self::Cascade(selector) => {
+            Self::Passed(selector) | Self::Lookup(selector) | Self::Cascade(selector) => {
                 format!(
                     "return the new value from the block and assign it where it is called: \
                      `{name} := ... {selector} [... {name} + 1]`"

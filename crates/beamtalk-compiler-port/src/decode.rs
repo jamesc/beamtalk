@@ -524,8 +524,7 @@ pub(crate) fn parse_class_info_from_meta_term(
         // A compiled module's surface is complete; only its field set can be
         // unknown here, when its metadata predates `fields` (see above).
         surface_incomplete: !fields_known,
-        // Not carried in BEAM metadata: conservatively none runs in the caller.
-        in_caller_constructors: Vec::new(),
+        // Not carried in BEAM metadata.
         resource_methods: Vec::new(),
         // BT-7120: from the module itself, so a REPL or workspace compile reads slots as a build does.
         slot_getters: map_get(m, "slot_getters")

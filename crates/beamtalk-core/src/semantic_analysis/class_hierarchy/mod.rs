@@ -290,8 +290,6 @@ impl ClassHierarchy {
                     is_native: false,
                     handle_scope: None,
                     surface_incomplete: false,
-                    // Synthetic: no `.bt` `new:` to inspect.
-                    in_caller_constructors: Vec::new(),
                     resource_methods: Vec::new(),
                     slot_getters: Vec::new(),
                     // Synthetic entry: no compiled module exists.
@@ -489,71 +487,12 @@ impl ClassHierarchy {
             }
         }
     }
-    /// Whether a send of the class-side `selector` to `class_name` runs in the
-    /// caller's process instead of the class's `gen_server`, however it is
-    /// reached (ADR 0142 §1). THE one rule, the static form of the runtime's
-    /// (`beamtalk_class_dispatch`'s in-caller owner memo); nothing keeps a
-    /// second copy. Since ADR 0153 removed class variables the chain plays no
-    /// part: the selector must not be process-bound
-    /// ([`ClassInfo::is_process_bound_class_selector`]). A class method named
-    /// `fieldAt:`, `hasField:` etc. is no exception: since BT-5155 the class
-    /// process no longer intercepts those selectors.
-    /// A class's own explicit constructor of the in-caller shape
-    /// ([`ClassInfo::in_caller_constructors`]) runs in the caller too, when its
-    /// chain allows it.
-    ///
-    /// `sealed` and `class sealed` play no part. The method may be inherited:
-    /// a dynamic send runs an inherited stateless method in the caller too
-    /// (BT-4300). The lints that ask where a class method runs
-    /// (`actor-state-abroad`, `class-method-process-resource`) and the
-    /// local-threading escape analysis read this (for a class *reference*
-    /// receiver, through [`Self::class_reference_send_runs_in_caller`], which
-    /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`] and
-    /// [`Self::inherited_direct_call_definer`], which add who defines the
-    /// method. Like every compile-time verdict it
-    /// describes the classes as compiled: an ADR 0084 runtime fun installed
-    /// later replaces the compiled method at run time, which the guard of
-    /// every static direct call re-checks (it turns the static call off). The
-    /// fun still runs in the caller unless the selector is process-bound
-    /// (ADR 0153 §5).
-    #[must_use]
-    pub fn runs_class_method_in_caller(&self, class_name: &str, selector: &str) -> bool {
-        if self.get_class(class_name).is_some_and(|c| {
-            c.in_caller_constructors
-                .iter()
-                .any(|own| own.as_str() == selector)
-        }) && self.constructor_chain_allows_in_caller(class_name)
-        {
-            // BT-4501: such a constructor is published out of
-            // `process_bound_class_selectors` (codegen), so it runs in the
-            // caller like any in-caller class method. The published shapes are
-            // chain-independent (BT-4640); the chain half is answered here
-            // against this hierarchy.
-            return true;
-        }
-        !ClassInfo::is_process_bound_class_selector(selector)
-    }
-
-    /// Whether a send of the class-side `selector` to the class *reference*
-    /// `class_name` (`Parser parse: ...`, `json@Parser parse: ...`) is known to
-    /// run in the caller: [`Self::runs_class_method_in_caller`], unless the
-    /// name is shadowed ([`Self::is_shadowed_class`], BT-4283). A shadowed
-    /// name is one last-wins runtime class, so this hierarchy's entry need not
-    /// be the class the send reaches, and codegen sends it dynamically: a
-    /// block passed to it may run in that class's constructor owner. Local threading's
-    /// passed-block escape and the `actor-state-abroad` lint ask this for a class
-    /// reference receiver; a `self class` receiver is the running class
-    /// itself and asks [`Self::runs_class_method_in_caller`] directly.
-    #[must_use]
-    pub fn class_reference_send_runs_in_caller(&self, class_name: &str, selector: &str) -> bool {
-        !self.is_shadowed_class(class_name)
-            && self.runs_class_method_in_caller(class_name, selector)
-    }
-
     /// Whether a static send of the class-side `selector` to the literal class
-    /// `class_name` compiles to the guarded direct call (ADR 0142 §2): the
-    /// method runs in the caller ([`Self::runs_class_method_in_caller`]) and
-    /// `class_name` itself defines it. For a method it inherits, see
+    /// `class_name` compiles to the guarded direct call of the class method
+    /// (ADR 0142 §2): `class_name` itself defines it. `new` never does: its
+    /// direct call is that of the module's `new/0`
+    /// ([`Self::direct_constructors`]). `new:` does when a user wrote it
+    /// ([`Self::defines_user_class_new1`]) and the class is concrete. For a method it inherits, see
     /// [`Self::inherited_direct_call_definer`].
     /// Module codegen's direct-call table (`compute_direct_call_eligible`) and
     /// REPL codegen (which reuses it) read this.
@@ -565,13 +504,30 @@ impl ClassHierarchy {
     pub fn is_direct_call_eligible(&self, class_name: &str, selector: &str) -> bool {
         self.get_class(class_name)
             .is_some_and(|class| class.class_methods.iter().any(|m| m.selector == selector))
-            && self.runs_class_method_in_caller(class_name, selector)
+            && self.may_call_class_method_directly(class_name, selector)
+    }
+
+    /// The part of [`Self::is_direct_call_eligible`] that the receiving class
+    /// decides whoever defines the method: the constructors have a rule of
+    /// their own, in the runtime as here (`beamtalk_class_dispatch`'s
+    /// `method_verdict/4`).
+    fn may_call_class_method_directly(&self, class_name: &str, selector: &str) -> bool {
+        match selector {
+            "new" => false,
+            "new:" => {
+                !crate::semantic_analysis::type_checker::well_known::WellKnownClass::Value
+                    .is(class_name)
+                    && self
+                        .get_class(class_name)
+                        .is_some_and(|class| !class.is_abstract)
+            }
+            _ => true,
+        }
     }
 
     /// The ancestor whose class method a static send of `selector` to the
     /// literal class `class_name` may call directly (BT-6690): the nearest one
-    /// that defines it, when `class_name` does not and the method runs in the
-    /// caller for both.
+    /// that defines it, when `class_name` does not and both allow it.
     ///
     /// `None` when the chain reaches an unknown superclass first (it could
     /// define the selector), and for a method of
@@ -589,7 +545,7 @@ impl ClassHierarchy {
             .as_str();
         (definer != class_name
             && !RUNTIME_ANSWERED_CLASSES.contains(&definer)
-            && self.runs_class_method_in_caller(class_name, selector)
+            && self.may_call_class_method_directly(class_name, selector)
             && self.is_direct_call_eligible(definer, selector))
         .then_some(definer)
     }
@@ -732,8 +688,6 @@ impl ClassHierarchy {
                         // whose chain includes it must never be classified
                         // ClosedComplete.
                         surface_incomplete: true,
-                        // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
-                        in_caller_constructors: Vec::new(),
                         resource_methods: Vec::new(),
                         slot_getters: Vec::new(),
                         // Stub: no compiled module is known.
