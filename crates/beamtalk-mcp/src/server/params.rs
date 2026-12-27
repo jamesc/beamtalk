@@ -441,6 +441,33 @@ pub struct SaveMethodParams {
         description = "Which side of the class to install the method on: \"instance\" (default) or \"class\" for a class-side method (the 'Counter class >> sel' form)."
     )]
     pub side: Option<MethodSide>,
+    /// The version of the method that the edit started from.
+    #[serde(default)]
+    #[schemars(
+        description = "The version of the method this edit started from, as 'read_method' or the last 'save_method' of it answered (\"none\" for a method that is new). When another version runs by now, because a person or another agent changed it, nothing is saved and the error says so. Without it the save replaces whatever runs."
+    )]
+    pub base_version: Option<String>,
+}
+
+/// Parameters for the `read_method` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadMethodParams {
+    /// Name of the class that defines the method.
+    #[schemars(
+        description = "Name of the Beamtalk class that defines the method (e.g. \"Counter\"). An inherited method is read from the class that defines it."
+    )]
+    pub class: String,
+    /// Method selector — accepted with or without a leading `#`.
+    #[schemars(
+        description = "Method selector to read (e.g. \"increment\", \"at:put:\", \"+\"). Accepted with or without a leading '#'."
+    )]
+    pub selector: String,
+    /// Which side of the class the method belongs to.
+    #[serde(default)]
+    #[schemars(
+        description = "Which side of the class to read: \"instance\" (default) or \"class\" for a class-side method."
+    )]
+    pub side: Option<MethodSide>,
 }
 
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).

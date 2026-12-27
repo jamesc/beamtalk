@@ -131,7 +131,8 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 | `save`, `admin` | Refused | Refused |
 | A file outside the project, with the agent's own tools | Refused | Refused |
 
-- **The question shows what will happen:** the code to be evaluated, or the edit as a difference to the method that runs now. The person answers *allow once*, *allow this kind for the rest of the turn* or *don't*, with an optional sentence that goes back to the agent. *Allow once* holds for that one call with exactly those arguments.
+- **The question shows what will happen:** the code to be evaluated, or the edit as a difference to the method that runs now. If it is too long for the panel, the panel says how much is hidden, and *allow* is offered only where all of it can be reached in the same place.
+- **Three answers:** *allow once*, for that one call with exactly those arguments; *allow this kind for the rest of the turn*, for the same tool; or *don't*, with an optional sentence that goes back to the agent. For a tool that evaluates code the second answer amounts to Auto for that turn, so its button says so: *allow all code for this turn*. Only tools known to edit, load, test or undo get the milder wording. A tool the front does not know gets the other.
 - **It is asked through Claude Code's own permission channel** (`--permission-prompt-tool stdio`), before the MCP call is made. `agents` hands the question to the front and takes the answer later. So nothing in the workspace waits for a person, neither `beamtalk-mcp`'s 30-second limit nor the workspace's one edit owner (ADR 0157), and the agent is not refused and then told to try again, which it did not do by itself in the trial ([evidence](0169-agent-trial-evidence.md) §2).
 - **The two modes differ only in what the front answers.** The agent is started the same way in both, so the mode can change in the middle of a turn. A change to Auto also answers a question that is open; a change to Ask holds from the next call on.
 - **Which tools only read is not a second list in the front.** Each tool of `beamtalk-mcp` already declares it. The front takes the list from the `beamtalk-mcp` it is going to start, and a test there holds each declaration to the classes in the operation table.
@@ -140,11 +141,11 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 
 In both modes the front starts `beamtalk-mcp --access read,change`. It holds no `save` and no `admin`, so `flush` and the Git operations are refused.
 
-**What the panel needs first.** The first three are the rest of Phase 2a (BT-7274), the fourth is built:
+**What the panel needs first.** The first two are the rest of Phase 2a (BT-7274), the others are built:
 
 1. Autoflush waits while a hosted agent's edits are pending.
 2. An evaluated `Workspace flush` is refused on a connection without `save`. Today it saves ([evidence](0169-agent-trial-evidence.md) §8).
-3. `beamtalk-mcp` sends the version an edit started from (Decision 4), so that its editing tools cannot silently overwrite the person's newer method. Code that the agent evaluates still can.
+3. `beamtalk-mcp` can send the version an edit started from (Decision 4), and then its editing tools do not overwrite the person's newer method. An agent that leaves it out, or that evaluates code, still can. In Ask the question shows the difference to what runs now.
 4. Everything an MCP connection does is recorded as an agent's, also a method it compiles by evaluating code. Otherwise undoing the agent's changes would miss it.
 
 **What a token still has to do.** *(provisional)* In the first version `beamtalk-mcp` reads the workspace's cookie itself, as it does for any agent, and names its own access; the agent chooses neither. Three things are missing. An entry cannot say which person or turn it belongs to. Between turns the connection still holds `change`. And on a front that several people use, nothing ties an agent to the one who started it. For these, the front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents it in place of the cookie, and the workspace takes author, person and turn from it, never from parameters. Between turns it allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again. This is bookkeeping, not proof: evaluated code runs in the workspace and can reach what keeps the tokens. A front that more than one person uses, or that is not on the person's own machine, must not offer an agent before this exists.
@@ -194,7 +195,7 @@ Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
 | The undo itself | Retires the entries it reverses and records no new one |
 
 - **Undo restores code, not state.** Money moved between accounts stays moved, and the screen says so.
-- **An edit made from an out-of-date copy is refused.** With two editors side by side this is routine. `save-method` takes an optional version of the method the edit started from (`base_version`), a value that every read and every save returns. The IDE always sends it, and `beamtalk-mcp` is to (Phase 2a). A mismatch is refused, and the screen shows what changed. This holds for editing operations; code that compiles a method itself sends no version.
+- **An edit made from an out-of-date copy is refused.** With two editors side by side this is routine. `save-method` takes an optional version of the method the edit started from (`base_version`), a value that every read and every save returns. The IDE always sends it. `beamtalk-mcp` answers it from `read_method` and takes it in `save_method`; an agent that leaves it out still replaces what runs, and is told so. Requiring it comes with the token (Phase 2c). A mismatch is refused, and the screen shows what changed. This holds for editing operations; code that compiles a method itself sends no version.
 - **An agent working through MCP from another program** has no turns. Its edits are marked as an agent's and can be undone as a set by where they start in the ChangeLog. That includes what it changes by evaluating code, such as `Account compile:source:`.
 - **A large change is sorted by how much thought it needs, not by file:** what to read first, identical edits shown once with a check that nothing else changed, and tests. Only what the IDE has verified is shown as "checked". What the agent says it looked at and left alone is shown as the agent's statement.
 
@@ -393,7 +394,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
 | **5. Switch** | The checklist in Decision 8, then delete the old screens. | LiveView | Whole suite | M |
 
-**Where it stands** (2026-12-27): Phase 0 is done for Claude Code, 1 and 2b are built, and so is the first part of 2a: the classes, `--access`, `base_version` in the operation, marking an MCP connection's edits as an agent's, and the fixes for BT-6898, BT-6905 and BT-6912. The rest of 2a is BT-7274, 3a is BT-7277. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
+**Where it stands** (2026-12-27): Phase 0 is done for Claude Code, 1 and 2b are built, and so is the first part of 2a: the classes, `--access`, `base_version` in the operation and in `beamtalk-mcp`, marking an MCP connection's edits as an agent's, and the fixes for BT-6898, BT-6905 and BT-6912. The rest of 2a is BT-7274, 3a is BT-7277. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
 
 ## Migration Path
 
