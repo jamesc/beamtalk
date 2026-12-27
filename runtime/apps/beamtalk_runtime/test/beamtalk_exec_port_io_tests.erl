@@ -220,21 +220,51 @@ receive_exit(Port, ChildId, Timeout) ->
     end.
 
 %%% ============================================================================
-%%% replace_file/2 (BT-6379)
+%%% replace_file/3 (BT-6379)
 %%% ============================================================================
 
-%% A helper from before the mode refuses the option with status 2. That, and a
-%% helper that cannot run, means that nothing was tried; a helper that ended
-%% early may have replaced the file.
-replace_answer_tells_not_tried_from_unknown_test() ->
-    Helper = unicode:characters_to_binary(beamtalk_exec_port:find_exec_binary()),
-    Unknown = beamtalk_exec_port:run(Helper, [<<"--no-such-mode=x">>], #{timeout => 5000}),
-    ?assertMatch({ok, 2, _, _}, Unknown),
-    ?assertMatch({error, {no_helper, _}}, beamtalk_exec_port:replace_answer(Unknown)),
+%% One helper replaces file after file; a file that fails does not end it.
+one_helper_replaces_several_files_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6379_replace"),
+    try
+        Path = fun(Name) -> unicode:characters_to_binary(filename:join(Dir, Name)) end,
+        Names = ["a", "b", "c"],
+        [ok = file:write_file(Path(N), <<"old">>) || N <- Names],
+        [ok = file:write_file(Path("new-" ++ N), N) || N <- Names],
+        Answers = beamtalk_exec_port:with_replacer(fun(Replacer) ->
+            [
+                beamtalk_exec_port:replace_file(Replacer, Path(From), Path(To))
+             || {From, To} <- [{"new-a", "a"}, {"missing", "b"}, {"new-c", "c"}]
+            ]
+        end),
+        ?assertEqual([ok, {error, enoent}, ok], Answers),
+        ?assertEqual(
+            [{ok, <<"a">>}, {ok, <<"old">>}, {ok, <<"c">>}],
+            [file:read_file(Path(N)) || N <- Names]
+        )
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+%% A helper from before the command refuses it. That, and no helper at all, means
+%% that nothing was tried; a helper that ended early may have replaced the file.
+replace_answers_tell_not_tried_from_unknown_test() ->
+    NoHelper = {no_helper, <<"gone">>},
+    ?assertEqual({error, NoHelper}, beamtalk_exec_port:replace_file(NoHelper, <<"a">>, <<"b">>)),
+    Port = make_ref(),
+    Await = fun(Messages, Timeout) ->
+        [self() ! {Port, M} || M <- Messages],
+        Deadline = erlang:monotonic_time(millisecond) + Timeout,
+        beamtalk_exec_port:await_replaced(Port, 2, Deadline)
+    end,
+    Data = fun(Event) -> {data, term_to_binary(Event)} end,
     ?assertEqual(
-        {error, {no_helper, <<"gone">>}},
-        beamtalk_exec_port:replace_answer({error, {no_helper, <<"gone">>}})
+        {error, {no_helper, <<"unknown command: replace">>}},
+        Await([Data({error, 2, replace, <<"unknown command: replace">>})], 1000)
     ),
-    ?assertEqual({error, etimedout}, beamtalk_exec_port:replace_answer({error, timeout})),
-    ?assertEqual({error, eio}, beamtalk_exec_port:replace_answer({error, <<"ended early">>})),
-    ?assertEqual({error, eio}, beamtalk_exec_port:replace_answer({ok, 1, <<"eio">>, <<>>})).
+    %% The late answer of an earlier file is not this one's.
+    ?assertEqual(
+        {error, exdev}, Await([Data({replaced, 1}), Data({replace_failed, 2, exdev})], 1000)
+    ),
+    ?assertEqual({error, eio}, Await([{exit_status, 1}], 1000)),
+    ?assertEqual({error, etimedout}, Await([], 0)).

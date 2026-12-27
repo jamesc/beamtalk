@@ -4185,7 +4185,7 @@
       {
         "selector": "rename:to:",
         "signature": "rename: from to: to",
-        "doc": "Rename or move a file or directory (class method).\n\nA symbolic link is moved itself; its target stays where it is.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
+        "doc": "Rename or move a file or directory (class method).\n\nA symbolic link is moved itself; its target stays where it is.\n\nAn existing file `to` is replaced in one step: another process sees the old\nfile or the new one, also when this node is killed. On Windows that takes\nthe `beamtalk-exec` helper that comes with Beamtalk, and some milliseconds\nto start it. Without the helper the log has a warning, and a node that is\nkilled at that moment can leave no file `to`, with the old one beside it\nas `erl-<hex>-<hex>.tmp`.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
         "class_side": true
       },
       {

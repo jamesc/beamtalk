@@ -1,8 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! `--replace-from FROM --replace-to TO` mode: move one file over another in
-//! one step.
+//! The `replace` command: move one file over another in one step.
 //!
 //! **DDD Context:** Runtime
 //!
@@ -11,12 +10,8 @@
 //! then deletes the first. A process killed in between leaves that file in the
 //! user's `src/` (BT-6379). [`std::fs::rename`] asks Windows to replace the
 //! file, so there is no third file, whatever characters the names have.
-//!
-//! The exit status is 0 on success. On failure it is 1, both files are as they
-//! were, and stdout holds the name of the POSIX error, as `file:rename/2`
-//! answers it.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 /// Move `from` over `to`, which may exist. Never copies: files on two volumes
@@ -57,7 +52,7 @@ fn replace_read_only(from: &Path, to: &Path) -> Option<io::Result<()>> {
 }
 
 /// The POSIX name of `error`, one of the few that a caller tells apart.
-fn posix_name(error: &io::Error) -> &'static str {
+pub(crate) fn posix_name(error: &io::Error) -> &'static str {
     /// `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`: another program
     /// has the file open. OTP calls both `eacces`.
     const IN_USE: [i32; 2] = [32, 33];
@@ -68,18 +63,6 @@ fn posix_name(error: &io::Error) -> &'static str {
         _ if cfg!(windows) && error.raw_os_error().is_some_and(|c| IN_USE.contains(&c)) => "eacces",
         _ => "eio",
     }
-}
-
-/// Run the mode, then exit.
-pub(crate) fn run(from: &Path, to: &Path) -> ! {
-    let code = match replace(from, to) {
-        Ok(()) => 0,
-        Err(error) => {
-            let _ = io::stdout().write_all(posix_name(&error).as_bytes());
-            1
-        }
-    };
-    std::process::exit(code);
 }
 
 #[cfg(test)]

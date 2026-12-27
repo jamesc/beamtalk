@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_file_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 EUnit tests for beamtalk_file module.
@@ -926,6 +927,73 @@ rename_to_file_test() ->
     after
         file:delete(Src),
         file:delete(Dst)
+    end.
+
+%% BT-6379: over an existing file it leaves that one file, and on Windows it does
+%% not call `file:rename/2`, whose third file stays behind when the node is killed.
+rename_over_existing_file_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6379_rename"),
+    Src = filename:join(Dir, "new.txt"),
+    Dst = filename:join(Dir, "caf\x{E9} 100%PATH%&b.txt"),
+    ok = file:write_file(Src, <<"new">>),
+    ok = file:write_file(Dst, <<"old">>),
+    try
+        {Result, Renames} = beamtalk_test_trace:calls_during(
+            fun() ->
+                beamtalk_file:rename(
+                    beamtalk_native_text:from_native(Src), beamtalk_native_text:from_native(Dst)
+                )
+            end,
+            [{file, rename, 2}]
+        ),
+        ?assertMatch(#{'isOk' := true}, Result),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Dst)),
+        ?assertEqual({ok, [filename:basename(Dst)]}, file:list_dir(Dir)),
+        ?assertEqual(
+            case os:type() of
+                {win32, _} -> 0;
+                _ -> 1
+            end,
+            length(Renames)
+        )
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+%% What `rename:to:` does on Windows for a file on another volume, on every
+%% platform: it is copied beside the destination, which is then replaced.
+rename_over_a_file_on_another_volume_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6379_volumes"),
+    Src = filename:join(Dir, "new.txt"),
+    Dst = filename:join(Dir, "old.txt"),
+    Old = {{2020, 1, 2}, {3, 4, 6}},
+    ok = file:write_file(Src, <<"new">>),
+    %% Windows does not delete a read-only file as it is. The mode comes first,
+    %% since setting it changes the time.
+    ok = file:change_mode(Src, 8#444),
+    ok = file:change_time(Src, Old),
+    ok = file:write_file(Dst, <<"old">>),
+    try
+        ?assertEqual(ok, beamtalk_file_replace:replace_from_other_volume(Src, Dst)),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Dst)),
+        ?assertEqual(Old, filelib:last_modified(Dst)),
+        ?assertEqual({ok, ["old.txt"]}, file:list_dir(Dir)),
+        ?assertEqual(
+            {error, enoent}, beamtalk_file_replace:replace_from_other_volume(Src, Dst)
+        ),
+        %% The replace fails after the copy: `Src` stays and the copy goes.
+        ok = file:write_file(Src, <<"newer">>),
+        ok = file:change_mode(Src, 8#444),
+        NoFile = filename:join(Dir, "dir"),
+        ok = file:make_dir(NoFile),
+        ?assertMatch(
+            {error, _}, beamtalk_file_replace:replace_from_other_volume(Src, NoFile)
+        ),
+        ?assertEqual({ok, <<"newer">>}, file:read_file(Src)),
+        {ok, Names} = file:list_dir(Dir),
+        ?assertEqual(["dir", "new.txt", "old.txt"], lists:sort(Names))
+    after
+        beamtalk_test_fs:rm_rf(Dir)
     end.
 
 rename_to_directory_test() ->

@@ -37,7 +37,7 @@ the one place the workspace syncs; its callers (flush, ChangeLog bodies,
 `metadata.json`, native saves) add no sync of their own.
 
 A leaf module: it calls only OTP and, on Windows, `beamtalk_file` to read a
-broken link and `beamtalk_exec_port` to replace a file.
+broken link and `beamtalk_file_replace` to replace a file.
 """.
 
 -include_lib("kernel/include/file.hrl").
@@ -60,7 +60,6 @@ broken link and `beamtalk_exec_port` to replace a file.
     sweep_stale_temps/1, sweep_stale_temps/2,
     sweep_stale_temps_in/1, sweep_stale_temps_in/2,
     sweep_stale_temps_tree/2,
-    replace_file/2,
     sweep_stale_staging_dirs/1
 ]).
 
@@ -69,8 +68,6 @@ broken link and `beamtalk_exec_port` to replace a file.
     case_insensitive_fs/1,
     parts_inside/4,
     root_folds/2,
-    replace_existing/2,
-    replace_without_helper/3,
     is_otp_swap_name/1,
     link_step/3,
     long_name/3,
@@ -712,7 +709,7 @@ atomic_write(Path, Data, ExpectedCurrent, Opts) ->
                         true -> ok;
                         false -> keep_mode(Path, Tmp)
                     end,
-                    case replace_file(Tmp, Path) of
+                    case beamtalk_file_replace:rename(Tmp, Path) of
                         ok ->
                             ok;
                         {error, RenameReason} ->
@@ -897,56 +894,6 @@ is_otp_swap_name("erl-" ++ Rest) ->
     end;
 is_otp_swap_name(_) ->
     false.
-
--doc """
-Rename `Tmp` over `Path`, so that a hard kill never leaves a scratch file
-beside `Path` (BT-6379).
-
-On POSIX and for a `Path` that does not exist yet this is `file:rename/2`. On
-Windows, OTP's `file:rename/2` over an existing file does not replace it: its
-`efile_rename` (`erts/emulator/nifs/win32/win_prim_file.c`) moves the old file
-to `erl-<pid>-<n>.tmp` in the destination's directory, moves the new one in,
-then deletes the scratch file. A process killed in between (Windows has no
-SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`, and for a
-moment there is no `Path`. So the `beamtalk-exec` helper replaces the file in
-one step there (`beamtalk_exec_port:replace_file/2`).
-
-Without that helper, or with one too old to do this, it is `file:rename/2`, with
-a warning in the log. An error of the helper is the answer: no other way is tried
-after it.
-""".
--spec replace_file(string(), string()) -> ok | {error, term()}.
-replace_file(Tmp, Path) ->
-    case os:type() of
-        {win32, _} ->
-            case filelib:is_regular(Path) of
-                true -> replace_existing(Tmp, Path);
-                false -> file:rename(Tmp, Path)
-            end;
-        _ ->
-            file:rename(Tmp, Path)
-    end.
-
--spec replace_existing(string(), string()) -> ok | {error, term()}.
-replace_existing(Tmp, Path) ->
-    From = beamtalk_native_text:from_native(Tmp),
-    To = beamtalk_native_text:from_native(Path),
-    case beamtalk_exec_port:replace_file(From, To) of
-        {error, {no_helper, Reason}} ->
-            replace_without_helper(Tmp, Path, Reason);
-        Result ->
-            Result
-    end.
-
-%% OTP's rename, for when the helper did not run.
--spec replace_without_helper(string(), string(), binary()) -> ok | {error, term()}.
-replace_without_helper(Tmp, Path, Reason) ->
-    ?LOG_WARNING("Replacing a file with OTP's rename, which is not one step on Windows", #{
-        file => beamtalk_native_text:from_native(Path),
-        no_helper => Reason,
-        domain => [beamtalk, runtime]
-    }),
-    file:rename(Tmp, Path).
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
 sweep(Dir, IsTemp, MaxAgeSeconds) ->

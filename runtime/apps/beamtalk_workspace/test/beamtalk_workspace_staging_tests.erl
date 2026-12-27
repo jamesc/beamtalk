@@ -361,7 +361,22 @@ start_keeps_a_scratch_file_that_may_be_the_only_copy_test() ->
         ?assertEqual(lists:sort([OnlyCopy, OnlyCopyBelow]), lists:sort(Kept)),
         {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
         unlink(Pid),
-        beamtalk_test_proc:stop(Pid),
+        %% `load-project` shows these until the user has dealt with the files.
+        try
+            [Both] = beamtalk_workspace_staging:kept_warnings(),
+            ?assertMatch({_, _}, binary:match(Both, <<"erl-1ab0-1.tmp">>)),
+            ?assertMatch({_, _}, binary:match(Both, <<"erl-1ab0-2.tmp">>)),
+            ok = file:rename(OnlyCopyBelow, OnlyCopyBelow ++ ".bt"),
+            [One] = beamtalk_workspace_staging:kept_warnings(),
+            ?assertEqual(nomatch, binary:match(One, <<"erl-1ab0-2.tmp">>)),
+            ok = file:rename(OnlyCopy, OnlyCopy ++ ".bt"),
+            ?assertEqual([], beamtalk_workspace_staging:kept_warnings()),
+            ok = file:rename(OnlyCopy ++ ".bt", OnlyCopy),
+            ok = file:rename(OnlyCopyBelow ++ ".bt", OnlyCopyBelow)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end,
+        ?assertEqual([], beamtalk_workspace_staging:kept_warnings()),
         ?assertEqual({ok, <<"TEXT">>}, file:read_file(OnlyCopy)),
         ?assertEqual({ok, <<"text">>}, file:read_file(OnlyCopyBelow)),
         ?assertEqual(["a.bt", "deep", "erl-1ab0-1.tmp"], file_names(Src))
@@ -411,7 +426,7 @@ replace_existing_answers_the_helpers_error_test() ->
         ok = file:write_file(Path, <<"old">>),
         {Result, Renames} = beamtalk_test_trace:calls_during(
             fun() ->
-                beamtalk_workspace_file:replace_existing(filename:join(Dir, "missing"), Path)
+                beamtalk_file_replace:replace_existing(own, filename:join(Dir, "missing"), Path)
             end,
             [{file, rename, 2}]
         ),
@@ -429,7 +444,7 @@ replace_existing_replaces_a_file_that_is_being_read_test() ->
         ok = file:write_file(New, <<"new">>),
         {ok, Reader} = file:open(Path, [read, raw, binary]),
         try
-            ?assertEqual(ok, beamtalk_workspace_file:replace_existing(New, Path))
+            ?assertEqual(ok, beamtalk_file_replace:replace_existing(own, New, Path))
         after
             file:close(Reader)
         end,
@@ -444,7 +459,7 @@ replace_without_helper_test() ->
         New = filename:join(Dir, "new"),
         ok = file:write_file(Path, <<"old">>),
         ok = file:write_file(New, <<"new">>),
-        ?assertEqual(ok, beamtalk_workspace_file:replace_without_helper(New, Path, <<"test">>)),
+        ?assertEqual(ok, beamtalk_file_replace:replace_without_helper(New, Path, <<"test">>)),
         ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
         ?assertEqual(["a.bt"], file_names(Dir))
     end).

@@ -549,17 +549,23 @@ undo_of_half_a_rename_is_refused(#{project := Project} = Ctx) ->
      || Side <- [instance, class]
     ].
 
-%% Run `Fun` while `Module:Function/2` fails, for the path given as its second
+%% Run `Fun` while `Module:Function` fails, for the path given as its last
 %% argument or for `any`.
 with_failing(Module, Function, Target, Fun) ->
     ok = meck:new(Module, [passthrough]),
     try
-        ok = meck:expect(Module, Function, fun(A, B) ->
-            case Target =:= any orelse iolist_to_binary(B) =:= iolist_to_binary(Target) of
+        Answer = fun(Args, Path) ->
+            case Target =:= any orelse iolist_to_binary(Path) =:= iolist_to_binary(Target) of
                 true -> {error, enospc};
-                false -> meck:passthrough([A, B])
+                false -> meck:passthrough(Args)
             end
-        end),
+        end,
+        ok =
+            case Function of
+                %% The flush commits with a helper as the first argument.
+                commit -> meck:expect(Module, commit, fun(H, A, B) -> Answer([H, A, B], B) end);
+                _ -> meck:expect(Module, Function, fun(A, B) -> Answer([A, B], B) end)
+            end,
         Fun()
     after
         meck:unload(Module)
