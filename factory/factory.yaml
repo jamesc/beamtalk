@@ -37,10 +37,9 @@ blueprint:
           outputs: >-
             What is asked for, in your own words, and how to tell that it is done. Whether
             main has it already (with the commit), another issue or open pull request covers
-            it, or it is too large for one pull request. What is unclear. For the issue: its
-            number, and the status and labels it has and should have. If it is a duplicate:
+            it, or it is too large for one pull request. What is unclear. If it is a duplicate:
             the number and title of both issues, why they are the same, and what this one
-            says that the other doesn't.
+            says that the other doesn't. And the block with what to change on the issue.
           # Once one gate was answered, only those after it can still open.
           gates:
             duplicate:
@@ -66,18 +65,15 @@ blueprint:
             - stage: record
               when: >-
                 The task names an issue, and either it goes on or the owner said yes to the duplicate.
-        # Only this worker can write to Linear. It comes after the owner's answers.
+        # The service does this one, after the owner's answers. It tells look how the proposal has to be
+        # written, and marks a duplicate only if the owner said yes at that gate.
         record:
           worker: clerk
-          prompt: >-
-            Write to the task's issue in Linear. If the owner said yes to the duplicate, mark it as
-            a duplicate of the other issue and change nothing else. If not, set it to In Progress and
-            give it the labels that look proposed. If Linear refuses or can't be reached, say so and
-            stop.
-          inputs: What look proposed, and what the owner answered.
-          outputs: >-
-            The issue, and each thing you changed, from which value to which. Or what could not
-            be changed, with the error.
+          prompt: Set the status and the labels that look proposed, or mark the duplicate.
+          x-beamtalk:
+            issue:
+              proposal: look
+              duplicate: duplicate
           to: end
       to:
         - stage: end
@@ -115,8 +111,17 @@ blueprint:
         in full, each check with its result, and what is left open. What the owner said when
         asked about a push, word for word.
       start:
-        to: code
+        to: note
       stages:
+        # The service does this one: the plan and the owner's decisions become a comment on the issue. If
+        # the work comes back from verify or ship, it finds the comment there and changes nothing.
+        note:
+          worker: clerk
+          prompt: Write the plan to the task's issue.
+          x-beamtalk:
+            issue:
+              plan: plan
+          to: code
         code:
           worker: coder
           prompt: >-
@@ -194,12 +199,14 @@ blueprint:
       gates:
         merge:
           prompt: >-
-            CI and the review on GitHub were green when this was asked. Merge the pull request
-            and say so here. Or say what has to change.
+            CI and the review on GitHub were green when this was asked. Merge the pull request:
+            the task then ends by itself. Or say what has to change.
           outputs: That it was merged or dropped, or what has to change.
-          # Buttons in the inbox. What has to change is said in words.
+          # The service looks once a minute whether it is merged. The answer is a button in the inbox. What
+          # has to change is said in words.
           x-beamtalk:
-            answers: ["The pull request is merged.", "The pull request is dropped."]
+            whenMerged: end
+            answers: ["The pull request is dropped."]
       to:
         - stage: build
           when: Something has to change.

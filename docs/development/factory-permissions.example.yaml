@@ -44,16 +44,6 @@ workers:
       - git diff *
       - git show *
       - git blame *
-  # The only one that is given the key that can write to Linear. The first tool updates issues, the second
-  # reads them, as the first wants an issue's UUID; list no others. Linear's documentation doesn't name its
-  # tools: if one gets another name, `factory status` shows what was refused. `UpdateIssue` can change every
-  # field of every issue that the key reaches. That only status, labels and duplicates change is an
-  # instruction, no guarantee.
-  clerk:
-    level: read
-    tools:
-      - mcp__linear__UpdateIssue
-      - mcp__linear__RetrieveEntities
   # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
   # do whatever your user can, also outside the workspace and on the network.
   #
@@ -95,3 +85,11 @@ push:
     # `true` lets it run a CI job again, once, if the job failed before any of its own steps began. That
     # also needs write access to `Actions` for the token.
     rerun: false
+# Lets the service write to the task's issue in Linear: its status, its labels, that it is a duplicate once you
+# said yes to that, and one comment with the plan. Never its title, its description or another issue. No agent
+# is given this key, but as with the token above nothing stops code that the coder runs from reading it.
+issues:
+  linear:
+    token: LINEAR_WRITE_KEY
+    # Only issues of this team, such as BT-1234.
+    team: BT
