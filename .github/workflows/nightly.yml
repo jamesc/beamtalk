@@ -367,6 +367,11 @@ jobs:
         if: matrix.part == 'live'
         run: just run-test-repl-protocol
 
+      # The cache can hold the runtime of an older version, which the package check refuses.
+      - name: Build the Erlang runtime
+        if: matrix.part == 'dist'
+        run: just build-erlang
+
       - name: Build Rust (release)
         if: matrix.part == 'dist'
         run: cargo build --release --locked --quiet

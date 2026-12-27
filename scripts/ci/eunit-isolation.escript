@@ -102,7 +102,12 @@
 %% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
 %% job. `otp-window-runtime` builds first in its 20 minutes, so it can be cut off; the
 %% uploaded `node.log` then holds the output so far. Fewer groups (a machine with fewer cores) are larger and get more, up to 30.
-group_timeout_ms(Groups) -> min(30, max(12, 48 div Groups)) * 60000.
+%% Windows takes about three times as long as Linux.
+group_timeout_ms(Groups) ->
+    case os:type() of
+        {win32, _} -> 40;
+        _ -> min(30, max(12, 48 div Groups))
+    end * 60000.
 
 main(Args) ->
     {Mode, Opts} = parse_args(Args),
@@ -1101,9 +1106,11 @@ cmd(Exe, Args, Env) ->
 %% when that has come. `Sink` gets each piece of the output as it arrives.
 cmd(Exe, Args, Env, Cwd, Deadline, Sink) ->
     {Path, PathArgs} = executable(Exe),
+    %% `hide`: without it OTP starts the program on Windows with no console, where `chcp` in a
+    %% test's `cmd.exe` changes nothing. With it the node shares this one's, as under rebar3.
     Port = open_port(
         {spawn_executable, Path},
-        [exit_status, stderr_to_stdout, binary, {args, PathArgs ++ Args}, {env, Env}, {cd, Cwd}]
+        [exit_status, stderr_to_stdout, hide, binary, {args, PathArgs ++ Args}, {env, Env}, {cd, Cwd}]
     ),
     collect_port(Port, [], Deadline(), Deadline, Sink).
 
