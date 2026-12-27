@@ -6,9 +6,26 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 
 **Coming from 0.9?** Follow [Upgrading from 0.9 to 0.10](https://github.com/jamesc/beamtalk/blob/v0.10.0/docs/beamtalk-upgrading.md) too. Most of the edits you need are described there.
 
+## On Windows, look for a lost source file first
+
+This is only about Windows, and only about a project whose workspace was killed while it saved, for example by a crash or a shutdown. **Do it before you start 0.9.0 or 0.10.0 again in that project, also for the steps below.**
+
+These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` when a `Workspace flush` was cut off. In rare cases the source file itself is then missing, and that file is its only copy. The next start of 0.9.0 or 0.10.0 deletes it once it is 2 minutes old.
+
+1. Look for such files, in PowerShell in the project's folder:
+
+   ```powershell
+   Get-ChildItem src, test -Recurse -Filter erl-*.tmp
+   ```
+
+2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project.
+3. Compare each one with your sources. If the `.bt` file it belongs to is missing, rename it to that name. If the `.bt` file is there, the copy is an older version of it, and you can delete it.
+
+0.11 replaces a file in one step. It keeps an `erl-*.tmp` that may be the only copy, and names it in the workspace's log.
+
 ## The short version
 
-1. **Save your live edits, still with 0.10.0.** In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
+1. **Save your live edits, still with 0.10.0.** On Windows, [look for a lost source file](#on-windows-look-for-a-lost-source-file-first) before that. In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
 2. **Stop every workspace:** `beamtalk workspace list`, then `beamtalk workspace stop <id>` for each running one.
 3. **Install 0.11** ([Installation](beamtalk-installation.md)). If you unpack an archive yourself, as on Windows, delete the old folder first.
 4. **See everything that needs an edit:** `beamtalk check`. It goes through all files. `beamtalk build` stops at the first file with an error.
@@ -146,6 +163,10 @@ A registry version now means "at least this version, within the same series". A 
 ### `beamtalk publish` needs the registry
 
 It stops when it can't refresh the registry index. It used the cached copy before.
+
+### A package without `src/` that has git clones below it
+
+The `.bt` files of a git clone or worktree below such a package were compiled as part of it. They no longer are. To keep them in the package, move them to `src/` with the package's other sources, or add the clone as a submodule. In every package, `beamtalk lint .` now leaves out clones that have no `beamtalk.toml` of their own.
 
 ### `Result tryDo:` in an actor
 
