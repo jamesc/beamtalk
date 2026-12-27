@@ -8,7 +8,7 @@ repository:
 |---|---|---|---|
 | triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | coder, then the service | Code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
+| build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
 | ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
 
@@ -34,6 +34,11 @@ request.
   task is held. The factory never merges.
 - **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
   the task is held.
+
+**The code is checked before the coder starts.** The service runs `just check-tools`, `just build` and `just lint`
+once for each task, on code that nobody has changed yet. If one fails, this machine or `main` is the cause, not
+the coder's work: the task is held at once, and no agent looks for a mistake that isn't its own. See
+[what to do then](#if-a-task-is-held). Tasks that began before the definition had these checks go on without them.
 
 **`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
 the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
@@ -70,6 +75,15 @@ triage's output says what was not changed. If Linear can't be reached at all, or
   there can reach it, directly or through triage. That it changes only the status, the labels and the duplicate,
   and only on the task's issue, is an instruction and no guarantee: the tool can change other fields and
   other issues, too. The key sets the limit, so give it as little as step 4 says.
+- **Workspaces compile as CI does**, without cargo's incremental compilation. `factory/runners/checkout.yaml`
+  writes that into a `.cargo/config.toml` next to each clone, so your own checkouts keep yours. With incremental
+  compilation, a build after a merge of `main` ended with a linker error on macOS (`Undefined symbols`, names like
+  `_anon.….llvm.…`). The coder's builds and the service's checks have the same setting, or each would compile again
+  what the other has built. The price: after a change in `beamtalk-core` or `beamtalk-codegen` a build takes about
+  3 minutes longer (3.5 minutes instead of half a minute on 4 cores), and after one in `beamtalk-cli` 15 seconds longer. The first
+  build takes no longer, and a workspace needs less than half the space. A
+  workspace that was made before this still compiles incrementally. If a check fails there with that error, run
+  `cargo clean` in its `beamtalk`, then `factory retry <task>`.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
 - **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
@@ -79,11 +93,12 @@ triage's output says what was not changed. If Linear can't be reached at all, or
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#107](https://github.com/jamesc/beamtalk-factory/pull/107): an older one refuses this
-   definition, or if it is running, goes on with the one it had. The machine also needs what `just ci-changed` needs here, see
+   has to include [#135](https://github.com/jamesc/beamtalk-factory/pull/135), for the checks before the coder
+   starts: an older one refuses this definition, or if it is running, goes on with the one it had. The machine
+   also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
-   that installs it. Every task's `just ci-changed` starts with it and fails without them. If you use
+   that installs it. The service runs it in every task before the coder starts, and holds the task without them. If you use
    `mise`, each new workspace is trusted when it is made (`factory/runners/checkout.yaml`). One from
    before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
 
@@ -103,8 +118,9 @@ triage's output says what was not changed. If Linear can't be reached at all, or
    chmod 600 ~/.config/factory/permissions.yaml
    ```
 
-   The definition loads only if they let the service run `just ci-changed` for the coder. In the example
-   `just *` does. If you want to allow the coder less, keep an entry `just ci-changed`. A factory from
+   The definition loads only if they let the service run `just check-tools`, `just build`, `just lint` and
+   `just ci-changed` for the coder. In the example `just *` does. If you want to allow the coder less, keep an entry for
+   each of the four. A factory from
    before there were such checks says nothing and leaves them out, also the one for the pull request, so
    update it first.
 
@@ -155,8 +171,12 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
 
 ## If a task is held
 
-`factory status` gives the reason and what to do. Two of them, and what to do if `main` has the fix:
+`factory status` gives the reason and what to do. Some of them, and what to do if `main` has the fix:
 
+- **`the entry check … failed`, `before any agent began there`:** `just check-tools`, `just build` or `just lint` failed
+  on code that nobody has changed. The last lines it printed are on the task's page. If something on this machine is missing or
+  broken, mend it. If `main` is broken, wait for its fix and merge it as below. Then `factory retry <task>`
+  runs all three again, and the coder starts once they pass.
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
   stopped in its first turn. Triager and planner use `LINEAR_API_KEY`, the clerk `LINEAR_WRITE_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
   service and start it with the right one; the task then goes on by itself. This needs a beamtalk-factory with
