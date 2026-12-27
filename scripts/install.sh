@@ -641,17 +641,33 @@ MANIFEST_NAME=".beamtalk-installed"
 # PREFIX, and anything else in its directories, is untouched, so a shared
 # prefix such as /usr/local is safe.
 #
-# The swap is journalled: before a unit is replaced its old copy is moved into
-# $OLD and recorded; if any later step fails, rollback_swap undoes every unit
-# done so far (new copy out, old copy back) and only then deletes $OLD.
+# The swap is journalled: the old copy of a unit is kept in $OLD and recorded; if
+# any later step fails, rollback_swap undoes every unit done so far (new copy
+# out, old copy back) and only then deletes $OLD.
+#
+# A file (all of bin/) is there at every moment of a swap and of a rollback
+# (BT-7248), as a running beamtalk starts the others, such as beamtalk-exec: it
+# is replaced by one rename, over it. A directory (lib/beamtalk,
+# share/beamtalk) is still missing for a moment, between the rename of the old
+# one away and that of the new one in: a rename cannot replace a directory that
+# is not empty. Closing that gap takes versioned directories behind a link.
 rollback_swap() {
     echo "Error: install failed part-way; restoring the previous install."
     restore_failed=""
     if [ -f "${OLD}/journal" ]; then
         while IFS='|' read -r dest slot; do
-            rm -rf "${dest}"
-            if [ -e "${slot}" ] || [ -L "${slot}" ]; then
-                mv "${slot}" "${dest}" || restore_failed=1
+            if [ ! -L "${slot}" ] && [ "${dest}" -ef "${slot}" ]; then
+                # Not replaced yet, so still the old file under its two names,
+                # between which GNU mv refuses to rename.
+                continue
+            elif [ -e "${slot}" ] || [ -L "${slot}" ]; then
+                # A rename replaces a file by a file; anything else has to go first.
+                if [ -d "${dest}" ] || { [ -d "${slot}" ] && [ ! -L "${slot}" ]; }; then
+                    rm -rf "${dest}"
+                fi
+                move_over "${slot}" "${dest}" || restore_failed=1
+            else
+                rm -rf "${dest}"
             fi
         done < "${OLD}/journal"
     fi
@@ -663,21 +679,48 @@ rollback_swap() {
     exit 1
 }
 
-# install_unit SRC DEST: back DEST up into $OLD (journalled), then move SRC in.
+# move_over SRC DEST: rename SRC to DEST, over a file that is there. -f, as mv
+# otherwise asks about a read-only one. Windows does not replace a program that
+# runs, but lets it be renamed: there, and only there, the old one is then moved
+# out of the way first.
+move_over() {
+    if [ -e "$2" ] || [ -L "$2" ]; then
+        case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*)
+                mv -f "$1" "$2" 2>/dev/null && return 0
+                MOVED_N=$((${MOVED_N:-0} + 1))
+                mv "$2" "${OLD}/moved.${MOVED_N}" || return 1 ;;
+        esac
+    fi
+    mv -f "$1" "$2"
+}
+
+# install_unit SRC DEST: keep the old DEST in $OLD (journalled), then move SRC in.
 install_unit() {
     src="$1"; dest="$2"
     mkdir -p "$(dirname "${dest}")" || rollback_swap
     UNIT_N=$((UNIT_N + 1))
     slot="${OLD}/unit.${UNIT_N}"
     if [ -e "${dest}" ] || [ -L "${dest}" ]; then
-        mv "${dest}" "${slot}" || rollback_swap
+        # Also a link to a directory is moved away: mv would move SRC into it.
+        if [ -d "${src}" ] || [ -d "${dest}" ]; then
+            mv "${dest}" "${slot}" || rollback_swap
+        # A second name for the old file, or a copy where that is not possible.
+        # For a symbolic link always a copy (of the link): some `ln` follow it.
+        elif [ -L "${dest}" ] || ! ln "${dest}" "${slot}" 2>/dev/null; then
+            cp -pRP "${dest}" "${slot}" || rollback_swap
+        fi
     fi
     if ! printf '%s|%s\n' "${dest}" "${slot}" >> "${OLD}/journal"; then
-        # Not journalled, so rollback cannot restore it: put the old copy back.
-        if [ -e "${slot}" ] || [ -L "${slot}" ]; then mv "${slot}" "${dest}" || true; fi
+        # Not journalled, so rollback cannot restore it: put the old copy back
+        # if it was moved away.
+        if [ ! -e "${dest}" ] && [ ! -L "${dest}" ] \
+            && { [ -e "${slot}" ] || [ -L "${slot}" ]; }; then
+            mv "${slot}" "${dest}" || true
+        fi
         rollback_swap
     fi
-    mv "${src}" "${dest}" || rollback_swap
+    move_over "${src}" "${dest}" || rollback_swap
     printf '%s\n' "${dest#"${PREFIX}"/}" >> "${OLD}/manifest" || rollback_swap
 }
 
