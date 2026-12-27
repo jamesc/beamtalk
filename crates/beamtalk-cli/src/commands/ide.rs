@@ -39,6 +39,7 @@ use super::workspace::{self, cli::start_project_workspace};
 use crate::diagnostic::with_help;
 use source::{Archive, Ide};
 
+const DEFAULT_PORT: u16 = 4000;
 /// How long a started IDE may take until it reaches the workspace.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(200);
@@ -57,7 +58,7 @@ pub struct IdeArgs {
 
     /// Port of the IDE's page. If it is taken, a free one is used; 0 always
     /// takes a free one
-    #[arg(long, default_value_t = 4000)]
+    #[arg(long, default_value_t = DEFAULT_PORT)]
     port: u16,
 
     /// Print the address, but don't open the browser
@@ -291,10 +292,29 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
     }
     let address = address(front.port);
     outln!("The IDE for this workspace runs already: {address}");
+    let unused = unused_options(args, front.port);
+    if !unused.is_empty() {
+        errln!(
+            "⚠️  {} had no effect on it. Stop that IDE first to start one with other options.",
+            unused.join(" and ")
+        );
+    }
     if !args.no_browser {
         open_browser(env, &address);
     }
     Ok(())
+}
+
+/// The options that ask for another IDE than the one that runs on `port`.
+fn unused_options(args: &IdeArgs, port: u16) -> Vec<&'static str> {
+    let mut unused = Vec::new();
+    if args.ide_dir.is_some() {
+        unused.push("`--ide-dir`");
+    }
+    if ![DEFAULT_PORT, 0, port].contains(&args.port) {
+        unused.push("`--port`");
+    }
+    unused
 }
 
 /// The IDE this command started. Dropping it stops the IDE and removes its
@@ -538,6 +558,23 @@ mod tests {
         let wide = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         assert!(!is_free(wide.local_addr().unwrap().port()));
         assert!(is_free(0));
+    }
+
+    #[test]
+    fn options_that_a_running_ide_does_not_follow_are_named() {
+        let args = |port, ide_dir: Option<&str>| IdeArgs {
+            workspace: None,
+            port,
+            no_browser: true,
+            ide_dir: ide_dir.map(PathBuf::from),
+            download: false,
+        };
+        assert!(unused_options(&args(DEFAULT_PORT, None), 5000).is_empty());
+        assert!(unused_options(&args(5000, None), 5000).is_empty());
+        assert_eq!(
+            unused_options(&args(6000, Some("ide")), 5000),
+            ["`--ide-dir`", "`--port`"]
+        );
     }
 
     #[test]

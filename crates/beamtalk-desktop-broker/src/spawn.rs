@@ -224,6 +224,9 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
         beamtalk_process::erl::resolve_epmd_address(&beamtalk_process::erl::Env::from_process());
     vec![
         ("PORT".to_string(), config.port.to_string()),
+        // Empty counts as unset. One from the caller's shell would make the
+        // front expect `https://<host>` and refuse the page's own socket.
+        ("PHX_HOST".to_string(), String::new()),
         (
             port::PORT_FILE_ENV.to_string(),
             port_file.display().to_string(),
@@ -1098,6 +1101,7 @@ mod tests {
             env,
             vec![
                 ("PORT".to_string(), "0".to_string()),
+                ("PHX_HOST".to_string(), String::new()),
                 ("BT_ATTACH_PORT_FILE".to_string(), "front.port".to_string()),
                 ("BT_ATTACH_BIND_IP".to_string(), "127.0.0.1".to_string()),
                 ("BT_ATTACH_NODE_SUFFIX".to_string(), "abc123".to_string()),
