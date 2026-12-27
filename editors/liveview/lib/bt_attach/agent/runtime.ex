@@ -62,10 +62,6 @@ defmodule BtAttach.Agent.Runtime do
   @spec monitor() :: reference()
   def monitor, do: Process.monitor(@supervisor)
 
-  @doc "The running runtime, to monitor it from another process."
-  @spec whereis() :: pid() | atom()
-  def whereis, do: Process.whereis(@supervisor) || @supervisor
-
   @impl true
   def init(opts) do
     Logger.metadata(domain: [:beamtalk, :liveview])
@@ -134,10 +130,6 @@ defmodule BtAttach.Agent.Runtime do
 
   defp start_applications(installation) do
     # The runtime starts every subprocess through this program.
-    if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [nil, ""],
-      do: System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
-
-    # As the CLI does for the nodes it starts, so that the helper needn't be on PATH.
     if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [nil, ""],
       do: System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
 
