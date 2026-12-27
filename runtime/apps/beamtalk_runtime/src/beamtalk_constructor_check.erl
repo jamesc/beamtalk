@@ -137,7 +137,8 @@ new_ties([{links, Links0}, {monitors, Monitors0}], [{links, Links}, {monitors, M
 
 -spec new_tables(non_neg_integer(), non_neg_integer()) -> [tie()].
 new_tables(Before, Now) when Now > Before ->
-    [{table, {ets:info(Table, name), Table}} || Table <- owned_tables()];
+    %% By its id: a named table that is made again after a deletion is another one.
+    [{table, {ets:info(Table, name), ets:info(Table, id)}} || Table <- owned_tables()];
 new_tables(_Before, _Now) ->
     [].
 
