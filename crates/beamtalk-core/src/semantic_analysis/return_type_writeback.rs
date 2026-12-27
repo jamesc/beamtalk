@@ -204,25 +204,13 @@ pub fn clear_return_type_writeback_for_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic_analysis::ClassHierarchy;
-    use crate::test_helpers::test_support::parse_bt;
-
-    fn build_hierarchy(module: &Module) -> ClassHierarchy {
-        let (hierarchy, diagnostics) = ClassHierarchy::build(module);
-        assert!(
-            diagnostics
-                .iter()
-                .all(|d| d.severity != crate::source_analysis::Severity::Error),
-            "Hierarchy build produced errors: {diagnostics:?}"
-        );
-        hierarchy
-    }
+    use crate::test_helpers::test_support::{build_hierarchy_ok, parse_bt};
 
     #[test]
     fn writeback_sets_return_type_for_integer_method() {
         let src = "Object subclass: Foo\n  bar => 42";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
         apply_return_type_writeback(&mut module, &hierarchy, None);
         let return_type = &module.classes[0].methods[0].return_type;
         assert!(
@@ -235,7 +223,7 @@ mod tests {
     fn writeback_of_what_is_left_of_a_class_is_the_class() {
         let return_type = |param: &str| {
             let mut module = parse_bt(&format!("Object subclass: Foo\n  bar: s :: {param} => s"));
-            let hierarchy = build_hierarchy(&module);
+            let hierarchy = build_hierarchy_ok(&module);
             apply_return_type_writeback(&mut module, &hierarchy, None);
             module.classes[0].methods[0]
                 .return_type
@@ -250,7 +238,7 @@ mod tests {
     fn writeback_preserves_explicit_annotation() {
         let src = "Object subclass: Foo\n  bar -> Integer => 42";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
         let original = module.classes[0].methods[0].return_type.clone();
         assert!(
             original.is_some(),
@@ -268,7 +256,7 @@ mod tests {
         // A method whose body type cannot be statically resolved stays None
         let src = "Object subclass: Foo\n  bar: x => x doSomething";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
         apply_return_type_writeback(&mut module, &hierarchy, None);
         let return_type = &module.classes[0].methods[0].return_type;
         assert!(
@@ -288,7 +276,7 @@ mod tests {
 
         let src = "Object subclass: Foo\n  bar: x => Erlang lists reverse: x";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
 
         let mut registry = NativeTypeRegistry::new();
         registry.register_module(

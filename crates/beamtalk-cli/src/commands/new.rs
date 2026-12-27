@@ -6,11 +6,14 @@
 use beamtalk_core::semantic_analysis::ClassHierarchy;
 use beamtalk_core::unparse::format_source;
 use beamtalk_process::outln;
+use beamtalk_project::min_beamtalk::release;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
 
 use beamtalk_package::manifest::{format_name_error, validate_package_name};
+
+use super::build_stamp::current_beamtalk_version;
 
 /// Whether the project is a library or an application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +142,8 @@ fn create_project_structure(path: &Utf8Path, name: &str, kind: ProjectKind) -> R
 }
 
 fn write_beamtalk_toml(path: &Utf8Path, name: &str, kind: ProjectKind) -> Result<()> {
+    // The only Beamtalk this package is known to work with (BT-7249).
+    let min_beamtalk = release(current_beamtalk_version());
     let mut content = format!(
         r#"# Copyright 2026 {name} authors
 # SPDX-License-Identifier: Apache-2.0
@@ -146,6 +151,10 @@ fn write_beamtalk_toml(path: &Utf8Path, name: &str, kind: ProjectKind) -> Result
 [package]
 name = "{name}"
 version = "0.1.0"
+# The oldest Beamtalk that can build this package: at first, the one that made
+# it. Raise it when you use something newer. Lower it only after you have run
+# the tests with that older version.
+min-beamtalk = "{min_beamtalk}"
 "#
     );
 

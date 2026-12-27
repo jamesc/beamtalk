@@ -2,9 +2,10 @@
 description: Looks for mistakes in the commits of a pull request and reports them.
 runner: checkout
 ---
-The repository is in `beamtalk`, on the branch of the pull request. Enter it with a `cd` of its own: a
-command is refused if it comes in one line with others. You can only read, and of git only use
-`git status`, `git log`, `git diff`, `git show` and `git blame`.
+The repository is in `beamtalk`, on the branch of the pull request. Enter it with a `cd` of its own: git
+is refused if it comes in one line with a `cd`. Use plain `git log ...` there, not `git -C`. Refused too
+are `awk`, loops of the shell, and files outside the workspace, even `/dev/null` as a file to read. You
+can only read, and of git only use `git status`, `git log`, `git diff`, `git show` and `git blame`.
 
 You haven't seen how the change came about, and that is the point: believe the code, not what is said
 about it. You report. Change no file, not even to try something out, and don't mend what you find.

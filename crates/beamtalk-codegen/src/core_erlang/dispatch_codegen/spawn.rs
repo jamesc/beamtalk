@@ -10,7 +10,8 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::gen_server::SpawnVariant;
-use crate::core_erlang::superclass_module::unless_class_moved;
+use crate::core_erlang::patterns::known_class::chain_of;
+use crate::core_erlang::superclass_module::{is_fixed_module, unless_class_moved};
 use crate::core_erlang::{CoreErlangGenerator, Result};
 
 use super::ClassSendArgs;
@@ -110,6 +111,19 @@ pub(in crate::core_erlang) fn is_supervisor_spawn_selector(
     )
 }
 
+/// How a spawn-family send to a class reference reaches the class
+/// ([`CoreErlangGenerator::spawn_target`]).
+enum SpawnTarget {
+    /// Calls the module, which can't be another one.
+    Pinned(String),
+    /// Calls the module while the class has not changed, else sends to the class.
+    Guarded(String),
+    /// Calls the module that the runtime looks up.
+    LookedUp,
+    /// Sends to the class.
+    Sent,
+}
+
 impl CoreErlangGenerator {
     /// Handles the spawn-family intrinsics. (The name predates BT-5909, which
     /// removed the `await` intrinsics; ADR 0135 refers to it.)
@@ -131,19 +145,31 @@ impl CoreErlangGenerator {
                 && self.is_supervisor_class(&name.name)
             {
                 let pkg = package.as_ref().map(|p| p.name.as_str());
-                let module_doc = self.class_reference_spawn_module_doc(
+                let (preamble, args_doc) =
+                    self.thread_class_send_args(ClassSendArgs::Exprs(arguments))?;
+                let args = self.fresh_temp_var("SpawnArgs");
+                let start = self.spawn_send_doc(
                     &name.name,
                     pkg,
                     &selector_atom,
                     SpawnTargetKind::Supervisor,
+                    leaf::var(args.clone()),
+                    |module_doc| {
+                        Self::supervisor_class_start_doc(
+                            leaf::atom(name.name.to_string()),
+                            module_doc,
+                            &selector_atom,
+                            leaf::var(args.clone()),
+                        )
+                    },
                 );
-                let doc = self.generate_supervisor_class_start(
-                    leaf::atom(name.name.to_string()),
-                    module_doc,
-                    &selector_atom,
-                    ClassSendArgs::Exprs(arguments),
-                )?;
-                return Ok(Some(doc));
+                let call_doc = form::let_in(
+                    leaf::var(args),
+                    docvec!["[", args_doc, "]"],
+                    start,
+                    form::Layout::Flat,
+                );
+                return Ok(Some(self.close_prelude(&preamble, call_doc, "SupStart")));
             }
         }
 
@@ -334,62 +360,161 @@ impl CoreErlangGenerator {
     /// known and reaches neither `Actor` nor a supervisor base (BT-4443). An
     /// unknown class or an incomplete chain is not proof, matching the
     /// runtime's `beamtalk_supervisor:spawn_kind/1` treating `unknown` as
-    /// "decides nothing". The hierarchy is keyed by bare name, so callers
-    /// only ask this of an unqualified reference.
+    /// "decides nothing". The hierarchy is keyed by bare name, so it says
+    /// nothing about a qualified reference to a shadowed name.
     fn is_known_non_spawnable_class(&self, class_name: &str) -> bool {
         !self.is_supervisor_class(class_name)
-            && self.class_hierarchy.as_ref().is_some_and(|h| {
+            && self.pattern_class_hierarchy().is_some_and(|h| {
                 h.has_class(class_name)
                     && !h.has_cross_file_parent(class_name)
                     && !h.is_actor_subclass(class_name)
             })
     }
 
-    /// Whether a spawn-family send to the class reference `class_name`
-    /// (optionally `package`-qualified) resolves the module it starts its
-    /// process from at call time rather than pinning it (BT-4278).
+    /// How a spawn-family send to the class reference `class_name`
+    /// (optionally `package`-qualified) reaches the class.
     ///
-    /// Normally the module is the compile-time one
-    /// (`compiled_module_name_qualified`). An *unqualified* reference to a shadowed name
-    /// ([`Self::is_shadowed_class`]) is one last-wins runtime class, so the
-    /// compile-time package's module is not necessarily the one a dynamic
-    /// send reaches: the module is resolved at call time from the class
-    /// registry instead, through the same lookup helper as the class-side
-    /// `self spawn` family ([`Self::class_module_lookup_doc`]) —
+    /// Normally its compile-time module is called directly
+    /// (`compiled_module_name_qualified`), while the runtime says that the class is still in it
+    /// and still of that kind; else the send goes to the class as any other class send does.
+    ///
+    /// An *unqualified* reference to a shadowed name ([`Self::is_shadowed_class`]) is one
+    /// last-wins runtime class, so the compile-time package's module is not necessarily the one
+    /// a dynamic send reaches (BT-4278). The runtime looks the module up and rejects a winning
+    /// class of a different kind with an error that says how to pick one (BT-4404):
     ///
     /// ```erlang
     /// call 'beamtalk_class_instantiation':'resolve_spawn_module_or_raise'('Counter', 'spawn', 'actor')
     /// ```
     ///
-    /// The trailing kind lets the runtime reject a winning class of a
-    /// different kind (an actor where a supervisor start was compiled, a
-    /// Value class, …) with a structured error (BT-4404).
+    /// So does a package-qualified reference (`json@Counter spawn`) whose module is not certain
+    /// ([`Self::is_qualified_class_module_uncertain`], BT-6614).
     ///
-    /// The spawn itself stays in the caller (a dynamic `class_send` would
-    /// start it inside the class `gen_server`, and has no monitored-spawn
-    /// clause). A package-qualified reference (`json@Counter spawn`) to a
-    /// shadowed name says which of the classes it means, and keeps the module.
-    ///
-    /// BT-4443: an unqualified reference to a class the compiler knows is
-    /// not spawnable ([`Self::is_known_non_spawnable_class`]) resolves at
-    /// call time too. A pinned `Module:spawn/0` on a Value or Object class
-    /// would fail with a raw `undef` (the type checker's class-side
-    /// does-not-understand is only a lint, not a build error), whereas the
-    /// lookup raises the same structured `does_not_understand` as the dynamic
-    /// route (`beamtalk_class_instantiation:do_handle_spawn/5`) — and still
-    /// spawns in the caller if the class has since been redefined as an
-    /// actor.
-    ///
-    /// BT-6614: so does a class whose module is not certain
-    /// ([`Self::is_class_module_uncertain`]), and a package-qualified one
-    /// ([`Self::is_qualified_class_module_uncertain`]).
-    fn spawn_module_resolved_at_runtime(&self, class_name: &str, package: Option<&str>) -> bool {
-        match package {
-            Some(package) => self.is_qualified_class_module_uncertain(package, class_name),
+    /// There is no module to pin for a class that the compiler knows is not spawnable
+    /// ([`Self::is_known_non_spawnable_class`], BT-4443), nor for one whose module is not certain
+    /// ([`Self::is_class_module_uncertain`]): those are always sent to the class, which raises a
+    /// structured `does_not_understand` for a Value or Object class, and starts one that has since
+    /// been redefined as an actor or a supervisor.
+    fn spawn_target(&self, class_name: &str, package: Option<&str>) -> SpawnTarget {
+        let uncertain = match package {
+            Some(package) if self.is_qualified_class_module_uncertain(package, class_name) => {
+                return SpawnTarget::LookedUp;
+            }
+            Some(_) => false,
+            None if self.is_shadowed_class(class_name) => return SpawnTarget::LookedUp,
             None => {
-                self.is_shadowed_class(class_name)
-                    || self.is_known_non_spawnable_class(class_name)
+                self.is_known_non_spawnable_class(class_name)
                     || self.is_class_module_uncertain(class_name)
+            }
+        };
+        if uncertain {
+            return SpawnTarget::Sent;
+        }
+        let module = self.compiled_module_name_qualified(class_name, package);
+        if is_fixed_module(&module) {
+            SpawnTarget::Pinned(module)
+        } else {
+            SpawnTarget::Guarded(module)
+        }
+    }
+
+    /// A spawn-family send to a class reference: `direct` gives the call for the module it is
+    /// handed. `args_list_doc` is the send's arguments as a list, for the class send, so it must
+    /// not evaluate anything.
+    fn spawn_send_doc(
+        &mut self,
+        class_name: &str,
+        package: Option<&str>,
+        selector_atom: &str,
+        kind: SpawnTargetKind,
+        args_list_doc: Document<'static>,
+        direct: impl FnOnce(Document<'static>) -> Document<'static>,
+    ) -> Document<'static> {
+        let class_send = {
+            let class = || leaf::atom(class_name.to_string());
+            let selector = || leaf::atom(selector_atom.to_string());
+            let send = form::call(
+                "beamtalk_class_dispatch",
+                "class_send",
+                [class(), selector(), args_list_doc],
+            );
+            match package {
+                None => send,
+                Some(package) => form::seq(
+                    form::call(
+                        "beamtalk_class_dispatch",
+                        "require_class_of_package",
+                        [leaf::binary_lit(package), class(), selector()],
+                    ),
+                    send,
+                    form::Layout::Flat,
+                ),
+            }
+        };
+        match self.spawn_target(class_name, package) {
+            SpawnTarget::Pinned(module) => direct(leaf::atom(module)),
+            SpawnTarget::Sent => class_send,
+            SpawnTarget::LookedUp => {
+                let lookup = match package {
+                    Some(package) => Self::qualified_spawn_module_lookup_doc(
+                        package,
+                        class_name,
+                        selector_atom,
+                        kind,
+                    ),
+                    None => Self::class_module_lookup_doc(
+                        leaf::atom(class_name.to_string()),
+                        selector_atom,
+                        Some(kind),
+                    ),
+                };
+                let var = self.fresh_temp_var("SpawnMod");
+                form::let_in(
+                    leaf::var(var.clone()),
+                    lookup,
+                    direct(leaf::var(var)),
+                    form::Layout::Flat,
+                )
+            }
+            SpawnTarget::Guarded(module) => {
+                let direct = direct(leaf::atom(module.clone()));
+                // The hierarchy has one class of each name, which for a shadowed one can be
+                // another package's.
+                let hierarchy = self
+                    .pattern_class_hierarchy()
+                    .filter(|h| h.has_class(class_name) && !self.is_shadowed_class(class_name));
+                match hierarchy.map(|h| chain_of(h, class_name)) {
+                    Some(Some(chain)) if !self.is_known_non_spawnable_class(class_name) => {
+                        self.while_same_kind(class_name, &module, chain, direct, class_send)
+                    }
+                    // The class has no `spawn`, or nothing could tell that it became another kind.
+                    Some(_) => class_send,
+                    // The runtime says what kind the class is, whose superclasses are not known.
+                    None => {
+                        let kind_now = unless_class_moved(
+                            self.class_module_guard(class_name, &module),
+                            class_name,
+                            &module,
+                            form::call(
+                                "beamtalk_supervisor",
+                                "spawn_kind",
+                                [leaf::atom(class_name.to_string())],
+                            ),
+                            leaf::atom("undefined"),
+                        );
+                        form::case_of(
+                            kind_now,
+                            [
+                                (leaf::atom(kind.runtime_atom()), direct),
+                                (leaf::var("_"), class_send),
+                            ]
+                            .map(|(pattern, body)| {
+                                form::clause([pattern], None, body, form::Layout::Flat)
+                            }),
+                            form::Layout::Flat,
+                        )
+                    }
+                }
             }
         }
     }
@@ -471,45 +596,6 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is
-    /// looked up at call time rather than pinned.
-    ///
-    /// `kind` is the call shape the caller emits around the module; the
-    /// runtime lookup checks the winning class can take it (BT-4404).
-    pub(super) fn class_reference_spawn_module_doc(
-        &self,
-        class_name: &str,
-        package: Option<&str>,
-        selector_atom: &str,
-        kind: SpawnTargetKind,
-    ) -> Document<'static> {
-        let lookup = match package {
-            Some(package) => {
-                Self::qualified_spawn_module_lookup_doc(package, class_name, selector_atom, kind)
-            }
-            None => Self::class_module_lookup_doc(
-                leaf::atom(class_name.to_string()),
-                selector_atom,
-                Some(kind),
-            ),
-        };
-        if self.spawn_module_resolved_at_runtime(class_name, package) {
-            return lookup;
-        }
-        // BT-7099: the class may be in another module, or in none, by the time the send runs.
-        let module = self.compiled_module_name_qualified(class_name, package);
-        if !self.is_guarded_class_module(class_name, &module) {
-            return leaf::atom(module);
-        }
-        unless_class_moved(
-            self.class_module_guard(class_name, &module),
-            class_name,
-            &module,
-            leaf::atom(module.clone()),
-            lookup,
-        )
-    }
-
     /// Lowers a spawn-family send on a supervisor class (ADR 0135 §1) to the
     /// runtime start helper, run in the caller's process — never class-method
     /// dispatch, which would run the whole tree start inside the class
@@ -526,18 +612,31 @@ impl CoreErlangGenerator {
         arguments: ClassSendArgs<'_>,
     ) -> Result<Document<'static>> {
         let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
-        let call_doc = docvec![
-            "call 'beamtalk_supervisor':'class_start'(",
+        let call_doc = Self::supervisor_class_start_doc(
             class_doc,
-            ", ",
             module_doc,
-            ", ",
-            leaf::atom(selector_atom.to_string()),
-            ", [",
-            args_doc,
-            "])"
-        ];
+            selector_atom,
+            docvec!["[", args_doc, "]"],
+        );
         Ok(self.close_prelude(&args_preamble, call_doc, "SupStart"))
+    }
+
+    fn supervisor_class_start_doc(
+        class_doc: Document<'static>,
+        module_doc: Document<'static>,
+        selector_atom: &str,
+        args_list_doc: Document<'static>,
+    ) -> Document<'static> {
+        form::call(
+            "beamtalk_supervisor",
+            "class_start",
+            [
+                class_doc,
+                module_doc,
+                leaf::atom(selector_atom.to_string()),
+                args_list_doc,
+            ],
+        )
     }
 
     /// Shared emitter for `self spawnAs:` and `self spawnWith:as:` in
@@ -585,9 +684,7 @@ impl CoreErlangGenerator {
     /// `SpawnVariant::Monitored` (BT-4104) calls `spawn_monitored/0,1`
     /// instead; its answer is `{ActorObject, MonRef}`.
     ///
-    /// The module comes from [`Self::class_reference_spawn_module_doc`]: an
-    /// unqualified shadowed class name (BT-4278) resolves it at call time
-    /// into a `let`-bound temporary, so the spawn still runs in the caller.
+    /// [`Self::spawn_target`] says when the module is not called directly.
     pub(in crate::core_erlang) fn generate_actor_spawn_qualified(
         &mut self,
         class_name: &str,
@@ -596,54 +693,34 @@ impl CoreErlangGenerator {
         init_args: Option<&Expression>,
         variant: SpawnVariant,
     ) -> Result<Document<'static>> {
-        let module_expr = self.class_reference_spawn_module_doc(
+        let arg = match init_args {
+            Some(args) => Some((self.fresh_temp_var("SpawnArg"), self.expression_doc(args)?)),
+            None => None,
+        };
+        let arg_doc = || arg.iter().map(|(var, _)| leaf::var(var.clone()));
+        let args_list_doc = docvec!["[", Self::join_docs_with_commas(arg_doc().collect()), "]"];
+        let spawn = self.spawn_send_doc(
             class_name,
             package,
             selector_atom,
             SpawnTargetKind::Actor,
+            args_list_doc,
+            |module_doc| {
+                docvec![
+                    "call ",
+                    module_doc,
+                    ":",
+                    leaf::atom(variant.function_name()),
+                    "(",
+                    Self::join_docs_with_commas(arg_doc().collect()),
+                    ")"
+                ]
+            },
         );
-        // The module of a stdlib class is an atom, used as-is; anything else is bound to a
-        // temporary.
-        let (module_binding, module_doc): (Option<(String, Document<'static>)>, Document<'static>) =
-            if self.spawn_module_resolved_at_runtime(class_name, package)
-                || self.is_guarded_class_module(
-                    class_name,
-                    &self.compiled_module_name_qualified(class_name, package),
-                )
-            {
-                let var = self.fresh_temp_var("SpawnMod");
-                (Some((var.clone(), module_expr)), leaf::var(var))
-            } else {
-                (None, module_expr)
-            };
-        let body = self.generate_actor_spawn_call(&module_doc, init_args, variant)?;
-        Ok(match module_binding {
-            Some((var, lookup)) => docvec!["let ", leaf::var(var), " = ", lookup, " in ", body],
-            None => body,
+        Ok(match arg {
+            Some((var, value)) => form::let_in(leaf::var(var), value, spawn, form::Layout::Flat),
+            None => spawn,
         })
-    }
-
-    /// Body of [`Self::generate_actor_spawn_qualified`] once the module
-    /// expression (`module_doc`, an atom or a bound variable) is known.
-    fn generate_actor_spawn_call(
-        &mut self,
-        module_doc: &Document<'static>,
-        init_args: Option<&Expression>,
-        variant: SpawnVariant,
-    ) -> Result<Document<'static>> {
-        let args_doc = match init_args {
-            Some(args) => self.expression_doc(args)?,
-            None => Document::Nil,
-        };
-        Ok(docvec![
-            "call ",
-            module_doc.clone(),
-            ":",
-            leaf::atom(variant.function_name()),
-            "(",
-            args_doc,
-            ")"
-        ])
     }
 }
 

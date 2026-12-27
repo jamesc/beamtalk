@@ -80,18 +80,7 @@ pub fn lower_analysed_module_for_codegen(analysed: &mut AnalysedModule) {
 mod tests {
     use super::*;
     use crate::ast::{ClassKind, SupervisorKind};
-    use crate::test_helpers::test_support::parse_bt;
-
-    fn build_hierarchy(module: &Module) -> ClassHierarchy {
-        let (hierarchy, diagnostics) = ClassHierarchy::build(module);
-        assert!(
-            diagnostics
-                .iter()
-                .all(|d| d.severity != crate::source_analysis::Severity::Error),
-            "Hierarchy build produced errors: {diagnostics:?}"
-        );
-        hierarchy
-    }
+    use crate::test_helpers::test_support::{build_hierarchy_ok, parse_bt};
 
     /// A single call applies all three writeback passes: inferred return
     /// type (a `Supervisor subclass:`'s method), `supervisor_kind` (the same
@@ -104,7 +93,7 @@ mod tests {
         let src =
             "Supervisor subclass: WebApp\n  bar => 42\n\nTestCase subclass: MyTest\n  baz => 1";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
         let method_return_types = crate::semantic_analysis::type_checker::infer_method_return_types(
             &module, &hierarchy, None,
         );
@@ -217,7 +206,7 @@ mod tests {
     fn does_not_infer_when_map_is_empty() {
         let src = "Object subclass: Foo\n  bar => 42";
         let mut module = parse_bt(src);
-        let hierarchy = build_hierarchy(&module);
+        let hierarchy = build_hierarchy_ok(&module);
         apply_codegen_writebacks(&mut module, &hierarchy, &HashMap::new());
         assert!(
             module.classes[0].methods[0].return_type.is_none(),

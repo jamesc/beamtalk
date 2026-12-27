@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -277,6 +279,16 @@ class StampAndGitBash(unittest.TestCase):
         rc, cmd, lines = self.git_bash(True, None)
         self.assertEqual((rc, cmd), (1, None))
         self.assertIn("Git Bash not found", lines[0])
+
+    def test_linux_only_runs_on_linux_and_names_the_ci_job_elsewhere(self):
+        args = j.argparse.Namespace(name="test-x", job="lint", why="it needs flock", command=["bash", "x.sh"])
+        for platform, ran in (("linux", True), ("darwin", False), ("win32", False)):
+            with self.subTest(platform), mock.patch.object(j.sys, "platform", platform), \
+                    mock.patch.object(j, "run", return_value=3) as run, mock.patch.object(j, "out") as out:
+                self.assertEqual(j.cmd_linux_only(args), 3 if ran else 0)
+                self.assertEqual(run.called, ran)
+                self.assertEqual([c.args[0] for c in out.call_args_list], [] if ran else [
+                    "⏭️  test-x: left out here, it needs flock. CI's `lint` job runs it on Linux."])
 
     def test_unix_only_message_can_be_overridden(self):
         args = j.argparse.Namespace(name="n", message="custom", command=["x"])
@@ -690,6 +702,47 @@ class JustfileBuildSources(unittest.TestCase):
                      "test-rust-platform-shard", "test-cli-slow", "test-repl-protocol",
                      "test-parity", "test-integration", "test-mcp", "test-runtime", "test-one"):
             self.assertIn("build-erlang", self.reaches(name), name)
+
+
+class LiveLanes(unittest.TestCase):
+    """BT-7237: the ignored suites of `just coverage-rust` run side by side, none left out."""
+
+    def test_every_binary_is_in_one_lane(self):
+        ids = [*j.LIVE_LANES, "beamtalk-mcp::bin/beamtalk-mcp", "a-new-crate"]
+        lanes = j.live_lanes(ids)
+        self.assertEqual(sorted(i for lane in lanes for i in lane), sorted(ids))
+        self.assertEqual(lanes[-1], ["a-new-crate", "beamtalk-mcp::bin/beamtalk-mcp"])
+
+    def test_a_renamed_binary_is_reported(self):
+        with self.assertRaises(SystemExit) as raised:
+            j.live_lanes(["beamtalk-cli::cli"])
+        self.assertIn("beamtalk-cli::repl_protocol", str(raised.exception))
+
+
+@unittest.skipIf(os.name == "nt", "select on a pipe")
+class StreamLines(unittest.TestCase):
+    """BT-7237: a live suite's lines are printed as they come, and a hung test is named."""
+
+    def test_an_unfinished_line_is_printed_while_it_waits(self):
+        code = ("import sys, time; w = sys.stdout; w.write('one\\ntest hangs ... '); w.flush(); "
+                "time.sleep(0.5); w.write('ok\\nend'); w.flush(); sys.exit(3)")
+        with mock.patch.object(j, "out") as out:
+            rc = j.stream_lines([sys.executable, "-c", code], "[lane 0]", None, None, idle=0.1)
+        lines = [c.args[0] for c in out.call_args_list]
+        self.assertEqual(rc, 3)
+        self.assertIn("[lane 0] still running: test hangs ... ", lines)
+        self.assertEqual([l for l in lines if "still running" not in l],
+                         ["[lane 0] one", "[lane 0] test hangs ... ok", "[lane 0] end"])
+
+    def test_a_process_left_behind_does_not_hold_the_run(self):
+        # Silent, then one that keeps writing to the pipe.
+        for left_behind in ("sleep 20", "for i in $(seq 200); do echo x; sleep 0.1; done"):
+            code = f"import subprocess; subprocess.Popen(['sh', '-c', {left_behind!r}]); print('last', flush=True)"
+            start = time.monotonic()
+            with self.subTest(left_behind), mock.patch.object(j, "out") as out:
+                self.assertEqual(j.stream_lines([sys.executable, "-c", code], "", None, None), 0)
+                self.assertIn(mock.call(" last"), out.call_args_list)
+                self.assertLess(time.monotonic() - start, 15)
 
 
 class ArchiveMatchesRuntime(unittest.TestCase):

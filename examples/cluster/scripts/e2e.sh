@@ -30,6 +30,22 @@ if [ "$TIMEOUT_SECS" -le 120 ]; then
   exit 2
 fi
 
+# macOS has neither; perl comes with it (BT-7246).
+command -v setsid >/dev/null 2>&1 || setsid() {
+  perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "$ARGV[0]: $!\n"' "$@"
+}
+command -v timeout >/dev/null 2>&1 || timeout() { # seconds, command...; exits 124 when time is up
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork // die "fork: $!\n";
+    if (!$pid) { setpgrp; exec @ARGV or die "$ARGV[0]: $!\n" }
+    $SIG{ALRM} = sub { kill TERM => -$pid; waitpid $pid, 0; exit 124 };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill TERM => -$pid; exit 130 };
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/beamtalk-cluster-e2e.XXXXXX")"
 rel="$work/release"
 # Node names are unique per run (letters, digits, '-' and '_' only, as the

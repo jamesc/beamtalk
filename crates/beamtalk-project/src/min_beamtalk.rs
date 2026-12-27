@@ -77,10 +77,16 @@ pub struct TooNew {
     pub alternative: Alternative,
 }
 
-/// `major.minor.patch` of `version`, ignoring any `-prerelease` and `+build`.
+/// `version` without any `-prerelease` and `+build`: the release that a
+/// development build counts as.
+#[must_use]
+pub fn release(version: &str) -> &str {
+    version.split(['-', '+']).next().unwrap_or(version)
+}
+
+/// `major.minor.patch` of the [`release`] of `version`.
 fn release_of(version: &str) -> Option<(u64, u64, u64)> {
-    let core = version.split(['-', '+']).next()?;
-    let mut segments = core.split('.').map(|s| s.parse::<u64>().ok());
+    let mut segments = release(version).split('.').map(|s| s.parse::<u64>().ok());
     let release = (segments.next()??, segments.next()??, segments.next()??);
     segments.next().is_none().then_some(release)
 }
@@ -214,7 +220,7 @@ pub fn allowed_by(value: Option<&str>) -> bool {
 /// The message naming every package in `packages`, the same on every surface.
 #[must_use]
 pub fn message(running: &str, packages: &[TooNew]) -> String {
-    let running_release = running.split(['-', '+']).next().unwrap_or(running);
+    let running_release = release(running);
     let mut out =
         format!("This project needs a newer Beamtalk than the one running ({running}):\n\n");
     for package in packages {

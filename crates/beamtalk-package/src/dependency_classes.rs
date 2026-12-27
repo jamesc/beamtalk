@@ -69,8 +69,8 @@
 
 use crate::manifest;
 use beamtalk_core::ast::ProtocolDefinition;
+use beamtalk_core::compilation::{ScannedSource, scan_source};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
-use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use beamtalk_project::dependency_graph::{dependency_source_dir, discover_dependency_graph};
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::{BTreeMap, HashMap};
@@ -643,31 +643,13 @@ fn scan_source_files(files: &[Utf8PathBuf], dep_name: &str) -> ScannedDependency
             }
         };
 
-        let tokens = lex_with_eof(&source);
-        let (mut module, parse_diags) = parse(tokens);
-        // One compilation unit per class (BT-4721): a dependency's same-file
-        // `>>` is a method of its class, as `beamtalk build`'s scan sees it.
-        let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
-        let mut file_class_infos =
-            beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&module);
-        // A file with parse *errors* may have an under-recovered method
-        // surface, so its classes are marked `surface_incomplete` and the
-        // receiver-knowledge classifier treats them as `Open`.
-        if parse_diags
-            .iter()
-            .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
-        {
-            parse_errors = true;
-            for info in &mut file_class_infos {
-                info.surface_incomplete = true;
-            }
-        }
-        // Stamped while each file's classes are still isolated, as `build`'s
-        // Pass 1 stamps the package's own (see `stamp_package_on_infos`).
-        beamtalk_core::semantic_analysis::ClassHierarchy::stamp_package_on_infos(
-            &mut file_class_infos,
-            dep_name,
-        );
+        let ScannedSource {
+            module,
+            has_parse_errors,
+            class_infos: file_class_infos,
+            ..
+        } = scan_source(&source, Some(dep_name));
+        parse_errors |= has_parse_errors;
         class_infos.extend(file_class_infos);
         trait_users.add_source_file(&module, file.as_str(), &source, Some(dep_name));
         let (module_protocols, module_aliases) =

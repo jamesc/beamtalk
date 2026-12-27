@@ -49,7 +49,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_CACHE_DIR` | Base directory of the shared OTP type-spec cache; default is the platform cache directory. |
 | `BEAMTALK_ALLOW_INSECURE_GIT` | `1` lets a plaintext (`http://`, `git://`) git URL be used for a dependency, a native dependency (manifest or `beamtalk.lock`) or the registry index; otherwise it is refused on first resolve and on locked builds alike (`ALLOW_INSECURE_GIT_ENV`, `crates/beamtalk-package/src/manifest/git_url.rs`). |
 | `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` | `1` turns the error for a package whose `min-beamtalk` is newer than the running toolchain into a warning (`crates/beamtalk-project/src/min_beamtalk.rs`; BT-6837). Forwarded to a workspace node, which reads it when it starts. |
-| `BEAMTALK_GIT_TIMEOUT_SECS` | Whole seconds a network git command (clone, fetch, pull, push, ls-remote) run by the CLI may take before it is stopped; default 300 (30 for the tag-exists probe `beamtalk publish` makes before tagging). A timeout names the operation and the remote. Local git commands have a fixed 120s limit (`crates/beamtalk-cli/src/commands/git_exec.rs`). |
+| `BEAMTALK_GIT_TIMEOUT_SECS` | Whole seconds a network git command (clone, fetch, pull, push, ls-remote) run by the CLI may take before it is stopped; default 300 (30 for the tag-exists probe `beamtalk publish` makes before tagging, and for a refresh of the registry index when there is a cached copy to fall back on, except in `publish`). A timeout names the operation and the remote. Local git commands have a fixed 120s limit (`crates/beamtalk-cli/src/commands/git_exec.rs`). |
 | `BEAMTALK_REGISTRY` | Overrides the package registry index location (`crates/beamtalk-cli/src/commands/deps/registry.rs`). |
 | `BEAMTALK_REGISTRY_CACHE_DIR` | Overrides where a git-backed registry index is cached. |
 | `BEAMTALK_NO_FILE_LOG` | `1` disables the workspace file logger (`workspace.log`). |
@@ -102,8 +102,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `ERL_COMPILER_OPTIONS` | Erlang's own extra compiler options, which `erlc` applies to a package's `native/*.erl` modules. `beamtalk build` and `beamtalk test` read it only to notice a change (`crates/beamtalk-cli/src/erlc.rs`): a different value compiles every native module again. |
 | `GIT_ALLOW_PROTOCOL` | Set by the build on the rebar3 it runs for native dependencies (`https:ssh`, plus `http:git` with `BEAMTALK_ALLOW_INSECURE_GIT=1` and `file` when a declared or locked dependency uses `file://`), so git refuses any other transport before connecting, transitive dependencies included (`crates/beamtalk-cli/src/commands/build/native.rs`). An inherited value is not passed through. |
 | `RUST_LOG` | Enables tracing in the CLI when set; default is no logs. |
-| `NO_COLOR` | Disables REPL colour output. |
-| `TERM` | `dumb` disables REPL colour output. |
+| `NO_COLOR` | Disables the colour output of the REPL and of `beamtalk test`. |
+| `TERM` | `dumb` disables the colour output of the REPL and of `beamtalk test`. |
 | `HOME` | Home directory for `~/.beamtalk` on every platform, Windows included (then `USERPROFILE`). Also forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |

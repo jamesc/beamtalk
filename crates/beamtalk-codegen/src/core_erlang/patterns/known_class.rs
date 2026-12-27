@@ -88,7 +88,7 @@ fn superclass_chain_atom<S: AsRef<str>>(superclasses: &[S]) -> Option<String> {
 }
 
 /// `call 'persistent_term':'get'({'beamtalk_superclass_chain', 'Class'}, 'undefined')`.
-fn superclass_chain_read_doc(class_name: &str) -> Document<'static> {
+pub(in crate::core_erlang) fn superclass_chain_read_doc(class_name: &str) -> Document<'static> {
     form::call(
         "persistent_term",
         "get",
@@ -101,7 +101,10 @@ fn superclass_chain_read_doc(class_name: &str) -> Document<'static> {
 
 /// The chain of `class_name`, or `None` when the compiler does not know all its superclasses, or
 /// when it has no instance of its own.
-fn chain_of(hierarchy: &ClassHierarchy, class_name: &str) -> Option<String> {
+pub(in crate::core_erlang) fn chain_of(
+    hierarchy: &ClassHierarchy,
+    class_name: &str,
+) -> Option<String> {
     let last = hierarchy.ancestors(class_name).last()?;
     let concrete = hierarchy
         .get_class(class_name)
@@ -214,13 +217,8 @@ impl CoreErlangGenerator {
         match_var: &str,
         classes: &[(String, Option<String>)],
     ) -> Document<'static> {
-        let shapes = [
-            InstanceShape::TaggedMap,
-            InstanceShape::ActorReference,
-            InstanceShape::SupervisorReference,
-        ];
         let mut by_shape = Vec::new();
-        for shape in shapes {
+        for shape in InstanceShape::ALL {
             let of_shape: Vec<&(String, Option<String>)> = classes
                 .iter()
                 .filter(|(class, _)| self.instance_shape(class) == shape)
@@ -259,7 +257,7 @@ impl CoreErlangGenerator {
                 ));
             }
             by_tag.push(self.undecided_clause());
-            let pattern = self.instance_pattern(shape, &tag);
+            let pattern = self.instance_pattern(shape, leaf::var(tag.clone()));
             by_shape.push(form::clause(
                 [pattern],
                 None,
@@ -271,15 +269,20 @@ impl CoreErlangGenerator {
         form::case_of(leaf::var(match_var.to_string()), by_shape, Layout::Flat)
     }
 
-    /// The pattern of an instance of `shape` that binds its class to `tag`.
-    fn instance_pattern(&mut self, shape: InstanceShape, tag: &str) -> Document<'static> {
+    /// The pattern of an instance of `shape` with `class` where its class is: a variable to bind, or
+    /// the atom of the class.
+    pub(super) fn instance_pattern(
+        &mut self,
+        shape: InstanceShape,
+        class: Document<'static>,
+    ) -> Document<'static> {
         let head = match shape {
             InstanceShape::TaggedMap => {
                 return docvec![
                     "~{",
                     leaf::atom(sentinel_tags::CLASS_TAG),
                     " := ",
-                    leaf::var(tag.to_string()),
+                    class,
                     "}~"
                 ];
             }
@@ -288,7 +291,7 @@ impl CoreErlangGenerator {
         };
         form::tuple([
             leaf::atom(head),
-            leaf::var(tag.to_string()),
+            class,
             leaf::var(self.fresh_temp_var("Module")),
             leaf::var(self.fresh_temp_var("Pid")),
         ])

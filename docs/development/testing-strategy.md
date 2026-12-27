@@ -67,8 +67,10 @@ just coverage-open             # open that report in a browser
 just coverage-rust-cobertura   # Cobertura XML (coverage.cobertura.xml), what the coverage-rust CI leg publishes
 ```
 Both run the private `_coverage-rust-run-tests` recipe: a `cargo llvm-cov nextest` pass over the
-fast tier (the `corpus_tests` slow tier left out), then a single-threaded pass over the `--ignored`
-suites that spawn a REPL or BEAM node. The tests it skips, each with its reason, are the
+fast tier (the `corpus_tests` slow tier left out) and, beside it, a pass over the `--ignored` suites
+that spawn a REPL or BEAM node. That second pass runs each test binary with one test at a time and up to three
+binaries side by side, each lane with its own epmd (`coverage-live-suites` in
+`scripts/ci/just_recipes.py`, BT-7237). The tests it skips, each with its reason, are the
 `coverage_rust_skip` list in the Justfile.
 
 **Erlang coverage:**
@@ -1255,7 +1257,7 @@ core-diff-compare-ci`). It runs on a pull request when the `core_diff_modes` pat
 or the workflow itself. Other changes to the Justfile don't start it:
 
 ```bash
-just core-diff-modes   # Linux only; prints a success line when identical
+just core-diff-modes   # Linux and macOS; prints a success line when identical
 ```
 
 **How it stays deterministic:** `build-stdlib`/`test`/`test-stdlib` normally
@@ -2168,7 +2170,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
 | `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-check-threshold.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `dump-workspace-logs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
 | `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
-| `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
+| `test-check-stdlib-class-beams.sh`, `test-check-tools.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-dictionary-reads.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
 | `adr-status-allowlist.txt`, `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `stdlib-doc-skip-budget.txt` (the same for `just test-stdlib-docs`), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `duplicate-tests-allowlist.txt`, `generated-files-allowlist.txt`, `release-binaries.txt` (the one list of shipped binaries), `retired-syntax-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |

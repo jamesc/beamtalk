@@ -231,7 +231,7 @@ impl Needs {
     /// The need of `by`, which names `asked`, unless `used` meets it. A local
     /// copy of version `0.5.2-dev` counts as `0.5.2`.
     pub(super) fn unmet(by: (&str, &str), asked: &str, used: &str) -> Option<Self> {
-        let used = used.split(['-', '+']).next().unwrap_or(used);
+        let used = beamtalk_project::min_beamtalk::release(used);
         let met = compare_versions(used, asked).is_ge() && !fit::is_new_series(asked, used);
         (!met).then(|| Self {
             by: (by.0.to_string(), by.1.to_string()),

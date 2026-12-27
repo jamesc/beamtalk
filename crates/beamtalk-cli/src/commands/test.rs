@@ -34,6 +34,7 @@ use super::build::{
 #[cfg(test)]
 use super::fixture::test_compile_scope;
 use super::fixture::{FixtureCompiler, FixtureScope, fixture_module_name};
+use super::repl::color::{self, Painter};
 use super::util;
 use super::util::collect_beam_module_names;
 use beamtalk_core::build_layout::BuildLayout;
@@ -42,13 +43,15 @@ use beamtalk_package::manifest;
 
 mod base_classes;
 mod execution;
+mod failure;
 mod fixture_cache;
 mod junit;
 mod monitor;
 mod needed_fixtures;
 mod property;
 pub(crate) use execution::load_modules_fragment;
-use execution::{TestResults, execute_tests, unfinished_log};
+use execution::{TestResults, execute_tests, print_failures, unfinished_log};
+use failure::Colors;
 use fixture_cache::{FixtureSources, spelled_from_cwd};
 pub use property::{PropertyFlags, PropertyRun};
 
@@ -862,6 +865,8 @@ struct TestPipeline {
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
+    /// The colours of the human report.
+    colors: Colors,
     /// ADR 0072: Hex dependency names that need OTP app startup before tests.
     hex_dep_names: Vec<String>,
     /// Native `EUnit` test module names (modules ending in `_test` or `_tests`).
@@ -993,6 +998,7 @@ pub fn run_tests(
     pipeline.junit = junit;
     pipeline.property = property;
     pipeline.format = format;
+    pipeline.colors = Colors::of_streams(env, format);
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
     // compiling fixtures and test sources, as `beamtalk build` orders native
@@ -1250,6 +1256,7 @@ fn initialize_pipeline(
         junit: None,
         property: PropertyRun::default(),
         format: super::OutputFormat::Text,
+        colors: Colors::PLAIN,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
     })
@@ -2031,18 +2038,30 @@ fn compile_native_test_erlang(
 /// Nothing parses the failure count out of this line (a CI workflow once did,
 /// to tell a known `beamtalk-http` network flake from a real regression, but
 /// that test is now hermetic by default). `summary_line_format` and
-/// `failure_line_format` keep pinning both formats anyway, since they're
+/// the tests of [`failure`] keep pinning both formats anyway, since they're
 /// still user-facing display text worth a regression test.
+///
+/// Green, or with failures only their number in red.
 fn summary_line(
     file_count: usize,
     total_tests: usize,
     total_passed: usize,
     total_failed: usize,
     elapsed_secs: f64,
+    painter: Painter,
 ) -> String {
-    format!(
-        "{file_count} file(s), {total_tests} tests, {total_passed} passed, {total_failed} failed ({elapsed_secs:.1}s)"
-    )
+    let mut failed = format!("{total_failed} failed");
+    if total_failed > 0 {
+        failed = painter.paint(color::RED, &failed);
+    }
+    let line = format!(
+        "{file_count} file(s), {total_tests} tests, {total_passed} passed, {failed} ({elapsed_secs:.1}s)"
+    );
+    if total_failed > 0 {
+        line
+    } else {
+        painter.paint(color::GREEN, &line)
+    }
 }
 
 /// The `beamtalk test --format json` document (see `docs/cli-json-output.md`).
@@ -2223,7 +2242,7 @@ fn report_results(
             }
         }
 
-        failed_details.extend(result.take_failures());
+        failed_details.extend(result.take_failures(pipeline.colors.stderr));
         logs_of_passed += result.log.of_passed();
         total_tests += result.total;
         total_passed += result.passed;
@@ -2242,7 +2261,7 @@ fn report_results(
         if native.failed > 0 && !native.output.is_empty() {
             failed_details.push(native.output.clone());
         }
-        failed_details.extend(unfinished_log(&mut native.log));
+        failed_details.extend(unfinished_log(&mut native.log, pipeline.colors.stderr));
         logs_of_passed += native.log.of_passed();
 
         total_tests += native.total;
@@ -2260,6 +2279,11 @@ fn report_results(
         total_passed,
         total_failed,
         elapsed_secs,
+        if total_failed == 0 {
+            pipeline.colors.report
+        } else {
+            pipeline.colors.stderr
+        },
     );
 
     if pipeline.format == super::OutputFormat::Json {
@@ -2278,17 +2302,18 @@ fn report_results(
     if logs_of_passed > 0 && !pipeline.shown.quiet {
         super::human_line(
             pipeline.format,
-            &format!(
-                "{logs_of_passed} log message(s) of passing tests were kept back; --show-logs shows them"
+            &pipeline.colors.report.paint(
+                color::DIM,
+                &format!(
+                    "{logs_of_passed} log message(s) of passing tests were kept back; --show-logs shows them"
+                ),
             ),
         );
     }
     if total_failed == 0 {
         super::human_line(pipeline.format, &summary);
     } else {
-        for detail in &failed_details {
-            errln!("{detail}");
-        }
+        print_failures(&failed_details);
         errln!();
         errln!("{summary}");
         miette::bail!("{total_failed} test(s) failed");
@@ -2360,25 +2385,16 @@ mod tests {
     /// format's history and why it's still worth pinning.
     #[test]
     fn summary_line_format() {
-        let line = summary_line(8, 168, 167, 1, 39.84);
-        assert_eq!(line, "8 file(s), 168 tests, 167 passed, 1 failed (39.8s)");
-
-        let clean = summary_line(8, 168, 168, 0, 1.0);
-        assert_eq!(clean, "8 file(s), 168 tests, 168 passed, 0 failed (1.0s)");
-    }
-
-    /// Pins the failing-test detail line's display format, including the
-    /// leading `FAIL ` marker.
-    #[test]
-    fn failure_line_format() {
-        use super::execution::failure_line;
-        let line = failure_line("HTTPTest testFoo", "assertion failed", "");
-        assert_eq!(line, "FAIL HTTPTest testFoo: assertion failed");
-        let line = failure_line("HTTPTest testFoo", "assertion failed", "  log:\n    a\n");
+        let line = |failed, painter| summary_line(8, 168, 168 - failed, failed, 39.84, painter);
+        let some = "8 file(s), 168 tests, 167 passed, 1 failed (39.8s)";
+        let none = "8 file(s), 168 tests, 168 passed, 0 failed (39.8s)";
+        assert_eq!(line(1, Painter::PLAIN), some);
+        assert_eq!(line(0, Painter::PLAIN), none);
         assert_eq!(
-            line,
-            "FAIL HTTPTest testFoo: assertion failed\n  log:\n    a"
+            line(1, Painter::COLOR),
+            some.replace("1 failed", "\x1b[31m1 failed\x1b[0m")
         );
+        assert_eq!(line(0, Painter::COLOR), format!("\x1b[32m{none}\x1b[0m"));
     }
 
     fn write_bt_file(name: &str, content: &str) -> (tempfile::TempDir, Utf8PathBuf) {

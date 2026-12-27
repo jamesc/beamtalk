@@ -9,28 +9,50 @@ repository:
 | triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
 | build | coder, then the service | Code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
-| verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
 | ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
 
-What verify or you want changed becomes another commit on the same pull request. At `ship`, look at CI and
-the review on GitHub. If something is red, answer with the failing check or the comment, and the task
-goes back to build. Once you have merged, say so, and the task ends.
+What verify or you want changed becomes another commit on the same pull request. At `ship` it was green a
+moment ago: merge it and say so, and the task ends. Or say what has to change, and the task goes back to build.
+
+**Green** means that the required checks have passed, no review thread is open, no review asks for changes,
+and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
+and waits for the end of CI also if the reviewer has found something. If
+something is wrong, the coder gets it: the end of the failed logs, the comments with file and line, or the
+commits of `main` to merge. The next push, which you are asked about as always, goes to the same pull
+request.
+
+- **You resolve the review threads** on GitHub, also those that the coder has dealt with: until then the task
+  waits, and `factory status` says so. The coder can't answer there; what it says is in the output of `code`. If you
+  add a comment to the thread, it goes to the coder once more. `resolve: true` in the permissions lets the
+  service resolve them, in your name.
+- **Whose comments count:** those of people who may write to the repository, and the review's in CI. Others reach
+  no agent; `factory status` says how many there were.
+- **After three times in a row** without green, or 72 hours without a result, the task is held. `factory retry <task>`
+  looks again.
+- **You can merge or close it at any time.** If you merge while the service waits, the task ends. If you close it, the
+  task is held. The factory never merges.
+- **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
+  the task is held.
 
 **`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
 the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
 it is at once if the check could not run, for example because it took more than two hours. `factory status` then
 says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
 passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
-gets the new instructions, which leave `just ci-changed` to the service. So finish such tasks before the
-`git pull` that brings the check, or run `just ci-changed` yourself before you agree to their push.
+gets the new instructions, which leave `just ci-changed` to the service, and their reviewer believes that it
+ran. The same goes for the wait until the pull request is green: open tasks don't have it. So finish such
+tasks before the `git pull` that brings the checks. Or run `just ci-changed` yourself before you agree to
+their push, and look at CI yourself at `ship`.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
 **Duplicates:** triage shows you both issues and why it takes them for the same. Only if you say yes is
 this one marked as a duplicate of the other, which moves it to Linear's status Duplicate, and the task
 ends. You can undo that in Linear. If you say no, the work goes on with what you said. The factory closes
-an issue for no other reason. If Linear refuses a change or can't be reached, the task goes on, and
-triage's output says what was not changed.
+an issue for no other reason. If Linear refuses a change, the task goes on, and
+triage's output says what was not changed. If Linear can't be reached at all, or refuses the key, the task
+[is held](#if-a-task-is-held).
 
 ## Before you start: what can go wrong
 
@@ -44,8 +66,8 @@ triage's output says what was not changed.
   `--output`. That too prevents accidents and is no sandbox, and such an agent can read whatever your
   user can. Triager and planner read issues: don't start a task on an issue with text you don't trust.
 - **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets
-  the task, what triage proposed and what you said, not the issue itself. But triage has read the issue,
-  so text in there can still reach it. That it changes only the status, the labels and the duplicate,
+  the task, what triage proposed and what you said. It also looks up the issue to change it, so text in
+  there can reach it, directly or through triage. That it changes only the status, the labels and the duplicate,
   and only on the task's issue, is an instruction and no guarantee: the tool can change other fields and
   other issues, too. The key sets the limit, so give it as little as step 4 says.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
@@ -57,13 +79,13 @@ triage's output says what was not changed.
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#90](https://github.com/jamesc/beamtalk-factory/pull/90): an older one refuses the
-   permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
-   `git log --output`. The
-   machine also needs what `just ci-changed` needs here, see
-   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
-   workspaces once, since each has a `mise.toml`:
-   `mise settings add trusted_config_paths ~/beamtalk-factory-data/workspaces`.
+   has to include [#107](https://github.com/jamesc/beamtalk-factory/pull/107): an older one refuses this
+   definition, or if it is running, goes on with the one it had. The machine also needs what `just ci-changed` needs here, see
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
+   `just check-tools`** in a checkout of this repository: it names each missing tool with the command
+   that installs it. Every task's `just ci-changed` starts with it and fails without them. If you use
+   `mise`, each new workspace is trusted when it is made (`factory/runners/checkout.yaml`). One from
+   before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a
    branch switch in the clone you work in would change the running factory.
@@ -83,17 +105,20 @@ triage's output says what was not changed.
 
    The definition loads only if they let the service run `just ci-changed` for the coder. In the example
    `just *` does. If you want to allow the coder less, keep an entry `just ci-changed`. A factory from
-   before there were such checks says nothing and leaves the check out, so update it first.
+   before there were such checks says nothing and leaves them out, also the one for the pull request, so
+   update it first.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
    - Linear, for writing: a second one with only `Create and update issues`, limited to the team `BT`.
      Only the clerk gets it. Both are made in Linear under Settings, Account, Security & Access
-     ([Linear's page](https://linear.app/docs/api-and-webhooks)). Nobody has tried yet whether that one
-     permission is enough for Linear's MCP server. If the clerk is refused, add `Read`.
+     ([Linear's page](https://linear.app/docs/api-and-webhooks)). The clerk also has to look up the
+     issue's internal number, and nobody has tried yet whether a key with that one permission may. If
+     Linear refuses the clerk, make a key that has `Read` as well.
      Without this key a task fails as soon as triage has something to write.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
-     and `Pull requests`, that ends after some days. Only the service gets it.
+     and `Pull requests`, and with read access to `Actions` and `Commit statuses`, that ends after some
+     days. Only the service gets it.
      It acts as you, and code that the coder runs can read it. That code could merge a pull request,
      replace the files of a release, or push a tag `v*`, which starts a release. So let the token end
      soon, and add two rulesets in the repository's settings that nobody can bypass: one that requires
@@ -122,30 +147,86 @@ triage's output says what was not changed.
    factory watch
    ```
 
-`factory status` shows the questions and which command answers them. Before you agree to a push, look at
+   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself.
+
+`factory status` shows the questions and which command answers them. The dashboard has buttons for some
+answers. If the issue that triage calls a duplicate isn't one, say in words what is different. Before you agree to a push, look at
 `factory diff <task>`: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
+
+## If a task is held
+
+`factory status` gives the reason and what to do. Two of them, and what to do if `main` has the fix:
+
+- **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
+  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`, the clerk `LINEAR_WRITE_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
+  service and start it with the right one; the task then goes on by itself. This needs a beamtalk-factory with
+  [#117](https://github.com/jamesc/beamtalk-factory/pull/117); an older one lets the agent go on without Linear.
+- **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
+  you have to do, such as to install a tool. If it is right, do that, then `factory retry <task>`, which runs the
+  check first. This needs [#119](https://github.com/jamesc/beamtalk-factory/pull/119); before, the coder tried
+  twice more.
+- **The fix is in `main`.** The workspace of a task stays at the `main` that it began with. Merge the new one
+  before the retry, with the whole id that `factory status` shows:
+
+  ```bash
+  ws=~/beamtalk-factory-data/workspaces/<id>/beamtalk
+  git -C "$ws" fetch origin main && git -C "$ws" merge --no-edit origin/main && factory retry <task>
+  ```
+
+  If there is a conflict, nothing is retried. Solve and commit it, or undo the merge with `git -C "$ws" merge --abort`.
+  Merge and don't rebase: once the branch is pushed, a rewritten one holds the task. If you go into the workspace
+  yourself, leave it again, since no agent starts while your shell is in there.
+
+## Updating
+
+In this order, as a new definition can need a newer factory:
+
+1. **The factory.** In the directory of beamtalk-factory:
+
+   ```bash
+   git pull
+   just install-cli
+   beamtalk repl
+   ```
+
+   Enter `:sync` there, at a moment when no agent is about to finish, and then `:exit`. The service loads the new
+   build and goes on, with its tasks. Restart it instead (below) if `:sync` says so, or if you change a key, a variable or
+   the permissions. The factory's README has
+   [the other cases](https://github.com/jamesc/beamtalk-factory#running) under "When a new build needs a restart".
+2. **The definition:** `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
+   ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
+3. **Your permissions.** They don't change with the definition. See what differs, and take over what changed in the example, also
+   lines that are gone:
+
+   ```bash
+   diff ~/.config/factory/permissions.yaml ~/beamtalk-definition/docs/development/factory-permissions.example.yaml
+   ```
+
+   The service reads that file only when it starts, so restart it if you changed something.
+
+**To restart**, enter `beamtalk workspace stop` in the directory of beamtalk-factory, best while no agent is working, and
+then `beamtalk run .` with the same variables and keys. In a new terminal that means the `read` lines of step 4
+and the `export` lines of step 5 again. Open tasks go on.
 
 ## What it can't do yet
 
-- **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
-  you merge: the factory never does.
+- **See everything on the pull request.** Plain comments below it don't count, only reviews and threads. A review
+  that comes after CI is green can be missed: the one in CI is a required check, so it is waited for.
 - **Change the title or text** of the open pull request, or add a label such as `ci:corpus`. A later push
   only adds commits, and the question before it shows those.
-- **Mend a conflict with `main`.** The coder may not run `git fetch` or `git merge`. Do that yourself on
-  the pull request, best just before you merge: the task's clone doesn't get your commits, so a later push
-  by the service would be refused.
+- **Notice a conflict after `verify`.** At `ship` nobody looks any more. If there is one by then, answer that it has
+  to be solved: the coder gets `main` after the next look at the pull request.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
 - **Do more in Linear** than triage does. An issue gets no comments, and nothing sets it back if you drop
   the task after triage.
 - **See open pull requests** that the issue doesn't link to.
 - **Start by itself.** You start each task.
 
-The way through the stages was tried with a stand-in for the agents. No real agent has worked with this
-definition yet, nor has it been connected to Linear. So stay close to the first tasks, and look in
-`factory status` for what was refused. Look there first if nothing changes in Linear: its documentation
-doesn't name the tools of its MCP server, so `mcp__linear__save_issue` in the permissions is unchecked. If
-the real name is another, `factory status` shows it as refused. Put it in your permissions, and restart the
-service.
+The whole way through the stages was only tried with a stand-in for the agents. Real agents have read an issue
+in Linear, planned and coded, but not got to a pull request yet, and the clerk hasn't changed an issue. So stay
+close to the first tasks, and look in `factory status` for what was refused. Look there first if nothing changes
+in Linear: its documentation doesn't name the tools of its MCP server, so they can get other names than those in
+the permissions. Then put the refused name in your permissions, and restart the service.
 
 ## Change it
 
@@ -165,8 +246,5 @@ No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It p
 beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
 ```
 
-After the merge, `git pull` in `~/beamtalk-definition`. New tasks use the new definition, open ones keep
-their stages. Your copy of the permissions doesn't change with it: if
-`factory-permissions.example.yaml` changed, copy it again or take the changes over, and restart the
-service, which only reads it when it starts. A worker with another name, another command or another MCP
-server also needs a change there.
+After the merge, bring it to your service as [Updating](#updating) says. A worker with another name, another
+command or another MCP server also needs a change in your permissions.

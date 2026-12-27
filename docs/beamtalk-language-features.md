@@ -339,7 +339,7 @@ Server subclass: Connection
 
 **Initialization chaining** — `initialize` methods defined on ancestors run automatically, parent-first, before the child's own `initialize`. State threads through each call so the child sees the parent's mutations. Do **not** write `super initialize` yourself — the compiler warns on redundant `super initialize` sends inside an Actor's `initialize`. After the full chain runs, any typed `state:` field without a default (on the child or any ancestor, including cross-file parents) must have been assigned, or the actor crashes with `UninitializedStateError` naming the owning class. See [ADR 0078](ADR/0078-actor-initialize-inheritance.md).
 
-**When a superclass changes in a running system** (a reload, `>>`, a new superclass), its subclasses follow without being recompiled: each actor start reads which `initialize` methods run and which fields must be assigned, and whether the actor traps exits because a class above it has a `terminate:` or an `onLinkedExit:reason:`. An actor that is already running has done its `initialize`, and keeps trapping exits or not as when it started: a `terminate:` that a superclass gains later runs at `stop`, but at a supervisor's shutdown only for actors started after the change.
+**When a superclass changes in a running system** (a reload, `>>`, a new superclass), its subclasses follow without being recompiled, unless it becomes [another kind of class](known-limitations.md#a-superclass-that-becomes-another-kind-of-class) or an inherited field becomes `late`; a workspace then compiles them again. Each actor start reads which `initialize` methods run and which fields must be assigned, and whether the actor traps exits because a class above it has a `terminate:` or an `onLinkedExit:reason:`. An actor that is already running has done its `initialize`, and keeps trapping exits or not as when it started: a `terminate:` that a superclass gains later runs at `stop`, but at a supervisor's shutdown only for actors started after the change.
 
 ### Secret State and Selectors (BT-4567)
 
@@ -3252,7 +3252,7 @@ display: 42                // Integer conforms to Printable
 
 Classes that override `doesNotUnderstand:args:` conform to every protocol (they can respond to any message).
 
-The checker tests conformance wherever a protocol, or a union with one such as `Printable | Nil`, is the declared type of a place a value goes to: a method argument (on either side of the class, including sends to `self` and `super`), a method's return value, a slot and its default, and a typed local. The warning names the missing methods. It is the same for a protocol of the same file, of another file of the package, of a dependency and of the standard library. A value whose class the checker cannot know completely (a `Dynamic` value, a class with an unknown parent) is not reported.
+The checker tests conformance wherever a protocol, or a union with one such as `Printable | Nil`, is the declared type of a place a value goes to: a method argument (on either side of the class, including sends to `self` and `super`), an argument of a typed Erlang call, a method's return value (also one declared `-> P1 & P2`), a slot and its default, a typed local, and a value under a key of a map shape. An override's parameter and return types are compared with the parent's in the same way. The warning names the missing methods. It is the same for a protocol of the same file, of another file of the package, of a dependency and of the standard library. A value whose class the checker cannot know completely (a `Dynamic` value, a class with an unknown parent) is not reported.
 
 ### Protocol Composition
 
@@ -4510,7 +4510,7 @@ listOfBlocks =>
     #([count := count + 1])
 ```
 
-**What works where** ([ADR 0131](ADR/0131-outer-local-rebinds-as-threaded-value-preludes.md)). A construct whose blocks write a local of the enclosing method (a *local-threading producer*) answers its value and keeps those writes. The writes are returned alongside the value and rebound in the enclosing frame, so the construct can sit wherever an expression can, not only as a statement. The constructs are the loops and collection messages in the table above (`do:`, `collect:`, `inject:into:`, `eachWithIndex:`, `do:separatedBy:`, `keysAndValuesDo:`, `doWithKey:`, `anySatisfy:`, `allSatisfy:`, `detect:`, `detect:ifNone:`), the conditionals (`ifTrue:`, `ifNil:`, `and:`/`or:`, ...), `on:do:`/`ensure:`, `Result tryDo:`, a block literal sent `value`, and `Dictionary at:ifAbsent:`, `at:ifPresent:` and `at:ifPresent:ifAbsent:`. The positions that work are:
+**What works where** ([ADR 0131](ADR/0131-outer-local-rebinds-as-threaded-value-preludes.md)). A construct whose blocks write a local of the enclosing method (a *local-threading producer*) answers its value and keeps those writes. The writes are returned alongside the value and rebound in the enclosing frame, so the construct can sit wherever an expression can, not only as a statement. The constructs are the loops and collection messages in the table above (`do:`, `collect:`, `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:`, `inject:into:`, `eachWithIndex:`, `do:separatedBy:`, `keysAndValuesDo:`, `doWithKey:`, `anySatisfy:`, `allSatisfy:`, `detect:`, `detect:ifNone:`), the conditionals (`ifTrue:`, `ifNil:`, `and:`/`or:`, ...), `on:do:`/`ensure:`, `Result tryDo:`, a block literal sent `value`, and `Dictionary at:ifAbsent:`, `at:ifPresent:` and `at:ifPresent:ifAbsent:`. The positions that work are:
 
 - a statement, the right-hand side of an assignment, a `^` value, the value of a field write (`self.f := ...`) and the operands of a send or binary operator, in class methods, value-type methods and actor methods, and as an operand in the REPL
 - a statement or value inside the arm of a conditional, the protected body or handler of `on:do:`/`ensure:`, or the body of a loop or fold, for the combinations listed below as accepted by the compiler
@@ -4534,7 +4534,7 @@ Specific forms:
 - **`do:`** answers `nil` and keeps its writes; **`eachWithIndex:`** and **`do:separatedBy:`** likewise answer `nil` and keep the writes of their blocks; a **`detect:ifNone:`** whose `ifNone:` handler writes an outer local keeps them
 - **`keysAndValuesDo:` / `doWithKey:`** (on a `Dictionary`) answer `nil` and keep their writes. **`anySatisfy:` / `allSatisfy:`** answer their boolean and keep their writes, and stop at the first decisive element like the non-writing form: the block runs up to and including that element, so `n := n + 1` counts only the elements up to the match and the later elements are never visited (`#(1, nil) anySatisfy: [:x | n := n + 1. x > 0]` answers `true` after one visit). **`detect:` / `detect:ifNone:`** (class and value-type methods) answer the first match, or the `ifNone:` result, and keep the writes of the search block and of the handler; the search block stops at the first match the same way
 
-In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a field (`self.m := ...`) may sit inside the arm of a conditional (`c ifTrue: [xs do: [:e | self.m := self.m + e]]`): the arm is a frame whose fold hands its updated `self` to the statements after the conditional (BT-3844, BT-3854).
+In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a field (`self.m := ...`) may sit inside the arm of a conditional (`c ifTrue: [xs do: [:e | self.m := self.m + e]]`): the arm is a frame whose fold hands its updated `self` to the statements after the conditional (BT-3844, BT-3854). In the block of any other list operation (`select:`, `flatMap:`, `eachWithIndex:`, `do:separatedBy:`, …) a field write is a compile error, whether or not the block also assigns a local (BT-7162).
 - **Conditionals**: `c ifTrue: [t := t + 1] ifFalse: [0]` and the rest of the family, at method-root sites in all three method kinds and at operand sites in the REPL
 - **Evaluated block literals**: `[t := t + 1] value`, and with arguments `[:y | t := y] value: 5` or `[:a :b | t := a + b] value: 2 value: 3`, wherever a conditional is a producer, in all three method kinds: the block is an arm that always runs. The arguments are evaluated first, in order, and the writes are visible to the operands and statements after the send: `{[:y | t := y] value: 5, t}` is `{5, 5}` ([BT-4263](https://linear.app/beamtalk/issue/BT-4263)). A block literal sent a `value` selector of another arity is applied and raises the usual wrong-number-of-arguments error
 - **REPL arms**: in the REPL, the arms of a conditional, the blocks of an `on:do:`/`ensure:`, the block of a `Result tryDo:` and an evaluated block (`[...] value`, `[:k | ...] value: x`) are producer frames too: a loop, fold, conditional, exception construct or `[...] value`/`value:` send at a statement, an assignment's value or an operand of an arm statement keeps its writes (`[x ifTrue: [(xs inject: 0 into: [:a :e | t := t + e. a + e]) + 1]] on: Error do: [:e | 0]`); an evaluated block counts only when the send's arity matches the block's, and a mismatched `[t := t + 1] value: 1` in an arm raises the usual wrong-number-of-arguments error
@@ -4907,7 +4907,7 @@ Non-local return (`^`) *does* cross the boundary: the signal is relayed back and
 
 For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see [A class has no state](#a-class-has-no-state-adr-0153).
 
-**Hot-patching and direct calls.** A literal send of a class method the class defines or inherits compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. For an inherited method the call goes to the class that defines it, with the class you named as `self`; when that class, or one between the two, comes to define the selector, the send runs that method instead. A few methods inherited from `Actor`, `Supervisor`, `DynamicSupervisor` and `TestCase` are answered by the runtime, so sends of methods inherited from those four stay ordinary class sends. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
+**Hot-patching and direct calls.** A literal send of a class method the class defines or inherits compiles to a *guarded* direct call. While nothing that the call relies on has changed since the node started, a class module calls the method after one check of the class's guard ([ADR 0166](ADR/0166-type-guided-guarded-sends.md), decision 6b). After such a change (until the node restarts), and always in code typed at the prompt or in a script, it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. For an inherited method the call goes to the class that defines it, with the class you named as `self`; when that class, or one between the two, comes to define the selector, the send runs that method instead. A few methods inherited from `Actor`, `Supervisor`, `DynamicSupervisor` and `TestCase` are answered by the runtime, so sends of methods inherited from those four stay ordinary class sends. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
 The `new`/`new:` direct-construction verdicts of `Value` classes are baked into each compiled module, and the runtime checks them against the class's ancestors. If a class gains a class-side `new` or `new:`, also at run time through `ClassBuilder classMethods:`, its subclasses use it from the next send, without being recompiled.
 
@@ -6846,7 +6846,7 @@ it: the file gets the class as you last left it.
 
 ```beamtalk
 Workspace flush                                   // every durable + flushable entry
-Workspace flush: Counter                          // entries targeting one class
+Workspace flush: Counter                          // entries targeting one class, also from before it was renamed to Counter
 Workspace flush: #'new-class'                     // entries of one kind
 Workspace flush: #{ #file => "src/counter.bt" }   // entries against one file
 Workspace changes flushKinds: #(#agent)           // only agent-authored entries
@@ -7180,6 +7180,12 @@ file to be written to. Loading that file replaces the edit, so it drops out of
 `Workspace changes` too, and the load says which edits it replaced. They stay in
 `allEntries`. An edit that a flush can still write to a file of the project is kept, and
 so is a rename.
+
+Loading a file of the project also retires the edits of its classes that have nothing left
+to write: one that was undone, and one that the file has already. They don't come back as
+unsaved changes when the file changes later. If you added a method live and the file has got
+a method of that name since, a flush reports an external edit when the two texts differ, and
+has nothing to write when they are the same.
 
 The ChangeLog persists across workspace restart. On restart, the workspace
 assigns a fresh `epoch` and excludes prior-epoch entries from the active view
@@ -7997,6 +8003,10 @@ Then `removeFromSystem` raises a `timeout` error, and the class stays. Its
 unsupervised actors have been stopped by then. Remove the class again once the
 constructor has ended.
 
+If a process still runs a method of the class, the class is removed all the same
+and the removal is in the ChangeLog, but its code can't be unloaded.
+`removeFromSystem` then raises an error that says so.
+
 <!-- btskip: does not run as written: Cannot remove stdlib class 'Integer' -->
 ```beamtalk
 Counter removeFromSystem   // => nil  // Counter class removed; refuses if Counter has subclasses
@@ -8024,11 +8034,12 @@ A pending (unflushed) `#'remove-class'` entry is revertable, same as any other
 ChangeLog entry: `Workspace changes revert: anEntry` recompiles and reinstalls
 the whole class from the entry's recorded prior source, reusing the same
 install path `newClass:at:` uses (ADR 0113 Phase 3). Before reinstalling, the
-runtime compares the current on-disk file against the entry's recorded
-`prev_source_ref` snapshot byte-for-byte; if the file was edited externally
+runtime checks that nobody else changed the file; if it was edited externally
 (another session, git, an editor) while the removal sat pending, `revert:`
 raises a structured error instead of silently discarding the external edit —
-the class stays removed and the original entry stays pending (BT-3213). Once
+the class stays removed and the original entry stays pending (BT-3213). Your
+own unsaved edits of the class from before the removal are no external edit:
+the class comes back with them, and they are pending again (BT-7156). Once
 flushed — the `.bt` file actually deleted — the entry is pruned from the
 active view and `revert:` has nothing left to act on; recovering a flushed
 removal is git's job. The class's older unsaved edits go with it: they are no
@@ -8077,9 +8088,10 @@ are renamed and moved in their source file for now: change it and load it again.
 A live rename changes classes only. When a protocol or a `type` alias uses the class,
 `renameTo:` is refused, and so is undoing a rename when one uses the new name; the error
 names them. That includes an alias typed at the prompt: type it again without the class first.
-Undoing a rename changes only what the rename changed. When other code has begun to use the
-new name since, the undo is refused and names that code: rename the class back instead,
-which changes it too, or take the class out of it first.
+Undoing a rename changes only what the rename changed. When other code uses the
+new name too, whether it began to since the rename or did so before, the undo is refused and
+names that code. If that code means this class, rename the class back instead, which changes
+it too. If not, take the name out of it first.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
@@ -10832,9 +10844,9 @@ hash -> Integer => @intrinsic hash
 
 The structural intrinsics in use: `blockValue`, `blockValue1`–`blockValue3`, `blockValueWithArguments`, `whileTrue`, `whileFalse`, `unaryWhileTrue`, `unaryWhileFalse`, `repeat`, `onDo`, `ensure`, `basicNew`, `basicNewWith`, `hash`, `respondsTo`, `fieldNames`, `fieldAt`, `fieldAtPut`, `hasField`, `clearField`, `dynamicSend`, `dynamicSendWithArgs`, `error`, `erlangModuleLookup`, `erlangApply`, `classBuilderRegister`, and the logger intrinsics `loggerInfo`, `loggerWarn`, `loggerError`, `loggerDebug` with their `...Meta` forms. `timesRepeat:`, `to:do:` and `to:by:do:` are ordinary Beamtalk methods, not intrinsics.
 
-**`Actor>>spawn`/`spawnWith:` (BT-3072).** Unlike the intrinsics above, `spawn`/`spawnWith:` are *not* `@intrinsic` — `actor.bt` declares real FFI bodies (`(Erlang beamtalk_actor_ffi) doSpawn: self`). The compiler's static `Counter spawn` / `self spawn` call sites still lower directly to the class module's `spawn/0,1` (one call to `beamtalk_actor_start:spawn_instance/4`) and to `class_self_spawn` (to avoid serializing every spawn through the class `gen_server`) — the declared body is the documented source of behaviour for the dynamic dispatch path, mirroring `spawnAs:`/`spawnWith:as:`'s existing FFI-body shape. See `stdlib/src/actor.bt`.
+**`Actor>>spawn`/`spawnWith:` (BT-3072).** Unlike the intrinsics above, `spawn`/`spawnWith:` are *not* `@intrinsic` — `actor.bt` declares real FFI bodies (`(Erlang beamtalk_actor_ffi) doSpawn: self`). The compiler's static `Counter spawn` / `self spawn` call sites still lower directly to the class module's `spawn/0,1` (one call to `beamtalk_actor_start:spawn_instance/4`) and to `class_self_spawn` — the declared body is the documented source of behaviour for the dynamic dispatch path, mirroring `spawnAs:`/`spawnWith:as:`'s existing FFI-body shape. See `stdlib/src/actor.bt`.
 
-**`Actor>>new`/`new:` (BT-3074).** Also not `@intrinsic` — `actor.bt` declares real bodies that send `Exception signalKind:class:selector:hint:` (BT-3042), the general-purpose pure-Beamtalk way to raise a named error kind with a hint. `class_send` intercepts `new`/`new:` before class-method dispatch ever reaches these declarations (routing instead to the compiled per-actor-module `new/0`/`new/1` stub the runtime's `{new, Args}` fast path requires), so this is purely the documented, xref-visible source for the selector — never the code path an actual send executes. The type checker correctly proves these bodies diverge via the class-side keyword send to `Exception signalKind:class:selector:hint:` (BT-3075 unified the type-string resolver).
+**`Actor>>new`/`new:` (BT-3074).** Also not `@intrinsic` — `actor.bt` declares real bodies that send `Exception signalKind:class:selector:hint:` (BT-3042), the general-purpose pure-Beamtalk way to raise a named error kind with a hint. Both are found by the ordinary class-side look-up ([ADR 0170](ADR/0170-constructors-by-ordinary-look-up.md)). For `new` it then runs the generated `new/0` of the actor's module, one call to `beamtalk_actor_start:refuse_new/1`, which raises the same error; for `new:` it runs the declared body. The type checker correctly proves these bodies diverge via the class-side keyword send to `Exception signalKind:class:selector:hint:` (BT-3075 unified the type-string resolver).
 
 **Relationship to `native:` (ADR 0101).** `@primitive` and `@intrinsic` cover native BEAM *value types* and compiler *substrate*. A third mechanism, the class-level `native:` declaration with `=> self delegate` bodies, covers whole-class **delegation** to a single Erlang module (a stateless `Object` such as `Stream`, or an `Actor` gen_server). Pick by what the method needs: guarded dispatch → `@primitive`; the dispatch act itself (`==`, `class`, `perform:`, actor lifecycle) → `@intrinsic`; pure pass-through to one module → `native:`. See [`native:` for stateless Objects](beamtalk-native-erlang.md#native-stateless-objects--native-for-object).
 

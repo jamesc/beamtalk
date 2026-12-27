@@ -55,6 +55,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     project_alias_declarations/2,
     check_min_beamtalk/2,
     dependency_state/2,
+    batch_interfaces/3,
     cli_binary/0,
     close/1,
     port_roundtrip/6,
@@ -1587,6 +1588,30 @@ handle_dependency_state_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_dependency_state_response(Other) ->
     unexpected_port_response("Unexpected dependency-state response", Other).
+
+-doc """
+Have the port read the files that a project load is about to compile, so that every `compile` with
+the option `project_batch => Batch` sees the new version of the others (BT-7240).
+""".
+-spec batch_interfaces(port(), binary(), [beamtalk_compiler:batch_file()]) ->
+    ok | {error, atom(), binary()}.
+batch_interfaces(Port, Batch, Files) when is_binary(Batch), is_list(Files) ->
+    port_roundtrip(
+        Port,
+        #{command => batch_interfaces, project_batch => Batch, files => Files},
+        batch_interfaces,
+        ?PORT_TIMEOUT_MS,
+        fun handle_batch_interfaces_response/1,
+        port
+    ).
+
+-spec handle_batch_interfaces_response(term()) -> ok | {error, atom(), binary()}.
+handle_batch_interfaces_response(#{status := ok}) ->
+    ok;
+handle_batch_interfaces_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_batch_interfaces_response(Other) ->
+    unexpected_port_response("Unexpected batch-interfaces response", Other).
 
 -doc """
 Build the class→module-name index for a single `src/**/*.bt` file.

@@ -7,8 +7,8 @@ use beamtalk_etf::{map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, SourceExtent, analyse_module, class_name_pairs, constructor_check_requested,
-    extract_class_indexes, request_package,
+    AmbientContext, FilePackage, analyse_module, class_name_pairs, constructor_check_requested,
+    extract_class_indexes, request_package_of_file,
 };
 use crate::diagnostics::{Warning, filter_error_diagnostics};
 use crate::respond::{
@@ -51,8 +51,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     let scope =
         crate::project_context::RequestScope::for_source(scope_path.as_deref(), batch.as_deref())
             .in_workspace(request);
-    let package = match request_package(request, &scope, SourceExtent::WholeFile) {
-        Ok(package) => package,
+    let (mut class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+        Ok(indexes) => indexes,
         Err(resp) => return resp,
     };
 
@@ -70,6 +70,17 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         &module,
     ));
 
+    let FilePackage {
+        context: package,
+        class_modules,
+        unsettled,
+        unpinned,
+    } = match request_package_of_file(request, &scope, &module, &class_module_index) {
+        Ok(package) => package,
+        Err(resp) => return resp,
+    };
+    class_module_index.extend(class_modules);
+
     // Semantic analysis (also capturing `referenced_aliases`, shipped back in
     // the response so the Erlang side can populate `beamtalk_alias_xref`'s
     // alias-name -> dependent-class index at class install time) plus
@@ -85,10 +96,6 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             crate::project_context::package_class_errors(path, batch.as_deref(), &module)
         }
         _ => Vec::new(),
-    };
-    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
-        Ok(indexes) => indexes,
-        Err(resp) => return resp,
     };
     let (all_diagnostics, analysis) = analyse_module(
         &module,
@@ -188,6 +195,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .with_constructor_check(constructor_check_requested(request))
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
+        .with_unsettled_classes(unsettled)
+        .with_unpinned_classes(unpinned)
         .with_package(package)
         .with_source_path_opt(embedded_path.as_deref());
     // Lower the analysed (prepared) tree at the driver boundary; codegen

@@ -14,6 +14,7 @@
 // A write to a closed stderr is dropped, not a panic: `beamtalk_process::errln!`.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+mod batch;
 mod decode;
 mod diagnostics;
 mod handlers;
@@ -32,7 +33,7 @@ use tracing_subscriber::{self, EnvFilter};
 use eetf::{Map, Term};
 
 use handlers::{
-    handle_build_class_module_index_in_source, handle_categorize_methods,
+    handle_batch_interfaces, handle_build_class_module_index_in_source, handle_categorize_methods,
     handle_check_min_beamtalk, handle_class_definition_source, handle_compile,
     handle_compile_expression, handle_compile_expression_trace, handle_compile_method,
     handle_complete_method_source, handle_dependency_state, handle_diagnostics,
@@ -161,6 +162,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "scan_source_dependencies" => handle_scan_source_dependencies(map),
         "check_min_beamtalk" => handle_check_min_beamtalk(map),
         "dependency_state" => handle_dependency_state(map),
+        "batch_interfaces" => handle_batch_interfaces(map),
         "project_alias_declarations" => handle_project_alias_declarations(map),
         _ => error_response(&[format!("Unknown command: {command}")]),
     }

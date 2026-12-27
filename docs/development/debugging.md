@@ -69,8 +69,7 @@ formatter, used for the machine-readable `mfa` log field and process stats.
 A default test failure (3 frames, see below):
 
 ```text
-FAIL testParse
-  Expected 3, got 4
+FAIL ParserTest testParse: Expected 3, got 4
   at Parser>>readToken (parser.bt:42)
   at [] in Parser>>parse: (parser.bt:31)
   at ParserTest>>testParse (parser_test.bt:12)
@@ -221,6 +220,10 @@ shows (below), then applies these rules:
   frames — they never start with ` at `, so `frames[i]` still pairs with
   the i-th `at` line. Missing, unreadable or out-of-range sources produce
   no snippet.
+- **The hint of the error.** An error that has a hint shows it on a `Hint:` line
+  between its message and the trace, as an uncaught error does.
+- **Colour.** `beamtalk test` colours the text (`commands/test/failure.rs`), so a
+  new kind of trace line needs a case in `TraceLine` there.
 - **setUp failures carry no frames**, so there is no `--raw-mfa` detail
   for them.
 

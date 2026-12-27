@@ -49,6 +49,9 @@ blueprint:
                 Is this a duplicate? If you say yes, the task ends, and its issue, if it has one, is
                 closed in Linear as a duplicate of the other. If you say no, the work goes on.
               outputs: Yes, or no and what is different.
+              # A button in the inbox. There is none for no, as that needs the reason.
+              x-beamtalk:
+                answers: ["Yes, it is a duplicate."]
             clarify:
               when: >-
                 It is unclear what is wanted, the task is too large for one pull request, or a larger
@@ -155,12 +158,20 @@ blueprint:
         mistakes in them. Change nothing.
       inputs: The task, the plan, the owner's decisions, the checks with their results, and the pull request.
       outputs: Each mistake with file, line and how it fails, the serious ones first. Or that there are none.
+      # After that the service waits for CI, the review on GitHub and conflicts. What isn't green goes back
+      # to build at once. The limit covers a long queue, or a comment that a person has to resolve.
+      x-beamtalk:
+        exitChecks:
+          - pullRequest: green
+            otherwise: build
+            timeout: 72h
       to:
+        - stage: end
+          when: The service says that the pull request is merged.
         - stage: build
           when: There is a mistake that has to be mended.
         - stage: ship
-          when: There is none.
-    # Until the factory can follow a pull request, the owner looks after CI and its review here.
+          when: There is none, and the pull request is green.
     ship:
       worker: foreman
       prompt: >-
@@ -170,9 +181,12 @@ blueprint:
       gates:
         merge:
           prompt: >-
-            Once CI and the review are green, merge the pull request and say so here.
-            Or say what has to change, with the failing check or the review comment.
+            CI and the review on GitHub were green when this was asked. Merge the pull request
+            and say so here. Or say what has to change.
           outputs: That it was merged or dropped, or what has to change.
+          # Buttons in the inbox. What has to change is said in words.
+          x-beamtalk:
+            answers: ["The pull request is merged.", "The pull request is dropped."]
       to:
         - stage: build
           when: Something has to change.

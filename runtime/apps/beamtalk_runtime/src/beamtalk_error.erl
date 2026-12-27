@@ -61,6 +61,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     removed_class_hint/2,
     is_unknown_field/1,
     start_reason_hint/1,
+    former_actor_hint/1,
     tag_start_failure/1
 ]).
 
@@ -234,17 +235,20 @@ start_reason_hint(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error})
 start_reason_hint({undef, [{Module, init, _Args, _Location} | _]} = Reason) ->
     case beamtalk_module_activation:extract_class_names(Module) of
         [Superclass | _] ->
-            chars_to_binary(
-                io_lib:format(
-                    "its superclass ~ts was an actor and is not one any more. Load the class again",
-                    [Superclass]
-                )
-            );
+            former_actor_hint(Superclass);
         [] ->
             Reason
     end;
 start_reason_hint(Reason) ->
     Reason.
+
+-doc "Why a class that was compiled as an actor can't be started: `Superclass` is no actor now.".
+-spec former_actor_hint(atom()) -> binary().
+former_actor_hint(Superclass) ->
+    format_text(
+        "its superclass ~ts was an actor and is not one any more. Load the class again",
+        [Superclass]
+    ).
 
 -doc """
 Tell an error that a start failed with from a refusal of the spawn itself, for the

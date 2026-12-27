@@ -243,6 +243,13 @@ impl ShadowedClassNames {
         self.0.contains(class_name)
     }
 
+    /// These names and `more`.
+    #[must_use]
+    pub fn with<'a>(mut self, more: impl IntoIterator<Item = &'a str>) -> Self {
+        self.0.extend(more.into_iter().map(EcoString::from));
+        self
+    }
+
     /// Whether no class name in scope is shadowed.
     #[must_use]
     pub fn is_empty(&self) -> bool {

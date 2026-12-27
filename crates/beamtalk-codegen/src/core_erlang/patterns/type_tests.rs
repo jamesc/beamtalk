@@ -6,7 +6,7 @@
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! ADR 0107 Phase A. [`CoreErlangGenerator::generate_type_pattern`]
-//! picks and applies one of eight per-class runtime-test shapes — see its
+//! picks and applies one of the per-class runtime-test shapes — see its
 //! own doc comment for the full strategy breakdown — dispatched from
 //! `generate_match_chain` (`patterns::match_lowering`).
 
@@ -551,7 +551,8 @@ impl CoreErlangGenerator {
     }
 }
 
-/// The representation of an instance of a user class.
+/// The representation of an instance of a user class. It changes when the class is loaded again as
+/// another kind, so compiled code may use it only as a guess (BT-7240).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InstanceShape {
     /// A map with the class at `'$beamtalk_class'`.
@@ -562,11 +563,19 @@ pub(super) enum InstanceShape {
     SupervisorReference,
 }
 
+impl InstanceShape {
+    pub(super) const ALL: [Self; 3] = [
+        Self::TaggedMap,
+        Self::ActorReference,
+        Self::SupervisorReference,
+    ];
+}
+
 impl CoreErlangGenerator {
     /// Compiles a single `Pattern::Type` match arm (`binding :: ClassName ->
     /// body`) — ADR 0107 Phase A.
     ///
-    /// Dispatches to one of four runtime-test shapes based on `class`'s
+    /// Dispatches to one of these runtime-test shapes based on `class`'s
     /// name, generalizing two existing codegen strategies (no new runtime
     /// mechanism is introduced):
     ///
@@ -596,21 +605,16 @@ impl CoreErlangGenerator {
     ///   ([`Self::wrap_bif_test`]), true for exactly `'true'`/`'false'` —
     ///   not a bare `is_atom` guard, for the same shadowing reason as
     ///   `Symbol`.
-    /// - **`Dictionary`/exact tagged `Value`/sealed classes (kind-of fallback for user classes)**: `maps:get/3`
-    ///   is not guard-safe, so [`Self::wrap_class_tag_test`] reuses the
-    ///   exact nested-`case` shape `generate_array_match_arm` (`patterns::match_lowering`)
-    ///   already uses for its class-tag check: an outer `is_map` case, and
-    ///   — only in the `'true'` branch — an inner case on
-    ///   `maps:get('$beamtalk_class', _Match, 'undefined')` matching
-    ///   `'undefined'` for `Dictionary` (a bare map has no
-    ///   `'$beamtalk_class'` key) or the class name atom for a tagged class
-    ///   (generalizing `generate_constructor_pattern` (`patterns::match_lowering`)'s map-key
-    ///   check, hardcoded to `Result` via `sealed_constructor_fields`, to
-    ///   the pattern's `class` field). On a different class tag, a user
-    ///   class (BT-4319) falls back to [`Self::kind_of_call`] so an instance
-    ///   of a subclass the compiler could not see still matches; the
-    ///   actor and supervisor tuple shapes do the same on a different class
-    ///   at `element(2)`. Every other mismatch falls through to `rest`.
+    /// - **`Dictionary`**: a map without a class tag
+    ///   ([`Self::wrap_untagged_map_test`]).
+    /// - **User classes** ([`Self::class_arm_test`]): the class name at the
+    ///   place where each representation of an instance has it (the
+    ///   `'$beamtalk_class'` of a tagged map, `element(2)` of an actor or a
+    ///   supervisor reference). An instance of any other class asks
+    ///   [`Self::kind_of_call`] (BT-4319), so an instance of a subclass the
+    ///   compiler could not see still matches. The test covers every
+    ///   representation, whatever kind the class was when this code was
+    ///   compiled: it can be loaded again as another kind (BT-7240).
     /// - **Classes with subclasses** (BT-4319, ADR 0107 Phase B):
     ///   [`Self::kind_of_call`] — a runtime `isKindOf:`-equivalent
     ///   class-table lookup, so subclass instances match.
@@ -625,20 +629,6 @@ impl CoreErlangGenerator {
     ///   (`'true'`/`'false'`/`'nil'`), never a map, so
     ///   [`Self::wrap_single_atom_test`] tests the one exact atom directly
     ///   instead of the tagged-class `is_map` check.
-    /// - **Actor-hierarchy classes**: an actor reference is
-    ///   `{'beamtalk_object', ClassAtom, ModuleAtom, Pid}` — a 4-tuple, not
-    ///   a map — so [`Self::wrap_actor_class_tag_test`] tests
-    ///   `is_tuple`/`tuple_size`/`element(1)`/`element(2)` instead of the
-    ///   map-tag check, reusing the same `is_tuple`/`element(1) ==
-    ///   'beamtalk_object'` idiom `fieldAt:`'s actor-vs-map dispatch already
-    ///   uses (`intrinsics.rs`), extended to also compare `element(2)`
-    ///   (the class name) against the pattern's `class` field.
-    /// - **`Supervisor`/`DynamicSupervisor`-hierarchy classes**: a
-    ///   live supervisor reference is a third runtime shape, also a 4-tuple
-    ///   but tagged `'beamtalk_supervisor'` rather than `'beamtalk_object'`
-    ///   — [`Self::wrap_supervisor_class_tag_test`] tests that tag at
-    ///   `element(1)` before comparing `element(2)` against the pattern's
-    ///   `class` field.
     pub(super) fn generate_type_pattern(
         &mut self,
         match_var: &str,
@@ -734,25 +724,6 @@ impl CoreErlangGenerator {
     /// Whether the value in `match_var` is an instance of the user class `class_name`
     /// or of a class below it, as a `'true'`/`'false'`: the test of one arm on its own.
     fn class_arm_test(&mut self, match_var: &str, class_name: &str) -> Document<'static> {
-        // An actor reference is a 4-tuple (`{'beamtalk_object',
-        // ClassAtom, ModuleAtom, Pid}`), not a map — the tagged-class
-        // `is_map` check would never match a live actor instance, silently
-        // miscompiling the single most common kind of leaf class in real
-        // Beamtalk programs.
-        //
-        // `is_actor_subclass`/`is_supervisor_subclass`/
-        // `is_dynamic_supervisor_subclass` are verified to resolve correctly
-        // even when `class_name`'s Actor/Supervisor ancestor is declared in a
-        // different file (or several files away) — see their doc comments in
-        // `hierarchy_queries.rs` and the
-        // `..._resolves_through_cross_file_stub_chain` codegen tests in
-        // `tests/control_flow.rs`.
-        //
-        // A Supervisor/DynamicSupervisor subclass reference is a
-        // *different* 4-tuple, tagged `'beamtalk_supervisor'` rather than
-        // `'beamtalk_object'` — same reasoning as the actor case above, just
-        // a different reserved tag.
-        let shape = self.instance_shape(class_name);
         // BT-4319 (ADR 0107 Phase B): a class with subclasses matches its
         // subclasses' instances too (`isKindOf:` semantics), so an exact tag
         // test is wrong. The class table is consulted at run time, which
@@ -769,32 +740,41 @@ impl CoreErlangGenerator {
         // the same runtime kind-of test. A subclass the compiler could not
         // see (another package, or added by hot reload after this module was
         // compiled) therefore still matches, and the arm means the same
-        // whatever the compiling unit could see (BT-4319). The two shapes
-        // compute one `'true'`/`'false'` so `bound_success` is emitted once.
-        let kind_of = Self::kind_of_call(match_var, class_name);
-        match shape {
-            InstanceShape::ActorReference => self.wrap_actor_class_tag_test(
-                match_var,
-                class_name,
-                true_doc(),
-                &false_doc(),
-                &kind_of,
-            ),
-            InstanceShape::SupervisorReference => self.wrap_supervisor_class_tag_test(
-                match_var,
-                class_name,
-                true_doc(),
-                &false_doc(),
-                &kind_of,
-            ),
-            InstanceShape::TaggedMap => self.wrap_class_tag_test(
-                match_var,
-                leaf::atom(class_name.to_string()),
-                true_doc(),
-                &false_doc(),
-                &kind_of,
-            ),
-        }
+        // whatever the compiling unit could see (BT-4319).
+        //
+        // BT-7240: that holds for the representation too. A class that was an
+        // actor when this module was compiled can be a value by the time it
+        // runs, so the test never says `'false'` because the value has another
+        // shape than the class had then.
+        let exact = InstanceShape::ALL.map(|shape| {
+            let class = leaf::atom(class_name.to_string());
+            (self.instance_pattern(shape, class), true_doc())
+        });
+        let other_references = [
+            InstanceShape::ActorReference,
+            InstanceShape::SupervisorReference,
+        ]
+        .map(|shape| {
+            let class = leaf::var(self.fresh_temp_var("OtherClass"));
+            let pattern = self.instance_pattern(shape, class);
+            (pattern, Self::kind_of_call(match_var, class_name))
+        });
+        // Any other map: the class table reads the class of one without a tag too.
+        let other_map = (
+            Document::Str("~{}~"),
+            Self::kind_of_call(match_var, class_name),
+        );
+        let no_instance = leaf::var(self.fresh_temp_var("NoMatch"));
+        form::case_of(
+            leaf::var(match_var.to_string()),
+            exact
+                .into_iter()
+                .chain([other_map])
+                .chain(other_references)
+                .chain([(no_instance, false_doc())])
+                .map(|(pattern, body)| form::clause([pattern], None, body, form::Layout::Flat)),
+            form::Layout::Flat,
+        )
     }
 
     /// How an instance of the user class `class_name` is represented.
@@ -942,11 +922,9 @@ impl CoreErlangGenerator {
     }
 
     /// Tests whether the scrutinee is exactly a `String` —
-    /// `{'beamtalk_string', bytes}` (BT-4173). Reuses the same guarded
-    /// `is_tuple`/`tuple_size`/`element(1)` idiom
-    /// [`Self::wrap_actor_class_tag_test`] uses (`element/2` raises on an
-    /// out-of-range index, so `tuple_size` is checked first and an
-    /// arbitrary non-tuple falls through to `rest` instead of crashing).
+    /// `{'beamtalk_string', bytes}` (BT-4173). `element/2` raises on an
+    /// out-of-range index, so `is_tuple` and `tuple_size` are checked first and
+    /// any other value falls through to `rest` instead of crashing.
     /// A bare binary never matches: it is a `Binary`, tested by the
     /// `is_binary` BIF entry.
     fn wrap_string_test(
@@ -1076,55 +1054,11 @@ impl CoreErlangGenerator {
             })
     }
 
-    /// `case is_map(_Match) of <'true'> -> case maps:get('$beamtalk_class',
-    /// _Match, 'undefined') of <expected_tag> -> success <_> -> rest end
-    /// <'false'> -> rest end` — the exact nested-`case` shape
-    /// `generate_array_match_arm` already uses for its class-tag check,
-    /// generalized to an arbitrary `expected_tag` atom: `'undefined'` for
-    /// `Dictionary` (a bare map with no `'$beamtalk_class'` key — see
-    /// [`Self::generate_type_pattern`]'s doc) or the class name atom for an
-    /// exact tagged `Value`/sealed class (generalizing
-    /// `generate_constructor_pattern` (`patterns::match_lowering`)'s map-key check to the
-    /// pattern's `class` field).
-    fn wrap_class_tag_test(
-        &mut self,
-        match_var: &str,
-        expected_tag: Document<'static>,
-        success: Document<'static>,
-        rest: &Document<'static>,
-        other_class: &Document<'static>,
-    ) -> Document<'static> {
-        let no_match_class = self.fresh_temp_var("NoMatch");
-        docvec![
-            "case call 'erlang':'is_map'(",
-            leaf::var(match_var.to_string()),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'maps':'get'(",
-            leaf::atom(sentinel_tags::CLASS_TAG),
-            ", ",
-            leaf::var(match_var.to_string()),
-            ", 'undefined') of ",
-            "<",
-            expected_tag,
-            "> when 'true' -> ",
-            success,
-            " <",
-            leaf::var(no_match_class),
-            "> when 'true' -> ",
-            other_class.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end"
-        ]
-    }
-
     /// Exact literal match on a single atom (`'true'`, `'false'`, or
     /// `'nil'`) — used for the `True`/`False` `Boolean` subclasses and the
     /// nil class (`UndefinedObject`, or its legacy alias `Nil`).
-    /// None of these is a map, so [`Self::wrap_class_tag_test`]'s `is_map`
-    /// check would never match; a bare `is_atom` guard would also be wrong
+    /// None of these is a map, so [`Self::class_arm_test`] would never
+    /// match; a bare `is_atom` guard would also be wrong
     /// (see [`Self::generate_type_pattern`]'s doc on why `Symbol`/`Boolean`
     /// need atom-exclusion rather than a bare `is_atom`) — this tests the
     /// exact expected atom directly, falling through to `rest` on any
@@ -1153,138 +1087,6 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// Tests whether the scrutinee is an actor reference of exactly
-    /// `class_name` — an actor reference is `{'beamtalk_object', ClassAtom,
-    /// ModuleAtom, Pid}` (a 4-tuple, `beamtalk.hrl`'s `#beamtalk_object{}`
-    /// record), never a map, so [`Self::wrap_class_tag_test`]'s `is_map`
-    /// check would never match a live actor instance. Reuses the same
-    /// `is_tuple`/`tuple_size`/`element(1) == 'beamtalk_object'` idiom
-    /// `fieldAt:`'s actor-vs-map dispatch already uses (`intrinsics.rs`),
-    /// guarding `tuple_size` before calling `element/2` (which raises
-    /// `badarg` on an out-of-range index, unlike the guard-safe BIFs used
-    /// elsewhere) so an arbitrary Erlang tuple a caller happens to pass in
-    /// falls through to `rest` instead of crashing. `element(2)` (the class
-    /// name) is then compared against `class_name` to complete the exact
-    /// match.
-    fn wrap_actor_class_tag_test(
-        &mut self,
-        match_var: &str,
-        class_name: &str,
-        success: Document<'static>,
-        rest: &Document<'static>,
-        other_class: &Document<'static>,
-    ) -> Document<'static> {
-        // `is_tuple`/`tuple_size == 4` are boolean-returning (2-clause,
-        // `'true'`/`'false'` only — same convention as the outer `is_map`
-        // check elsewhere); `element(1)`/`element(2)` return an arbitrary
-        // atom, so each needs its own wildcard fallback var.
-        let no_match_tag = self.fresh_temp_var("NoMatch");
-        let no_match_class = self.fresh_temp_var("NoMatch");
-        let v = leaf::var(match_var.to_string());
-        docvec![
-            "case call 'erlang':'is_tuple'(",
-            v.clone(),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            v.clone(),
-            "), 4) of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'element'(1, ",
-            v.clone(),
-            ") of ",
-            "<'beamtalk_object'> when 'true' -> ",
-            "case call 'erlang':'element'(2, ",
-            v,
-            ") of ",
-            "<",
-            leaf::atom(class_name.to_string()),
-            "> when 'true' -> ",
-            success,
-            " <",
-            leaf::var(no_match_class),
-            "> when 'true' -> ",
-            other_class.clone(),
-            " end ",
-            "<",
-            leaf::var(no_match_tag),
-            "> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end"
-        ]
-    }
-
-    /// Tests whether the scrutinee is a supervisor reference (a
-    /// `Supervisor`/`DynamicSupervisor` subclass instance) of exactly
-    /// `class_name`. A live supervisor reference is always
-    /// `{'beamtalk_supervisor', ClassAtom, ModuleAtom, Pid}`; the runtime has
-    /// no other supervisor tag (ADR 0135 §1). It is not a map, so
-    /// [`Self::wrap_class_tag_test`]'s `is_map` check would never match; this
-    /// reuses the same `is_tuple`/`tuple_size`/`element(1)`/`element(2)`
-    /// idiom [`Self::wrap_actor_class_tag_test`] uses, with the supervisor
-    /// tag at `element(1)`, before comparing `element(2)` (the class name)
-    /// against `class_name`.
-    fn wrap_supervisor_class_tag_test(
-        &mut self,
-        match_var: &str,
-        class_name: &str,
-        success: Document<'static>,
-        rest: &Document<'static>,
-        other_class: &Document<'static>,
-    ) -> Document<'static> {
-        let no_match_tag = self.fresh_temp_var("NoMatch");
-        let no_match_class = self.fresh_temp_var("NoMatch");
-        let v = leaf::var(match_var.to_string());
-
-        let class_check = docvec![
-            "case call 'erlang':'element'(2, ",
-            v.clone(),
-            ") of ",
-            "<",
-            leaf::atom(class_name.to_string()),
-            "> when 'true' -> ",
-            success,
-            " <",
-            leaf::var(no_match_class),
-            "> when 'true' -> ",
-            other_class.clone(),
-            " end"
-        ];
-
-        docvec![
-            "case call 'erlang':'is_tuple'(",
-            v.clone(),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            v.clone(),
-            "), 4) of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'element'(1, ",
-            v,
-            ") of ",
-            "<'beamtalk_supervisor'> when 'true' -> ",
-            class_check,
-            " <",
-            leaf::var(no_match_tag),
-            "> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end"
-        ]
-    }
-
     /// `Tuple` matches any Erlang tuple **except** the reserved shapes the
     /// runtime gives another meaning: a tuple of a reserved tag's size whose
     /// first element is that tag ([`routing::reserved_tuple_tags`], from the
@@ -1295,7 +1097,7 @@ impl CoreErlangGenerator {
     /// `x :: Tuple` would incorrectly match it too.
     /// (`Supervisor`/`DynamicSupervisor` subclasses
     /// are themselves valid type-pattern `class` names, handled by
-    /// [`Self::wrap_supervisor_class_tag_test`] above — this exclusion
+    /// [`Self::class_arm_test`] — this exclusion
     /// still applies to an *unrelated* `x :: Tuple` arm that could see one
     /// of these values flow through.)
     ///
@@ -1366,7 +1168,7 @@ impl CoreErlangGenerator {
 
     /// `Dictionary`: a map from which `beamtalk_tagged_map:class_of/1` reads
     /// no class — no `'$beamtalk_class'` tag (a `maps:get/3` default of
-    /// `'undefined'`, the same test [`Self::wrap_class_tag_test`] uses) **and**
+    /// `'undefined'`) **and**
     /// no `'__class_mod__'` key, which `class_of/1` honours for a migrated
     /// compiled actor's state (BT-4292). Conservative by one edge: a
     /// `'__class_mod__'` naming a module without `class_name/0` still

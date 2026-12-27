@@ -62,12 +62,9 @@ build-snapshot-bins:
 # early returns rely on: both modes must leave an identical set of `.core`
 # files. `just core-diff-modes` enforces it (CI job `core-diff-modes`).
 #
-# Linux only, like `test-beam` above: `build-erlang`/`test`/`test-stdlib`
-# need the Erlang/OTP toolchain this recipe's dependency chain builds, and
-# the normalisation step below uses GNU `sed -i`'s syntax (BSD/macOS sed's
-# `-i` takes a mandatory backup-suffix argument, so `-i -E` means something
-# different there — this would silently misbehave rather than fail loudly).
-[linux]
+# On Linux and macOS (BT-7246). `[unix]`, never `[linux]`: `just --dump` and `--summary` leave
+# out the recipes of another system, so `check-ci-recipes` would call these missing on a Mac.
+[unix]
 core-diff-snapshot OUT_DIR MODE="snapshot-only": build-snapshot-bins build-erlang
     #!/usr/bin/env bash
     set -euo pipefail
@@ -116,11 +113,14 @@ core-diff-snapshot OUT_DIR MODE="snapshot-only": build-snapshot-bins build-erlan
     find "$OUT" -type f ! -name '*.core' -delete
 
     echo "🧹 Normalising embedded absolute source paths and build provenance ..."
+    # `-i.bak`, attached: the one form of `-i` that GNU and BSD (macOS) sed read alike.
+    # LC_ALL=C: BSD sed fails on a byte sequence that is invalid in the locale.
     find "$OUT" -name '*.core' -print0 \
-        | xargs -0 sed -i -E \
+        | LC_ALL=C xargs -0 sed -i.bak -E \
             -e 's#"(/[^"]*/)?stdlib/#"stdlib/#g' \
             -e "s/'beamtalk_version' => #\{[^}]*\}#/'beamtalk_version' => <<>>/g" \
             -e "s/'otp_release' => #\{[^}]*\}#/'otp_release' => <<>>/g"
+    find "$OUT" -type f -name '*.core.bak' -delete
     # BT-4939: `'__beamtalk_method_lines'/0` (and the test fixtures' source
     # paths) embed the absolute path as a binary literal, one
     # `#<N>(8,1,'integer',...)` segment per byte, which the `sed` above cannot
@@ -138,9 +138,7 @@ core-diff-snapshot OUT_DIR MODE="snapshot-only": build-snapshot-bins build-erlan
 # is a pure function of BASE_REF (its sources, compiler and recipe) and
 # never of the current checkout — which is what makes it safe to cache by
 # SHA. OUT_DIR may be relative (resolved against the repo root) or absolute.
-#
-# Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
-[linux]
+[unix]
 core-diff-base-snapshot BASE_REF OUT_DIR:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -191,9 +189,7 @@ core-diff-base-snapshot BASE_REF OUT_DIR:
 # that SHA, so one build per base commit is enough. It is opt-in rather
 # than "reuse whatever is lying around" so a local `just core-diff` can
 # never silently compare against a stale base from an earlier run.
-#
-# Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
-[linux]
+[unix]
 core-diff BASE_REF="origin/main" BASE_SNAPSHOT="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -242,9 +238,7 @@ core-diff BASE_REF="origin/main" BASE_SNAPSHOT="":
 # `core-diff-modes` job makes the same comparison (`core-diff-compare-ci`), only
 # when the three commands' pipelines or these recipes change. A full run
 # compiles `.beam`s and executes the tests.
-#
-# Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
-[linux]
+[unix]
 core-diff-modes OUT_DIR="target/core-diff-modes":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -256,13 +250,13 @@ core-diff-modes OUT_DIR="target/core-diff-modes":
 
 # BT-6272: the comparison half of `core-diff-modes`, on two snapshots already written
 # (`core-diff-snapshot` in each mode).
-[linux]
+[unix]
 core-diff-modes-compare SNAPSHOT_ONLY FULL:
     @just core-diff-compare core-diff-modes "{{SNAPSHOT_ONLY}}" "{{FULL}}" "snapshot-only and full leave identical .core files" "snapshot-only and full .core outputs differ (see diff above) — a .core write likely moved after a snapshot-only early return"
 
 # BT-6272: shared by the two comparisons. Fails when either side holds no `.core` file (an
 # empty pair would diff clean) or `diff -r` of the two directories is non-empty.
-[linux]
+[unix]
 core-diff-compare LABEL A B OK FAIL:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -284,7 +278,7 @@ core-diff-compare LABEL A B OK FAIL:
 # BT-6272: CI's comparison. DIR holds the three snapshots its `core-diff-modes` job wrote
 # (`core-diff-snapshot-only`, `core-diff-full`, `core-diff-relocated`), so that the
 # snapshot-only one, which both comparisons need, is taken once; runs both and fails if either does.
-[linux]
+[unix]
 core-diff-compare-ci DIR="target/core-diff-snapshots":
     #!/usr/bin/env bash
     set -uo pipefail
@@ -301,9 +295,7 @@ core-diff-compare-ci DIR="target/core-diff-snapshots":
 # Uncommitted changes are not in the worktree, so run it on a clean tree. The
 # worktree shares this checkout's cargo target dir, so only the workspace
 # crates rebuild. CI makes the same comparison in its `core-diff-modes` job.
-#
-# Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
-[linux]
+[unix]
 core-diff-relocation OUT_DIR="target/core-diff-relocation":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -318,7 +310,7 @@ core-diff-relocation OUT_DIR="target/core-diff-relocation":
 # checkout's cargo target dir, so only the workspace crates rebuild. It overwrites the
 # binaries there: run it after the other snapshots.
 # Uncommitted changes are not in the worktree, so run it on a clean tree.
-[linux]
+[unix]
 core-diff-relocated OUT_DIR="target/core-diff-relocation/relocated":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -340,6 +332,6 @@ core-diff-relocated OUT_DIR="target/core-diff-relocation/relocated":
 
 # BT-6272: the comparison half of `core-diff-relocation`: HERE (snapshot-only, this
 # checkout) against RELOCATED (`core-diff-relocated`).
-[linux]
+[unix]
 core-diff-relocation-compare HERE RELOCATED:
     @just core-diff-compare core-diff-relocation "{{HERE}}" "{{RELOCATED}}" "snapshots of one commit from two directories are identical" "snapshots differ by checkout directory (see diff above) — extend scripts/ci/core_diff_normalise.py"

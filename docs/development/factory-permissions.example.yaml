@@ -44,15 +44,16 @@ workers:
       - git diff *
       - git show *
       - git blame *
-  # The only one that is given the key that can write to Linear. This is the tool that updates issues;
-  # list no others. Linear's documentation doesn't name its tools, and nobody has checked this name yet:
-  # if it is wrong, `factory status` shows the name that was refused. The tool can change every field of
-  # every issue that the key reaches. That only status, labels and duplicates change is an instruction, no
-  # guarantee.
+  # The only one that is given the key that can write to Linear. The first tool updates issues, the second
+  # reads them, as the first wants an issue's UUID; list no others. Linear's documentation doesn't name its
+  # tools: if one gets another name, `factory status` shows what was refused. `UpdateIssue` can change every
+  # field of every issue that the key reaches. That only status, labels and duplicates change is an
+  # instruction, no guarantee.
   clerk:
     level: read
     tools:
-      - mcp__linear__save_issue
+      - mcp__linear__UpdateIssue
+      - mcp__linear__RetrieveEntities
   # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
   # do whatever your user can, also outside the workspace and on the network.
   #
@@ -70,6 +71,10 @@ workers:
       - git diff *
       - git show *
       - git blame *
+      # For commits of others on the pull request, and conflicts with main. The service puts what the
+      # clone lacks into this file next to it, so nothing is fetched from anywhere else.
+      - git fetch ../beamtalk-pull-request.bundle *
+      - git merge *
     # A build with the whole test suite takes longer than the 2 to 10 minutes that Claude Code gives a
     # command by itself.
     commandMinutes: 45
@@ -80,3 +85,12 @@ push:
   jamesc/beamtalk:
     token: GH_TOKEN
     ask: true
+    # The review in CI writes its comments as this bot. Without this line no agent would get them. People's
+    # comments reach the coder if they may write to the repository, and no others do.
+    bots: ["github-actions[bot]"]
+    # `true` lets the service resolve a review thread, in your name, once the coder has pushed a commit
+    # after getting it. With `false` the task waits until you have resolved it on GitHub.
+    resolve: false
+    # `true` lets it run a CI job again, once, if the job failed before any of its own steps began. That
+    # also needs write access to `Actions` for the token.
+    rerun: false

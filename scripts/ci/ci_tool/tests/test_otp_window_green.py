@@ -192,8 +192,10 @@ class OtpWindowCommand(unittest.TestCase):
         self.assertDrive([], {}, "false", NOT_GREEN_ANYWHERE)
 
     def test_runs_that_cannot_be_read_warn_and_count_as_not_green_and_still_exit_zero(self):
+        # Python 3.15 words the message without the inner quotes, so ask Python for it.
+        failed = subprocess.CalledProcessError(1, ["gh"])
         self.assertDrive([], None, "false",
-                         f"::warning::cannot read the runs of {SHA}: Command '['gh']' returned non-zero exit status 1.; "
+                         f"::warning::cannot read the runs of {SHA}: {failed}; "
                          f"treating the window as not green\n{NOT_GREEN_ANYWHERE}")
 
 

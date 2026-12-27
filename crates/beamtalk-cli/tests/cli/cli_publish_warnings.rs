@@ -64,10 +64,17 @@ fn a_patch_that_moves_a_dependency_to_a_new_series_is_warned_about() {
     // Without the tag there is nothing to compare with.
     git(&clone, &["tag", "-d", "v0.1.4"]);
     let said = publish("0.1.7", "http = \"0.4.0\"");
+    assert!(said.contains("`git fetch --tags` gets it"), "{said}");
+    // The tag is there, but its manifest is of no use: the reason, no such advice.
+    git(&clone, &["rm", "--quiet", "beamtalk.toml"]);
+    commit(&clone, "no manifest");
+    git(&clone, &["tag", "v0.1.4"]);
+    let said = publish("0.1.8", "http = \"0.4.0\"");
     assert!(
-        said.contains("could not read beamtalk.toml of 0.1.4"),
+        said.contains("could not read beamtalk.toml of 0.1.4") && said.contains("fatal: "),
         "{said}"
     );
+    assert!(!said.contains("fetch --tags"), "{said}");
 }
 
 #[test]
@@ -77,6 +84,37 @@ fn a_missing_min_beamtalk_is_warned_about() {
     assert!(said.contains("has no min-beamtalk"), "{said}");
     let said = warnings(&registry, &clone, "0.1.6", MIN);
     assert!(!said.contains("min-beamtalk"), "{said}");
+}
+
+/// BT-7249: what `beamtalk new` makes can be published as it is.
+#[test]
+fn a_new_package_has_no_warnings() {
+    let (registry, _) = linear();
+    for args in [vec!["new", "fresh_lib"], vec!["new", "fresh_app", "--app"]] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        beamtalk()
+            .current_dir(dir.path())
+            .args(&args)
+            .assert()
+            .success();
+        let project = dir.path().join(args[1]);
+        let manifest = std::fs::read_to_string(project.join("beamtalk.toml")).expect("manifest");
+        // A development build writes the release it counts as.
+        let min = concat!("\nmin-beamtalk = \"", env!("CARGO_PKG_VERSION"), "\"\n");
+        assert!(manifest.contains(min), "{manifest}");
+        git(&project, &["init", "--quiet"]);
+        git(&project, &["config", "user.name", "test"]);
+        git(&project, &["config", "user.email", "test@example.com"]);
+        git(&project, &["remote", "add", "origin", &file_url(&project)]);
+        commit(&project, "new");
+        beamtalk()
+            .current_dir(&project)
+            .env("BEAMTALK_REGISTRY", file_url(&registry.index()))
+            .args(["publish", "--dry-run"])
+            .assert()
+            .success()
+            .stderr("");
+    }
 }
 
 #[test]

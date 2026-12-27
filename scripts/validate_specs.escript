@@ -437,13 +437,10 @@ ensure_plt() ->
             []
     end.
 
+%% Where Dialyzer itself looks when no PLT is named: ~/.cache/erlang on Linux,
+%% ~/Library/Caches/erlang on macOS (BT-7246).
 default_plt_path() ->
-    Home =
-        case os:getenv("HOME") of
-            false -> os:getenv("USERPROFILE", "/tmp");
-            H -> H
-        end,
-    filename:join([Home, ".cache", "erlang", ".dialyzer_plt"]).
+    filename:join(filename:basedir(user_cache, "erlang"), ".dialyzer_plt").
 
 %% ── Utilities ───────────────────────────────────────────────────────────
 

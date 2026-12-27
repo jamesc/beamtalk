@@ -6,7 +6,8 @@ defmodule BtAttach.MixProject do
   # tracks the same version as the eval/Transcript surface it attaches to
   # (BT-2394 spike, BT-2514), so it is read here at compile time rather than
   # hand-edited. The fallback keeps `mix` usable when the app is built outside
-  # the monorepo tree.
+  # the monorepo tree. Not for MIX_ENV=prod, which every release is built with:
+  # the Docker image put the file in the wrong place and shipped as 0.0.0.
   #
   # A channel build (`BEAMTALK_BUILD_CHANNEL=nightly`, set by nightly.yml's IDE
   # lane through liveview-release.yml's `channel` input) embeds the same
@@ -22,9 +23,16 @@ defmodule BtAttach.MixProject do
 
   @version (case String.trim(System.get_env("BEAMTALK_BUILD_CHANNEL", "")) do
               "" ->
-                case File.read(version_file) do
-                  {:ok, contents} -> String.trim(contents)
-                  {:error, _} -> "0.0.0"
+                version =
+                  case File.read(version_file) do
+                    {:ok, contents} -> String.trim(contents)
+                    {:error, _} -> ""
+                  end
+
+                cond do
+                  version != "" -> version
+                  Mix.env() == :prod -> Mix.raise("no version in #{version_file}")
+                  true -> "0.0.0"
                 end
 
               _channel ->

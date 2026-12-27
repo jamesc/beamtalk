@@ -154,7 +154,7 @@ ci: build pack-build
     # dir, overwriting the debug binaries and test executables every other group is
     # using, so it runs alone, once they are done.
     ci_group ci-group-relocation 4386
-    wait "${pids[-1]}" || true
+    wait "$!" || true
     echo
     for group in "${names[@]}"; do
         read -r rc secs < "target/ci-logs/$group.status" || { rc=1; secs=0; }
@@ -287,6 +287,7 @@ ci: build pack-build clippy fmt-check-rust run-test-rust test-doctests run-test-
 ci-changed:
     #!/usr/bin/env bash
     set -euo pipefail
+    just check-tools
     just build
     just lint
     # BT-3149: `verify-threaded-ir`'s prerequisites (test-stdlib, test-bunit)
@@ -1050,6 +1051,7 @@ lint-repo: \
     test-cache-keys \
     test-check-ci-recipes \
     test-check-stdlib-class-beams \
+    test-check-tools \
     test-ci-ok \
     test-core-diff-normalise \
     test-determine-version \
@@ -1173,7 +1175,7 @@ test-liveview-workspace-files:
 # Test (BT-4813): scripts/refresh-edge.sh reinstalls only when the published
 # edge checksum differs from the install marker, and never fails the session.
 test-refresh-edge:
-    @{{py}} -I scripts/ci/just_recipes.py unix-only test-refresh-edge bash scripts/ci/test-refresh-edge.sh
+    @{{py}} -I scripts/ci/just_recipes.py linux-only --job=lint --why='scripts/refresh-edge.sh runs in Linux cloud sessions only (flock, timeout)' test-refresh-edge bash scripts/ci/test-refresh-edge.sh
 
 # Test (BT-5094): determine-version.sh ignores rolling tags and rejects
 # non-version tags.
@@ -1237,6 +1239,10 @@ test-sign-macos-nested-binaries:
 # with a diagnostic on an empty one.
 test-check-stdlib-class-beams:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-stdlib-class-beams bash scripts/ci/test-check-stdlib-class-beams.sh
+
+# Test (BT-7246): `check-tools` names every missing tool in one run, with its install command.
+test-check-tools:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-tools bash scripts/ci/test-check-tools.sh
 
 # Test (BT-5341): scripts/setup-cloud.sh installs/verifies only the tools the
 # resolved .tool-versions pins (a satellite checkout pinning only erlang+rebar
@@ -1547,6 +1553,7 @@ fmt-check-rust:
 [working-directory: 'editors/liveview']
 fmt-check-elixir:
     @echo "📋 Checking Elixir formatting..."
+    @mix local.hex --if-missing --force
     mix deps.get --quiet
     mix format --check-formatted
     @echo "✅ Elixir formatting check passed"
@@ -2474,8 +2481,8 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # paths regular tests already cover.
 #
 # Explicit `clean` + `--no-report` on every run, rather than the default
-# clean-before-run behavior: we need three separate test-running
-# invocations (force-build the e2e binaries below, then two more passes)
+# clean-before-run behavior: we need the build of the e2e binaries
+# and the two test passes below, which run side by side,
 # to all accumulate into the SAME profile pool, with only the first one
 # resetting it. `--no-report`/`--no-clean` can't be combined (cargo-llvm-cov
 # rejects it outright), so a single explicit `clean --workspace` up front
@@ -2488,7 +2495,11 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # `test-integration` already run them with `--test-threads=1` for exactly
 # this reason — running them at cargo's default parallelism alongside
 # everything else starves them of CPU/RAM and produces spurious
-# "Evaluation crashed: killed" failures. Forcing the *entire* workspace
+# "Evaluation crashed: killed" failures. Pass 2 (`coverage-live-suites` in
+# scripts/ci/just_recipes.py, BT-7237) therefore runs each binary with one test at a
+# time, and only whole binaries side by side, each lane with its own epmd. It mostly
+# waits, so it runs beside pass 1, which yields the CPU to it (`nice`, as the Rust
+# groups of `just ci` do). Forcing the *entire* workspace
 # (beamtalk-core's ~5,300 tests included) single-threaded to accommodate
 # them would blow past the coverage job's time budget for no reason, so
 # the fast suites keep default parallelism in pass 1 and only the
@@ -2523,32 +2534,49 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # tests spawn nothing usable and contribute zero coverage for
 # beamtalk-cli/-lsp/-mcp — silently, since the drivers report a normal
 # "compiler/LSP/MCP not available" test failure, not a missing-binary error.
+# One `cargo build --workspace --bins` builds them all (BT-7237): `cargo llvm-cov run -p X`
+# for each selects the features of that package alone, so the shared crates were compiled
+# again for every one of them and once more for the tests. `show-env` gives the build the
+# instrumentation of `cargo llvm-cov`, so the passes find it up to date.
 [private]
 _coverage-rust-run-tests:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo llvm-cov clean --workspace
-    cargo llvm-cov run --no-report -p beamtalk-lsp --bin beamtalk-lsp -- --help > /dev/null 2>&1 || true
-    cargo llvm-cov run --no-report -p beamtalk-mcp --bin beamtalk-mcp -- --help > /dev/null 2>&1 || true
-    cargo llvm-cov run --no-report -p beamtalk-compiler-port --bin beamtalk-compiler-port -- --help > /dev/null 2>&1 || true
-    # The parity e2e drivers spawn the plain `beamtalk` binary next to their
-    # own test binary (see beamtalk_binary() in
-    # crates/beamtalk-parity-tests/src/pool.rs); force-build it instrumented
-    # too, so pass 2 never depends on which binaries pass 1 happened to
-    # materialize in the llvm-cov target dir.
-    cargo llvm-cov run --no-report -p beamtalk-cli --bin beamtalk -- --help > /dev/null 2>&1 || true
-    if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo llvm-cov --no-report nextest --lib --bins --tests --workspace --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }})'
-    else
-        echo "⚠️  cargo-nextest not found; coverage pass 1 falls back to cargo test (runs the slow corpus tier too)"
-        cargo llvm-cov --no-report --lib --bins --tests --workspace
-    fi
+    build_dir="$PWD/target/llvm-cov-target"
+    # Without `%p` the processes of one binary add their counts to a pool of 4 files. One
+    # file each was 24 GB in about 18,000 files, which the report then had to merge.
+    export LLVM_PROFILE_FILE_NAME='beamtalk-%4m.profraw'
+    # Runs a command with the environment `cargo llvm-cov` gives the ones it starts.
+    instrumented() (
+        # Two steps: `eval "$(…)"` would hide a failure of show-env.
+        coverage_env="$(cargo llvm-cov show-env --sh)"
+        eval "$coverage_env"
+        export LLVM_PROFILE_FILE="$build_dir/$LLVM_PROFILE_FILE_NAME"
+        "$@"
+    )
+    instrumented cargo build --workspace --bins --target-dir "$build_dir"
     # Pass 2 collects Rust coverage for the ignored suites only; it deliberately
     # does NOT set E2E_COVER=1. The Erlang E2E coverdata is collected by the
     # coverage-erlang CI leg (`just coverage-all` → `coverage-e2e`) on its own
     # runner — handing the files across legs via artifacts would serialize the
     # legs (download-artifact has no wait/retry) and defeat the split.
-    cargo llvm-cov --no-report --lib --bins --tests --workspace -- --ignored --test-threads=1 {{coverage_rust_skip}}
+    if command -v cargo-nextest >/dev/null 2>&1; then
+        # The two share one test build: the second waits for the first's build lock.
+        instrumented {{py}} -I scripts/ci/just_recipes.py coverage-live-suites --target-dir "$build_dir" --epmd-port 4390 -- {{coverage_rust_skip}} &
+        live=$!
+        fast_rc=0 live_rc=0
+        nice -n 10 cargo llvm-cov --no-report nextest --lib --bins --tests --workspace --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }})' || fast_rc=$?
+        wait "$live" || live_rc=$?
+        if [ "$fast_rc" -ne 0 ] || [ "$live_rc" -ne 0 ]; then
+            echo "❌ coverage-rust: fast tier exit $fast_rc, live suites exit $live_rc" >&2
+            exit 1
+        fi
+    else
+        echo "⚠️  cargo-nextest not found; coverage pass 1 falls back to cargo test (runs the slow corpus tier too)"
+        cargo llvm-cov --no-report --lib --bins --tests --workspace
+        cargo llvm-cov --no-report --lib --bins --tests --workspace -- --ignored --test-threads=1 {{coverage_rust_skip}}
+    fi
 
 # Generate Rust coverage (requires cargo-llvm-cov)
 coverage-rust: _coverage-rust-run-tests
@@ -2810,19 +2838,11 @@ install-tools:
     @command -v just >/dev/null 2>&1 || cargo install just
     @echo "✅ Tools installed"
 
-# Unix-only: uses command -v (bash built-in)
-# Check for required tools
+# Check that every tool `just ci-changed` needs is installed: names all that are missing at
+# once, each with the command that installs it (BT-7246). Run it once in a new environment.
 [unix]
 check-tools:
-    @echo "🔍 Checking for required tools..."
-    @command -v cargo >/dev/null 2>&1 || (echo "❌ cargo not found" && exit 1)
-    @command -v rustc >/dev/null 2>&1 || (echo "❌ rustc not found" && exit 1)
-    @command -v erl >/dev/null 2>&1 || (echo "❌ erl not found" && exit 1)
-    @command -v rebar3 >/dev/null 2>&1 || (echo "❌ rebar3 not found" && exit 1)
-    @command -v node >/dev/null 2>&1 || (echo "❌ node not found (needed for VS Code extension)" && exit 1)
-    @command -v npm >/dev/null 2>&1 || (echo "❌ npm not found (needed for VS Code extension)" && exit 1)
-    @command -v npx >/dev/null 2>&1 || (echo "❌ npx not found (needed for VS Code extension)" && exit 1)
-    @echo "✅ All required tools found"
+    @bash scripts/check-tools.sh
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Release & Installation
