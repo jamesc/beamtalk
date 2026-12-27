@@ -719,8 +719,17 @@
               Save to disk
             </button>
           </div>
-          <p :if={@changes != []} class="mute">
-            {Changes.count(length(@changes), "change")} running, not on disk yet.
+          <% sorted = Review.sort(@changes, @rows) %>
+          <p :if={@changes != []} class="mute about">
+            <span>{Review.total(@changes)} running, not on disk yet.</span>
+            <button
+              :if={length(Review.keys(sorted)) > 1}
+              type="button"
+              class="link"
+              phx-click="fold_changes"
+            >
+              {if Review.all_folded?(sorted, @closed_changes), do: "Open all", else: "Fold all"}
+            </button>
             <button
               :if={@role == :owner and Changes.agent_seqs(@changes, @changes_cut) != []}
               type="button"
@@ -743,51 +752,7 @@
           <.trouble :if={@save_error}>{@save_error}</.trouble>
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 
-          <div :for={change <- @changes} class="change">
-            <div class="row">
-              <button
-                type="button"
-                class="fold name"
-                phx-click="toggle_change"
-                phx-value-key={change.key}
-                aria-expanded={to_string(change.key not in @closed_changes)}
-              >
-                <.chevron /><span class="mono">{change.name}</span>
-                <span :if={change.what} class="mute small">{change.what}</span>
-                <span class="mute small">{change.by}</span>
-              </button>
-              <.link :if={change.to} patch={change.to} class="link">Open</.link>
-              <button
-                :if={change.undo && @role == :owner}
-                type="button"
-                class="link"
-                phx-click="undo"
-                phx-value-key={change.key}
-                phx-disable-with="Undoing…"
-                data-confirm={"Undo #{change.name}? #{change.undoes}"}
-              >
-                Undo
-              </button>
-              <button
-                :if={change.confirm && @role == :owner}
-                type="button"
-                class="link"
-                phx-click="save_confirmed"
-                phx-value-key={change.key}
-                data-confirm={"#{change.confirm}: #{Enum.join(change.applies, ", ")}? This changes files on disk."}
-              >
-                {change.confirm}
-              </button>
-            </div>
-            <.diff
-              :if={change.key not in @closed_changes and change.lines != []}
-              lines={change.lines}
-              label={"What changed in #{change.name}"}
-            />
-            <p :if={not change.savable and change.confirm == nil} class="mute small">
-              It has no file, so saving leaves it out.
-            </p>
-          </div>
+          <Review.list sorted={sorted} closed={@closed_changes} role={@role} />
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
           <.drafts drafts={Code.open_drafts(@drafts)} />

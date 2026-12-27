@@ -1,0 +1,137 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.ReviewTest do
+  use ExUnit.Case, async: true
+
+  alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.Review
+
+  @rows [
+    %{"name" => "TestCase", "superclass" => "Value"},
+    %{"name" => "SharedTest", "superclass" => "TestCase"},
+    %{"name" => "OrderTest", "superclass" => "SharedTest"},
+    %{"name" => "Order", "superclass" => "Value"},
+    %{"name" => "Stock", "superclass" => "Value"}
+  ]
+
+  defp change(class, selector, diff \\ "- one\n+ two\n", over \\ []) do
+    Map.merge(
+      %{
+        key: "#{class} #{selector} #{over[:what]}",
+        class: class,
+        selector: selector,
+        what: nil,
+        savable: true,
+        lines: Changes.diff_lines("--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n" <> diff)
+      },
+      Map.new(over)
+    )
+  end
+
+  defp code(changes), do: Review.sort(changes, @rows).code
+  defp kinds(changes), do: changes |> code() |> Enum.map(& &1.kind)
+
+  test "one change is just that change" do
+    assert [%{kind: :one, below: 0}] = code([change("Order", "total")])
+    assert Review.sort([change("OrderTest", "testA")], @rows).code == []
+    assert Review.sort([], @rows) == %{code: [], tests: []}
+  end
+
+  test "several changes of a class are together, what is removed or renamed first" do
+    changes = [
+      change("Stock", "a", "+ a\n"),
+      change("Order", "b", "+ b\n"),
+      change("Stock", "c", "+ c\n"),
+      change("Order", "d", "", what: "Method removed")
+    ]
+
+    assert [%{class: "Order", changes: [%{selector: "d"}, %{selector: "b"}]}, %{class: "Stock"}] =
+             code(changes)
+  end
+
+  test "tests are apart, also those only inherited, and a class that is gone is not" do
+    changes = [
+      change("OrderTest", "testA", "+ a\n"),
+      change("Order", "a", "+ b\n"),
+      change("SharedTest", "testB", "+ c\n"),
+      change("GoneTest", nil, "", what: "Class removed")
+    ]
+
+    sorted = Review.sort(changes, @rows)
+    assert ["GoneTest", "Order"] = Enum.map(sorted.code, &hd(&1.changes).class)
+    assert ["OrderTest", "SharedTest"] = Enum.map(sorted.tests, &hd(&1.changes).class)
+  end
+
+  test "the same edit is shown once, and each class says that it is not all" do
+    changes = [change("Order", "a"), change("Stock", "a"), change("Order", "b", "+ b\n")]
+
+    assert [%{kind: :one, below: 1}, %{kind: :same, selector: "a", whole: true} = same] =
+             code(changes)
+
+    assert Enum.map(same.changes, & &1.class) == ["Order", "Stock"]
+  end
+
+  test "an edit is the same whatever is around it, and then only the edit is shown" do
+    changes = [
+      change("Order", "a", "  x\n- one\n+ two\n  y\n- three\n"),
+      change("Stock", "b", "- one\n+ two\n  z\n- three\n")
+    ]
+
+    assert [%{kind: :same, whole: false, selector: nil, lines: lines}] = code(changes)
+    assert Enum.map(lines, & &1.kind) == [:remove, :add, :hunk, :remove]
+  end
+
+  test "an edit is not the same when anything else changed" do
+    edit = change("Order", "a")
+
+    for other <- [
+          change("Stock", "a", "- one\n+ two\n+ three\n"),
+          change("Stock", "a", "- one\n+  two\n"),
+          change("Stock", "a", "- one\n  x\n+ two\n"),
+          change("Stock", "a", "+ two\n- one\n"),
+          # What it says in its row would not be said.
+          change("Stock", "a", "- one\n+ two\n", savable: false),
+          change("Stock", nil, "- one\n+ two\n", what: "Class redefined")
+        ] do
+      refute :same in kinds([edit, other])
+    end
+
+    renamed = change("Stock", "a", "", what: "Renamed from z")
+    refute :same in kinds([edit, change("Stock", "a"), renamed])
+  end
+
+  test "code and tests do not share an edit" do
+    sorted = Review.sort([change("Order", "a"), change("OrderTest", "a")], @rows)
+    assert [%{kind: :one}] = sorted.code
+    assert [%{kind: :one}] = sorted.tests
+  end
+
+  test "undoing one place of an edit does not move it" do
+    b = fn class -> change(class, "b", "- x\n+ y\n") end
+    all = [b.("Order"), b.("Stock"), b.("Gone"), change("Order", "a"), change("Stock", "a")]
+
+    for changes <- [all, tl(all)] do
+      assert ["a", "b"] = for(%{kind: :same, selector: selector} <- code(changes), do: selector)
+    end
+  end
+
+  test "every change is in exactly one place" do
+    changes =
+      for class <- ~w(Order Stock OrderTest SharedTest Gone),
+          {selector, diff, over} <- [
+            {"a", "- one\n+ two\n", []},
+            {"b", "+ new in #{class}\n", []},
+            {"c", "", [what: "Method removed"]},
+            {"d", "- one\n+ two\n", [savable: false]},
+            {"e", "  x\n- one\n+ two\n", []},
+            {nil, "", [what: "Renamed from Old"]}
+          ],
+          do: change(class, selector, diff, over)
+
+    sorted = Review.sort(changes, @rows)
+    shown = for group <- sorted.code ++ sorted.tests, change <- group.changes, do: change.key
+    assert Enum.sort(shown) == changes |> Enum.map(& &1.key) |> Enum.sort()
+    assert Review.keys(sorted) == Enum.uniq(Review.keys(sorted))
+  end
+end

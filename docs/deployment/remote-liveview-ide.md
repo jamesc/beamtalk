@@ -73,7 +73,11 @@ for `/`. *Old screen* at the top goes back.
   wait; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
-  in each file and commit it.
+  in each file and commit it. The changes are sorted for reading: class by class, with
+  what was removed or renamed first; then an edit that several methods have in common,
+  shown once with a link to each and an undo for each; then the tests. An edit counts as
+  the same only when the same lines changed and nothing else in any of the methods did.
+  *Fold all* leaves a line for each class and each such edit.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.
