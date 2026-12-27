@@ -51,7 +51,7 @@ typed Server subclass: Reviewer
     nil
 ```
 
-**After** (proposed):
+**After** (proposed; `after:` and `ask:then:` don't exist yet):
 
 ```beamtalk
 typed Actor subclass: Reviewer
@@ -243,7 +243,7 @@ We built this as a prototype on a plain `Actor` and ran it:
 
 **An actor that waits for an answer has no limit by itself.** If the receiver never answers, neither does anything else. Use `after:`, as at the top.
 
-**`PendingCall send:to:withArguments:` and `answerIn:`** are deprecated once this exists, with a fix-it. The class stays as the handle.
+**`PendingCall send:to:withArguments:` and `answerIn:`** are deprecated once this exists, with a fix-it. The class stays as the handle, with `cancel` and `timeoutError`. The latter is for a method like `tooSlow`: it is the error that a sync send would raise now, and it says so if the receiver is suspended after a failed migration.
 
 ### 5. A message that the actor doesn't know
 
@@ -324,6 +324,7 @@ What `cancel` answers: `true` if the message will not come because of this call;
 - **Repeating timers.** The method sets the next one.
 - **Named timers.** `cancel` and a slot do it.
 - **Extra arguments for `watch:then:`.** You get the actor, which can be a key in a `Dictionary`.
+- **A limit for an answer**, such as `(self ask: a then: #m: within: ms) run: p`, which would answer a `Result error:` with the timeout error. ADR 0168 rejected it as a second mechanism beside `Timer`. With one table that reason is gone, and it would save the second handle and both `cancel`s at the top. But of the factory's five classes that ask, we found only `RunGuard` setting a limit. It can be added later without breaking code.
 - **Waiting for several answers together.** Count them.
 - **A clock for tests.** The methods are ordinary, so a test calls them: `watch look`.
 
@@ -544,7 +545,12 @@ No new class. But then every class has to know that `#noproc` means "had ended b
 
 Small steps, each useful alone:
 
-1. **`(self after: ms) …`** for a plain `Actor` and a `Server`, with the table, `cancel` and redaction. *It proves the riskiest assumption: that the form holds in the parser, checker, code generation, editor and REPL.* If it disappoints, `after:send:withArguments:` takes its place and nothing else changes. Covers the 31 timers. Until step 2, a removed method crashes as any unknown cast does.
+1. **`(self after: ms) …`** for a plain `Actor` and a `Server`, with the table, `cancel` and redaction. *It proves the riskiest assumption: that the form holds in the parser, checker, code generation, editor and REPL.* If it doesn't hold, `after:send:withArguments:` takes its place and nothing else changes. To decide that by facts and not by the work already done, any one of these is enough to fall back:
+   - the form needs a rule of its own anywhere but in the checker and in code generation, such as in the parser or the formatter;
+   - completion, rename or "senders of" doesn't find the message in it without special code;
+   - a wrong name, count or type in it gives another diagnostic than the same send without the form.
+
+   Covers the 31 timers. Until step 2, a removed method crashes as any unknown cast does.
 2. **Casts are checked (BT-7289), and an unknown one is logged.** One release, never apart. With them the cast to a `Pid`, the lint for `anActor pid send:`, the warning at a reload, and the failing test. Then `Run`, `RunAttempt`, `Task` and `Missions` can use casts.
 3. **`watch:then:`** with `ExitReason`, on the same table.
 4. **`ask:then:`** on the same table, with the check of the answer method. Then the deprecation in `PendingCall`.
