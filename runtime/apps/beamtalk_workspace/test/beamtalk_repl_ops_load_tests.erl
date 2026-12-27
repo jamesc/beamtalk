@@ -854,8 +854,9 @@ find_project_root_with_manifest_test() ->
 
 find_project_root_no_manifest_test() ->
     %% A path with no beamtalk.toml anywhere up the tree should return undefined.
-    %% Use an isolated temp directory to avoid stray manifests in ancestor dirs.
-    Dir = make_temp_dir(),
+    %% Use a temp directory outside the checkout: a checkout can itself sit below a directory
+    %% with a beamtalk.toml, which the walk up from the current directory would find.
+    Dir = beamtalk_test_fs:tmp_dir("ops_load_no_manifest"),
     try
         NoProjectDir = filename:join(Dir, "no_project"),
         ok = file:make_dir(NoProjectDir),
@@ -864,7 +865,7 @@ find_project_root_no_manifest_test() ->
         FakePath = write_temp_file(SrcDir, "X.bt", <<"">>),
         ?assertEqual(undefined, beamtalk_workspace_native_build:find_project_root(FakePath))
     after
-        rm_temp_dir(Dir)
+        beamtalk_test_fs:rm_rf(Dir)
     end.
 
 %%====================================================================
