@@ -476,7 +476,7 @@ else
   # Pinned tool versions (BT-5087). scripts/ci/check-pins.py keeps the ones
   # that also appear in CI workflows / the devcontainer in step with them.
   BINSTALL_PIN="1.27.0"
-  NEXTEST_PIN="0.9.148"
+  NEXTEST_PIN="0.9.154"
 
   # cargo-binstall for fast binary installs: the installer script is fetched
   # from the pinned tag and told which release to download.
