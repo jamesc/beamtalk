@@ -699,7 +699,7 @@ fn assert_steps_per_token(prefix: &str, unit: &str, limit: usize) {
 const LOOKAHEAD_STEPS: usize = 4 * MAX_NESTING_DEPTH;
 
 /// The nightly fuzzing's input made small: each level of unclosed type
-/// arguments was skipped twice, so 64 levels took hours.
+/// arguments was skipped twice, so the work doubled per level.
 #[test]
 fn unclosed_type_arguments_are_looked_at_a_constant_number_of_times() {
     for (prefix, unit) in [

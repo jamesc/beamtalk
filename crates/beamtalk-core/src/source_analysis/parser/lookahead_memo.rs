@@ -15,13 +15,15 @@
 //! lookahead already is (the depth decides where it stops recursing), so both
 //! are the key and an answer taken from here is the one a new scan would give.
 //! The parser takes a token's kind only when it consumes it, and no lookahead
-//! reads behind the current token. Where it changes whether a token
-//! starts a line, it calls [`LookaheadMemo::clear`].
+//! reads behind the current token. It moves trivia between tokens only
+//! through [`Parser::edit_current_trivia`], which forgets the answers when that
+//! changes whether a token starts a line.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::Parser;
+use crate::source_analysis::Token;
 
 /// A lookahead whose answers are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,6 +101,20 @@ impl Parser {
         self.lookaheads
             .set(key, answer.map(|after| self.current + after));
         answer
+    }
+
+    /// Changes the trivia of the current token by `edit`. The lookaheads ask
+    /// whether a token starts a line, so what they found is forgotten if that
+    /// changes.
+    pub(super) fn edit_current_trivia<T>(&mut self, edit: impl FnOnce(&mut Token) -> T) -> T {
+        let token = &mut self.tokens[self.current];
+        let started_line = token.has_leading_newline();
+        let result = edit(token);
+        if token.has_leading_newline() != started_line {
+            self.lookaheads.clear();
+            self.brackets.take();
+        }
+        result
     }
 
     /// [`Self::remembered`] for a lookahead over a run of parts (keyword parts,

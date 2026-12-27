@@ -2525,15 +2525,11 @@ impl Parser {
         if self.is_at_end() || self.current_token().indentation_after_newline() == Some(0) {
             return false;
         }
-        let next = &mut self.tokens[self.current];
-        let started_line = next.has_leading_newline();
-        let mut trivia = carried;
-        trivia.extend_from_slice(next.leading_trivia());
-        next.set_leading_trivia(trivia);
-        if next.has_leading_newline() != started_line {
-            self.lookaheads.clear();
-            self.brackets.take();
-        }
+        self.edit_current_trivia(|next| {
+            let mut trivia = carried;
+            trivia.extend_from_slice(next.leading_trivia());
+            next.set_leading_trivia(trivia);
+        });
         // A doc comment moved with the trivia is now the next token's to
         // attach (or to be warned about as unattached).
         if self.unattached_doc_comment_indices.remove(&error_idx) {
