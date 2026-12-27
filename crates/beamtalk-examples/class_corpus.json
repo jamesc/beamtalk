@@ -6797,7 +6797,7 @@
       {
         "selector": "perform:withArguments:",
         "signature": "perform: selector withArguments: args",
-        "doc": "Send a message dynamically with an arguments list.\n\nSent to a class, the class method runs in the caller's process, exactly\nas the same send written out would, for every selector that is not\nprocess-bound (`new`, `startLink`, ...; ADR 0142, ADR 0153).\n\n## Examples\n```beamtalk\n42 perform: #abs withArguments: #()   // => 42\n```"
+        "doc": "Send a message dynamically with an arguments list.\n\nSent to a class, the class method runs in the caller's process, exactly\nas the same send written out would, a constructor (`new`, `startLink`, ...)\ntoo (ADR 0142, ADR 0153, ADR 0167).\n\n## Examples\n```beamtalk\n42 perform: #abs withArguments: #()   // => 42\n```"
       },
       {
         "selector": "perform:withArguments:timeout:",
