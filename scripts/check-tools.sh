@@ -23,10 +23,11 @@ need() { # tool, install command on macOS, install command elsewhere
     target="$(readlink "$path" 2>/dev/null)"
     case "$path $target" in
       */mise/shims/*)
-        # A shim is a link to mise and runs without it on PATH, as in a service.
+        # A shim is a link to mise and runs without it on PATH, as in a service. For a tool
+        # that no config names, `mise which` fails but the shim runs the system's.
         mise="$(command -v mise 2>/dev/null)" || mise="$target"
         case "$mise" in
-          */mise) "$mise" which "$1" >/dev/null 2>&1 ||
+          */mise) "$mise" which "$1" >/dev/null 2>&1 || "$1" --version </dev/null >/dev/null 2>&1 ||
             absent "mise can't run $1 in this checkout" "mise trust && mise install" ;;
         esac ;;
     esac

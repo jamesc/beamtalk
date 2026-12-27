@@ -62,10 +62,13 @@ expect "Python too old: names the version found" "older than 3.11 (Python 3.9.6"
 expect_lines "Python too old: one finding, not a second for PyYAML" 1
 
 fresh shim Darwin; mkdir -p "$T/mise/shims"; mv "$BIN/mix" "$T/mise/shims/mix"
-ln -s "$T/mise/shims/mix" "$BIN/mix"; stub mise 'exit 1'; run
+ln -s "$T/mise/shims/mix" "$BIN/mix"; stub mise 'exit 1'
+printf '#!/bin/sh\nexit 1\n' > "$T/mise/shims/mix"; run
 expect "a mise shim that can't run here" "mise trust && mise install"
 stub mise 'exit 0'; run
 expect_rc "a mise shim that runs" 0
+stub mise 'exit 1'; printf '#!/bin/sh\nexit 0\n' > "$T/mise/shims/mix"; run
+expect_rc "a shim of a tool no config names, which runs the system's" 0
 
 # As in a service: the shims are on PATH, mise is not. The shim is a link to mise.
 fresh service Darwin; mkdir -p "$T/service/mise/shims" "$T/home"; rm "$BIN/mix"
