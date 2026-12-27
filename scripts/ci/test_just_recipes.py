@@ -4,6 +4,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -928,3 +929,76 @@ class RunOnly(unittest.TestCase):
             with mock.patch.object(j, "ROOT", src):
                 self.assertTrue(j.beamtalk_exe().is_file())
                 self.assertEqual(j.beamtalk_exe().parent, src / "target/plain/debug")
+
+
+@unittest.skipIf(os.name == "nt", "mise's directories don't follow HOME on Windows")
+class HermeticHomeWithMise(unittest.TestCase):
+    """`hermetic_home` where `cargo` is a shim of mise (`just ci-changed` on a Mac)."""
+
+    # Like mise, a shim that runs only with its installs and its list of trusted files, and
+    # leaves a cache. MISE_*_DIR wins over XDG_*_HOME, and that over HOME.
+    SHIM = """#!/bin/sh
+state="${MISE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/mise}"
+data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
+config="${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/mise}"
+[ -e "$config/config.toml" ] || { echo "no global config"; exit 1; }
+[ -e "$state/trusted-configs" ] || { echo "mise.toml is not trusted"; exit 1; }
+[ -e "$data/installs/cargo" ] || { echo "cargo is not installed"; exit 1; }
+echo "$HOME" > "$FIXTURE_LOG"
+eval "$FIXTURE_TEST"
+"""
+
+    def hermetic_home(self, test=":", dirs=None):
+        """Run it in a made-up home; `dirs` are variables to set, with paths below that home."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home, bin_dir, log = Path(tmp, "home"), Path(tmp, "bin"), Path(tmp, "log")
+            set_dirs = {var: str(home / rel) for var, rel in (dirs or {}).items()}
+            env = {"HOME": str(home), "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin",
+                   "FIXTURE_TEST": test, "FIXTURE_LOG": str(log), **set_dirs}
+            bin_dir.mkdir()
+            (bin_dir / "cargo").write_text(self.SHIM, encoding="utf-8")
+            (bin_dir / "cargo").chmod(0o755)
+            for var, xdg, rel, name in (("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config", "config.toml"),
+                                        ("MISE_STATE_DIR", "XDG_STATE_HOME", ".local/state", "trusted-configs"),
+                                        ("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share", "installs/cargo")):
+                f = Path(set_dirs.get(var) or Path(set_dirs.get(xdg) or home / rel, "mise"), name)
+                f.parent.mkdir(parents=True)
+                f.touch()
+            with mock.patch.dict(j.os.environ, env, clear=True), mock.patch.object(j, "out") as out:
+                rc = j.hermetic_home({"beamtalk-cli": {"package": "beamtalk-cli"}}, [])
+            ran_with = log.read_text(encoding="utf-8").strip() if log.exists() else None
+            self.assertNotEqual(ran_with, str(home))
+            return rc, ran_with is not None, [c.args[0] for c in out.call_args_list]
+
+    def test_the_shim_runs_with_the_real_directories_of_mise(self):
+        for dirs in ({},
+                     {"XDG_CONFIG_HOME": "c", "XDG_STATE_HOME": "s", "XDG_DATA_HOME": "d"},
+                     {"MISE_CONFIG_DIR": "mc", "MISE_STATE_DIR": "ms", "MISE_DATA_DIR": "md", "XDG_DATA_HOME": "d"}):
+            with self.subTest(dirs=dirs):
+                self.assertEqual(self.hermetic_home(dirs=dirs)[:2], (0, True))
+
+    def test_a_write_below_the_empty_home_still_fails(self):
+        for name in (".beamtalk", ".config"):
+            with self.subTest(name=name):
+                rc, ran, lines = self.hermetic_home(test=f'mkdir "$HOME/{name}"')
+                self.assertEqual((rc, ran), (1, True))
+                self.assertIn("❌ tests wrote under the fake HOME:", lines)
+
+    def test_the_rust_tests_have_the_same_table(self):
+        text = (j.ROOT / "crates/beamtalk-cli/tests/cli_common/mod.rs").read_text(encoding="utf-8")
+        table = text.split("const MISE_DIRS", 1)[1].split("];\n", 1)[0]
+        rows = re.findall(r'\("(\w+)", "(\w+)", (?:"([^"]+)"|MISE_CACHE_BASE)\)', table)
+        mac, other = re.search(r'const MISE_CACHE_BASE.*?"([^"]+)"\n.*?"([^"]+)"\n', text, re.S).groups()
+        cache = mac if sys.platform == "darwin" else other
+        self.assertEqual([(var, xdg, rel or cache) for var, xdg, rel in rows], list(j.MISE_DIRS))
+
+    @unittest.skipUnless(shutil.which("mise"), "needs mise")
+    def test_mise_has_the_same_defaults(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": os.environ["PATH"], "MISE_OFFLINE": "1"}
+            text = subprocess.run(["mise", "doctor", "--json"], env=env, cwd=home, encoding="utf-8",
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+            with mock.patch.dict(j.os.environ, env, clear=True):
+                ours = j.mise_dirs()
+        dirs = json.loads(text)["dirs"]
+        self.assertEqual({f"MISE_{name.upper()}_DIR": dirs[name] for name in ("config", "data", "state", "cache")}, ours)

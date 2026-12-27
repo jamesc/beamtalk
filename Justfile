@@ -1065,6 +1065,7 @@ lint-repo: \
     test-publish-rolling-release \
     test-refresh-edge \
     test-setup-cloud \
+    test-setup-workspace \
     test-sign-macos-nested-binaries \
     test-threading-mode-histogram \
     test-uat-dispatch-payload \
@@ -1243,6 +1244,11 @@ test-check-stdlib-class-beams:
 # Test (BT-7246): `check-tools` names every missing tool in one run, with its install command.
 test-check-tools:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-check-tools bash scripts/ci/test-check-tools.sh
+
+# Test: scripts/setup-workspace.sh gets a clone ready that a program made for itself, and refuses
+# in a person's own.
+test-setup-workspace:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-setup-workspace bash scripts/ci/test-setup-workspace.sh
 
 # Test (BT-5341): scripts/setup-cloud.sh installs/verifies only the tools the
 # resolved .tool-versions pins (a satellite checkout pinning only erlang+rebar
