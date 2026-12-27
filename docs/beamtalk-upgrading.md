@@ -18,8 +18,8 @@ These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` 
    Get-ChildItem src, test -Recurse -Filter erl-*.tmp
    ```
 
-2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project.
-3. Compare each one with your sources. If the `.bt` file it belongs to is missing, rename it to that name. If the `.bt` file is there, the copy is an older version of it, and you can delete it.
+2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project, together with any file beside them whose name contains `.bt-staging.`: every version, 0.11 too, deletes those at a start.
+3. Compare each one with your sources. If the `.bt` file it belongs to is missing, rename it to that name. A file such as `Counter.bt.bt-staging.123.tmp` beside it tells you the name, and holds the newer text that was being saved. If the `.bt` file is there, the copy is an older version of it, and you can delete it.
 
 0.11 replaces a file in one step. It keeps an `erl-*.tmp` that may be the only copy, and names it in the workspace's log.
 
