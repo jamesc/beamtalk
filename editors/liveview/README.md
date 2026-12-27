@@ -82,6 +82,7 @@ There are three ways to run the IDE, by audience:
 
 | Way | For | Where |
 | --- | --- | --- |
+| **`beamtalk ide`** in a project's folder | anyone who wants the IDE on their own project; uses the `dist-liveview` built in this checkout, or downloads the release archive | [tooling guide](../../docs/beamtalk-tooling.md#liveview-ide) |
 | **From source** (`just web` / `just web-remote`) | contributors hacking on the IDE | this section |
 | **Release archive** (`beamtalk-ide-<version>-<platform>.tar.gz`) | users who want a self-contained build, no Elixir/Mix | [deployment guide](../../docs/deployment/remote-liveview-ide.md#installing-the-ide) |
 | **Docker** (`ghcr.io/jamesc/beamtalk-ide`) | remote / operator deployments (OIDC) | [deployment guide](../../docs/deployment/remote-liveview-ide.md#run-with-docker) |

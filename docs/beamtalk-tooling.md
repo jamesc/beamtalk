@@ -1445,9 +1445,28 @@ The extension connects to the same workspace as the REPL and MCP server. Changes
 The [LiveView IDE](https://github.com/jamesc/beamtalk/tree/main/editors/liveview/) is a Phoenix LiveView client that connects to the workspace over **Erlang distribution** (the Attach topology), bypassing the WebSocket JSON protocol entirely. It consumes native `op_result()` terms end-to-end via `beamtalk_repl_ops:dispatch/4`.
 
 ```bash
-just web-setup    # mix deps.get (then run `mix assets.setup` once in editors/liveview)
-just web <name>   # Start the LiveView IDE, connecting to workspace <name>
+beamtalk ide      # in your project's folder
 ```
+
+`beamtalk ide` starts the project's workspace, or uses the running one, starts the IDE for it on this machine only, and opens the browser at `/next` once the page answers. It also prints the address. Ctrl+C stops the IDE; the workspace goes on. If the IDE for that workspace runs already, its page is opened. If port 4000 is taken, the IDE takes a free one and says so.
+
+| Option | Meaning |
+|---|---|
+| `--port <PORT>` | Port of the page (default 4000; `0` always takes a free one) |
+| `--no-browser` | Print the address, but don't open the browser |
+| `--workspace <WORKSPACE>` | Open the IDE on this workspace (name or id) instead of the current project's |
+| `--ide-dir <DIR>` | Use the built IDE in this folder; the variable `BEAMTALK_IDE_DIR` does the same |
+| `--download` | Download the IDE without asking, if there is none yet |
+
+The IDE comes from the first of these places that has one:
+
+1. the folder you name with `--ide-dir` or `BEAMTALK_IDE_DIR`;
+2. `dist-liveview` in Beamtalk's source tree, if you run `beamtalk` from there. `just dist-liveview` builds it; the command says when it is older than its sources;
+3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
+
+If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. You can delete the folder of a version you no longer use. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
+
+`beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 
 **Current capabilities (Cockpit UI):**
 
@@ -1468,7 +1487,7 @@ just web <name>   # Start the LiveView IDE, connecting to workspace <name>
 - **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error
 - **Hot-reload coherence** — a method saved in one tab is immediately visible to evals in all tabs (inherent to the shared workspace node in the Attach topology)
 
-**Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). Three installation paths:
+**Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). `beamtalk ide` gets it for you; the other paths:
 
 - **From source** (contributors): `just web-setup && just web <name>` — requires Elixir ≥ 1.17 on a supported OTP (28–29; see `.tool-versions`)
 - **Release archive**: self-contained, ERTS-embedded `beamtalk-ide-<version>-<platform>.tar.gz` for `linux-x86_64`, `macos-arm64`, `macos-x86_64` — extract and run `bin/server <workspace-id>` (resolves node + cookie from `~/.beamtalk/workspaces/`) or `bin/bt_attach start` with explicit env

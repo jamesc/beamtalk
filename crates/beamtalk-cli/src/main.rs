@@ -361,6 +361,17 @@ enum Command {
         action: commands::workspace::cli::WorkspaceCommand,
     },
 
+    /// Open the IDE on the current project in the browser
+    ///
+    /// Starts the project's workspace, or uses the running one, and the IDE for
+    /// it on this machine only. Ctrl+C stops the IDE; the workspace goes on. If
+    /// the IDE runs already, its page is opened.
+    ///
+    /// The IDE is taken from `--ide-dir`, from `dist-liveview` in Beamtalk's own
+    /// source tree, or from the download of this version, which is offered the
+    /// first time.
+    Ide(commands::ide::IdeArgs),
+
     /// Run `.btscript` expression tests (assertions via `// =>`)
     #[command(name = "test-script", alias = "test-stdlib", hide = true)]
     TestScript {
@@ -609,6 +620,7 @@ const VERBOSE_TRACING_TARGETS: &[&str] = &[
     "beamtalk_cli",
     "beamtalk_core",
     "beamtalk_codegen",
+    "beamtalk_desktop_broker",
     "beamtalk_language_service",
     "beamtalk_lint",
     "beamtalk_package",
@@ -1003,6 +1015,7 @@ fn dispatch_command(
             warnings_as_errors,
         } => commands::lint::run_lint(env, &path, format, warnings_as_errors),
         Command::Workspace { action } => commands::workspace::cli::run(paths, env, action),
+        Command::Ide(args) => commands::ide::run(env, paths, &args),
         Command::TestScript { path, flags } => {
             commands::test_stdlib::run_tests(env, &path, &flags.into())
         }

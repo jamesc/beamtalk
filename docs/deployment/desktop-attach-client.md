@@ -5,7 +5,8 @@ create --background --persistent` and opens a window per attached workspace —
 the same LiveView IDE `editors/liveview` serves, without a `localhost:4000`
 URL to remember or a terminal to keep open. Design: [ADR
 0097](../ADR/0097-desktop-attach-client-node-per-workspace.md). Source:
-[`desktop/`](../../desktop/README.md).
+[`desktop/`](../../desktop/README.md). For the IDE in your browser instead, run
+[`beamtalk ide`](../beamtalk-tooling.md#liveview-ide) in the project's folder.
 
 > **Local only.** This app attaches to workspaces on the **same machine** it
 > runs on — see [Security posture](#security-posture-local-only) below. For
