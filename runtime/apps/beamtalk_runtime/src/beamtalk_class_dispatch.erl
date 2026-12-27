@@ -165,8 +165,8 @@ default of the send's route. `Timeout` bounds:
 - a `spawn` (`instantiation_call_timeout/1`, `beamtalk_class_dispatch_caller`);
 - a `TestCase` run (`beamtalk_class_dispatch_caller:run_tests/4`).
 
-Any other class method, a constructor included, runs in the caller and has no bound of its own. Supervisor starts
-(`supervise`, ...) keep their own route.
+Any other class method, a constructor included, runs in the caller and has no bound of
+its own. Supervisor starts (`supervise`, ...) keep their own route.
 """.
 -spec class_send(class_name(), atom(), list(), call_timeout()) -> term().
 class_send(undefined, Selector, _Args, _Timeout) ->
@@ -1293,8 +1293,9 @@ no_class_hint(Name, Otherwise) ->
 
 -doc """
 BT-5021: the bound of a `spawn` send, and of the wait of `new` or `new:` for a class that is
-loading. A `spawn` starts an actor, whose `initialize` may take up to the initialize timeout and then answers a structured error, so the
-default is that timeout plus a margin: the error reaches the caller before its own wait ends.
+loading. A `spawn` starts an actor, whose `initialize` may take up to the initialize timeout and
+then answers a structured error, so the default is that timeout plus a margin: the error reaches
+the caller before its own wait ends.
 An explicit timeout is honoured.
 """.
 -spec instantiation_call_timeout(call_timeout()) -> timeout().
@@ -1348,8 +1349,8 @@ class_reply({error, {beamtalk_script_exit, _} = ScriptExit}) ->
     throw(ScriptExit);
 class_reply({error, Nlr}) when ?IS_NLR(Nlr) ->
     %% A `^` inside a block that this class method ran on our
-    %% behalf. The matching catch frame is ours. Re-throw so the enclosing method unwinds; without this the
-    %% raw `{'$bt_nlr', ...}` tuple surfaces to user code as an error value.
+    %% behalf. The matching catch frame is ours. Re-throw so the enclosing
+    %% method unwinds; without this the raw `{'$bt_nlr', ...}` tuple surfaces to user code as an error value.
     %% A metaclass receiver (`SomeClass class class`, which
     %% `beamtalk_behaviour_intrinsics:classClass/1` tags `'Metaclass'`) needs
     %% it for the same reason.

@@ -98,8 +98,8 @@ send(Receiver, Selector, Args) when is_atom(Selector), is_list(Args) ->
 
 `Timeout` (milliseconds or `infinity`) bounds the wait for an actor's answer. A
 class method, a constructor included, runs in the caller, as does a send to a
-value: there is nothing to wait for, so `Timeout` does not limit them. Running out of `Timeout` raises a
-structured `timeout` error. Delegates to `beamtalk_message_dispatch:send/4`.
+value: there is nothing to wait for, so `Timeout` does not limit them. Running
+out of `Timeout` raises a structured `timeout` error. Delegates to `beamtalk_message_dispatch:send/4`.
 """.
 -spec send(object(), atom(), list(), timeout()) -> term().
 send(Receiver, Selector, Args, Timeout) when is_atom(Selector), is_list(Args) ->
