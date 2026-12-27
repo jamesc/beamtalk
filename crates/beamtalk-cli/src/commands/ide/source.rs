@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_desktop_broker::reap;
 use beamtalk_desktop_broker::spawn::LAUNCHER_IN_RELEASE;
 use beamtalk_process::errln;
 use miette::{Context, IntoDiagnostic, Result, miette};
@@ -332,6 +333,7 @@ impl Archive {
         std::fs::rename(&ide.root, &target)
             .into_diagnostic()
             .wrap_err_with(|| format!("cannot put the IDE in place at {}", target.display()))?;
+        remove_old_downloads(&home, cli_version);
         Ok(Ide {
             root: target,
             ..ide
@@ -376,6 +378,50 @@ fn remove_leftovers(home: &Path) {
             .starts_with(STAGING_PREFIX)
         {
             let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Keep the IDE just downloaded for `current` and the newest other one, and
+/// remove the rest: a nightly user would otherwise gather one a day. Leaves
+/// alone what `beamtalk ide` has running and everything that is no download.
+/// Only under the download lock.
+fn remove_old_downloads(home: &Path, current: &str) {
+    // Without knowing what runs, nothing is removed.
+    let Ok(running) = reap::load_all_records(&home.join("running")) else {
+        return;
+    };
+    let in_use = |version: &str| {
+        running
+            .iter()
+            .filter_map(|front| front.owner.as_ref())
+            .any(|owner| owner.ide_version == version)
+    };
+    let mut others: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ide = Ide::at(entry.path())?;
+            let is_download = ide.version.as_deref() == Some(&name)
+                && entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if !is_download || name == current {
+                return None;
+            }
+            let built = std::fs::metadata(version_file(&ide.root)).ok()?;
+            Some((built.modified().ok()?, ide.root))
+        })
+        .collect();
+    others.sort();
+    others.pop();
+    for (_, root) in others {
+        let version = root.file_name().unwrap_or_default().to_string_lossy();
+        if in_use(&version) {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_dir_all(&root) {
+            tracing::warn!(error = %e, "could not remove the old IDE in {}", root.display());
         }
     }
 }
@@ -626,6 +672,42 @@ mod tests {
         let (again, fetched) = install(&paths, &archive, &checksum);
         assert!(again.is_ok());
         assert_eq!(fetched, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_download_leaves_the_newest_other_one_and_what_runs() {
+        let (_tmp, paths) = home();
+        let ide_home = ide_home(&paths).unwrap();
+        let now = SystemTime::now();
+        for (version, days) in [("0.8.0", 4), ("0.9.0", 3), ("0.10.0", 2), ("0.11.0", 1)] {
+            build_ide(&ide_home.join(version), version);
+            std::fs::File::options()
+                .write(true)
+                .open(version_file(&ide_home.join(version)))
+                .unwrap()
+                .set_modified(now - Duration::from_secs(days * 86_400))
+                .unwrap();
+        }
+        // Somebody's own copy: it has another name than a download.
+        build_ide(&ide_home.join("mine"), "0.8.0");
+        let front = reap::FrontRecord {
+            workspace_id: "w".to_string(),
+            port: 4000,
+            pid: std::process::id(),
+            node_name: "n@localhost".to_string(),
+            start_time: None,
+            instance_id: "i".to_string(),
+            owner: Some(reap::FrontOwner::this_process("0.9.0")),
+        };
+        reap::save_record(&ide_home.join("running"), &front).unwrap();
+
+        let archive = packed("nightly", NIGHTLY);
+        let (ide, _) = install(&paths, &archive, &sha256_line(&archive, ASSET));
+        ide.unwrap();
+        assert_eq!(
+            entries(&ide_home),
+            ["0.11.0", NIGHTLY, "0.9.0", "mine", "running"]
+        );
     }
 
     #[test]

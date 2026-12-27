@@ -1464,7 +1464,7 @@ The IDE comes from the first of these places that has one:
 2. `dist-liveview` in Beamtalk's source tree, if you run `beamtalk` from there. `just dist-liveview` builds it; the command says when it is older than its sources;
 3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
 
-If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. You can delete the folder of a version you no longer use. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
+If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that runs. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 

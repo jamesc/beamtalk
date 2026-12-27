@@ -123,6 +123,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use crate::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use crate::error::{BrokerError, Result};
 use crate::oidc_guard::{default_ide_config_path, oidc_configured};
 use crate::port;
@@ -173,6 +174,9 @@ pub struct SpawnConfig {
     /// `ide.toml` path to check for OIDC config before spawning. Defaults to
     /// [`default_ide_config_path`] via [`SpawnConfig::new`].
     pub ide_toml_path: PathBuf,
+    /// The `beamtalk` whose installation the front takes programs from; `None`
+    /// leaves the front to find one ([`CLI_PATH_OVERRIDE_ENV`], then `PATH`).
+    pub cli_path: Option<PathBuf>,
 }
 
 impl SpawnConfig {
@@ -187,6 +191,7 @@ impl SpawnConfig {
             port: 0,
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
+            cli_path: None,
         }
     }
 }
@@ -222,11 +227,14 @@ impl SpawnConfig {
 pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)> {
     let epmd_address =
         beamtalk_process::erl::resolve_epmd_address(&beamtalk_process::erl::Env::from_process());
-    vec![
+    let mut env = vec![
         ("PORT".to_string(), config.port.to_string()),
         // Empty counts as unset. One from the caller's shell would make the
         // front expect `https://<host>` and refuse the page's own socket.
         ("PHX_HOST".to_string(), String::new()),
+        // Likewise: every start gets a key of its own, and one from the shell
+        // that is too short would break the page.
+        ("SECRET_KEY_BASE".to_string(), String::new()),
         (
             port::PORT_FILE_ENV.to_string(),
             port_file.display().to_string(),
@@ -242,7 +250,11 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
             beamtalk_process::erl::CRASH_DUMP_SECONDS_VAR.to_string(),
             "0".to_string(),
         ),
-    ]
+    ];
+    if let Some(cli) = &config.cli_path {
+        env.push((CLI_PATH_OVERRIDE_ENV.to_string(), cli.display().to_string()));
+    }
+    env
 }
 
 /// A spawned front process. On Unix this is exactly [`Child`]; on Windows it
@@ -851,6 +863,8 @@ pub struct LaunchConfig {
     pub port: u16,
     pub bind_ip: String,
     pub ide_toml_path: PathBuf,
+    /// See [`SpawnConfig::cli_path`].
+    pub cli_path: Option<PathBuf>,
     /// Upper bound on waiting for a still-running front to report its bound
     /// port — see [`crate::port::wait_for_reported_port`].
     pub port_report_timeout: Duration,
@@ -867,6 +881,7 @@ impl LaunchConfig {
             port: 0,
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
+            cli_path: None,
             port_report_timeout: port::DEFAULT_PORT_REPORT_TIMEOUT,
         }
     }
@@ -900,6 +915,7 @@ pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
         port: config.port,
         bind_ip: config.bind_ip.clone(),
         ide_toml_path: config.ide_toml_path.clone(),
+        cli_path: config.cli_path.clone(),
     };
     let mut front = spawn_front(&spawn_config)?;
     let port_file = front.port_file().to_path_buf();
@@ -1102,6 +1118,7 @@ mod tests {
             vec![
                 ("PORT".to_string(), "0".to_string()),
                 ("PHX_HOST".to_string(), String::new()),
+                ("SECRET_KEY_BASE".to_string(), String::new()),
                 ("BT_ATTACH_PORT_FILE".to_string(), "front.port".to_string()),
                 ("BT_ATTACH_BIND_IP".to_string(), "127.0.0.1".to_string()),
                 ("BT_ATTACH_NODE_SUFFIX".to_string(), "abc123".to_string()),
@@ -1132,6 +1149,17 @@ mod tests {
         config.port = 4000;
         let env = build_env(&config, Path::new("front.port"));
         assert!(env.contains(&("PORT".to_string(), "4000".to_string())));
+    }
+
+    #[test]
+    fn build_env_names_the_installation_that_starts_the_front() {
+        let mut config = SpawnConfig::new(PathBuf::from("/bin/true"), "abc123");
+        config.cli_path = Some(PathBuf::from("/opt/bt/bin/beamtalk"));
+        let env = build_env(&config, Path::new("front.port"));
+        assert!(env.contains(&(
+            "BEAMTALK_CLI_PATH".to_string(),
+            "/opt/bt/bin/beamtalk".to_string()
+        )));
     }
 
     #[test]
@@ -1291,7 +1319,8 @@ mod tests {
         );
         assert_eq!(envs.get("PHX_SERVER").map(String::as_str), Some("true"));
         assert!(
-            envs.contains_key("SECRET_KEY_BASE"),
+            envs.get("SECRET_KEY_BASE")
+                .is_some_and(|key| key.len() >= 64),
             "must set an ephemeral SECRET_KEY_BASE itself — there is no bin/server to do it"
         );
         // RELEASE_TMP must be a per-user-writable path, not the
