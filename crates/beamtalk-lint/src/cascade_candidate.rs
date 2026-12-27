@@ -31,7 +31,9 @@
 use std::cell::OnceCell;
 
 use crate::{LintContext, LintPass};
-use beamtalk_core::ast::{Block, Expression, ExpressionStatement, Identifier, Module};
+use beamtalk_core::ast::{
+    Block, ClassDefinition, Expression, ExpressionStatement, Identifier, Module,
+};
 use beamtalk_core::ast_walker::for_each_child;
 use beamtalk_core::semantic_analysis::type_checker::cascade_drops_update;
 use beamtalk_core::semantic_analysis::{ClassHierarchy, TypeMap, infer_types};
@@ -54,19 +56,10 @@ impl LintPass for CascadeCandidatePass {
         // because only the last send's result would be asserted. Only check
         // method bodies and standalone method definitions.
         for class in &module.classes {
-            // Skip TestCase subclasses — test methods naturally have many
-            // consecutive sends to the same actor/object for setup and
-            // assertion, and cascading would change return semantics.
-            // `pkg@TestCase` of another package is not the stdlib's.
-            if class
-                .superclass
-                .as_ref()
-                .is_some_and(|s| s.name == "TestCase")
-                && class
-                    .superclass_package
-                    .as_ref()
-                    .is_none_or(|p| p.name == "stdlib")
-            {
+            // Skip classes that inherit from TestCase — test methods naturally
+            // have many consecutive sends to the same actor/object for setup
+            // and assertion, and cascading would change return semantics.
+            if is_test_case(class, ctx.hierarchy) {
                 continue;
             }
             for method in class.methods.iter().chain(class.class_methods.iter()) {
@@ -77,6 +70,24 @@ impl LintPass for CascadeCandidatePass {
             check_sequence(&standalone.method.body, &types, diagnostics);
         }
     }
+}
+
+/// Whether `class` inherits from `TestCase`, at any depth and through classes
+/// of other files and packages (BT-7284). Matched by name, like every other
+/// `TestCase` exemption ([`ClassHierarchy::is_testcase_subclass`]).
+///
+/// A `pkg@Name` superclass of another package than the one holding `Name` is
+/// no class here (BT-7188). `analyse_full` unlinks such a superclass, but the
+/// module-local hierarchy of `run_lint_passes` doesn't, so the direct one is
+/// checked here. Known gap of that module-local hierarchy only: with
+/// `json@TestCase subclass: A` and `A subclass: B`, `B` is still skipped.
+fn is_test_case(class: &ClassDefinition, hierarchy: &ClassHierarchy) -> bool {
+    if let (Some(pkg), Some(sup)) = (&class.superclass_package, &class.superclass)
+        && hierarchy.qualified_ref_names_other_class(&sup.name, Some(&pkg.name))
+    {
+        return false;
+    }
+    hierarchy.is_testcase_subclass(&class.name.name)
 }
 
 /// The module's inferred types, computed on first use: only a candidate run
@@ -364,6 +375,88 @@ mod tests {
             "json@TestCase subclass: MyTest\n  testSomething =>\n    actor setX: 1\n    actor setY: 2\n    actor start\n",
         );
         assert_eq!(diags.len(), 1, "got: {diags:?}");
+    }
+
+    const THREE_SENDS: &str =
+        "  testSomething =>\n    actor setX: 1\n    actor setY: 2\n    actor start\n";
+
+    #[test]
+    fn a_deeper_test_case_subclass_not_flagged() {
+        // BT-7284: inheriting from `TestCase` through a class in between is
+        // still a test case.
+        let diags = lint(&format!(
+            "TestCase subclass: MyCase\n\nMyCase subclass: BTest\n{THREE_SENDS}"
+        ));
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+
+    /// `source` linted with `other_file`'s classes injected the way
+    /// `analyse_full` injects out-of-file classes (`add_from_beam_meta`),
+    /// those classes held by `package`, filtered to this pass's diagnostics.
+    fn lint_with_other_file(
+        source: &str,
+        other_file: &str,
+        package: Option<&str>,
+    ) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
+        use beamtalk_core::semantic_analysis::{ClassHierarchy, infer_types};
+        let (other, other_diags) = parse(lex_with_eof(other_file));
+        assert!(other_diags.is_empty(), "{other_diags:?}");
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let mut hierarchy = crate::module_hierarchy_for_test(&module);
+        let mut infos = ClassHierarchy::extract_class_infos(&other);
+        for info in &mut infos {
+            info.package = package.map(Into::into);
+        }
+        hierarchy.add_from_beam_meta(infos);
+        let type_map = infer_types(&module, &hierarchy, None);
+        crate::run_lint_passes_with_hierarchy(&module, &hierarchy, &type_map)
+            .into_iter()
+            .filter(|d| {
+                d.message
+                    .contains("consecutive messages; consider using a cascade")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_test_case_subclass_whose_parent_is_in_another_file_not_flagged() {
+        let source = format!("MyCase subclass: BTest\n{THREE_SENDS}");
+        // Without the other file `MyCase` is unknown, so the lint fires.
+        assert_eq!(lint(&source).len(), 1);
+        let diags = lint_with_other_file(&source, "TestCase subclass: MyCase\n", None);
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+
+    #[test]
+    fn a_test_case_subclass_through_a_dependency_class_not_flagged() {
+        let source = format!("MyCase subclass: BTest\n{THREE_SENDS}");
+        let diags = lint_with_other_file(&source, "TestCase subclass: MyCase\n", Some("testkit"));
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+
+    #[test]
+    fn a_subclass_of_stdlib_at_test_case_not_flagged() {
+        let diags = lint(&format!("stdlib@TestCase subclass: T\n{THREE_SENDS}"));
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+
+    #[test]
+    fn a_subclass_of_an_ordinary_class_still_flagged() {
+        let diags = lint(&format!(
+            "Object subclass: Base\n\nBase subclass: Sub\n{THREE_SENDS}"
+        ));
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
+    }
+
+    #[test]
+    fn a_user_class_named_test_case_is_matched_by_name() {
+        // Like every other `TestCase` exemption (`is_testcase_subclass`), the
+        // lint matches by name, so a user's own `TestCase` is exempt too.
+        let diags = lint(&format!(
+            "Object subclass: TestCase\n\nTestCase subclass: Mine\n{THREE_SENDS}"
+        ));
+        assert!(diags.is_empty(), "got: {diags:?}");
     }
 
     #[test]
