@@ -10,12 +10,16 @@ frame of the method's class, so loading the class twice does not kill it.
 Every method here runs in its caller. The delegate, `Bt6765Gate wait:`, lives in
 a class of its own that is never reloaded, and waits in `await/1` until the test
 releases it.
+
+BT-7200: a constructor runs in its caller too. Two loads during one end the process that
+still runs the code of before the first, and no other: not one that an earlier
+constructor of the class left a port with.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 
-%% Called from the compiled `Bt6765Gate`.
--export([await/1]).
+%% Called from the compiled `Bt6765Gate` and `Bt7200Maker`.
+-export([await/1, port/0]).
 
 -define(PKG, "bt@bt6765_pkg@").
 
@@ -61,6 +65,21 @@ releases it.
     "  resultOf: test => Bt6765Gate wait: test\n"
 >>).
 
+%% The constructors with an argument go on in the class's own code after the wait.
+-define(MAKER_SOURCE(Version), <<
+    "Object subclass: Bt7200Maker\n"
+    "\n"
+    "  class new: test => #((Bt6765Gate wait: test), self version)\n"
+    "\n"
+    "  class startLink: test => #((Bt6765Gate wait: test), self version)\n"
+    "\n"
+    "  class startLink => #((Erlang beamtalk_waiting_caller_reload_tests port), self version)\n"
+    "\n"
+    "  class version => ",
+    (integer_to_binary(Version))/binary,
+    "\n"
+>>).
+
 setup() ->
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Supervisor'),
@@ -101,6 +120,85 @@ double_reload_test_() ->
                 end}
             ]
     end}.
+
+%% `code:load_binary/3` is what a release does, the loader what a dev node does.
+constructor_reload_test_() ->
+    {setup, fun setup_maker/0, fun cleanup_maker/1, fun(Versions) ->
+        [
+            {atom_to_list(Selector) ++ " loaded by " ++ By, fun() ->
+                ends_only_the_process_in_old_code(Versions, Selector, Load)
+            end}
+         || Selector <- ['new:', 'startLink:'],
+            {By, Load} <- [
+                {"the code server", fun load/1}, {"the dev node", fun load_in_dev_node/1}
+            ]
+        ]
+    end}.
+
+setup_maker() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Object'),
+    _ = install("bt6765_gate", 'Bt6765Gate', ?GATE_SOURCE),
+    [compile("bt7200_maker", ?MAKER_SOURCE(Version)) || Version <- [1, 2, 3]].
+
+cleanup_maker([{Module, _} | _]) ->
+    lists:foreach(fun beamtalk_test_class:stop/1, ['Bt6765Gate', 'Bt7200Maker']),
+    lists:foreach(fun beamtalk_test_module:unload/1, [
+        binary_to_atom(<<?PKG, "bt6765_gate">>), Module
+    ]).
+
+ends_only_the_process_in_old_code([First, Second, Third], Selector, Load) ->
+    ok = load(First),
+    Maker = beamtalk_class_object:new('Bt7200Maker'),
+    Test = self(),
+    {Keeper, KeeperMon} = spawn_monitor(fun() ->
+        [Port, 1] = beamtalk_message_dispatch:send(Maker, startLink, []),
+        Test ! {port, self(), Port},
+        receive
+            stop -> ok
+        end
+    end),
+    Port =
+        receive
+            {port, Keeper, Opened} -> Opened
+        end,
+    {Making, MakingMon} = start_waiting(Maker, Selector),
+    %% The first load ends nobody: the constructor goes on in the code it started with.
+    ok = Load(Second),
+    ?assert(erlang:check_process_code(Making, element(1, First))),
+    ?assert(is_process_alive(Making)),
+    ?assertMatch([_, 2], made(Maker, Selector)),
+    ok = Load(Third),
+    receive
+        {'DOWN', MakingMon, process, Making, Reason} -> ?assertEqual(killed, Reason)
+    end,
+    ?assert(is_process_alive(Keeper)),
+    ?assertEqual({connected, Keeper}, erlang:port_info(Port, connected)),
+    ?assertMatch([_, 3], made(Maker, Selector)),
+    Keeper ! stop,
+    receive
+        {'DOWN', KeeperMon, process, Keeper, Stopped} -> ?assertEqual(normal, Stopped)
+    end,
+    %% As with every resource of a class method: the port goes with the process that made it.
+    ?assertEqual(undefined, erlang:port_info(Port, connected)).
+
+%% What `Selector` answers when nothing holds it up.
+made(Maker, Selector) ->
+    {Pid, Mon} = start_waiting(Maker, Selector),
+    Pid ! {release, made},
+    receive
+        {'DOWN', Mon, process, Pid, {answered, Answer}} -> Answer
+    end.
+
+load_in_dev_node({Module, Binary}) ->
+    {module, Module} = beamtalk_repl_loader_support:load_binary_scoped(
+        Module, atom_to_list(Module) ++ ".beam", Binary, [#{name => "Bt7200Maker"}]
+    ),
+    ok.
+
+port() ->
+    {ok, Socket} = gen_udp:open(0),
+    Socket.
 
 %% A handle is enough: a supervisor's methods run in the caller, never in it.
 supervisor({Module, _}) -> {beamtalk_supervisor, 'Bt6765Sup', Module, self()}.
@@ -168,11 +266,15 @@ frames(Pid) ->
     lists:flatten(io_lib:format("~p", [Frames])).
 
 install(Name, ClassName, Source) ->
+    Compiled = compile(Name, Source),
+    ok = load(Compiled),
+    ok = beamtalk_test_boot:wait_for_class(ClassName, 50),
+    Compiled.
+
+compile(Name, Source) ->
     ModuleName = list_to_binary(?PKG ++ Name),
     {ok, Result} = beamtalk_compiler:compile(Source, #{module_name => ModuleName}),
     {ok, Module, Binary} = beamtalk_compiler:compile_core_erlang(maps:get(core_erlang, Result)),
-    ok = load({Module, Binary}),
-    ok = beamtalk_test_boot:wait_for_class(ClassName, 50),
     {Module, Binary}.
 
 %% What a plain Erlang load does: `code:load_binary/3` purges the old code hard,
