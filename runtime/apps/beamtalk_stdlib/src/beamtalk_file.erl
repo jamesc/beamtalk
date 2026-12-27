@@ -1918,7 +1918,7 @@ rename(From, To) ->
 
 -spec do_rename(binary(), binary()) -> beamtalk_result:t().
 do_rename(From, To) ->
-    case file:rename(From, To) of
+    case beamtalk_file_replace:rename(From, To) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->

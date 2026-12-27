@@ -84,7 +84,14 @@ With no server running (a unit test calling the flush modules directly),
 -include_lib("kernel/include/logger.hrl").
 
 -export([
-    start_link/0, start_link/1, stage/2, begin_commit/1, commit/2, discard/1, abort_all/0, staged/0
+    start_link/0, start_link/1,
+    stage/2,
+    begin_commit/1,
+    commit/2, commit/3,
+    discard/1,
+    abort_all/0,
+    staged/0,
+    kept_warnings/0
 ]).
 -export([init/1, handle_call/3, handle_cast/2, terminate/2]).
 
@@ -97,6 +104,8 @@ With no server running (a unit test calling the flush modules directly),
 %% `{?ROOT_KEY, StagingDir, root}`: where files of the project are staged. Not a
 %% 2-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
 -define(ROOT_KEY, '$staging_root').
+%% `{?KEPT_KEY, Files, kept}`: what `kept_warnings/0` tells of.
+-define(KEPT_KEY, '$kept').
 %% A file in `src/` must be this old at start to be reclaimed: a live writer of
 %% another process, or one that outlives a restart of this server, renames its
 %% file within moments (BT-6379).
@@ -197,8 +206,13 @@ renamed from there, so the commit is still atomic.
 """.
 -spec commit(string(), string()) -> ok | {error, term()}.
 commit(Tmp, Path) ->
+    commit(own, Tmp, Path).
+
+-doc "`commit/2` with the helper of `beamtalk_file_replace:with_replacer/1`.".
+-spec commit(beamtalk_file_replace:replacer(), string(), string()) -> ok | {error, term()}.
+commit(Replacer, Tmp, Path) ->
     Result =
-        case beamtalk_workspace_file:replace_file(Tmp, Path) of
+        case beamtalk_file_replace:rename(Replacer, Tmp, Path) of
             {error, exdev} -> commit_via_sibling(Tmp, Path);
             Other -> Other
         end,
@@ -341,7 +355,7 @@ set_staging_root(_None) ->
 %% A killed writer can leave a staging file in the project's source trees: the
 %% `exdev` window of `commit_via_sibling/2`, or a build that predates BT-6348
 %% (BT-6379), or OTP's own `erl-<hex>-<hex>.tmp` rename scratch file (see
-%% `beamtalk_workspace_file:replace_file/2`). A hard kill runs no cleanup, so the
+%% `beamtalk_file_replace`). A hard kill runs no cleanup, so the
 %% next start reclaims it once it is `?RECLAIM_MIN_AGE_SECONDS` old, which keeps
 %% a live writer's file safe. This cannot satisfy a check made right after the kill; that
 %% holds only because nothing is staged in `src/` (see `staging_name/1`).
@@ -361,13 +375,35 @@ reclaim_source_trees(Root) ->
         ?LOG_INFO("Removed flush staging files a killed writer left in the source tree", #{
             files => Deleted
         }),
-    Kept =/= [] andalso
-        ?LOG_WARNING(
-            "~ts: may be the previous text of a file whose save was interrupted; "
-            "compare it, then rename or delete it",
-            [lists:join(", ", [beamtalk_native_text:shown_path(File) || File <- Kept])]
-        ),
+    true = ets:insert(?TABLE, {?KEPT_KEY, Kept, kept}),
+    Kept =/= [] andalso ?LOG_WARNING("~ts", [kept_text(Kept)]),
     Deleted.
+
+-doc """
+What to tell the user of the files that the start kept in the project's source
+trees and that are still there: no text or one.
+""".
+-spec kept_warnings() -> [binary()].
+kept_warnings() ->
+    try ets:lookup(?TABLE, ?KEPT_KEY) of
+        [{?KEPT_KEY, Kept, kept}] ->
+            case lists:filter(fun filelib:is_regular/1, Kept) of
+                [] -> [];
+                Left -> [kept_text(Left)]
+            end;
+        [] ->
+            []
+    catch
+        error:badarg -> []
+    end.
+
+-spec kept_text([string(), ...]) -> binary().
+kept_text(Files) ->
+    beamtalk_error:format_text(
+        "~ts: may be the previous text of a file whose save was interrupted; "
+        "compare it, then rename or delete it",
+        [lists:join(", ", [beamtalk_native_text:shown_path(File) || File <- Files])]
+    ).
 
 %% After a commit through the project's staging directory, sweep it of
 %% leftovers old enough that no live flush can own them.
@@ -406,7 +442,7 @@ commit_via_sibling(Tmp, Path) ->
             Result =
                 case beamtalk_workspace_file:write_temp_to(Sibling, Path, Data, #{}) of
                     {ok, Sibling} ->
-                        case beamtalk_workspace_file:replace_file(Sibling, Path) of
+                        case beamtalk_file_replace:rename(Sibling, Path) of
                             ok ->
                                 ok;
                             {error, _} = RenameErr ->

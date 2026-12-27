@@ -29,6 +29,9 @@
 //! - `#{command => kill, child_id => N}`
 //! - `#{command => write_stdin, child_id => N, data => Bin}`
 //! - `#{command => close_stdin, child_id => N}`
+//! - `#{command => replace, child_id => N, from => Bin, to => Bin}` — move the
+//!   file `from` over `to` in one step (BT-6379). `child_id` names the request,
+//!   not a child.
 //!
 //! ## Events (exec binary → BEAM) — ETF tuples
 //!
@@ -65,6 +68,9 @@
 //!   a command for the id sent after it is still answered (`stdin_queued` or
 //!   `error`). A failed `spawn` gets `{exit, ChildId, -1}` (unless the id
 //!   belongs to a live child).
+//! - `{replaced, ChildId}`, `{replace_failed, ChildId, Posix}` — the one answer
+//!   to a `replace`. After `replace_failed` both files are as they were.
+//!   `Posix` is `exdev`, `enoent`, `eacces` or `eio`.
 //! - `{error, ChildId, Command, Reason}` — the `Command` (`spawn`,
 //!   `write_stdin`, …) naming `ChildId` failed: malformed `args`/`env`,
 //!   unknown child, full stdin queue, …. `Reason` is a binary.
@@ -251,6 +257,21 @@ fn stdin_failed_event(child_id: u32, reason: &str) -> Term {
         atom("stdin_failed"),
         child_id_term(child_id),
         binary_term(reason.as_bytes()),
+    )
+}
+
+fn replaced_event(child_id: u32) -> Term {
+    Term::from(eetf::Tuple::from(vec![
+        atom("replaced"),
+        child_id_term(child_id),
+    ]))
+}
+
+fn replace_failed_event(child_id: u32, error: &io::Error) -> Term {
+    tuple3(
+        atom("replace_failed"),
+        child_id_term(child_id),
+        atom(replace::posix_name(error)),
     )
 }
 
@@ -1447,6 +1468,26 @@ fn handle_close_stdin(request: &Map, port: &Port) -> Result<(), String> {
     Ok(())
 }
 
+/// Answers `replaced` or `replace_failed` itself, on the command thread: the
+/// BEAM sends the next `replace` only after the answer.
+fn handle_replace(request: &Map, port: &Port) -> Result<(), String> {
+    let child_id = map_get(request, "child_id")
+        .and_then(term_to_child_id)
+        .ok_or("missing or invalid child_id")?;
+    let path = |key: &str| {
+        map_get(request, key)
+            .and_then(term_to_string)
+            .ok_or_else(|| format!("missing or invalid {key}"))
+    };
+    let (from, to) = (path("from")?, path("to")?);
+    let event = match replace::replace(from.as_ref(), to.as_ref()) {
+        Ok(()) => replaced_event(child_id),
+        Err(error) => replace_failed_event(child_id, &error),
+    };
+    send_event(&port.writer, &event);
+    Ok(())
+}
+
 fn handle_command(term: &Term, port: &Port) -> Result<(), String> {
     let Term::Map(map) = term else {
         return Err("command must be a map".to_string());
@@ -1471,6 +1512,7 @@ fn handle_command(term: &Term, port: &Port) -> Result<(), String> {
         "kill" => handle_kill(map, port),
         "write_stdin" => handle_write_stdin(map, port),
         "close_stdin" => handle_close_stdin(map, port),
+        "replace" => handle_replace(map, port),
         _ => Err(format!("unknown command: {command}")),
     }
 }
@@ -1691,25 +1733,6 @@ struct Cli {
     #[arg(long = "read-link", value_name = "PATH", hide = true)]
     read_link: Option<std::path::PathBuf>,
 
-    /// Move this file over the one of `--replace-to` in one step. Used on
-    /// Windows, where OTP's rename needs a third file.
-    #[arg(
-        long = "replace-from",
-        value_name = "PATH",
-        requires = "replace_to",
-        hide = true
-    )]
-    replace_from: Option<std::path::PathBuf>,
-
-    /// The file that `--replace-from` replaces.
-    #[arg(
-        long = "replace-to",
-        value_name = "PATH",
-        requires = "replace_from",
-        hide = true
-    )]
-    replace_to: Option<std::path::PathBuf>,
-
     /// Run as a watchdog (Unix): end the processes named on stdin once stdin
     /// closes. Started by the port itself and by `beamtalk`.
     #[arg(long = "watchdog", hide = true)]
@@ -1732,9 +1755,6 @@ fn main() {
     }
     if let Some(path) = &cli.read_link {
         read_link::run(path);
-    }
-    if let (Some(from), Some(to)) = (&cli.replace_from, &cli.replace_to) {
-        replace::run(from, to);
     }
     #[cfg(unix)]
     if cli.watchdog_mode {
@@ -2028,6 +2048,38 @@ mod tests {
     }
 
     // ── Command parsing ─────────────────────────────────────────
+
+    #[test]
+    fn replace_commands_are_each_answered_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = |name: &str| dir.path().join(name).to_str().expect("path").to_string();
+        for name in ["a", "b", "new-a"] {
+            std::fs::write(path(name), name).expect("write");
+        }
+        let replace = |id: i32, from: &str, to: &str| {
+            Term::from(Map::from([
+                (atom("command"), atom("replace")),
+                (atom("child_id"), int_term(id)),
+                (atom("from"), binary_term(path(from).as_bytes())),
+                (atom("to"), binary_term(path(to).as_bytes())),
+            ]))
+        };
+        let input: Vec<u8> = [replace(7, "new-a", "a"), replace(8, "missing", "b")]
+            .iter()
+            .flat_map(packet)
+            .collect();
+        let (port, capture) = test_port();
+        run_command_loop(&mut io::Cursor::new(input), &port);
+        assert_eq!(
+            capture.events(),
+            [
+                Term::from(eetf::Tuple::from(vec![atom("replaced"), int_term(7)])),
+                tuple3(atom("replace_failed"), int_term(8), atom("enoent")),
+            ]
+        );
+        let text = |name: &str| std::fs::read_to_string(path(name)).expect("read");
+        assert_eq!((text("a"), text("b")), ("new-a".into(), "b".into()));
+    }
 
     #[test]
     fn handle_command_not_a_map_returns_error() {

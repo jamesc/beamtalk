@@ -1370,9 +1370,9 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
     case beamtalk_workspace_staging:begin_commit(Staged) of
         ok ->
             Selected = lists:append([P#prepared.entries || P <- Prepared]),
-            {ok, Summary, Marked} = phase_b_loop(
-                Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles
-            ),
+            {ok, Summary, Marked} = beamtalk_file_replace:with_replacer(fun(Replacer) ->
+                phase_b_loop(Replacer, Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles)
+            end),
             {ok, report_unwritten(Selected, Marked, Summary)};
         {error, workspace_stopping} ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
@@ -1385,7 +1385,9 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
                 }
              || P <- Prepared
             ],
-            {ok, Summary, _} = phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles),
+            {ok, Summary, _} = phase_b_loop(
+                own, [], Shadowed, [], Failed, Skipped, RenameExpectedFiles
+            ),
             {ok, Summary}
     end.
 
@@ -1415,7 +1417,7 @@ report_unwritten(Selected, Marked, #{skipped := Skipped, conflicts := Conflicts}
     ]),
     Summary#{skipped := Skipped ++ [S || {_Seq, S} <- lists:sort(maps:to_list(Unwritten))]}.
 
-phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
+phase_b_loop(_Replacer, [], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     Files = lists:reverse([P#prepared.file || P <- Committed]),
     CommittedFilesSet = sets:from_list(Files, [{version, 2}]),
     CommittedEntries = lists:flatten([P#prepared.entries || P <- Committed]),
@@ -1450,11 +1452,13 @@ phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
         Files, lists:reverse(Committed), Failed, Seqs, Written, Skipped
     ),
     {ok, Summary, Seqs};
-phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
-    case commit(P) of
+phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
+    case commit(Replacer, P) of
         ok ->
             maybe_reload_renamed_class_source(P),
-            phase_b_loop(Rest, Shadowed, [P | Committed], Failed, Skipped, RenameExpectedFiles);
+            phase_b_loop(
+                Replacer, Rest, Shadowed, [P | Committed], Failed, Skipped, RenameExpectedFiles
+            );
         {error, Reason} ->
             ?LOG_ERROR(
                 "Workspace flush: Phase B commit failed",
@@ -1477,7 +1481,13 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
             %% behind for the next flush to trip over.
             beamtalk_workspace_flush_support:cleanup_tmps([P | Rest]),
             phase_b_loop(
-                [], Shadowed, Committed, [FailedHere | Failed], Skipped, RenameExpectedFiles
+                Replacer,
+                [],
+                Shadowed,
+                Committed,
+                [FailedHere | Failed],
+                Skipped,
+                RenameExpectedFiles
             )
     end.
 
@@ -1499,19 +1509,23 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
 %%     the unlink — see the moduledoc's "Atomicity (class rename)" section.
 %%   - `move_noop` — the move already completed in an earlier, crashed or
 %%     marker-failed attempt; no I/O.
--spec commit(#prepared{}) -> ok | {error, atom() | {old_file_kept, binary()}}.
-commit(#prepared{op = write, tmp = Tmp, file = File}) ->
+-spec commit(beamtalk_file_replace:replacer(), #prepared{}) ->
+    ok | {error, atom() | {old_file_kept, binary()}}.
+commit(Replacer, #prepared{op = write, tmp = Tmp, file = File}) ->
     after_rename(
-        beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(File)), File
+        beamtalk_workspace_staging:commit(Replacer, Tmp, beamtalk_native_text:to_native(File)), File
     );
-commit(#prepared{op = delete, tmp = Tmp}) ->
+commit(_Replacer, #prepared{op = delete, tmp = Tmp}) ->
     file:delete(Tmp);
-commit(#prepared{op = noop}) ->
+commit(_Replacer, #prepared{op = noop}) ->
     ok;
-commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
+commit(Replacer, #prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
     case
         after_rename(
-            beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(NewPath)), NewPath
+            beamtalk_workspace_staging:commit(
+                Replacer, Tmp, beamtalk_native_text:to_native(NewPath)
+            ),
+            NewPath
         )
     of
         ok ->
@@ -1526,7 +1540,7 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
         {error, _} = Err ->
             Err
     end;
-commit(#prepared{op = move_noop}) ->
+commit(_Replacer, #prepared{op = move_noop}) ->
     ok.
 
 -spec commit_failure(atom() | {old_file_kept, binary()}) -> {binary(), binary()}.

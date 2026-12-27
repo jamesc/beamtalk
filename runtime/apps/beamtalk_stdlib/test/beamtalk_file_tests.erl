@@ -928,6 +928,37 @@ rename_to_file_test() ->
         file:delete(Dst)
     end.
 
+%% BT-6379: over an existing file it leaves that one file, and on Windows it does
+%% not call `file:rename/2`, whose third file stays behind when the node is killed.
+rename_over_existing_file_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6379_rename"),
+    Src = filename:join(Dir, "new.txt"),
+    Dst = filename:join(Dir, "caf\x{E9} 100%PATH%&b.txt"),
+    ok = file:write_file(Src, <<"new">>),
+    ok = file:write_file(Dst, <<"old">>),
+    try
+        {Result, Renames} = beamtalk_test_trace:calls_during(
+            fun() ->
+                beamtalk_file:rename(
+                    beamtalk_native_text:from_native(Src), beamtalk_native_text:from_native(Dst)
+                )
+            end,
+            [{file, rename, 2}]
+        ),
+        ?assertMatch(#{'isOk' := true}, Result),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Dst)),
+        ?assertEqual({ok, [filename:basename(Dst)]}, file:list_dir(Dir)),
+        ?assertEqual(
+            case os:type() of
+                {win32, _} -> 0;
+                _ -> 1
+            end,
+            length(Renames)
+        )
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
 rename_to_directory_test() ->
     Src = bt_path("eunit_rename_dir_src"),
     Dst = bt_path("eunit_rename_dir_dst"),
