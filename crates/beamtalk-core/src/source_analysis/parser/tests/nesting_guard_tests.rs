@@ -667,3 +667,81 @@ fn depth_bound_does_not_rewalk_the_repository_sources() {
         files.len()
     );
 }
+
+// ── Cost of the lookaheads (BT-7257) ────────────────────────────────────────
+
+/// Parses `prefix` and then `unit` `repeats` times; answers how many tokens
+/// the parser looked at or consumed, and how many the source has.
+fn parse_steps(prefix: &str, unit: &str, repeats: usize) -> (usize, usize) {
+    let tokens = lex_with_eof(&format!("{prefix}{}", unit.repeat(repeats)));
+    let token_count = tokens.len();
+    let mut parser = Parser::new(tokens);
+    let _module = parser.parse_module();
+    (parser.steps.get(), token_count)
+}
+
+/// Asserts that parsing `unit` repeated takes at most `limit` steps per token
+/// at every size. The small sizes come first, so work that doubles per nesting
+/// level fails there instead of running for hours at the large ones.
+fn assert_steps_per_token(prefix: &str, unit: &str, limit: usize) {
+    for repeats in [12, 24, 500, 2_000] {
+        let (steps, tokens) = parse_steps(prefix, unit, repeats);
+        assert!(
+            steps <= limit * tokens,
+            "{steps} steps for the {tokens} tokens of {prefix:?} + {unit:?} * {repeats}: \
+             more than {limit} per token"
+        );
+    }
+}
+
+/// A lookahead answers once per token and depth, and looks at a token a few
+/// times for it (is it a name, does `class`, `(` or an operator follow).
+const LOOKAHEAD_STEPS: usize = 4 * MAX_NESTING_DEPTH;
+
+/// The nightly fuzzing's input made small: each level of unclosed type
+/// arguments was skipped twice, so 64 levels took hours.
+#[test]
+fn unclosed_type_arguments_are_looked_at_a_constant_number_of_times() {
+    for (prefix, unit) in [
+        ("", "T("),
+        ("Object subclass: Foo\n  a: x :: ", "T("),
+        ("Object subclass: Foo\n  a -> ", "T(A, "),
+        ("Object subclass: Foo\n  a: x :: ", "(T("),
+        ("Object subclass: Foo", "(T"),
+        ("Foo >> bar => ", "\n  A -> (T((#{ "),
+    ] {
+        assert_steps_per_token(prefix, unit, LOOKAHEAD_STEPS);
+    }
+}
+
+/// A shape asks at each of its lines whether a method header starts there, and
+/// each of these lines goes on to the unclosed shape below it.
+#[test]
+fn headers_inside_unclosed_shapes_are_looked_at_a_constant_number_of_times() {
+    for unit in [
+        "a -> #{\n  ",
+        "a: x\n  a: x :: #{\n  ",
+        "a: x\n  a: x\n  a: x :: T(#{\n  ",
+        "+ x :: #{\n  ",
+        "x :: \n  a -> #{ ",
+        "a -> #{\n  b -> #{} ",
+    ] {
+        assert_steps_per_token("Object subclass: Foo\n  ", unit, LOOKAHEAD_STEPS);
+    }
+}
+
+/// Every line of a run of keyword parts or modifiers asks what follows the run.
+#[test]
+fn runs_of_header_parts_are_looked_at_a_constant_number_of_times() {
+    assert_steps_per_token("Object subclass: Foo\n  ", "a: x\n  ", LOOKAHEAD_STEPS);
+    assert_steps_per_token("Foo >> bar => ", "class\n", LOOKAHEAD_STEPS);
+}
+
+/// A closer that closes no open group is passed without comparing it with all
+/// of them, so the scan for the `]` of a broken block stays within its limit.
+#[test]
+fn stray_closers_in_unclosed_blocks_stay_within_the_closer_scan() {
+    for unit in ["[ ) ", "#[ [ ) ", "[ >> ", ") ; [ [ + "] {
+        assert_steps_per_token("", unit, 2 * MAX_CLOSER_SCAN_TOKENS);
+    }
+}
