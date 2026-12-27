@@ -11,7 +11,7 @@
 
 use crate::core_erlang::gen_server::SpawnVariant;
 use crate::core_erlang::patterns::known_class::chain_of;
-use crate::core_erlang::superclass_module::unless_class_moved;
+use crate::core_erlang::superclass_module::{is_fixed_module, unless_class_moved};
 use crate::core_erlang::{CoreErlangGenerator, Result};
 
 use super::ClassSendArgs;
@@ -411,10 +411,10 @@ impl CoreErlangGenerator {
             return SpawnTarget::Sent;
         }
         let module = self.compiled_module_name_qualified(class_name, package);
-        if self.is_guarded_class_module(class_name, &module) {
-            SpawnTarget::Guarded(module)
-        } else {
+        if is_fixed_module(&module) {
             SpawnTarget::Pinned(module)
+        } else {
+            SpawnTarget::Guarded(module)
         }
     }
 

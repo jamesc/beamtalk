@@ -12,6 +12,7 @@ Every case runs without a session and in one: the two load the files in their ow
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 interfaces_test_() ->
     Cases = [
@@ -20,6 +21,7 @@ interfaces_test_() ->
         fun a_real_mistake_still_warns/1,
         fun a_class_of_another_kind/1,
         fun callers_that_did_not_change/1,
+        fun a_block_of_the_class_itself/1,
         fun a_file_with_an_error/1,
         fun a_subclass_fits_the_superclass_that_is_loaded/1,
         fun a_file_that_does_not_parse/1,
@@ -166,6 +168,17 @@ callers_that_did_not_change(Ctx) ->
     write(Ctx, "Thing", kind(actor)),
     ?assertMatch({[], _}, sync(Ctx)),
     ?assertEqual(1, eval(Ctx, Started)).
+
+%% The block has the code of the actor that `Thing` was.
+a_block_of_the_class_itself(Ctx) ->
+    write(Ctx, "Thing", [kind(actor), "  class maker => [Thing spawn]\n"]),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Maker = eval(Ctx, "Thing maker"),
+    #beamtalk_object{pid = Pid} = Maker(),
+    ok = beamtalk_test_proc:stop(Pid),
+    write(Ctx, "Thing", kind(value)),
+    ?assertMatch({[], _}, sync(Ctx)),
+    ?assertBtError(does_not_understand, Maker()).
 
 %% The other files are checked against the version with the error, as `beamtalk build` checks
 %% them, and the error says that the old one stays. `Alone`'s file has the class `Renamed` now, of

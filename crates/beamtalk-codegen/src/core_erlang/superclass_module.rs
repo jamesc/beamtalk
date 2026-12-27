@@ -28,7 +28,7 @@ use beamtalk_cerl_doc::{Document, form, leaf};
 const MAX_ATOM_CHARS: usize = 255;
 
 /// Whether the class in `module` stays in it: a class of the standard library can't be redefined.
-fn is_fixed_module(module: &str) -> bool {
+pub(in crate::core_erlang) fn is_fixed_module(module: &str) -> bool {
     module.starts_with("bt@stdlib@")
 }
 
@@ -288,10 +288,16 @@ impl CoreErlangGenerator {
             ],
             form::Layout::Flat,
         );
-        let guard = self.rely_on(ClassAssumption::Chain {
-            class: class.to_string(),
-            chain,
-        });
+        // Not for the unit's own class, which is not loaded yet when the module says what it
+        // relies on. A block of it can outlive this version of the class.
+        let guard = if self.own_class_module(class).is_some() {
+            None
+        } else {
+            self.rely_on(ClassAssumption::Chain {
+                class: class.to_string(),
+                chain,
+            })
+        };
         while_in_module(guard, module, read, direct, changed)
     }
 
