@@ -51,7 +51,7 @@ run_case() {
   fi
   OUT="$(cd "${repo}" && env -i HOME="${WORK}" PATH="${BIN}:${SYSPATH}" \
     CLAUDE_PROJECT_DIR="${repo}" SKIP_ERLANG=1 SKIP_ELIXIR="${skip_elixir}" SKIP_NODE=1 SKIP_RUST_TOOLS=1 \
-    SKIP_SKILLS=1 bash "${SCRIPT}" 2>&1)"
+    SKIP_SKILLS=1 SKIP_RUST="${SKIP_RUST_CASE:-}" bash "${SCRIPT}" 2>&1)"
   RC=$?; [ -n "${DEBUG_CASES:-}" ] && { echo "--- $name rc=$RC"; echo "$OUT"; }
 }
 
@@ -85,5 +85,14 @@ has "elixir NOT FOUND"; expect "pinned elixir missing: reported" $?
 # 4. Install step: SKIP_ELIXIR is derived when elixir is unpinned.
 run_case install $'erlang 28.5\nrebar 3.27.0' 0
 has "not installing or verifying it"; expect "unpinned elixir: install skipped (SKIP_ELIXIR derived)" $?
+
+# 5. SKIP_RUST: a host without Rust passes, and is told why.
+rm -f "${BIN}/rustc" "${BIN}/cargo" "${BIN}/just"
+run_case no-rust $'erlang 28.5\nrebar 3.27.0' 0
+expect "Rust missing: exit 1" "$([ "${RC}" -eq 1 ]; echo $?)"
+SKIP_RUST_CASE=1
+run_case skip-rust $'erlang 28.5\nrebar 3.27.0' 0
+expect "SKIP_RUST=1: exit 0" "$([ "${RC}" -eq 0 ]; echo $?)"
+has "skipping verification of rustc"; expect "SKIP_RUST=1: reported" $?
 
 if [ "${FAILURES}" -eq 0 ]; then echo "All setup-cloud tests passed"; else echo "${FAILURES} failure(s)"; exit 1; fi
