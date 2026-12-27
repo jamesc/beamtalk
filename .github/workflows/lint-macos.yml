@@ -1,0 +1,73 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# `just lint` on a Mac, once a week and by hand (BT-7256).
+#
+# Every other job that lints runs on Linux, so a check that can't pass with macOS's own
+# tools (BT-7246) was seen on a developer's Mac first. Not on pull requests and not in the
+# nightly: such a break is rare and stops nobody's merge. A failed run on `main` is
+# triaged into a Linear issue by ci-triage.yml, as the other scheduled runs are.
+
+name: Lint on macOS
+
+on:
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+  # TEMPORARY, to measure it
+  push:
+    branches: [claude/bt-7256-lint-macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  lint:
+    name: just lint (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang-cache: 'true'
+          # A scheduled job owns no Rust cache entry; it reads platform-checks.yml's.
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: .tool-versions
+          cache: 'npm'
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      # The runner has GNU tools and a newer bash from Homebrew that a Mac doesn't have.
+      # Without them the checks meet macOS's sed, grep, tar and bash 3.2.
+      - name: Leave only macOS's own tools
+        run: |
+          brew_bin="$(brew --prefix)/bin"
+          for tool in bash sed gsed grep ggrep tar gtar awk gawk find gfind realpath sha256sum timeout flock setsid; do
+            rm -f "$brew_bin/$tool"
+            printf '%-10s %s\n' "$tool" "$(command -v "$tool" || echo -)"
+          done
+          for tool in sed grep tar awk; do
+            [ "$(command -v "$tool")" = "/usr/bin/$tool" ] || { echo "::error::$tool is not macOS's own"; exit 1; }
+          done
+          [ "$(command -v bash)" = /bin/bash ] || { echo "::error::bash is not macOS's own"; exit 1; }
+          python3 -m pip install --user --break-system-packages pyyaml
+
+      - name: just lint
+        run: just lint
