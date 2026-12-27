@@ -505,6 +505,8 @@ pub struct CoreErlangGenerator {
     pub(in crate::core_erlang) class_assumptions: Option<
         std::cell::RefCell<std::collections::BTreeSet<super::class_assumptions::ClassAssumption>>,
     >,
+    /// `CodegenOptions::with_unsettled_classes`.
+    pub(in crate::core_erlang) unsettled_classes: std::collections::HashSet<String>,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
@@ -784,6 +786,7 @@ impl CoreErlangGenerator {
             repl_pattern_hierarchy: None,
             known_classes: std::collections::HashMap::new(),
             class_assumptions: None,
+            unsettled_classes: std::collections::HashSet::new(),
             protocol_registry: None,
             protocol_conformers_memo: std::cell::RefCell::default(),
             beamtalk_version: None,

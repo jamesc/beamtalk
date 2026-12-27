@@ -666,7 +666,7 @@ fn validate_type_pattern_class(
     // Pid}` at runtime (`beamtalk_supervisor.erl`) — a third shape distinct
     // from both the tagged-map (`Value`/`Object`) and actor-tuple
     // (`'beamtalk_object'`) strategies. `generate_type_pattern`'s
-    // `wrap_supervisor_class_tag_test` handles this shape directly for a
+    // `class_arm_test` handles this shape directly for a
     // concrete leaf subclass. The abstract bases themselves (`Supervisor`,
     // `DynamicSupervisor`) are accepted below only when a subclass is visible
     // (they then use the runtime kind-of test); with none, they are rejected
@@ -1303,7 +1303,7 @@ mod tests {
 
     /// A leaf `Supervisor subclass:` is a valid type-pattern
     /// class, since `generate_type_pattern` has real codegen support
-    /// (`wrap_supervisor_class_tag_test`).
+    /// (`class_arm_test`).
     #[test]
     fn type_pattern_supervisor_subclass_no_diagnostics() {
         let (module, hierarchy) = hierarchy_for(

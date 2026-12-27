@@ -12,7 +12,10 @@
 //! negative has an unshadowed positive control so it cannot pass vacuously.
 
 use super::super::{CodegenOptions, CoreErlangGenerator, DirectCallClassInfo, generate_module};
-use super::{guarded_module, module_read};
+use super::{
+    ACTOR_CHAIN, assert_has, assert_lacks, changed_spawn, guarded_spawn, spawn_in_module,
+    spawn_of_kind,
+};
 use beamtalk_core::ast::{Expression, Identifier, KeywordPart, Literal, MessageSelector};
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 use beamtalk_core::source_analysis::Span;
@@ -62,6 +65,8 @@ fn caller_with_scope(ambient: Vec<ClassInfo>) -> String {
 }
 
 const DIRECT_PARSE: &str = ":'class_parse:'(";
+/// The send of a spawn to the class, which starts an actor in the caller.
+const CLASS_SEND_IN_CALLER: &str = "call 'beamtalk_class_dispatch':'class_send'(";
 const CLASS_SEND: &str = "'beamtalk_object_class':'class_send'";
 
 #[test]
@@ -319,7 +324,7 @@ fn spawn_family_on_shadowed_class_resolves_module_at_runtime() {
     ] {
         let control = send_spawn(selector, false, None, false);
         assert!(
-            control.contains(&module_read("Counter", "bt@test@counter"))
+            control.contains(&spawn_in_module("Counter", "bt@test@counter"))
                 && control.contains(&format!(":{function}(")),
             "control: unshadowed `Counter {selector}` should call the compile-time module. \
              Got:\n{control}"
@@ -348,7 +353,7 @@ fn qualified_spawn_on_shadowed_class_keeps_its_named_module() {
     // `json@Counter spawn` names its package's module explicitly.
     let output = send_spawn("spawn", true, Some("json"), false);
     assert!(
-        output.contains(&module_read("Counter", "bt@json@counter"))
+        output.contains(&spawn_in_module("Counter", "bt@json@counter"))
             && !output.contains(RUNTIME_MODULE_LOOKUP),
         "a package-qualified spawn keeps its named module. Got:\n{output}"
     );
@@ -359,16 +364,16 @@ fn supervisor_start_on_shadowed_class_resolves_module_at_runtime() {
     let control = send_spawn("spawn", false, None, true);
     assert!(
         control.contains(&format!(
-            "call 'beamtalk_supervisor':'class_start'('Counter', {}",
-            module_read("Counter", "bt@test@counter")
+            "{}call 'beamtalk_supervisor':'class_start'('Counter', 'bt@test@counter', ",
+            spawn_of_kind("Counter", "bt@test@counter", "supervisor")
         )),
         "control: unshadowed supervisor start passes the compile-time module. Got:\n{control}"
     );
     let output = send_spawn("spawnWith:", true, None, true);
     assert!(
         output.contains(&format!(
-            "call 'beamtalk_supervisor':'class_start'('Counter', \
-             {RUNTIME_MODULE_LOOKUP}'Counter', 'spawnWith:', 'supervisor'), 'spawnWith:', ["
+            "{RUNTIME_MODULE_LOOKUP}'Counter', 'spawnWith:', 'supervisor') in \
+             call 'beamtalk_supervisor':'class_start'('Counter', _SpawnMod"
         )),
         "shadowed supervisor start must resolve its module at runtime. Got:\n{output}"
     );
@@ -426,10 +431,9 @@ fn class_self_module_lookup_keeps_the_unchecked_two_arity_helper() {
 // A Value or Object class has no `spawn/0,1`, so a pinned direct call would
 // fail with a raw `undef`. When the compiler can prove the class is not
 // spawnable (fully-known chain reaching neither `Actor` nor a supervisor
-// base), an unqualified reference resolves its module at call time through
-// the same kind-checked lookup as a shadowed one, which raises a structured
-// `does_not_understand` — and the spawn stays in the caller. An unknown
-// class or an incomplete chain proves nothing and keeps the pinned call.
+// base), the send goes to the class, which raises a structured
+// `does_not_understand` in the caller. So it does for an incomplete chain. The
+// kind of a class that the compiler does not know is asked at run time.
 
 /// `Caller` with one spawn-family send per method to `<prefix>Target`,
 /// compiled against `target` (named `Target`).
@@ -467,16 +471,13 @@ const SPAWN_SELECTORS: [&str; 4] = [
 ];
 
 #[test]
-fn spawn_family_on_known_non_spawnable_class_resolves_module_with_kind_check() {
+fn spawn_family_on_known_non_spawnable_class_goes_to_the_class() {
     for (superclass, is_value) in [("Value", true), ("Object", false)] {
         let code = spawn_sends_to(target_class(superclass, is_value), "");
         for selector in SPAWN_SELECTORS {
             assert!(
-                code.contains(&format!(
-                    "{RUNTIME_MODULE_LOOKUP}'Target', '{selector}', 'actor')"
-                )),
-                "`Target {selector}` on a {superclass} class must resolve its module \
-                 with the kind check. Got:\n{code}"
+                code.contains(&format!("{CLASS_SEND_IN_CALLER}'Target', '{selector}', ")),
+                "`Target {selector}` on a {superclass} class must go to the class. Got:\n{code}"
             );
         }
         assert!(
@@ -488,30 +489,89 @@ fn spawn_family_on_known_non_spawnable_class_resolves_module_with_kind_check() {
 }
 
 #[test]
-fn spawn_family_on_actor_or_unprovable_class_keeps_the_pinned_module() {
-    // Positive control (an actor) and an incomplete chain (an ancestor not in
-    // scope), which proves nothing about the class's kind.
-    for superclass in ["Actor", "NotInScopeBase"] {
-        let code = spawn_sends_to(target_class(superclass, false), "");
-        assert!(
-            code.matches(&guarded_module("Target", "bt@target")).count() == SPAWN_SELECTORS.len()
-                && code.contains(":'spawn'(")
-                && code.contains(":'spawn_monitored'("),
-            "`Target` under {superclass} must keep its pinned spawn call. Got:\n{code}"
+fn spawn_family_on_an_actor_calls_its_module_while_it_is_one() {
+    let code = spawn_sends_to(target_class("Actor", false), "");
+    let direct = guarded_spawn("Target", "bt@target", ACTOR_CHAIN);
+    assert_eq!(
+        code.matches(&direct).count(),
+        SPAWN_SELECTORS.len(),
+        "Got:\n{code}"
+    );
+    // BT-7240: the class can be loaded again as a `Value`, whose module has no `spawn/0`.
+    for selector in SPAWN_SELECTORS {
+        assert_has(
+            "a changed class",
+            &code,
+            &[&changed_spawn("Target", selector)],
         );
     }
 }
 
 #[test]
-fn qualified_spawn_on_known_non_spawnable_class_keeps_its_named_module() {
-    // The hierarchy is keyed by bare name, so it proves nothing about the
-    // class a package-qualified reference names.
+fn spawn_family_under_an_unknown_superclass_goes_to_the_class() {
+    // Nothing says what kind the class is, so nothing could tell that it became another.
+    let code = spawn_sends_to(target_class("NotInScopeBase", false), "");
+    for selector in SPAWN_SELECTORS {
+        let send = format!("{CLASS_SEND_IN_CALLER}'Target', '{selector}', ");
+        assert_has("an incomplete chain", &code, &[&send]);
+    }
+    assert_lacks("no module is pinned", &code, &["'bt@target'"]);
+}
+
+#[test]
+fn qualified_spawn_on_a_known_non_spawnable_class_goes_to_the_class() {
     let code = spawn_sends_to(target_class("Value", true), "json@");
-    assert!(
-        code.contains(&guarded_module("Target", "bt@json@target"))
-            && !code.contains(RUNTIME_MODULE_LOOKUP),
-        "a package-qualified spawn keeps its named module. Got:\n{code}"
+    for selector in SPAWN_SELECTORS {
+        let send = format!("{CLASS_SEND_IN_CALLER}'Target', '{selector}', ");
+        assert_has("a class without `spawn`", &code, &[&send]);
+    }
+    assert_has(
+        "another package's class is refused",
+        &code,
+        &["'require_class_of_package'("],
     );
+    assert_lacks("no module is pinned", &code, &["'bt@json@target'"]);
+}
+
+/// BT-7240: a block of the prompt can be run after the class is loaded again as another kind.
+#[test]
+fn spawn_at_the_prompt_calls_the_module_only_of_an_actor() {
+    let spawn = |superclass, is_value| {
+        let mut hierarchy =
+            beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::with_builtins();
+        hierarchy.add_from_beam_meta(vec![target_class(superclass, is_value)]);
+        let mut generator = CoreErlangGenerator::new("beamtalk_repl_eval_1");
+        generator.set_class_module_index(
+            [("Target".to_string(), "bt@target".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        generator.set_pattern_class_hierarchy(&hierarchy);
+        let receiver = Expression::ClassReference {
+            name: Identifier::new("Target", Span::new(0, 6)),
+            package: None,
+            span: Span::new(0, 6),
+        };
+        generator
+            .generate_message_send(&receiver, &MessageSelector::Unary("spawn".into()), &[])
+            .expect("codegen should succeed")
+            .to_pretty_string()
+    };
+    let actor = spawn("Actor", false);
+    let chain = format!("<'{ACTOR_CHAIN}'> when 'true' -> ");
+    let changed = changed_spawn("Target", "spawn");
+    assert_has(
+        "an actor",
+        &actor,
+        &[&chain, "call 'bt@target':'spawn'(", &changed],
+    );
+    let value = spawn("Value", true);
+    assert_has(
+        "a value",
+        &value,
+        &[&format!("{CLASS_SEND_IN_CALLER}'Target', 'spawn', ")],
+    );
+    assert_lacks("a value", &value, &["'bt@target'"]);
 }
 
 // --- inherited class methods (BT-6690) ------------------------------------
@@ -642,7 +702,7 @@ fn rn_x_spawn_in(module: &str, package: Option<&str>, entries: &[(&str, &str)]) 
 fn spawn_pins_only_the_usual_module_of_a_known_class() {
     let usual = rn_x_spawn(&[("RnX", "bt@rn_x")]);
     assert!(
-        usual.contains(&module_read("RnX", "bt@rn_x")),
+        usual.contains(&spawn_in_module("RnX", "bt@rn_x")),
         "Got:\n{usual}"
     );
 
@@ -654,9 +714,9 @@ fn spawn_pins_only_the_usual_module_of_a_known_class() {
     ] {
         let looked_up = rn_x_spawn(entries);
         assert!(
-            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')"))
+            looked_up.contains(&format!("{CLASS_SEND_IN_CALLER}'RnX', 'spawn', "))
                 && !looked_up.contains("persistent_term"),
-            "{entries:?} must look the module up. Got:\n{looked_up}"
+            "{entries:?} must go to the class. Got:\n{looked_up}"
         );
     }
 }
@@ -672,7 +732,7 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
     for unit in [PROMPT, "bt@pkg@main"] {
         let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
         assert!(
-            usual.contains(&module_read("RnX", "bt@pkg@rn_x")),
+            usual.contains(&spawn_in_module("RnX", "bt@pkg@rn_x")),
             "Got:\n{usual}"
         );
         for entries in [
@@ -697,13 +757,13 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
     // A class in a subdirectory of a dependency is in the module that the index has.
     let nested = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnX", "bt@pkg@sub@rn_x")]);
     assert!(
-        nested.contains(&module_read("RnX", "bt@pkg@sub@rn_x")),
+        nested.contains(&spawn_in_module("RnX", "bt@pkg@sub@rn_x")),
         "Got:\n{nested}"
     );
     // A class of a dependency that the index of a build does not cover.
     let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
     assert!(
-        pinned.contains(&module_read("RnX", "bt@pkg@rn_x")),
+        pinned.contains(&spawn_in_module("RnX", "bt@pkg@rn_x")),
         "Got:\n{pinned}"
     );
 }
@@ -729,5 +789,20 @@ fn renamed_class_calls_its_own_module() {
         .expect("codegen should succeed");
         assert!(!code.contains("'bt@rn_y'"), "Got:\n{code}");
         assert!(code.contains("call 'bt@rn_x':'spawn'("), "Got:\n{code}");
+        // BT-7240: a block of the class can outlive this version of it, so its kind is read. It
+        // is not relied on: the old kind is still published when the class is loaded as another.
+        assert_has(
+            "a spawn of the class itself",
+            &code,
+            &[
+                &format!("<'{ACTOR_CHAIN}'> when 'true' -> "),
+                &changed_spawn("RnY", "spawn"),
+            ],
+        );
+        assert_lacks(
+            "nothing is relied on",
+            &code,
+            &["'bt_class_guard@RnY'", "{'chain', 'RnY'"],
+        );
     }
 }

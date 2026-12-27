@@ -7,6 +7,8 @@
 #   - no BEAMTALK_BUILD_CHANNEL (local and release builds): the plain VERSION;
 #   - BEAMTALK_BUILD_CHANNEL=nightly (nightly.yml's IDE lane): the core
 #     toolchain's `<VERSION>-nightly+<sha>`, not the unreleased bare VERSION.
+#   - no VERSION file: 0.0.0 for a plain `mix`, an error for MIX_ENV=prod, which
+#     every release is built with.
 # Loads only mix.exs (no deps needed), so it needs Elixir but not `mix deps.get`.
 #
 # Usage: scripts/ci/test-liveview-version.sh
@@ -31,6 +33,28 @@ mix_version() {
 
 check "no channel embeds the plain VERSION" "$BASE" "$(mix_version)"
 check "nightly embeds the channel-suffixed VERSION" "$BASE-nightly+${SHA:0:7}" "$(mix_version nightly)"
+
+# mix.exs on its own, two directories below a place without a VERSION file.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/src/app"
+cp "$REPO_ROOT/editors/liveview/mix.exs" "$tmp/src/app/"
+alone() { # MIX_ENV
+  (cd "$tmp/src/app" && MIX_ENV="$1" BEAMTALK_BUILD_CHANNEL="" elixir -e \
+    'Mix.start(); Mix.Project.in_project(:bt_attach, ".", fn _ -> IO.write(Mix.Project.config()[:version]) end)' 2>&1)
+}
+check "no VERSION file, dev: the fallback" "0.0.0" "$(alone dev)"
+if out="$(alone prod)"; then
+  echo "FAIL: a prod build without a VERSION file reports '$out'" >&2
+  failures=$((failures + 1))
+elif grep -q "no version in" <<<"$out"; then
+  echo "ok: no VERSION file, prod: refused"
+else
+  echo "FAIL: a prod build without a VERSION file failed for another reason: $out" >&2
+  failures=$((failures + 1))
+fi
+printf '1.2.3' > "$tmp/VERSION"
+check "a VERSION file two directories up, prod" "1.2.3" "$(alone prod)"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures check(s) failed" >&2

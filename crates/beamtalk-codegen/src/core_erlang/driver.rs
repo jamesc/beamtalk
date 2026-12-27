@@ -207,7 +207,9 @@ fn generate_prepared(
         &hierarchy,
     );
     hierarchy.set_shadowed_class_names(shadowed.clone());
-    generator.set_shadowed_class_names(shadowed);
+    generator.set_shadowed_class_names(
+        shadowed.with(options.unpinned_classes.iter().map(String::as_str)),
+    );
 
     // ADR 0050 Phase 4: inject richer user-class entries from BEAM metadata first,
     // so that add_external_superclasses (which uses contains_key before inserting)
@@ -400,6 +402,7 @@ fn configured_generator(
     generator.source_text = options.source_text.take();
     generator.set_stdlib_mode(options.stdlib_mode);
     generator.constructor_check = options.constructor_check;
+    generator.unsettled_classes = std::mem::take(&mut options.unsettled_classes);
     generator
         .protocol_sources
         .clone_from(options.package.protocol_sources());

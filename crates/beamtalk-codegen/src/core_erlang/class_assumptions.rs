@@ -46,15 +46,20 @@ pub(in crate::core_erlang) enum ClassAssumption {
 const MAX_MODULE_NAME_BYTES: usize = 255;
 
 impl ClassAssumption {
-    /// The module whose `changed/0` answers `false` while the fact holds. `None` for a class with
-    /// too long a name for one, which is looked up each time.
-    fn guard(&self) -> Option<String> {
+    /// The class that the fact is about.
+    fn class(&self) -> &str {
         let (Self::Module { class }
         | Self::Chain { class, .. }
         | Self::ClassSide { class, .. }
         | Self::Getter { class, .. }) = self;
+        class
+    }
+
+    /// The module whose `changed/0` answers `false` while the fact holds. `None` for a class with
+    /// too long a name for one, which is looked up each time.
+    fn guard(&self) -> Option<String> {
         let mut name = String::from(CLASS_GUARD_PREFIX);
-        name.push_str(class);
+        name.push_str(self.class());
         (name.len() <= MAX_MODULE_NAME_BYTES).then_some(name)
     }
 
@@ -92,12 +97,30 @@ impl CoreErlangGenerator {
     }
 
     /// The guard module to ask before relying on `fact`, which the module then gives to the
-    /// runtime. `None` in a module that gives it nothing: its code looks the fact up each time.
+    /// runtime. `None` in a module that gives it nothing, and for a class that is not loaded as this
+    /// module takes it to be (`CodegenOptions::with_unsettled_classes`): the code looks the fact up
+    /// each time.
     pub(in crate::core_erlang) fn rely_on(&self, fact: ClassAssumption) -> Option<String> {
         let facts = self.class_assumptions.as_ref()?;
         let guard = fact.guard()?;
+        if self.is_unsettled_class(fact.class()) {
+            return None;
+        }
         facts.borrow_mut().insert(fact);
         Some(guard)
+    }
+
+    /// Whether `class` or a superclass of it is among the unsettled ones.
+    fn is_unsettled_class(&self, class: &str) -> bool {
+        let unsettled = &self.unsettled_classes;
+        !unsettled.is_empty()
+            && (unsettled.contains(class)
+                || self.class_hierarchy.as_ref().is_some_and(|hierarchy| {
+                    let superclasses = hierarchy.superclass_chain(class);
+                    superclasses
+                        .iter()
+                        .any(|name| unsettled.contains(name.as_str()))
+                }))
     }
 
     /// `unchanged` while the guard says that `fact` holds, else `lookup`; only `lookup` without a

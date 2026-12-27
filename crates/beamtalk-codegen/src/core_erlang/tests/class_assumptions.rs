@@ -4,7 +4,7 @@
 //! BT-7120: every fact about another class that compiled code uses without a look-up is in the
 //! list that the module gives to the runtime when it loads.
 
-use super::cross_file_abstract::compile_against;
+use super::cross_file_abstract::{compile_against, compile_against_unsettled};
 use super::{assert_has, assert_lacks};
 
 const SHAPE: &str = "Value subclass: Shape\n  field: side :: Integer = 3\n";
@@ -150,4 +150,26 @@ fn code_without_a_class_relies_on_nothing() {
         &code,
         &["bt_class_guard@", "beamtalk_class_assumptions"],
     );
+}
+
+/// A project load compiles code against classes that it loads later (BT-7240). A fact about one of
+/// them would be wrong when the code is loaded, and turn the class's guard for good.
+#[test]
+fn nothing_is_relied_on_about_a_class_that_is_not_loaded_yet() {
+    let other = "Value subclass: Shape\n  field: side :: Integer = 3\n  class one => 1\n\n\
+                 Shape subclass: Square\n  class two => 2\n";
+    for class in ["Shape", "Square"] {
+        let source = format!(
+            "Object subclass: Caller\n  class side: s :: {class} => s side\n  \
+             class go => {class} one\n  \
+             class is: x => x match: [_ :: Caller -> 1; _ :: {class} -> 2; _ -> 0]\n"
+        );
+        let compile =
+            |unsettled: &[&str]| compile_against_unsettled(&source, other, "shape", unsettled).1;
+        assert_has("a loaded class", &compile(&[]), &["'bt_class_guard@"]);
+        // A fact about a subclass is one about its superclasses too.
+        let code = compile(&["Shape"]);
+        assert_eq!(recorded(&code), "", "{class}");
+        assert_lacks("no guard is asked", &code, &["'bt_class_guard@"]);
+    }
 }
