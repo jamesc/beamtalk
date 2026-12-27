@@ -34,5 +34,6 @@
   "scan_source_dependencies",
   "project_alias_declarations",
   "check_min_beamtalk",
-  "dependency_state"
+  "dependency_state",
+  "batch_interfaces"
 ]

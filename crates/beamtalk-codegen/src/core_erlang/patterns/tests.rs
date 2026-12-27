@@ -217,16 +217,8 @@ fn test_type_pattern_tagged_class_uses_beamtalk_class_map_check() {
         .unwrap()
         .to_pretty_string();
     assert!(
-        output.contains("'erlang':'is_map'"),
-        "Tagged-class pattern should test is_map first. Got: {output}"
-    );
-    assert!(
-        output.contains("'maps':'get'('$beamtalk_class'"),
-        "Tagged-class pattern should check '$beamtalk_class'. Got: {output}"
-    );
-    assert!(
-        output.contains("'Circle'"),
-        "Tagged-class pattern should match the class name atom. Got: {output}"
+        output.contains("~{'$beamtalk_class' := 'Circle'}~"),
+        "Tagged-class pattern should match the class tag of a map. Got: {output}"
     );
 }
 

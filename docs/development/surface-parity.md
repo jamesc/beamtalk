@@ -628,7 +628,9 @@ the LSP has no eval affordance and is unaffected).
   every compile succeeds) so a rejected edit installs nothing at all and
   names every failing user with its own diagnostic. A `load-project` (`:sync`,
   `Workspace sync`, with a session or without) instead loads the protocol and
-  then each user, and reports one that does not compile (BT-6964). A user with no
+  then each user, and reports one that does not compile (BT-6964). It checks every
+  file against the new version of the others, as `beamtalk build` does (BT-7240,
+  `beamtalk_compiler:batch_interfaces/2`). A user with no
   workspace-tracked source keeps its old code and is only warned about
   (server-side `?LOG_WARNING`, not yet a REPL-visible warning — see the
   note below). A stage-2 install failure (expected to be rare — every

@@ -81,7 +81,8 @@ to avoid temp files on disk.
     scan_source_dependencies/1,
     project_alias_declarations/1,
     check_min_beamtalk/1,
-    dependency_state/1
+    dependency_state/1,
+    batch_interfaces/2
 ]).
 
 %% gen_server callbacks
@@ -130,6 +131,7 @@ to avoid temp files on disk.
     {project_alias_declarations, 2},
     {check_min_beamtalk, 2},
     {dependency_state, 2},
+    {batch_interfaces, 3},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {reshape_method_source, 4},
@@ -288,7 +290,9 @@ that is about to be installed.
 `project_batch => binary()' (BT-4378) tags every compile of one
 `load_project' with the same token, so the port verifies the file's
 project scope (aliases, FFI registry) once per batch instead of re-statting
-the whole project for each file.
+the whole project for each file. With it, the classes and protocols of the files of
+`batch_interfaces/2' take the place of the ones that are loaded (BT-7240), and
+`batch_failed => [Path]' names those of the files that did not load.
 Returns `{ok, #{core_erlang, module_name, classes, warnings}}',
 `{ok, protocol_definition, #{core_erlang, module_name, protocols, warnings}}',
 or `{error, Diagnostics}'.
@@ -871,6 +875,20 @@ Whether the compiled dependencies of the project at `ProjectRoot` are current
 dependency_state(ProjectRoot) ->
     safe_call(
         {port_call, dependency_state, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Read the files of the project load `Batch` before it compiles them (BT-7240) — see
+`beamtalk_compiler_port:batch_interfaces/3'.
+""".
+-spec batch_interfaces(binary(), [beamtalk_compiler:batch_file()]) ->
+    ok | {error, atom(), binary()}.
+batch_interfaces(Batch, Files) ->
+    safe_call(
+        {port_call, batch_interfaces, [Batch, Files]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
@@ -1704,8 +1722,13 @@ do_compile(Port, Source, Options) ->
     %% project scope once per batch rather than once per file.
     RequestFinal =
         case maps:get(project_batch, Options, undefined) of
-            ProjectBatch when is_binary(ProjectBatch) -> Request1#{project_batch => ProjectBatch};
-            _ -> Request1
+            ProjectBatch when is_binary(ProjectBatch) ->
+                Request1#{
+                    project_batch => ProjectBatch,
+                    batch_failed => maps:get(batch_failed, Options, [])
+                };
+            _ ->
+                Request1
         end,
     beamtalk_compiler_port:port_roundtrip(
         Port, RequestFinal, compile, ?CALL_TIMEOUT_MS, fun handle_compile_response/1, diag

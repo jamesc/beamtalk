@@ -445,7 +445,8 @@ do_sync_project_clean(
         not sets:is_element(P, ErlErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
-    SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
+    BatchInfos = ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled],
+    SortedChanged = sort_bt_infos(BatchInfos),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
     %% Loads in a session answer their warnings, those in this process queue them.
     {
@@ -470,7 +471,10 @@ do_sync_project_clean(
         end),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
     LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
-    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors ++ SubclassErrors,
+    BtErrors =
+        name_stale_uses(
+            name_old_versions(FileErrors, BatchInfos, LiveSources), FileUses
+        ) ++ OtherErrors ++ SubclassErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
@@ -617,6 +621,14 @@ launcher_project_path() ->
     end.
 
 -type definition() :: binary() | {protocol, binary()}.
+%% The compile options of one load.
+-type project_batch() :: #{
+    project_batch := binary(),
+    batch_failed := [binary()],
+    load_wait := beamtalk_repl_loader_support:load_wait(),
+    users_later := true,
+    report_warnings := true
+}.
 -type bt_file_info() :: #{path := string(), defined := [definition()], needs := [definition()]}.
 
 %% What the file defines and what it needs from other files. A protocol that it had when
@@ -794,6 +806,83 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
     ],
     Error#{<<"message">> := iolist_to_binary([Message, Notes])}.
 
+%% Say in the first error of a file that the old version of its class stays loaded, when another file
+%% that was loaded names the class: that file was checked against the version with the error.
+-spec name_old_versions(
+    [map()], [bt_file_info()], #{string() => string()}
+) -> [map()].
+name_old_versions([], _Infos, _LiveSources) ->
+    [];
+name_old_versions(Errors, Infos, LiveSources) ->
+    PathOf = fun(#{<<"path">> := PathBin}) -> beamtalk_native_text:to_native(PathBin) end,
+    Failed = lists:usort([PathOf(E) || E <- Errors]),
+    Loaded = [
+        {Needs, batch_source(Path, LiveSources)}
+     || #{path := Path, needs := Needs} <- Infos, not lists:member(Path, Failed)
+    ],
+    Old =
+        #{
+            Path => Names
+         || #{path := Path, defined := Defined} <- Infos,
+            lists:member(Path, Failed),
+            Names <- [
+                [N || N <- Defined, is_binary(N), is_file_class(N), is_named_in(N, Loaded)]
+            ],
+            Names =/= []
+        },
+    {Named, _} = lists:mapfoldl(
+        fun(Error, Rest) ->
+            case maps:take(PathOf(Error), Rest) of
+                {Names, Rest1} -> {name_old_version(Error, Names), Rest1};
+                error -> {Error, Rest}
+            end
+        end,
+        Old,
+        Errors
+    ),
+    Named.
+
+%% Whether a class of that name is loaded from a file.
+-spec is_file_class(binary()) -> boolean().
+is_file_class(Name) ->
+    beamtalk_repl_loader_changelog_entries:class_source_file(Name) =/= nil.
+
+-spec name_old_version(map(), [binary()]) -> map().
+name_old_version(#{<<"message">> := Message} = Error, Names) ->
+    Error#{
+        <<"message">> := iolist_to_binary([
+            Message,
+            "\nThe old version of ",
+            lists:join(" and ", Names),
+            " stays loaded, but the other files were checked against this one; fix it and sync again"
+        ])
+    }.
+
+-spec batch_source(string(), #{string() => string()}) -> binary().
+batch_source(Path, LiveSources) ->
+    case LiveSources of
+        #{Path := Source} ->
+            beamtalk_repl_loader_support:encode_source(Source);
+        #{} ->
+            case file:read_file(Path) of
+                {ok, Source} -> Source;
+                {error, _} -> <<>>
+            end
+    end.
+
+%% Whether another file than a subclass names the class. A subclass was compiled against the old
+%% version.
+-spec is_named_in(binary(), [{[definition()], binary()}]) -> boolean().
+is_named_in(Name, Loaded) ->
+    Pattern = [<<"\\b">>, Name, <<"\\b">>],
+    lists:any(
+        fun({Needs, Source}) ->
+            not lists:member(Name, Needs) andalso
+                re:run(Source, Pattern, [{capture, none}]) =:= match
+        end,
+        Loaded
+    ).
+
 -spec class_file(atom()) -> string() | undefined.
 class_file(Class) ->
     case beamtalk_repl_loader_changelog_entries:class_source_file(atom_to_binary(Class)) of
@@ -927,35 +1016,41 @@ load_files_sequential(Files, LiveSources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file.
-    Batch = new_project_batch(LoadWait),
-    Indexes0 = maps:merge(beamtalk_repl_compiler:build_class_indexes(), Batch),
-    {RevClasses, RevErrors, RevWarnings, _} =
+    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
+    Indexes0 = beamtalk_repl_compiler:build_class_indexes(),
+    {RevClasses, RevErrors, RevWarnings, _, _} =
         lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes}) ->
+            fun(Path, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes, Batch}) ->
                 Loaded =
                     case LiveSources of
                         #{Path := Source} ->
                             load_live_source(Source, Path, Batch);
                         _ ->
-                            beamtalk_repl_shell:load_file(SessionPid, Path, Indexes)
+                            beamtalk_repl_shell:load_file(
+                                SessionPid, Path, maps:merge(Indexes, Batch)
+                            )
                     end,
                 case Loaded of
                     {ok, Classes, Warnings} ->
-                        NewIndexes = maps:merge(
-                            beamtalk_repl_compiler:build_class_indexes(), Batch
-                        ),
                         {
                             lists:reverse(Classes, ClassesAcc),
                             ErrorsAcc,
                             lists:reverse(Warnings, WarningsAcc),
-                            NewIndexes
+                            beamtalk_repl_compiler:build_class_indexes(),
+                            Batch
                         };
                     {error, Reason} ->
                         ErrMaps = structured_file_errors(Path, Reason),
-                        {ClassesAcc, lists:reverse(ErrMaps, ErrorsAcc), WarningsAcc, Indexes}
+                        {
+                            ClassesAcc,
+                            lists:reverse(ErrMaps, ErrorsAcc),
+                            WarningsAcc,
+                            Indexes,
+                            failed_in_batch(Path, Batch)
+                        }
                 end
             end,
-            {[], [], [], Indexes0},
+            {[], [], [], Indexes0, Batch0},
             Files
         ),
     {lists:reverse(RevClasses), lists:reverse(RevErrors), lists:reverse(RevWarnings)}.
@@ -966,7 +1061,7 @@ Uses beamtalk_repl_loader_reload:reload_class_file/3 for stateless compilation.
 Called by sync_project when no SessionPid is available (e.g., from
 the Workspace sync primitive).
 
-Like `load_files_sequential/2', every compile of the load — each file's own
+Like `load_files_sequential/4', every compile of the load — each file's own
 and any protocol-reload fan-out recompile it triggers — carries one
 `project_batch' token (BT-4394), so the compiler port verifies the project
 scope once per load rather than after every fan-out.
@@ -976,10 +1071,10 @@ scope once per load rather than after every fan-out.
 ) ->
     {[map()], [map()]}.
 load_files_stateless(Files, LiveSources, LoadWait) ->
-    Batch = new_project_batch(LoadWait),
-    {RevClasses, RevErrors} =
+    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
+    {RevClasses, RevErrors, _} =
         lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc}) ->
+            fun(Path, {ClassesAcc, ErrorsAcc, Batch}) ->
                 Loaded =
                     case LiveSources of
                         #{Path := Source} ->
@@ -989,13 +1084,17 @@ load_files_stateless(Files, LiveSources, LoadWait) ->
                     end,
                 case Loaded of
                     {ok, Classes} ->
-                        {lists:reverse(Classes, ClassesAcc), ErrorsAcc};
+                        {lists:reverse(Classes, ClassesAcc), ErrorsAcc, Batch};
                     {error, Reason} ->
                         ErrMaps = structured_file_errors(Path, Reason),
-                        {ClassesAcc, lists:reverse(ErrMaps, ErrorsAcc)}
+                        {
+                            ClassesAcc,
+                            lists:reverse(ErrMaps, ErrorsAcc),
+                            failed_in_batch(Path, Batch)
+                        }
                 end
             end,
-            {[], []},
+            {[], [], Batch0},
             Files
         ),
     {lists:reverse(RevClasses), lists:reverse(RevErrors)}.
@@ -1049,21 +1148,63 @@ tracked_sources(Path, ProtocolsOf) ->
 %% with a given token and reuses it for the rest of that batch.
 %% `load_wait' is the loaders' (`beamtalk_repl_loader_support:take_load_wait/1'),
 %% not a compile option.
--spec new_project_batch(beamtalk_repl_loader_support:load_wait()) ->
+%%
+%% The compiler reads the interfaces of all `Files` first, as `beamtalk build' does, so
+%% that each is compiled against the new version of the others, also of those that are
+%% loaded after it (BT-7240).
+-spec new_project_batch(
+    [string()], #{string() => string()}, beamtalk_repl_loader_support:load_wait()
+) -> project_batch().
+new_project_batch(Files, LiveSources, LoadWait) ->
+    Token = integer_to_binary(erlang:unique_integer([positive])),
+    ok = send_interfaces(Token, Files, LiveSources),
     #{
-        project_batch := binary(),
-        load_wait := beamtalk_repl_loader_support:load_wait(),
-        users_later := true,
-        report_warnings := true
-    }.
-new_project_batch(LoadWait) ->
-    #{
-        project_batch => integer_to_binary(erlang:unique_integer([positive])),
+        project_batch => Token,
+        batch_failed => [],
         load_wait => LoadWait,
         %% The load has them among its files, or loads them at its end.
         users_later => true,
         report_warnings => true
     }.
+
+%% Without them each file is compiled against what is loaded, which is right for one alone.
+-spec send_interfaces(binary(), [string()], #{string() => string()}) -> ok.
+send_interfaces(_Token, Files, _LiveSources) when length(Files) < 2 ->
+    ok;
+send_interfaces(Token, Files, LiveSources) ->
+    case beamtalk_compiler:batch_interfaces(Token, [batch_file(P, LiveSources) || P <- Files]) of
+        ok ->
+            ok;
+        {error, Reason, Message} ->
+            ?LOG_WARNING(
+                "sync-project: the compiler could not read the changed files first (~p): ~ts. "
+                "Their warnings about each other can be wrong.",
+                [Reason, Message],
+                #{domain => [beamtalk, runtime]}
+            )
+    end.
+
+-spec batch_file(string(), #{string() => string()}) -> beamtalk_compiler:batch_file().
+batch_file(Path, LiveSources) ->
+    File0 = #{path => beamtalk_native_text:from_native(Path)},
+    File =
+        case LiveSources of
+            #{Path := Source} ->
+                File0#{source => beamtalk_repl_loader_support:encode_source(Source)};
+            #{} ->
+                File0
+        end,
+    case beamtalk_repl_loader_reload:compute_package_module_name(Path) of
+        {ok, Module} when is_binary(Module) -> File#{module_name => Module};
+        %% The load of the file gives the error.
+        _ -> File
+    end.
+
+%% The rest of the batch is compiled with the file at `Path` as it was where code depends on
+%% that: a subclass has the fields of the superclass that is loaded.
+-spec failed_in_batch(string(), project_batch()) -> project_batch().
+failed_in_batch(Path, #{batch_failed := Failed} = Batch) ->
+    Batch#{batch_failed := [beamtalk_native_text:from_native(Path) | Failed]}.
 
 -doc """
 Build structured error maps for a per-file load failure.

@@ -644,8 +644,8 @@ fn test_class_ref_spawn_family_on_supervisor_lowers_to_class_start() {
     for selector in ["'spawn'", "'spawnWith:'", "'spawnAs:'", "'spawnWith:as:'"] {
         assert!(
             code.contains(&format!(
-                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, [",
-                guarded_module("Leaf", "bt@leaf")
+                "{}call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}, _SpawnArgs",
+                guarded_spawn("Leaf", "bt@leaf", SUPERVISOR_CHAIN)
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -653,13 +653,10 @@ fn test_class_ref_spawn_family_on_supervisor_lowers_to_class_start() {
     assert_has(
         "a DynamicSupervisor receiver takes the same carve-out",
         &code,
-        &[
-            &format!(
-                "call 'beamtalk_supervisor':'class_start'('Pool', {}",
-                guarded_module("Pool", "bt@pool")
-            ),
-            "'supervisor') end, 'spawn', [])",
-        ],
+        &[&format!(
+            "{}call 'beamtalk_supervisor':'class_start'('Pool', 'bt@pool', 'spawn', _SpawnArgs",
+            guarded_spawn("Pool", "bt@pool", "DynamicSupervisor<Object<ProtoObject")
+        )],
     );
     assert_lacks(
         "must not call the actor spawn intrinsic on a supervisor module",
@@ -676,11 +673,14 @@ fn test_spawn_monitored_on_supervisor_lowers_to_class_start() {
     // unsupported error.
     let src = "Object subclass: Foo\n  a => Leaf spawnMonitored\n  b => Leaf spawnMonitoredWith: #{#n => 1}\n\nSupervisor subclass: Leaf\n  childSpecs => #()\n";
     let code = codegen_named(src, "foo");
-    for (selector, args) in [("'spawnMonitored'", "[]"), ("'spawnMonitoredWith:'", "[")] {
+    for (selector, args) in [
+        ("'spawnMonitored'", "[]"),
+        ("'spawnMonitoredWith:'", "[~{'n' => 1}~]"),
+    ] {
         assert!(
             code.contains(&format!(
-                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, {args}",
-                guarded_module("Leaf", "bt@leaf")
+                "= {args} in {}call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}, _SpawnArgs",
+                guarded_spawn("Leaf", "bt@leaf", SUPERVISOR_CHAIN)
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -717,7 +717,7 @@ fn test_spawn_monitored_on_actor_keeps_actor_intrinsics() {
         "Got",
         &code,
         &[
-            &guarded_module("Counter", "bt@counter"),
+            &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
             ":'spawn_monitored'()",
         ],
     );
@@ -725,8 +725,8 @@ fn test_spawn_monitored_on_actor_keeps_actor_intrinsics() {
         "Got",
         &code,
         &[
-            &guarded_module("Counter", "bt@counter"),
-            ":'spawn_monitored'(~{",
+            &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
+            ":'spawn_monitored'(_SpawnArg@1)",
         ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
@@ -753,7 +753,10 @@ fn test_class_ref_spawn_on_actor_keeps_actor_intrinsic() {
     assert_has(
         "an actor receiver keeps the spawn intrinsic",
         &code,
-        &[&guarded_module("Counter", "bt@counter"), ":'spawn'()"],
+        &[
+            &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
+            ":'spawn'()",
+        ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
 }
@@ -788,12 +791,12 @@ fn test_spawn_monitored_async_on_supervisor_lowers_to_class_start() {
     let code = codegen_named(src, "foo");
     for (selector, args) in [
         ("'spawnMonitoredAsync'", "[]"),
-        ("'spawnMonitoredAsyncWith:'", "["),
+        ("'spawnMonitoredAsyncWith:'", "[~{'n' => 1}~]"),
     ] {
         assert!(
             code.contains(&format!(
-                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, {args}",
-                guarded_module("Leaf", "bt@leaf")
+                "= {args} in {}call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}, _SpawnArgs",
+                guarded_spawn("Leaf", "bt@leaf", SUPERVISOR_CHAIN)
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -816,7 +819,7 @@ fn test_spawn_monitored_async_on_actor_keeps_actor_intrinsics() {
         "Got",
         &code,
         &[
-            &guarded_module("Counter", "bt@counter"),
+            &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
             ":'spawn_monitored_async'()",
         ],
     );
@@ -824,8 +827,8 @@ fn test_spawn_monitored_async_on_actor_keeps_actor_intrinsics() {
         "Got",
         &code,
         &[
-            &guarded_module("Counter", "bt@counter"),
-            ":'spawn_monitored_async'(~{",
+            &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
+            ":'spawn_monitored_async'(_SpawnArg@1)",
         ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");

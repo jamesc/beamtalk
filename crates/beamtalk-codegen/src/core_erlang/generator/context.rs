@@ -200,7 +200,7 @@ pub(in crate::core_erlang) struct ClassContext {
     /// (`spawn`/`spawnWith:`/`spawnMonitored`/`spawnMonitoredWith:`, and the
     /// ADR 0135 supervisor start) keeps its caller-side spawn but resolves
     /// the module at call time from the class registry instead of pinning
-    /// it (`spawn_module_resolved_at_runtime`, BT-4278). Set once by the
+    /// it (`spawn_target`, BT-4278). Set once by the
     /// driver before generation.
     ///
     /// [`CoreErlangGenerator::is_shadowed_class`]: crate::core_erlang::CoreErlangGenerator::is_shadowed_class

@@ -236,6 +236,19 @@ fn test_match_type_pattern_bitstring_compiles_to_unaligned_test() {
     );
 }
 
+/// Asserts that the arm for `class` takes an instance of it whatever kind of class it is when the
+/// code runs: a value, an actor or a supervisor. The class can be loaded again as another kind
+/// than it was when the `match:` was compiled (BT-7240).
+fn assert_takes_every_shape_of(class: &str, code: &str) {
+    for shape in [
+        format!("<~{{'$beamtalk_class' := '{class}'}}~> when 'true' -> 'true'"),
+        format!("<{{'beamtalk_object', '{class}', _Module"),
+        format!("<{{'beamtalk_supervisor', '{class}', _Module"),
+    ] {
+        assert_has("the arm takes every kind of class", code, &[&shape]);
+    }
+}
+
 #[test]
 fn test_match_type_pattern_tagged_class_compiles_to_map_tag_check() {
     // An exact tagged `Value`/sealed class reuses the `'$beamtalk_class'`
@@ -246,21 +259,7 @@ fn test_match_type_pattern_tagged_class_compiles_to_map_tag_check() {
     let src = "Value subclass: Bar\n  field: n = 0\n\n  test: x =>\n    x match: [\n      b :: Bar -> b;\n      _ -> \"none\"\n    ]\n";
     let code = codegen_named(src, "bar");
 
-    assert_has(
-        "Tagged-class type pattern should test is_map first",
-        &code,
-        &["'erlang':'is_map'"],
-    );
-    assert_has(
-        "Tagged-class type pattern should check '$beamtalk_class'",
-        &code,
-        &["'maps':'get'('$beamtalk_class'"],
-    );
-    assert_has(
-        "Tagged-class type pattern should match the class name atom",
-        &code,
-        &["'Bar'"],
-    );
+    assert_takes_every_shape_of("Bar", &code);
 }
 
 #[test]
@@ -305,11 +304,7 @@ fn test_match_type_pattern_leaf_class_keeps_exact_tag_fast_path_with_kind_of_fal
     // subclass declared elsewhere (or hot-loaded later) still matches.
     let src = "Value subclass: Bar\n  test: x =>\n    x match: [\n      b :: Bar -> b;\n      _ -> \"none\"\n    ]\n";
     let code = codegen_named(src, "bar");
-    assert_has(
-        "Leaf type pattern keeps the exact-tag fast path",
-        &code,
-        &["'maps':'get'('$beamtalk_class'"],
-    );
+    assert_takes_every_shape_of("Bar", &code);
     assert_has(
         "Leaf type pattern falls back to the runtime kind-of test",
         &code,
@@ -372,7 +367,9 @@ fn neighbouring_class_arms_decide_the_class_once() {
         &["<'Baz'> when 'true' -> 'true' <'Qux'> when 'true' -> 'true' <'undecided'>"],
     );
     // Every arm keeps its own test for a value whose class is not decided.
-    assert_eq!(code.matches("'valueIsKindOfClass'(").count(), 3, "{code}");
+    // `Bar` and `Qux` ask the class table for a map, an actor and a supervisor of another class,
+    // `Baz`, which has a subclass, for any value.
+    assert_eq!(code.matches("'valueIsKindOfClass'(").count(), 7, "{code}");
 }
 
 #[test]
@@ -491,22 +488,7 @@ fn test_match_type_pattern_actor_class_uses_tuple_tag_check_and_compiles() {
     let src = "Actor subclass: Counter\n  state: count = 0\n\n  test: x =>\n    x match: [\n      c :: Counter -> c;\n      _ -> \"none\"\n    ]\n";
     let code = codegen_named(src, "counter");
 
-    assert_has(
-        "Actor-class type pattern should test is_tuple",
-        &code,
-        &["'erlang':'is_tuple'"],
-    );
-    assert_has(
-        "Actor-class type pattern should check the 'beamtalk_object' tag",
-        &code,
-        &["'beamtalk_object'"],
-    );
-    assert_has(
-        "Actor-class type pattern should match the class name atom",
-        &code,
-        &["'Counter'"],
-    );
-
+    assert_takes_every_shape_of("Counter", &code);
     assert_compiles_through_erlc("counter", &code);
 }
 
@@ -585,22 +567,7 @@ fn test_match_type_pattern_supervisor_subclass_uses_tuple_tag_check_and_compiles
     let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      s :: WebApp -> s;\n      _ -> \"none\"\n    ]\n\nSupervisor subclass: WebApp\n  childSpecs => #()\n";
     let code = codegen_named(src, "webapp");
 
-    assert_has(
-        "Supervisor-class type pattern should test is_tuple",
-        &code,
-        &["'erlang':'is_tuple'"],
-    );
-    assert_has(
-        "Supervisor-class type pattern should check the 'beamtalk_supervisor' tag",
-        &code,
-        &["'beamtalk_supervisor'"],
-    );
-    assert_has(
-        "Supervisor-class type pattern should match the class name atom",
-        &code,
-        &["'WebApp'"],
-    );
-
+    assert_takes_every_shape_of("WebApp", &code);
     assert_compiles_through_erlc("webapp", &code);
 }
 
@@ -615,22 +582,7 @@ fn test_match_type_pattern_dynamic_supervisor_subclass_uses_tuple_tag_check_and_
     let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      p :: Pool -> p;\n      _ -> \"none\"\n    ]\n\nObject subclass: Widget\n\nDynamicSupervisor(Widget) subclass: Pool\n  childClass => Widget\n";
     let code = codegen_named(src, "pool");
 
-    assert_has(
-        "DynamicSupervisor-class type pattern should test is_tuple",
-        &code,
-        &["'erlang':'is_tuple'"],
-    );
-    assert!(
-        code.contains("'beamtalk_supervisor'"),
-        "DynamicSupervisor-class type pattern should check the 'beamtalk_supervisor' tag. \
-         Got:\n{code}"
-    );
-    assert_has(
-        "DynamicSupervisor-class type pattern should match the class name atom",
-        &code,
-        &["'Pool'"],
-    );
-
+    assert_takes_every_shape_of("Pool", &code);
     assert_compiles_through_erlc("pool", &code);
 }
 
@@ -659,22 +611,7 @@ fn test_match_type_pattern_actor_subclass_resolves_through_cross_file_stub_chain
     )
     .expect("codegen should succeed");
 
-    assert!(
-        code.contains("'erlang':'is_tuple'"),
-        "Actor-class type pattern should test is_tuple even through a cross-file stub chain. \
-         Got:\n{code}"
-    );
-    assert!(
-        code.contains("'beamtalk_object'"),
-        "Actor-class type pattern should check the 'beamtalk_object' tag even through a \
-         cross-file stub chain. Got:\n{code}"
-    );
-    assert_has(
-        "Actor-class type pattern should match the class name atom",
-        &code,
-        &["'LeafActor'"],
-    );
-
+    assert_takes_every_shape_of("LeafActor", &code);
     assert_compiles_through_erlc("leaf_actor", &code);
 }
 
@@ -701,22 +638,7 @@ fn test_match_type_pattern_supervisor_subclass_resolves_through_cross_file_stub_
     )
     .expect("codegen should succeed");
 
-    assert!(
-        code.contains("'erlang':'is_tuple'"),
-        "Supervisor-class type pattern should test is_tuple even through a cross-file stub \
-         chain. Got:\n{code}"
-    );
-    assert!(
-        code.contains("'beamtalk_supervisor'"),
-        "Supervisor-class type pattern should check the 'beamtalk_supervisor' tag even through \
-         a cross-file stub chain. Got:\n{code}"
-    );
-    assert_has(
-        "Supervisor-class type pattern should match the class name atom",
-        &code,
-        &["'LeafSupervisor'"],
-    );
-
+    assert_takes_every_shape_of("LeafSupervisor", &code);
     assert_compiles_through_erlc("leaf_supervisor", &code);
 }
 

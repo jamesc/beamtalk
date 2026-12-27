@@ -20,7 +20,7 @@
 //! was first compiled, so repeating the check there would re-warn on every
 //! method edit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 };
 use beamtalk_core::semantic_analysis::{AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
-use beamtalk_etf::{map_get, term_to_bool};
+use beamtalk_etf::{map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use crate::decode::{
@@ -100,6 +100,81 @@ pub(super) fn request_package(
     scope: &RequestScope,
     extent: SourceExtent,
 ) -> Result<Arc<PackageContext>, Term> {
+    let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
+    Ok(package_context(request, scope, extent)
+        .with_classes(extract_class_hierarchy(request))
+        .with_protocols(extract_protocol_registry(request))
+        .with_protocol_defs(defs)
+        .with_protocol_sources(sources)
+        .into_shared())
+}
+
+/// What a file of a project load is compiled against, see [`request_package_of_file`].
+pub(super) struct FilePackage {
+    pub(super) context: Arc<PackageContext>,
+    /// The modules of the classes that the load brings, which the request's
+    /// `class_module_index` does not have or has as they were.
+    pub(super) class_modules: HashMap<String, String>,
+    /// See `CodegenOptions::with_unsettled_classes`.
+    pub(super) unsettled: HashSet<String>,
+    /// See `CodegenOptions::with_unpinned_classes`.
+    pub(super) unpinned: HashSet<String>,
+}
+
+/// [`request_package`] for a whole file, parsed as `module`. When the request is one of a project
+/// load, the classes and protocols of the load's files are the new ones, not those of the live
+/// image (BT-7240, [`crate::batch`]).
+pub(super) fn request_package_of_file(
+    request: &Map,
+    scope: &RequestScope,
+    module: &Module,
+    class_module_index: &HashMap<String, String>,
+) -> Result<FilePackage, Term> {
+    let extent = SourceExtent::WholeFile;
+    let batch = map_get(request, "project_batch").and_then(term_to_string);
+    let Some(token) = batch else {
+        return Ok(FilePackage {
+            context: request_package(request, scope, extent)?,
+            class_modules: HashMap::new(),
+            unsettled: HashSet::new(),
+            unpinned: HashSet::new(),
+        });
+    };
+    let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
+    let failed = match map_get(request, "batch_failed") {
+        Some(Term::List(paths)) => paths.elements.iter().filter_map(term_to_string).collect(),
+        _ => BTreeSet::new(),
+    };
+    let interfaces = crate::batch::interfaces(&token, failed, &defs).unwrap_or_default();
+    let overlaid = crate::batch::overlay(
+        &interfaces,
+        module,
+        extract_class_hierarchy(request),
+        extract_protocol_registry(request),
+        defs,
+        sources,
+        class_module_index,
+    );
+    Ok(FilePackage {
+        context: package_context(request, scope, extent)
+            .with_shared_classes(overlaid.classes)
+            .with_shared_protocols(overlaid.protocols)
+            .with_protocol_defs(overlaid.protocol_defs)
+            .with_protocol_sources(overlaid.protocol_sources)
+            .into_shared(),
+        class_modules: overlaid.class_modules,
+        unsettled: overlaid.unsettled,
+        unpinned: overlaid.unpinned,
+    })
+}
+
+/// The request's `protocol_sources`, parsed.
+struct ImageProtocols {
+    defs: Vec<ProtocolDefinition>,
+    sources: ProtocolSourceMap,
+}
+
+fn image_protocols(request: &Map, scope: &RequestScope) -> Result<ImageProtocols, Term> {
     let mut defs = Vec::new();
     let mut sources = ProtocolSourceMap::new();
     for protocol in carried_protocols(request, scope)? {
@@ -115,6 +190,11 @@ pub(super) fn request_package(
             },
         );
     }
+    Ok(ImageProtocols { defs, sources })
+}
+
+/// The names and aliases that are in scope for the request, with no classes or protocols yet.
+fn package_context(request: &Map, scope: &RequestScope, extent: SourceExtent) -> PackageContext {
     let session_aliases = extract_known_type_aliases(request);
     let aliases = match extent {
         SourceExtent::WholeFile => scope.whole_file_aliases(session_aliases),
@@ -125,14 +205,9 @@ pub(super) fn request_package(
         // A problem in a project file's aliases must not fail the typed line.
         package = package.with_alias_problems_left_to_the_build();
     }
-    Ok(package
-        .with_classes(extract_class_hierarchy(request))
+    package
         .with_declared_names(scope.declared_names())
-        .with_protocols(extract_protocol_registry(request))
-        .with_protocol_defs(defs)
-        .with_protocol_sources(sources)
         .with_aliases(aliases)
-        .into_shared())
 }
 
 /// One entry of a request's `protocol_sources`.

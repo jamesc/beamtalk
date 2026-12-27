@@ -46,6 +46,7 @@ use beamtalk_core::compilation::diagnostics_policy::{self, DiagnosticsTable};
 use beamtalk_core::compilation::project_diagnostics::{
     ProjectDiagnosticContext, analyse_with_context, finalize_with_context,
 };
+use beamtalk_core::compilation::{ScannedSource, scan_source};
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
@@ -59,7 +60,7 @@ use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use beamtalk_core::semantic_analysis::{
     ClassHierarchy, KnowledgeScope, PackageContext, ProtocolSourceMap, TypeMap,
 };
-use beamtalk_core::source_analysis::{Diagnostic, Severity, lex_with_eof, parse};
+use beamtalk_core::source_analysis::{Diagnostic, Severity};
 use beamtalk_project::package;
 use camino::{Utf8Path, Utf8PathBuf};
 use tracing::warn;
@@ -359,39 +360,14 @@ pub fn parse_package_sources(
             }
         };
 
-        let (mut module, mut parse_diagnostics) = parse(lex_with_eof(&source));
-        // One compilation unit per class (BT-4721): class infos see the file's
-        // own same-file `>>` methods as methods of the class. The fold's own diagnostics
-        // join the file's diagnostics below, after the parse-error check.
-        let mut fold_diagnostics =
-            beamtalk_core::compilation::fold_same_file_extensions(&mut module);
-        // ADR 0152: a `>>` whose target this file does not define is an error.
-        fold_diagnostics.extend(beamtalk_core::compilation::reject_cross_file_extensions(
-            &module,
-        ));
-
-        // A file with parse errors may have an under-recovered method
-        // surface — mark its classes so the receiver-knowledge classifier
-        // treats them (and their subclasses) as `Open` rather than emitting
-        // hints against a surface extraction never fully saw.
-        let has_parse_errors = parse_diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error);
-        parse_diagnostics.extend(fold_diagnostics);
-        let mut file_class_infos = ClassHierarchy::extract_class_infos(&module);
+        let ScannedSource {
+            module,
+            diagnostics: parse_diagnostics,
+            has_parse_errors,
+            class_infos: file_class_infos,
+        } = scan_source(&source, current_package);
         // The parser may have dropped a declaration it could not read.
         complete &= !has_parse_errors;
-        if has_parse_errors {
-            for info in &mut file_class_infos {
-                info.surface_incomplete = true;
-            }
-        }
-        // Stamp the package per-file, same as build's Pass 1 — see
-        // `stamp_package_on_infos`'s doc for why this can't wait until each
-        // file's own analysis pass.
-        if let Some(pkg) = current_package {
-            ClassHierarchy::stamp_package_on_infos(&mut file_class_infos, pkg);
-        }
         class_infos.extend(file_class_infos);
         // Also records each carried protocol's source identity (ADR 0127
         // §3), first definition wins.

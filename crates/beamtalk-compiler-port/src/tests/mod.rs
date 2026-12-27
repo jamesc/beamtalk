@@ -193,6 +193,7 @@ pub(crate) fn response_warning_messages(term: &Term) -> Vec<String> {
         .collect()
 }
 
+mod batch_interfaces;
 mod class_module_index_and_categorization;
 mod compile_method;
 mod compile_roundtrip_proptest;
