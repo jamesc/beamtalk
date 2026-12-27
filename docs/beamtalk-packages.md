@@ -908,6 +908,8 @@ Subdirectories within `src/` are namespacing only — they do not create subpack
 
 A package without a `src/` directory keeps its sources in the package root: every `.bt` file there and in its subdirectories is source, except in `test/` (only `beamtalk test` compiles it), `stubs/` (type declarations for Erlang modules), `_build/`, `target/` and `node_modules/`. Use `src/` for anything but a very small package.
 
+A file belongs to the nearest `beamtalk.toml` in its directory or above it, up to the root of its git repository. A `beamtalk.toml` above a clone or a worktree is another project's and does not apply to the files in it. A git submodule is part of the repository that holds it, so sources in a submodule below `src/` are sources of the package.
+
 ## Build Behavior
 
 ### Package Mode (manifest found)

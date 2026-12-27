@@ -973,7 +973,8 @@ pub(crate) fn collect_project_alias_infos(
 /// Walks upward from `test_path` — mirroring `find_package_root`'s own
 /// ancestor walk, keyed on a `src/` sibling instead of `beamtalk.toml` —
 /// and returns the first `src/` directory found, or `None` if the ancestor
-/// chain has none.
+/// chain has none up to the root of the repository `test_path` is in
+/// ([`is_repository_root`](beamtalk_project::package::is_repository_root)).
 pub(crate) fn implicit_sibling_src_dir(test_path: &Utf8Path) -> Option<Utf8PathBuf> {
     let start = beamtalk_core::paths::canonicalize(test_path)
         .ok()
@@ -988,6 +989,9 @@ pub(crate) fn implicit_sibling_src_dir(test_path: &Utf8Path) -> Option<Utf8PathB
         let candidate = d.join("src");
         if candidate.is_dir() {
             return Some(candidate);
+        }
+        if beamtalk_project::package::is_repository_root(d.as_std_path()) {
+            return None;
         }
         dir = d.parent().map(Utf8Path::to_path_buf);
     }
@@ -1173,4 +1177,29 @@ pub(crate) fn collect_all_class_infos(
         result.extend_from_slice(source);
     }
     result
+}
+
+#[cfg(test)]
+mod implicit_sibling_src_dir_tests {
+    use super::*;
+    use std::fs;
+
+    /// BT-7258: the `src/` of a project that holds the clone is not the clone's.
+    #[test]
+    fn the_walk_stays_in_the_repository() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let outer = beamtalk_core::paths::canonicalize(temp.path()).unwrap();
+        let outer = Utf8PathBuf::from_path_buf(outer).unwrap();
+        let clone = outer.join("clone");
+        let test_dir = clone.join("lib").join("test");
+        fs::create_dir_all(outer.join("src")).unwrap();
+        fs::create_dir_all(&test_dir).unwrap();
+        assert_eq!(implicit_sibling_src_dir(&test_dir), Some(outer.join("src")));
+
+        fs::create_dir(clone.join(".git")).unwrap();
+        assert_eq!(implicit_sibling_src_dir(&test_dir), None);
+
+        fs::create_dir(clone.join("src")).unwrap();
+        assert_eq!(implicit_sibling_src_dir(&test_dir), Some(clone.join("src")));
+    }
 }

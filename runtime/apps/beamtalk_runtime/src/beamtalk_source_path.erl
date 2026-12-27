@@ -51,6 +51,12 @@ relative; callers that open the file treat that as "not found".
 -doc """
 Walk up from `Path` (a file or directory) to the first directory holding a
 `beamtalk.toml`; `undefined` when there is none.
+
+The walk ends at a directory that is a git repository of its own, a clone or a
+worktree: a `beamtalk.toml` above it belongs to another project (BT-7258). A
+submodule is part of the repository that holds it, so the walk goes on there.
+The compiler has the same walk (`beamtalk_project::package::find_package_root`);
+both are pinned to `test/fixtures/package_root_conformance.json`.
 """.
 -spec find_package_root(file:filename_all()) -> file:filename_all() | undefined.
 find_package_root(Path) ->
@@ -282,8 +288,34 @@ walk(Dir) ->
             Dir;
         false ->
             Parent = filename:dirname(Dir),
-            case Parent =:= Dir of
+            case Parent =:= Dir orelse is_repository_root(Dir) of
                 true -> undefined;
                 false -> walk(Parent)
             end
+    end.
+
+%% Whether `Dir` is the root of a git repository of its own: `.git` is a directory
+%% (a clone), or a file that names a worktree's git directory (directly in a
+%% `worktrees/`). A submodule's is below the `modules/` of the outer repository's.
+%% A `.git` file that can't be read or understood still marks a repository.
+-spec is_repository_root(file:filename_all()) -> boolean().
+is_repository_root(Dir) ->
+    case file:read_file(filename:join(Dir, ".git"), [raw]) of
+        {ok, Content} ->
+            case re:run(Content, "^\\s*gitdir:(.*\\S)", [{capture, all_but_first, binary}]) of
+                {match, [GitDir]} ->
+                    [_ | Outer] = lists:reverse(re:split(GitDir, "[/\\\\]")),
+                    case Outer of
+                        [<<"worktrees">> | _] -> true;
+                        _ -> not lists:member(<<"modules">>, Outer)
+                    end;
+                nomatch ->
+                    true
+            end;
+        {error, enoent} ->
+            false;
+        {error, enotdir} ->
+            false;
+        {error, _} ->
+            true
     end.

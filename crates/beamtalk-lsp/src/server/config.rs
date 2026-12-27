@@ -61,29 +61,32 @@ pub(in crate::server) fn workspace_roots(params: &InitializeParams) -> Vec<PathB
     roots.dedup();
     roots
 }
-/// The package root owning `path`: the ancestor
-/// [`beamtalk_project::discover_project_root`] stops at, provided it actually
-/// holds a `beamtalk.toml`.
+/// The package root owning `path`: the one
+/// [`beamtalk_project::package::nearest_package_root`] finds, as for `beamtalk
+/// lint` and the build, but spelled as `path` is.
 ///
 /// [`workspace_roots`] resolves each workspace folder once at `initialize`,
 /// but an editor may open a *parent* of one or more packages (e.g. `~/source`
 /// holding several checkouts) whose own discovered root has no manifest.
 /// Resolving the root per open file lets `did_open` register the file's real
 /// package so its `[package]` name, sources and fetched dependencies load
-/// (BT-4158). A root found only via a `.git` or `.beamtalk` marker is not a
-/// package and yields `None`, as does a path with no on-disk file to start
-/// from.
+/// (BT-4158). A path with no on-disk file to start from yields `None`.
 ///
 /// A fetched dependency checkout (`<pkg>/_build/deps/<name>/`) carries its own
 /// manifest, but it is part of the package that fetched it — [`preload_covers`]
 /// and [`collect_preload_files`] reach it through that package — so a file in
 /// one resolves to the owning `<pkg>` instead.
 pub(in crate::server) fn package_root_for_file(path: &Path) -> Option<PathBuf> {
-    let root = beamtalk_project::discover_project_root(path);
-    if let Some(owner) = beamtalk_core::build_layout::project_root_of_dep_checkout(&root) {
+    let start = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => path,
+        Ok(_) => path.parent()?,
+        Err(_) => return None,
+    };
+    let root = beamtalk_project::package::nearest_package_root(start)?;
+    if let Some(owner) = beamtalk_core::build_layout::project_root_of_dep_checkout(root) {
         return package_root_for_file(owner);
     }
-    root.join("beamtalk.toml").is_file().then_some(root)
+    Some(root.to_path_buf())
 }
 pub(in crate::server) fn configured_stdlib_source_dir(params: &InitializeParams) -> Option<String> {
     params
