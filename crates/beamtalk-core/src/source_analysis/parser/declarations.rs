@@ -19,6 +19,7 @@ use crate::ast::{
 use crate::source_analysis::{Span, TokenKind};
 use ecow::EcoString;
 
+use super::lookahead_memo::{Lookahead, RunStep};
 use super::types::DoubleColonSkip;
 use super::{Diagnostic, Parser, TypeContext};
 
@@ -1299,26 +1300,7 @@ impl Parser {
     /// exactly as they were when the lookaheads were separate functions.
     pub(super) fn is_method_header_at(&self, start: usize, mode: MethodHeaderMode) -> bool {
         let definition = mode == MethodHeaderMode::Definition;
-        let mut offset = start;
-
-        // Skip optional modifiers: sealed, internal, and (definitions only) class.
-        // Note: `class` and `internal` are only modifiers when followed by a
-        // method selector, not when followed by `=>` (which makes them method
-        // names). ADR 0071 for `internal` disambiguation.
-        while let Some(TokenKind::Identifier(name)) = self.peek_at(offset) {
-            if matches!(name.as_str(), "sealed") {
-                offset += 1;
-            } else if name == "internal" || (definition && name == "class") {
-                // Only treat as modifier if next token is not `=>` or `-> Type =>`
-                // (i.e., not a method named "class"/"internal", possibly with a return type)
-                if self.is_fat_arrow_or_return_type(offset + 1) {
-                    break;
-                }
-                offset += 1;
-            } else {
-                break;
-            }
-        }
+        let offset = self.skip_method_modifiers_at(start, definition);
 
         // Check for method selector pattern followed by => (possibly with -> ReturnType)
         match self.peek_at(offset) {
@@ -1349,6 +1331,37 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    /// The offset after the modifiers at `offset`: `sealed`, `internal`, and
+    /// (definitions only) `class`.
+    ///
+    /// `class` and `internal` are only modifiers when followed by a method
+    /// selector, not when followed by `=>` or `-> Type =>` (which makes them
+    /// method names). ADR 0071 for `internal` disambiguation.
+    fn skip_method_modifiers_at(&self, offset: usize, definition: bool) -> usize {
+        let lookahead = if definition {
+            Lookahead::DefinitionModifiers
+        } else {
+            Lookahead::ExtensionModifiers
+        };
+        self.remembered_run(lookahead, offset, |at| {
+            let is_modifier = match self.peek_at(at) {
+                Some(TokenKind::Identifier(name)) if name == "sealed" => true,
+                Some(TokenKind::Identifier(name))
+                    if name == "internal" || (definition && name == "class") =>
+                {
+                    !self.is_fat_arrow_or_return_type(at + 1)
+                }
+                _ => false,
+            };
+            if is_modifier {
+                RunStep::Next(at + 1)
+            } else {
+                RunStep::End(Some(at))
+            }
+        })
+        .unwrap_or(offset)
     }
 
     /// The rest of a binary method header after its selector token at

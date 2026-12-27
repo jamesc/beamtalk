@@ -232,7 +232,7 @@ impl Parser {
             token.span().start() - token.leading_trivia().iter().map(trivia_len).sum::<u32>();
         let mut own = Vec::new();
         let mut blank_line = false;
-        for trivia in self.tokens[self.current].take_leading_trivia(claimed) {
+        for trivia in self.edit_current_trivia(|token| token.take_leading_trivia(claimed)) {
             let span = Span::new(offset, offset + trivia_len(&trivia));
             offset = span.end();
             if let Trivia::Whitespace(ws) = &trivia {

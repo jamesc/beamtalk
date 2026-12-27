@@ -4,9 +4,11 @@
 //! Type-annotation parsing and the `skip_*` type lookahead (split from `declarations.rs`).
 
 use crate::ast::{ConstantValue, Identifier, ShapeField, TypeAnnotation};
-use crate::source_analysis::{Span, Token, TokenKind};
+use crate::source_analysis::{Span, TokenKind};
 
+use super::bracket_table::BracketTable;
 use super::declarations::is_comma;
+use super::lookahead_memo::Lookahead;
 use super::{Diagnostic, MAX_EXPRESSION_DEPTH, MAX_NESTING_DEPTH, Parser, TypeContext};
 
 /// Tri-state result for `skip_double_colon_type` lookahead.
@@ -108,6 +110,9 @@ impl Parser {
     /// Skips the type operand at `offset` — a bracketed group, or a type
     /// name with an optional bracketed argument list — by counting brackets,
     /// without recursion. Answers `None` if the group is not closed.
+    ///
+    /// The brackets are matched once for all tokens: this is asked at each of
+    /// a run of nested groups, and unclosed ones reach to the end (BT-7257).
     fn skip_type_operand_flat(&self, offset: usize) -> Option<usize> {
         let mut o = offset;
         if is_type_name_token(self.peek_at(o)) {
@@ -116,29 +121,24 @@ impl Parser {
                 return Some(o);
             }
         }
-        let mut depth = 0usize;
-        loop {
-            match self.peek_at(o)? {
-                kind if kind.is_opening_bracket() => depth += 1,
-                kind if kind.is_closing_bracket() => depth = depth.checked_sub(1)?,
-                TokenKind::Eof => return None,
-                _ if depth == 0 => return None,
-                _ => {}
-            }
-            o += 1;
-            if depth == 0 {
-                return Some(o);
-            }
-        }
+        let closer = self.brackets().closer(self.current + o)?;
+        Some(closer + 1 - self.current)
     }
 
     /// [`Self::skip_type_operand`] without the depth bound.
     fn skip_type_operand_unguarded(&self, offset: usize) -> Option<usize> {
         if matches!(self.peek_at(offset), Some(TokenKind::LeftParen)) {
-            return self.skip_grouped_type(offset);
+            return self.remembered(
+                Lookahead::TypeGroup,
+                offset,
+                self.lookahead_depth.get(),
+                || self.skip_grouped_type(offset),
+            );
         }
         if matches!(self.peek_at(offset), Some(TokenKind::MapOpen)) {
-            return self.skip_shape_type(offset);
+            return self.remembered(Lookahead::Shape, offset, self.lookahead_depth.get(), || {
+                self.skip_shape_type(offset)
+            });
         }
         if !is_type_name_token(self.peek_at(offset)) {
             return None;
@@ -155,60 +155,32 @@ impl Parser {
 
     /// Skips a map-shape type `#{ ... }` (ADR 0147) in lookahead context.
     ///
-    /// Starting at the `#{` token, advances past the matching `}` by brace
-    /// depth (a shape's contents contain `=>`, so the generic type-chain
-    /// skippers cannot be reused) and returns the offset after it. Returns
-    /// `None` if the closing `}` is missing.
+    /// Answers the offset after the `}` that closes the `#{` at `offset` by
+    /// brace depth (a shape's contents contain `=>`, so the generic type-chain
+    /// skippers cannot be reused), or `None` if the shape is unclosed.
     fn skip_shape_type(&self, offset: usize) -> Option<usize> {
         debug_assert!(matches!(self.peek_at(offset), Some(TokenKind::MapOpen)));
-        // `braces` counts `{` / `#{` openers; `nested` counts other bracket
-        // openers so an unmatched closer (which belongs to an enclosing
-        // construct) ends the scan instead of being walked past.
-        let mut braces = 0usize;
-        let mut nested = 0usize;
-        let mut o = offset;
-        loop {
-            match self.peek_at(o)? {
-                TokenKind::MapOpen | TokenKind::LeftBrace => braces += 1,
-                TokenKind::LeftParen
-                | TokenKind::LeftBracket
-                | TokenKind::ListOpen
-                | TokenKind::ArrayOpen => nested += 1,
-                TokenKind::RightParen | TokenKind::RightBracket => {
-                    nested = nested.checked_sub(1)?;
-                }
-                TokenKind::RightBrace => {
-                    braces -= 1;
-                    if braces == 0 {
-                        return Some(o + 1);
-                    }
-                }
-                TokenKind::Eof => return None,
-                // A line starting a method definition (unary, binary or
-                // keyword: the same recogniser `recover_shape_field` uses) is
-                // never part of a shape: the shape is unclosed.
-                // The `braces == 1 && nested == 0` guard (top level of this
-                // shape) is load-bearing: `is_method_definition_at` can call
-                // back into `skip_shape_type` through a `-> #{…}` return
-                // type, so widening the guard to nested positions would make
-                // a run of unclosed headers exponential instead of quadratic.
-                // It does mean a method start inside a nested unclosed shape
-                // is not a stop here, though recovery stops at any depth.
-                TokenKind::Identifier(_) | TokenKind::BinarySelector(_) | TokenKind::Keyword(_)
-                    if o > offset
-                        && braces == 1
-                        && nested == 0
-                        && self
-                            .peek_token_at(o)
-                            .is_some_and(Token::has_leading_newline)
-                        && self.is_method_definition_at(o) =>
-                {
-                    return None;
-                }
-                _ => {}
-            }
-            o += 1;
+        let shape = self.brackets().shape(self.current + offset)?;
+        // A line starting a method definition (unary, binary or keyword: the
+        // same recogniser `recover_shape_field` uses) is never part of a
+        // shape: the shape is unclosed. Only the lines directly inside it are
+        // asked, so a method start inside a nested unclosed shape is not a
+        // stop here, though recovery stops at any depth.
+        if shape
+            .lines
+            .iter()
+            .any(|line| self.is_method_definition_at(line - self.current))
+        {
+            return None;
         }
+        Some(shape.closer + 1 - self.current)
+    }
+
+    /// Where the brackets of the tokens close.
+    fn brackets(&self) -> &BracketTable {
+        self.count_step();
+        self.brackets
+            .get_or_init(|| BracketTable::new(&self.tokens))
     }
 
     /// Skips a parenthesised type group `( Type (op Type)* )` in lookahead
@@ -247,7 +219,14 @@ impl Parser {
     pub(super) fn skip_paren_type_params(&self, offset: usize) -> Option<usize> {
         // Recursive through `skip_type_param`'s tolerated-bound branch
         // (`T :: P(T :: P(...`), which does not pass `skip_type_operand`.
-        self.bounded_type_lookahead(offset, || self.skip_paren_type_params_unguarded(offset))
+        self.bounded_type_lookahead(offset, || {
+            self.remembered(
+                Lookahead::TypeParams,
+                offset,
+                self.lookahead_depth.get(),
+                || self.skip_paren_type_params_unguarded(offset),
+            )
+        })
     }
 
     /// [`Self::skip_paren_type_params`] without the depth bound.
