@@ -121,7 +121,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
     # The earlier results are of the code before the load.
     assign(socket,
       test_runs: %{},
-      test_loaded: true,
+      # Not when a file failed: that is said as an error.
+      test_loaded: Map.get(loaded, "errors", []) == [],
       test_warnings: warnings(socket, Map.get(loaded, "warnings"))
     )
   end
@@ -217,12 +218,22 @@ defmodule BtAttachWeb.Live.Next.Tests do
   # when it is about a place, and a hint on a line of its own.
   @place ~r/\A(?<text>.*) in (?<file>\S.*\.(?:bt|erl)) at line (?<line>\d+)\z/s
 
-  defp warnings(socket, texts) when is_list(texts),
-    do: for(text <- texts, is_binary(text), do: warning(socket, text))
+  defp warnings(%{assigns: %{rows: rows}} = socket, texts) when is_list(texts) do
+    found = for text <- texts, is_binary(text), do: warning(rows, text)
+
+    # Many can be about one class, so the methods of each are read once.
+    have =
+      for %{class: class, selector: selector} when is_binary(selector) <- found,
+          uniq: true,
+          do: class
+
+    have = Map.new(have, &{&1, methods(socket, &1)})
+    Enum.map(found, &Map.merge(&1, about(&1, have)))
+  end
 
   defp warnings(_socket, _none), do: []
 
-  defp warning(%{assigns: %{rows: rows}} = socket, text) do
+  defp warning(rows, text) do
     {said, hint} =
       case String.split(text, "\nHint: ", parts: 2) do
         [said, hint] -> {said, hint}
@@ -231,15 +242,18 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
     case Regex.named_captures(@place, said) do
       %{"text" => what, "file" => file, "line" => line} ->
-        row = Enum.find(rows, &in_file?(&1["source_file"], file))
+        class = Enum.find_value(rows, &(in_file?(&1["source_file"], file) && &1["name"]))
 
-        Map.merge(
-          %{text: what, hint: hint, at: "#{relative(rows, file)}:#{line}"},
-          about(socket, row && row["name"], what)
-        )
+        %{
+          text: what,
+          hint: hint,
+          at: "#{relative(rows, file)}:#{line}",
+          class: class,
+          selector: class && selector(class, what)
+        }
 
       nil ->
-        %{text: said, hint: hint, at: nil, name: nil, to: nil}
+        %{text: said, hint: hint, at: nil, class: nil, selector: nil}
     end
   end
 
@@ -261,34 +275,43 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp common([same | a], [same | b]), do: [same | common(a, b)]
   defp common(_a, _b), do: []
 
-  defp about(_socket, nil, _text), do: %{name: nil, to: nil}
-
-  # The method when the warning names it, and otherwise the class: the workspace does
-  # not tell which method a line of the file is in.
-  defp about(socket, class, text) do
-    with [_, selector, ^class] <- Regex.run(~r/\AMethod '([^']+)' in (\w+)/, text),
-         [side] <- Enum.filter(["instance", "class"], &has?(socket, class, &1, selector)) do
-      %{
-        name: Components.site_label(%{class: class, side: side, selector: selector}),
-        to: Paths.method(class, side, selector)
-      }
-    else
-      _ -> %{name: class, to: Paths.class(class)}
+  defp selector(class, text) do
+    case Regex.run(~r/\AMethod '([^']+)' in (\w+)/, text) do
+      [_, selector, ^class] -> selector
+      _ -> nil
     end
   end
 
-  defp has?(socket, class, side, selector) do
-    params = %{class: class, side: side}
+  # The method when the warning names it, and otherwise the class: the workspace does
+  # not tell which method a line of the file is in.
+  defp about(%{class: nil}, _have), do: %{name: nil, to: nil}
 
-    case Facade.dispatch(:browse_protocols, params, RequestContext.build(socket)) do
-      {:value, %{"protocols" => protocols}} when is_list(protocols) ->
-        Enum.any?(protocols, fn %{"selectors" => methods} ->
-          Enum.any?(methods, &(&1["selector"] == selector))
-        end)
+  defp about(%{class: class, selector: selector}, have) do
+    case for {side, selector_of} <- Map.get(have, class, []), selector_of == selector, do: side do
+      [side] ->
+        %{
+          name: Components.site_label(%{class: class, side: side, selector: selector}),
+          to: Paths.method(class, side, selector)
+        }
 
       _ ->
-        false
+        %{name: class, to: Paths.class(class)}
     end
+  end
+
+  defp methods(socket, class) do
+    for side <- ["instance", "class"],
+        {:value, %{"protocols" => protocols}} when is_list(protocols) <- [
+          Facade.dispatch(
+            :browse_protocols,
+            %{class: class, side: side},
+            RequestContext.build(socket)
+          )
+        ],
+        %{"selectors" => methods} <- protocols,
+        method <- methods,
+        uniq: true,
+        do: {side, method["selector"]}
   end
 
   # ── What is shown ───────────────────────────────────────────────────────────
@@ -442,6 +465,10 @@ defmodule BtAttachWeb.Live.Next.Tests do
     """
   end
 
+  # The id of the control that runs `of` on the page of all tests.
+  defp button(class) when is_binary(class), do: "run-" <> class
+  defp button(_all), do: "run-tests"
+
   attr :of, :any, required: true
   attr :state, :map, required: true
 
@@ -535,7 +562,11 @@ defmodule BtAttachWeb.Live.Next.Tests do
       <p :if={@state.role == :owner} class="mute small">
         They run in the running system, not in one of their own.
       </p>
-      <.question of={@state.test_ask && @state.test_ask.of} state={@state} />
+      <.question
+        of={@state.test_ask && @state.test_ask.of}
+        state={@state}
+        back={"#" <> button(@state.test_ask && @state.test_ask.of)}
+      />
       <.failures of={:all} state={@state} />
       <details
         :if={@state.test_warnings != []}

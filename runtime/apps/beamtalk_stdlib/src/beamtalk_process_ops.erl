@@ -8,7 +8,8 @@
 -moduledoc """
 Process primitives behind `Pid>>send:`, `Reference new` and
 `Actor>>processLabel:` / `processLabel` (BT-4049), plus `Pid current`,
-`Pid>>monitor` and `Block>>fork` (BT-4077).
+`Pid>>monitor` and `Block>>fork` (BT-4077), and `Pid>>mailboxSize`,
+`Pid>>memory` and `Pid>>stackTrace` (BT-7267).
 
 Each function is a thin wrapper over a BIF or `proc_lib`, and the module opts
 out of the FFI result coercion (`beamtalk_ffi_raw_results/0`). The terms it
@@ -21,7 +22,7 @@ success or failure through an `ok`/`{error, _}` return.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([send/2, makeRef/0, setLabel/1, labelOf/1]).
--export([current/0, monitor/1, fork/1]).
+-export([current/0, monitor/1, mailboxSize/1, memory/1, stackTrace/1, fork/1]).
 -export([dictPut/2, dictGet/1, dictErase/1]).
 -export([beamtalk_ffi_raw_results/0]).
 
@@ -97,6 +98,27 @@ Monitoring a dead pid still delivers `DOWN` (reason `noproc`). Cancel with
 -spec monitor(pid()) -> reference().
 monitor(Pid) when is_pid(Pid) ->
     beamtalk_pid:monitor_established(Pid).
+
+-doc """
+How many messages wait in the mailbox of `Pid`, or `nil` if it has ended. The
+node of a remote pid is asked, as for `Pid>>isAlive`.
+""".
+-spec mailboxSize(pid()) -> non_neg_integer() | nil.
+mailboxSize(Pid) when is_pid(Pid) ->
+    beamtalk_pid:mailbox_size(Pid).
+
+-doc "How many bytes `Pid` uses, or `nil` if it has ended; a remote pid as in `mailboxSize/1`.".
+-spec memory(pid()) -> non_neg_integer() | nil.
+memory(Pid) when is_pid(Pid) ->
+    beamtalk_pid:memory(Pid).
+
+-doc """
+Where `Pid` is now, as a list of `StackFrame`s, or `nil` if it has ended; a remote
+pid as in `mailboxSize/1`.
+""".
+-spec stackTrace(pid()) -> [beamtalk_stack_frame:t()] | nil.
+stackTrace(Pid) when is_pid(Pid) ->
+    beamtalk_pid:stack_trace(Pid).
 
 -doc """
 Run `Block` in a fresh unlinked process (`erlang:spawn/1`) and answer the

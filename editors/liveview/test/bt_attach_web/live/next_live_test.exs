@@ -2667,6 +2667,33 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "button", "Load from disk")
     end
 
+    test "a load in which a file failed does not say that there is nothing, or that it worked",
+         %{conn: conn} do
+      failed = %{"path" => "test/a_test.bt", "message" => "Expected ]"}
+      Stub.set_load_tests({:ok, %{"classes" => [], "errors" => [failed], "warnings" => []}})
+      view = open(conn, "/next/tests")
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".trouble", "failed to load")
+      refute page_text(view) =~ "classes loaded."
+
+      Stub.set_browse_classes(Enum.reject(Stub.browse_classes() |> elem(1), & &1["is_test"]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".trouble", "failed to load")
+      refute page_text(view) =~ "none on disk"
+    end
+
+    test "after the question the focus goes back to the control that asked", %{conn: conn} do
+      app_runs()
+      view = open(conn, "/next/tests")
+      click_run(view, "#run-StubDemoTest")
+      assert view |> element("#ask-tests") |> render() =~ "#run-StubDemoTest"
+      click_run(view, @all)
+      assert view |> element("#ask-tests") |> render() =~ "#run-tests"
+    end
+
     test "what a load warns about is folded, with a link to each", %{conn: conn} do
       Stub.set_browse_classes([
         %{
