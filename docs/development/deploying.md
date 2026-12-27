@@ -539,6 +539,11 @@ Build the release on the target platform, or install Beamtalk there and put its
 `bin` directory on `PATH`. Alpine is a platform of its own (`linux-x86_64-musl`),
 because its C library is another one.
 
+The same error on the build machine itself means that `beamtalk` and Erlang are
+for different platforms there: a `beamtalk` for ARM beside an Erlang for Intel on
+a Mac, or one built for musl beside an Erlang for glibc. `beamtalk release` does
+not notice that. Build with an Erlang of `beamtalk`'s own platform.
+
 A Linux system whose glibc is older than the build machine's has the same
 platform name, but cannot run the helper: the error there is `beamtalk-exec
 exited before starting the process`. `PATH` and `BEAMTALK_EXEC_PORT_BIN` do not
