@@ -32,7 +32,7 @@ defmodule BtAttach.Agent.EnvironmentTest do
 
   test "the path leaves out the release's own directories and ends with the usual places" do
     assert Environment.path(@env) ==
-             "/opt/ide-tools/bin:/usr/bin:/home/u/.cargo/bin:/home/u/.local/bin:" <>
+             "/opt/ide-tools/bin:/usr/bin:/home/u/.beamtalk/bin:/home/u/.cargo/bin:/home/u/.local/bin:" <>
                "/home/u/.local/share/mise/shims:/usr/local/bin:/opt/homebrew/bin"
   end
 

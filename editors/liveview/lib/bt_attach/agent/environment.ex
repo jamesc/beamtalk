@@ -56,7 +56,11 @@ defmodule BtAttach.Agent.Environment do
     user =
       if home in [nil, ""],
         do: [],
-        else: Enum.map(~w(.cargo/bin .local/bin .local/share/mise/shims), &Path.join(home, &1))
+        else:
+          Enum.map(
+            ~w(.beamtalk/bin .cargo/bin .local/bin .local/share/mise/shims),
+            &Path.join(home, &1)
+          )
 
     if match?({:win32, _}, :os.type()),
       do: [],

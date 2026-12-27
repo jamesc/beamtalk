@@ -5,10 +5,10 @@ defmodule BtAttach.Agent.Installation do
   @moduledoc """
   The Beamtalk installed on this machine, which the agent runs on.
 
-  The front carries no toolchain (ADR 0097) and no Beamtalk runtime. It uses the
-  installation the workspace on this host was started with, or any other one it
-  finds: `BEAMTALK_CLI_PATH`, then `PATH`, then the usual places
-  (`BtAttach.Agent.Environment`). The program itself says where it is installed
+  The front carries no toolchain (ADR 0097) and no Beamtalk runtime. It takes the
+  first installation it finds: `BEAMTALK_CLI_PATH`, then `PATH`, then the usual places
+  (`BtAttach.Agent.Environment`). That can be another version than the workspace's;
+  `beamtalk-mcp` then refuses to connect and names both. The program itself says where it is installed
   (`beamtalk --print-sysroot`), so a version manager's shim works too.
 
   Two layouts, as in `beamtalk_core::ffi_type_specs`: an installation
@@ -16,7 +16,7 @@ defmodule BtAttach.Agent.Installation do
   `target/<profile>/beamtalk` beside `runtime/`.
   """
 
-  alias BtAttach.Agent.Environment
+  alias BtAttach.Agent.{Environment, Tool}
 
   @enforce_keys [:beamtalk, :version, :exec, :mcp, :ebins]
   defstruct @enforce_keys
@@ -30,6 +30,7 @@ defmodule BtAttach.Agent.Installation do
         }
 
   @apps ~w(beamtalk_runtime beamtalk_stdlib)
+  @timeout_ms 15_000
 
   @doc "The installation, or `{:error, {reason, sentence}}`."
   @spec find(%{String.t() => String.t()}) :: {:ok, t()} | {:error, {atom(), String.t()}}
@@ -64,15 +65,20 @@ defmodule BtAttach.Agent.Installation do
   end
 
   defp ask(beamtalk, option, env) do
-    case System.cmd(beamtalk, [option],
-           env: Environment.for_tools(env),
-           stderr_to_stdout: true
-         ) do
-      {out, 0} -> {:ok, String.trim(out)}
-      {out, _status} -> {:error, unusable(beamtalk, String.trim(out))}
+    case Tool.run(beamtalk, [option], directory(env), @timeout_ms, env) do
+      # A shim may print a warning before the answer.
+      {:ok, out} -> {:ok, out |> String.split("\n", trim: true) |> List.last("") |> String.trim()}
+      {:error, detail} -> {:error, unusable(beamtalk, String.trim(detail))}
     end
-  rescue
-    error in ErlangError -> {:error, unusable(beamtalk, inspect(error.original))}
+  end
+
+  # `Package` compiles below the same directory.
+  defp directory(env) do
+    Enum.find(
+      [BtAttach.BeamtalkHome.root_dir(env), System.tmp_dir()],
+      "/",
+      &(&1 && File.dir?(&1))
+    )
   end
 
   defp layout(beamtalk, version, sysroot) do

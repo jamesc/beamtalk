@@ -8,7 +8,7 @@ defmodule BtAttach.Agent.InstallationTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Installation, Package}
+  alias BtAttach.Agent.{Installation, Package, Tool}
 
   @moduletag :tmp_dir
   @moduletag skip: match?({:win32, _}, :os.type()) and "the stand-in is a sh script"
@@ -81,6 +81,21 @@ defmodule BtAttach.Agent.InstallationTest do
 
       assert found.ebins == [classes | built]
       assert found.exec == "#{dir}/target/debug/beamtalk-exec"
+    end
+
+    test "a version manager's warning is not taken for the answer", %{tmp_dir: dir} do
+      expected = installed!(dir)
+      shim = script("#{dir}/shim", ~s(echo "mise WARN old" >&2; exec "#{dir}/bin/beamtalk" "$@"))
+
+      assert {:ok, found} =
+               Installation.find(%{"BEAMTALK_CLI_PATH" => shim, "PATH" => "/usr/bin:/bin"})
+
+      assert {found.version, found.ebins} == {expected.version, expected.ebins}
+    end
+
+    test "a program that hangs is given up", %{tmp_dir: dir} do
+      hangs = script("#{dir}/hangs", "exec sleep 5")
+      assert Tool.run(hangs, [], dir, 100) == {:error, "it did not end within 0 seconds"}
     end
 
     test "no Beamtalk says what to do", %{tmp_dir: dir} do
@@ -170,6 +185,9 @@ defmodule BtAttach.Agent.InstallationTest do
          %{tmp_dir: dir, installed: installed, opts: opts} do
       assert {:error, {:no_source, _}} =
                Package.ebin(installed, Keyword.put(opts, :source, "#{dir}/none"))
+
+      gone = %{installed | beamtalk: "#{dir}/none"}
+      assert {:error, {:build_failed, _}} = Package.ebin(gone, opts)
 
       assert {:error, {:no_home, _}} = Package.ebin(installed, Keyword.put(opts, :home, nil))
     end

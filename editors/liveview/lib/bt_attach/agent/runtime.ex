@@ -31,7 +31,7 @@ defmodule BtAttach.Agent.Runtime do
   require Logger
 
   # Modules of the installed Beamtalk, on the code path only once it is started.
-  @compile {:no_warn_undefined, [:beamtalk_module_activation]}
+  @compile {:no_warn_undefined, [:beamtalk_module_activation, :beamtalk_class_registry]}
 
   @supervisor :beamtalk_runtime_sup
 
@@ -95,7 +95,7 @@ defmodule BtAttach.Agent.Runtime do
          {:ok, installation} <- find.(),
          {:ok, ebin} <- Package.ebin(installation),
          :ok <- start_applications(installation),
-         :ok <- load_package(ebin) do
+         :ok <- load_or_discard(ebin) do
       took = System.monotonic_time(:millisecond) - began
       Logger.info("The Beamtalk runtime for the agent started in #{took} ms")
       {:ok, installation}
@@ -144,10 +144,20 @@ defmodule BtAttach.Agent.Runtime do
     end
   end
 
+  defp load_or_discard(ebin) do
+    with {:error, _} = error <- load_package(ebin) do
+      Package.discard(ebin)
+      error
+    end
+  end
+
   defp load_package(ebin) do
     case :beamtalk_module_activation.activate_ebin(String.to_charlist(ebin)) do
+      # A directory that is gone has no errors either.
       {:ok, []} ->
-        :ok
+        if :beamtalk_class_registry.class_exists(:ClaudeBackend),
+          do: :ok,
+          else: {:error, {:load_failed, "The agent's code was not found in #{ebin}. Ask again."}}
 
       {:ok, [{module, reason} | _] = errors} ->
         {:error,

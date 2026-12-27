@@ -113,7 +113,8 @@ defmodule BtAttach.RemoteCallAllowlistTest do
   # stand for them. Allowed in the file named only, which must not reach the
   # workspace itself: a test below checks that.
   @own_runtime_calls %{
-    {"bt_attach/agent/runtime.ex", {:beamtalk_module_activation, :activate_ebin}} => :local
+    {"bt_attach/agent/runtime.ex", {:beamtalk_module_activation, :activate_ebin}} => :local,
+    {"bt_attach/agent/runtime.ex", {:beamtalk_class_registry, :class_exists}} => :local
   }
 
   @lib Path.expand("../../lib", __DIR__)

@@ -13,9 +13,10 @@ defmodule BtAttach.Agent.Package do
   so an update of either compiles it again.
   """
 
-  alias BtAttach.Agent.{Environment, Installation}
+  alias BtAttach.Agent.{Installation, Tool}
 
   @stale_after_s 7 * 24 * 3600
+  @timeout_ms 120_000
 
   @doc "The directory with the pinned source: the release's `priv/agents`, or the Mix dependency."
   @spec source_dir() :: String.t()
@@ -31,8 +32,9 @@ defmodule BtAttach.Agent.Package do
     source = Keyword.get_lazy(opts, :source, &source_dir/0)
 
     with {:ok, cache} <- cache_dir(opts),
-         {:ok, files} <- source_files(source) do
-      target = Path.join(cache, "agents-" <> key(installation, files))
+         {:ok, files} <- source_files(source),
+         {:ok, key} <- key(installation, files) do
+      target = Path.join(cache, "agents-" <> key)
       ebin = Path.join(target, "ebin")
 
       if complete?(target) do
@@ -49,6 +51,13 @@ defmodule BtAttach.Agent.Package do
     end
   end
 
+  @doc "Forget a package that did not load, so that the next `ebin/2` compiles it again."
+  @spec discard(String.t()) :: :ok
+  def discard(ebin) do
+    File.rm_rf(Path.dirname(ebin))
+    :ok
+  end
+
   defp complete?(target), do: File.regular?(Path.join(target, "ebin/agents.app"))
 
   defp cache_dir(opts) do
@@ -59,26 +68,30 @@ defmodule BtAttach.Agent.Package do
   end
 
   defp source_files(source) do
-    case Path.wildcard(Path.join(source, "src/**/*.bt")) do
-      [] ->
-        {:error, {:no_source, "This IDE was built without the agent's code (#{source})."}}
+    classes = Path.wildcard(Path.join(source, "src/**/*.bt"))
 
-      classes ->
-        {:ok,
-         for path <- [Path.join(source, "beamtalk.toml") | Enum.sort(classes)] do
-           {Path.relative_to(path, source), File.read!(path)}
-         end}
-    end
+    files =
+      for path <- [Path.join(source, "beamtalk.toml") | Enum.sort(classes)],
+          {:ok, content} <- [File.read(path)],
+          do: {Path.relative_to(path, source), content}
+
+    if classes != [] and length(files) == length(classes) + 1,
+      do: {:ok, files},
+      else: {:error, {:no_source, "This IDE was built without the agent's code (#{source})."}}
   end
 
   defp key(installation, files) do
-    %File.Stat{mtime: mtime, size: size} = File.stat!(installation.beamtalk, time: :posix)
+    with {:ok, %File.Stat{mtime: mtime, size: size}} <-
+           File.stat(installation.beamtalk, time: :posix) do
+      hash =
+        {files, installation.version, installation.beamtalk, mtime, size}
+        |> :erlang.term_to_binary([:deterministic])
+        |> then(&:crypto.hash(:sha256, &1))
 
-    {files, installation.version, installation.beamtalk, mtime, size}
-    |> :erlang.term_to_binary([:deterministic])
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
-    |> binary_part(0, 16)
+      {:ok, hash |> Base.encode16(case: :lower) |> binary_part(0, 16)}
+    else
+      {:error, reason} -> {:error, build_failed(installation, :file.format_error(reason))}
+    end
   end
 
   # Compiled in a directory of its own and renamed, so another front never sees half a build.
@@ -92,16 +105,12 @@ defmodule BtAttach.Agent.Package do
         File.write!(path, content)
       end
 
-      case System.cmd(installation.beamtalk, ["build"],
-             cd: work,
-             env: Environment.for_tools(),
-             stderr_to_stdout: true
-           ) do
-        {_out, 0} -> publish(work, target)
-        {out, _status} -> {:error, build_failed(installation, out)}
+      case Tool.run(installation.beamtalk, ["build"], work, @timeout_ms) do
+        {:ok, _out} -> publish(work, target)
+        {:error, out} -> {:error, build_failed(installation, out)}
       end
     rescue
-      error in [File.Error, File.RenameError, ErlangError] ->
+      error in [File.Error, File.RenameError] ->
         {:error, build_failed(installation, Exception.message(error))}
     after
       File.rm_rf(work)
@@ -127,7 +136,7 @@ defmodule BtAttach.Agent.Package do
   end
 
   defp build_failed(installation, out) do
-    detail = out |> String.trim() |> String.slice(-600, 600)
+    detail = out |> to_string() |> String.trim() |> String.slice(-600, 600)
 
     {:build_failed,
      "The agent's code did not compile with #{installation.version} (#{installation.beamtalk}). " <>
