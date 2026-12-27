@@ -772,7 +772,7 @@ order with `--print-order`, and shrink it with `forward --order <modules>`
 `just test-runtime` runs the whole suite as N fresh `erl` nodes at once on one machine, on
 every platform and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
 `just test-isolation groups` is the same run with options. `rebar3` starts once, to compile the test build. N is the number of
-cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
+cores, on Windows one fewer (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
 group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
 does not move any other. `--group I` runs only group I of N.
 

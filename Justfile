@@ -2250,8 +2250,8 @@ gen-op-table-fixture: build-erlang
 # runtime/rebar.config.script generates: every app's source modules + their
 # `_tests` companions, plus every standalone test-dir suite (BT-3896). Never
 # pass --app here: it silently skips test-dir suites with no src/ counterpart.
-# The suite runs as one fresh node per core, all at once (scripts/ci/eunit-isolation.escript,
-# BT-6084), on every platform. `test-runtime-one-node` is `rebar3 eunit` in one node. Both read
+# The suite runs as one fresh node per core (on Windows one fewer), all at once
+# (scripts/ci/eunit-isolation.escript, BT-6084). `test-runtime-one-node` is `rebar3 eunit` in one node. Both read
 # the same modules.
 # Run Erlang runtime unit tests
 # Output: summary only on success, full output on failure followed by a
@@ -2282,7 +2282,7 @@ test-runtime-paths: build-stdlib
 #   random   the whole suite in a shuffled order; the seed is printed and
 #            `--seed S` (in ARGS) reproduces it
 #   forward  the whole suite in sorted order (control for the other modes)
-#   groups   the whole suite as N fresh nodes at once (N = cores; ARGS:
+#   groups   the whole suite as N fresh nodes at once (N = cores, on Windows one fewer; ARGS:
 #            --groups N, --group I to rerun one group, --check-cases DIR);
 #            this is how `test-runtime` runs (BT-6084)
 # Prints a table (module, tests, failures, time); exits non-zero if any module

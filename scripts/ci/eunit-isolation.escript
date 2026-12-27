@@ -51,8 +51,8 @@
 %%            alone: runs `[X, VICTIM]` in a fresh node for every other module X
 %%            and lists the X after which VICTIM fails, i.e. who leaves state behind.
 %%
-%%   groups   the whole suite as N fresh nodes at once (N = the number of cores, or
-%%            `--groups N` / EUNIT_ISOLATION_GROUPS). A module goes to group
+%%   groups   the whole suite as N fresh nodes at once (N = the number of cores, on
+%%            Windows one fewer, or `--groups N` / EUNIT_ISOLATION_GROUPS). A module goes to group
 %%            `erlang:phash2(ModuleName, N)`: no timing file, and a new module does
 %%            not move any other. rebar3 starts once, for the compile. Each node has
 %%            its own working directory (`_build/isolation/group_I/cwd`) for the
@@ -402,9 +402,16 @@ group_of(Mod, N) -> erlang:phash2(Mod, N).
 default_groups() ->
     case os:getenv("EUNIT_ISOLATION_GROUPS") of
         false ->
-            case erlang:system_info(logical_processors_available) of
-                C when is_integer(C), C >= 1 -> C;
-                _ -> max(1, erlang:system_info(schedulers))
+            Cores =
+                case erlang:system_info(logical_processors_available) of
+                    C when is_integer(C), C >= 1 -> C;
+                    _ -> max(1, erlang:system_info(schedulers))
+                end,
+            %% With a node on every core of the 4-core Windows runner, tests ran into EUnit's
+            %% limit of 5 s and the suite took longer than with 3 nodes (2026-12-27).
+            case os:type() of
+                {win32, _} -> max(1, Cores - 1);
+                _ -> Cores
             end;
         V ->
             list_to_integer(V)

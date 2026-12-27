@@ -330,7 +330,7 @@ jobs:
         if: matrix.part == 'erlang'
         run: just run-test-bunit
 
-      # One fresh node per core, all at once, as on the other platforms. In one node it was
+      # Fresh nodes, all at once, as on the other platforms (3 on this runner). In one node it was
       # half of the whole job.
       - name: Test Erlang runtime
         if: matrix.part == 'erlang'

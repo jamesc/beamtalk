@@ -182,7 +182,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `E2E_DEBUG` | Prints REPL protocol test output. |
 | `BUNIT_COVER` | When set, `beamtalk test` instruments the Beamtalk app ebins with `cover` for the BUnit run. |
 | `STDLIB_COVER` | When set, the stdlib test run is `cover`-instrumented. |
-| `EUNIT_ISOLATION_GROUPS` | Node-group count of `eunit-isolation.escript groups`; default the number of available logical processors. |
+| `EUNIT_ISOLATION_GROUPS` | Node-group count of `eunit-isolation.escript groups`; default the number of available logical processors, on Windows one fewer. |
 | `EUNIT_ISOLATION_JOBS` | Job count of `scripts/ci/eunit-isolation.escript`; default `min(4, available logical processors)`. |
 | `PHX_PLAYWRIGHT` | Selects the Playwright browser suite in LiveView tests. |
 | `PLAYWRIGHT_HEADLESS` | `false` runs the browser suite headed. |
