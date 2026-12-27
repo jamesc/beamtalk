@@ -55,16 +55,16 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 
 ---
 
-## What's New in 0.10
+## What's New in 0.11
 
-- **An upgrade guide.** [Upgrading from 0.9 to 0.10](docs/beamtalk-upgrading.md) has the steps and what to do about each message. Before you install, flush the edits in your workspaces and stop them.
-- **Every package is compiled again (`module_abi` 7).** The first build does it by itself. A release is upgraded by a restart, not by loading new modules into a running node.
-- **Wrong results fixed.** A default build of 0.9.0 could compute a wrong value when a variable bound by a pattern was not used, and an assignment in a conditional was lost when the other branch was a block held in a variable.
-- **The compiler finds more mistakes.** An undeclared `self.field`, an override of a `sealed` method in another file, and a method that the compiler answers itself are errors; an unknown type name warns. A block with the wrong number of parameters in a conditional never runs: it is an error when you compile or when the program gets there.
-- **Collections.** `Json generate:` writes every collection as an array, a large `Set` is much faster and promises no order, and a condition must answer `true` or `false`.
-- **Live edits are kept.** Many cases in which `Workspace flush`, a rename or an undo lost an edit are fixed.
-- **Preview: a new screen in the LiveView IDE, at `/next`.** Browse and edit code, try things out, and review and commit your changes; the screen at `/` stays the default. [How to open it](docs/deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
-- **Also new:** property tests (`forAll:check:`), recursive and parametric `type` aliases, `PendingCall`, secret fields of a `Value`, and `ssh://` workspaces.
+- **An upgrade guide.** [Upgrading from 0.10 to 0.11](docs/beamtalk-upgrading.md) has the steps and what to do about each message. Before you install, flush the edits in your workspaces and stop them.
+- **Every package is compiled again (`module_abi` 9).** The first build does it by itself. A release is upgraded by a restart.
+- **Dependencies that fit together.** A registry version means "at least this version, within the same series", so two packages that need 0.4.0 and 0.4.1 of a third no longer conflict. `[overrides]` in `beamtalk.toml` has the last word, and `beamtalk deps upgrade` moves your versions to the newest that fit.
+- **Quieter tests.** `beamtalk test` shows a test's log only when it fails, reports each class as it finishes, and shows the hint of an error.
+- **Faster programs.** Typed getters, class-side sends, `match:`, `super` calls, and reading lists and tuples skip work that a class that has not changed does not need. Lox in Beamtalk takes 30 to 42 % less time.
+- **The compiler finds more mistakes:** a value that lacks a protocol's methods in more places, a field write in a test that would be lost, and a constructor that creates a resource tied to its process.
+- **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed.
+- **In the LiveView IDE's preview at `/next`:** a "Try it" button on the examples in the documentation.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
 
@@ -281,7 +281,7 @@ Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bun
 **New to Beamtalk?** See the [REPL Tutorial](examples/repl-tutorial.md) for a complete beginner's guide!
 
 ```text
-Beamtalk v0.10.0
+Beamtalk v0.11.0
 Type :help for available commands, :exit to quit.
 
 > message := "Hello, Beamtalk!"
@@ -366,7 +366,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - [Syntax Rationale](docs/beamtalk-syntax-rationale.md) — Why we keep/change Smalltalk conventions
 - [Object Model](docs/ADR/0005-beam-object-model-pragmatic-hybrid.md) — How Smalltalk objects map to BEAM
 - [Known Limitations](docs/known-limitations.md) — Current limitations
-- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.9 project to 0.10
+- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.10 project to 0.11
 
 ### Architecture
 

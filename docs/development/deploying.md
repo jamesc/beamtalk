@@ -520,7 +520,7 @@ runs on, which is a fact about the bytecode, not a policy choice.
 
 ## `--upgrade-from` as a deploy gate
 
-Moving a running release from Beamtalk 0.9 to 0.10? See
+Moving a running release from Beamtalk 0.10 to 0.11? See
 [Upgrading](../beamtalk-upgrading.md#releases) first.
 
 ```bash
