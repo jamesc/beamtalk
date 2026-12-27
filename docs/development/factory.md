@@ -50,8 +50,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 **Duplicates:** triage shows you both issues and why it takes them for the same. Only if you say yes is
 this one marked as a duplicate of the other, which moves it to Linear's status Duplicate, and the task
 ends. You can undo that in Linear. If you say no, the work goes on with what you said. The factory closes
-an issue for no other reason. If Linear refuses a change or can't be reached, the task goes on, and
-triage's output says what was not changed.
+an issue for no other reason. If Linear refuses a change, the task goes on, and
+triage's output says what was not changed. If Linear can't be reached at all, or refuses the key, the task
+[is held](#if-a-task-is-held).
 
 ## Before you start: what can go wrong
 
@@ -155,7 +156,7 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
 `factory status` gives the reason and what to do. Two of them, and what to do if `main` has the fix:
 
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
-  stopped in its first turn. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
+  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`, the clerk `LINEAR_WRITE_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
   service and start it with the right one; the task then goes on by itself. This needs a beamtalk-factory with
   [#117](https://github.com/jamesc/beamtalk-factory/pull/117); an older one lets the agent go on without Linear.
 - **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
@@ -166,14 +167,13 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
   before the retry, with the whole id that `factory status` shows:
 
   ```bash
-  cd ~/beamtalk-factory-data/workspaces/<id>/beamtalk
-  git fetch origin main && git merge --no-edit origin/main
-  cd -
-  factory retry <task>
+  ws=~/beamtalk-factory-data/workspaces/<id>/beamtalk
+  git -C "$ws" fetch origin main && git -C "$ws" merge --no-edit origin/main && factory retry <task>
   ```
 
-  Merge and don't rebase: once the branch is pushed, a rewritten one holds the task. And leave the directory
-  again, since no agent starts while your shell is in there.
+  If there is a conflict, nothing is retried. Solve and commit it, or undo the merge with `git -C "$ws" merge --abort`.
+  Merge and don't rebase: once the branch is pushed, a rewritten one holds the task. If you go into the workspace
+  yourself, leave it again, since no agent starts while your shell is in there.
 
 ## Updating
 
@@ -193,7 +193,8 @@ In this order, as a new definition can need a newer factory:
    [the other cases](https://github.com/jamesc/beamtalk-factory#running) under "When a new build needs a restart".
 2. **The definition:** `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
    ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
-3. **Your permissions.** They don't change with the definition. See what differs, and take over the new lines:
+3. **Your permissions.** They don't change with the definition. See what differs, and take over what changed in the example, also
+   lines that are gone:
 
    ```bash
    diff ~/.config/factory/permissions.yaml ~/beamtalk-definition/docs/development/factory-permissions.example.yaml
