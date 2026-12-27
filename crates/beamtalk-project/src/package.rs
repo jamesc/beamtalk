@@ -434,7 +434,7 @@ mod tests {
                 let Some(dir) = path.strip_suffix("beamtalk.toml") else {
                     continue;
                 };
-                let package = beamtalk_core::paths::canonicalize(&base.join(dir)).unwrap();
+                let package = beamtalk_core::paths::canonicalize(base.join(dir)).unwrap();
                 let sources = beamtalk_core::file_walker::collect_project_source_files(
                     camino::Utf8Path::from_path(&package).unwrap(),
                 )
