@@ -1693,11 +1693,21 @@ struct Cli {
 
     /// Move this file over the one of `--replace-to` in one step. Used on
     /// Windows, where OTP's rename needs a third file.
-    #[arg(long = "replace-from", value_name = "PATH", requires = "replace_to", hide = true)]
+    #[arg(
+        long = "replace-from",
+        value_name = "PATH",
+        requires = "replace_to",
+        hide = true
+    )]
     replace_from: Option<std::path::PathBuf>,
 
     /// The file that `--replace-from` replaces.
-    #[arg(long = "replace-to", value_name = "PATH", requires = "replace_from", hide = true)]
+    #[arg(
+        long = "replace-to",
+        value_name = "PATH",
+        requires = "replace_from",
+        hide = true
+    )]
     replace_to: Option<std::path::PathBuf>,
 
     /// Run as a watchdog (Unix): end the processes named on stdin once stdin
