@@ -6,9 +6,29 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 
 **Coming from 0.9?** Follow [Upgrading from 0.9 to 0.10](https://github.com/jamesc/beamtalk/blob/v0.10.0/docs/beamtalk-upgrading.md) too. Most of the edits you need are described there.
 
+## On Windows, look for a lost source file first
+
+This is only about Windows, and only about a project whose workspace was killed while it saved, for example by a crash or a shutdown. **Do it before you start 0.9.0 or 0.10.0 again in that project, also for the steps below.**
+
+These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` when a `Workspace flush` was cut off, or in `native/` when saving a native module from the IDE was. In rare cases the source file itself is then missing, and that file can be its only copy. The next start of 0.9.0 or 0.10.0 deletes it once it is 2 minutes old.
+
+1. Look for such files, in PowerShell in the project's folder:
+
+   ```powershell
+   Get-ChildItem src, test, native -Recurse -Filter erl-*.tmp -ErrorAction SilentlyContinue
+   ```
+
+2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project. Also copy everything in `_build\flush-staging\`, and any file beside an `erl-*.tmp` whose name contains `.bt-staging.`. Do this before you start a workspace of any version or run `beamtalk clean --all`: a start, also of 0.11, deletes old staging files, and `clean --all` deletes `_build`.
+3. Find out which source file is missing. A staging file has its name in front: `Counter.bt.bt-staging.<number>….tmp` holds the newer text that was being saved to `Counter.bt`, and the `erl-*.tmp` holds the text from before that. Restore the file into the folder where the `erl-*.tmp` was: from the staging file, or from the `erl-*.tmp` if there is none.
+
+   A staging file's name doesn't include the folder, and older interruptions may have left more of them. So look at the class inside, and take the newest file that has the right class. The class in the `erl-*.tmp` also tells you the file's name if there is no staging file.
+4. If no source file is missing, compare the texts before you delete a copy. A file that you restored from git can be older than the copy.
+
+0.11 replaces a file in one step. It keeps an `erl-*.tmp` that may be the only copy, and names it in the workspace's log.
+
 ## The short version
 
-1. **Save your live edits, still with 0.10.0.** In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
+1. **Save your live edits, still with 0.10.0.** On Windows, [look for a lost source file](#on-windows-look-for-a-lost-source-file-first) before that. In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
 2. **Stop every workspace:** `beamtalk workspace list`, then `beamtalk workspace stop <id>` for each running one.
 3. **Install 0.11** ([Installation](beamtalk-installation.md)). If you unpack an archive yourself, as on Windows, delete the old folder first.
 4. **See everything that needs an edit:** `beamtalk check`. It goes through all files. `beamtalk build` stops at the first file with an error.
@@ -146,6 +166,10 @@ A registry version now means "at least this version, within the same series". A 
 ### `beamtalk publish` needs the registry
 
 It stops when it can't refresh the registry index. It used the cached copy before.
+
+### A package without `src/` that has git clones below it
+
+The `.bt` files of a git clone or worktree below such a package were compiled as part of it. They no longer are. To keep them in the package, move them to `src/` with the package's other sources, or add the clone as a submodule. In every package, `beamtalk lint .` now leaves out clones that have no `beamtalk.toml` of their own.
 
 ### `Result tryDo:` in an actor
 
