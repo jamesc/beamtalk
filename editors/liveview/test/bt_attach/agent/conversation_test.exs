@@ -246,6 +246,16 @@ defmodule BtAttach.Agent.ConversationTest do
     assert ["--resume", "session-1"] = started(dir)["argv"] |> Enum.drop(10) |> Enum.take(2)
   end
 
+  test "a session that Claude Code lost is not asked for again", %{server: server, tmp_dir: dir} do
+    answer(server, "one")
+    # Ends the program, so that the next question resumes the session.
+    assert last(answer(server, "exit")).kind == :error
+    File.write!(Path.join(dir, "forgotten"), "")
+    assert last(answer(server, "two")).text =~ "Your next question starts a new one."
+    assert last(answer(server, "three")).text == "You said: three"
+    refute "--resume" in started(dir)["argv"]
+  end
+
   test "nothing outlives the conversation or the runtime", %{server: server, tmp_dir: dir} do
     # A program that ignores a polite request to end.
     assert :ok = Conversation.ask(server, "hang")

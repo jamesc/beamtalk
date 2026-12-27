@@ -145,6 +145,13 @@ defmodule BtAttach.Agent.ClaudeTest do
           {"mcp__beamtalk__save_method",
            %{"class" => "Account", "selector" => "withdraw:", "side" => "instance"},
            "change method", "Account>>withdraw:"},
+          {"mcp__beamtalk__try_method",
+           %{"class" => "Account", "selector" => "open", "side" => "class"}, "try method",
+           "Account class>>open"},
+          # It has no `side` and works on the instance side.
+          {"mcp__beamtalk__remove_method",
+           %{"class" => "Account", "selector" => "open", "side" => "class"}, "remove method",
+           "Account>>open"},
           {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
           {"Glob", nil, "glob", ""}
