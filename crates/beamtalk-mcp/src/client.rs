@@ -1638,8 +1638,16 @@ mod tests {
         }
         let (port, cookie) = test_port_and_cookie()?;
         let dir = tempfile::tempdir()?;
-        for interrupt_on_disconnect in [true, false] {
-            let file = dir.path().join(format!("count-{interrupt_on_disconnect}"));
+        // Every way a tool of this server evaluates code: `evaluate`, with a trace,
+        // and `profile`, which the workspace runs in a job of its own.
+        for (how, interrupt_on_disconnect) in [
+            ("eval", true),
+            ("trace", true),
+            ("profile", true),
+            ("eval", false),
+        ] {
+            let case = format!("{how}, interrupt_on_disconnect: {interrupt_on_disconnect}");
+            let file = dir.path().join(format!("{how}-{interrupt_on_disconnect}"));
             // At most 10 s, so that the eval nobody stops ends by itself.
             let code = format!(
                 "1 to: 100 do: [:i | Erlang file write_file: {:?} with: i printString. \
@@ -1653,14 +1661,23 @@ mod tests {
             let client =
                 Arc::new(ReplClient::connect_with_resume(port, &cookie, None, None, terms).await?);
             let evaluating = Arc::clone(&client);
-            let eval = tokio::spawn(async move { evaluating.eval(&code).await });
+            let eval = tokio::spawn(async move {
+                match how {
+                    "profile" => evaluating.profile(&code, None).await,
+                    _ => {
+                        evaluating
+                            .evaluate_with_options(&code, how == "trace")
+                            .await
+                    }
+                }
+            });
             for _ in 0..100 {
                 if count(&file).await.is_some() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            assert!(count(&file).await.is_some(), "the eval never started");
+            assert!(count(&file).await.is_some(), "never started: {case}");
             // Not `eval.abort()`: a request that is dropped stops itself.
             client.close().await;
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1669,7 +1686,7 @@ mod tests {
             assert_eq!(
                 count(&file).await == after,
                 interrupt_on_disconnect,
-                "interrupt_on_disconnect: {interrupt_on_disconnect}"
+                "{case}"
             );
             eval.abort();
         }

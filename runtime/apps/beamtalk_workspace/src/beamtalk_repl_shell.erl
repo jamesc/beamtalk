@@ -100,6 +100,9 @@ bindings while sharing access to actors and loaded modules.
 %% `interrupt` can name it), or `undefined` for one that carries none.
 -define(RUNNING_ID_KEY, beamtalk_session_running_eval_id).
 
+%% The client a synchronous running eval belongs to (`sync_client/1`, BT-7277).
+-define(RUNNING_CLIENT_KEY, beamtalk_session_running_eval_client).
+
 %%% Public API
 
 -doc """
@@ -912,6 +915,7 @@ code_change(_OldVsn, State, _Extra) ->
     {noreply, {binary(), beamtalk_repl_state:state(), {pid(), reference(), term()} | undefined}}.
 start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
     put(?RUNNING_ID_KEY, RunningId),
+    put(?RUNNING_CLIENT_KEY, sync_client(Reply)),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
@@ -929,6 +933,20 @@ start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
             reply_eval(Reply, {eval_error, Err, <<>>, []}),
             {noreply, {SessionId, State, undefined}}
     end.
+
+%% The connection a synchronous eval belongs to: its caller, or the connection that
+%% started the caller as a request job (`beamtalk_repl_jobs`, e.g. of the `profile`
+%% op). Asked while the caller waits, as the job may end before its connection does.
+sync_client({Kind, _Subscriber}) when is_atom(Kind) ->
+    undefined;
+sync_client({Caller, _Tag}) when node(Caller) =:= node() ->
+    IsClient = lists:member(Caller, maps:values(maps:get(clients, lifecycle()))),
+    case IsClient orelse erlang:process_info(Caller, parent) of
+        {parent, Connection} -> Connection;
+        _ -> Caller
+    end;
+sync_client({Caller, _Tag}) ->
+    Caller.
 
 %% Refuse a request that arrived while an eval is running, in the shape its
 %% caller expects: `sync` (eval / eval_trace) and `codegen` are `gen_server` calls
@@ -1039,9 +1057,20 @@ leave_client(ClientPid, FullState) ->
 client_gone(ClientPid, FullState) ->
     #{interrupting := Interrupting} = L = lifecycle(),
     put(?LIFECYCLE_KEY, L#{interrupting => lists:delete(ClientPid, Interrupting)}),
-    case {lists:member(ClientPid, Interrupting), FullState} of
-        {true, {_, _, {_, _, {async, ClientPid}}}} -> interrupt_worker(FullState);
-        _ -> FullState
+    Asked = lists:member(ClientPid, Interrupting),
+    case FullState of
+        {_, _, {_, _, Reply}} when Asked ->
+            Client =
+                case Reply of
+                    {Kind, Subscriber} when Kind =:= async; Kind =:= async_trace -> Subscriber;
+                    _ -> get(?RUNNING_CLIENT_KEY)
+                end,
+            case Client of
+                ClientPid -> interrupt_worker(FullState);
+                _ -> FullState
+            end;
+        _ ->
+            FullState
     end.
 
 %% Kill the running eval, answer whoever waits for it and go on with the queue.

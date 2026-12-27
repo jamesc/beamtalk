@@ -106,6 +106,9 @@ fake_worker(Session) ->
     fake_worker(Session, self()).
 
 fake_worker(Session, Subscriber) ->
+    fake_worker(Session, Subscriber, async).
+
+fake_worker(Session, Subscriber, Kind) ->
     Worker = spawn(fun() ->
         receive
             stop -> ok
@@ -114,7 +117,7 @@ fake_worker(Session, Subscriber) ->
     %% Monitored from inside the shell, as a real eval worker is, so its death
     %% reaches the shell's `DOWN` clause.
     beamtalk_test_repl:inject_shell_worker(
-        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {async, Subscriber}
+        Session, Worker, fun(W) -> erlang:monitor(process, W) end, {Kind, Subscriber}
     ),
     Worker.
 
@@ -205,7 +208,7 @@ unjoined_session_keeps_detach_behaviour(_) ->
 a_gone_client_ends_only_its_own_eval_and_only_when_asked(_) ->
     {"interrupt_on_disconnect ends the eval of the client that asked, in a shared session too",
         fun() ->
-            Run = fun(Id, Asks, Runner, Leaver, Leave) ->
+            Run = fun(Id, Asks, Runner, Leaver, Leave, Kind) ->
                 S = new_session(Id),
                 Clients = #{agent => new_client(), person => new_client()},
                 [{ok, _} = beamtalk_repl_shell:join(S, C) || C <- maps:values(Clients)],
@@ -213,7 +216,7 @@ a_gone_client_ends_only_its_own_eval_and_only_when_asked(_) ->
                     ok = beamtalk_repl_shell:interrupt_on_disconnect(S, maps:get(agent, Clients))
                  || Asks
                 ],
-                W = fake_worker(S, maps:get(Runner, Clients)),
+                W = fake_worker(S, maps:get(Runner, Clients), Kind),
                 Leave(S, maps:get(Leaver, Clients)),
                 beamtalk_test_wait:until(fun() ->
                     beamtalk_repl_shell:connections(S) =:= {ok, 1}
@@ -225,11 +228,12 @@ a_gone_client_ends_only_its_own_eval_and_only_when_asked(_) ->
             end,
             Lost = fun(_, C) -> disconnect(C) end,
             Closed = fun(S, C) -> left = beamtalk_repl_shell:leave(S, C) end,
-            ?assertNot(Run(<<"j-5a">>, true, agent, agent, Lost)),
-            ?assertNot(Run(<<"j-5b">>, true, agent, agent, Closed)),
-            ?assert(Run(<<"j-5c">>, false, agent, agent, Lost)),
-            ?assert(Run(<<"j-5d">>, true, person, agent, Lost)),
-            ?assert(Run(<<"j-5e">>, true, person, person, Lost))
+            ?assertNot(Run(<<"j-5a">>, true, agent, agent, Lost, async)),
+            ?assertNot(Run(<<"j-5t">>, true, agent, agent, Lost, async_trace)),
+            ?assertNot(Run(<<"j-5b">>, true, agent, agent, Closed, async)),
+            ?assert(Run(<<"j-5c">>, false, agent, agent, Lost, async)),
+            ?assert(Run(<<"j-5d">>, true, person, agent, Lost, async)),
+            ?assert(Run(<<"j-5e">>, true, person, person, Lost, async))
         end}.
 
 busy_unjoined_session_refuses_second_eval(_) ->
