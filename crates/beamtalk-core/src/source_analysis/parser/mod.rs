@@ -62,17 +62,21 @@ use ecow::EcoString;
 
 // Submodules with additional impl blocks for Parser
 mod binary;
+mod bracket_table;
 mod declarations;
 mod depth_ledger;
 mod expressions;
 mod literals;
+mod lookahead_memo;
 mod methods;
 mod patterns;
 mod protocols;
 mod types;
 
+use bracket_table::BracketTable;
 use declarations::MethodHeaderMode;
 use depth_ledger::DepthLedger;
+use lookahead_memo::{Lookahead, LookaheadMemo, RunStep};
 use types::DoubleColonSkip;
 
 // Property-based tests (ADR 0011 Phase 2)
@@ -1250,21 +1254,22 @@ struct GroupScan {
     closed: bool,
 }
 
-/// Whether `closer` closes a group opened by `opener`.
-fn closes(opener: &TokenKind, closer: &TokenKind) -> bool {
-    matches!(
-        (opener, closer),
-        (
-            TokenKind::LeftParen | TokenKind::ListOpen,
-            TokenKind::RightParen
-        ) | (
-            TokenKind::LeftBracket | TokenKind::ArrayOpen,
-            TokenKind::RightBracket
-        ) | (
-            TokenKind::LeftBrace | TokenKind::MapOpen,
-            TokenKind::RightBrace
-        ) | (TokenKind::LtLt, TokenKind::GtGt)
-    )
+/// The tokens that close a group.
+const CLOSERS: [TokenKind; 4] = [
+    TokenKind::RightParen,
+    TokenKind::RightBracket,
+    TokenKind::RightBrace,
+    TokenKind::GtGt,
+];
+
+/// The index in [`CLOSERS`] of the closer of a group that `opener` opens.
+fn closer_index(opener: &TokenKind) -> usize {
+    match opener {
+        TokenKind::LeftParen | TokenKind::ListOpen => 0,
+        TokenKind::LeftBracket | TokenKind::ArrayOpen => 1,
+        TokenKind::LeftBrace | TokenKind::MapOpen => 2,
+        _ => 3,
+    }
 }
 
 /// Whether a token of `kind` can end an operand, so a `<<` after it
@@ -1378,6 +1383,15 @@ pub(super) struct Parser {
     /// Current recursion depth of the type-annotation lookahead skippers,
     /// which take `&self` (see `skip_type_operand`).
     pub(super) lookahead_depth: std::cell::Cell<usize>,
+    /// The answers of the lookaheads so far ([`Self::remembered`]).
+    lookaheads: LookaheadMemo,
+    /// Where the brackets of [`Self::tokens`] close, once a lookahead asked
+    /// ([`Self::brackets`]).
+    brackets: std::cell::OnceCell<BracketTable>,
+    /// How many tokens the parser has looked at or consumed, so tests can hold
+    /// it to a constant number per token (BT-7257).
+    #[cfg(test)]
+    steps: std::cell::Cell<usize>,
     /// Indices of tokens whose leading trivia contains at least one `DocComment`.
     ///
     /// Pre-scanned in `Parser::new`. Entries are removed as doc comments are
@@ -1516,6 +1530,10 @@ impl Parser {
             expression_depths: DepthLedger::default(),
             type_depths: DepthLedger::default(),
             lookahead_depth: std::cell::Cell::new(0),
+            lookaheads: LookaheadMemo::default(),
+            brackets: std::cell::OnceCell::new(),
+            #[cfg(test)]
+            steps: std::cell::Cell::new(0),
             unattached_doc_comment_indices,
             attached_doc_comment_positions: None,
             pipeline_sends: Vec::new(),
@@ -1569,6 +1587,7 @@ impl Parser {
     /// post-advance lookups (e.g., `collect_trailing_comment`) but its kind
     /// becomes `Eof`.
     pub(super) fn advance(&mut self) -> Token {
+        self.count_step();
         if self.is_at_end() {
             // At end of input — return the current Eof token.
             // We cannot look back at tokens[current-1] because take_kind()
@@ -2165,6 +2184,12 @@ impl Parser {
         stop_at_outer_closer: bool,
         limit: usize,
     ) -> GroupScan {
+        // How many groups in `open` each closer could close: one that closes
+        // none is passed without searching the whole stack for it (BT-7257).
+        let mut closable = [0usize; CLOSERS.len()];
+        for opener in &open {
+            closable[closer_index(opener)] += 1;
+        }
         let mut previous_is_operand = false;
         let mut tokens = 0;
         loop {
@@ -2186,9 +2211,14 @@ impl Parser {
                 return unclosed;
             }
             if kind.is_opening_bracket() || (*kind == TokenKind::LtLt && !previous_is_operand) {
+                closable[closer_index(kind)] += 1;
                 open.push(kind.clone());
-            } else if (kind.is_closing_bracket() || *kind == TokenKind::GtGt)
-                && let Some(at) = open.iter().rposition(|opener| closes(opener, kind))
+            } else if let Some(closer) = CLOSERS.iter().position(|closer| closer == kind)
+                && closable[closer] > 0
+                && let Some(at) = open.iter().rposition(|opener| {
+                    self.count_step();
+                    closer_index(opener) == closer
+                })
             {
                 if at == 0 && stop_at_outer_closer {
                     return GroupScan {
@@ -2196,7 +2226,9 @@ impl Parser {
                         closed: true,
                     };
                 }
-                open.truncate(at);
+                for closed in open.drain(at..) {
+                    closable[closer_index(&closed)] -= 1;
+                }
             }
             tokens += 1;
             if open.is_empty() {
@@ -2493,10 +2525,11 @@ impl Parser {
         if self.is_at_end() || self.current_token().indentation_after_newline() == Some(0) {
             return false;
         }
-        let next = &mut self.tokens[self.current];
-        let mut trivia = carried;
-        trivia.extend_from_slice(next.leading_trivia());
-        next.set_leading_trivia(trivia);
+        self.edit_current_trivia(|next| {
+            let mut trivia = carried;
+            trivia.extend_from_slice(next.leading_trivia());
+            next.set_leading_trivia(trivia);
+        });
         // A doc comment moved with the trivia is now the next token's to
         // attach (or to be warned about as unattached).
         if self.unattached_doc_comment_indices.remove(&error_idx) {
@@ -2921,48 +2954,58 @@ impl Parser {
     /// - `keyword: param : Type =>` (typed via separate `Colon` token)
     /// - `keyword: param : Type | Type =>` (union type)
     /// - Any of the above followed by `-> ReturnType =>`
-    pub(super) fn is_keyword_method_params_at(&self, start_offset: usize) -> bool {
-        let mut offset = start_offset;
+    ///
+    /// Asked at each line of a run of keyword parts, so what follows a part is
+    /// remembered, rather than read again from each line above it (BT-7257).
+    pub(super) fn is_keyword_method_params_at(&self, offset: usize) -> bool {
+        self.remembered_run(Lookahead::KeywordParams, offset, |part| {
+            self.keyword_param_part_at(part)
+        })
+        .is_some()
+    }
 
-        loop {
-            // Expect keyword selector part
-            if !matches!(self.peek_at(offset), Some(TokenKind::Keyword(_))) {
-                return false;
+    /// One `keyword: param` part of [`Self::is_keyword_method_params_at`], at
+    /// `offset`.
+    fn keyword_param_part_at(&self, mut offset: usize) -> RunStep {
+        const NOT_A_HEADER: RunStep = RunStep::End(None);
+        // Expect keyword selector part
+        if !matches!(self.peek_at(offset), Some(TokenKind::Keyword(_))) {
+            return NOT_A_HEADER;
+        }
+        offset += 1;
+
+        if let Some(TokenKind::Keyword(_)) = self.peek_at(offset) {
+            // Typed parameter written as `paramName: Type`, where
+            // `paramName:` is lexed as a Keyword token followed by an
+            // Identifier (the type).
+            match self.skip_type_name_at(offset + 1) {
+                Some(after) => offset = after,
+                None => return NOT_A_HEADER,
+            }
+        } else {
+            // Expect parameter name (untyped or `param : Type` form)
+            if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
+                return NOT_A_HEADER;
             }
             offset += 1;
-
-            if let Some(TokenKind::Keyword(_)) = self.peek_at(offset) {
-                // Typed parameter written as `paramName: Type`, where
-                // `paramName:` is lexed as a Keyword token followed by an
-                // Identifier (the type).
+            // Optional `:: Type (| Type)*` annotation on this parameter
+            if let DoubleColonSkip::Valid(after) | DoubleColonSkip::Malformed(after) =
+                self.skip_double_colon_type(offset)
+            {
+                offset = after;
+            }
+            // Typed parameter: `paramName : Type`
+            if matches!(self.peek_at(offset), Some(TokenKind::Colon)) {
                 match self.skip_type_name_at(offset + 1) {
                     Some(after) => offset = after,
-                    None => return false,
-                }
-            } else {
-                // Expect parameter name (untyped or `param : Type` form)
-                if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
-                    return false;
-                }
-                offset += 1;
-                // Optional `:: Type (| Type)*` annotation on this parameter
-                if let DoubleColonSkip::Valid(after) | DoubleColonSkip::Malformed(after) =
-                    self.skip_double_colon_type(offset)
-                {
-                    offset = after;
-                }
-                // Typed parameter: `paramName : Type`
-                if matches!(self.peek_at(offset), Some(TokenKind::Colon)) {
-                    match self.skip_type_name_at(offset + 1) {
-                        Some(after) => offset = after,
-                        None => return false,
-                    }
+                    None => return NOT_A_HEADER,
                 }
             }
+        }
 
-            if let Some(is_header) = self.keyword_params_end_at(offset) {
-                return is_header;
-            }
+        match self.keyword_params_end_at(offset) {
+            Some(is_header) => RunStep::End(is_header.then_some(offset)),
+            None => RunStep::Next(offset),
         }
     }
 
@@ -3005,6 +3048,7 @@ impl Parser {
 
     /// Peeks at a token at the given offset from current position.
     pub(super) fn peek_at(&self, offset: usize) -> Option<&TokenKind> {
+        self.count_step();
         self.tokens.get(self.current + offset).map(Token::kind)
     }
 
@@ -3012,7 +3056,16 @@ impl Parser {
     /// lookahead helpers can query `has_leading_newline()` on a non-current
     /// token.
     pub(super) fn peek_token_at(&self, offset: usize) -> Option<&Token> {
+        self.count_step();
         self.tokens.get(self.current + offset)
+    }
+
+    /// Counts one token looked at, compared or consumed, in tests ([`Self::steps`]).
+    #[inline]
+    #[cfg_attr(not(test), allow(clippy::unused_self))] // the counter is test-only
+    fn count_step(&self) {
+        #[cfg(test)]
+        self.steps.set(self.steps.get() + 1);
     }
 
     /// ADR 0136: at a leading `{`, decides between a tuple destructure

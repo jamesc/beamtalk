@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7257 seed: type arguments and shapes left open, one inside the other.
+
+Object subclass: Foo
+  a: x :: T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(
+  b -> #{
+  c: x
+  c: x :: #{
+  c: x
+  c: x :: #{ => 1

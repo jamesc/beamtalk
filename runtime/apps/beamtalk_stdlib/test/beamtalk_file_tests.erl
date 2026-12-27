@@ -2859,13 +2859,12 @@ write_new_and_set_mode_permission_denied_test() ->
                 ?assertEqual(permission_denied, ok_or_kind(Create(<<Locked/binary, "/x">>)))
              || Create <- creators()
             ],
-            %% A file of root's. Not `/`: macOS mounts the system volume
-            %% read-only. Its own mode, so that nothing changes if it were allowed.
-            Theirs = <<"/etc/hosts">>,
-            ?assertEqual(
-                permission_denied, ok_or_kind(beamtalk_file:setMode(Theirs, mode_of(Theirs)))
-            ),
+            Inside = <<Locked/binary, "/inside">>,
+            ok = file:change_mode(Locked, 8#700),
+            ok = file:write_file(Inside, <<"x">>),
             ok = file:change_mode(Locked, 8#000),
+            %% A file of another user answers `eperm`: `set_mode_error/3` below.
+            ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:setMode(Inside, 8#600))),
             ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:syncDirectory(Locked))),
             ok = file:change_mode(Locked, 8#700)
         end).
@@ -2983,6 +2982,10 @@ a_read_only_file_system_is_named_in_the_error_test() ->
             error_of(Result)
         )
      || Result <- [
+            beamtalk_result:from_tagged_tuple(
+                {error, beamtalk_file:file_error('mkdirAll:', #{}, erofs, [], <<"A default">>)}
+            ),
+            beamtalk_file:hard_link_error({unix, linux}, 'makeLink:to:', <<"p">>, <<"t">>, erofs),
             beamtalk_file:set_mode_error('setMode:mode:', <<"p">>, erofs),
             beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, erofs),
             beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, {chmod, erofs})

@@ -38,7 +38,8 @@ A run can fail in several jobs. Triage each failed job separately.
    Quote it exactly in the issue. Beware unrelated noise (cache warnings, deprecation notices).
 2. Reproduce it on the checked-out commit with the narrowest command. For a fuzz artifact:
    `cargo +nightly-2026-11-10 fuzz run <target> triage/artifacts/<dir>/<file>` (`cargo fuzz tmin` to
-   minimise). If it does not reproduce, say so; that itself is a finding (flaky, nondeterministic,
+   minimise). For a `timeout-*` artifact append `-- -timeout=60` to either command: without it
+   libFuzzer reports a hang only after 1200 s. If it does not reproduce, say so; that itself is a finding (flaky, nondeterministic,
    input-dependent or already fixed).
 3. Classify it as exactly one of:
    - **codegen/analysis bug**: valid input that panics or produces invalid output (the real
