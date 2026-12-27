@@ -72,7 +72,8 @@ row (`update`, a removal) replaces or erases one.
 ## Without the runtime
 
 Test suites define classes without the runtime's supervision tree. The request then runs in
-the caller.
+the caller, which also creates and owns the class tables that do not exist yet
+(`ensure_tables/0`).
 
 Embedded boot (`-mode embedded`) is not supported: it loads every module before the runtime has
 created the tables that their `-on_load` writes to. Releases use `-mode interactive`.
@@ -331,6 +332,14 @@ init([]) ->
     ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 
+%% The process that calls this owns each table it creates here. In the runtime that is the
+%% registrar, and `beamtalk_ets_heir` inherits the tables when it ends. Without the runtime it is
+%% whoever changes a class (`call_missing/1`), and there is no heir: the tables go when that
+%% process ends, and starting the runtime in between does not help, because only the owner can
+%% set the heir (`beamtalk_ets_heir:ensure_shared_table/2`). Every later change of a class then
+%% fails. So start the runtime before the first change of a class. A test suite that does
+%% without it calls `beamtalk_test_boot:registry/0` first, whose processes stay; a table added
+%% here is added to its list too.
 -spec ensure_tables() -> ok.
 ensure_tables() ->
     ok = beamtalk_class_metadata:new(),

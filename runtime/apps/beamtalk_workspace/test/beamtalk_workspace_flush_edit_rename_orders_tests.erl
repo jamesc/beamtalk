@@ -5,10 +5,12 @@
 
 -moduledoc """
 Every short sequence of method edits and renames that `Workspace flush` can find pending
-(BT-6910, ADR 0082, ADR 0114). `beamtalk_workspace_flush_renamed_edits_tests` has the single
-cases. They are two modules so that two node groups share the work: a module's name decides
-its group (`eunit-isolation.escript`), and these two are apart in three groups (macOS) and in
-four (`test-runtime`), which a rename can change (BT-6978).
+of one class (BT-6910, ADR 0082, ADR 0114). `beamtalk_workspace_flush_two_class_orders_tests`
+has those of two classes that use each other, and `beamtalk_workspace_flush_renamed_edits_tests`
+the single cases. They are modules of their own so that node groups share the work and none comes
+near the time limit of a module: a module's name decides its group (`eunit-isolation.escript`).
+This one is apart from each of the other two in three groups (macOS) and in four
+(`test-runtime`), which a rename can change (BT-6978).
 
 `sequences/1` generates every valid sequence of adding, patching, removing and
 renaming over two method names, and of renaming the class once (three steps on the
@@ -21,8 +23,8 @@ and must keep the rules `beamtalk_workspace_flush_renamed_edits_tests` lists.
 
 -import(beamtalk_workspace_flush_test_helpers, [
     accounted/1,
-    eval/1,
     fixture/1,
+    follow_advice/1,
     in_steps/0,
     load/2,
     methods/2,
@@ -40,8 +42,7 @@ edit_rename_orders_test_() ->
         fun same_text_both_ways/1,
         fun one_of_two_renames_written/1,
         fun conflicts_say_what_works/1,
-        fun edit_that_waits_for_another_rename/1,
-        fun two_classes_say_what_works/1
+        fun edit_that_waits_for_another_rename/1
     ]).
 
 %% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
@@ -135,91 +136,6 @@ edit_that_waits_for_another_rename(#{project := Project}) ->
             beamtalk_workspace_flush:flush_kinds(['remove-method', 'rename-method'], true)
     end}.
 
-%% Every order of a class rename and a method rename in each of a class and its subclass, which use
-%% each other: a
-%% rename changes the file of the other class too. The edit is a new method, or `xx`, which the
-%% rename of the subclass changes.
-two_classes_say_what_works(Ctx) ->
-    Steps = [{class, 1}, {class, 2}, {method, 1}, {method, 2}],
-    [
-        {sequence_name([A, B, Edit, C, D, {start, Start}]), fun() ->
-            two_classes_case(Ctx, [A, B, {Edit, 1}, C, D], Start)
-        end}
-     || A <- Steps,
-        B <- Steps -- [A],
-        C <- Steps -- [A, B],
-        [D] <- [Steps -- [A, B, C]],
-        {Edit, Start} <- [{zz, all}, {xx, all}, {zz, last_class}]
-    ].
-
-%% The first flush is of everything, or of the class that was renamed last.
-two_classes_case(#{project := Project}, Order, Start) ->
-    beamtalk_workspace_changelog:clear(),
-    Id = beamtalk_test_unique:id(),
-    Names = {"One" ++ Id, "Two" ++ Id},
-    {First, Second} = Names,
-    Load = fun(Class, Super, Methods) ->
-        Text = text(Class, instance, Methods),
-        load(
-            filename:join(Project, Class ++ ".bt"),
-            iolist_to_binary(string:replace(Text, "Value subclass:", [Super, " subclass:"]))
-        )
-    end,
-    Load(First, "Value", [{"aa", "1"}]),
-    Load(Second, First, [{"yy", "self aa"}, {"cc", "2"}]),
-    Load(First, "Value", [{"xx", Second ++ " new yy"}, {"aa", "1"}]),
-    _ = lists:foldl(
-        fun({What, N}, Now) ->
-            Class = element(N, Now),
-            case What of
-                class ->
-                    rename_class(Class, "New" ++ Class),
-                    setelement(N, Now, "New" ++ Class);
-                method ->
-                    {Old, New} = element(N, {{aa, bbb}, {cc, ddd}}),
-                    step(Class, instance, {rename, Old, New}, 0),
-                    Now;
-                Selector ->
-                    step(Class, instance, {save, Selector}, 5),
-                    Now
-            end
-        end,
-        Names,
-        Order
-    ),
-    News = {"New" ++ First, "New" ++ Second},
-    follow_advice(
-        case Start of
-            all -> all;
-            last_class -> element(lists:last([N || {class, N} <- Order]), News)
-        end
-    ),
-    follow_advice(all),
-    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    {One, Two} = News,
-    Answers = fun() ->
-        [eval([Send]) || Send <- [One ++ " new xx", Two ++ " new yy", Two ++ " new xx"]]
-    end,
-    {Expected, Selectors} =
-        case lists:keymember(xx, 1, Order) of
-            true -> {[5, 1, 5], [bbb, xx]};
-            false -> {[1, 1, 1], [bbb, xx, zz]}
-        end,
-    ?assertEqual(Expected, Answers()),
-    [
-        begin
-            Path = filename:join(Project, Class ++ ".bt"),
-            {ok, Text} = file:read_file(Path),
-            load(Path, Text)
-        end
-     || Class <- [One, Two]
-    ],
-    ?assertEqual(Expected, Answers()),
-    [
-        ?assertEqual(Has, lists:sort([M || {M, _} <- methods(Class, instance)]))
-     || {Class, Has} <- [{One, Selectors}, {Two, [ddd, yy]}]
-    ].
-
 advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
     beamtalk_workspace_changelog:clear(),
     First = "Advice" ++ U ++ "x" ++ beamtalk_test_unique:id(),
@@ -253,38 +169,6 @@ advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
     {ok, Text} = file:read_file(Path),
     load(Path, Text),
     ?assertEqual(Live, methods(Class, Side)).
-
-%% Flush what `Filter` takes, and what the conflict says, in turns until there is none.
-follow_advice(Filter) ->
-    Command =
-        case Filter of
-            all ->
-                "Workspace flushIncludingDestructive";
-            _ ->
-                lists:flatten(
-                    io_lib:format("Workspace flush: #'~ts' confirmDestructive: true", [Filter])
-                )
-        end,
-    follow_advice(Command, Command, 9, []).
-
-follow_advice(_Command, _All, 0, Done) ->
-    error({advice_does_not_help, lists:reverse(Done)});
-follow_advice(Command, All, Tries, Done) ->
-    #{conflicts := Conflicts} = eval(Command),
-    case Conflicts of
-        [] when Command =:= All ->
-            ok;
-        [] ->
-            follow_advice(All, All, Tries - 1, [Command | Done]);
-        [#{detail := {beamtalk_string, Detail}} | _] ->
-            follow_advice(advice(Detail), All, Tries - 1, [{Command, Detail} | Done])
-    end.
-
-%% The command that the text of a conflict gives.
-advice(Detail) ->
-    {{match, [Command]}, _} =
-        {re:run(Detail, "`(Workspace [^`]*)`", [{capture, all_but_first, list}]), Detail},
-    Command.
 
 two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
     beamtalk_workspace_changelog:clear(),
