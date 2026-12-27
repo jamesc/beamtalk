@@ -592,6 +592,8 @@ load_binary_retrying(ModuleName, LoadPath, Binary, Deadline0, Retries, Classes) 
             true -> describe_holders(ModuleName);
             false -> []
         end,
+    %% BT-7286: a session whose evaluation this ends says why.
+    ok = note_ending(ModuleName, Classes, Holders),
     Result = code:load_binary(ModuleName, LoadPath, Binary),
     ok = report_ended(ModuleName, Classes, Holders),
     case Result of
@@ -709,7 +711,11 @@ function_in(ModuleName, Pid) ->
 %% can't be told from one the load ended, and is named too.
 -spec report_ended(atom(), [map()], [holder()]) -> ok.
 report_ended(ModuleName, Classes, Holders) ->
-    case [Holder || #{pid := Pid} = Holder <- Holders, not is_process_alive(Pid)] of
+    {Survivors, AllEnded} = lists:partition(
+        fun(#{pid := Pid}) -> is_process_alive(Pid) end, Holders
+    ),
+    ok = beamtalk_eval_module_pool:forget_ending([Pid || #{pid := Pid} <- Survivors]),
+    case AllEnded of
         [] ->
             ok;
         Ended ->
@@ -721,6 +727,19 @@ report_ended(ModuleName, Classes, Holders) ->
                 {warning, ended_text(ModuleName, Classes, Ended)}
             )
     end.
+
+-spec note_ending(atom(), [map()], [holder()]) -> ok.
+note_ending(_ModuleName, _Classes, []) ->
+    ok;
+note_ending(ModuleName, Classes, Holders) ->
+    beamtalk_eval_module_pool:note_ending(
+        [Pid || #{pid := Pid} <- Holders],
+        iolist_to_binary([
+            <<"Evaluation was ended by a load of ">>,
+            classes_text(ModuleName, Classes),
+            <<": it still ran code from before the previous load">>
+        ])
+    ).
 
 -spec ended_text(atom(), [map()], [holder(), ...]) -> binary().
 ended_text(ModuleName, Classes, Ended) ->

@@ -1575,27 +1575,18 @@ native_call_erlang_error_is_still_classified_test() ->
     ).
 
 native_call_block_error_from_repl_eval_module_is_unchanged_test() ->
-    %% REPL and inspector code compiles to `beamtalk_repl_eval_<N>` /
-    %% `beamtalk_inspector_eval_<N>`, not `bt@…`; it is Beamtalk code too.
-    lists:foreach(
-        fun(Name) ->
-            Mod = load_bt_raiser(Name),
-            try
-                Block = fun(_) -> Mod:boom(badarith) end,
-                ?assertError(
-                    badarith,
-                    beamtalk_erlang_proxy:native_call(lists, foreach, [Block, [1]], {'X', 'y:'})
-                )
-            after
-                unload_bt_raiser(Mod)
-            end
-        end,
-        %% Built by the same functions `beamtalk_repl_eval` names its modules with.
-        [
-            beamtalk_module_name:repl_eval_module(4055),
-            beamtalk_module_name:inspector_eval_module(4055)
-        ]
-    ).
+    %% REPL and inspector code compiles to `beamtalk_repl_eval_<N>`, not `bt@…`;
+    %% it is Beamtalk code too.
+    Mod = load_bt_raiser(beamtalk_module_name:repl_eval_module(4055)),
+    try
+        Block = fun(_) -> Mod:boom(badarith) end,
+        ?assertError(
+            badarith,
+            beamtalk_erlang_proxy:native_call(lists, foreach, [Block, [1]], {'X', 'y:'})
+        )
+    after
+        unload_bt_raiser(Mod)
+    end.
 
 native_call_badarg_with_fun_arg_is_not_retried_test() ->
     %% Even when the stack shows no Beamtalk frame, a call that was passed a fun

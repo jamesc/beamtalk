@@ -147,14 +147,11 @@ snake_to_class_unknown_atom_test() ->
 %% BT-4055: eval module names and compiled-code detection share one rule.
 eval_module_names_are_compiled_beamtalk_modules_test() ->
     ?assertEqual('beamtalk_repl_eval_7', beamtalk_module_name:repl_eval_module(7)),
-    ?assertEqual('beamtalk_inspector_eval_9', beamtalk_module_name:inspector_eval_module(9)),
+    ?assertEqual({ok, 7}, beamtalk_module_name:repl_eval_index('beamtalk_repl_eval_7')),
+    ?assertEqual(error, beamtalk_module_name:repl_eval_index(beamtalk_repl_eval_tests)),
+    ?assertEqual(error, beamtalk_module_name:repl_eval_index('bt@stdlib@list')),
     ?assert(
         beamtalk_module_name:is_compiled_beamtalk_module(beamtalk_module_name:repl_eval_module(7))
-    ),
-    ?assert(
-        beamtalk_module_name:is_compiled_beamtalk_module(
-            beamtalk_module_name:inspector_eval_module(9)
-        )
     ),
     ?assert(beamtalk_module_name:is_compiled_beamtalk_module('bt@stdlib@list')),
     ?assertNot(beamtalk_module_name:is_compiled_beamtalk_module(beamtalk_repl_eval)),
