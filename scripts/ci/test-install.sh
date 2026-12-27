@@ -270,7 +270,10 @@ for no_links in "" 1; do
         old_install "$P"
         rm -f "$T/loop.missing"
         while :; do
-            [ -e "$P/bin/beamtalk" ] && [ -e "$P/bin/beamtalk-exec" ] || echo missing >> "$T/loop.missing"
+            # The link itself first: on macOS, following a link that is being replaced
+            # fails for an instant (EINVAL), though its name is always there.
+            [ -e "$P/bin/beamtalk" ] || echo beamtalk >> "$T/loop.missing"
+            [ -L "$P/bin/beamtalk-exec" ] || [ -e "$P/bin/beamtalk-exec" ] || echo beamtalk-exec >> "$T/loop.missing"
         done & LOOP=$!
         NO_LINKS="$no_links" FAIL_UNIT="$unit" look_install "$P"; rc=$?
         kill "$LOOP"; wait "$LOOP" 2>/dev/null
@@ -279,7 +282,7 @@ for no_links in "" 1; do
             [ -s "$T/look.looks" ] && [ ! -e "$T/look.missing" ] && [ ! -e "$T/loop.missing" ] \
             && no_entries "$P" .beamtalk-old
         status=$?
-        [ $status -eq 0 ] || cat "$T/out" "$T/look.missing" 2>/dev/null
+        [ $status -eq 0 ] || cat "$T/out" "$T/look.missing" "$T/loop.missing" 2>/dev/null
         check "no program is missing during $during${no_links:+ (no hard links)}" $status
     done
 done
