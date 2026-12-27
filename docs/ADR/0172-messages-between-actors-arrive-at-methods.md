@@ -162,7 +162,7 @@ What holds for all four:
 - **Nothing for you to keep.** The runtime remembers what the actor waits for (§7), through reloads and state migrations. A slot for the handle is only needed to cancel.
 - **Unknown when it arrives:** an error in the log, and the actor carries on (§5).
 
-`after:`, `watch:then:` and `ask:then:` are only for `self`, in the actor's own process, as `continueWith:` is. From another process, such as a timer's block, they raise a structured error. So does `cancel` there: only the actor can reach its own table. They work in a `Server` too, and its `handleInfo:` never sees them. A `native:` actor has its own Erlang module and can't use them, but it can be asked and watched.
+`after:`, `watch:then:` and `ask:then:` are only for `self`, in the actor's own process, as `continueWith:` is. From another process, such as a timer's block, they raise a structured error. So does `cancel` there: only the actor can reach its own table. They work in a `Server` too, beside its own `handleInfo:` (§7). A `native:` actor has its own Erlang module and can't use them, but it can be asked and watched.
 
 ### 2. `after:` and `ask:then:` are forms, not objects
 
@@ -179,6 +179,7 @@ When it is the form: the receiver is literally `self`, in an instance method (or
 | `(worker after: 500) look`, or by `perform:` | an ordinary send to a method that raises: *"only for `self`"* |
 | Order | the time or the actor first, then the arguments, all now. Only the message is later |
 | A computed name | `(self after: ms) perform: name`. The runtime checks the name when the timer is set, and sends `name`, not `perform:` |
+| `self after: 500 \|> look` | the same form: `\|>` builds the same sends. The formatter leaves it as written |
 | REPL, script, class side | no actor there. Use `Timer after:do:`, or a sync send |
 
 Some messages never go through the mailbox, so they can't be sent later or asked for: `kill`, `pid`, `monitor`, `onExit:`, `isAlive`, `class`, `respondsTo:` and their like. The compiler refuses them where it can see them, and the runtime always, as `PendingCall` does today. `after:` allows `stop`, but not `continueWith:` or `deferReply`.
@@ -236,7 +237,7 @@ We built this as a prototype on a plain `Actor` and ran it:
 | Receiver is written in Erlang, answering at once or by `gen_server:reply/2` | works |
 | Receiver calls the asker back, sync | works, no deadlock |
 | Receiver answers and then stops, 50 times | 50 answers, nothing else |
-| Receiver answers twice (possible in Erlang) | the second is dropped |
+| Receiver answers twice (possible in Erlang) | the method runs once. A plain `Actor` ignores the second answer, a `Server` gets it in `handleInfo:` |
 | Receiver killed, or dead before the question | one `Result error:` |
 | `cancel` while waiting, with the answer or the death notice in the mailbox | nothing arrives |
 | Another node: answers, answers twice, stops, dies, cut off, not there | one message each |
@@ -273,7 +274,7 @@ Against it, and it weighs:
 - **For what the actor set up itself, the first reason doesn't hold.** It is the sender. If `reviewed:` is gone, nobody handles the answer, and the actor may wait for ever. A crash would start it afresh. So a reload that removes a method which something waits for has to warn at once. The runtime knows what waits, so it can.
 - What is left are receivers whose class the compiler doesn't know. There the log line is all. `beamtalk test` should therefore fail a test during which an unknown cast was logged, unless the test expects it.
 
-It costs nothing on the normal path: it is decided where a failed cast is handled today. An unknown message comes back there in another shape than an error raised inside a method, so the two can't be mixed up. `continueWith:` uses the same code and needs a branch of its own.
+It costs nothing on the normal path: it is decided where a failed cast is handled today. What counts is the error itself: `does_not_understand`, for the very selector that was sent, and not raised inside a method. Two cases need care, and a test each. `worker perform: name!` counts as a cast of `name`. And a block that leaves through `^` also comes back at that place, but is not an unknown message. `continueWith:` uses the same code and needs a branch of its own.
 
 This amends ADR 0134, which lets every error in a cast crash, this one included.
 
@@ -295,11 +296,12 @@ The reverse is a trap today: **`aPid news: x!` does nothing, without a word.** T
 | Kind | What is sent | Entry in the table |
 |---|---|---|
 | Later | `erlang:send_after/3` to itself: a reference and the selector | reference → selector, arguments |
-| It has ended | `erlang:monitor/2`; the notice is Erlang's own `'DOWN'` | reference → selector, actor |
-| The answer | `gen_server:send_request/4`, which takes a label for each question | selector, extra arguments, what was asked |
+| It has ended | `erlang:monitor/3` with its `tag` option: the notice carries our mark and the selector in place of `'DOWN'` | reference → selector, actor |
+| The answer | `gen_server:send_request/2`; the question goes into a request collection with a label (`reqids_add/3`) | the label: selector, extra arguments, what was asked |
 
-- **When a message comes,** its entry is taken out and the class's own `handle_cast/2` is called directly. No entry means it was cancelled or came twice, and it is dropped.
-- **To cancel** is to take the entry out. So it is exact, also for a message that is on its way.
+- **When a message comes,** its entry is taken out and the class's own `handle_cast/2` is called directly.
+- **When there is no entry:** a timer's message or a notice with our mark is dropped. An answer can't be told from one that belongs to a `Server`'s old `PendingCall`, so it goes on to `handleInfo:`, as today. So does a plain `'DOWN'`, which comes from the actor's own `monitor`.
+- **To cancel** takes the entry out, and also ends what was set up: the timer is stopped; a watch ends with `demonitor(Ref, [flush])`; a question with `gen_server:receive_response(Id, 0)`, as `PendingCall` does today. The last two also remove a message that is already in the mailbox.
 - **Nothing is left behind.** Each entry has a message that will come: a timer always fires, a monitor always ends. The table goes with the process.
 - It survives reloads, migrations and hibernation, because it is not in the state.
 - Your extra arguments never leave the actor.
@@ -307,7 +309,11 @@ The reverse is a trap today: **`aPid news: x!` does nothing, without a word.** T
 
 What `cancel` answers: `true` if the message will not come because of this call; `false` if it has come already or was cancelled before. `isActive` answers whether it is still to come.
 
-**Costs and secrets.** The table shows in crash reports and in `status`, so it has to be redacted there, by the selector of each entry, as the steps of `continueWith:` are. A death notice can carry values in its reason; the table says which selector it is for. Answers are hidden already. Cancelling one question is a look through the open questions of that actor, usually a few.
+**Secrets.** Crash reports and Beamtalk's own views (`status`, the inspector) hide the arguments in the table by the selector of each entry, as they do for the steps of `continueWith:`. A death notice can carry values in its reason. It has the selector in its mark, so it can be hidden also if the method that handles it crashes. Answers are hidden already.
+
+**Not covered:** `sys:get_status/1` and `process_info/2`. They show the process dictionary as it is, and OTP offers no way to change that. `sys:get_status/1` does hide secret slots, so an extra argument is less safe than a slot. Pass a key, not a secret.
+
+**The warning at a reload** has to ask every live actor of the class. The selectors that something waits for are kept under a key of their own, so that no argument is copied to another process.
 
 **Traces.** A question carries the trace of its sender, as a sync send does. A timer carries neither a trace nor the session's author: one that sets itself again would carry them for ever.
 
@@ -505,7 +511,7 @@ Building in that order is right, deciding in that order is not. `after:send:` wo
 An object with `doesNotUnderstand:args:`. No work in the compiler. But it answers what every object understands (`printString`, `class`, `=:=`) itself, in silence, and it can be kept in a slot and used later from another process.
 
 ### No table: the message carries its destination
-OTP lets a question carry a tag with something behind its reference, and the receiver sends it back. A monitor can carry one too. We built this first, and it works without any record. We dropped it: the tag isn't in OTP's manual, your extra arguments would travel to the receiver and into its logs, a second answer could run the method twice, and cancelling has to search the mailbox.
+OTP lets a question carry a tag with something behind its reference, and the receiver sends it back. A monitor can carry one too. We built this first, and it works without any record. We dropped it: the tag isn't in OTP's manual, your extra arguments would travel to the receiver and into its logs, a second answer could run the method twice, and cancelling a timer has to search the mailbox.
 
 ### A timer as an ordinary cast sent later
 It works on today's runtime without a change. But cancelling has to search the mailbox, and the log couldn't say that it was a timer. With the table, one rule covers all kinds.
@@ -531,7 +537,7 @@ No new class. But then every class has to know that `#noproc` means "had ended b
 ### Negative
 - Two forms that the compiler has to know, and people have to learn.
 - An unknown message that the compiler didn't catch is only a line in the log.
-- The runtime keeps one more thing per actor that you don't see in its state. `status` has to show it.
+- The runtime keeps one more thing per actor that you don't see in its state. `status` has to show it, and `sys:get_status/1` shows it with nothing hidden.
 - An actor whose answer method is gone may wait for ever.
 - `PendingCall`'s own way of sending, five days old, is deprecated.
 - Four selectors are taken on every `Actor`: `after:`, `watch:then:`, `ask:then:`, `ask:then:withArguments:`. We found no actor in this repository or the factory that defines them.
@@ -543,19 +549,19 @@ No new class. But then every class has to know that `#noproc` means "had ended b
 
 ## Implementation
 
-Small steps, each useful alone:
+Small steps, each useful alone. **1 and 2 ship in one release**, since each raises `module_abi`, and everything has to be compiled again for that:
 
 1. **`(self after: ms) …`** for a plain `Actor` and a `Server`, with the table, `cancel` and redaction. *It proves the riskiest assumption: that the form holds in the parser, checker, code generation, editor and REPL.* If it doesn't hold, `after:send:withArguments:` takes its place and nothing else changes. To decide that by facts and not by the work already done, any one of these is enough to fall back:
    - the form needs a rule of its own anywhere but in the checker and in code generation, such as in the parser or the formatter;
    - completion, rename or "senders of" doesn't find the message in it without special code;
    - a wrong name, count or type in it gives another diagnostic than the same send without the form.
 
-   Covers the 31 timers. Until step 2, a removed method crashes as any unknown cast does.
-2. **Casts are checked (BT-7289), and an unknown one is logged.** One release, never apart. With them the cast to a `Pid`, the lint for `anActor pid send:`, the warning at a reload, and the failing test. Then `Run`, `RunAttempt`, `Task` and `Missions` can use casts.
+   Covers the 31 timers. Until step 2 is in, a removed method crashes as any unknown cast does.
+2. **Casts are checked (BT-7289), and an unknown one is logged.** Never apart. With them the cast to a `Pid`, the lint for `anActor pid send:`, the warning at a reload, and the failing test. Then `Run`, `RunAttempt`, `Task` and `Missions` can use casts.
 3. **`watch:then:`** with `ExitReason`, on the same table.
 4. **`ask:then:`** on the same table, with the check of the answer method. Then the deprecation in `PendingCall`.
 
-The prototype has tried the table for all three, so it need not come first. For each step: tests in `stdlib/test/`, two real reloads while waiting, the docs and the guide. A test for "answers, then stops" and one for a suspended actor belong to step 4. Steps 1 and 4 also need the form in completion and in `surface-parity.md`.
+The prototype has tried the table for all three, so it need not come first. For each step: tests in `stdlib/test/`, two real reloads while waiting, the docs and the guide. A test for "answers, then stops" and one for a suspended actor belong to step 4. Steps 1, 3 and 4 each need a test in a `Server` that has a `monitor`, a raw timer and an old `PendingCall` of its own, to show that each message finds its place. Steps 1 and 4 also need the form in completion and in `surface-parity.md`.
 
 ## Migration Path
 
@@ -598,7 +604,7 @@ Run on 2026-12-27 with `beamtalk 0.12.0-edge+2c17467` on OTP 28. All probes were
 | A cast to a `Pid` | dropped; no error, no log line |
 | `Timer after:do:` and `onExit:`, class changed 3 times while waiting | alive; neither ever arrives |
 
-**The prototype.** One clause in the runtime's `handle_info/2` that calls `handle_cast/2`, and a small Erlang module with the table. The asker was a plain `Actor`.
+**The prototype.** One clause in the runtime's `handle_info/2` that calls `handle_cast/2`, and a small Erlang module with the table. The asker was a plain `Actor`. It used a plain `monitor` and dropped nothing on its own: a plain `Actor` ignores what it doesn't know. So it doesn't show how this works beside a `Server`'s own messages.
 
 | Probe | Result |
 |---|---|
@@ -614,6 +620,9 @@ Run on 2026-12-27 with `beamtalk 0.12.0-edge+2c17467` on OTP 28. All probes were
 | Probe | Result |
 |---|---|
 | Questions to another node with `send_request/4`, asker hibernating in between | as in §4. The receiver was a plain `gen_server`, so Beamtalk's encoding for other nodes was not involved |
+| A monitor with a mark beside a plain one in the same process | two messages that can be told apart; `demonitor` with `flush` removes the marked one |
+| A receiver that answers twice, in a process that keeps no other record | the second answer stays in the mailbox as a plain message |
+| `sys:get_status/1` | shows the process dictionary unchanged |
 | 5000 processes that send 20 messages and end | no message came after the notice |
 
 **Not tried:** the form in the compiler; the checks; redaction of the table; OTP 29; an actor suspended by a failed migration; classes made with `ClassBuilder`; the generated `handle_info/2` of a `Server`; the log rule for unknown casts; two Beamtalk nodes; a running `Server` that becomes an `Actor`; any factory class but `PullWatch` and `MergeWatch`.
