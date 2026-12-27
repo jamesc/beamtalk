@@ -31,7 +31,10 @@ code_switch_test_() ->
                 {"a load that fails keeps the old code's answers", fun failed_load/1},
                 {"two loads at once", fun two_loads/1},
                 {"a generation that shows during a load", fun generation_shows/1},
-                {"a load that defines another module's class", fun other_module/1}
+                {"a load that defines another module's class", fun other_module/1},
+                {"a module unloaded at once", fun unloaded_at_once/1},
+                {"the same code loaded again and purged at once", fun same_code/1},
+                {"a purge of beamtalk_code_switch during a load", fun purged_watcher/1}
             ]
         ]}.
 
@@ -115,6 +118,48 @@ other_module(#{class := Class, module := Mod}) ->
     ),
     {module, Mod} = code:load_binary(Mod, "", Bin),
     ?assertNot(beamtalk_class_derived_cache:is_paused()).
+
+%% The module looks as it did before the load when the watcher first looks (it is suspended until
+%% then), and the caches still resume, well before the 5 s that they once stayed paused.
+unloaded_at_once(#{module := Mod} = Fixture) ->
+    hidden_switch(Fixture, fun() -> beamtalk_test_module:unload(Mod) end).
+
+same_code(#{module := Mod} = Fixture) ->
+    ok = finish(hold(fun load_file/1, Fixture, [added], ok)),
+    caches_again(),
+    hidden_switch(Fixture, fun() -> code:purge(Mod) end).
+
+hidden_switch(Fixture, Hide) ->
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    Watcher = watcher(Held),
+    true = erlang:suspend_process(Watcher),
+    ok = finish(Held),
+    _ = Hide(),
+    ?assert(beamtalk_class_derived_cache:is_paused()),
+    true = erlang:resume_process(Watcher),
+    ok = beamtalk_test_wait:dead(Watcher, 2000),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    caches_again().
+
+%% As a release upgrade that replaces the runtime does. The caches stay paused for the load,
+%% and resume after it.
+purged_watcher(Fixture) ->
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    Watcher = watcher(Held),
+    _ = code:purge(beamtalk_code_switch),
+    {module, _} = code:load_file(beamtalk_code_switch),
+    ?assertNot(code:purge(beamtalk_code_switch)),
+    ?assert(is_process_alive(Watcher)),
+    ?assert(beamtalk_class_derived_cache:is_paused()),
+    ok = finish(Held),
+    caches_again().
+
+%% The process that waits for the end of this `-on_load`, beside the code server.
+watcher({_Loader, OnLoad}) ->
+    {monitored_by, Pids} = process_info(OnLoad, monitored_by),
+    [Watcher] = Pids -- [whereis(code_server)],
+    ok = beamtalk_test_wait:idle(Watcher),
+    Watcher.
 
 %% Answers are cached again soon after a load.
 caches_again() ->

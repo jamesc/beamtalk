@@ -19,15 +19,19 @@ the caches (`beamtalk_class_derived_cache:pause/0`), and a watcher process resum
 holds however the module is loaded: by the workspace, `code:load_file/1` or a release upgrade.
 
 The code server makes the switch once the process that ran the `-on_load` is down. The
-watcher monitors that process too, and then waits until it sees the new code. If the `-on_load`
-failed there is no switch, and the old code goes on answering.
+watcher monitors that process too, and then waits until the code server has dealt with it
+(`await_switch/1`). It does not look at the module for that: one that is unloaded at once, or
+loaded again with the same code, looks as it did before the switch. If the `-on_load` failed
+there is no switch, and the old code goes on answering.
+
+Nothing else resumes the caches, so the watcher must not be killed. A purge of this module kills
+whatever runs its old code, and a release upgrade can purge it during a load. So the watcher
+hibernates while it waits: it then runs no code, and goes on in the current version.
 """.
 
 -export([registering/1]).
-
-%% How long the watcher looks for the switch. It cannot see one to the same code whose
-%% replaced copy was purged at once, and resumes after this time.
--define(SWITCH_TIMEOUT_MS, 5000).
+%% Where a hibernating watcher goes on, also one that a previous version of this module started.
+-export([loaded/2]).
 
 -doc """
 Call this before publishing a class whose module is `Module`. In the module's `-on_load`
@@ -39,9 +43,8 @@ retry here would block the code server.
 registering(Module) ->
     case is_on_load(Module) andalso get({?MODULE, Module}) =/= paused of
         true ->
-            Before = code_state(Module),
             OnLoad = self(),
-            Watch = fun() -> watch(OnLoad, Module, Before) end,
+            Watch = fun() -> watch(OnLoad) end,
             case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Watch) end) of
                 {ok, Watcher} -> await_pause(Module, Watcher);
                 system_limit -> system_limit
@@ -84,62 +87,34 @@ is_first_load(Module) ->
         {error, _} -> true
     end.
 
--spec watch(pid(), module(), code_state()) -> ok.
-watch(OnLoad, Module, Before) ->
+-spec watch(pid()) -> no_return().
+watch(OnLoad) ->
     Ref = erlang:monitor(process, OnLoad),
     ok = beamtalk_class_derived_cache:pause(),
     OnLoad ! {self(), paused},
+    erlang:hibernate(?MODULE, loaded, [OnLoad, Ref]).
+
+-doc false.
+-spec loaded(pid(), reference()) -> ok.
+loaded(OnLoad, Ref) ->
     receive
         %% The code server keeps the new code only for this reason.
-        {'DOWN', Ref, process, OnLoad, ok} ->
-            Deadline = erlang:monotonic_time(millisecond) + ?SWITCH_TIMEOUT_MS,
-            await_switch(Module, Before, Deadline, 0);
-        {'DOWN', Ref, process, OnLoad, _Failed} ->
-            ok
+        {'DOWN', Ref, process, OnLoad, ok} -> await_switch(OnLoad);
+        {'DOWN', Ref, process, OnLoad, _Failed} -> ok
     end,
     beamtalk_class_derived_cache:resume().
 
-%% The switch usually follows at once, so look again without sleeping at first.
--spec await_switch(module(), code_state(), integer(), non_neg_integer()) -> ok.
-await_switch(Module, Before, Deadline, Tries) ->
-    case has_switched(Before, code_state(Module)) orelse now_past(Deadline) of
+%% Return once the code server has made the switch, which it does when it handles the `'DOWN'`
+%% message of `OnLoad`. It gets that at another time than the watcher gets its own. But when it
+%% no longer monitors `OnLoad` the message is in its queue, so it answers a later call after it.
+-spec await_switch(pid()) -> ok.
+await_switch(OnLoad) ->
+    {monitors, Monitored} = erlang:process_info(whereis(code_server), monitors),
+    case lists:member({process, OnLoad}, Monitored) of
         true ->
-            ok;
-        false when Tries < 100 ->
             erlang:yield(),
-            await_switch(Module, Before, Deadline, Tries + 1);
+            await_switch(OnLoad);
         false ->
-            timer:sleep(1),
-            await_switch(Module, Before, Deadline, Tries)
+            _ = code:root_dir(),
+            ok
     end.
-
--spec now_past(integer()) -> boolean().
-now_past(Deadline) ->
-    erlang:monotonic_time(millisecond) >= Deadline.
-
-%% The current code, and whether there is replaced code. A switch replaces code, so it
-%% shows in the second also when both versions are the same.
--type code_state() :: {binary() | not_loaded, boolean()}.
-
--spec code_state(module()) -> code_state().
-code_state(Module) ->
-    %% Asked first: a call into a module that is not loaded loads it.
-    Current =
-        case erlang:module_loaded(Module) of
-            true -> md5(Module);
-            false -> not_loaded
-        end,
-    {Current, erlang:check_old_code(Module)}.
-
-%% `not_loaded` when the module is deleted meanwhile.
--spec md5(module()) -> binary() | not_loaded.
-md5(Module) ->
-    try
-        erlang:get_module_info(Module, md5)
-    catch
-        error:badarg -> not_loaded
-    end.
-
--spec has_switched(code_state(), code_state()) -> boolean().
-has_switched({Current, _}, {Now, _}) when Now =/= Current -> true;
-has_switched({_, HadOld}, {_, HasOld}) -> HasOld andalso not HadOld.

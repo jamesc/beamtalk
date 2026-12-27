@@ -95,7 +95,7 @@ boot_real_stdlib(CanaryClass) ->
             beamtalk_stdlib:init(),
             wait_for_class(CanaryClass, 50)
     end,
-    ok.
+    beamtalk_test_wait:caching().
 
 -doc """
 Drop every row the supervisor init-gate table holds for `Sup`, so a test that
@@ -204,6 +204,8 @@ registry() ->
     ]),
     %% `beamtalk_fifo_lock` is what a suite's supervisors and reloads take.
     ok = lock_table(),
+    %% A class load of an earlier suite pauses the caches until just after it.
+    ok = beamtalk_test_wait:caching(),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
@@ -297,6 +299,8 @@ start_app(App, Retries) ->
         {ok, _} = Ok when App =:= beamtalk_runtime ->
             ok = ensure_bootstrap_classes(),
             ok = ensure_boot_tables(),
+            %% A class load, here or in an earlier suite, pauses the caches until just after it.
+            ok = beamtalk_test_wait:caching(),
             Ok;
         {ok, _} = Ok ->
             Ok;
