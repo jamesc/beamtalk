@@ -73,12 +73,16 @@ jobs:
           # runner-minutes stay roughly where one 600s job was.
           # -rss_limit_mb=4096: Limit memory to 4GB to catch OOM issues faster
           # -max_total_time=300: Run for exactly 5 minutes
+          # -timeout=60: Stop at an input that takes longer and keep it as timeout-*.
+          #   -max_total_time is only checked between inputs, and libFuzzer's default of
+          #   1200s is the whole job limit, so a hang was cancelled with its input lost.
           mkdir -p "fuzz/corpus/${TARGET}"
           # SEEDS is a space-separated list of corpus dirs, so it is left unquoted.
           # shellcheck disable=SC2086
           cargo +nightly-2026-11-10 fuzz run "${TARGET}" \
             "fuzz/corpus/${TARGET}" ${SEEDS} -- \
             -rss_limit_mb=4096 \
+            -timeout=60 \
             -max_total_time=300 \
             -print_final_stats=1
 

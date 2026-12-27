@@ -2972,7 +2972,7 @@ artifact_prefix='fuzz/artifacts/parse_arbitrary/'; Test unit written to crash-ab
 ```
 Action: Fix immediately, parser must never panic on user input.
 
-**Timeout (WARNING):** `timeout-*` artifacts indicate infinite loop
+**Timeout (WARNING):** `timeout-*` artifacts indicate infinite loop (the nightly stops at an input that takes over 60 s and keeps it)
 ```
 SUMMARY: libFuzzer: timeout
 ```
