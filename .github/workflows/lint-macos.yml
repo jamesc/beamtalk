@@ -69,5 +69,15 @@ jobs:
           [ "$(command -v bash)" = /bin/bash ] || { echo "::error::bash is not macOS's own"; exit 1; }
           python3 -m pip install --user --break-system-packages pyyaml
 
+      # A script that bash 3.2 can't read may stop half-way and still exit 0 (one with an
+      # EXIT trap does), so `just lint` alone would call it passed.
+      - name: bash 3.2 can read every script
+        run: |
+          failed=0
+          while IFS= read -r script; do
+            bash -n "$script" || { echo "::error file=$script::bash 3.2 can't read this script"; failed=1; }
+          done < <(git ls-files '*.sh')
+          exit "$failed"
+
       - name: just lint
         run: just lint
