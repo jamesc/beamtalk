@@ -731,17 +731,9 @@
           </div>
           <Tests.question of={@test_ask && @test_ask.of} state={assigns} />
           <.trouble :if={@tests_error}>{@tests_error}</.trouble>
-          <% sorted = Review.sort(@changes, @rows) %>
           <p :if={@changes != []} class="mute about">
             <span>{Review.total(@changes)} running, not on disk yet.</span>
-            <button
-              :if={length(Review.keys(sorted)) > 1}
-              type="button"
-              class="link"
-              phx-click="fold_changes"
-            >
-              {if Review.all_folded?(sorted, @closed_changes), do: "Open all", else: "Fold all"}
-            </button>
+            <Review.fold_all changes={@changes} rows={@rows} closed={@closed_changes} />
             <button
               :if={@role == :owner and Changes.agent_seqs(@changes, @changes_cut) != []}
               type="button"
@@ -764,7 +756,7 @@
           <.trouble :if={@save_error}>{@save_error}</.trouble>
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 
-          <Review.list sorted={sorted} closed={@closed_changes} role={@role} />
+          <Review.list changes={@changes} rows={@rows} closed={@closed_changes} role={@role} />
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
           <.drafts drafts={Code.open_drafts(@drafts)} />

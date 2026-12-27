@@ -28,7 +28,9 @@ defmodule BtAttachWeb.Live.Next.Review do
   `:same` edit in several methods.
   """
   def sort(changes, rows) do
-    {tests, code} = Enum.split_with(changes, &test?(rows, &1.class))
+    classes = changes |> Enum.map(& &1.class) |> Enum.uniq()
+    test_classes = Enum.filter(classes, &test?(rows, &1))
+    {tests, code} = Enum.split_with(changes, &(&1.class in test_classes))
     %{code: groups(code, changes, "code"), tests: groups(tests, changes, "tests")}
   end
 
@@ -79,8 +81,10 @@ defmodule BtAttachWeb.Live.Next.Review do
   # change of its own beside the edit, and what saving leaves out says so in its row.
   defp comparable?(change, all) do
     change.selector != nil and change.what == nil and change.savable and change.lines != [] and
-      Enum.count(all, &(&1.class == change.class and &1.selector == change.selector)) == 1
+      Enum.count(all, &(method(&1) == method(change))) == 1
   end
+
+  defp method(change), do: {change.class, change.side, change.selector}
 
   # What goes and comes, without the lines around it: one list for each run of
   # lines, so an edit in two places of a method is not the same as in one.
@@ -119,15 +123,34 @@ defmodule BtAttachWeb.Live.Next.Review do
   @doc "The keys that `Fold all` closes: one line is left for each class and each edit."
   def keys(%{code: code, tests: tests}), do: Enum.map(code ++ tests, & &1.key)
 
-  def all_folded?(sorted, closed), do: Enum.all?(keys(sorted), &(&1 in closed))
-
   # ── Showing ─────────────────────────────────────────────────────────────────
 
-  attr :sorted, :map, required: true, doc: "from `sort/2`"
+  # Sorted in the components, not in the page's template: a variable there is worked
+  # out and sent again whenever anything on the page changes.
+
+  attr :changes, :list, required: true
+  attr :rows, :list, required: true
+  attr :closed, :any, required: true, doc: "the keys that are folded"
+
+  @doc "Folds all changes, or opens them; nothing when there is but one."
+  def fold_all(assigns) do
+    assigns = assign(assigns, :keys, assigns.changes |> sort(assigns.rows) |> keys())
+
+    ~H"""
+    <button :if={length(@keys) > 1} type="button" class="link" phx-click="fold_changes">
+      {if Enum.all?(@keys, &(&1 in @closed)), do: "Open all", else: "Fold all"}
+    </button>
+    """
+  end
+
+  attr :changes, :list, required: true
+  attr :rows, :list, required: true
   attr :closed, :any, required: true, doc: "the keys that are folded"
   attr :role, :atom, required: true
 
   def list(assigns) do
+    assigns = assign(assigns, :sorted, sort(assigns.changes, assigns.rows))
+
     ~H"""
     <.group :for={group <- @sorted.code} group={group} closed={@closed} role={@role} />
     <%= if @sorted.code != [] and @sorted.tests != [] do %>
@@ -246,8 +269,12 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   # Methods with different names: what is new says which edit it is.
   defp heading(%{lines: lines}) do
-    line = Enum.find(lines, &(&1.kind == :add)) || Enum.find(lines, &(&1.kind == :remove))
-    String.trim(line.text)
+    said = for %{kind: kind, text: text} <- lines, String.trim(text) != "", do: {kind, text}
+
+    case List.keyfind(said, :add, 0) || List.keyfind(said, :remove, 0) do
+      {_kind, text} -> String.trim(text)
+      nil -> "Empty lines"
+    end
   end
 
   attr :change, :map, required: true

@@ -2008,6 +2008,26 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".tests-part button") |> render_click()
       assert has_element?(view, ".tests-part", "1 change")
       refute has_element?(view, ".name", "CounterTest » testReset")
+
+      view |> element(fold, "Fold all") |> render_click()
+      refute has_element?(view, ".name", "CounterTest » testReset")
+    end
+
+    test "the changes are not sorted and sent again for something else on the page",
+         %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      sort = {BtAttachWeb.Live.Next.Review, :sort, 2}
+      :erlang.trace_pattern(sort, true, [:local, :call_count])
+      on_exit(fn -> :erlang.trace_pattern(sort, false, [:local, :call_count]) end)
+
+      send(view.pid, {:transcript_output, "a line"})
+      render(view)
+      assert {:call_count, 0} = :erlang.trace_info(sort, :call_count)
+
+      view |> element("button[phx-click=fold_changes]") |> render_click()
+      assert {:call_count, n} = :erlang.trace_info(sort, :call_count)
+      assert n > 0
     end
 
     test "a single change has no heading and nothing to fold but itself", %{conn: conn} do
