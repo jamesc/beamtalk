@@ -250,6 +250,12 @@
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
           <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
+          <Tests.question
+            :if={Tests.test_class?(@rows, @page.name)}
+            of={@page.name}
+            state={assigns}
+            back="#run-class"
+          />
           <Tests.failures
             :if={Tests.test_class?(@rows, @page.name)}
             of={@page.name}
@@ -708,6 +714,10 @@
               <Tests.control of={:all} id="run-tests" state={assigns} />
               <.link patch={Paths.tests()} class="link">Tests</.link>
               <Tests.outcome of={:all} state={assigns} />
+              <Tests.load :if={Tests.classes(@rows) == []} state={assigns} />
+              <.link :if={@test_warnings != []} patch={Paths.tests()} class="link">
+                {Tests.warned(assigns)}
+              </.link>
             </span>
             <button
               :if={@role == :owner and Enum.any?(@changes, &(&1.savable and &1.confirm == nil))}
@@ -719,6 +729,8 @@
               Save to disk
             </button>
           </div>
+          <Tests.question of={@test_ask && @test_ask.of} state={assigns} />
+          <.trouble :if={@tests_error}>{@tests_error}</.trouble>
           <% sorted = Review.sort(@changes, @rows) %>
           <p :if={@changes != []} class="mute about">
             <span>{Review.total(@changes)} running, not on disk yet.</span>

@@ -930,6 +930,31 @@ def cmd_run_hermetic_home(args):
         return hermetic_home(suites, archive_args)
 
 
+# mise's own directories: the variable that names each, the XDG variable it defaults below, and
+# that one's default below HOME. `cli_common/mod.rs` has the same table for the Rust tests that
+# set a HOME of their own; test_just_recipes.py compares the two.
+MISE_DIRS = (
+    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"),
+    ("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
+    ("MISE_STATE_DIR", "XDG_STATE_HOME", ".local/state"),
+    ("MISE_CACHE_DIR", "XDG_CACHE_HOME", "Library/Caches" if sys.platform == "darwin" else ".cache"),
+)
+
+
+def mise_dirs():
+    """mise's directories as they are now, for a process that gets another HOME.
+
+    Any tool may be a shim of mise (`cargo`, `erl`, ...). With only HOME changed mise finds
+    neither its installs nor its list of trusted files, and takes the real home's config for
+    one of a parent folder, which needs trust. Only mise reads these variables, nothing of
+    ours does. Empty on Windows, where mise keeps its installs under LOCALAPPDATA.
+    """
+    if os.name == "nt":
+        return {}
+    return {var: os.environ.get(var) or str(Path(os.environ.get(xdg) or Path.home() / rel) / "mise")
+            for var, xdg, rel in MISE_DIRS}
+
+
 def hermetic_home(suites, archive_args):
     ids = [i for i, v in suites.items()
            if v["package"] == "beamtalk-cli" and (i == "beamtalk-cli" or i.startswith("beamtalk-cli::bin/"))]
@@ -937,13 +962,12 @@ def hermetic_home(suites, archive_args):
         out("❌ run-test-hermetic-home: the archive has no beamtalk-cli lib or bin test binary")
         return 1
     filterset = " | ".join(f"binary_id(={i})" for i in sorted(ids))
-    # The real `erl`, not mise's shim (which needs a version set for the fake HOME): what the
-    # recipe did with `mise which erl`.
+    # The real `erl`, not mise's shim, which runs only below a folder that sets a version.
     rc, found = capture(["mise", "which", "erl"]) if have("mise") else (1, "")
     erl = found.strip() if rc == 0 and found.strip() else shutil.which("erl")
-    path = os.pathsep.join([str(Path(erl).parent)] * bool(erl) + [os.environ.get("PATH", "")])
+    path = os.pathsep.join(([str(Path(erl).parent)] if erl else []) + [os.environ.get("PATH", "")])
     with tempfile.TemporaryDirectory() as fake_home:
-        env = {**os.environ, "HOME": fake_home, "USERPROFILE": fake_home, "PATH": path,
+        env = {**os.environ, **mise_dirs(), "HOME": fake_home, "USERPROFILE": fake_home, "PATH": path,
                "CARGO_HOME": os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo"),
                "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")}
         rc = run(["cargo", "nextest", "run", *archive_args, "--profile", "hermetic-home", *NEXTEST_RUN,

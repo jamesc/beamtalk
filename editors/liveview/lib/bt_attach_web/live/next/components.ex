@@ -192,7 +192,9 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :yes, :string, required: true
   attr :doing, :string, required: true, doc: "what the button says while it works"
   attr :click, :string, required: true
+  attr :no, :string, default: "Keep it"
   attr :keep, :string, required: true, doc: "the event of the button that changes nothing"
+  attr :back, :string, default: nil, doc: "what has the focus once the question is gone"
   slot :inner_block, required: true
 
   @doc "A question on the page itself, for one that shows more than a sentence."
@@ -205,6 +207,7 @@ defmodule BtAttachWeb.Live.Next.Components do
       aria-labelledby={"#{@id}-title"}
       tabindex="-1"
       phx-mounted={JS.focus()}
+      phx-remove={@back && JS.focus(to: @back)}
     >
       <p id={"#{@id}-title"} class="name">{@title}</p>
       {render_slot(@inner_block)}
@@ -212,7 +215,7 @@ defmodule BtAttachWeb.Live.Next.Components do
         <button type="button" class="btn" phx-click={@click} phx-disable-with={@doing}>
           {@yes}
         </button>
-        <button type="button" class="link" phx-click={@keep}>Keep it</button>
+        <button type="button" class="link" phx-click={@keep}>{@no}</button>
       </div>
     </div>
     """
