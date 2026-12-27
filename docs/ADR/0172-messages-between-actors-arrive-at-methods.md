@@ -61,12 +61,13 @@ typed Actor subclass: Reviewer
   state: outcome :: String = "none"
 
   review: prompt :: String -> Nil =>
+    self stopWaiting
     self.call := (self ask: self.agent then: #reviewed:) run: prompt
     self.limit := (self after: 600000) tooSlow
     nil
 
   reviewed: answer :: Result(String, Exception) -> Nil =>
-    self.limit match: [nil -> nil; timer -> timer cancel]
+    self stopWaiting
     self.outcome := answer match: [
       Result ok: text -> "done: {text}";
       Result error: e -> "failed: {e message}"
@@ -74,8 +75,13 @@ typed Actor subclass: Reviewer
     nil
 
   tooSlow -> Nil =>
-    self.call match: [nil -> nil; call -> call cancel]
+    self stopWaiting
     self.outcome := "gave up"
+    nil
+
+  stopWaiting -> Nil =>
+    self.call match: [nil -> nil; call -> call cancel]
+    self.limit match: [nil -> nil; timer -> timer cancel]
     nil
 ```
 
@@ -157,7 +163,7 @@ The runtime's value comes first, then yours. `ms` is Integer milliseconds or a `
 What holds for all four:
 
 - **The method runs as for a cast.** It waits its turn, its answer is dropped, an error in it crashes the actor, `deferReply` isn't allowed.
-- **Cancelling is final.** After `timer cancel`, `ref demonitor` or `call cancel` the message does not arrive, not even if it was in the mailbox already. So nobody needs tags for that.
+- **Cancelling is final.** After `timer cancel`, `ref demonitor` or `call cancel` the message does not arrive, not even if it was in the mailbox already. So nobody needs tags for that. But what you don't cancel still comes: before you ask again, cancel the old question, as `review:` does at the top, or pass a key with `withArguments:` to tell the answers apart.
 - **No code in the message.** It names a selector, so any number of reloads is fine, and the newest method runs. (A block passed as an argument is old code, as in any cast.)
 - **Nothing for you to keep.** The runtime remembers what the actor waits for (§7), through reloads and state migrations. A slot for the handle is only needed to cancel.
 - **Unknown when it arrives:** an error in the log, and the actor carries on (§5).
@@ -226,7 +232,7 @@ What changes: the answer comes to a method, any `Actor` can ask, and nobody call
 
 **The objection was hidden state that has to survive migrations.** There is such a record, but no migration touches it: the runtime keeps it beside the actor's state, not in it (§7). It already keeps the steps of `continueWith:` there.
 
-We built this as a prototype on a plain `Actor` and ran it:
+We built this as a prototype on a plain `Actor` and ran it. The two rows marked \* go beyond that:
 
 | Case | Result |
 |---|---|
@@ -237,10 +243,10 @@ We built this as a prototype on a plain `Actor` and ran it:
 | Receiver is written in Erlang, answering at once or by `gen_server:reply/2` | works |
 | Receiver calls the asker back, sync | works, no deadlock |
 | Receiver answers and then stops, 50 times | 50 answers, nothing else |
-| Receiver answers twice (possible in Erlang) | the method runs once. A plain `Actor` ignores the second answer, a `Server` gets it in `handleInfo:` |
+| Receiver answers twice (possible in Erlang) | the method runs once, and a plain `Actor` ignores the second answer. \*A `Server` will get it in `handleInfo:`; not tried |
 | Receiver killed, or dead before the question | one `Result error:` |
 | `cancel` while waiting, with the answer or the death notice in the mailbox | nothing arrives |
-| Another node: answers, answers twice, stops, dies, cut off, not there | one message each |
+| \*Another node: answers, stops, dies, cut off, not there | one message each. Tried in plain Erlang only |
 
 **An actor that waits for an answer has no limit by itself.** If the receiver never answers, neither does anything else. Use `after:`, as at the top.
 
@@ -302,7 +308,7 @@ The reverse is a trap today: **`aPid news: x!` does nothing, without a word.** T
 - **When a message comes,** its entry is taken out and the class's own `handle_cast/2` is called directly.
 - **When there is no entry:** a timer's message or a notice with our mark is dropped. An answer can't be told from one that belongs to a `Server`'s old `PendingCall`, so it goes on to `handleInfo:`, as today. So does a plain `'DOWN'`, which comes from the actor's own `monitor`.
 - **To cancel** takes the entry out, and also ends what was set up: the timer is stopped; a watch ends with `demonitor(Ref, [flush])`; a question with `gen_server:receive_response(Id, 0)`, as `PendingCall` does today. The last two also remove a message that is already in the mailbox.
-- **Nothing is left behind.** Each entry has a message that will come: a timer always fires, a monitor always ends. The table goes with the process.
+- **What stays:** a timer's entry goes when it fires, a watch's when the actor ends. A question that is never answered, by a receiver that lives on, keeps its entry and its extra arguments until you cancel it. So a question needs a limit. The table goes with the process.
 - It survives reloads, migrations and hibernation, because it is not in the state.
 - Your extra arguments never leave the actor.
 - To send, watch and ask it uses only documented functions of OTP.
@@ -596,7 +602,7 @@ Run on 2026-12-27 with `beamtalk 0.12.0-edge+2c17467` on OTP 28. All probes were
 | Probe | Result |
 |---|---|
 | "Before" at the top | compiles, its test passes |
-| The methods `reviewed:` and `tooSlow` of "after" | compile, their test passes. The two sends in `review:` don't exist yet |
+| The methods `reviewed:`, `tooSlow` and `stopWaiting` of "after" | compile, their test passes. The two sends in `review:` don't exist yet |
 | `Server` with a mistyped timer symbol | no diagnostic; alive; never looks |
 | `Timer send:` and `monitor` in a plain `Actor` | no diagnostic; ignored |
 | `self continueWith: #lok`; an unknown cast | no diagnostic; the actor crashes |
