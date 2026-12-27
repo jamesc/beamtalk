@@ -143,7 +143,8 @@ fi
 # `packages: write` is granted only where an image is pushed or deleted: the
 # rc-<sha> push and the dry-run discard in release.yml, nightly.yml's
 # nightly-<sha> push (refused elsewhere by the guard's `rolling`), promote.yml's
-# Environment-gated retag, and the two liveview-docker.yml jobs they call.
+# Environment-gated retag, the two liveview-docker.yml jobs they call, and
+# dev-image.yml, whose image holds tools only and is no part of a release.
 cat > "${tmp}/check2.py" <<'PY'
 import pathlib, re, sys
 import yaml
@@ -156,6 +157,7 @@ PACKAGES_WRITE = {
     ("promote.yml", "publish-ide-image"),  # retag <version>/latest, in release-promotion
     ("liveview-docker.yml", "docker"),   # the rc push those callers reach
     ("liveview-docker.yml", "publish"),  # the retag promote.yml reaches
+    ("dev-image.yml", "image"),          # push the image of the tools, only from main (BT-7273)
 }
 problems = []
 seen = set()

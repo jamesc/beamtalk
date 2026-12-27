@@ -1,0 +1,5 @@
+.git
+**/target
+**/_build
+editors/liveview/deps
+**/node_modules

@@ -11,6 +11,7 @@ root. CI-only checks live in [`ci/`](ci/); most are run through `just` recipes
 | `lint-stamp.sh` | Lint stamps shared by the pre-push hook and the Justfile (`check`/`write`) |
 | `cloud-doctor.sh` | Health check for cloud / MITM-proxy sandboxes |
 | `setup-cloud.sh` | Setup for cloud sessions |
+| `dev-image/` | The image of the tools, `ghcr.io/jamesc/beamtalk-dev`: `Dockerfile`, `build.sh` and its trial `try.sh` ([dev-image.md](../docs/development/dev-image.md)) |
 | `refresh-edge.sh` | Refresh the installed edge compiler when a newer `edge` release is published |
 | `coverage-repl.sh` | Coverage of the REPL compile path with `beamtalk-compiler-port` instrumented (`just coverage-repl`, BT-6009) |
 | `coverage-fn-classify.py` | Classify `core_erlang/` functions by tests / CLI workloads / REPL coverage profiles (BT-6009) |
