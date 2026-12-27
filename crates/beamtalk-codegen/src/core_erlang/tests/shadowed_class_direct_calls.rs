@@ -12,7 +12,10 @@
 //! negative has an unshadowed positive control so it cannot pass vacuously.
 
 use super::super::{CodegenOptions, CoreErlangGenerator, DirectCallClassInfo, generate_module};
-use super::{ACTOR_CHAIN, assert_has, assert_lacks, changed_spawn, guarded_spawn, spawn_in_module};
+use super::{
+    ACTOR_CHAIN, assert_has, assert_lacks, changed_spawn, guarded_spawn, spawn_in_module,
+    spawn_of_kind,
+};
 use beamtalk_core::ast::{Expression, Identifier, KeywordPart, Literal, MessageSelector};
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 use beamtalk_core::source_analysis::Span;
@@ -362,7 +365,7 @@ fn supervisor_start_on_shadowed_class_resolves_module_at_runtime() {
     assert!(
         control.contains(&format!(
             "{}call 'beamtalk_supervisor':'class_start'('Counter', 'bt@test@counter', ",
-            spawn_in_module("Counter", "bt@test@counter")
+            spawn_of_kind("Counter", "bt@test@counter", "supervisor")
         )),
         "control: unshadowed supervisor start passes the compile-time module. Got:\n{control}"
     );
@@ -428,10 +431,9 @@ fn class_self_module_lookup_keeps_the_unchecked_two_arity_helper() {
 // A Value or Object class has no `spawn/0,1`, so a pinned direct call would
 // fail with a raw `undef`. When the compiler can prove the class is not
 // spawnable (fully-known chain reaching neither `Actor` nor a supervisor
-// base), an unqualified reference resolves its module at call time through
-// the same kind-checked lookup as a shadowed one, which raises a structured
-// `does_not_understand` — and the spawn stays in the caller. An unknown
-// class or an incomplete chain proves nothing and keeps the pinned call.
+// base), the send goes to the class, which raises a structured
+// `does_not_understand` in the caller. So it does for an incomplete chain. The
+// kind of a class that the compiler does not know is asked at run time.
 
 /// `Caller` with one spawn-family send per method to `<prefix>Target`,
 /// compiled against `target` (named `Target`).
@@ -787,5 +789,20 @@ fn renamed_class_calls_its_own_module() {
         .expect("codegen should succeed");
         assert!(!code.contains("'bt@rn_y'"), "Got:\n{code}");
         assert!(code.contains("call 'bt@rn_x':'spawn'("), "Got:\n{code}");
+        // BT-7240: a block of the class can outlive this version of it, so its kind is read. It
+        // is not relied on: the old kind is still published when the class is loaded as another.
+        assert_has(
+            "a spawn of the class itself",
+            &code,
+            &[
+                &format!("<'{ACTOR_CHAIN}'> when 'true' -> "),
+                &changed_spawn("RnY", "spawn"),
+            ],
+        );
+        assert_lacks(
+            "nothing is relied on",
+            &code,
+            &["'bt_class_guard@RnY'", "{'chain', 'RnY'"],
+        );
     }
 }

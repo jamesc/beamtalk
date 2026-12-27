@@ -489,13 +489,31 @@ impl CoreErlangGenerator {
                     }
                     // The class has no `spawn`, or nothing could tell that it became another kind.
                     Some(_) => class_send,
-                    None => unless_class_moved(
-                        self.class_module_guard(class_name, &module),
-                        class_name,
-                        &module,
-                        direct,
-                        class_send,
-                    ),
+                    // The runtime says what kind the class is, whose superclasses are not known.
+                    None => {
+                        let kind_now = unless_class_moved(
+                            self.class_module_guard(class_name, &module),
+                            class_name,
+                            &module,
+                            form::call(
+                                "beamtalk_supervisor",
+                                "spawn_kind",
+                                [leaf::atom(class_name.to_string())],
+                            ),
+                            leaf::atom("undefined"),
+                        );
+                        form::case_of(
+                            kind_now,
+                            [
+                                (leaf::atom(kind.runtime_atom()), direct),
+                                (leaf::var("_"), class_send),
+                            ]
+                            .map(|(pattern, body)| {
+                                form::clause([pattern], None, body, form::Layout::Flat)
+                            }),
+                            form::Layout::Flat,
+                        )
+                    }
                 }
             }
         }

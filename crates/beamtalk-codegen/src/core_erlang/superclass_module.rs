@@ -221,8 +221,8 @@ impl SuperclassModule {
 
 impl CoreErlangGenerator {
     /// Whether a call from this unit to `class` in `module` needs the guard: not for a class that
-    /// can't be redefined, and not for the unit's own class, whose code runs while the class is
-    /// in it.
+    /// can't be redefined, and not for the unit's own class: code that takes a value for an
+    /// instance of its own class checks the class of the value first.
     pub(in crate::core_erlang) fn is_guarded_class_module(
         &self,
         class: &str,

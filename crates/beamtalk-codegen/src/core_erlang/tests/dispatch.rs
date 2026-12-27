@@ -3467,7 +3467,7 @@ fn test_qualified_receiver_message_send_table() {
             "Worker",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "<'bt@json@worker'> when 'true' -> call 'bt@json@worker':'spawn'() <_>",
+            "<'actor'> when 'true' -> call 'bt@json@worker':'spawn'() <_>",
         ),
         (
             "spawnWith: uses the fully-qualified BEAM module name",
@@ -3483,7 +3483,7 @@ fn test_qualified_receiver_message_send_table() {
             "MyClass",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "<'bt@utils@my_class'> when 'true' -> call 'bt@utils@my_class':'spawn'() <_>",
+            "<'actor'> when 'true' -> call 'bt@utils@my_class':'spawn'() <_>",
         ),
     ];
     for (label, package, class, selector, arguments, expected) in &cases {

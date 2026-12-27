@@ -474,9 +474,15 @@ pub(crate) fn guarded_spawn(class: &str, module: &str, chain: &str) -> String {
 /// [`guarded_spawn`] in code that has no `-on_load` to say what it relies on, and knows no
 /// superclasses.
 pub(crate) fn spawn_in_module(class: &str, module: &str) -> String {
+    spawn_of_kind(class, module, "actor")
+}
+
+/// [`spawn_in_module`] for the `kind` that the runtime must say the class is of (BT-7240).
+pub(crate) fn spawn_of_kind(class: &str, module: &str, kind: &str) -> String {
     format!(
-        "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
-         <'{module}'> when 'true' -> "
+        "case case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
+         <'{module}'> when 'true' -> call 'beamtalk_supervisor':'spawn_kind'('{class}') \
+         <_> when 'true' -> 'undefined' end of <'{kind}'> when 'true' -> "
     )
 }
 
