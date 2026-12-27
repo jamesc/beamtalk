@@ -36,7 +36,7 @@ TestCase subclass: GuardedConstructorTest
   // BT-6239 removed the Erlang install it used on a compiled class; a class
   // gains a runtime fun now through `ClassBuilder classMethods:`, so the class
   // is built, sent `new` twice, then registered again with the fun. A builder
-  // class has no baked `direct_constructors`, so no static key or direct path
+  // class has no module of its own, so no static key or direct path
   // is warmed here; that lives in the EUnit test named in the header.
   testNewRuntimeFunAfterWarmUpWins =>
     Object classBuilder name: #GcBuilderPoint; superclass: Object; register
