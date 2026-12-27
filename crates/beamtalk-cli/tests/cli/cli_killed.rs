@@ -59,6 +59,12 @@ impl Started {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // A process group of its own. When a killed command's orphan exits, macOS can take
+        // the group for one that lost its job control, if `launchd` is in the same session
+        // (a CI runner, a launch agent), and hangs up the whole group when a member is
+        // stopped. The watchdog stops what it is about to kill (BT-7246).
+        #[cfg(target_os = "macos")]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         set(&mut cmd);
         Self(cmd.spawn().expect("spawn beamtalk"))
     }
