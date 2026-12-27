@@ -270,6 +270,7 @@ defmodule BtAttach.Agent.Conversation do
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
   defp take({:step_done, id, how, result}, state) do
+    how = if how == :failed and Permission.refused?(result), do: :refused, else: how
     update_steps(state, &(&1.use == id), &%{&1 | state: how, result: result})
   end
 

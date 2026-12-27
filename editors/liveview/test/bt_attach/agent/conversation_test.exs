@@ -138,7 +138,7 @@ defmodule BtAttach.Agent.ConversationTest do
 
       assert :ok = Conversation.answer(server, second.id, {:no, "Not today."})
       steps = Enum.filter(until(&(&1.status == :idle)).entries, &(&1.kind == :step))
-      assert [%{state: :ok, result: "42" <> _}, %{state: :failed, result: refusal}] = steps
+      assert [%{state: :ok, result: "42" <> _}, %{state: :refused, result: refusal}] = steps
       assert refusal =~ "They say: Not today."
     end
 

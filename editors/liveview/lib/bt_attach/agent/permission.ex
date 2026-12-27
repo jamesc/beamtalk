@@ -58,10 +58,16 @@ defmodule BtAttach.Agent.Permission do
   defp kind(tool, _input) when tool in @known, do: tool
   defp kind(_tool, _input), do: :code
 
+  @no "The person said no to this. Don't try the same in another way."
+
+  @doc "Whether a step failed because the person said no."
+  @spec refused?(String.t()) :: boolean()
+  def refused?(result), do: String.starts_with?(result, @no)
+
   @doc "What the agent reads when the person said no, with their sentence if there is one."
   @spec refusal(String.t() | nil) :: String.t()
   def refusal(sentence) do
-    "The person said no to this. Don't try the same in another way." <>
+    @no <>
       case String.trim(sentence || "") do
         "" -> " Say what you need it for, or go on without it."
         said -> " They say: " <> said
