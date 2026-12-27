@@ -2538,7 +2538,9 @@ _coverage-rust-run-tests:
     build_dir="$PWD/target/llvm-cov-target"
     # Runs a command with the environment `cargo llvm-cov` gives the ones it starts.
     instrumented() (
-        eval "$(cargo llvm-cov show-env --sh)"
+        # Two steps: `eval "$(…)"` would hide a failure of show-env.
+        coverage_env="$(cargo llvm-cov show-env --sh)"
+        eval "$coverage_env"
         export LLVM_PROFILE_FILE="$build_dir/beamtalk-%p-%4m.profraw"
         "$@"
     )

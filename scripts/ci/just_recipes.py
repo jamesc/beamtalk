@@ -34,6 +34,7 @@ import contextlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -819,7 +820,7 @@ def cmd_run_archived(args):
     return 0
 
 
-# The binaries of the live suites that take minutes; `run_live_lanes` gives each its own lane.
+# The binaries of the live suites that take minutes; `live_lanes` gives each its own lane.
 # Every other binary, a new one included, runs in the last lane.
 LIVE_LANES = ("beamtalk-cli::repl_protocol", "beamtalk-cli::cli")
 
@@ -832,14 +833,40 @@ def live_lanes(ids):
     return [[i] for i in LIVE_LANES] + [sorted(i for i in ids if i not in LIVE_LANES)]
 
 
+def stream_lines(cmd, prefix, env, cwd, idle=60):
+    """Run `cmd` and print its output line by line behind `prefix`; return its exit code.
+
+    libtest prints `test NAME ... ` before the test and the result after it. A line still
+    unfinished after `idle` seconds without output is printed too, so a run that is cut off
+    names the test it hung in. Unix-only (`select` on a pipe), like the recipe that uses it.
+    """
+    proc = subprocess.Popen(resolve(cmd), env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    pending = b""
+    while True:
+        if not select.select([proc.stdout], [], [], idle)[0]:
+            if pending:
+                out(f"{prefix} still running: {pending.decode('utf-8', 'replace')}")
+            if proc.poll() is not None:  # a node it left behind holds the pipe open
+                return proc.returncode
+            continue
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        *lines, pending = (pending + chunk).split(b"\n")
+        if not chunk and pending:
+            lines, pending = [pending], b""
+        for line in lines:
+            out(f"{prefix} {line.decode('utf-8', 'replace')}")
+        if not chunk:
+            return proc.wait()
+
+
 def cmd_coverage_live_suites(args):
     """The `--ignored` suites of `just coverage-rust*`, which boot workspaces (BT-7237).
 
     Each binary runs as `cargo test` would run it, one test at a time, because its tests share
     a workspace. The binaries don't share one, so the lanes run side by side, each with an epmd
     of its own (as the groups of `just ci`): node names of one lane never meet another's.
-    Every lane runs to its end; its output is printed when it is done. Needs the environment
-    of `cargo llvm-cov show-env`, so that listing the binaries finds them built.
+    Every lane runs to its end; its lines carry the lane's number. Needs the environment of
+    `cargo llvm-cov show-env`, so that listing the binaries finds them built.
     """
     cmd = ["cargo", "nextest", "list", "--workspace", "--lib", "--bins", "--tests",
            "--target-dir", args.target_dir, "--list-type", "binaries-only", "--message-format", "json"]
@@ -854,24 +881,21 @@ def cmd_coverage_live_suites(args):
     flags = ["--ignored", "--test-threads=1", *args.libtest_args]
 
     def lane(number, ids):
+        prefix = f"[lane {number}]"
         env = {**os.environ, "ERL_EPMD_PORT": str(args.epmd_port + number)}
-        start, text, failed = time.monotonic(), "", []
+        start, failed = time.monotonic(), []
         for bid in ids:
             suite = suites[bid]
-            rc, output = capture([suite["path"], *flags], cwd=suite["cwd"],
-                                 env={**env, "CARGO_MANIFEST_DIR": suite["cwd"]})
-            text += f"     Running {bid}\n{output}"
-            if rc != 0:
+            out(f"{prefix} Running {bid}")
+            if stream_lines([suite["path"], *flags], prefix, cwd=suite["cwd"],
+                            env={**env, "CARGO_MANIFEST_DIR": suite["cwd"]}) != 0:
                 failed.append(bid)
-        return text, failed, time.monotonic() - start
+        out(f"{prefix} done in {time.monotonic() - start:.0f} s")
+        return failed
 
     lanes = live_lanes(suites)
-    failed = []
     with concurrent.futures.ThreadPoolExecutor(len(lanes)) as pool:
-        for done in concurrent.futures.as_completed(pool.submit(lane, n, ids) for n, ids in enumerate(lanes)):
-            text, lane_failed, seconds = done.result()
-            out(f"{text}── lane done in {seconds:.0f} s ──")
-            failed += lane_failed
+        failed = [bid for lane_failed in pool.map(lane, range(len(lanes)), lanes) for bid in lane_failed]
     if failed:
         out(f"❌ live suites failed: {', '.join(sorted(failed))}")
     return 1 if failed else 0

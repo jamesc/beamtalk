@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -705,6 +707,29 @@ class LiveLanes(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             j.live_lanes(["beamtalk-cli::cli"])
         self.assertIn("beamtalk-cli::repl_protocol", str(raised.exception))
+
+
+@unittest.skipIf(os.name == "nt", "select on a pipe")
+class StreamLines(unittest.TestCase):
+    """BT-7237: a live suite's lines are printed as they come, and a hung test is named."""
+
+    def test_an_unfinished_line_is_printed_while_it_waits(self):
+        code = ("import sys, time; w = sys.stdout; w.write('one\\ntest hangs ... '); w.flush(); "
+                "time.sleep(0.5); w.write('ok\\nend'); w.flush(); sys.exit(3)")
+        with mock.patch.object(j, "out") as out:
+            rc = j.stream_lines([sys.executable, "-c", code], "[lane 0]", None, None, idle=0.1)
+        lines = [c.args[0] for c in out.call_args_list]
+        self.assertEqual(rc, 3)
+        self.assertIn("[lane 0] still running: test hangs ... ", lines)
+        self.assertEqual([l for l in lines if "still running" not in l],
+                         ["[lane 0] one", "[lane 0] test hangs ... ok", "[lane 0] end"])
+
+    def test_a_process_left_behind_does_not_hold_the_run(self):
+        code = "import subprocess; subprocess.Popen(['sleep', '30'])"
+        start = time.monotonic()
+        with mock.patch.object(j, "out"):
+            self.assertEqual(j.stream_lines([sys.executable, "-c", code], "", None, None, idle=0.1), 0)
+        self.assertLess(time.monotonic() - start, 20)
 
 
 class ArchiveMatchesRuntime(unittest.TestCase):
