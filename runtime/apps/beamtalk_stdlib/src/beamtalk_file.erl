@@ -611,19 +611,10 @@ new_file_error(Selector, Path, Reason) ->
             [
                 {enoent, directory_not_found, <<"Parent directory does not exist">>},
                 {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
-                {eacces, permission_denied, <<"Check directory permissions">>},
-                read_only_failure()
+                {eacces, permission_denied, <<"Check directory permissions">>}
             ],
         undefined
     ).
-
--doc """
-A read-only file system (the macOS system volume is one): nobody may write
-there, so it is not `permission_denied`.
-""".
--spec read_only_failure() -> {atom(), atom(), binary()}.
-read_only_failure() ->
-    {erofs, io_error, <<"The file system is read-only">>}.
 
 -doc """
 The classification of a `Reason` that means something is already at `Path`, or
@@ -878,8 +869,7 @@ set_mode_error(Selector, Path, Reason) ->
         Reason,
         [
             {eperm, permission_denied,
-                <<"Only the owner may change the mode, and some file systems let nobody">>},
-            read_only_failure()
+                <<"Only the owner may change the mode, and some file systems let nobody">>}
             | [{R, unsupported, Unsupported} || R <- ?UNSUPPORTED_REASONS]
         ] ++ entry_failures(),
         undefined
@@ -1431,7 +1421,7 @@ Build the structured error for a failed OTP file operation (BT-3970).
 The one place `File` turns a posix failure into a `#beamtalk_error{}`.
 `Classified` maps the reasons a call site distinguishes to `{Reason, Kind,
 Hint}`; any other reason is an `io_error` with `DefaultHint` (`undefined` for
-none). The posix term is always kept as `details.reason`, so
+none), and a read-only file system is named as such. The posix term is always kept as `details.reason`, so
 `Exception>>reason` answers it (`#enoent`) whatever kind it was classified as.
 """.
 -spec file_error(atom(), map(), term(), [{atom(), atom(), binary()}], binary() | undefined) ->
@@ -1440,6 +1430,9 @@ file_error(Selector, Details, Reason, Classified, DefaultHint) ->
     {Kind, Hint} =
         case lists:keyfind(Reason, 1, Classified) of
             {_, ClassifiedKind, ClassifiedHint} -> {ClassifiedKind, ClassifiedHint};
+            %% Of any operation. Not `permission_denied`: nobody may write there (the macOS system
+            %% volume is one).
+            false when Reason =:= erofs -> {io_error, <<"The file system is read-only">>};
             false -> {io_error, DefaultHint}
         end,
     Error = beamtalk_error:new(Kind, 'File', Selector, Hint),
