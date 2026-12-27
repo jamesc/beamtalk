@@ -8,7 +8,8 @@ front.
 
 Related ADRs: [ADR 0020 — Connection Security](../ADR/0020-connection-security.md),
 [ADR 0058 — Platform Security Model](../ADR/0058-platform-security-model.md),
-[ADR 0091 — Remote Workspace Access](../ADR/0091-remote-workspace-access-phoenix-authenticated-front.md).
+[ADR 0091 — Remote Workspace Access](../ADR/0091-remote-workspace-access-phoenix-authenticated-front.md),
+[ADR 0169 — Agent-Centred IDE](../ADR/0169-agent-centred-ide.md).
 Deployment recipe: [`docs/deployment/remote-liveview-ide.md`](../deployment/remote-liveview-ide.md).
 
 ## Stance: Trusted Developer Tool
@@ -132,6 +133,55 @@ The richer read views of ADR 0085 (still Proposed) must preserve this property a
 they land; any read op that would invoke a user display method must not be
 granted to Observer until it routes through builtin reflection.
 
+## The coding agent in the front (ADR 0169, BT-7277)
+
+The front can run Claude Code for the person who uses the IDE. This is for **one
+person on their own machine** and adds no trust boundary: the agent runs as the
+same OS account as the front, the workspace and the person. It adds a program that
+takes its instructions from a model, and with it from everything the model reads.
+
+**Off unless switched on.** `BT_IDE_AGENT` or `[agent]` in `ide.toml` switches it on.
+It stays off, whatever they say, when OIDC is configured or the front listens
+beyond loopback (`BtAttach.Agent`). An Observer never gets it: the page, its events
+and the conversation are refused for any role but Owner. While it is off, no process
+of it exists and no code of it is loaded.
+
+**What the agent gets**
+
+| | |
+|---|---|
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project |
+| Its settings | None of the person's or the project's: no hooks, no other MCP servers, no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
+| Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
+| Its sign-in | Its own. The front never reads or stores it |
+| Its end | A stop, the end of the front or of the runtime in it ends the program, and the workspace interrupts what it was evaluating |
+
+**None of this contains it.** With `change` the agent can evaluate code, and evaluated
+code can do whatever the person can: read the cookie, write and delete files, start
+programs, save. In *Ask* a person sees that code before it runs, in *Auto* nobody
+does. Ask is consent, not a sandbox:
+
+- **What was allowed once can run again.** A method that was looked at only as an edit
+  runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
+- **The person can be misled.** A comment in a source file, a value in an object or a
+  text on the Transcript can instruct the model, and the code it then proposes can look
+  harmless. The question shows all the code before it can be allowed, and spells out
+  characters that do not show or that turn text around. It can't judge the code.
+- **Read-only tools ask nobody.** What the agent reads (source, live values, the
+  Transcript) goes to the model's provider. Fields declared secret are redacted, as for
+  every client; other secrets in the program's state are not.
+
+**The workspace now reaches further into the front.** The two are connected by Erlang
+distribution, so code in the workspace could always run code in the front. The front
+now also holds a running agent, its conversation and its open questions, so such code
+could answer a question itself. It gains no power by that: it runs as the same person
+already. But it is why a question's answer proves nothing to a third party, and why the
+agent is not offered where the front serves more than one person.
+
+**The conversation** is in the front's memory only. Claude Code keeps its own
+transcript under `~/.claude/projects`, with the values the agent has seen. The front's
+log holds no questions, code or results.
+
 ## Residual risks (accepted)
 
 - **Owner = RCE.** The facade is not a sandbox; only Observer is non-executing.
@@ -144,4 +194,6 @@ granted to Observer until it routes through builtin reflection.
   the safe posture is the documented default, not a code-enforced impossibility.
 - **Cookie rotation does not evict hot-loaded code.** A fully compromised
   workspace must be stopped and restarted, not merely re-keyed (ADR 0058).
+- **A hosted agent can do what its person can** once code it wrote has run, in either
+  mode.
 - **Authorization lags IdP state** by up to the re-validation interval / TTL.

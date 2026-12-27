@@ -208,4 +208,41 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".title .good", text: "1 test passed.")
     |> refute_has(".trouble")
   end
+
+  describe "the agent" do
+    @describetag :tmp_dir
+
+    # Only `claude` is a stand-in; it is told by the question what to do.
+    setup %{tmp_dir: dir} do
+      BtAttach.AgentSetup.files!()
+      claude = Path.join(dir, "claude")
+      File.cp!(Path.expand("../support/agent/claude", __DIR__), claude)
+
+      start_supervised!({BtAttach.Agent.Runtime, find: &BtAttach.AgentSetup.find/0})
+      start_supervised!({BtAttach.Agent.Conversation, claude: fn -> {:ok, claude} end})
+      Application.put_env(:bt_attach, :agent, "claude")
+      on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
+    end
+
+    test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> click(".work-bar .seg button", "Agent")
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> assert_has(".may .bt-code", text: "6 * 7")
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      # Another place, and another visit: the question is still there.
+      |> visit("/next/changes")
+      |> assert_has(".phx-connected .may .bt-code", text: "6 * 7")
+      # A click right after it came would count for the question before it.
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+      |> assert_has("#agent-send")
+      |> click(".said.step summary")
+      |> assert_has(".said.step .given", text: "42")
+    end
+  end
 end

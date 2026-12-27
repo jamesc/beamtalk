@@ -173,12 +173,12 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .work-form .cm-wrap:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 
 /* The agent, on the other side of the panel */
-.work-bar .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.work-bar .seg button { min-height: 22px; display: inline-flex; align-items: center; gap: 6px; }
 .work.folded .seg { flex-direction: column; }
 .work.folded .seg button { writing-mode: vertical-rl; padding: 9px 0; }
 .work.folded .seg .count { writing-mode: horizontal-tb; }
 .talk { gap: 8px; }
-.talk > .mute p { padding: 0 4px; }
+.talk > :is(.mute, .note) { padding: 0 4px; }
 .said { min-width: 0; overflow-wrap: anywhere; }
 .said:is(.text, .note, .error) { padding: 0 4px; }
 .said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--pick); }
@@ -199,7 +199,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .dot.running { background: var(--amber); animation: works 1.2s ease-in-out infinite alternate; }
 @keyframes works { to { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .dot.running { animation: none; } }
-.may { flex: none; margin: 0; padding: 8px 10px; border-color: var(--amberink); overflow-wrap: anywhere; }
+.ask.may { flex: none; margin: 0; padding: 8px 10px; border-color: var(--amberink); overflow-wrap: anywhere; }
 /* A second click must not answer the question that comes after. */
 .may { animation: settle .5s step-end; }
 @keyframes settle { from { pointer-events: none; } }

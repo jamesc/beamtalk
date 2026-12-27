@@ -158,8 +158,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp parts(%{tool: "save_method", input: %{"body" => body} = input}, socket)
        when is_binary(body) do
     case running(input, socket) do
-      {:ok, source} -> [{:diff, nil, difference(source, body)} | others(input, ["body"])]
-      {:new, title} -> [{:code, title, lines(body)} | others(input, ["body"])]
+      {:ok, source} ->
+        lines = difference(source, body)
+        same? = Enum.all?(lines, &(&1.kind == :context))
+        [{:diff, if(same?, do: "The same as what runs now"), lines} | others(input, ["body"])]
+
+      {:new, title} ->
+        [{:code, title, lines(body)} | others(input, ["body"])]
     end
   end
 
@@ -461,7 +466,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
       data-end
     >
       <p>
-        <strong>{sentence(@question.label)}</strong>
+        <strong>{if @question.tool == "evaluate",
+          do: "Run code",
+          else: String.capitalize(@question.label)}</strong>
         <span :if={subject = subject(@question.input)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
@@ -500,7 +507,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         >
           {if @question.kind == :code,
             do: "Allow all code for this turn",
-            else: "Allow every #{@question.label} for this turn"}
+            else: "Allow “#{@question.label}” for this turn"}
         </button>
       </p>
       <form id={"agent-no-" <> @question.id} class="line" phx-submit="agent_refuse">
@@ -517,8 +524,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </div>
     """
   end
-
-  defp sentence(label), do: String.capitalize(label)
 
   defp subject(%{"class" => class} = input) when is_binary(class) do
     side = if input["side"] == "class", do: " class"

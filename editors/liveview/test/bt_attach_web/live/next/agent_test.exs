@@ -180,7 +180,12 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#agent-ask-q1 .remove") |> render() =~ "self.value"
     assert view |> element("#agent-ask-q1 .add") |> render() =~ "42"
     assert view |> element("#agent-ask-q1") |> render() =~ "Counter » value"
-    assert has_element?(view, "#agent-ask-q1 button", "Allow every save method for this turn")
+    assert has_element?(view, "#agent-ask-q1 button", "Allow “save method” for this turn")
+
+    # Edited elsewhere while the question waits.
+    Stub.update_compiled_source("Counter", "value", "value =>\n  42")
+    send(view.pid, :next_code)
+    assert view |> element("#agent-ask-q1") |> render() =~ "The same as what runs now"
   end
 
   test "the mode, and a new conversation", %{conn: conn} do
