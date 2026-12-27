@@ -299,7 +299,7 @@ websocket_info(
 ) when
     Msg =/= undefined
 ->
-    finish_eval(beamtalk_repl_ops:encode({ok, Value, Output, Warnings}, Msg), State);
+    finish_eval(encode_values({ok, Value, Output, Warnings}, Msg, State), State);
 %% Trace-mode eval completed successfully (BT-5728)
 websocket_info(
     {eval_trace_done, Steps, Output, Warnings},
@@ -307,7 +307,7 @@ websocket_info(
 ) when
     Msg =/= undefined
 ->
-    finish_eval(beamtalk_repl_ops:encode({trace, Steps, Output, Warnings}, Msg), State);
+    finish_eval(encode_values({trace, Steps, Output, Warnings}, Msg, State), State);
 %% BindingChanged system announcement (SystemAnnouncer bus), re-encoded
 %% to the byte-identical `bindings`/`changed` push frame the legacy
 %% `beamtalk_bindings_events` broadcast produced. The frame carries only the
@@ -1614,6 +1614,11 @@ actor_snapshot_frames() ->
     end.
 
 -doc "Reply to the pending eval and clear its per-eval state (capture pid, stdin ref).".
+%% The reply with the values of an evaluation. Showing one can run a user class's `printString`,
+%% so it runs under the connection's grant, as the evaluation did (ADR 0169 Decision 4).
+encode_values(Result, Msg, #ws_state{grant = Grant}) ->
+    beamtalk_repl_ops:with_grant(Grant, fun() -> beamtalk_repl_ops:encode(Result, Msg) end).
+
 -spec finish_eval(binary(), #ws_state{}) -> {[{text, binary()}], #ws_state{}}.
 finish_eval(Response, State) ->
     {[{text, Response}], State#ws_state{

@@ -102,7 +102,8 @@ code can write files itself. Two things follow the missing `save`, and both prev
 accidents only (ADR 0169 Decision 4, BT-7274):
 
 - Autoflush waits while an edit made on such a connection is pending. Evaluated code
-  gets round that when it makes the edit in a process it starts with Erlang's `spawn`,
+  gets round that when it makes the edit in a process it starts with Erlang's `spawn`
+  or has a supervisor start, when it leaves a method or handler behind that somebody else sets off,
   or when it erases the record with `Workspace changes clear`.
 - `Workspace flush` and `Workspace autoflush: true` in evaluated code are refused. `File
   writeAll:contents:` and calls into Erlang are not.

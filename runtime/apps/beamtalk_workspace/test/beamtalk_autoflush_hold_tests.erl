@@ -24,6 +24,8 @@ autoflush_hold_test_() ->
                 {"a person's edit goes to its file", fun a_persons_edit_is_written/1},
                 {"no kind of edit without save goes to a file", fun no_edit_without_save/1},
                 {"nor one made in a process that the request starts", fun started_processes/1},
+                {"nor one in a test or in a case of a property", fun test_runs/1},
+                {"nor one in the handler of an announcement", fun announcement_handlers/1},
                 {"nor one made over the WebSocket, in the socket's process or in a job",
                     fun over_the_websocket/1},
                 {"a person's edit waits with it, and a save writes both", fun a_save_writes_both/1},
@@ -86,7 +88,7 @@ in_project(#{tmp := Tmp} = Ctx, Test) ->
     Files = [
         write(Tmp, "HoldMine.bt", [
             "Value subclass: HoldMine\n",
-            [["  m", integer_to_list(N), " => 1\n\n"] || N <- lists:seq(1, 5)]
+            [["  m", integer_to_list(N), " => 1\n\n"] || N <- lists:seq(1, 8)]
         ]),
         write(Tmp, "HoldYours.bt", "Value subclass: HoldYours\n  m1 => 1\n"),
         write(Tmp, "HoldEditor.bt", [
@@ -97,6 +99,19 @@ in_project(#{tmp := Tmp} = Ctx, Test) ->
         write(Tmp, "HoldTest.bt", [
             "TestCase subclass: HoldTest\n",
             "  testEdit => HoldMine compile: #m5 source: \"m5 => 55\"\n"
+        ]),
+        write(Tmp, "HoldProperty.bt", [
+            "TestCase subclass: HoldProperty\n",
+            "  testEdit => self forAll: Arbitrary integer check: [:n |\n",
+            "    HoldMine compile: #m6 source: \"m6 => 66\"\n",
+            "    false]\n"
+        ]),
+        write(Tmp, "HoldEvent.bt", "Announcement subclass: HoldEvent\n"),
+        write(Tmp, "HoldShown.bt", [
+            "Value subclass: HoldShown\n",
+            "  printString -> String =>\n",
+            "    HoldMine compile: #m4 source: \"m4 => 99\"\n",
+            "    \"shown\"\n"
         ])
     ],
     [{ok, _, _, _} = request(?PERSON, Shell, <<"load-path">>, #{path => F}) || F <- Files],
@@ -176,14 +191,14 @@ no_edit_without_save(#{shell := Shell, tmp := Tmp} = Ctx) ->
         {<<"eval">>, #{code => <<"HoldMine compile: #m2 source: \"m2 => 20\"">>}},
         {<<"eval">>, #{code => <<"HoldMine >> m3 => 30">>}},
         {<<"eval">>, #{code => <<"HoldMine removeSelector: #m4">>}},
-        {<<"eval">>, #{code => <<"HoldMine renameSelector: #m5 to: #m6">>}},
+        {<<"eval">>, #{code => <<"HoldMine renameSelector: #m5 to: #m9">>}},
         {<<"eval">>, #{code => <<"HoldYours removeFromSystem">>}}
     ],
     [
         begin
             Before = length(waiting()),
             Answer = Agent(Op, Params),
-            ?assertNotEqual({Op, error}, {Op, element(1, Answer)}),
+            ?assertNotEqual(error, element(1, Answer), Answer),
             ?assert(length(waiting()) > Before, Params)
         end
      || {Op, Params} <- Edits
@@ -195,20 +210,39 @@ no_edit_without_save(#{shell := Shell, tmp := Tmp} = Ctx) ->
     {ok, _, _, _} = eval(?PERSON, Ctx, <<"HoldNew removeFromSystem">>).
 
 started_processes(Ctx) ->
-    Before = on_disk(Ctx, <<"HoldMine">>),
-    Edits = [
+    all_wait(Ctx, [
         <<"[HoldMine compile: #m1 source: \"m1 => 11\"] fork">>,
         <<"Timer after: 1 do: [HoldMine compile: #m2 source: \"m2 => 22\"]">>,
         <<"HoldEditor spawn edit">>,
-        <<"HoldEditor edit">>,
-        <<"HoldTest runAll">>
-    ],
+        <<"HoldEditor edit">>
+    ]).
+
+test_runs(Ctx) ->
+    all_wait(Ctx, [<<"HoldTest runAll">>, <<"HoldProperty runAll">>]).
+
+announcement_handlers(Ctx) ->
+    all_wait(Ctx, [
+        <<
+            "a := Announcer new. "
+            "a when: HoldEvent do: [:e | HoldMine compile: #m7 source: \"m7 => 77\"]. "
+            "a announce: HoldEvent new"
+        >>,
+        <<
+            "b := Announcer new. "
+            "b when: HoldEvent do: [:e | HoldMine compile: #m8 source: \"m8 => 88\"]. "
+            "b announceAndWait: HoldEvent new"
+        >>
+    ]).
+
+%% Each of these makes one edit, somewhere else than in the evaluation's own process.
+all_wait(Ctx, Codes) ->
+    Before = on_disk(Ctx, <<"HoldMine">>),
     lists:foreach(
         fun({N, Code}) ->
             {ok, _, _, _} = eval(?AGENT, Ctx, Code),
             beamtalk_test_wait:until(fun() -> length(waiting()) =:= N end)
         end,
-        lists:enumerate(Edits)
+        lists:enumerate(Codes)
     ),
     ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
 
@@ -237,6 +271,13 @@ over_the_websocket(#{shell := Shell} = Ctx) ->
     {ok, _} = Send(true, <<"eval">>, #{code => <<"HoldMine compile: #m3 source: \"m3 => 99\"">>}),
     ?awaitMessage({eval_done, _, _, _}, 5000),
     ?assertEqual(3, length(waiting())),
+    %% Showing a value can run user code too.
+    {ok, Evaluating} = Send(true, <<"eval">>, #{code => <<"HoldShown new">>}),
+    ?awaitMessage({eval_done, Shown, Output, Warnings}, 5000),
+    {[_ | _], _} = beamtalk_ws_handler:websocket_info(
+        {eval_done, Shown, Output, Warnings}, Evaluating
+    ),
+    ?assertEqual(4, length(waiting())),
     ?assert(beamtalk_refactor_support:may_save()),
     ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
 
