@@ -44,6 +44,7 @@ Commands (BEAM → binary) — ETF maps:
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
 #{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller
+#{command => replace,     child_id => N, from => Bin, to => Bin}   %% N names the request
 ```
 
 Events (binary → BEAM) — ETF tuples on the port:
@@ -58,6 +59,8 @@ Events (binary → BEAM) — ETF tuples on the port:
   {stdin_queued, ChildId}
   {stdin_written, ChildId}
   {stdin_failed, ChildId, Reason}
+  {replaced, ChildId}                %% replace only: its one answer
+  {replace_failed, ChildId, Posix}   %% replace only: exdev, enoent, eacces or eio
   {error,  ChildId, Command, Reason}
 ```
 
@@ -125,10 +128,11 @@ it cannot overtake a child's.
     close/1,
     run/3,
     read_link/1,
-    replace_file/2
+    replace_file/3,
+    with_replacer/1
 ]).
 
--export_type([run_options/0]).
+-export_type([run_options/0, replacer/0, replace_error/0]).
 
 %% The guard process's own functions, spawned and woken by name.
 -export([guard_init/2, guard_loop/2]).
@@ -139,7 +143,7 @@ it cannot overtake a child's.
     find_project_root/0,
     find_in_project/1,
     read_link/2,
-    replace_answer/1
+    await_replaced/3
 ]).
 -endif.
 
@@ -152,6 +156,10 @@ it cannot overtake a child's.
     timeout => timeout(),
     max_output => pos_integer() | infinity
 }.
+
+-doc "A running helper, or why there is none (`with_replacer/1`).".
+-type replacer() :: port() | {no_helper, binary()}.
+-type replace_error() :: exdev | enoent | eacces | eio | etimedout | {no_helper, binary()}.
 
 -doc "Open a port to the exec binary, finding it automatically.".
 -spec open() -> port().
@@ -357,15 +365,24 @@ run(Executable, Args, Options) ->
     Deadline = deadline(maps:get(timeout, Options, infinity)),
     Max = maps:get(max_output, Options, infinity),
     ChildId = 0,
-    try open() of
-        Port ->
+    case open_helper() of
+        {ok, Port} ->
             try
                 ok = start_child(Port, ChildId, Executable, Args, maps:with([env, dir], Options)),
                 ok = write_input(Port, ChildId, Options),
                 collect_run(Port, ChildId, Deadline, Max, <<>>, <<>>)
             after
                 close_and_flush(Port)
-            end
+            end;
+        {error, _} = NoHelper ->
+            NoHelper
+    end.
+
+%% `open/0`, or why the helper is missing or cannot be run.
+-spec open_helper() -> {ok, port()} | {error, {no_helper, binary()}}.
+open_helper() ->
+    try
+        {ok, open()}
     catch
         error:{exec_not_found, Text} ->
             {error, {no_helper, unicode:characters_to_binary(Text)}};
@@ -476,58 +493,68 @@ read_link(Path, Timeout) ->
     end.
 
 -doc """
+Run `Fun` with a helper for `replace_file/3`, which starts once for all the
+files that `Fun` replaces. No port and no message is left.
+""".
+-spec with_replacer(fun((replacer()) -> Result)) -> Result when Result :: term().
+with_replacer(Fun) ->
+    case open_helper() of
+        {ok, Port} ->
+            try
+                Fun(Port)
+            after
+                close_and_flush(Port)
+            end;
+        {error, NoHelper} ->
+            Fun(NoHelper)
+    end.
+
+-doc """
 Move the file `From` over the file `To`, which may exist, in one step: the
-helper's `--replace-from` mode. On Windows `file:rename/2` moves the old file
+helper's `replace` command. On Windows `file:rename/2` moves the old file
 aside first, to a third file that stays behind when this node is killed
-(BT-6379). No port stays open.
+(BT-6379).
 
 Answers the errors of `file:rename/2` that the helper tells apart (`exdev`,
 `enoent`, `eacces`, else `eio`), and `etimedout` when it has not answered after
-10 s. After `etimedout` or `eio` the file may have been replaced. `{error, {no_helper, Reason}}` means
-that nothing was tried, since the helper is missing, cannot be started or is too
-old to know the mode.
+10 s. After `etimedout` or `eio` the file may have been replaced, and `Replacer`
+may be of no more use. `{error, {no_helper, Reason}}` means that nothing was
+tried, since the helper is missing, cannot be started or is too old to know the
+command.
 """.
--spec replace_file(binary(), binary()) ->
-    ok | {error, exdev | enoent | eacces | eio | etimedout | {no_helper, binary()}}.
-replace_file(From, To) ->
-    try find_exec_binary() of
-        Helper ->
-            Args = [<<"--replace-from=", From/binary>>, <<"--replace-to=", To/binary>>],
-            replace_answer(
-                run(beamtalk_native_text:from_native(Helper), Args, #{timeout => 10000})
-            )
-    catch
-        error:{exec_not_found, Text} ->
-            {error, {no_helper, unicode:characters_to_binary(Text)}}
-    end.
+-spec replace_file(replacer(), binary(), binary()) -> ok | {error, replace_error()}.
+replace_file({no_helper, _} = NoHelper, _From, _To) ->
+    {error, NoHelper};
+replace_file(Port, From, To) ->
+    %% Its own name, so that a late answer is never taken for another file's.
+    Id = erlang:phash2(make_ref()),
+    send_unless_closed(Port, #{command => replace, child_id => Id, from => From, to => To}),
+    await_replaced(Port, Id, deadline(10000)).
 
-%% What `run/3` of the `--replace-from` mode means. `no_helper` only when it
-%% is certain that the mode did not run: after anything else the file may have been
-%% replaced.
--spec replace_answer(
-    {ok, integer(), binary(), binary()}
-    | {error, timeout | binary() | {no_helper, binary()}}
-) -> ok | {error, exdev | enoent | eacces | eio | etimedout | {no_helper, binary()}}.
-replace_answer({ok, 0, _, _}) ->
-    ok;
-replace_answer({ok, 1, <<"exdev">>, _}) ->
-    {error, exdev};
-replace_answer({ok, 1, <<"enoent">>, _}) ->
-    {error, enoent};
-replace_answer({ok, 1, <<"eacces">>, _}) ->
-    {error, eacces};
-%% A usage error: an older helper, which does not know the mode.
-replace_answer({ok, 2, _, Text}) ->
-    {error, {no_helper, Text}};
-replace_answer({error, {no_helper, _} = Reason}) ->
-    {error, Reason};
-replace_answer({error, timeout}) ->
-    {error, etimedout};
-replace_answer(Other) ->
-    ?LOG_WARNING("beamtalk-exec could not replace a file", #{
-        answer => Other, domain => [beamtalk, stdlib]
-    }),
-    {error, eio}.
+-spec await_replaced(port(), non_neg_integer(), integer()) -> ok | {error, replace_error()}.
+await_replaced(Port, Id, Deadline) ->
+    receive
+        {Port, {data, Packet}} ->
+            case binary_to_term(Packet, [safe]) of
+                {replaced, Id} ->
+                    ok;
+                {replace_failed, Id, Posix} when
+                    Posix =:= exdev; Posix =:= enoent; Posix =:= eacces; Posix =:= eio
+                ->
+                    {error, Posix};
+                %% An older helper, which does not know the command.
+                {error, Id, replace, Text} ->
+                    {error, {no_helper, Text}};
+                _Late ->
+                    await_replaced(Port, Id, Deadline)
+            end;
+        {Port, {exit_status, Status}} ->
+            ?LOG_WARNING("beamtalk-exec ended while it replaced a file", #{
+                status => Status, domain => [beamtalk, stdlib]
+            }),
+            {error, eio}
+    after remaining(Deadline) -> {error, etimedout}
+    end.
 
 %%% Internal helpers
 

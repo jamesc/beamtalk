@@ -10516,6 +10516,8 @@ File deleteAll: "target/data"
 
 **Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
 
+**Replacing a file.** `rename:to:` over an existing file takes one step: another process sees the old file or the new one, also when the node is killed. On Windows this uses the `beamtalk-exec` helper that comes with Beamtalk. Without the helper the log has a warning, and a node that is killed at that moment can leave the old file beside its place as `erl-<hex>-<hex>.tmp`.
+
 **Surviving a power cut.** Write a new file, `sync` its handle, `rename:to:` it over the old one, then `syncDirectory:` the directory.
 
 | | Linux | macOS | Windows |

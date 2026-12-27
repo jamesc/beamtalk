@@ -74,7 +74,9 @@ handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
             %% Surface collision warnings to the load-project caller
             %% so that cross-project class collisions produce a clear
             %% diagnostic instead of silent eviction.
-            Warnings = maps:get(warnings, Result, []) ++ LoadWarnings,
+            Warnings =
+                maps:get(warnings, Result, []) ++ LoadWarnings ++
+                    beamtalk_workspace_staging:kept_warnings(),
             {load_project, maps:get(classes, Result),
                 beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
                 Warnings}

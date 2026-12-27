@@ -620,6 +620,13 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// A symbolic link is moved itself; its target stays where it is.
   ///
+  /// An existing file `to` is replaced in one step: another process sees the old
+  /// file or the new one, also when this node is killed. On Windows that takes
+  /// the `beamtalk-exec` helper that comes with Beamtalk, and some milliseconds
+  /// to start it. Without the helper the log has a warning, and a node that is
+  /// killed at that moment can leave no file `to`, with the old one beside it
+  /// as `erl-<hex>-<hex>.tmp`.
+  ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
