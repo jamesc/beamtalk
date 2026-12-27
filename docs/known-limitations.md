@@ -47,7 +47,7 @@ Two limits remain, because the compiler must accept the send for a `Block` too:
 
 ### Classes Are First-Class Values, Not Actors
 
-Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. A class has no process of its own: it is a row in a runtime table, and its class methods run in the caller, except some constructors, which run in the class's constructor owner ([ADR 0167](ADR/0167-remove-the-per-class-process.md)). See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
+Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. A class has no process of its own: it is a row in a runtime table, and its class methods, constructors included, run in the caller ([ADR 0167](ADR/0167-remove-the-per-class-process.md)). See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
@@ -58,9 +58,7 @@ cls superclass      // => Actor
 cls class           // => Counter class  // metaclass object
 ```
 
-### A Constructor Owner Killed Mid-Send
-
-A constructor whose constructor owner is killed while it runs raises `class_unavailable` and is not run again (it may have done part of its work).
+### A Send That Overlaps a Rename
 
 A send to a class is answered from the class's table row. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 

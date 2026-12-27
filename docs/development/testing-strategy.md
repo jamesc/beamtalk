@@ -872,12 +872,12 @@ shared helpers:
 
 #### The constructor sweep (ADR 0167 §4)
 
-`beamtalk_constructor_sweep` (in `beamtalk_test_support`) runs every class-side constructor that the compiler lets run in the caller, each in a fresh process, and fails when one leaves that process with a link, a port, a monitor or an ETS table. The failure names the class and selector. It reads the constructors from what the classes published, so a new one is swept without a change. `beamtalk_constructor_sweep_tests` sweeps the stdlib (`just test-runtime`), and `just test-examples` sweeps each example package after its tests.
+`beamtalk_constructor_sweep` (in `beamtalk_test_support`) runs every class-side constructor (`new`, `new:`, `startLink`, `startLink:`), each in a fresh process, and fails when one leaves that process with a link, a port, a monitor or an ETS table. The process that a `startLink` answers may be linked. The failure names the class and selector. It reads the constructors from what the classes published, so a new one is swept without a change. `beamtalk_constructor_sweep_tests` sweeps the stdlib (`just test-runtime`), and `just test-examples` sweeps each example package after its tests.
 
-- **`{left, ...}`**: the constructor creates something tied to its process. If it is an entry of the allow-list (`RESOURCE_FREE_FFI` in `class_process_ffi_validators.rs`) that is wrong, remove the entry.
+- **`{left, ...}`**: the constructor creates something tied to its process, which ends with whoever sends the constructor. Create it in an actor or in a process of the runtime.
 - **`no_arguments`**: the constructor takes an argument the sweep does not know. Add a representative one to `arguments/2`; it is never skipped.
 
-User code is covered by the development check that codegen adds to these constructors in a build without `--optimize` (`beamtalk_constructor_check`; tests: `beamtalk_constructor_check_tests`).
+User code is covered by the development check that codegen adds to constructors in a build without `--optimize` (`beamtalk_constructor_check`; tests: `beamtalk_constructor_check_tests`).
 
 ### 5a. Model tests (ADR 0162, BT-6423)
 
@@ -999,14 +999,12 @@ While a rename is in progress a reader may find the class under both names, neve
 When the rename has answered, or the next registrar has finished one that was cut off, only the new
 name is there.
 
-**The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
+**The registrar and constructors.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
 sees a row that mixes two writes. A write that is in flight when the registrar dies answers `registrar_down`,
-and the caller makes it again; the next registrar finishes a rename that was cut off. What a constructor made in the class's constructor owner survives a crash of the owner,
-follows a rename and goes with the class. The registry model
+and the caller makes it again; the next registrar finishes a rename that was cut off. A constructor runs in the process that sends it, in every state that the class can be in. The registry model
 (`beamtalk_class_registry_model_tests`) checks the operations against each other;
-`beamtalk_class_registrar_tests` and `beamtalk_constructor_owner_tests` kill the two processes at
-the exact moments that matter.
+`beamtalk_class_registrar_tests` kills the registrar at the exact moments that matter.
 
 **The class-side shortcuts.** Compiled code answers many class-side sends and `isKindOf:` without a
 look-up, from keys that an earlier look-up left (ADR 0166). `beamtalk_class_side_model_tests` (BT-6614)
