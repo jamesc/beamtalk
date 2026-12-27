@@ -37,6 +37,7 @@ import re
 import select
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -874,6 +875,9 @@ def cmd_coverage_live_suites(args):
     Every lane runs to its end; its lines carry the lane's number. Needs the environment of
     `cargo llvm-cov show-env`, so that listing the binaries finds them built.
     """
+    # The recipe starts this with `&`, and a script's background jobs ignore SIGINT, as do the
+    # processes they start: without this, Ctrl-C would leave the suites running.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     cmd = ["cargo", "nextest", "list", "--workspace", "--lib", "--bins", "--tests",
            "--target-dir", args.target_dir, "--list-type", "binaries-only", "--message-format", "json"]
     proc = subprocess.run(resolve(cmd), stdout=subprocess.PIPE, encoding="utf-8", errors="replace", cwd=ROOT)

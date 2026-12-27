@@ -2474,8 +2474,8 @@ coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
 # paths regular tests already cover.
 #
 # Explicit `clean` + `--no-report` on every run, rather than the default
-# clean-before-run behavior: we need three separate test-running
-# invocations (force-build the e2e binaries below, then two more passes)
+# clean-before-run behavior: we need the build of the e2e binaries
+# and the two test passes below, which run side by side,
 # to all accumulate into the SAME profile pool, with only the first one
 # resetting it. `--no-report`/`--no-clean` can't be combined (cargo-llvm-cov
 # rejects it outright), so a single explicit `clean --workspace` up front
