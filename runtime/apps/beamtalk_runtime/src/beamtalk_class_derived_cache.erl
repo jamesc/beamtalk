@@ -752,21 +752,24 @@ advance_memo_generation() ->
     end.
 
 %% Put a new generation, or `undefined` while the caches are paused. No lock is needed: each
-%% put is followed by a look at the pauses, and each change of their number by a put, so the
+%% put is followed by a look at the loads, and each change of their numbers by a put, so the
 %% last put agrees with them. A generation that shows for a moment during a pause is gone when
-%% the pause ends, and its value is never used again. A cache whose entries carry another
-%% generation must ask `is_paused/0`: such a moment would let it keep an old answer.
+%% the pause ends, and its value is never used again: also when a settler is killed before its
+%% put, since a writer compares the numbers, and not only whether they make a pause.
+%%
+%% A cache whose entries carry another generation must ask `is_paused/0`: such a moment would let
+%% it keep an old answer.
 -spec put_generation() -> ok.
 put_generation() ->
-    Paused = paused(),
+    Counts = counts(),
     Generation =
-        case Paused of
-            true -> undefined;
-            false -> unused_generation()
+        case Counts of
+            {Same, Same} -> unused_generation();
+            _ -> undefined
         end,
     ok = persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Generation),
-    case paused() of
-        Paused -> ok;
+    case counts() of
+        Counts -> ok;
         _ -> put_generation()
     end.
 
@@ -791,13 +794,22 @@ is_paused() ->
 
 -spec paused() -> boolean().
 paused() ->
+    {Started, Settled} = counts(),
+    Started =/= Settled.
+
+%% How many loads have started, and how many of those are settled.
+-spec counts() -> {integer(), integer()}.
+counts() ->
     case persistent_term:get(?LOADS_KEY, undefined) of
         undefined ->
-            old_version_paused();
+            case old_version_paused() of
+                true -> {1, 0};
+                false -> {0, 0}
+            end;
         Loads ->
             %% In this order: `started` never falls, and `settled` never passes it.
             Settled = atomics:get(Loads, ?SETTLED_SLOT),
-            atomics:get(Loads, ?STARTED_SLOT) =/= Settled
+            {atomics:get(Loads, ?STARTED_SLOT), Settled}
     end.
 
 %% Whether a version up to 0.11 has paused the caches, on a node upgraded while it runs.
