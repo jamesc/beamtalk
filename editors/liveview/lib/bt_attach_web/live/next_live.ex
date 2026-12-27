@@ -167,6 +167,7 @@ defmodule BtAttachWeb.NextLive do
      |> clear_unread()
      |> read()
      |> Code.leave_note()
+     |> Tests.keep()
      |> Changes.leave()}
   end
 
@@ -496,6 +497,8 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("run_tests", _params, socket), do: Tests.start(socket, :all)
   def handle_event("load_tests", _params, socket), do: Tests.start(socket, :load)
+  def handle_event("run_tests_asked", _params, socket), do: Tests.start_asked(socket)
+  def handle_event("keep_tests", _params, socket), do: {:noreply, Tests.keep(socket)}
 
   def handle_event("run_test_class", %{"class" => class}, socket) when is_binary(class),
     do: Tests.start(socket, class)
@@ -641,7 +644,7 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(:test_op, result, socket) do
     {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
-    {:noreply, Tests.finish(socket)}
+    {:noreply, Tests.finish(socket, result)}
   end
 
   def handle_async(:test_discover, result, socket),

@@ -29,7 +29,7 @@ export const NextPage = {
     this.observer = new MutationObserver((changes) => {
       // Text that is gone again by now has no parent, and nothing to paint.
       const outside = ({ target }) => {
-        const element = target.nodeType === Node.TEXT_NODE ? target.parentElement : target
+        const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement
         return element != null && !element.closest(".cm-host")
       }
       if (changes.some(outside)) {

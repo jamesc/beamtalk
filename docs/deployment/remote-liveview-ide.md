@@ -77,6 +77,9 @@ for `/`. *Old screen* at the top goes back.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.
+  The tests run in the system you are attached to, not in one of their own. When a
+  supervisor of the project is running there, you are asked first, because a test can stop
+  or replace what the application started; `beamtalk test` in a terminal runs them apart.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
   Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
