@@ -191,6 +191,8 @@ impl ErlCommand {
         for var in ["LANG", "LC_ALL"] {
             forward_var(&mut cmd, env, var);
         }
+        // The time zone the caller chose, for `DateTime toLocal` (BT-7267).
+        forward_var(&mut cmd, env, "TZ");
         // Terminal type (for erl console compatibility).
         forward_var(&mut cmd, env, "TERM");
         // Temp directory (used by Erlang's file module and System.getEnv:).
@@ -656,6 +658,7 @@ mod tests {
             "ERL_CRASH_DUMP_SECONDS",
             "LANG",
             "LC_ALL",
+            "TZ",
             "TERM",
             "TMPDIR",
             "TEMP",
@@ -691,6 +694,13 @@ mod tests {
             let args: Vec<_> = cmd.get_args().collect();
             assert_eq!(args[..2], ["-detached", "-noshell"]);
         }
+    }
+
+    #[test]
+    fn a_detached_node_has_the_callers_time_zone() {
+        let env = test_env().with("TZ", "Europe/London");
+        let cmd = ErlCommand::detached_workspace_node(&env, None, None).into_command();
+        assert_eq!(env_of(&cmd, "TZ"), Some(Some("Europe/London".to_string())));
     }
 
     #[test]

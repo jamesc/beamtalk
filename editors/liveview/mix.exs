@@ -98,27 +98,9 @@ defmodule BtAttach.MixProject do
         # Unix archives and Docker image are unchanged (BT-5006).
         include_executables_for:
           if(match?({:win32, _}, :os.type()), do: [:unix, :windows], else: [:unix]),
-        applications: [bt_attach: :permanent],
-        steps: [:assemble, &copy_agent_source/1]
+        applications: [bt_attach: :permanent]
       ]
     ]
-  end
-
-  # The pinned source of the `agents` package (ADR 0169 Decision 2, BT-7277), about
-  # 0.2 MB: the Beamtalk installed on the machine compiles it, once, when an agent
-  # is first used (`BtAttach.Agent.Package`). Only what the compiler reads, and the
-  # licence.
-  defp copy_agent_source(release) do
-    source = Mix.Project.deps_paths()[:beamtalk_agents]
-    target = Path.join([release.path, "lib", "bt_attach-#{@version}", "priv", "agents"])
-    File.rm_rf!(target)
-    File.mkdir_p!(target)
-
-    for name <- ~w(beamtalk.toml LICENSE),
-        do: File.cp!(Path.join(source, name), Path.join(target, name))
-
-    File.cp_r!(Path.join(source, "src"), Path.join(target, "src"))
-    release
   end
 
   # Configuration for the OTP application.
@@ -167,10 +149,10 @@ defmodule BtAttach.MixProject do
       # over OTP's built-in :httpc — we don't roll our own crypto (Principle 5).
       {:assent, "~> 0.4"},
       # The coding agent's backends, a Beamtalk package (ADR 0169 Decision 2): Mix only
-      # fetches the pinned version. See `copy_agent_source/1` and `BtAttach.Agent.Package`.
+      # fetches the pinned version, and `just liveview-agent-files` compiles it.
       {:beamtalk_agents,
        git: "https://github.com/jamesc/beamtalk-agents.git",
-       ref: "b92bca7485785de64768f7f69a123b28bd42990d",
+       tag: "v0.3.0",
        app: false,
        compile: false,
        runtime: false},

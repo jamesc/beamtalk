@@ -590,6 +590,20 @@ TestCase subclass: DateTimeTest
     self assert: dt toUtc asString equals: "2026-07-25T12:30:00.123Z"
     self assert: (dt toOffset: -300) asString equals: "2026-07-25T07:30:00.123-05:00"
 
+  // The offsets themselves are tested in zones of their own, in
+  // beamtalk_host_tests.erl: this node has the zone of the machine.
+  testToLocalKeepsTheInstant =>
+    #("2026-01-15T12:00:00.123Z", "2026-07-15T12:00:00.123Z", "2026-07-15T12:00:00+05:30")
+      do: [:text |
+        dt := DateTime fromString: text
+        self assert: (dt toLocal sameInstant: dt)
+        self assert: dt toLocal millisecond equals: dt millisecond
+        self assert: (dt toLocal toOffset: dt offsetMinutes) equals: dt
+      ]
+
+  testToLocalBefore1902Raises =>
+    self should: [(DateTime year: 1901 month: 6 day: 1) toLocal] raise: #type_error
+
   testAddSecondsAndDaysKeepMilliseconds =>
     dt := DateTime fromTimestampMillis: 1500
     self

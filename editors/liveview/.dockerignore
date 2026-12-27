@@ -11,3 +11,6 @@ priv/static/cache_manifest.json
 erl_crash.dump
 .elixir_ls/
 .DS_Store
+
+# The coding agent's code: the image offers no agent (ADR 0169 Decision 2).
+priv/agent/

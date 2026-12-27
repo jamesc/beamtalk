@@ -34,6 +34,7 @@ beamtalk_error records.
 | `readLink:`                  | Target of a symbolic link              |
 | `entryType:`                 | Type of an entry, links not followed   |
 | `info:`                      | Type, size, mode, inode, device        |
+| `size:`                      | Size in bytes, links followed          |
 | `setMode:mode:`              | Set the permission bits                |
 | `syncDirectory:`             | Force a directory's entries to disk    |
 | `parentDirectory:`           | The path without its last part         |
@@ -91,6 +92,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     readLink/1,
     entryType/1,
     info/1,
+    size/1,
     mkdir/1,
     mkdirAll/1,
     listDirectory/1,
@@ -1590,6 +1592,26 @@ info(Path0) ->
             file_error_result('info:', path_detail(Path), Reason, entry_failures(), undefined)
     end.
 
+-doc """
+The size in bytes of the file at a path, following symbolic links.
+
+Returns a Result ok map holding an Integer. A directory is an `io_error`
+(`eisdir`): the number the system has for one is not the size of its contents,
+and differs from system to system.
+""".
+-spec size(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+size(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'size:', ?PATH_HINT),
+    case file:read_file_info(Path) of
+        {ok, #file_info{type = directory}} ->
+            Classified = [{eisdir, io_error, <<"Path is a directory, not a file">>}],
+            file_error_result('size:', path_detail(Path), eisdir, Classified, undefined);
+        {ok, #file_info{size = Size}} ->
+            beamtalk_result:from_tagged_tuple({ok, Size});
+        {error, Reason} ->
+            file_error_result('size:', path_detail(Path), Reason, entry_failures(), undefined)
+    end.
+
 -spec identity({atom(), atom()}, #file_info{}) ->
     {non_neg_integer() | nil, non_neg_integer() | nil}.
 identity({win32, _}, _Info) -> {nil, nil};
@@ -2206,6 +2228,7 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) isDirectory: path     → isDirectory/1
 %%%   (Erlang beamtalk_file) isFile: path          → isFile/1
 %%%   (Erlang beamtalk_file) info: path            → info/1
+%%%   (Erlang beamtalk_file) size: path            → size/1
 %%%   (Erlang beamtalk_file) mkdir: path           → mkdir/1
 %%%   (Erlang beamtalk_file) mkdirAll: path        → mkdirAll/1
 %%%   (Erlang beamtalk_file) listDirectory: path   → listDirectory/1

@@ -3,17 +3,18 @@
 
 defmodule BtAttach.Agent.InstallationTest do
   @moduledoc """
-  Finding the installed Beamtalk and compiling the pinned `agents` source with it.
-  A shell script stands in for `beamtalk`; `runtime_test.exs` uses the real one.
+  Finding the installed Beamtalk. A shell script stands in for `beamtalk`;
+  `runtime_test.exs` uses the real one.
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Installation, Package, Tool}
+  alias BtAttach.Agent.{Files, Installation, Tool}
 
   @moduletag :tmp_dir
   @moduletag skip: match?({:win32, _}, :os.type()) and "the stand-in is a sh script"
 
-  # A stand-in `beamtalk` whose `build` counts its runs in `builds`.
+  @own Mix.Project.config()[:version]
+
   defp install(dir, opts \\ []) do
     sysroot = Keyword.get(opts, :sysroot, dir)
     bin = Keyword.get(opts, :bin, Path.join(dir, "bin"))
@@ -24,12 +25,7 @@ defmodule BtAttach.Agent.InstallationTest do
     script(Path.join(bin, "beamtalk"), """
     case "$1" in
       --print-sysroot) echo "#{sysroot}" ;;
-      --version) echo "beamtalk 9.9.9" ;;
-      build)
-        echo run >> "#{dir}/builds"
-        env > "#{dir}/env"
-        if [ -e "#{dir}/broken" ]; then echo "error: too old for this"; exit 1; fi
-        mkdir -p _build/dev/ebin && ls src > _build/dev/ebin/agents.app ;;
+      --version) echo "beamtalk #{Keyword.get(opts, :version, @own <> "-dev+abc (2026-12-27)")}" ;;
     esac
     """)
   end
@@ -40,19 +36,13 @@ defmodule BtAttach.Agent.InstallationTest do
     path
   end
 
-  defp ebins(lib, apps), do: for(app <- apps, do: Path.join([lib, app, "ebin"]))
+  defp find(beamtalk),
+    do: Installation.find(%{"BEAMTALK_CLI_PATH" => beamtalk, "PATH" => "/usr/bin:/bin"})
 
   defp installed!(dir) do
     beamtalk = install(dir)
-
-    Enum.each(
-      ebins("#{dir}/lib/beamtalk/lib", ~w(beamtalk_runtime beamtalk_stdlib)),
-      &File.mkdir_p!/1
-    )
-
-    {:ok, found} =
-      Installation.find(%{"BEAMTALK_CLI_PATH" => beamtalk, "PATH" => "/usr/bin:/bin"})
-
+    File.mkdir_p!("#{dir}/lib/beamtalk/lib")
+    {:ok, found} = find(beamtalk)
     found
   end
 
@@ -60,37 +50,37 @@ defmodule BtAttach.Agent.InstallationTest do
     test "an installation, found on PATH", %{tmp_dir: dir} do
       expected = installed!(dir)
 
-      assert expected.version == "beamtalk 9.9.9"
+      assert expected.version =~ @own
       assert expected.mcp == Path.join(dir, "bin/beamtalk-mcp")
       assert expected.exec == Path.join(dir, "bin/beamtalk-exec")
-
-      assert expected.ebins ==
-               ebins("#{dir}/lib/beamtalk/lib", ~w(beamtalk_runtime beamtalk_stdlib))
-
       assert Installation.find(%{"PATH" => "#{dir}/bin:/usr/bin:/bin"}) == {:ok, expected}
     end
 
     test "a source checkout", %{tmp_dir: dir} do
       beamtalk = install(dir, sysroot: "#{dir}/target", bin: "#{dir}/target/debug")
-      built = ebins("#{dir}/runtime/_build/default/lib", ~w(beamtalk_runtime beamtalk_stdlib))
-      classes = "#{dir}/runtime/apps/beamtalk_stdlib/ebin"
-      Enum.each([classes | built], &File.mkdir_p!/1)
-
-      assert {:ok, found} =
-               Installation.find(%{"BEAMTALK_CLI_PATH" => beamtalk, "PATH" => "/usr/bin:/bin"})
-
-      assert found.ebins == [classes | built]
+      assert {:ok, found} = find(beamtalk)
       assert found.exec == "#{dir}/target/debug/beamtalk-exec"
+    end
+
+    test "another version is refused, and the sentence says which one to update",
+         %{tmp_dir: dir} do
+      assert {:error, {:other_version, sentence}} = find(install(dir, version: "0.1.0"))
+      assert sentence =~ "needs Beamtalk #{@own}, the version of this IDE"
+      assert sentence =~ "is 0.1.0. Update Beamtalk."
+
+      assert {:error, {:other_version, sentence}} = find(install(dir, version: "99.0.0-edge+a"))
+      assert sentence =~ "is 99.0.0. Update the IDE."
+
+      assert {:error, {:other_version, sentence}} = find(install(dir, version: "who knows"))
+      assert sentence =~ "Install Beamtalk again."
     end
 
     test "a version manager's warning is not taken for the answer", %{tmp_dir: dir} do
       expected = installed!(dir)
       shim = script("#{dir}/shim", ~s(echo "mise WARN old" >&2; exec "#{dir}/bin/beamtalk" "$@"))
 
-      assert {:ok, found} =
-               Installation.find(%{"BEAMTALK_CLI_PATH" => shim, "PATH" => "/usr/bin:/bin"})
-
-      assert {found.version, found.ebins} == {expected.version, expected.ebins}
+      assert {:ok, found} = find(shim)
+      assert {found.version, found.mcp} == {expected.version, expected.mcp}
     end
 
     test "a program that hangs is given up", %{tmp_dir: dir} do
@@ -106,9 +96,10 @@ defmodule BtAttach.Agent.InstallationTest do
     end
 
     test "an incomplete or broken one is named", %{tmp_dir: dir} do
-      env = %{"BEAMTALK_CLI_PATH" => install(dir), "PATH" => "/usr/bin:/bin"}
-      assert {:error, {:unusable, sentence}} = Installation.find(env)
-      assert sentence =~ "apps/beamtalk_stdlib/ebin is missing"
+      beamtalk = install(dir)
+      File.rm!("#{dir}/bin/beamtalk-mcp")
+      assert {:error, {:unusable, sentence}} = find(beamtalk)
+      assert sentence =~ "beamtalk-mcp is missing"
 
       broken = script("#{dir}/broken-beamtalk", "echo no library; exit 3")
       assert {:error, {:unusable, sentence}} = Installation.find(%{"BEAMTALK_CLI_PATH" => broken})
@@ -119,84 +110,23 @@ defmodule BtAttach.Agent.InstallationTest do
     end
   end
 
-  describe "Package.ebin/2" do
-    setup %{tmp_dir: dir} do
-      source = Path.join(dir, "source")
-      File.mkdir_p!(Path.join(source, "src"))
-      File.mkdir_p!(Path.join(source, "test"))
-      File.write!(Path.join(source, "beamtalk.toml"), "[package]")
-      File.write!(Path.join(source, "src/a.bt"), "a")
-      File.write!(Path.join(source, "test/a_test.bt"), "t")
-      {:ok, installed: installed!(dir), opts: [source: source, home: Path.join(dir, "home")]}
+  test "a front built without the agent's code says so", %{tmp_dir: dir} do
+    assert {:error, {:no_files, sentence}} = Files.find(dir)
+    assert sentence =~ "built without the agent"
+
+    for app <- ~w(beamtalk_runtime beamtalk_stdlib agents) do
+      File.mkdir_p!("#{dir}/#{app}/ebin")
+      File.write!("#{dir}/#{app}/ebin/#{app}.app", "")
     end
 
-    defp builds(dir), do: length(String.split(File.read!("#{dir}/builds")))
+    assert {:ok, %{agents: agents}} = Files.find(dir)
+    assert agents == "#{dir}/agents/ebin"
+  end
 
-    test "compiles once, and again for other source or another beamtalk",
-         %{tmp_dir: dir, installed: installed, opts: opts} do
-      assert {:ok, ebin} = Package.ebin(installed, opts)
-      assert File.read!(Path.join(ebin, "agents.app")) == "a.bt\n"
-      assert Package.ebin(installed, opts) == {:ok, ebin}
-      assert builds(dir) == 1
-
-      # Nothing half-built is left, and none of the front's environment got in.
-      assert Path.wildcard("#{opts[:home]}/cache/ide-agent/tmp-*") == []
-      refute File.read!("#{dir}/env") =~ "MIX_"
-
-      File.write!(Path.join(opts[:source], "src/a.bt"), "b")
-      assert {:ok, other} = Package.ebin(installed, opts)
-      assert other != ebin
-
-      File.touch!(installed.beamtalk, 1_000_000_000)
-      assert {:ok, _} = Package.ebin(installed, opts)
-      assert builds(dir) == 3
-    end
-
-    test "a damaged result is compiled again", %{installed: installed, opts: opts} do
-      assert {:ok, ebin} = Package.ebin(installed, opts)
-      File.rm!(Path.join(ebin, "agents.app"))
-      assert Package.ebin(installed, opts) == {:ok, ebin}
-      assert File.regular?(Path.join(ebin, "agents.app"))
-    end
-
-    test "removes what has been unused for a week", %{installed: installed, opts: opts} do
-      old = "#{opts[:home]}/cache/ide-agent/agents-old"
-      File.mkdir_p!(old)
-      File.touch!(old, System.os_time(:second) - 8 * 24 * 3600)
-      File.mkdir_p!("#{opts[:home]}/cache/ide-agent/agents-recent")
-
-      assert {:ok, _} = Package.ebin(installed, opts)
-      refute File.exists?(old)
-      assert File.exists?("#{opts[:home]}/cache/ide-agent/agents-recent")
-    end
-
-    test "a failed build says why, and is tried again",
-         %{tmp_dir: dir, installed: installed, opts: opts} do
-      File.write!("#{dir}/broken", "")
-      assert {:error, {:build_failed, sentence}} = Package.ebin(installed, opts)
-      assert sentence =~ "beamtalk 9.9.9"
-      assert sentence =~ "too old for this"
-
-      File.rm!("#{dir}/broken")
-      assert {:ok, _} = Package.ebin(installed, opts)
-    end
-
-    test "no source and no home are errors, not crashes",
-         %{tmp_dir: dir, installed: installed, opts: opts} do
-      assert {:error, {:no_source, _}} =
-               Package.ebin(installed, Keyword.put(opts, :source, "#{dir}/none"))
-
-      gone = %{installed | beamtalk: "#{dir}/none"}
-      assert {:error, {:build_failed, _}} = Package.ebin(gone, opts)
-
-      assert {:error, {:no_home, _}} = Package.ebin(installed, Keyword.put(opts, :home, nil))
-    end
-
-    test "the pinned source is there, and is the one mix.exs names" do
-      source = Package.source_dir()
-      assert File.read!(Path.join(source, "beamtalk.toml")) =~ ~s(name = "agents")
-      [pin] = Regex.run(~r/ref: "([0-9a-f]{40})"/, File.read!("mix.exs"), capture: :all_but_first)
-      assert File.read!("mix.lock") =~ pin
-    end
+  test "mix.exs pins the version of the agents package that Mix fetched" do
+    [version] = Regex.run(~r/tag: "v([^"]+)"/, File.read!("mix.exs"), capture: :all_but_first)
+    toml = File.read!("deps/beamtalk_agents/beamtalk.toml")
+    assert toml =~ ~s(name = "agents")
+    assert toml =~ ~s(version = "#{version}")
   end
 end

@@ -132,10 +132,65 @@ This is the agent's own account of its tools; no connector was called. So both s
 
 **A background command outlives the agent here too.** After the agent's process group was killed, `sleep 2741` and the shell that started it were still running, in a process group of their own and with `launchd` as parent.
 
+## 8. The command line that `beamtalk-agents` uses
+
+Run on 2026-12-27 on Linux with Claude Code 2.1.358 and `beamtalk-mcp` 0.12.0-edge (`c9dc637`), for the revision of Decision 2. A small stand-in answered in place of the model and asked for one tool per run. `HOME` was empty and no account was involved. So this shows what the program allows, not what a model would do. One run of each case, all with `--permission-prompt-tool stdio --permission-mode dontAsk --setting-sources= --strict-mcp-config`.
+
+**Which tools of its own it has**
+
+| Also started with | Built-in tools |
+|---|---|
+| `--allowedTools Read,Grep,Glob` | 27, among them `Bash`, `Write`, `Edit`, `EnterWorktree`, `WebFetch` and `CronCreate` |
+| `--tools=Read,Grep,Glob` | `Read`, `Grep`, `Glob` |
+
+`--allowedTools` says what needs no permission. `beamtalk-agents` 0.2.0 has a setting for that one and none for `--tools`.
+
+**What it can read**
+
+| Also started with | A file in the project | A file outside it |
+|---|---|---|
+| `--tools=…` and `--allowedTools Read,Grep,Glob` | not tried | Read |
+| `--tools=…` only | Read | Refused, by `Read`, by `Grep`, and by `Read` through a symbolic link in the project |
+| `--tools=…`, `--allowedTools …` and `--restricted` | not tried | Refused |
+
+In §1 the agent did read outside the project. Those runs went through ACP, in another permission mode and with a client that could allow a question; which of the two made the difference was not looked into.
+
+**The access of `beamtalk-mcp --access read,change`**, with `--tools=…` and `--allowedTools mcp__beamtalk`, against a copy of `examples/bank`:
+
+| Call | Answer |
+|---|---|
+| `evaluate` with `6 * 7` | `42` |
+| `flush` | "Operation flush needs save access, which this connection does not hold" |
+| `evaluate` with `Workspace flush`, called without the agent | Went through. BT-7274 is to refuse it |
+
+Without `--allowedTools mcp__beamtalk`, `evaluate` was refused by Claude Code itself. A `SessionStart` hook in the project's settings did not run, and no `beamtalk-mcp` was left after the program ended.
+
+**A stopped agent leaves its evaluation running.** `evaluate` ran a loop that writes a counter to a file four times a second, and the process group of `beamtalk-mcp` was ended after two seconds, as stopping the agent would. Once each with `TERM` and `KILL`, the counter stood at 10 shortly afterwards and at 19 and 20 two and a half seconds later. The workspace keeps the session of a lost connection for a client that comes back, and never ends one that is evaluating.
+
+## 9. The Beamtalk runtime inside a built front
+
+Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to a running workspace, the runtime of an installed Beamtalk 0.12.0-edge (`c9dc637`), and `beamtalk-agents` 0.2.0 driving a stand-in for `claude`. The code was a throwaway. One or two runs of each case.
+
+| Question | Result |
+|---|---|
+| Can the runtime be started later in a release? | Only with `RELEASE_MODE=interactive`. In the default, embedded mode it fails, or starts without most of its classes |
+| How long does the installed `beamtalk build` take for `agents`? | 3.1 s for its 17 files, once |
+| What does it cost? | 0.65 s to start, 0.12 s to load `agents`; memory 40 to 64 MB, processes 462 to 483, atoms 18,700 to 26,600. `/next` still answered |
+| Does it join the workspace's runtime? | No. The front stayed a hidden node, the workspace saw no node, and the workspace's classes were not in the front |
+| Does a whole session work? | Start, turn, three events, end |
+| What environment does the child get? | `HOME`, `PATH`, `USER`, and `PWD` |
+| Is anything left when the front stops? | No, neither after an ordinary stop nor after `kill -9` |
+| Is the agent ended when only the runtime stops? | **No.** It went on running. Its owner has to end it |
+| What is left in the front when the runtime stops? | Its log filters and handler, until the front restarts |
+
+**A setting that is not recognised is dropped without a word.** In the first run the keys were plain binaries, while `agents` now expects tagged strings. It fell back to its defaults and started the container's own, signed-in Claude Code, with every tool and the front's environment. It answered one "hi" and used no tool. A front must check what it is about to start.
+
+Not tried: macOS, Windows, and code loading in the workspace while the front's runtime runs.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on a server from a browser.
 - On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
 - Windows, and the desktop app.
-- LiveView itself: no conversation panel was built.
+- LiveView itself: no conversation panel was built. §9 ran the runtime beside it.
