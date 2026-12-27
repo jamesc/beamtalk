@@ -30,7 +30,8 @@ RUN apt-get update -q \
 # The versions of Erlang and Elixir go to /etc, as the script sets them in root's home, which no
 # user has: `erl` would then only start inside of a clone. Node comes first, at the version that
 # CI has too: the script would take the newest LTS, and leaves one alone that is there.
-RUN --mount=type=bind,source=scripts/setup-cloud.sh,target=/src/scripts/setup-cloud.sh \
+RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
+    --mount=type=bind,source=scripts/setup-cloud.sh,target=/src/scripts/setup-cloud.sh \
     --mount=type=bind,source=.tool-versions,target=/src/.tool-versions \
     --mount=type=bind,source=rust-toolchain.toml,target=/src/rust-toolchain.toml \
     set -eu; cd /src; \

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The image with the tools that `just ci-changed` needs, ghcr.io/jamesc/beamtalk-dev
-# (BT-7273; docs/development/dev-image.md). One job builds it, tries it and, on main,
-# publishes the bytes it has tried.
+# (BT-7273; docs/development/dev-image.md). `image` builds and tries it. On main `publish`
+# then pushes what was tried. They are two jobs so that no installer from the network runs
+# where a token may write packages.
 #
 #   - A pull request or a push to main that changes what decides which tools are in it. The
 #     pull request only builds and tries. Lock files aren't among the paths: they only change
@@ -51,9 +52,6 @@ jobs:
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write # push the image and delete old ones, only on main
     env:
       LOCAL: beamtalk-dev:tried
     steps:
@@ -61,8 +59,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # No token goes into the build: it runs installers from the network.
+      # The token may only read. Without it GitHub's limit for anonymous requests, which
+      # runners share, makes the script compile the cargo tools, for 5 minutes.
       - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: scripts/dev-image/build.sh "${LOCAL}"
 
       - name: Every tool starts for a user without rights
@@ -71,9 +72,44 @@ jobs:
       - name: check-tools and just build in a clone
         run: scripts/dev-image/try.sh "${LOCAL}" build
 
+      - name: Pack the image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          docker save "${LOCAL}" | zstd -q -T0 -o "${RUNNER_TEMP}/image.tar.zst"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: dev-image
+          path: ${{ runner.temp }}/image.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true # by a re-run
+
+  publish:
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push the image and delete old ones
+    env:
+      LOCAL: beamtalk-dev:tried
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dev-image
+          path: ${{ runner.temp }}
+
       - name: Publish as sha-<commit> and latest
         id: push
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
@@ -86,6 +122,7 @@ jobs:
             echo "::notice::main has changed what goes into the image since this commit; the run for that change publishes"
             exit 0
           fi
+          zstd -q -d -c "${RUNNER_TEMP}/image.tar.zst" | docker load
           # ghcr image refs must be lowercase.
           image="ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-dev"
           tag="sha-$(git rev-parse HEAD)"

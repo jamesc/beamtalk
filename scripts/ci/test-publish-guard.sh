@@ -157,7 +157,7 @@ PACKAGES_WRITE = {
     ("promote.yml", "publish-ide-image"),  # retag <version>/latest, in release-promotion
     ("liveview-docker.yml", "docker"),   # the rc push those callers reach
     ("liveview-docker.yml", "publish"),  # the retag promote.yml reaches
-    ("dev-image.yml", "image"),          # push the image of the tools, only from main (BT-7273)
+    ("dev-image.yml", "publish"),        # push the image of the tools, only from main (BT-7273)
 }
 problems = []
 seen = set()

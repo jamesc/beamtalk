@@ -20,6 +20,10 @@ prefix=io.github.jamesc.beamtalk
 # `bt-ci prune-dev-images` deletes old versions without a tag.
 build=(docker build --provenance=false --sbom=false)
 
+# Optional: a token that may only read lifts GitHub's limit for anonymous requests. As a secret
+# of BuildKit it isn't stored in the image.
+[ -z "${GITHUB_TOKEN:-}" ] || set -- --secret id=github_token,env=GITHUB_TOKEN "$@"
+
 "${build[@]}" "$@" --pull -f scripts/dev-image/Dockerfile -t "${image}" .
 
 # Which Node, gh and Ubuntu it became is only known now, so the labels come in a second step.

@@ -47,6 +47,8 @@ tools() {
       ! command -v "${name}" || { bad=1; echo "FAILED: ${name} is in the image"; }
     done
     ! env | grep -iE "proxy|token|secret|password" || { bad=1; echo "FAILED: these variables are in the image"; }
+    ! grep -rIlE "gh[a-z]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9]{20}" /etc /opt /usr/local 2>/dev/null ||
+      { bad=1; echo "FAILED: a token is in these files"; }
     exit "${bad}"
   '
 }
