@@ -2122,6 +2122,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
 | `bt-ci prune-nightly-images --owner OWNER --package NAME [--keep N]` | deletes all but the newest nightly IDE images from ghcr; `liveview-docker.yml` runs it after a nightly push (BT-7006) | (new) |
+| `bt-ci prune-dev-images --owner OWNER --package NAME [--days N]` | deletes the images of the tools older than 92 days from ghcr, except `latest`; `dev-image.yml` runs it after a push ([dev-image.md](dev-image.md), BT-7273) | (new) |
 | `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |

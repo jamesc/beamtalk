@@ -13,13 +13,11 @@ Needs: gh authenticated (GH_TOKEN) with `packages: write`.
 """
 
 import argparse
-import json
 import subprocess
-import sys
 from typing import Any, Iterable, Mapping, Sequence
 
-from . import core
-from .core import GhError, GhRunner, gh_api
+from .core import GhRunner
+from .ghcr import delete_versions
 
 PREFIX = "nightly-"
 KEEP = 14
@@ -46,31 +44,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _execute(args: argparse.Namespace, run: GhRunner) -> int:
-    try:
-        kind = gh_api(run, f"users/{args.owner}", ".type")
-        if kind is None:
-            raise GhError(f"no user or organization {args.owner}")
-        base = f"{'orgs' if kind == 'Organization' else 'users'}/{args.owner}/packages/container/{args.package}/versions"
-        listing = gh_api(run, f"{base}?per_page=100", ".[] | {id, created_at, tags: .metadata.container.tags}", "--paginate")
-        if listing is None:
-            raise GhError(f"no package {args.package}, or no access to it")
-        old = to_delete([json.loads(line) for line in listing.splitlines()], args.keep)
-    except GhError as e:
-        print(f"::warning::could not delete old nightly images: {e}", file=sys.stderr)
-        return core.EXIT_FAIL
-    failed = 0
-    for version in old:
-        name = f"{args.package}:{', '.join(version['tags'])} ({version['created_at']})"
-        try:
-            # A 404 means that it is gone already.
-            gh_api(run, f"{base}/{version['id']}", ".", "-X", "DELETE")
-            print(f"Deleted {name}.")
-        except GhError as e:
-            # The others still go: one that GitHub never lets go must not keep every older one.
-            failed += 1
-            print(f"::warning::could not delete {name}: {e}", file=sys.stderr)
-    print(f"{len(old) - failed} nightly images deleted; the newest {args.keep} stay.")
-    return core.EXIT_FAIL if failed else core.EXIT_OK
+    return delete_versions(run, args.owner, args.package, lambda versions: to_delete(versions, args.keep),
+                           "nightly images", f"the newest {args.keep} stay")
 
 
 def run(args: argparse.Namespace) -> int:

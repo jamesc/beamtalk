@@ -1,0 +1,159 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# The image with the tools that `just ci-changed` needs, ghcr.io/jamesc/beamtalk-dev
+# (BT-7273; docs/development/dev-image.md). `image` builds and tries it. On main `publish`
+# then pushes what was tried. They are two jobs so that no installer from the network runs
+# where a token may write packages.
+#
+#   - A pull request or a push to main that changes what decides which tools are in it. The
+#     pull request only builds and tries. Lock files aren't among the paths: they only change
+#     the caches in the image, and what is missing there is downloaded.
+#   - Every Monday, for the security updates of Ubuntu and the GitHub CLI.
+#   - By hand; on another branch than main it doesn't publish.
+#
+# Not part of a release: publish-guard.sh and RELEASE_PUBLISH_MODE don't apply. A failed run
+# on main is triaged into a Linear issue by ci-triage.yml.
+
+name: Dev Image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/dev-image/**'
+      - 'scripts/setup-cloud.sh'
+      - 'scripts/check-tools.sh'
+      - '.tool-versions'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/dev-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/dev-image/**'
+      - 'scripts/setup-cloud.sh'
+      - 'scripts/check-tools.sh'
+      - '.tool-versions'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/dev-image.yml'
+  schedule:
+    - cron: '43 2 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_attempt != 1 && github.sha || github.ref }}
+  # A running run on main finishes; only the newest waiting one is kept (as in ci.yml).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LOCAL: beamtalk-dev:tried
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The token may only read. Without it GitHub's limit for anonymous requests, which
+      # runners share, makes the script compile the cargo tools, for 5 minutes.
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/dev-image/build.sh "${LOCAL}"
+
+      - name: Every tool starts for a user without rights
+        run: scripts/dev-image/try.sh "${LOCAL}" tools
+
+      - name: check-tools and just build in a clone
+        run: scripts/dev-image/try.sh "${LOCAL}" build
+
+      - name: Pack the image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          docker save "${LOCAL}" | zstd -q -T0 -o "${RUNNER_TEMP}/image.tar.zst"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: dev-image
+          path: ${{ runner.temp }}/image.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true # by a re-run
+
+  publish:
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push the image and delete old ones
+    env:
+      LOCAL: beamtalk-dev:tried
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dev-image
+          path: ${{ runner.temp }}
+
+      - name: Publish as sha-<commit> and latest
+        id: push
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # A re-run of an old push must not make its image `latest` again.
+          git fetch --quiet --depth=1 origin main
+          if ! git diff --quiet HEAD FETCH_HEAD -- scripts/dev-image scripts/setup-cloud.sh .tool-versions rust-toolchain.toml; then
+            echo "::notice::main has changed what goes into the image since this commit; the run for that change publishes"
+            exit 0
+          fi
+          zstd -q -d -c "${RUNNER_TEMP}/image.tar.zst" | docker load
+          # ghcr image refs must be lowercase.
+          image="ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-dev"
+          tag="sha-$(git rev-parse HEAD)"
+          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+          # Not `imagetools create` for `latest`: it would wrap the image in an index with another digest.
+          for name in "${tag}" latest; do
+            docker tag "${LOCAL}" "${image}:${name}"
+            docker push "${image}:${name}"
+          done
+          # Ask the registry, not the local store: this is what users pin.
+          digest="$(docker buildx imagetools inspect "${image}:${tag}" --format '{{.Manifest.Digest}}')"
+          latest="$(docker buildx imagetools inspect "${image}:latest" --format '{{.Manifest.Digest}}')"
+          if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || [ "${digest}" != "${latest}" ]; then
+            echo "::error::unexpected digest '${digest}' for ${image}:${tag}, and latest has '${latest}'"
+            exit 1
+          fi
+          size="$(docker buildx imagetools inspect --raw "${image}@${digest}" | jq '[.layers[].size] | add / 1e6 | round')"
+          {
+            echo "## Image of the tools"
+            echo ""
+            echo "\`${image}@${digest}\`"
+            echo ""
+            echo "Tags \`${tag}\` and \`latest\`, ${size} MB to download."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      # Never fails the job: the new image is out either way.
+      - name: Delete images older than three months
+        if: steps.push.outputs.published == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 scripts/ci/bt-ci prune-dev-images --owner "${OWNER}" --package beamtalk-dev
