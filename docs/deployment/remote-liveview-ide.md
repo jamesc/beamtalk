@@ -77,6 +77,9 @@ for `/`. *Old screen* at the top goes back.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
   Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
+  The *Try it* button on a Beamtalk example in the documentation of a class or a method puts
+  the example into the panel, ready to run. The panel stays folded or open after a reload and
+  in a new tab.
 
 Every page has its own address, so back, reload and a copied link work.
 
