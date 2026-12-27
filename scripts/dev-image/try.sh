@@ -47,10 +47,16 @@ tools() {
       ! command -v "${name}" || { bad=1; echo "FAILED: ${name} is in the image"; }
     done
     ! env | grep -iE "proxy|token|secret|password" || { bad=1; echo "FAILED: these variables are in the image"; }
-    ! grep -rIlE "gh[a-z]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9]{20}" /etc /opt /usr/local 2>/dev/null ||
-      { bad=1; echo "FAILED: a token is in these files"; }
     exit "${bad}"
   '
+  # As root, which can read every file. What it prints counts: grep fails for any file it can't
+  # read. The second form is that of the tokens of GitHub Actions.
+  local found
+  found="$(docker run --rm --pull=never --network=none --user=0 "${image}" sh -c '
+    grep -rIlE "gh[a-z]_[A-Za-z0-9]{30}|gh[a-z]_[0-9]+_eyJ[A-Za-z0-9_-]{20}|github_pat_[A-Za-z0-9]{20}" \
+      /etc /opt /root /home /usr/local /var /tmp || true
+  ')"
+  [ -z "${found}" ] || { echo "FAILED: a token is in these files:"; echo "${found}"; return 1; }
 }
 
 build() {
