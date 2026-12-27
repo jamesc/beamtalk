@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
     mkdir -p "$tmp/extract"
     targets=(--archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" --extract-overwrite --workspace-remap "$root")
-    # Nothing is compiled, so a listing takes seconds; twice one never ended (see the script).
+    # Nothing is compiled, so a listing takes seconds; one that never ends is a fault (see the script).
     limit=(python3 -I "$root/scripts/ci/dump_if_hung.py" 120)
 else
     targets=(--lib --bins --tests --examples)

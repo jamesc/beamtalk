@@ -45,6 +45,7 @@ File exists: "docs/learning/README.md"      // => true
 File isFile: "docs/learning/README.md"       // => true
 File isDirectory: "docs/learning/README.md"  // => false
 File isDirectory: "docs/learning"            // => true
+(File size: "docs/learning/README.md") unwrap > 0  // => true
 ```
 
 ## Directory operations

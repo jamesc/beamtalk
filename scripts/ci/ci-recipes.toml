@@ -71,6 +71,7 @@ recipes = [
   "test-publish-rolling-release",
   "test-refresh-edge",
   "test-setup-cloud",
+  "test-setup-workspace",
   "test-sign-macos-nested-binaries",
   "test-uat-dispatch-payload",
   "test-vscode",

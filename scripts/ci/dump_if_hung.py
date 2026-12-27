@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run a command; if it is still running after SECONDS, print what its processes wait for and fail.
 
-`check-rust-partition.sh` lists an archive's tests with it. That takes seconds, but twice it never
-ended: one test binary, run with `--list` only, stayed alive until the job was cancelled, and the log
-said nothing about why. A hang is a failure here, not a reason to try again.
+`check-rust-partition.sh` lists an archive's tests with it. That takes seconds, but three times it
+never ended. The third dump showed a test binary blocked on its full stdout pipe and a nextest that no
+longer read it: a wake-up lost in nextest's tokio, mended by an update (BT-7272, see
+`.github/actions/install-nextest`). A hang is a failure here, not a reason to try again.
 
 Usage: dump_if_hung.py SECONDS COMMAND [ARG ...]
 """

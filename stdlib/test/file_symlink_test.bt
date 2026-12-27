@@ -57,6 +57,20 @@ TestCase subclass: FileSymlinkTest
     // isFile: still follows the link
     self assert: (File isFile: path)
 
+  testSizeFollowsALink =>
+    self link: "to_file" to: "file.txt"
+    self assert: (File size: "target/bt-test-tmp/fsl/file.txt") unwrap equals: 4
+    self assert: (File size: "target/bt-test-tmp/fsl/to_file") unwrap equals: 4
+
+  testSizeOfNoFile =>
+    missing := File size: "target/bt-test-tmp/fsl/missing"
+    self assert: missing error kind equals: #file_not_found
+    directory := File size: "target/bt-test-tmp/fsl/dir"
+    self assert: directory error kind equals: #io_error
+    self assert: directory error reason equals: #eisdir
+    @expect type
+    self should: [File size: 42] raise: #type_error
+
   testLinkToDirectory =>
     self link: "to_dir" to: "dir"
     path := "target/bt-test-tmp/fsl/to_dir"

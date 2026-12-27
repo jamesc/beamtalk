@@ -506,6 +506,25 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```
   class info: path :: String -> Result(FileInfo, Error) => self delegate
 
+  /// Return the size in bytes of the file at a path, following a symbolic link
+  /// (class method).
+  ///
+  /// Returns `Result ok:` with an Integer, or `Result error: err` if the path is
+  /// missing or cannot be examined. A link answers for the file it points at, so
+  /// a link to nothing is an error; `info:` has the size of the link itself. A
+  /// directory is an error too (`#io_error`): it has no size that means the same
+  /// everywhere. A device, a pipe or a file in `/proc` can answer 0 and still
+  /// have something to read.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File writeAll: "target/doc-size.txt" contents: "héllo") unwrap
+  /// (File size: "target/doc-size.txt") unwrap    // => 6
+  /// (File delete: "target/doc-size.txt") unwrap
+  /// (File size: "no/such/path") isError          // => true
+  /// ```
+  class size: path :: String -> Result(Integer, Error) => self delegate
+
   /// Set the permissions of a file or directory (class method).
   ///
   /// `mode` is an Integer of permission bits, written in octal: `8r600` is read
@@ -619,6 +638,13 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Rename or move a file or directory (class method).
   ///
   /// A symbolic link is moved itself; its target stays where it is.
+  ///
+  /// An existing file `to` is replaced in one step: another process sees the old
+  /// file or the new one, also when this node is killed. On Windows that takes
+  /// the `beamtalk-exec` helper that comes with Beamtalk, and some milliseconds
+  /// to start it. Without the helper the log has a warning, and a node that is
+  /// killed at that moment can leave no file `to`, with the old one beside it
+  /// as `erl-<hex>-<hex>.tmp`.
   ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///

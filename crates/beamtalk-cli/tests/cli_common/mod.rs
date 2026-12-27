@@ -737,25 +737,43 @@ pub fn output_within(
     }
 }
 
+/// mise's own directories: the variable that names each, the XDG variable it
+/// defaults below, and that one's default below `HOME`. `just_recipes.py` has
+/// the same table (`MISE_DIRS`); its tests compare the two.
+#[allow(dead_code)] // some test binaries don't call every helper
+const MISE_DIRS: [(&str, &str, &str); 4] = [
+    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"),
+    ("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
+    ("MISE_STATE_DIR", "XDG_STATE_HOME", ".local/state"),
+    ("MISE_CACHE_DIR", "XDG_CACHE_HOME", MISE_CACHE_BASE),
+];
+#[allow(dead_code)] // some test binaries don't call every helper
+const MISE_CACHE_BASE: &str = if cfg!(target_os = "macos") {
+    "Library/Caches"
+} else {
+    ".cache"
+};
+
 /// The mise directories of this process's real `HOME`, for a `beamtalk`
 /// child given an isolated `HOME`: a mise-managed `erl` shim keeps its
-/// installs under the real home, and the isolated one would hide the
-/// toolchain. Only variables the caller has not already set; empty without
-/// a `HOME` (e.g. a Windows runner, whose toolchain is not behind mise).
+/// installs and its list of trusted files under the real home, and the
+/// isolated one would hide them. Only variables the caller has not already
+/// set; empty without a `HOME` and on Windows, where mise keeps its installs
+/// under `LOCALAPPDATA`.
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
-    let Some(real_home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let set = |var| std::env::var_os(var).filter(|v| !v.is_empty());
+    let Some(real_home) = set("HOME").filter(|_| !cfg!(windows)).map(PathBuf::from) else {
         return Vec::new();
     };
-    [
-        ("MISE_DATA_DIR", ".local/share/mise"),
-        ("MISE_CONFIG_DIR", ".config/mise"),
-        ("MISE_CACHE_DIR", ".cache/mise"),
-    ]
-    .into_iter()
-    .filter(|(var, _)| std::env::var_os(var).is_none())
-    .map(|(var, rel)| (var, real_home.join(rel).into_os_string()))
-    .collect()
+    MISE_DIRS
+        .into_iter()
+        .filter(|(var, _, _)| set(var).is_none())
+        .map(|(var, xdg, rel)| {
+            let base = set(xdg).map_or_else(|| real_home.join(rel), PathBuf::from);
+            (var, base.join("mise").into_os_string())
+        })
+        .collect()
 }
 
 #[allow(dead_code)] // some test binaries don't call every helper

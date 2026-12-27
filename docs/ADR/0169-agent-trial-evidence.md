@@ -2,11 +2,11 @@
 
 This file holds the Phase 0 results behind [ADR 0169](0169-agent-centred-ide.md) (BT-6876). It is a snapshot. It is not kept up to date.
 
-The trial drove one agent (Claude Code) over the Agent Client Protocol against copies of `examples/bank`, on Linux. The code was a throwaway and is not in the repository. It covers one agent and few runs, so it shows what can happen, not how often.
+The trial drove one agent (Claude Code) over the Agent Client Protocol against copies of `examples/bank`, on Linux. The code was a throwaway and is not in the repository. It covers one agent and few runs, so it shows what can happen, not how often. A second, smaller run on a Mac with an ordinary sign-in is in [§7](#7-on-a-mac-with-an-ordinary-sign-in) (BT-6903); it corrects two points below.
 
 ## Summary
 
-Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Four results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, and the project's hooks run whatever tools are allowed.
+Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Five results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, the project's hooks run whatever tools are allowed, and the connectors of the person's account come along unless `strictMcpConfig: true` is set as well (§7).
 
 The two halves have not been run together. The allow-list goes in `_meta`, which `ex_mcp` 1.8.2 does not pass in `new_session`, so every limited run used the small client below. A front on `ex_mcp` as it is would get the agent's default tools. It needs a change in `ex_mcp`, or has to build `session/new` itself.
 
@@ -17,7 +17,8 @@ The two halves have not been run together. The allow-list goes in `_meta`, which
 | 3. Can it be signed in on a server from a browser? | Only through a terminal: its sign-in methods are commands to run | Open, needs a person |
 | 4. Does it accept `beamtalk-mcp` from the host? | Yes, in `session/new`, also through `ex_mcp`. It also starts the servers in the project's `.mcp.json`, unless told not to | Answered for one agent |
 | 5. How are names like `alice` shared? | `Workspace bind:as:` makes a name visible to every connection. An ID alone is a poor substitute | Answered |
-| Does a child process escape the watchdog? | Yes: a background shell command runs in its own session | Answered |
+| Does a child process escape the watchdog? | Yes: a background shell command runs in its own session. The same happens on macOS | Answered |
+| Does an agent signed in earlier start with only `HOME` and `PATH`? | Not on macOS: it also needs `USER` (§7) | Answered for one agent |
 
 ## Setup
 
@@ -54,7 +55,7 @@ One run each. The same was tried with the person's own configuration, in an empt
 | And `settingSources: []` | Did not run | Not started |
 | And both | Did not run | Not started |
 
-One run each. So for this agent `settingSources: []` is the setting that matters, and `strictMcpConfig: true` beside it costs nothing. Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
+One run each. So for hooks, `settingSources: []` is the setting that matters. `strictMcpConfig: true` is needed as well: without it the agent gets the connectors of the person's account, which this container did not have (§7). Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
 
 **What it can still read.** In both of 2 runs with the allow-list it read a file outside the project and asked nothing. Its `Read` tool refused `/proc/<pid>/environ`; `Grep` was not tried on it.
 
@@ -101,9 +102,40 @@ So the front can bind the object a turn refers to, and give the agent that name.
 
 The agent, its CLI, the relay and `beamtalk-mcp` share one process group, so killing the group ends them. A background shell command does not: it runs in a session of its own and was still running after the group was killed, in 3 of 3 tries. With the allow-list above the agent has no shell, so the case does not arise. For an agent that keeps its shell, the watchdog is not enough. The workspace also keeps running, as intended.
 
+## 7. On a Mac with an ordinary sign-in
+
+Run on 2026-12-27: macOS 26.7.3 on arm64, `claude-agent-acp` 0.120.1, Claude Code 2.1.353, Beamtalk 0.11.0-dev (`8ae26762b`). The person had signed in to Claude Code earlier, in the usual way. One run of each case.
+
+**It needs `USER` too.** With only `HOME` and `PATH`, `session/new` succeeded and the first prompt failed with "Authentication required". `claude auth status` shows the cause:
+
+| Environment | Signed in |
+|---|---|
+| `HOME`, `PATH` | No |
+| `HOME`, `PATH`, `LOGNAME` | No |
+| `HOME`, `PATH`, `USER` | Yes |
+| The person's full environment | Yes |
+
+There was no `~/.claude/.credentials.json`, so the sign-in is probably in the macOS Keychain, looked up by user name. That was not checked. The error comes late and reads as if the person had never signed in, so a front that forgets `USER` would send them to sign in again for nothing. The runs below had `USER`.
+
+**The person's account brings tools of its own.** With the allow-list `Read`, `Grep`, `Glob`, the agent also had the connectors of the person's claude.ai account: over 250 tools, some of which send mail or change issues and calendars. The allow-list covers built-in tools only. Asked for its tools under four settings, it listed:
+
+| Started with | Built-in | `beamtalk-mcp` | The account's connectors |
+|---|---|---|---|
+| The allow-list only | 3 | 42 | Yes |
+| And `strictMcpConfig: true` | 3 | 42 | None |
+| And `settingSources: []` | 3 | 42 | Yes |
+| And both | 3 | 42 | None |
+
+This is the agent's own account of its tools; no connector was called. So both settings are needed: `settingSources: []` against hooks (§1, tried on Linux only), `strictMcpConfig: true` against connectors.
+
+**The allow-list held.** The agent made the overdraft change in the running system, checked it on a live account and ran the tests. It said that it could not create a file, and nothing changed on disk. Its first `save_method` call, with the method's header, went through.
+
+**A background command outlives the agent here too.** After the agent's process group was killed, `sleep 2741` and the shell that started it were still running, in a process group of their own and with `launchd` as parent.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
-- Signing in on an ordinary machine, and on a server from a browser.
-- macOS and Windows, and the desktop app.
+- Signing in on a server from a browser.
+- On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
+- Windows, and the desktop app.
 - LiveView itself: no conversation panel was built.
