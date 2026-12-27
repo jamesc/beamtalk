@@ -26,7 +26,9 @@ set -euo pipefail
 #   MISE_VERSION    - mise version to install (default: v2026.6.3, matches Dockerfile)
 #   SKIP_RUST       - set to 1 to skip Rust and the cargo tools, and not to look for
 #                     them at the end: rustup installs for one user, so a server
-#                     installs the rest as root and Rust as the user who builds
+#                     installs the rest as root and Rust as the user who builds.
+#                     That user's run needs SKIP_ERLANG=1 SKIP_ELIXIR=1, so that it
+#                     leaves root's mise directory alone
 #   SKIP_RUST_TOOLS - set to 1 to skip cargo tool installation
 #   SKIP_ERLANG     - set to 1 to skip Erlang installation (mise erlang)
 #   SKIP_ELIXIR     - set to 1 to skip Elixir installation (mise elixir); implied

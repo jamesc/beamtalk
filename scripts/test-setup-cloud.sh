@@ -87,9 +87,12 @@ run_case install $'erlang 28.5\nrebar 3.27.0' 0
 has "not installing or verifying it"; expect "unpinned elixir: install skipped (SKIP_ELIXIR derived)" $?
 
 # 5. SKIP_RUST: a host without Rust passes, and is told why.
-rm -f "${BIN}/rustc" "${BIN}/cargo" "${BIN}/just"
-run_case no-rust $'erlang 28.5\nrebar 3.27.0' 0
-expect "Rust missing: exit 1" "$([ "${RC}" -eq 1 ]; echo $?)"
+# The first case keeps rustc, or the script would download and install Rust.
+rm -f "${BIN}/cargo" "${BIN}/just"
+run_case no-cargo $'erlang 28.5\nrebar 3.27.0' 0
+expect "cargo missing: exit 1" "$([ "${RC}" -eq 1 ]; echo $?)"
+has "cargo NOT FOUND"; expect "cargo missing: reported" $?
+rm -f "${BIN}/rustc"
 SKIP_RUST_CASE=1
 run_case skip-rust $'erlang 28.5\nrebar 3.27.0' 0
 expect "SKIP_RUST=1: exit 0" "$([ "${RC}" -eq 0 ]; echo $?)"
