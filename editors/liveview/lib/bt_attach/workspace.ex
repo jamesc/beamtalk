@@ -2896,6 +2896,8 @@ defmodule BtAttach.Workspace do
       files: Map.get(entry, :files) || [],
       # `Workspace moveClass:to:` is logged as a rename that keeps the name.
       moved: moved?(entry),
+      # What a renamed method or class was called.
+      was: was(entry),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless
       # (new-class) entry. Threaded back into `revert/3` by the ChangeLog
       # viewer's per-row revert button so a same-selector instance-side/
@@ -2903,6 +2905,17 @@ defmodule BtAttach.Workspace do
       side: present_side(Map.get(entry, :side))
     }
   end
+
+  defp was(%{kind: kind} = entry) do
+    case to_string(kind) do
+      "rename-method" -> entry[:oldSelector]
+      "rename-class" -> entry[:oldClass]
+      _ -> nil
+    end
+    |> then(&if(&1, do: to_string(&1)))
+  end
+
+  defp was(_entry), do: nil
 
   defp moved?(entry) do
     to_string(entry[:kind]) == "rename-class" and entry[:oldClass] != nil and

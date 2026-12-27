@@ -1929,6 +1929,105 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".diff", "src/counter.bt")
     end
 
+    # Three methods with one edit, one more in each of two classes, a test, a rename.
+    defp seed_review do
+      Stub.set_browse_classes(
+        for {class, super} <- [Counter: "Object", Account: "Object", CounterTest: "TestCase"] do
+          %{
+            "name" => to_string(class),
+            "superclass" => super,
+            "source_origin" => "project",
+            "source_file" => "src/a.bt"
+          }
+        end
+      )
+
+      added = "--- a/f\n+++ b/f\n@@ -0,0 +1,1 @@\n+ "
+
+      for row <- [
+            row(author_kind: "agent"),
+            row(class: "Account", author_kind: "agent"),
+            row(selector: "next", side: "class"),
+            row(selector: "reset", diff: added <> "reset => 0"),
+            row(selector: "limit", kind: "rename-method", was: "max", diff: nil),
+            row(class: "Account", selector: "close", diff: added <> "close => 1"),
+            row(class: "CounterTest", selector: "testReset", diff: added <> "testReset => 2")
+          ],
+          do: Stub.seed_change_row(row)
+    end
+
+    test "a large change is read by class, the same edit once, and tests last", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".page .mute", "7 changes in 3 classes")
+
+      # A class with several has a heading, and says that it has another edit below.
+      assert has_element?(view, "h2 .name", ~r/Counter\s.*2 changes.*2 more below/s)
+      assert has_element?(view, ".within .name", "Renamed from max")
+      assert has_element?(view, ".change .name", ~r/Account » close.*1 more below/s)
+
+      # The one edit, and where it was made.
+      assert has_element?(view, ".same .name", "The same edit in 3 methods")
+      assert has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      # Once in the heading, as the methods have different names, and once in the diff.
+      assert length(Regex.scan(~r/increment =&gt; 2/, page_text(view))) == 2
+
+      for name <- ["Counter » increment", "Account » increment", "Counter class » next"],
+          do: assert(has_element?(view, ".same .place a", name))
+
+      text = page_text(view)
+      assert [_, tests] = String.split(text, "tests-part")
+      assert tests =~ "CounterTest » testReset"
+      refute tests =~ "The same edit"
+    end
+
+    test "an edit made in several methods is undone in one of them", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      assert has_element?(view, "[role=status]", "Undone: Account » increment.")
+      assert {:revert, "Account", "increment", "instance"} in Stub.calls()
+    end
+
+    test "all changes fold to a line each, and open again", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      fold = "button[phx-click=fold_changes]"
+      view |> element(fold, "Fold all") |> render_click()
+      refute has_element?(view, ".diff")
+      assert has_element?(view, "h2 .name[aria-expanded=false]", "The same edit in 3 methods")
+      assert has_element?(view, ".change .name", "CounterTest » testReset")
+
+      view |> element("h2 .name", "2 changes") |> render_click()
+      assert has_element?(view, ".within .diff", "reset => 0")
+
+      view |> element(fold, "Fold all") |> render_click()
+      view |> element(fold, "Open all") |> render_click()
+      assert has_element?(view, ".same .diff")
+
+      view |> element(".tests-part button") |> render_click()
+      assert has_element?(view, ".tests-part", "1 change")
+      refute has_element?(view, ".name", "CounterTest » testReset")
+    end
+
+    test "a single change has no heading and nothing to fold but itself", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".change .name", "Counter » increment")
+      refute has_element?(view, ".page h2", "Counter")
+      refute has_element?(view, "button[phx-click=fold_changes]")
+      assert has_element?(view, ".page .mute", "1 change running, not on disk yet.")
+    end
+
+    test "an Observer reads and folds the changes, and undoes none", %{observer: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .place a", "Account » increment")
+      refute has_element?(view, "button", "Undo")
+      view |> element("button[phx-click=fold_changes]") |> render_click()
+      refute has_element?(view, ".diff")
+    end
+
     test "Save writes, and leaves out what deletes a file until that is confirmed",
          %{conn: conn} do
       Stub.seed_change_row(row([]))
@@ -2323,41 +2422,437 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#commit-form")
       assert has_element?(view, ".block", "No commit from here")
     end
+  end
 
-    test "tests run, and a failure links to its method", %{conn: conn} do
-      view = open(conn, "/next/changes")
-      view |> element("button", "Run all tests") |> render_click()
+  describe "Tests" do
+    @all "#run-tests"
+    @one "#run-class"
+
+    setup do
+      row = %{
+        "source_origin" => "project",
+        "source_file" => "test/a.bt",
+        "superclass" => "TestCase"
+      }
+
+      Stub.set_browse_classes([
+        Map.merge(row, %{"name" => "Counter", "superclass" => "Object"}),
+        Map.merge(row, %{"name" => "SharedTest", "is_test" => false}),
+        Map.merge(row, %{"name" => "StubDemoTest", "is_test" => true}),
+        Map.merge(row, %{"name" => "LowerTest", "superclass" => "SharedTest", "is_test" => true})
+      ])
+    end
+
+    defp results(tests) do
+      tests =
+        for {class, name, status} <- tests,
+            do: %{"class" => class, "name" => name, "status" => status, "detail" => "boom"}
+
+      Stub.set_run_tests({:ok, %{"total" => length(tests), "tests" => tests}})
+    end
+
+    defp click_run(view, button) do
+      view |> element(button) |> render_click()
       render_async(view)
-      assert has_element?(view, ".bad", "1 of 2 tests failed")
+    end
 
-      assert has_element?(
-               view,
-               ~s(.failed a[href="/next/code/StubDemoTest/instance/testTwo"])
-             )
+    defp page_text(view), do: view |> element(".page") |> render()
 
+    test "the list of classes and Changes both lead to them", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element(".list a", "Tests") |> render_click()
+      assert_patch(view, "/next/tests")
+      refute has_element?(view, ".empty")
+      assert has_element?(view, ".test a[href='/next/code/StubDemoTest']")
+      # What cannot be run is not offered.
+      refute has_element?(view, ".test", "SharedTest")
+      refute has_element?(view, ".test", "Counter")
+
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".title a", "Tests") |> render_click()
+      assert_patch(view, "/next/tests")
+    end
+
+    test "all of them run, and a failure links to its method", %{conn: conn} do
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert {:run_tests, nil} in Stub.calls()
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
+      assert has_element?(view, ".failed a[href='/next/code/StubDemoTest/instance/testTwo']")
       assert has_element?(view, ".failed", "boom")
+      assert has_element?(view, ".test .bad", "1 failed, 1 passed")
+      # It ran, and there was nothing in it.
+      assert has_element?(view, ".test", "no tests")
+
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
+    end
+
+    test "one class runs from its own page, with its result there", %{conn: conn} do
+      view = open(conn, "/next/code/StubDemoTest")
+      click_run(view, @one)
+      assert {:run_tests, "StubDemoTest"} in Stub.calls()
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
+      view |> element(".failed a", "testTwo") |> render_click()
+      assert_patch(view, "/next/code/StubDemoTest/instance/testTwo")
+      # The message stays beside the code it is about.
+      assert has_element?(view, ".failed", "boom")
+
+      view |> element(".list a", "Counter") |> render_click()
+      refute has_element?(view, @one)
+      refute has_element?(view, ".failed")
+    end
+
+    test "running one class again keeps what is known of the others", %{conn: conn} do
+      results([{"StubDemoTest", "testA", "pass"}, {"LowerTest", "testB", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
+
+      results([{"LowerTest", "testB", "pass"}, {"LowerTest", "testC", "skip"}])
+      click_run(view, "#run-LowerTest")
+      assert has_element?(view, ".title .good", "2 tests passed. 1 skipped.")
+      refute has_element?(view, ".failed")
+    end
+
+    test "what was not run is not said to have passed", %{conn: conn} do
+      results([{"StubDemoTest", "testA", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, "#run-StubDemoTest")
+      assert has_element?(view, ".title .good", "1 test passed. 1 class not run.")
+    end
+
+    test "a test that a class inherits links to the class that has it", %{conn: conn} do
+      Stub.set_implementors("testB", [%{"class" => "SharedTest", "method" => "testB"}])
+      results([{"LowerTest", "testB", "fail"}])
+      view = open(conn, "/next/code/LowerTest")
+      click_run(view, @one)
+      assert has_element?(view, ".failed a[href='/next/code/SharedTest/instance/testB']")
     end
 
     test "a failure that belongs to no class is no link", %{conn: conn} do
-      failure = %{"name" => "setUpOnce", "class" => "", "status" => "fail", "error" => "boom"}
-      Stub.set_run_tests({:ok, %{"total" => 1, "failed" => 1, "tests" => [failure]}})
-      view = open(conn, "/next/changes")
-      view |> element("button", "Run all tests") |> render_click()
-      render_async(view)
+      results([{"", "setUpOnce", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
       assert has_element?(view, ".failed", "setUpOnce")
       refute has_element?(view, ".failed a")
     end
 
+    defp app_runs(over \\ %{}) do
+      Stub.put_tree("default", [
+        Map.merge(
+          %{
+            "class" => "ShopSup",
+            "kind" => "beamtalkSupervisor",
+            "isSupervisor" => true,
+            "pid" => "<0.9.0>",
+            "parentPid" => nil
+          },
+          over
+        )
+      ])
+    end
+
+    defp ran?, do: Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+
+    test "where the application runs, a question comes before the tests", %{conn: conn} do
+      app_runs()
+      results([{"StubDemoTest", "testOne", "pass"}])
+
+      for {path, button} <- [
+            {"/next/tests", @all},
+            {"/next/changes", @all},
+            {"/next/code/StubDemoTest", @one}
+          ] do
+        view = open(conn, path)
+        click_run(view, button)
+        assert has_element?(view, "#ask-tests", "ShopSup is running here.")
+        refute ran?()
+
+        view |> element("#ask-tests button", "Don't run") |> render_click()
+        refute has_element?(view, "#ask-tests")
+        refute ran?()
+      end
+
+      view = open(conn, "/next/code/StubDemoTest")
+      click_run(view, @one)
+      click_run(view, "#ask-tests button[phx-click=run_tests_asked]")
+      assert ran?()
+      assert has_element?(view, ".title .good", "1 test passed.")
+      refute has_element?(view, "#ask-tests")
+    end
+
+    test "a question does not follow to another page, and runs nothing there", %{conn: conn} do
+      app_runs()
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      view |> element(".test a", "StubDemoTest") |> render_click()
+      refute has_element?(view, "#ask-tests")
+      render_hook(view, "run_tests_asked", %{})
+      refute ran?()
+    end
+
+    test "only a supervisor that is not Beamtalk's own is taken for the application",
+         %{conn: conn} do
+      own = %{"name" => "OwnSup", "superclass" => "Supervisor", "source_origin" => "stdlib"}
+      Stub.set_browse_classes([own | Stub.browse_classes() |> elem(1)])
+
+      for not_it <- [%{"class" => "OwnSup"}, %{"isSupervisor" => false}] do
+        app_runs(not_it)
+        view = open(conn, "/next/tests")
+        click_run(view, @all)
+        refute has_element?(view, "#ask-tests")
+      end
+
+      assert ran?()
+    end
+
+    test "supervisors below another one are not named, and a cut list may hide one",
+         %{conn: conn} do
+      top = %{"class" => "ShopSup", "isSupervisor" => true, "pid" => "<0.9.0>"}
+      below = %{top | "class" => "CartSup", "pid" => "<0.10.0>"}
+
+      Stub.put_tree("default", [
+        Map.put(top, "parentPid", nil),
+        Map.put(below, "parentPid", "<0.9.0>")
+      ])
+
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests", "ShopSup is running here.")
+
+      Stub.put_tree("default", [], true)
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests", "could not be read")
+      refute ran?()
+    end
+
+    test "where they run is said beside the button", %{conn: conn, observer: observer} do
+      assert has_element?(
+               open(conn, "/next/code/StubDemoTest"),
+               ".title",
+               "in the running system"
+             )
+
+      assert has_element?(open(conn, "/next/changes"), ".title", "in the running system")
+      assert has_element?(open(conn, "/next/tests"), ".page", "They run in the running system")
+      refute page_text(open(observer, "/next/code/StubDemoTest")) =~ "running system"
+    end
+
+    test "a load says what is there now, and drops the results of before", %{conn: conn} do
+      results([{"StubDemoTest", "testOne", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".failed")
+
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".title .good", "2 test classes loaded.")
+      refute has_element?(view, ".failed")
+      refute has_element?(view, ".test .bad")
+
+      click_run(view, @one |> String.replace("class", "StubDemoTest"))
+      refute has_element?(view, ".title", "test classes loaded.")
+    end
+
+    test "a load that fails keeps the results, and says why also under Changes", %{conn: conn} do
+      Stub.set_load_tests({:error, :nope})
+      rows = Stub.browse_classes() |> elem(1)
+      Stub.set_browse_classes(Enum.reject(rows, & &1["is_test"]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".trouble", "nope")
+      refute page_text(view) =~ "classes loaded."
+      assert has_element?(view, "button", "Load from disk")
+    end
+
+    test "a load in which a file failed does not say that there is nothing, or that it worked",
+         %{conn: conn} do
+      failed = %{"path" => "test/a_test.bt", "message" => "Expected ]"}
+      Stub.set_load_tests({:ok, %{"classes" => [], "errors" => [failed], "warnings" => []}})
+      view = open(conn, "/next/tests")
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".trouble", "failed to load")
+      refute page_text(view) =~ "classes loaded."
+
+      Stub.set_browse_classes(Enum.reject(Stub.browse_classes() |> elem(1), & &1["is_test"]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".trouble", "failed to load")
+      refute page_text(view) =~ "none on disk"
+    end
+
+    test "after the question the focus goes back to the control that asked", %{conn: conn} do
+      app_runs()
+      view = open(conn, "/next/tests")
+      click_run(view, "#run-StubDemoTest")
+      assert view |> element("#ask-tests") |> render() =~ "#run-StubDemoTest"
+      click_run(view, @all)
+      assert view |> element("#ask-tests") |> render() =~ "#run-tests"
+    end
+
+    test "what a load warns about is folded, with a link to each", %{conn: conn} do
+      Stub.set_browse_classes([
+        %{
+          "name" => "Counter",
+          "superclass" => "TestCase",
+          "is_test" => true,
+          "source_origin" => "project",
+          "source_file" => "/home/me/shop/test/unit/counter.bt"
+        },
+        %{
+          "name" => "Other",
+          "superclass" => "Object",
+          "source_origin" => "project",
+          "source_file" => "/home/me/shop/src/other.bt"
+        }
+      ])
+
+      at = " in /home/me/shop/test/unit/counter.bt at line "
+
+      Stub.set_load_tests(
+        {:ok,
+         %{
+           "classes" => [],
+           "errors" => [],
+           "warnings" => [
+             "Method 'increment' in Counter declares Integer#{at}8\nHint: Declared -> Integer",
+             "Integer does not understand 'fooBar'#{at}12",
+             "Class Counter was replaced"
+           ]
+         }}
+      )
+
+      view = open(conn, "/next/changes")
+      view |> element(@all) |> render()
+      render_hook(view, "load_tests", %{})
+      render_async(view)
+      refute has_element?(view, ".trouble")
+      view |> element(".title a", "3 warnings") |> render_click()
+
+      assert has_element?(view, "#test-warnings:not([open]) summary", "3 warnings")
+      method = "a[href='/next/code/Counter/instance/increment']"
+      assert has_element?(view, ".warned #{method}", "Counter » increment")
+      assert has_element?(view, ".warned", "Declared -> Integer")
+      assert has_element?(view, ".warned", ~r/^\s*Counter\s+Integer does not understand/)
+      assert has_element?(view, ".warned", "test/unit/counter.bt:12")
+      assert has_element?(view, ".warned", "Class Counter was replaced")
+      refute page_text(view) =~ "/home/me"
+    end
+
+    test "a run from Changes that fails says why, and keeps the results of before",
+         %{conn: conn} do
+      results([{"StubDemoTest", "testOne", "pass"}])
+      view = open(conn, "/next/changes")
+      click_run(view, @all)
+      assert has_element?(view, ".title .good", "1 test passed.")
+
+      Stub.set_run_tests({:error, :nope})
+      click_run(view, @all)
+      assert has_element?(view, ".trouble", "nope")
+      assert has_element?(view, ".title .good", "1 test passed.")
+
+      results([{"StubDemoTest", "testOne", "fail"}])
+      click_run(view, @all)
+      refute has_element?(view, ".trouble")
+      assert has_element?(view, ".title .bad", "1 of 1 test failed.")
+    end
+
+    test "a class that crashed has its failure, until it runs again", %{conn: conn} do
+      results([{"", "StubDemoTest", "fail"}, {"LowerTest", "testA", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".failed a[href='/next/code/StubDemoTest']", ~r/^\s*StubDemoTest/)
+      assert has_element?(view, ".test .bad", "1 failed")
+
+      results([{"StubDemoTest", "testOne", "pass"}])
+      click_run(view, "#run-StubDemoTest")
+      assert has_element?(view, ".title .good", "2 tests passed.")
+    end
+
+    test "a test that fails in many classes is looked up once", %{conn: conn} do
+      row = %{"superclass" => "SharedTest", "is_test" => true, "source_origin" => "project"}
+      more = for n <- 1..5, do: Map.put(row, "name", "Lower#{n}Test")
+      Stub.set_browse_classes(more ++ (Stub.browse_classes() |> elem(1)))
+      results(for n <- 1..5, do: {"Lower#{n}Test", "testShared", "fail"})
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert Enum.count(Stub.calls(), &(elem(&1, 0) == :implementors)) == 1
+    end
+
+    test "tests that are not loaded are said so, and can be loaded", %{conn: conn} do
+      rows = Stub.browse_classes() |> elem(1)
+      Stub.set_browse_classes(Enum.reject(rows, & &1["is_test"]))
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".title", "None are loaded.")
+      assert has_element?(view, @all <> "[disabled]")
+
+      Stub.set_browse_classes(rows)
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".test", "StubDemoTest")
+      assert has_element?(view, @all <> ":not([disabled])")
+    end
+
+    test "while one class runs, only that can be stopped on its page", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, EndlessTests)
+      view = open(conn, "/next/code/StubDemoTest")
+      view |> element(@one) |> render_click()
+      assert has_element?(view, @one <> "[aria-label='Stop the tests']")
+      assert page_text(view) =~ "Running…"
+
+      view |> element(".list a", "LowerTest") |> render_click()
+      assert has_element?(view, @one <> "[disabled]")
+      refute page_text(view) =~ "Running…"
+
+      view |> element(".list a[href='/next/tests']") |> render_click()
+      assert has_element?(view, "#run-LowerTest[disabled]")
+      view |> element(@all <> "[aria-label='Stop the tests']") |> render_click()
+      assert has_element?(view, ".trouble", "stopped")
+      assert has_element?(view, @all <> "[aria-label^='Run all tests']")
+    end
+
     test "tests of a session that died are stopped by Connect again", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, EndlessTests)
-      view = open(conn, "/next/changes")
-      view |> element("button", "Run all tests") |> render_click()
-      assert has_element?(view, "button", "Stop")
+      view = open(conn, "/next/tests")
+      view |> element(@all) |> render_click()
+      assert has_element?(view, @all <> "[aria-label='Stop the tests']")
 
       lose_session(view)
       view |> element(".banner button") |> render_click()
       refute has_element?(view, ".banner")
-      assert has_element?(view, "button:not([disabled])", "Run all tests")
+      assert has_element?(view, @all <> "[aria-label^='Run all tests']:not([disabled])")
+    end
+
+    test "results and a question do not outlast a lost session", %{conn: conn} do
+      results([{"StubDemoTest", "testOne", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".title .good", "1 test passed.")
+      app_runs()
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, "#ask-tests")
+      refute has_element?(view, ".good")
+    end
+
+    test "an Observer sees which there are, and runs none", %{observer: conn} do
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".test", "StubDemoTest")
+      refute has_element?(view, ".page button")
+      render_hook(view, "run_test_class", %{"class" => "StubDemoTest"})
+      render_async(view)
+      assert has_element?(view, ".trouble")
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+
+      view |> element(".test a", "StubDemoTest") |> render_click()
+      refute has_element?(view, @one)
     end
   end
 
@@ -2417,7 +2912,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".change")
       refute has_element?(view, "button", "Save to disk")
       refute has_element?(view, "button", "Undo")
-      refute has_element?(view, "button", "Run all tests")
+      refute has_element?(view, "#run-tests")
     end
 
     test "sees what changed in a file and the commits, but discards nothing", %{observer: conn} do
@@ -2467,7 +2962,7 @@ defmodule BtAttachWeb.NextLiveTest do
     view = open(conn, "/next")
 
     for event <-
-          ~w(print work_try send accept find_search commit structure structure_typed structure_submit remove nonsense),
+          ~w(print work_try run_test_class send accept find_search commit structure structure_typed structure_submit remove nonsense),
         do: render_hook(view, event)
 
     assert has_element?(view, "h1", "Counter")

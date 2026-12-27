@@ -215,9 +215,11 @@ defmodule BtAttachWeb.Live.Next.Code do
     }
   end
 
-  # The superclasses of `class`, outermost first. A cycle in a live image cannot
-  # loop: a name already seen ends the walk.
-  defp ancestors(rows, class) do
+  @doc """
+  The superclasses of `class`, outermost first. A cycle in a live image cannot
+  loop: a name already seen ends the walk.
+  """
+  def ancestors(rows, class) do
     parents = Map.new(rows, &{name(&1), text(&1, "superclass")})
     climb(Map.get(parents, class), parents, [])
   end

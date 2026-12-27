@@ -184,7 +184,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .item:hover { background: var(--pick); }
 .item.on { background: var(--pick); font-weight: 600; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
-.order { margin: 8px 0 0 10px; }
+.order { margin: 8px 10px 0; display: flex; align-items: center; }
 
 /* A page */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
@@ -318,6 +318,18 @@ a.slot:hover { background: var(--side); }
 .block { padding-top: 6px; margin-top: 10px; border-top: 1px solid var(--line); }
 .block .part { padding-top: 2px; }
 .block > .link { display: flex; }
+.about { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.sort { margin: 0; font: inherit; }
+.sort .name { width: 100%; font-weight: 600; }
+.sort .small { font-weight: 400; }
+.within { padding-left: 18px; }
+.within .change:first-child { border-top: 0; }
+.within .change { padding-bottom: 4px; }
+.tests-part { border-top: 1px solid var(--line); padding: 6px 0 2px; }
+.places { display: flex; flex-wrap: wrap; gap: 0 28px; }
+.place { display: flex; align-items: center; gap: 0 8px; min-width: 0; }
+.place .mono { color: inherit; overflow-wrap: anywhere; }
+
 .file { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 26px; overflow-wrap: anywhere; }
 .file input { width: 16px; height: 16px; accent-color: var(--amberink); }
 .line > .file { flex: 1; min-width: 200px; }
@@ -327,6 +339,20 @@ a.slot:hover { background: var(--side); }
 #commit-form { padding-top: 6px; }
 .failed { padding-top: 6px; }
 .failed p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Tests */
+.run { align-self: center; color: var(--amberink); }
+.run:disabled { opacity: .5; }
+.title > .run { margin: 0 -4px; }
+/* A finger needs more room than it shows. */
+.run { position: relative; }
+.run::after { content: ""; position: absolute; inset: 0; }
+.tests { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 0 20px; padding-top: 6px; }
+.test { display: flex; align-items: center; gap: 0 8px; min-width: 0; margin-left: -5px; }
+.test .link { color: inherit; }
+.warned { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 2px 0; }
+.warned .link { min-height: 0; font-size: inherit; }
+.test .small { white-space: nowrap; }
 
 /* Go to anything */
 .over { position: fixed; inset: 0; z-index: 5; padding: 56px 16px 16px; display: flex; justify-content: center; align-items: flex-start; background: var(--shade); }
@@ -339,7 +365,7 @@ a.slot:hover { background: var(--side); }
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {
   .btn, .link, .sel, .item, .slot, .hit, .change .name, .dialog input { min-height: 44px; }
-  :is(.work, .doc) .icon::after, .round::after { inset: -10px; }
+  :is(.work, .doc) .icon::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .file input { width: 20px; height: 20px; }

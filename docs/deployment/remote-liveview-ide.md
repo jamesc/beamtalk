@@ -73,7 +73,17 @@ for `/`. *Old screen* at the top goes back.
   wait; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
-  in each file and commit it, and run all tests.
+  in each file and commit it. The changes are sorted for reading: class by class, with
+  what was removed or renamed first; then an edit that several methods have in common,
+  shown once with a link to each and an undo for each; then the tests. An edit counts as
+  the same only when the same lines changed and nothing else in any of the methods did.
+  *Fold all* leaves a line for each class and each such edit.
+- **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
+  a link to each test that failed. *Tests* in the list of classes and in Changes leads to
+  the page of all test classes, where you can run one or all of them, or load them from disk.
+  The tests run in the system you are attached to, not in one of their own. When a
+  supervisor of the project is running there, you are asked first, because a test can stop
+  or replace what the application started; `beamtalk test` in a terminal runs them apart.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
   Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
@@ -90,7 +100,6 @@ Every page has its own address, so back, reload and a copied link work.
 - editing a class's definition (its header and fields) in place: `/next` shows it, and
   you can evaluate a changed one in the Workspace panel;
 - adding and renaming the sections of a class;
-- running a single test class;
 - the Reload Checks, the processes of connected nodes, and the appearance settings.
 
 **Tell us what you think:** open an issue at

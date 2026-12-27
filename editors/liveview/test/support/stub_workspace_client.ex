@@ -1607,6 +1607,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # flow (single → open method tab, several → popover, none → no-op flash) can be
   # exercised without a real workspace node.
   def implementors_of(selector) do
+    record({:implementors, selector})
     rows = Map.get(get(:implementors) || %{}, selector, [])
     {:value, %{"sites" => rows}}
   end
