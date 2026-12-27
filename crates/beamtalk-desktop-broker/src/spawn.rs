@@ -128,6 +128,16 @@ use crate::oidc_guard::{default_ide_config_path, oidc_configured};
 use crate::port;
 use crate::sname::attach_node_suffix;
 
+/// The launcher of a built IDE (a `mix release`), relative to its root:
+/// `bin/server` on Unix, and the release's own `bin\bt_attach.bat` on Windows,
+/// which has no `bin/server` (see the module docs).
+#[cfg(not(windows))]
+pub const LAUNCHER_IN_RELEASE: &str = "bin/server";
+
+/// Windows counterpart of the Unix path above; see its doc comment.
+#[cfg(windows)]
+pub const LAUNCHER_IN_RELEASE: &str = "bin/bt_attach.bat";
+
 /// Everything needed to spawn one front.
 #[derive(Debug, Clone)]
 pub struct SpawnConfig {
@@ -153,6 +163,10 @@ pub struct SpawnConfig {
     /// `RELEASE_TMP` directory ([`release_tmp_dir`]). [`SpawnConfig::new`]
     /// generates a fresh one ([`crate::port::new_instance_id`]).
     pub instance_id: String,
+    /// The HTTP port to bind; `0` lets the OS pick a free one (what
+    /// [`SpawnConfig::new`] sets, see [`crate::port`]). A front that cannot
+    /// bind another port exits before it reports one.
+    pub port: u16,
     /// Loopback bind address (ADR 0097 "Local-only posture" — always
     /// `127.0.0.1`/`::1`, never `0.0.0.0`).
     pub bind_ip: String,
@@ -170,6 +184,7 @@ impl SpawnConfig {
             launcher,
             workspace_id: workspace_id.into(),
             instance_id: port::new_instance_id(),
+            port: 0,
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
         }
@@ -208,7 +223,7 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
     let epmd_address =
         beamtalk_process::erl::resolve_epmd_address(&beamtalk_process::erl::Env::from_process());
     vec![
-        ("PORT".to_string(), "0".to_string()),
+        ("PORT".to_string(), config.port.to_string()),
         (
             port::PORT_FILE_ENV.to_string(),
             port_file.display().to_string(),
@@ -829,6 +844,8 @@ fn generate_secret_key_base() -> String {
 pub struct LaunchConfig {
     pub launcher: PathBuf,
     pub workspace_id: String,
+    /// See [`SpawnConfig::port`]; `0` (the default) lets the OS pick.
+    pub port: u16,
     pub bind_ip: String,
     pub ide_toml_path: PathBuf,
     /// Upper bound on waiting for a still-running front to report its bound
@@ -844,6 +861,7 @@ impl LaunchConfig {
         Self {
             launcher,
             workspace_id: workspace_id.into(),
+            port: 0,
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
             port_report_timeout: port::DEFAULT_PORT_REPORT_TIMEOUT,
@@ -852,7 +870,7 @@ impl LaunchConfig {
 }
 
 /// Spawn a front and wait for it to report the HTTP port it bound (ADR 0097
-/// Broker §2): [`spawn_front`] with `PORT=0`, then
+/// Broker §2): [`spawn_front`] with `PORT=0` (or [`LaunchConfig::port`]), then
 /// [`crate::port::wait_for_reported_port`]. Returns the running front and
 /// the port to probe — the port our front's own listener holds, so there is
 /// no check-then-use race to retry around (see [`crate::port`]'s module
@@ -876,6 +894,7 @@ pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
         launcher: config.launcher.clone(),
         workspace_id: config.workspace_id.clone(),
         instance_id: port::new_instance_id(),
+        port: config.port,
         bind_ip: config.bind_ip.clone(),
         ide_toml_path: config.ide_toml_path.clone(),
     };
@@ -1101,6 +1120,14 @@ mod tests {
         // SAFETY: guarded by ENV_LOCK above.
         unsafe { std::env::remove_var("ERL_EPMD_ADDRESS") };
         assert!(env.contains(&("ERL_EPMD_ADDRESS".to_string(), "10.0.0.5".to_string())));
+    }
+
+    #[test]
+    fn build_env_uses_the_configured_port() {
+        let mut config = SpawnConfig::new(PathBuf::from("/bin/true"), "abc123");
+        config.port = 4000;
+        let env = build_env(&config, Path::new("front.port"));
+        assert!(env.contains(&("PORT".to_string(), "4000".to_string())));
     }
 
     #[test]

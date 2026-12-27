@@ -21,6 +21,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
+| `BEAMTALK_IDE_DIR` | Folder of a built IDE that `beamtalk ide` starts; the `--ide-dir` flag takes priority (`crates/beamtalk-cli/src/commands/ide/source.rs`). |
 | `BEAMTALK_NO_BUILD_LOCK` | Set to a non-empty value other than `0` to skip the project build lock (`_build/.build.lock`), for filesystems without advisory-lock support; concurrent beamtalk processes in one project are then not serialised (`crates/beamtalk-cli/src/commands/dir_lock.rs`). |
 | `BEAMTALK_NODE_NAME` | Node name for the REPL; the `--node` flag takes priority. |
 | `BEAMTALK_PROPERTY_SEED` | Base seed of the property tests, `N` or `random` (`random` draws one and prints it first). Read once through `Env` by `beamtalk test`; the `--property-seed` flag takes priority (ADR 0163, `crates/beamtalk-cli/src/commands/test/property.rs`). |

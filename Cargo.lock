@@ -200,6 +200,7 @@ dependencies = [
  "beamtalk-build",
  "beamtalk-codegen",
  "beamtalk-core",
+ "beamtalk-desktop-broker",
  "beamtalk-env",
  "beamtalk-language-service",
  "beamtalk-lint",
