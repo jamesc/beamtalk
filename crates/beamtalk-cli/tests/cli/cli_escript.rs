@@ -4,14 +4,15 @@
 //! Subprocess tests for `beamtalk build --escript` (ADR 0099 §4, BT-6911):
 //! the escript holds every dependency, and runs with only Erlang on `PATH`.
 //!
-//! Every package but `HTTPClient`'s is built here (paths, `file://` git
-//! repositories, a local registry index), so nothing touches the network. The
+//! Every package but `hackney` is built here (paths, `file://` git
+//! repositories, a local registry index), so nothing else touches the network. The
 //! hex kind is in `cli_native_deps`, next to its local hex repository.
 //!
 //! Unix-only: `file://` git URLs and running the escript by its shebang.
 
 #![cfg(unix)]
 
+use crate::cli_common::registry::Registry;
 use crate::cli_common::{self, manifest, write_files};
 
 use predicates::prelude::PredicateBooleanExt as _;
@@ -601,7 +602,7 @@ fn serve_once(body: &'static str) -> u16 {
 
 /// The real `hackney` from hex.pm, against a local server. It needs `certifi`,
 /// which ships a `priv/cacerts.pem` it does not read at run time. In the slow
-/// tier, like `escript_http_client_request_bt_6911`.
+/// tier (`slow_cli_test_names` in the Justfile), because it needs hex.pm to build.
 #[test]
 fn escript_hackney_request_bt_6911() {
     let project = tempfile::tempdir().expect("tempdir");
@@ -637,25 +638,105 @@ fn escript_hackney_request_bt_6911() {
     assert_prints(&output, "from a local\n");
 }
 
-/// The real `http` package from the public registry, against a local server.
-/// In the slow tier (`slow_cli_test_names` in the Justfile), because it needs
-/// the network to build.
-#[test]
-fn escript_http_client_request_bt_6911() {
-    let project = tempfile::tempdir().expect("tempdir");
-    write_files(
-        project.path(),
+/// Publish `http`, a small client over the package `mint`, to a local registry. The
+/// two are built like the packages of the same names in the public registry: the
+/// client is an actor class whose one-shot request is a class method, and answers a
+/// `Result` of a value; the connection is a value over `gen_tcp`, in Beamtalk alone.
+fn registry_with_http_client() -> Registry {
+    let mut registry = Registry::with_releases(&[]);
+    registry.publish_files(
+        "mint",
+        "0.2.0",
+        "",
         &[
             (
-                "beamtalk.toml",
-                &manifest("fetch", "[dependencies]\nhttp = \"0.3.11\"\n"),
+                "src/MintSocket.bt",
+                "Protocol define: MintSocket\n  \
+                 send: bytes :: String -> Result(Nil, Exception)\n  \
+                 recv: ms :: Integer -> Result(Binary, Exception)\n  \
+                 close -> Result(Nil, Exception)\n",
             ),
             (
-                "src/Cli.bt",
-                "Object subclass: Cli\n\n  class main: args :: List(String) -> Nil =>\n    \
-                 Console printLine: (HTTPClient get: args first) unwrap body\n",
+                "src/MintTcpSocket.bt",
+                "sealed typed Value subclass: MintTcpSocket\n  \
+                 field: handle :: Object\n\n  \
+                 class host: host :: String port: port :: Integer -> Result(MintTcpSocket, Exception) =>\n    \
+                 ip := ((Erlang inet) parse_address: host asCharlist) unwrap\n    \
+                 opts := #(#binary, {#packet, #raw}, {#active, false})\n    \
+                 opened := (Erlang gen_tcp) connect: ip port: port opts: opts timeout: 5000\n    \
+                 opened map: [:handle | MintTcpSocket handle: handle]\n\n  \
+                 send: bytes :: String -> Result(Nil, Exception) =>\n    \
+                 (Erlang gen_tcp) send: self handle with: bytes\n\n  \
+                 recv: ms :: Integer -> Result(Binary, Exception) =>\n    \
+                 (Erlang gen_tcp) recv: self handle with: 0 with: ms\n\n  \
+                 close -> Result(Nil, Exception) =>\n    \
+                 (Erlang gen_tcp) close: self handle\n    \
+                 Result ok: nil\n",
+            ),
+            (
+                "src/MintHTTP1.bt",
+                "sealed typed Value subclass: MintHTTP1\n  \
+                 field: socket :: MintSocket\n\n  \
+                 /// The whole answer to a GET, up to the server's close.\n  \
+                 get: target :: String host: host :: String -> String =>\n    \
+                 (self socket send: \"GET {target} HTTP/1.1\\r\\nHost: {host}\\r\\n\\r\\n\") unwrap\n    \
+                 answer := self readAfter: \"\"\n    \
+                 self socket close\n    \
+                 answer\n\n  \
+                 internal readAfter: text :: String -> String =>\n    \
+                 part := self socket recv: 5000\n    \
+                 part isError ifTrue: [^text]\n    \
+                 self readAfter: text ++ part value asString unwrap\n",
             ),
         ],
+    );
+    registry.publish_files(
+        "http",
+        "0.3.0",
+        "mint = \"0.2.0\"",
+        &[
+            (
+                "src/HTTPResponse.bt",
+                "sealed typed Value subclass: HTTPResponse\n  \
+                 field: status :: Integer = 0\n  \
+                 field: body :: String = \"\"\n",
+            ),
+            (
+                "src/HTTPClient.bt",
+                "typed Actor subclass: HTTPClient\n  \
+                 state: baseUrl :: String = \"\"\n\n  \
+                 class get: url :: String -> Result(HTTPResponse, Exception) =>\n    \
+                 Result tryDo: [self request: url]\n\n  \
+                 internal class request: url :: String -> HTTPResponse =>\n    \
+                 parts := (Erlang uri_string) parse: url\n    \
+                 host := (parts at: #host) asString unwrap\n    \
+                 socket := (MintTcpSocket host: host port: (parts at: #port)) unwrap\n    \
+                 answer := (MintHTTP1 socket: socket) get: (parts at: #path) asString unwrap host: host\n    \
+                 halves := answer split: \"\\r\\n\\r\\n\"\n    \
+                 status := ((halves at: 1) split: \" \") at: 2\n    \
+                 HTTPResponse status: status asInteger body: (halves at: 2)\n",
+            ),
+        ],
+    );
+    registry
+}
+
+/// `HTTPClient` from a registry package, against a local server.
+///
+/// The registry is a local one (BT-7262), so this shows that an escript can make a
+/// request through a client written in Beamtalk, not that the published `http` works:
+/// beamtalk-uat's J9 builds and tests every package of the public registry.
+#[test]
+fn escript_http_client_request_bt_6911() {
+    let registry = registry_with_http_client();
+    let project = registry.project("http = \"0.3.0\"");
+    write_files(
+        project.path(),
+        &[(
+            "src/Cli.bt",
+            "Object subclass: Cli\n\n  class main: args :: List(String) -> Nil =>\n    \
+             Console printLine: (HTTPClient get: args first) unwrap body\n",
+        )],
     );
     build_command(project.path()).assert().success();
 
