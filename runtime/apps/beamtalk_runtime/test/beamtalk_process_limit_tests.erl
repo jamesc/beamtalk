@@ -157,12 +157,23 @@ await_promoted(Key, Fetch) ->
         persistent_term:get({beamtalk_class_derived_cache, warm, Key}, undefined) =/= undefined
     end).
 
-%% A class load pauses the caches, and nobody would end the pause later (BT-6956).
+%% The process that ends the pause of a class load is killed, and there is no room for another
+%% (BT-6956). A reader gets its answer all the same, and one that finds room has the pause ended.
 caches_resume() ->
-    Resume = fun(ok) -> outcome(fun(ok) -> beamtalk_class_derived_cache:resume() end, ok) end,
-    {ok, Outcome} = at_limit(0, fun beamtalk_class_derived_cache:pause/0, Resume),
-    ?assertEqual(ok, Outcome()),
-    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    Fetch = fun() -> beamtalk_class_derived_cache:fetch(key(), fun() -> {cache, value} end) end,
+    Setup = fun() ->
+        Load = beamtalk_test_module:hold_load(),
+        Settler = whereis(beamtalk_class_derived_cache_settler),
+        exit(Settler, kill),
+        ok = beamtalk_test_wait:dead(Settler),
+        Load
+    end,
+    {Load, Answers} = at_limit(0, Setup, fun(_) ->
+        {Fetch(), beamtalk_class_derived_cache:resume(), beamtalk_class_derived_cache:is_paused()}
+    end),
+    ?assertEqual({value, system_limit, true}, Answers),
+    value = Fetch(),
+    ok = beamtalk_test_module:finish_load(Load),
     ?assert(is_integer(beamtalk_class_derived_cache:generation())),
     ok.
 
@@ -203,7 +214,9 @@ class_on_load() ->
         Refused
     ),
     ?assertNot(beamtalk_class_registry:class_exists(Name)),
-    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    %% Nobody could be started to end the pause. The next reader sees to it.
+    true = beamtalk_class_derived_cache:fetch(key(), fun() -> {cache, true} end),
+    ok = beamtalk_test_wait:caching(),
     true = code:delete(Mod),
     ?assertMatch({ok, _}, Load(Class)),
     ok.

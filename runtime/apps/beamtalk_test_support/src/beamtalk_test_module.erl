@@ -32,6 +32,8 @@ of abstract forms, or a parsed Core Erlang module (compile it with
     load_from_dir/2,
     unload/1,
     with_module/3,
+    hold_load/0,
+    finish_load/1,
     meta_forms/2,
     meta_module/2,
     load_value_class/2
@@ -117,6 +119,45 @@ with_module(Name, SourceOrForms, Fun) ->
     after
         unload(Name)
     end.
+
+-doc """
+Begin to load a module that pauses the runtime's caches in its `-on_load`, as a class module
+does (`beamtalk_code_switch`), and return while it is still there. The caches stay paused until
+`finish_load/1`.
+""".
+-spec hold_load() -> {module(), pid(), pid()}.
+hold_load() ->
+    Name = beamtalk_test_unique:atom("held_load"),
+    {Name, Bin} = compile(
+        io_lib:format(
+            "-module(~tp).\n"
+            "-on_load(on_load/0).\n"
+            "-export([on_load/0]).\n"
+            "on_load() ->\n"
+            "    ok = beamtalk_class_derived_cache:pause(),\n"
+            "    persistent_term:get(~tp) ! {~tp, self()},\n"
+            "    receive go -> ok end.\n",
+            [Name, {?MODULE, Name}, Name]
+        )
+    ),
+    persistent_term:put({?MODULE, Name}, self()),
+    {Loader, Ref} = spawn_monitor(fun() -> {module, Name} = code:load_binary(Name, "", Bin) end),
+    receive
+        {Name, OnLoad} ->
+            erlang:demonitor(Ref, [flush]),
+            persistent_term:erase({?MODULE, Name}),
+            {Name, OnLoad, Loader};
+        {'DOWN', Ref, process, Loader, Reason} ->
+            error({not_held, Reason})
+    end.
+
+-doc "Let the load of `hold_load/0` end, wait until the caches work again, and unload the module.".
+-spec finish_load({module(), pid(), pid()}) -> ok.
+finish_load({Name, OnLoad, Loader}) ->
+    OnLoad ! go,
+    ok = beamtalk_test_wait:dead(Loader),
+    ok = beamtalk_test_wait:caching(),
+    unload(Name).
 
 -doc """
 Abstract forms for a module `Name` whose `'__beamtalk_meta'/0` returns the

@@ -390,9 +390,7 @@ generation_moves_on_invalidate_test() ->
 pause_overtakes_a_write_test_() ->
     {setup, fun() -> ok end,
         fun(_) ->
-            persistent_term:erase({?MODULE, busy}),
-            %% A round that was cut off leaves its pause, and nothing is cached after it.
-            beamtalk_class_derived_cache:is_paused() andalso beamtalk_class_derived_cache:resume()
+            persistent_term:erase({?MODULE, busy})
         end,
         fun() ->
             ok = beamtalk_class_derived_cache:new(),
@@ -411,7 +409,7 @@ pause_overtakes_a_write() ->
     end),
     {Writer, Ref} = spawn_monitor(fun beamtalk_class_derived_cache:invalidate/0),
     Suspended = suspend_waiting(put_helper(Writer)),
-    ok = beamtalk_class_derived_cache:pause(),
+    Load = beamtalk_test_module:hold_load(),
     [erlang:resume_process(Pid) || Pid <- Suspended],
     receive
         {'DOWN', Ref, process, Writer, Reason} -> ?assertEqual(normal, Reason)
@@ -420,7 +418,7 @@ pause_overtakes_a_write() ->
         {'DOWN', OtherRef, process, Other, OtherReason} -> ?assertEqual(normal, OtherReason)
     end,
     ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
-    ok = beamtalk_class_derived_cache:resume(),
+    ok = beamtalk_test_module:finish_load(Load),
     After = beamtalk_class_derived_cache:generation(),
     ?assert(is_integer(After)),
     ?assertNotEqual(Before, After),

@@ -58,12 +58,12 @@ repeated_send() ->
 
 paused() ->
     ?assertEqual(v1, super()),
-    ok = beamtalk_class_derived_cache:pause(),
+    Load = beamtalk_test_module:hold_load(),
     try
         ?assertEqual({v1, 1}, walks_during(fun super/0)),
         ?assertEqual({v1, 1}, walks_during(fun super/0))
     after
-        ok = beamtalk_class_derived_cache:resume()
+        ok = beamtalk_test_module:finish_load(Load)
     end.
 
 edited_superclass() ->
