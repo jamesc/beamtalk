@@ -164,7 +164,7 @@ it from source.
 | `evaluate`, `test`, `complete` | Run expressions and tests; completion |
 | `docs`, `search_examples`, `search_classes`, `list_classes` | Class and method docs; idiomatic examples (offline) |
 | `lint`, `diagnostic_summary` | Diagnostics without a full build |
-| `try_method`, `precheck_method`, `save_method`, `save_class` | Live-patch a method, then write it back to source |
+| `read_method`, `try_method`, `precheck_method`, `save_method`, `save_class` | Read a method, live-patch it, then write it back to source. Pass the version `read_method` answers to `save_method` as `base_version` |
 | `inspect`, `list_actors`, `supervision_tree`, `actor_stats` | Look at running actors |
 | `show_codegen` | Inspect the generated Core Erlang |
 
