@@ -181,6 +181,31 @@ sealed typed Object subclass: System native: beamtalk_system
   /// ```
   class processorCount -> Integer => self delegate
 
+  /// Return how many processes run on this node: actors, supervisors and those
+  /// of Erlang itself (class method).
+  ///
+  /// `Tracing systemHealth` has it together with the limit. For one process,
+  /// see `Pid`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System processCount > 1    // => true
+  /// ```
+  class processCount -> Integer => self delegate
+
+  /// Return how many bytes Beamtalk uses on this node in total: processes, code,
+  /// tables, binaries and the rest (class method).
+  ///
+  /// The operating system can show more for the program, since memory that is
+  /// free again is kept for a while. `Tracing systemHealth` splits the number up
+  /// (in MB); `Pid memory` is for one process.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System memory > 1000000    // => true
+  /// ```
+  class memory -> Integer => self delegate
+
   // === Programs ===
 
   /// Return the absolute path of a program, or `nil` if there is none (class

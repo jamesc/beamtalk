@@ -6546,6 +6546,8 @@
       "node",
       "send:",
       "mailboxSize",
+      "memory",
+      "stackTrace",
       "monitor",
       "isAlive",
       "kill",
@@ -6576,7 +6578,17 @@
       {
         "selector": "mailboxSize",
         "signature": "mailboxSize",
-        "doc": "How many messages wait in the process's mailbox, or `nil` if the process\nhas ended.\n\nThe number is a snapshot: it can have changed by the time you read it. Use\nit to watch for a process that falls behind, not to decide whether a\nmessage is there. The message that the process is handling is not counted.\n\nFor an actor, ask its pid: `actor pid mailboxSize`. The actor doesn't take\npart, so a busy one answers too. For a pid of another node, that node is\nasked, as by `isAlive`: it raises `node_down` if the node cannot be\nreached, and `timeout` if the node does not answer within 5 seconds.\n\n## Examples\n```beamtalk\ncounter := Counter spawn\ncounter increment\ncounter pid mailboxSize    // => 0\npid := counter pid\ncounter stop\npid mailboxSize            // => nil\n```"
+        "doc": "How many messages wait in the process's mailbox, or `nil` if the process\nhas ended.\n\nThe number is a snapshot: it can have changed by the time you read it. Use\nit to watch for a process that falls behind, not to decide whether a\nmessage is there. The message that the process is handling is not counted.\n\nFor an actor, ask its pid: `actor pid mailboxSize`. The actor doesn't take\npart, so a busy one answers too. `Tracing healthFor:` answers this and more\nabout an actor at once. For a pid of another node, that node is\nasked, as by `isAlive`: it raises `node_down` if the node cannot be\nreached, and `timeout` if the node does not answer within 5 seconds.\n\n## Examples\n```beamtalk\ncounter := Counter spawn\ncounter increment\ncounter pid mailboxSize    // => 0\npid := counter pid\ncounter stop\npid mailboxSize            // => nil\n```"
+      },
+      {
+        "selector": "memory",
+        "signature": "memory",
+        "doc": "How many bytes the process uses, or `nil` if the process has ended.\n\nThis is its state, its stack and its mailbox, with room to grow. A large\nBinary or String (above 64 bytes) can be shared between processes, so it\nisn't counted. A snapshot; a pid of another node is asked for as in\n`mailboxSize`. `System memory` is the total of the node.\n\n## Examples\n```beamtalk\nPid current memory > 0     // => true\n```"
+      },
+      {
+        "selector": "stackTrace",
+        "signature": "stackTrace",
+        "doc": "Where the process is now, innermost frame first, or `nil` if the process\nhas ended.\n\nThe frames are the ones `Exception>>stackTrace` lists: Beamtalk's methods\nand blocks, a package's own Erlang, and the innermost frame whatever it is.\nSo an actor that waits for a message answers one frame,\n`gen_server:loop/5` or the like, and one that hangs shows the method it\nhangs in. Erlang keeps only the innermost frames (8 unless the node is told\notherwise), and a method that ended in another send is not among them.\n\nA snapshot; a pid of another node is asked for as in `mailboxSize`, and its\nframes have the names of the classes that this node knows.\n\n## Examples\n```beamtalk\ncounter := Counter spawn\ncounter pid stackTrace size    // => 1\npid := counter pid\ncounter stop\npid stackTrace                 // => nil\n```"
       },
       {
         "selector": "monitor",
@@ -7589,7 +7601,7 @@
   {
     "name": "StackFrame",
     "superclass": "Value",
-    "doc": "StackFrame — A single frame in an exception stack trace.\n\nStackFrame wraps Erlang stacktrace entries as first-class Beamtalk objects.\nOnly available post-exception (via `Exception>>stackTrace`), not during\nlive execution (BEAM doesn't expose thisContext).\n\n`printString` always renders the display name (`Counter>>increment`),\nwhatever the caller wants; it never depends on a flag or setting. The raw\nErlang form is a separate question: `rawMfa` answers `module:function/arity`\nand `isHidden` says whether `Exception>>stackTrace` leaves the frame out by\ndefault (`Exception>>fullStackTrace` lists every frame, hidden ones\nincluded). ADR 0139, decision 4.\n\n## Examples\n```beamtalk\n[1 / 0] on: Exception do: [:e |\n  e stackTrace first method\n]\n```",
+    "doc": "StackFrame — A single frame in a stack trace.\n\nStackFrame wraps Erlang stacktrace entries as first-class Beamtalk objects.\n`Exception>>stackTrace` answers where an exception was raised, `Pid>>stackTrace`\nwhere a process is now. A frame only describes a place: it doesn't give the\nvariables there (BEAM doesn't expose thisContext).\n\n`printString` always renders the display name (`Counter>>increment`),\nwhatever the caller wants; it never depends on a flag or setting. The raw\nErlang form is a separate question: `rawMfa` answers `module:function/arity`\nand `isHidden` says whether `Exception>>stackTrace` leaves the frame out by\ndefault (`Exception>>fullStackTrace` lists every frame, hidden ones\nincluded). ADR 0139, decision 4.\n\n## Examples\n```beamtalk\n[1 / 0] on: Exception do: [:e |\n  e stackTrace first method\n]\n```",
     "methods": [
       "method",
       "receiverClass",
@@ -8887,6 +8899,8 @@
       "uptime",
       "maxOpenFiles",
       "processorCount",
+      "processCount",
+      "memory",
       "findExecutable:",
       "halt",
       "halt:"
@@ -8974,6 +8988,18 @@
         "selector": "processorCount",
         "signature": "processorCount",
         "doc": "Return how many processors Beamtalk can use, at least 1 (class method).\n\nThis is the number of processes that can run at the same moment, so it is\nthe number to size parallel work by. It is set when the node starts: the\nprocessors that the node may run on, which can be fewer than the machine\nhas. On Linux a CPU limit of the container counts too, rounded down: 1 for\na limit of 0.5, 2 for 2.5. A share or weight without a limit doesn't.\n\n## Examples\n```beamtalk\nSystem processorCount >= 1    // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "processCount",
+        "signature": "processCount",
+        "doc": "Return how many processes run on this node: actors, supervisors and those\nof Erlang itself (class method).\n\n`Tracing systemHealth` has it together with the limit. For one process,\nsee `Pid`.\n\n## Examples\n```beamtalk\nSystem processCount > 1    // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "memory",
+        "signature": "memory",
+        "doc": "Return how many bytes Beamtalk uses on this node in total: processes, code,\ntables, binaries and the rest (class method).\n\nThe operating system can show more for the program, since memory that is\nfree again is kept for a while. `Tracing systemHealth` splits the number up\n(in MB); `Pid memory` is for one process.\n\n## Examples\n```beamtalk\nSystem memory > 1000000    // => true\n```",
         "class_side": true
       },
       {
@@ -9897,13 +9923,13 @@
       {
         "selector": "healthFor:",
         "signature": "healthFor: actor",
-        "doc": "Live process info: queue depth, memory, reductions, status.\nReturns status=dead for dead actors.\n\n## Examples\n```beamtalk\n// Tracing healthFor: myCounter\n// => _\n```",
+        "doc": "Live process info: queue depth, memory, reductions, status.\nReturns status=dead for dead actors.\n\nFor one of these about any process, or where the process is now, send\n`mailboxSize`, `memory` or `stackTrace` to its `Pid`.\n\n## Examples\n```beamtalk\n// Tracing healthFor: myCounter\n// => _\n```",
         "class_side": true
       },
       {
         "selector": "systemHealth",
         "signature": "systemHealth",
-        "doc": "VM overview: scheduler count, memory breakdown, process count, run queue lengths.\n\n## Examples\n```beamtalk\nTracing systemHealth\n// => _\n```",
+        "doc": "VM overview: scheduler count, memory breakdown, process count, run queue lengths.\n\nFor one number, there are `System processorCount`, `System memory` (in bytes)\nand `System processCount`.\n\n## Examples\n```beamtalk\nTracing systemHealth\n// => _\n```",
         "class_side": true
       },
       {

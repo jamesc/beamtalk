@@ -135,6 +135,12 @@ TestCase subclass: SystemTest
     self assert: System processorCount class equals: Integer
     self assert: System processorCount >= 1
 
+  testMemoryAndProcessCount =>
+    self assert: System memory class equals: Integer
+    self assert: System memory > 1000000
+    self assert: System processCount class equals: Integer
+    self assert: System processCount > 1
+
   testFindExecutable =>
     // `erl` runs this test, so it is in PATH on every system.
     path := (System findExecutable: "erl") ifNil: [""]

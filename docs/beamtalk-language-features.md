@@ -8791,6 +8791,22 @@ Tracing systemHealth
 // => #{"scheduler_count" => 8, "process_count" => 42, ...}
 ```
 
+For a single answer, or for a process that is not an actor, ask the `Pid` or `System`. The `Pid` methods answer a snapshot, or `nil` for a process that has ended. For a pid on another node they ask that node, and raise `node_down` or `timeout` if it cannot answer.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `actor pid mailboxSize` | `Integer \| Nil` | Messages that wait |
+| `actor pid memory` | `Integer \| Nil` | Bytes the process uses, without large binaries |
+| `actor pid stackTrace` | `List(StackFrame) \| Nil` | Where the process is now, as `Exception>>stackTrace` lists it |
+| `System memory` | `Integer` | Bytes Beamtalk uses in total |
+| `System processCount` | `Integer` | Processes on this node |
+| `System processorCount` | `Integer` | Processors Beamtalk can use |
+
+```beamtalk
+Pid current mailboxSize       // => _
+System processCount > 1       // => true
+```
+
 ### Configuration
 
 The trace event ring buffer has a configurable capacity (default 100,000 events). When full, the oldest events are evicted.
@@ -9848,7 +9864,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **AtomicCounter** | Lock-free shared counter |
 | **Timer** | Periodic and one-shot timers (linked to calling process via `spawn_link`) |
 | **Parallel** | Block-based fan-out/join combinators (`all:`, `all:timeout:`, `any:`) — spawns one linked+monitored process per block, blocks the caller, returns plain `Result` values; no awaitable future/promise value is ever exposed (BT-2974) |
-| **Pid**, **Reference**, **Port** | BEAM primitive types (`aPid mailboxSize`: how many messages wait for a process) |
+| **Pid**, **Reference**, **Port** | BEAM primitive types (`aPid mailboxSize`, `memory`, `stackTrace`: what a process has waiting, uses and is doing) |
 
 **Error handling:**
 
@@ -9865,7 +9881,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
 | **Subprocess**, **ReactiveSubprocess** | OS process execution ([ADR 0051](ADR/0051-subprocess-execution.md)) |
-| **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use) |
+| **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](#jsonmapping--declarative-json-field-mapping) |
 | **Regex** | Regular expression matching |

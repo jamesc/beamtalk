@@ -29,6 +29,8 @@ detecting the operating system and architecture, and querying process info.
 | `uptime`            | How long the node has been up             |
 | `maxOpenFiles`      | How many files the node may have open     |
 | `processorCount`    | How many processors Beamtalk can use      |
+| `processCount`      | How many processes the node runs          |
+| `memory`            | Bytes the node uses                       |
 | `findExecutable:`   | Path of a program in `PATH` (nil if none) |
 """.
 
@@ -40,7 +42,7 @@ detecting the operating system and architecture, and querying process info.
 -export([setEnv/2, unsetEnv/1]).
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
 -export([erlangVersion/0, pid/0, uniqueId/0, uptime/0, maxOpenFiles/0]).
--export([processorCount/0, findExecutable/1]).
+-export([processorCount/0, processCount/0, memory/0, findExecutable/1]).
 -export([halt/0, halt/1]).
 %% Shared with beamtalk_program (`Program exit:` has the same range check).
 -export([raise_exit_status_range/3]).
@@ -92,6 +94,16 @@ at least 1. `+S` overrides it.
 processorCount() ->
     erlang:system_info(schedulers_online).
 
+-doc "How many processes the node runs, those that are just ending included.".
+-spec processCount() -> pos_integer().
+processCount() ->
+    erlang:system_info(process_count).
+
+-doc "How many bytes the node's processes, code, tables and the rest of the VM use.".
+-spec memory() -> pos_integer().
+memory() ->
+    erlang:memory(total).
+
 -doc """
 The absolute path of the program `Name`, or nil if there is none.
 
@@ -116,10 +128,24 @@ findExecutable(Arg) ->
 first_executable([]) ->
     nil;
 first_executable([Candidate | Rest]) ->
-    %% `absname/1` first: an absolute name is never looked up in `PATH`.
-    case os:find_executable(filename:absname(Candidate)) of
+    case executable_at(Candidate) of
         false -> first_executable(Rest);
         Path -> beamtalk_primitive:string_from_binary(env_from_os(Path))
+    end.
+
+%% `os:find_executable/1` never looks up an absolute name in `PATH`, so a relative
+%% one is made absolute first. That needs the current directory: if it was
+%% deleted, nothing is in it.
+-spec executable_at(string()) -> string() | false.
+executable_at(Candidate) ->
+    case filename:pathtype(Candidate) of
+        absolute ->
+            os:find_executable(Candidate);
+        _ ->
+            case file:get_cwd() of
+                {ok, _} -> os:find_executable(filename:absname(Candidate));
+                {error, _} -> false
+            end
     end.
 
 %% The directories to look for `Name` in.

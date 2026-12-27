@@ -86,6 +86,28 @@ the_current_directory_counts_only_when_named_test() ->
         end
     end).
 
+%% Windows does not let a current directory be deleted.
+a_deleted_current_directory_has_no_program_test() ->
+    with_programs(fun(Root, Tool) ->
+        First = filename:join(Root, "first"),
+        Gone = filename:join(Root, "gone"),
+        ok = file:make_dir(Gone),
+        Expected = path(First, Tool),
+        {ok, Cwd} = file:get_cwd(),
+        ok = file:set_cwd(Gone),
+        try file:del_dir(Gone) of
+            ok ->
+                with_path([".", First], fun() ->
+                    ?assertEqual(Expected, find("bt7267tool")),
+                    ?assertEqual(nil, find("./bt7267tool"))
+                end);
+            {error, _} ->
+                ?assertMatch({win32, _}, os:type())
+        after
+            ok = file:set_cwd(Cwd)
+        end
+    end).
+
 no_path_finds_nothing_test() ->
     Old = os:getenv("PATH"),
     os:unsetenv("PATH"),
