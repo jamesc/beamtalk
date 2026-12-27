@@ -1,0 +1,133 @@
+name: 'Throwaway: measure the Windows nightly'
+'on':
+  push:
+    branches:
+    - claude/measure-windows-nightly
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  BEAMTALK_BUILD_CHANNEL: nightly
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: erlang
+          groups: 1
+        - part: erlang
+          groups: 2
+        - part: erlang
+          groups: 3
+        - part: dist
+          groups: 0
+        - part: live
+          groups: 0
+    name: windows (${{ matrix.part }} ${{ matrix.groups }})
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Set up Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        rust-cache-shared-key: platform-check
+        rust-cache-save-if: 'false'
+        erlang-cache: 'true'
+        erlang-cache-infix: -nightly
+    - name: Install cargo-nextest
+      if: matrix.part != 'erlang'
+      uses: ./.github/actions/install-nextest
+    - name: Build
+      if: matrix.part != 'dist'
+      run: just build-plain
+    - name: Test stdlib
+      if: matrix.part == 'erlang'
+      run: just run-test-stdlib
+    - name: Test BUnit
+      if: matrix.part == 'erlang'
+      run: just run-test-bunit
+    - name: Test Erlang runtime
+      if: matrix.part == 'erlang'
+      run: just run-test-runtime
+    - name: Upload the EUnit nodes' logs and files
+      if: always() && matrix.part == 'erlang'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: runtime-test-nodes-windows-${{ matrix.groups }}
+        path: 'runtime/_build/isolation/groups-summary.md
+
+          runtime/_build/isolation/group_*/
+
+          '
+        if-no-files-found: warn
+        retention-days: 1
+    - name: Bench smoke (criterion benches in test mode, BT-3886)
+      if: matrix.part == 'live'
+      run: just test-benches-smoke
+    - name: Build the Rust tests
+      if: matrix.part == 'live'
+      run: just pack-rust-tests
+    - name: Test workspace integration
+      if: matrix.part == 'live'
+      run: just run-test-integration
+    - name: Test MCP server
+      if: matrix.part == 'live'
+      run: just run-test-mcp
+    - name: Test REPL protocol
+      if: matrix.part == 'live'
+      run: just run-test-repl-protocol
+    - name: Build the Erlang runtime
+      if: matrix.part == 'dist'
+      run: just build-erlang
+    - name: Build Rust (release)
+      if: matrix.part == 'dist'
+      run: cargo build --release --locked --quiet
+    - name: Build standard library (release)
+      if: matrix.part == 'dist'
+      shell: bash
+      run: ./target/release/beamtalk.exe build-stdlib
+    - name: Build MCP example corpus
+      if: matrix.part == 'dist'
+      shell: bash
+      run: cargo run --release --locked --bin build-corpus --quiet
+    - name: Package zip
+      if: matrix.part == 'dist'
+      id: package
+      shell: bash
+      run: scripts/ci/package-release.sh nightly windows-x86_64
+    - name: Check archive share/ data
+      if: matrix.part == 'dist'
+      shell: bash
+      run: 'rm -rf archive-check
+
+        mkdir archive-check
+
+        7z x -oarchive-check "${{ steps.package.outputs.archive }}" >/dev/null
+
+        scripts/ci/check-archive-share.sh archive-check/beamtalk-*
+
+        echo "BEAMTALK_BUNDLE_BIN=$(pwd)/$(ls -d archive-check/beamtalk-*)/bin/beamtalk.exe" >> "$GITHUB_ENV"
+
+        '
+    - name: Ctrl-C and Subprocess open:, against the bundle
+      if: matrix.part == 'dist'
+      shell: bash
+      run: "\"$BEAMTALK_BUNDLE_BIN\" --version\n# One run per test: nextest fails when a filter matches no test, so a renamed one can't\n# drop out unseen behind the other.\nfailed=0\nfor t in cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971\
+        \ \\\n         cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159; do\n  cargo nextest run -p beamtalk-cli --test cli --no-capture -E \"test(=$t)\" || failed=1\ndone\n\
+        exit \"$failed\"\n"
+    - name: Upload artifact
+      if: matrix.part == 'dist'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: beamtalk-nightly-windows-x86_64-${{ matrix.groups }}
+        path: '${{ steps.package.outputs.archive }}
+
+          ${{ steps.package.outputs.archive }}.sha256
+
+          '
+        retention-days: 1
