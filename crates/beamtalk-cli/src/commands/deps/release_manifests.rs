@@ -321,7 +321,9 @@ fn fetch_repository(
         source,
     })?;
     git_exec::run(
-        &["init", "--quiet", "--bare"],
+        // Without the `.`, an inherited `GIT_DIR` (a git hook's) names the
+        // repository, and `init` makes the user's own one bare.
+        &["init", "--quiet", "--bare", "."],
         target,
         git_exec::LOCAL_TIMEOUT,
     )?;

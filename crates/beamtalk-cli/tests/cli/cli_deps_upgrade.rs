@@ -98,6 +98,29 @@ fn upgrade_works_where_git_wants_bare_repositories_named() {
     assert!(stdout.contains("0.3.6 -> 0.4.0"), "{stdout}");
 }
 
+/// A git hook inherits `GIT_DIR`; the fetched releases stay out of the
+/// repository it names.
+#[test]
+fn upgrade_in_a_git_hook_leaves_the_repository_alone() {
+    let registry = registry();
+    let project = registry.project(PINS);
+    let (code, _, stderr) = deps(project.path(), &["upgrade", "--dry-run"]);
+    assert_eq!(code, 0, "{stderr}");
+    cli_common::git(project.path(), &["init", "--quiet"]);
+
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("GIT_DIR", project.path().join(".git"))
+        .args(["deps", "upgrade", "--dry-run"])
+        .output()
+        .expect("run beamtalk");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let bare = cli_common::git(project.path(), &["config", "core.bare"]);
+    assert_eq!(bare, "false");
+    assert_eq!(cli_common::git(project.path(), &["tag"]), "");
+}
+
 #[test]
 fn json_is_one_array_on_stdout_with_a_fixed_shape() {
     let registry = registry();
