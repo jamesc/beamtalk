@@ -1,0 +1,142 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# One Unix distribution of a release: build, smoke test, package, attach
+# =====================================================================
+# release.yml calls this once for Linux and once for each macOS target. They differ only
+# in the inputs. A run by hand is not offered: it would attach to a release.
+
+name: Release (Unix target)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Commit to build'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag to attach the archive to'
+        required: true
+        type: string
+      version:
+        description: 'Version in the archive name'
+        required: true
+        type: string
+      target:
+        description: 'Platform in the archive name, e.g. linux-x86_64'
+        required: true
+        type: string
+      runner:
+        description: 'Runner image'
+        required: true
+        type: string
+      timeout:
+        description: 'Minutes the job may take'
+        required: true
+        type: number
+      cache_arch:
+        description: 'Prefix of the cache key that tells the macOS architectures apart'
+        required: true
+        type: string
+      build:
+        description: 'The command that builds the distribution'
+        required: true
+        type: string
+      agent_files:
+        description: 'Also build what the IDE runs an agent with (`just liveview-agent-files`), and upload it as an artifact of this name'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # release.yml calls this after a job it may skip (test_skipped_ancestors.py).
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: write # gh release upload
+    # Pinned by the caller, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache: 'false'
+
+      - name: Cache Erlang/rebar3 artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: |
+            ~/.cache/rebar3
+            runtime/_build
+            ~/.rebar3
+          key: ${{ runner.os }}-${{ inputs.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ inputs.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Restores edge.yml's entry. A tag's cache is readable by no other tag, so
+          # this never saves.
+          shared-key: dist
+          save-if: 'false'
+
+      - name: Build distribution
+        run: ${{ inputs.build }}
+
+      # `--no-deps`: `test-install` lists build-release, build-stdlib and build-corpus as
+      # dependencies, so a plain `just test-install` ran the whole build a second time
+      # after the step above (5.5 + 2.8 min of cargo and a stdlib build on the cold macOS
+      # Intel run, BT-6353). The step above already built exactly those; this installs
+      # that build into a temp prefix and runs every smoke check on it.
+      - name: Smoke test
+        run: just --no-deps test-install
+
+      - name: Package tarball
+        id: package
+        run: scripts/ci/package-release.sh "${{ inputs.version }}" "${{ inputs.target }}"
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: gh release upload "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" --clobber
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beamtalk-${{ inputs.version }}-${{ inputs.target }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
+          retention-days: 7
+
+      # BEAM files are the same for every platform, so the Linux build makes them for all.
+      # Mix only fetches the pinned `agents` package here; this build compiles it.
+      - name: Build the IDE's agent files
+        if: inputs.agent_files != ''
+        shell: bash
+        run: |
+          (cd editors/liveview && mix deps.get --only prod)
+          just liveview-agent-files
+
+      - name: Upload the IDE's agent files
+        if: inputs.agent_files != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.agent_files }}
+          path: editors/liveview/priv/agent
+          if-no-files-found: error
+          retention-days: 7

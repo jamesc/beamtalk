@@ -518,6 +518,22 @@ jobs:
             ${{ steps.package.outputs.archive }}.sha256
           retention-days: 7
 
+      # BEAM files are the same for every platform, so the Linux build makes them for all.
+      # Mix only fetches the pinned `agents` package here; this build compiles it.
+      - name: Build the IDE's agent files
+        shell: bash
+        run: |
+          (cd editors/liveview && mix deps.get --only prod)
+          just liveview-agent-files
+
+      - name: Upload the IDE's agent files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: liveview-agent-files
+          path: editors/liveview/priv/agent
+          if-no-files-found: error
+          retention-days: 7
+
   # ─── EUnit test isolation (BT-4934) ─────────────────────────────────
   # Runs the Erlang suites in the orders a normal `just test-runtime` never
   # uses, to catch a test module that relies on state another module left
@@ -986,6 +1002,8 @@ jobs:
       version: nightly
       # Embed `<VERSION>-nightly+<sha>`, as the core nightly does (BT-5767).
       channel: nightly
+      # From this run's `linux` job (BT-7277).
+      agent_files: liveview-agent-files
 
   # ─── VS Code extension and IDE image for uat (BT-7006) ──────────────
   # The build-and-attach halves that release.yml also calls, so uat tests both every
