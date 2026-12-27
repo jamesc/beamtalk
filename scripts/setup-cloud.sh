@@ -496,8 +496,14 @@ else
   # transient prebuilt-fetch failure turns into a hard build error (exit 70).
   # Install nextest from its official prebuilt CDN — no GitHub release API, no
   # compile — and keep it out of the binstall batch entirely.
+  # An older one is replaced: it may have a fault that the pin mends (BT-7272).
+  _NEXTEST_HAVE=""
   if have cargo-nextest; then
-    ok "cargo-nextest already installed"
+    _NEXTEST_HAVE="$(cargo-nextest nextest --version 2>/dev/null | awk 'NR == 1 { print $2 }')" || true
+  fi
+  if [ -n "${_NEXTEST_HAVE}" ] \
+    && [ "$(printf '%s\n' "${NEXTEST_PIN}" "${_NEXTEST_HAVE}" | sort -V | head -n 1)" = "${NEXTEST_PIN}" ]; then
+    ok "cargo-nextest ${_NEXTEST_HAVE} already installed"
   else
     info "Installing cargo-nextest (prebuilt from get.nexte.st)..."
     _CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"

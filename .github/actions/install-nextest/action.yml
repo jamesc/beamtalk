@@ -10,8 +10,8 @@
 # ci.yml, ci-platforms.yml and nightly.yml; the caller installs Rust first.
 #
 # Never go below 0.9.152: older ones are built with a tokio before 1.54, which can lose the wake-up
-# for a child's output (a stale event clears newer readiness if exactly 256 followed it, tokio #8331). `nextest
-# list` and `run` then wait forever for a test binary that is blocked on its full stdout (BT-7272).
+# for a child's output (a stale event clears newer readiness if a multiple of 256 followed it, tokio #8331).
+# `nextest list` and `run` then wait forever for a test binary that is blocked on its full stdout (BT-7272).
 
 name: Install cargo-nextest
 description: Install a pinned prebuilt cargo-nextest into CARGO_HOME/bin
