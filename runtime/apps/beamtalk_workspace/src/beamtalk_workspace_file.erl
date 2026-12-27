@@ -36,11 +36,12 @@ re-derivable from the in-memory ChangeLog and the source tree. This helper is
 the one place the workspace syncs; its callers (flush, ChangeLog bodies,
 `metadata.json`, native saves) add no sync of their own.
 
-A leaf module: it calls only OTP, and `beamtalk_file` to read a broken link on
-Windows.
+A leaf module: it calls only OTP and, on Windows, `beamtalk_file` to read a
+broken link and `beamtalk_exec_port` to replace a file.
 """.
 
 -include_lib("kernel/include/file.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([
     path_inside/2,
@@ -68,7 +69,7 @@ Windows.
     case_insensitive_fs/1,
     parts_inside/4,
     root_folds/2,
-    windows_move_args/2,
+    replace_existing/2,
     is_otp_swap_name/1,
     link_step/3,
     long_name/3,
@@ -866,95 +867,38 @@ Windows, OTP's `file:rename/2` over an existing file does not replace it: its
 `efile_rename` (`erts/emulator/nifs/win32/win_prim_file.c`) moves the old file
 to `erl-<pid>-<n>.tmp` in the destination's directory, moves the new one in,
 then deletes the scratch file. A process killed in between (Windows has no
-SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`. The
-shell's `move /Y` replaces in one step (`MoveFileEx` with
-`MOVEFILE_REPLACE_EXISTING`), with no scratch file, so Windows uses it, and
-falls back to `file:rename/2` for a path `cmd.exe` would mangle or when the
-command fails.
+SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`, and for a
+moment there is no `Path`. So the `beamtalk-exec` helper replaces the file in
+one step there (`beamtalk_exec_port:replace_file/2`).
+
+`file:rename/2` remains for an installation without that helper, with a warning
+in the log. An error of the helper is the answer: OTP's way is not tried after
+it.
 """.
 -spec replace_file(string(), string()) -> ok | {error, term()}.
 replace_file(Tmp, Path) ->
     case os:type() of
         {win32, _} ->
-            case filelib:is_regular(Path) andalso windows_move_args(Tmp, Path) of
-                {ok, Args} ->
-                    case run_cmd(Args) of
-                        ok -> ok;
-                        error -> file:rename(Tmp, Path)
-                    end;
-                _ ->
-                    file:rename(Tmp, Path)
+            case filelib:is_regular(Path) of
+                true -> replace_existing(Tmp, Path);
+                false -> file:rename(Tmp, Path)
             end;
         _ ->
             file:rename(Tmp, Path)
     end.
 
-%% The arguments of `cmd.exe` for `move /Y Tmp Path`, or `unsafe` when a path
-%% holds a character `cmd.exe` would expand or treat as syntax, or a non-ASCII
-%% one (the code page decides how it reads those).
--spec windows_move_args(string(), string()) -> {ok, [string()]} | unsafe.
-windows_move_args(Tmp, Path) ->
-    Bad = "%^&|<>!\"",
-    Safe = fun(P) ->
-        lists:all(fun(C) -> C >= 32 andalso C < 127 andalso not lists:member(C, Bad) end, P)
-    end,
-    case Safe(Tmp) andalso Safe(Path) of
-        true -> {ok, ["/D", "/C", "move", "/Y", Tmp, Path]};
-        false -> unsafe
-    end.
-
--spec run_cmd([string()]) -> ok | error.
-run_cmd(Args) ->
-    case os:getenv("ComSpec") of
-        false ->
-            error;
-        Cmd ->
-            try
-                Port = erlang:open_port(
-                    {spawn_executable, Cmd},
-                    [{args, Args}, exit_status, hide, stderr_to_stdout, binary]
-                ),
-                await_exit(Port)
-            catch
-                error:_ -> error
-            end
-    end.
-
--spec await_exit(port()) -> ok | error.
-await_exit(Port) ->
-    Result = await_exit_loop(Port),
-    drain_port(Port),
-    Result.
-
--spec await_exit_loop(port()) -> ok | error.
-await_exit_loop(Port) ->
-    receive
-        {Port, {exit_status, 0}} -> ok;
-        {Port, {exit_status, _}} -> error;
-        {Port, {data, _}} -> await_exit_loop(Port)
-    after 10000 ->
-        close_port(Port),
-        error
-    end.
-
-%% Best effort: remove what the port already sent from the caller's mailbox, so
-%% a caller that traps exits (a gen_server) is unlikely to see a late
-%% `{'EXIT', Port, _}` in `handle_info`. A port signal still in flight can land
-%% after this; such a caller ignores `'EXIT'` of ports it does not own.
--spec close_port(port()) -> ok.
-close_port(Port) ->
-    try erlang:port_close(Port) of
-        true -> ok
-    catch
-        error:badarg -> ok
-    end.
-
--spec drain_port(port()) -> ok.
-drain_port(Port) ->
-    receive
-        {Port, _} -> drain_port(Port);
-        {'EXIT', Port, _} -> drain_port(Port)
-    after 0 -> ok
+-spec replace_existing(string(), string()) -> ok | {error, term()}.
+replace_existing(Tmp, Path) ->
+    From = beamtalk_native_text:from_native(Tmp),
+    To = beamtalk_native_text:from_native(Path),
+    case beamtalk_exec_port:replace_file(From, To) of
+        {error, {no_helper, Reason}} ->
+            ?LOG_WARNING("Replacing a file without the beamtalk-exec helper", #{
+                file => To, reason => Reason, domain => [beamtalk, runtime]
+            }),
+            file:rename(Tmp, Path);
+        Result ->
+            Result
     end.
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].

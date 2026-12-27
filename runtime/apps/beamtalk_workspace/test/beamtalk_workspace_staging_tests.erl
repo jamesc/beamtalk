@@ -15,7 +15,7 @@ files are staged under its `_build/`, never in the source tree at all.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk_workspace_flush.hrl").
 
--export([start_detached_server/0, start_detached_server/1]).
+-export([start_detached_server/0, start_detached_server/1, commit_forever/2]).
 
 %%% Without a server: plain write / rename / delete.
 
@@ -333,33 +333,52 @@ start_reclaims_killed_writers_files_in_the_source_trees_test() ->
     end).
 
 %% BT-6379: a commit over an existing file leaves the directory holding the one
-%% new file, on every platform (on Windows it goes through `move /Y`, not OTP's
-%% scratch-file swap), and the command line it builds is refused for a path
-%% `cmd.exe` would expand.
-commit_over_existing_file_leaves_nothing_beside_test() ->
+%% new file. On Windows it never calls `file:rename/2`, whose third file a kill
+%% leaves in `src/`: a rename that ends well leaves nothing to see, so the calls
+%% are what this checks. The paths are built as a flush builds them, with
+%% forward slashes, and with names that a shell would read as syntax.
+commit_over_existing_file_test_() ->
+    [
+        {unicode:characters_to_list(["commit over ", Name]), fun() -> commit_over_existing(Name) end}
+     || Name <- ["a.bt", "with space.bt", "100%PATH%&b^c!.bt", [$c, $a, $f, 16#E9, 16#65E5, ".bt"]]
+    ].
+
+commit_over_existing(Name0) ->
+    Name = lists:flatten(Name0),
+    with_dir(fun(Dir) ->
+        Src = filename:join(Dir, "src"),
+        ok = filelib:ensure_path(Src),
+        Path = filename:join(Src, Name),
+        ok = file:write_file(Path, <<"old">>),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
+        {Result, Renames} = beamtalk_test_trace:calls_during(
+            fun() -> beamtalk_workspace_staging:commit(Tmp, Path) end, [{file, rename, 2}]
+        ),
+        ?assertEqual(ok, Result),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual([Name], file_names(Src)),
+        case os:type() of
+            {win32, _} -> ?assertEqual([], Renames);
+            _ -> ?assertMatch([_], Renames)
+        end
+    end).
+
+%% The way Windows takes, on every platform: the helper's error is the answer,
+%% and both files are as they were.
+replace_existing_answers_the_helpers_error_test() ->
     with_dir(fun(Dir) ->
         Path = filename:join(Dir, "a.bt"),
         ok = file:write_file(Path, <<"old">>),
-        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
-        ?assertEqual(ok, beamtalk_workspace_staging:commit(Tmp, Path)),
-        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
-        ?assertEqual(["a.bt"], file_names(Dir))
+        {Result, Renames} = beamtalk_test_trace:calls_during(
+            fun() ->
+                beamtalk_workspace_file:replace_existing(filename:join(Dir, "missing"), Path)
+            end,
+            [{file, rename, 2}]
+        ),
+        ?assertEqual({error, enoent}, Result),
+        ?assertEqual([], Renames),
+        ?assertEqual({ok, <<"old">>}, file:read_file(Path))
     end).
-
-windows_replace_command_line_test() ->
-    ?assertEqual(
-        {ok, ["/D", "/C", "move", "/Y", "C:\\p\\a b\\t.tmp", "C:\\p\\a b\\x.bt"]},
-        beamtalk_workspace_file:windows_move_args("C:\\p\\a b\\t.tmp", "C:\\p\\a b\\x.bt")
-    ),
-    lists:foreach(
-        fun(Bad) ->
-            ?assertEqual(unsafe, beamtalk_workspace_file:windows_move_args("t" ++ Bad, "x.bt")),
-            ?assertEqual(
-                unsafe, beamtalk_workspace_file:windows_move_args("t", "x" ++ Bad ++ ".bt")
-            )
-        end,
-        ["%PATH%", "a&b", "a^b", "a|b", "a<b", "a>b", "a!b", "a\"b", [16#E9]]
-    ).
 
 is_otp_swap_name_matches_shared_conformance_fixture_test() ->
     #{<<"swap">> := Swap, <<"not_swap">> := NotSwap} = beamtalk_test_corpus:load_json_fixture([
@@ -518,6 +537,57 @@ hard_kill_case(Prepare, Expect, Layout) ->
         end,
         beamtalk_test_fs:rm_rf(Root)
     end.
+
+%% BT-6379: a node is killed while it commits one file after another. Whatever
+%% the moment, `src/` holds the one file, whole: the old text or a new one.
+hard_kill_during_commits_leaves_one_whole_file_test_() ->
+    {timeout, 120, fun() ->
+        Root = beamtalk_test_fs:tmp_dir("bt6379_kill"),
+        Src = filename:join(Root, "src"),
+        ok = filelib:ensure_path(Src),
+        Path = filename:join(Src, "big.bt"),
+        ok = file:write_file(Path, commit_text(0)),
+        {ok, Peer, _Node} = peer:start(#{
+            connection => standard_io,
+            args => lists:append([["-pa", P] || P <- code:get_path()]),
+            wait_boot => 60000
+        }),
+        Mon = erlang:monitor(process, Peer),
+        try
+            ok = peer:call(Peer, ?MODULE, start_detached_server, [Root]),
+            OsPid = peer:call(Peer, os, getpid, []),
+            ok = peer:cast(Peer, ?MODULE, commit_forever, [Path, 1]),
+            %% The first commit has landed, so the node is in the middle of them.
+            ok = beamtalk_test_wait:until(fun() ->
+                file:read_file(Path) =/= {ok, commit_text(0)}
+            end),
+            hard_kill(OsPid),
+            receive
+                {'DOWN', Mon, process, Peer, _} -> ok
+            after 60000 -> error(peer_did_not_die)
+            end,
+            {ok, <<C, _/binary>> = Text} = file:read_file(Path),
+            ?assertEqual(binary:copy(<<C>>, 65536), Text),
+            ?assertEqual(["big.bt"], file_names(Src))
+        after
+            erlang:demonitor(Mon, [flush]),
+            try
+                peer:stop(Peer)
+            catch
+                _:_ -> ok
+            end,
+            beamtalk_test_fs:rm_rf(Root)
+        end
+    end}.
+
+commit_text(N) ->
+    binary:copy(<<($a + N rem 26)>>, 65536).
+
+-doc "Run in the peer: commit over `Path` until the node dies.".
+commit_forever(Path, N) ->
+    {ok, Tmp} = beamtalk_workspace_staging:stage(Path, commit_text(N)),
+    ok = beamtalk_workspace_staging:commit(Tmp, Path),
+    commit_forever(Path, N + 1).
 
 hard_kill(OsPid) ->
     case os:type() of

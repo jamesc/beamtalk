@@ -124,7 +124,8 @@ it cannot overtake a child's.
     write_stdin/3,
     close/1,
     run/3,
-    read_link/1
+    read_link/1,
+    replace_file/2
 ]).
 
 -export_type([run_options/0]).
@@ -471,6 +472,41 @@ read_link(Path, Timeout) ->
             end
     catch
         error:{exec_not_found, _} -> {error, enotsup}
+    end.
+
+-doc """
+Move the file `From` over the file `To`, which may exist, in one step: the
+helper's `--replace-from` mode. On Windows `file:rename/2` moves the old file
+aside first, to a third file that stays behind when this node is killed
+(BT-6379). No port stays open.
+
+Answers the errors of `file:rename/2` that the helper tells apart (`exdev`,
+`enoent`, `eacces`, else `eio`), and `etimedout` when it has not answered after
+10 s: the file may have been replaced then. `{error, {no_helper, Reason}}` means
+that nothing was tried, since the helper is missing, cannot be started or is too
+old to know the mode.
+""".
+-spec replace_file(binary(), binary()) ->
+    ok | {error, exdev | enoent | eacces | eio | etimedout | {no_helper, binary()}}.
+replace_file(From, To) ->
+    try find_exec_binary() of
+        Helper ->
+            Args = [<<"--replace-from=", From/binary>>, <<"--replace-to=", To/binary>>],
+            case run(beamtalk_native_text:from_native(Helper), Args, #{timeout => 10000}) of
+                {ok, 0, _, _} -> ok;
+                {ok, 1, <<"exdev">>, _} -> {error, exdev};
+                {ok, 1, <<"enoent">>, _} -> {error, enoent};
+                {ok, 1, <<"eacces">>, _} -> {error, eacces};
+                %% A usage error: the helper does not know the mode.
+                {ok, 2, _, Text} -> {error, {no_helper, Text}};
+                {ok, _, _, _} -> {error, eio};
+                {error, timeout} -> {error, etimedout};
+                {error, {no_helper, _} = Reason} -> {error, Reason};
+                {error, Text} -> {error, {no_helper, Text}}
+            end
+    catch
+        error:{exec_not_found, Text} ->
+            {error, {no_helper, unicode:characters_to_binary(Text)}}
     end.
 
 %%% Internal helpers

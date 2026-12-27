@@ -97,6 +97,7 @@
 
 mod cat;
 mod read_link;
+mod replace;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod test_support;
@@ -1690,6 +1691,15 @@ struct Cli {
     #[arg(long = "read-link", value_name = "PATH", hide = true)]
     read_link: Option<std::path::PathBuf>,
 
+    /// Move this file over the one of `--replace-to` in one step. Used on
+    /// Windows, where OTP's rename needs a third file.
+    #[arg(long = "replace-from", value_name = "PATH", requires = "replace_to", hide = true)]
+    replace_from: Option<std::path::PathBuf>,
+
+    /// The file that `--replace-from` replaces.
+    #[arg(long = "replace-to", value_name = "PATH", requires = "replace_from", hide = true)]
+    replace_to: Option<std::path::PathBuf>,
+
     /// Run as a watchdog (Unix): end the processes named on stdin once stdin
     /// closes. Started by the port itself and by `beamtalk`.
     #[arg(long = "watchdog", hide = true)]
@@ -1712,6 +1722,9 @@ fn main() {
     }
     if let Some(path) = &cli.read_link {
         read_link::run(path);
+    }
+    if let (Some(from), Some(to)) = (&cli.replace_from, &cli.replace_to) {
+        replace::run(from, to);
     }
     #[cfg(unix)]
     if cli.watchdog_mode {
