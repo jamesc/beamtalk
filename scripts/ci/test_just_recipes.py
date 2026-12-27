@@ -86,7 +86,7 @@ class RustDoctests(unittest.TestCase):
 
 
 class EunitRun(unittest.TestCase):
-    """The suite in one node: `test-runtime-one-node`, and `test-runtime` on Windows."""
+    """The suite in one node: `test-runtime-one-node`."""
 
     def run_runtime(self, rc, env_extra=None, text="a\nb\nc\n"):
         seen = []
@@ -142,7 +142,7 @@ class EunitRun(unittest.TestCase):
 
 
 class EunitNodeGroups(unittest.TestCase):
-    """`test-runtime` on Linux and macOS: node groups (BT-6084)."""
+    """`test-runtime`: node groups, on every platform (BT-6084)."""
 
     def run_runtime(self, rc=0, windows=False, one_node=False, check_groups=False, env=None):
         """Returns (exit code, the commands with their environments, the reports copied out)."""
@@ -187,10 +187,14 @@ class EunitNodeGroups(unittest.TestCase):
     def test_a_failure_is_the_exit_code(self):
         self.assertEqual(self.run_runtime(rc=1)[0], 1)
 
-    def test_windows_and_one_node_run_rebar3_twice(self):
-        for how in ({"windows": True}, {"one_node": True}):
-            _, seen, _ = self.run_runtime(**how)
-            self.assertEqual([Path(p).stem for p in self.programs(seen)], ["rebar3", "rebar3"])
+    def test_one_node_runs_rebar3_twice(self):
+        _, seen, _ = self.run_runtime(one_node=True)
+        self.assertEqual([Path(p).stem for p in self.programs(seen)], ["rebar3", "rebar3"])
+
+    def test_windows_runs_the_groups_too(self):
+        # In one node the suite was half of the nightly's Windows job, which reached its limit.
+        _, seen, _ = self.run_runtime(windows=True)
+        self.assertEqual(self.programs(seen), ["escript"])
 
     def test_check_groups_runs_both_and_fails_with_either(self):
         code, seen, _ = self.run_runtime(one_node=True, check_groups=True)

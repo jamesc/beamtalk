@@ -770,7 +770,7 @@ order with `--print-order`, and shrink it with `forward --order <modules>`
 ##### Node groups (BT-6078, ADR 0159 decision 3)
 
 `just test-runtime` runs the whole suite as N fresh `erl` nodes at once on one machine, on
-Linux and macOS and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
+every platform and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
 `just test-isolation groups` is the same run with options. `rebar3` starts once, to compile the test build. N is the number of
 cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
 group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
@@ -798,8 +798,7 @@ does not move any other. `--group I` runs only group I of N.
 - **Under cover:** `just coverage-runtime` uses the groups too (BT-7231). `groups --cover DIR`
   instruments in every node the modules `rebar3 eunit --cover` does, and each node writes
   `DIR/eunit_group_I.coverdata`; the recipe merges them.
-- **What keeps one node:** Windows (the runner is Unix-only) and `test-runtime-paths` (a few
-  modules, on Windows too). They read the same module set.
+- **What keeps one node:** `test-runtime-paths` (a few modules). It reads the same module set.
 - **Going back:** make `one_node` in `cmd_runtime` (`scripts/ci/just_recipes.py`) always true.
 
 Measured on the same CI runner, in the nightly shadow runs before the switch: 647 s in one node
@@ -2307,7 +2306,7 @@ the partition proof. `by-label.yml` calls it for a PR with `ci:all-platforms`, `
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
 time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
-`windows` jobs run the whole `test-runtime`, which contains those modules.
+`windows (erlang)` jobs run the whole `test-runtime`, which contains those modules.
 
 `nightly.yml` keeps what no PR-time workflow runs on those platforms: the stdlib,
 BUnit, runtime, integration, MCP and REPL-protocol suites, the bench and perf smoke

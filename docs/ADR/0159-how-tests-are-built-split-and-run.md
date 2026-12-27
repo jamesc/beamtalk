@@ -208,7 +208,7 @@ test-rust:
 - **The split** is by a hash of the module name, modulo the number of groups. There is no timing file to keep up to date, and adding a test module does not move any other module to a different group.
 - **The set of modules** is the one `rebar.config.script` already computes for `rebar3 eunit` (`eunit_tests`, with its `EunitApps` and `EunitExcluded`). The script discovers modules its own way today, with its own copy of the discovery pattern, and its app list leaves out `beamtalk_test_support`. The two sets differ: 14,354 cases in the `rebar3` run against 14,463 in the `alone` run (Evidence 2.2). The node-group mode reads the one generated set, so no module is dropped or added by the switch.
 - **The number of groups** is the number of cores (four on a CI runner).
-- **`just test-runtime` on Linux and macOS, and Linux CI, use this runner.** Three callers keep `rebar3 eunit` in one node, and that is deliberate: the Windows recipe (the script is Unix-only), `coverage-runtime` (cover needs one node) and `test-runtime-paths` (six modules). They read the same module set. **Update (BT-7231):** `coverage-runtime` uses the node groups too: each node exports its own cover data and the recipe merges it, because the one-node run under cover had outgrown the nightly's time limit.
+- **`just test-runtime` on Linux and macOS, and Linux CI, use this runner.** Three callers keep `rebar3 eunit` in one node, and that is deliberate: the Windows recipe (the script is Unix-only), `coverage-runtime` (cover needs one node) and `test-runtime-paths` (six modules). They read the same module set. **Update (BT-7231):** `coverage-runtime` uses the node groups too: each node exports its own cover data and the recipe merges it, because the one-node run under cover had outgrown the nightly's time limit. **Update (2026-12-27):** Windows uses them too, for the same reason: in one node the suite took 47 of the 100 minutes of the nightly's Windows job.
 - **Each node gets its own working directory** for the files the test `sys.config` writes by relative path, such as `beamtalk_test_warnings.log`. CI uploads them all on failure.
 
 **What must be true of the tests first.**
@@ -798,7 +798,7 @@ days of runs (`check-release-build`: two weeks) none of these was the only red c
 - The LiveView e2e lane runs on a pull request that changes `editors/liveview/`; a change to `beamtalk_workspace` starts it on `main`.
 - `ci:uat` no longer starts `test-install` and `test-cluster`; they run on a push to `main` and nightly.
 - Ctrl-C and `Subprocess open:` on the Windows release bundle, which ran only on a pull request with `ci:all-platforms`, are a step
-  of the nightly's `windows` job, so a nightly with a broken bundle isn't published.
+  of the nightly's `windows` job (now its leg `windows (dist)`), so a nightly with a broken bundle isn't published.
 
 ## References
 

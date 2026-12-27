@@ -740,28 +740,15 @@ build-stdlib: build-rust build-erlang
 # (beamtalk_compiler_port.erl) and `beamtalk-exec` (beamtalk_exec_port.erl) —
 # and `resolve_sibling_binary` falls back there too. Building only the
 # `beamtalk` binary breaks every suite that boots a BEAM node (e2e, eunit
-# git tests) with "Compiler not available" / missing-binary errors. The
-# existence check below enforces that (BT-4379): a regression to
-# `--bin beamtalk` fails here, in every job that runs this recipe (lint and
-# test-beam via dialyzer-specs, both coverage legs), not deep inside a
-# BEAM suite. The `.exe` suffix covers a Unix-flavoured shell on Windows
-# (MSYS/Cygwin), the only way this `[unix]` recipe meets one.
-[unix]
+# git tests) with "Compiler not available" / missing-binary errors. `build-bins`
+# enforces that (BT-4379): it copies every shipped binary from `target/debug/`, so a
+# regression to `--bin beamtalk` fails there, in every job that runs this recipe
+# (lint and test-beam via dialyzer-specs, both coverage legs), not deep inside a
+# BEAM suite.
 coverage-build: build-bins build-erlang
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "🔨 Building coverage prerequisites (Erlang runtime + binaries + stdlib)..."
-    exe=""
-    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=".exe" ;; esac
-    target_dir="${CARGO_TARGET_DIR:-target}"
-    for bin in beamtalk-compiler-port beamtalk-exec; do
-        if [ ! -x "$target_dir/debug/$bin$exe" ]; then
-            echo "❌ coverage-build: $target_dir/debug/$bin$exe missing — the BEAM port code needs it; build-bins must build with --bins, not --bin beamtalk" >&2
-            exit 1
-        fi
-    done
-    cargo run --bin beamtalk --quiet -- build-stdlib --quiet --warnings-as-errors
-    echo "✅ Coverage prerequisites complete"
+    @echo "🔨 Building coverage prerequisites (Erlang runtime + binaries + stdlib)..."
+    @cargo run --bin beamtalk --quiet -- build-stdlib --quiet --warnings-as-errors
+    @echo "✅ Coverage prerequisites complete"
 
 # The tests that depend on the operating system (BT-6871, BT-6879): the EUnit modules, BUnit
 # files and fixtures that ci-table.toml's `[gate.os_dependent]` names, and the Rust tests
@@ -798,8 +785,7 @@ test-cluster: build-stdlib
 
 # What ci.yml's `build` job builds: `just build` without the Rust test targets, which the
 # `build-rust-tests` job compiles at the same time (BT-6158). `coverage-build` builds the plain
-# binaries, the runtime and the stdlib.
-[unix]
+# binaries, the runtime and the stdlib. The nightly's Windows test jobs build with it too.
 build-plain: coverage-build
     @echo "📚 Building example corpus..."
     @cargo run --bin build-corpus --quiet
@@ -2264,9 +2250,9 @@ gen-op-table-fixture: build-erlang
 # runtime/rebar.config.script generates: every app's source modules + their
 # `_tests` companions, plus every standalone test-dir suite (BT-3896). Never
 # pass --app here: it silently skips test-dir suites with no src/ counterpart.
-# On Linux and macOS the suite runs as one fresh node per core, all at once
-# (scripts/ci/eunit-isolation.escript, BT-6084). On Windows, where the escript does not
-# run, and in `test-runtime-one-node` it is `rebar3 eunit` in one node. Both read the same modules.
+# The suite runs as one fresh node per core, all at once (scripts/ci/eunit-isolation.escript,
+# BT-6084), on every platform. `test-runtime-one-node` is `rebar3 eunit` in one node. Both read
+# the same modules.
 # Run Erlang runtime unit tests
 # Output: summary only on success, full output on failure followed by a
 # stderr summary naming every failed/cancelled test (scripts/ci/eunit-failure-summary.sh)
@@ -2283,7 +2269,7 @@ run-test-runtime:
 # (BT-5727): canonical paths, case folding, symlinks and line endings are
 # platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
 # and Windows, where the full `test-runtime` runs only nightly (BT-5746).
-# One node, not `test-runtime`'s node groups: a handful of modules, and it runs on Windows too.
+# One node, not `test-runtime`'s node groups: a handful of modules.
 # Run the path-confinement and git EUnit modules
 [working-directory: 'runtime']
 test-runtime-paths: build-stdlib
@@ -2305,13 +2291,11 @@ test-runtime-paths: build-stdlib
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
 # --part runtime|stdlib, --shard I/N (reverse, random, forward). Details:
 # scripts/ci/eunit-isolation.escript. Run nightly on the whole suite (nightly.yml, `eunit-isolation`), not on a pull request.
-[unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib (run-test-isolation MODE ARGS)
 
 # Run-only form of `test-isolation` (BT-6158): the same escript over the build in the tree
 # (`just build`, or `just unpack-build`), never building.
-[unix]
 [working-directory: 'runtime']
 run-test-isolation MODE="alone" *ARGS:
     @{{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' {{MODE}} {{ARGS}}

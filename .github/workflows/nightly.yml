@@ -277,16 +277,26 @@ jobs:
             ${{ steps.package.outputs.archive }}.sha256
           retention-days: 7
 
-  # ─── Windows x86_64 (full suite) ───────────────────────────────────
+  # ─── Windows x86_64 ────────────────────────────────────────────────
+  # Three legs side by side, like macOS. As one job it reached its limit of 100 minutes twice on
+  # 2026-12-27 (run 52138085432) with every test green, so no nightly was published: EUnit in one
+  # node took 47 of them, and every `just test-x` built and linked again first.
+  #   dist   : the release build, its package and the tests against the bundle
+  #   erlang : stdlib, BUnit and the EUnit suites
+  #   live   : the bench smoke and the suites that start workspaces (integration, MCP, REPL protocol)
+  # `publish-nightly` needs `windows`, which is all three: a red leg stops the publish.
+  # scripts/ci/test_ci_platforms.py pins that no suite is left out.
   windows:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
     # Pin to 2022: erlef/setup-beam@v1 doesn't support windows-2025 yet
     runs-on: windows-2022
-    # Full test suite + release build. Observed ~78min on 2026-10-20 (run
-    # 39483090844: build 14m, tests 47m, release build 15m), and about 4 since
-    # for the tests against the bundle; 100 leaves ~18min headroom.
-    timeout-minutes: 100
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [dist, erlang, live]
+    name: windows (${{ matrix.part }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,51 +312,79 @@ jobs:
           erlang-cache-infix: -nightly
 
       - name: Install cargo-nextest
+        if: matrix.part != 'erlang'
         uses: ./.github/actions/install-nextest
 
+      # Once, and without the Rust test targets: the test steps below are the run-only forms.
+      # `just test-x` would build again, and each switch between the shipped binaries and those
+      # with the test features on links them anew, 2 minutes a suite.
       - name: Build
-        run: just build
-
-      - name: Bench smoke (criterion benches in test mode, BT-3886)
-        run: just test-benches-smoke
+        if: matrix.part != 'dist'
+        run: just build-plain
 
       - name: Test stdlib
-        run: just test-stdlib
+        if: matrix.part == 'erlang'
+        run: just run-test-stdlib
 
       - name: Test BUnit
-        run: just test-bunit
+        if: matrix.part == 'erlang'
+        run: just run-test-bunit
 
+      # One fresh node per core, all at once, as on the other platforms. In one node it was
+      # half of the whole job.
       - name: Test Erlang runtime
-        # Stream EUnit's output as it arrives and name a stuck test (BT-5865). The
-        # Windows `test-runtime` body used to switch this on itself; since BT-6048
-        # the recipe behaves the same everywhere and this job asks for it.
-        env:
-          BEAMTALK_EUNIT_PROGRESS: "1"
-        run: just test-runtime
+        if: matrix.part == 'erlang'
+        run: just run-test-runtime
+
+      # node.log is a node's whole output, cwd/ what it wrote by relative path.
+      - name: Upload the EUnit nodes' logs and files
+        if: (failure() || cancelled()) && matrix.part == 'erlang'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: runtime-test-nodes-windows
+          path: |
+            runtime/_build/isolation/groups-summary.md
+            runtime/_build/isolation/group_*/
+          if-no-files-found: warn
+
+      - name: Bench smoke (criterion benches in test mode, BT-3886)
+        if: matrix.part == 'live'
+        run: just test-benches-smoke
+
+      - name: Build the Rust tests
+        if: matrix.part == 'live'
+        run: just pack-rust-tests
 
       - name: Test workspace integration
-        run: just test-integration
+        if: matrix.part == 'live'
+        run: just run-test-integration
 
       - name: Test MCP server
-        run: just test-mcp
+        if: matrix.part == 'live'
+        run: just run-test-mcp
 
       - name: Test REPL protocol
-        run: just test-repl-protocol
+        if: matrix.part == 'live'
+        run: just run-test-repl-protocol
 
       - name: Build Rust (release)
+        if: matrix.part == 'dist'
         run: cargo build --release --locked --quiet
 
       - name: Build standard library (release)
+        if: matrix.part == 'dist'
         shell: bash
         run: ./target/release/beamtalk.exe build-stdlib
 
       # package-release.sh installs target/share/ (the MCP example corpus,
       # BT-4614) into the archive, so it must be built first (BT-5077).
       - name: Build MCP example corpus
+        if: matrix.part == 'dist'
         shell: bash
         run: cargo run --release --locked --bin build-corpus --quiet
 
       - name: Package zip
+        if: matrix.part == 'dist'
         id: package
         shell: bash
         run: scripts/ci/package-release.sh nightly windows-x86_64
@@ -355,6 +393,7 @@ jobs:
       # (package-release.sh uses it); the archive is extracted afresh so the
       # assertion sees exactly what a user installs.
       - name: Check archive share/ data
+        if: matrix.part == 'dist'
         shell: bash
         run: |
           rm -rf archive-check
@@ -370,6 +409,7 @@ jobs:
       # minutes, most of it compiling the test binary. Until 2026-12-24 a job of 20 minutes on
       # pull requests with `ci:all-platforms`.
       - name: Ctrl-C and Subprocess open:, against the bundle
+        if: matrix.part == 'dist'
         shell: bash
         run: |
           "$BEAMTALK_BUNDLE_BIN" --version
@@ -383,6 +423,7 @@ jobs:
           exit "$failed"
 
       - name: Upload artifact
+        if: matrix.part == 'dist'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: beamtalk-nightly-windows-x86_64

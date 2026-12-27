@@ -67,7 +67,7 @@
 %%            coverage-runtime`, BT-7231). The result and times are also written to
 %%            `_build/isolation/groups-summary.md` for the CI job summary, and each
 %%            node's output to `_build/isolation/group_I/node.log`. This is
-%%            `just test-runtime` on Linux and macOS (BT-6084); the nightly also
+%%            `just test-runtime` on every platform (BT-6084); the nightly also
 %%            runs the suite in one node (`just test-runtime-one-node`).
 %%
 %% The suites are the modules `runtime/rebar.config.script` computes for
@@ -770,6 +770,10 @@ run_node(Mods, Paths, Tag, Opts) ->
             [Dir, [list_to_atom(M) || M <- Mods], PROBE, CoverStart, Verbose, CoverEnd]
         )
     ),
+    %% In a file: Windows would have to quote it, and limits a whole command line to 32 KiB.
+    %% The path is an atom below, so that the argument has no double quote in it.
+    Script = filename:join(Dir, "node.eval"),
+    ok = file:write_file(Script, unicode:characters_to_binary(Eval)),
     Args = lists:append([["-pa", P] || P <- Paths]) ++
         [
             "-noshell",
@@ -778,7 +782,7 @@ run_node(Mods, Paths, Tag, Opts) ->
             %% Absolute: a node group's working directory is not the runtime root.
             filename:absname("apps/beamtalk_runtime/test/sys.config"),
             "-eval",
-            Eval
+            lists:flatten(io_lib:format("ok = file:eval(~tp).", [list_to_atom(Script)]))
         ],
     T0 = erlang:monotonic_time(millisecond),
     %% Written as it arrives: a job cut off at its own limit still has every node's log.
@@ -1096,13 +1100,32 @@ cmd(Exe, Args, Env) ->
 %% `Deadline` answers the monotonic time in ms at which to kill it, and is asked again
 %% when that has come. `Sink` gets each piece of the output as it arrives.
 cmd(Exe, Args, Env, Cwd, Deadline, Sink) ->
-    Path = os:find_executable(Exe),
-    Path =/= false orelse fail("executable not found: " ++ Exe),
+    {Path, PathArgs} = executable(Exe),
     Port = open_port(
         {spawn_executable, Path},
-        [exit_status, stderr_to_stdout, binary, {args, Args}, {env, Env}, {cd, Cwd}]
+        [exit_status, stderr_to_stdout, binary, {args, PathArgs ++ Args}, {env, Env}, {cd, Cwd}]
     ),
     collect_port(Port, [], Deadline(), Deadline, Sink).
+
+%% The program to start for Exe, and the arguments before its own. On Windows rebar3 is a
+%% `.cmd` file, which only cmd.exe can run.
+executable(Exe) ->
+    Path = os:find_executable(Exe),
+    Path =/= false orelse fail("executable not found: " ++ Exe),
+    case string:lowercase(filename:extension(Path)) of
+        Ext when Ext =:= ".cmd"; Ext =:= ".bat" ->
+            {os:find_executable("cmd"), ["/c", filename:nativename(Path)]};
+        _ ->
+            {Path, []}
+    end.
+
+kill(OsPid) ->
+    Command =
+        case os:type() of
+            {win32, _} -> "taskkill /F /T /PID ";
+            _ -> "kill -9 "
+        end,
+    os:cmd(Command ++ integer_to_list(OsPid)).
 
 collect_port(Port, Acc, End, Deadline, Sink) ->
     Left = max(0, End - erlang:monotonic_time(millisecond)),
@@ -1118,7 +1141,7 @@ collect_port(Port, Acc, End, Deadline, Sink) ->
                 collect_port(Port, Acc, Later, Deadline, Sink);
             _ ->
                 {os_pid, Pid} = erlang:port_info(Port, os_pid),
-                os:cmd("kill -9 " ++ integer_to_list(Pid)),
+                kill(Pid),
                 catch port_close(Port),
                 Sink(<<"\n(timed out)\n">>),
                 {timed_out, iolist_to_binary(lists:reverse([<<"\n(timed out)\n">> | Acc]))}

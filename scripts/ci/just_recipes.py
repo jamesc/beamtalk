@@ -213,9 +213,9 @@ def eunit_node_groups(env, *extra):
 def cmd_runtime(args):
     """`test-runtime`: the whole EUnit suite; run from `runtime/` (the recipe's working dir).
 
-    Node groups on Linux and macOS. One node on Windows, where the escript does not run, and
-    with `--one-node` (`test-runtime-one-node`, which the nightly runs). To put
-    `just test-runtime` back on one node, make `one_node` below always true.
+    Node groups on every platform. One node with `--one-node` (`test-runtime-one-node`, which
+    the nightly runs on Linux). To put `just test-runtime` back on one node, make `one_node`
+    below always true.
 
     `--run-only` (`run-test-runtime`, BT-6089) tests the build in the tree: it checks the
     build is there and sets BEAMTALK_RUN_ONLY=1, which the `rebar3 eunit` pre-hook
@@ -229,7 +229,7 @@ def cmd_runtime(args):
         env["BEAMTALK_RUN_ONLY"] = "1"
     env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
     out("🧪 Running Erlang runtime unit tests...")
-    one_node = args.one_node or IS_WINDOWS
+    one_node = args.one_node
     if args.check_groups:
         reference = RUNTIME / "_build" / "isolation" / "reference"
         shutil.rmtree(reference, ignore_errors=True)
