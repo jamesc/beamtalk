@@ -969,6 +969,8 @@ rename_over_a_file_on_another_volume_test() ->
     Old = {{2020, 1, 2}, {3, 4, 6}},
     ok = file:write_file(Src, <<"new">>),
     ok = file:change_time(Src, Old),
+    %% Windows does not delete a read-only file as it is.
+    ok = file:change_mode(Src, 8#444),
     ok = file:write_file(Dst, <<"old">>),
     try
         ?assertEqual(ok, beamtalk_file_replace:replace_from_other_volume(Src, Dst)),
@@ -980,6 +982,7 @@ rename_over_a_file_on_another_volume_test() ->
         ),
         %% The replace fails after the copy: `Src` stays and the copy goes.
         ok = file:write_file(Src, <<"newer">>),
+        ok = file:change_mode(Src, 8#444),
         NoFile = filename:join(Dir, "dir"),
         ok = file:make_dir(NoFile),
         ?assertMatch(

@@ -112,14 +112,37 @@ replace_from_other_volume(From, To) ->
                 {time, universal}
             ]),
         ok ?= replace_existing(own, Copy, To),
-        _ = file:delete(From),
-        ok
+        delete_source(From)
     else
         {ok, #file_info{}} ->
             {error, exdev};
         {error, _} = Error ->
-            _ = file:delete(Copy),
+            _ = delete_read_only(Copy),
             Error
+    end.
+
+-spec delete_source(file:name_all()) -> ok.
+delete_source(From) ->
+    case delete_read_only(From) of
+        ok ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING("A file was moved to another volume, but its source cannot be deleted", #{
+                file => beamtalk_native_text:from_native(From),
+                reason => Reason,
+                domain => [beamtalk, stdlib]
+            })
+    end.
+
+%% Windows does not delete a file that has the read-only attribute.
+-spec delete_read_only(file:name_all()) -> ok | {error, term()}.
+delete_read_only(File) ->
+    case file:delete(File) of
+        {error, eacces} ->
+            _ = file:change_mode(File, 8#600),
+            file:delete(File);
+        Result ->
+            Result
     end.
 
 %% OTP's rename, for when the helper did not run.
