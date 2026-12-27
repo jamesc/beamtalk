@@ -89,6 +89,30 @@ sealed typed Object subclass: Pid
   send: msg :: Object -> Nil =>
     (Erlang beamtalk_process_ops) send: self msg: msg
 
+  /// How many messages wait in the process's mailbox, or `nil` if the process
+  /// has ended.
+  ///
+  /// The number is a snapshot: it can have changed by the time you read it. Use
+  /// it to watch for a process that falls behind, not to decide whether a
+  /// message is there. The message that the process is handling is not counted.
+  ///
+  /// For an actor, ask its pid: `actor pid mailboxSize`. The actor doesn't take
+  /// part, so a busy one answers too. For a pid of another node, that node is
+  /// asked, as by `isAlive`: it raises `node_down` if the node cannot be
+  /// reached, and `timeout` if the node does not answer within 5 seconds.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// counter := Counter spawn
+  /// counter increment
+  /// counter pid mailboxSize    // => 0
+  /// pid := counter pid
+  /// counter stop
+  /// pid mailboxSize            // => nil
+  /// ```
+  mailboxSize -> Integer | Nil =>
+    (Erlang beamtalk_process_ops) mailboxSize: self
+
   // === Monitoring ===
 
   /// Monitor this process (`erlang:monitor(process, Pid)`).

@@ -14,7 +14,7 @@ reproducibility and isolation).
 
 Wraps Erlang's `rand` module. Default algorithm is `exsss` (Xorshift116**).
 
-**NOT cryptographically secure.**
+**NOT cryptographically secure**, except `secureBytes:`, which uses `crypto`.
 
 ## Class Methods
 
@@ -24,6 +24,7 @@ Wraps Erlang's `rand` module. Default algorithm is `exsss` (Xorshift116**).
 | `nextInteger:`  | Random integer 1..N (process dict)       |
 | `new`           | New auto-seeded instance                 |
 | `seed:`         | New instance with deterministic seed     |
+| `secureBytes:`  | Bytes for secrets, from `crypto`         |
 
 ## Instance Methods
 
@@ -47,7 +48,7 @@ directly to `next/1` / `nextInteger/2` (ADR 0101), and the advancing forms to
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
--export(['next'/0, nextInteger/1, 'new'/0, seed/1]).
+-export(['next'/0, nextInteger/1, 'new'/0, seed/1, secureBytes/1]).
 %% Instance-side `native:` delegation targets (ADR 0101): the first
 %% keyword + self-threading rule maps `rng next` → `next/1` and
 %% `rng nextInteger: n` → `nextInteger/2`. They coexist with the arity-0/1
@@ -78,6 +79,27 @@ nextInteger(Max) when is_integer(Max) ->
     );
 nextInteger(_) ->
     beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
+
+%% The most that one call of OpenSSL's `RAND_bytes` takes (a C `int`).
+-define(MAX_SECURE_BYTES, 16#7fffffff).
+
+-doc """
+`Count` bytes from the cryptographically secure generator of `crypto`, as a
+Binary. 0 answers the empty Binary.
+""".
+-spec secureBytes(integer()) -> binary().
+secureBytes(Count) when is_integer(Count), Count >= 0, Count =< ?MAX_SECURE_BYTES ->
+    crypto:strong_rand_bytes(Count);
+secureBytes(Count) when is_integer(Count), Count > 0 ->
+    beamtalk_error:raise_type_error(
+        'Random', 'secureBytes:', <<"Argument must be at most 2147483647">>
+    );
+secureBytes(Count) when is_integer(Count) ->
+    beamtalk_error:raise_type_error(
+        'Random', 'secureBytes:', <<"Argument must not be negative">>
+    );
+secureBytes(_) ->
+    beamtalk_error:raise_type_error('Random', 'secureBytes:', <<"Argument must be an Integer">>).
 
 %%% ============================================================================
 %%% Class-side Constructors
@@ -205,6 +227,7 @@ Used by List atRandom and Tuple atRandom.
 %%%
 %%%   (Erlang beamtalk_random) nextInteger: max  → nextInteger/1
 %%%   (Erlang beamtalk_random) seed: seed        → seed/1
+%%%   (Erlang beamtalk_random) secureBytes: n    → secureBytes/1
 %%%
 %%% The class-side `next`/`new` and the instance-side `next`/`nextInteger:`
 %%% delegations need no shim: their first keyword already names an exported

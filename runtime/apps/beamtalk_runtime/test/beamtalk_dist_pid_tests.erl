@@ -5,7 +5,7 @@
 
 -moduledoc """
 Two-node tests for messages about a pid of another node (BT-6868):
-`Pid>>isAlive`, sent through the compiled stdlib class, and
+`Pid>>isAlive` and `Pid>>mailboxSize` (BT-7267), sent through the compiled stdlib class, and
 `ProcessNavigation class>>from:`'s runtime entry point.
 """.
 
@@ -19,6 +19,7 @@ two_node_test_() ->
         [
             {"isAlive of a living remote pid is true", fun() -> living_pid(PeerNode) end},
             {"isAlive of a dead remote pid is false", fun() -> dead_pid(PeerNode) end},
+            {"mailboxSize asks the remote pid's node", fun() -> mailbox_size(PeerNode) end},
             {"from: a remote pid is a Result error", fun() -> from_pid(PeerNode) end},
             {"from: a remote Supervisor handle is a Result error", fun() ->
                 from_supervisor(PeerNode)
@@ -47,6 +48,20 @@ dead_pid(PeerNode) ->
     ?awaitMessage({'DOWN', Ref, process, Pid, killed}, 2000),
     ?assertEqual(false, beamtalk_primitive:send(Pid, isAlive, [])).
 
+mailbox_size(PeerNode) ->
+    Pid = remote_process(PeerNode),
+    Size = fun() -> beamtalk_primitive:send(Pid, mailboxSize, []) end,
+    ?assertEqual(0, Size()),
+    Pid ! one,
+    Pid ! two,
+    %% The question travels the same connection as the messages, but another
+    %% process of the node answers it.
+    beamtalk_test_wait:until(fun() -> Size() =:= 2 end),
+    Ref = monitor(process, Pid),
+    exit(Pid, kill),
+    ?awaitMessage({'DOWN', Ref, process, Pid, killed}, 2000),
+    ?assertEqual(nil, Size()).
+
 from_pid(PeerNode) ->
     Pid = remote_process(PeerNode),
     assert_local_only(PeerNode, beamtalk_process_navigation:from(Pid)),
@@ -61,6 +76,10 @@ from_supervisor(PeerNode) ->
 unreachable_pid_is_alive_raises_node_down_test() ->
     Pid = beamtalk_dist_test_helper:unreachable_pid(bt6868_unreachable),
     ?assertBtError(node_down, 'Pid', isAlive, beamtalk_primitive:send(Pid, isAlive, [])).
+
+unreachable_pid_mailbox_size_raises_node_down_test() ->
+    Pid = beamtalk_dist_test_helper:unreachable_pid(bt7267_unreachable),
+    ?assertBtError(node_down, 'Pid', mailboxSize, beamtalk_primitive:send(Pid, mailboxSize, [])).
 
 %% `from:` never contacts the node, so one that is gone gives the same error.
 unreachable_root_is_local_only_error_test() ->

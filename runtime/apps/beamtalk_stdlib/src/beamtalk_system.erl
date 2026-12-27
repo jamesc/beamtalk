@@ -28,6 +28,8 @@ detecting the operating system and architecture, and querying process info.
 | `uniqueId`          | Unique positive monotonic integer         |
 | `uptime`            | How long the node has been up             |
 | `maxOpenFiles`      | How many files the node may have open     |
+| `processorCount`    | How many processors Beamtalk can use      |
+| `findExecutable:`   | Path of a program in `PATH` (nil if none) |
 """.
 
 %% `halt/0,1` shadow the auto-imported `erlang:halt/0,1` BIFs; we always call the
@@ -38,12 +40,13 @@ detecting the operating system and architecture, and querying process info.
 -export([setEnv/2, unsetEnv/1]).
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
 -export([erlangVersion/0, pid/0, uniqueId/0, uptime/0, maxOpenFiles/0]).
+-export([processorCount/0, findExecutable/1]).
 -export([halt/0, halt/1]).
 %% Shared with beamtalk_program (`Program exit:` has the same range check).
 -export([raise_exit_status_range/3]).
 
 -ifdef(TEST).
--export([platform_name/1, max_open_files/2]).
+-export([platform_name/1, max_open_files/2, executable_dirs/2, path_dirs/2]).
 -endif.
 
 -include_lib("kernel/include/logger.hrl").
@@ -77,6 +80,80 @@ max_open_files({unix, _}, [Properties | _]) when is_list(Properties) ->
     end;
 max_open_files(_OsType, _CheckIo) ->
     nil.
+
+-doc """
+How many processors the node can use: the scheduler threads that are online.
+
+OTP sets that number when the node starts, from the processors the process may
+run on. On Linux a CPU quota of the container (cgroup) lowers it: rounded down,
+at least 1. `+S` overrides it.
+""".
+-spec processorCount() -> pos_integer().
+processorCount() ->
+    erlang:system_info(schedulers_online).
+
+-doc """
+The absolute path of the program `Name`, or nil if there is none.
+
+A bare name is looked up in the directories of `PATH`, in order. A name with a
+directory in it is a path already, so `PATH` is not used, as in a shell.
+
+`os:find_executable/1` judges each candidate (a regular file, executable, with
+the extensions of `PATHEXT` on Windows), but does not choose the directories: on
+Windows it looks in the current directory first, so a program in an unknown
+directory could take the place of the one in `PATH`; and it looks up
+`dir/name` below each directory of `PATH`.
+""".
+-spec findExecutable(beamtalk_string:t() | binary()) -> beamtalk_string:t() | nil.
+findExecutable(Arg) ->
+    NameBin = beamtalk_text:unwrap_or_raise(
+        Arg, 'System', 'findExecutable:', <<"Argument must be a String">>
+    ),
+    Name = beamtalk_native_text:to_native(NameBin),
+    first_executable([filename:join(Dir, Name) || Dir <- executable_dirs(os:type(), Name)]).
+
+-spec first_executable([string()]) -> beamtalk_string:t() | nil.
+first_executable([]) ->
+    nil;
+first_executable([Candidate | Rest]) ->
+    %% `absname/1` first: an absolute name is never looked up in `PATH`.
+    case os:find_executable(filename:absname(Candidate)) of
+        false -> first_executable(Rest);
+        Path -> beamtalk_primitive:string_from_binary(env_from_os(Path))
+    end.
+
+%% The directories to look for `Name` in.
+-spec executable_dirs({atom(), atom()}, string()) -> [string()].
+executable_dirs(_OsType, "") ->
+    [];
+executable_dirs({win32, _} = OsType, Name) ->
+    %% `c:name` has a directory too: the current one of drive `c:`.
+    case lists:any(fun(C) -> lists:member(C, "/\\:") end, Name) of
+        true -> ["."];
+        false -> path_dirs(OsType, os:getenv("PATH", ""))
+    end;
+executable_dirs(OsType, Name) ->
+    case lists:member($/, Name) of
+        true -> ["."];
+        false -> path_dirs(OsType, os:getenv("PATH", ""))
+    end.
+
+%% An empty entry of `PATH` is the current directory on Unix (POSIX) and nothing
+%% on Windows, where an entry may be in quotes.
+-spec path_dirs({atom(), atom()}, string()) -> [string()].
+path_dirs(_OsType, "") ->
+    [];
+path_dirs({win32, _}, Path) ->
+    Dirs = [string:trim(Entry, both, "\"") || Entry <- string:split(Path, ";", all)],
+    [Dir || Dir <- Dirs, Dir =/= ""];
+path_dirs(_OsType, Path) ->
+    [
+        case Entry of
+            "" -> ".";
+            _ -> Entry
+        end
+     || Entry <- string:split(Path, ":", all)
+    ].
 
 -doc "Read an environment variable. Returns nil if not set.".
 -spec getEnv(beamtalk_string:t() | binary()) -> beamtalk_string:t() | 'nil'.

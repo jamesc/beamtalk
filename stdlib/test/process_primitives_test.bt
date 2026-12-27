@@ -48,6 +48,26 @@ TestCase subclass: ProcessPrimitivesTest
     self assert: server getCount equals: 1
     server stop
 
+  // === Pid>>mailboxSize ===
+  testMailboxSizeCountsWaitingMessages =>
+    // A process that sleeps takes nothing from its mailbox.
+    pid := Erlang erlang spawn: #timer function: #sleep args: #(#infinity)
+    self assert: pid mailboxSize equals: 0
+    pid send: #one
+    pid send: #two
+    self assert: pid mailboxSize equals: 2
+    pid kill
+    Wait until: [pid isAlive not]
+    self assert: pid mailboxSize equals: nil
+
+  testMailboxSizeOfAnActor =>
+    server := HandleInfoCounter spawn
+    server getCount
+    pid := server pid
+    self assert: pid mailboxSize equals: 0
+    server stop
+    self assert: pid mailboxSize equals: nil
+
   // === Reference new ===
   testReferenceNewDynamicDispatch =>
     cls := Reference

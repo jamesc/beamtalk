@@ -167,6 +167,42 @@ sealed typed Object subclass: System native: beamtalk_system
   /// ```
   class maxOpenFiles -> Integer | Nil => self delegate
 
+  /// Return how many processors Beamtalk can use, at least 1 (class method).
+  ///
+  /// This is the number of processes that can run at the same moment, so it is
+  /// the number to size parallel work by. It is set when the node starts: the
+  /// processors that the node may run on, which can be fewer than the machine
+  /// has. On Linux a CPU limit of the container counts too, rounded down: 1 for
+  /// a limit of 0.5, 2 for 2.5. A share or weight without a limit doesn't.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System processorCount >= 1    // => true
+  /// ```
+  class processorCount -> Integer => self delegate
+
+  // === Programs ===
+
+  /// Return the absolute path of a program, or `nil` if there is none (class
+  /// method).
+  ///
+  /// `name` is looked up in the directories of the environment variable `PATH`,
+  /// in order. A program is a regular file with an execute permission; on
+  /// Windows, one with an extension of `PATHEXT`, which `name` may leave out
+  /// (`"git"` finds `git.exe`). Windows itself looks in the current directory
+  /// first; this method doesn't, on any system, unless `PATH` names it.
+  ///
+  /// A name with a directory in it (`"./build"`, `"bin/tool"`) is a path from
+  /// the current directory: `PATH` is not used. The empty name answers `nil`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (System findExecutable: "erl") isNil    // => false
+  /// System findExecutable: "no-such-program"    // => nil
+  /// System findExecutable: "./no-such-program"  // => nil
+  /// ```
+  class findExecutable: name :: String -> String | Nil => self delegate
+
   // === Halting the VM ===
 
   /// Halt the whole VM with status 0 — the nuclear, whole-node option.

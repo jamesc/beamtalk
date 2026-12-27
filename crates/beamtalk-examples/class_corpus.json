@@ -2784,7 +2784,7 @@
   {
     "name": "DateTime",
     "superclass": "Value",
-    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nResolution is one millisecond: `millisecond` is the 0-999 sub-second\npart. A whole-second DateTime prints exactly as before; a non-zero\nmillisecond adds `.fff` (e.g. `2026-02-18T10:30:00.123Z`).\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<` is DateTime's own;\n`>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
+    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nResolution is one millisecond: `millisecond` is the 0-999 sub-second\npart. A whole-second DateTime prints exactly as before; a non-zero\nmillisecond adds `.fff` (e.g. `2026-02-18T10:30:00.123Z`).\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<` is DateTime's own;\n`>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`. The one zone that is known is\nthe machine's own: `toLocal`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
     "methods": [
       "year",
       "month",
@@ -2800,6 +2800,7 @@
       "asString",
       "printString",
       "toUtc",
+      "toLocal",
       "toOffset:",
       "format:",
       "addSeconds:",
@@ -2894,6 +2895,11 @@
         "selector": "toUtc",
         "signature": "toUtc",
         "doc": "Convert to the equivalent UTC (offsetMinutes 0) DateTime, same instant.\n\n## Examples\n```beamtalk\n(DateTime fromString: \"2026-07-25T14:30:00+02:00\") toUtc asString\n// => \"2026-07-25T12:30:00Z\"\n```"
+      },
+      {
+        "selector": "toLocal",
+        "signature": "toLocal",
+        "doc": "Convert to the same instant in the time zone of the machine.\n\nThe offset is the one the zone has at that instant, not the one of today:\nin London a date in July gets `+01:00` and one in January `Z`, whenever you\nask. When the clocks go back, two instants an hour apart have the same wall\nclock but a different `offsetMinutes`, so they stay apart. Arithmetic keeps\nthe offset: send `toLocal` again after `addDays:` across such a change.\n\nThe zone is read when the node starts. An offset with seconds, as some zones\nhad long ago, is rounded to the minute. Raises `type_error` for a date\nbefore 1902. On Windows the rules of today apply to every year, so a date\nfrom before a zone changed its rules can be off.\n\n## Examples\n```beamtalk\ndt := DateTime fromString: \"2026-07-25T12:30:00Z\"\ndt toLocal sameInstant: dt      // => true\ndt toLocal toUtc asString       // => \"2026-07-25T12:30:00Z\"\nDateTime now toLocal            // => _\n```"
       },
       {
         "selector": "toOffset:",
@@ -3985,6 +3991,7 @@
       "readLink:",
       "entryType:",
       "info:",
+      "size:",
       "setMode:mode:",
       "mkdir:",
       "mkdirAll:",
@@ -4144,6 +4151,12 @@
         "selector": "info:",
         "signature": "info: path",
         "doc": "Return the type, size, executable bit, permissions, inode and device of\nthe entry at a path, without following a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable, `mode` nil), not for its target. Two paths\nare the same file when both `inode` and `device` are equal. On Windows\n`mode`, `inode` and `device` are always nil.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "size:",
+        "signature": "size: path",
+        "doc": "Return the size in bytes of the file at a path, following a symbolic link\n(class method).\n\nReturns `Result ok:` with an Integer, or `Result error: err` if the path is\nmissing or cannot be examined. A link answers for the file it points at, so\na link to nothing is an error; `info:` has the size of the link itself. A\ndirectory is an error too (`#io_error`): it has no size that means the same\neverywhere. A device, a pipe or a file in `/proc` can answer 0 and still\nhave something to read.\n\n## Examples\n```beamtalk\n(File writeAll: \"target/doc-size.txt\" contents: \"héllo\") unwrap\n(File size: \"target/doc-size.txt\") unwrap    // => 6\n(File delete: \"target/doc-size.txt\") unwrap\n(File size: \"no/such/path\") isError          // => true\n```",
         "class_side": true
       },
       {
@@ -6532,6 +6545,7 @@
       "printString",
       "node",
       "send:",
+      "mailboxSize",
       "monitor",
       "isAlive",
       "kill",
@@ -6558,6 +6572,11 @@
         "selector": "send:",
         "signature": "send: msg",
         "doc": "Send `msg` to this process as a plain Erlang message (`erlang:send/2`).\n\nThis is not a Beamtalk message send. `actor foo:` calls a method and\n`actor foo!` casts one; `pid send: msg` puts `msg` in the process's\nmailbox as a raw term, which a `Server` receives in `handleInfo:`.\nIt is asynchronous and never fails: sending to a dead process is a\nsilent no-op. Always returns `nil`.\n\nIt lives on `Pid` only, not on `Actor`, so it never collides with a\nuser-defined `send:` method; reach it through `actor pid`.\n\n## Examples\n```beamtalk\nself pid send: #accept                     // => nil\nhandler pid send: {#ready, sock, config}   // => nil\n```"
+      },
+      {
+        "selector": "mailboxSize",
+        "signature": "mailboxSize",
+        "doc": "How many messages wait in the process's mailbox, or `nil` if the process\nhas ended.\n\nThe number is a snapshot: it can have changed by the time you read it. Use\nit to watch for a process that falls behind, not to decide whether a\nmessage is there. The message that the process is handling is not counted.\n\nFor an actor, ask its pid: `actor pid mailboxSize`. The actor doesn't take\npart, so a busy one answers too. For a pid of another node, that node is\nasked, as by `isAlive`: it raises `node_down` if the node cannot be\nreached, and `timeout` if the node does not answer within 5 seconds.\n\n## Examples\n```beamtalk\ncounter := Counter spawn\ncounter increment\ncounter pid mailboxSize    // => 0\npid := counter pid\ncounter stop\npid mailboxSize            // => nil\n```"
       },
       {
         "selector": "monitor",
@@ -6937,7 +6956,7 @@
   {
     "name": "Random",
     "superclass": "Value",
-    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**NOT cryptographically secure** — use Erlang's `crypto` module for\nsecurity-sensitive randomness.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```\n\n## Reproducible streams\nAn instance's `next` and `nextInteger:` never advance it: the same\ninstance answers the same value every time. For a reproducible *stream*\nuse the advancing forms `nextAdvancing` and `nextIntegerAdvancing:`.\nEach answers a `{value, nextRandom}` Tuple (the convention of\n`Queue dequeue`'s `{value, newQueue}`); thread `nextRandom` into the next\ndraw. Prefer these to `(Erlang rand) seed:` for seeded streams.\n\n```beamtalk\nr1 := (Random seed: 42) nextAdvancing\nr2 := (r1 at: 2) nextAdvancing\n(r1 at: 1) =:= (r2 at: 1)    // => false\n```",
+    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**Only `secureBytes:` is safe for secrets** (keys, tokens, passwords, salts).\nEverything else here, `new` and `atRandom` of a collection included, is\n**NOT cryptographically secure**: whoever sees some of the values can work out\nthe next ones.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n`secureBytes:` uses `crypto:strong_rand_bytes/1`.\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```\n\n## Reproducible streams\nAn instance's `next` and `nextInteger:` never advance it: the same\ninstance answers the same value every time. For a reproducible *stream*\nuse the advancing forms `nextAdvancing` and `nextIntegerAdvancing:`.\nEach answers a `{value, nextRandom}` Tuple (the convention of\n`Queue dequeue`'s `{value, newQueue}`); thread `nextRandom` into the next\ndraw. Prefer these to `(Erlang rand) seed:` for seeded streams.\n\n```beamtalk\nr1 := (Random seed: 42) nextAdvancing\nr2 := (r1 at: 2) nextAdvancing\n(r1 at: 1) =:= (r2 at: 1)    // => false\n```",
     "methods": [
       "printString",
       "next",
@@ -6947,6 +6966,7 @@
       "new:",
       "next",
       "nextInteger:",
+      "secureBytes:",
       "new",
       "seed:"
     ],
@@ -6992,6 +7012,12 @@
         "selector": "nextInteger:",
         "signature": "nextInteger: max",
         "doc": "Return a random integer between 1 and max (inclusive).\n\nUses the process dictionary seed — convenient but shared state.\n\n## Examples\n```beamtalk\nRandom nextInteger: 6        // => 1..6\nRandom nextInteger: 100      // => 1..100\n```",
+        "class_side": true
+      },
+      {
+        "selector": "secureBytes:",
+        "signature": "secureBytes: count",
+        "doc": "Return `count` random bytes that are safe for keys and tokens (class\nmethod).\n\nThey come from the cryptographically secure generator of Erlang's `crypto`\nand can't be seeded. For a token as text, encode them: `asHex`,\n`asBase64UrlUnpadded`. 16 bytes (128 bits) can't be guessed; 32 are usual\nfor a key.\n\nA `count` of 0 answers the empty Binary. Raises `type_error` if `count` is\nnegative or above 2147483647.\n\n## Examples\n```beamtalk\n(Random secureBytes: 32) size              // => 32\n(Random secureBytes: 16) asHex length      // => 32\n(Random secureBytes: 0) size               // => 0\n(Random secureBytes: 16) =:= (Random secureBytes: 16)  // => false\n```",
         "class_side": true
       },
       {
@@ -8860,6 +8886,8 @@
       "uniqueId",
       "uptime",
       "maxOpenFiles",
+      "processorCount",
+      "findExecutable:",
       "halt",
       "halt:"
     ],
@@ -8940,6 +8968,18 @@
         "selector": "maxOpenFiles",
         "signature": "maxOpenFiles",
         "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "processorCount",
+        "signature": "processorCount",
+        "doc": "Return how many processors Beamtalk can use, at least 1 (class method).\n\nThis is the number of processes that can run at the same moment, so it is\nthe number to size parallel work by. It is set when the node starts: the\nprocessors that the node may run on, which can be fewer than the machine\nhas. On Linux a CPU limit of the container counts too, rounded down: 1 for\na limit of 0.5, 2 for 2.5. A share or weight without a limit doesn't.\n\n## Examples\n```beamtalk\nSystem processorCount >= 1    // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "findExecutable:",
+        "signature": "findExecutable: name",
+        "doc": "Return the absolute path of a program, or `nil` if there is none (class\nmethod).\n\n`name` is looked up in the directories of the environment variable `PATH`,\nin order. A program is a regular file with an execute permission; on\nWindows, one with an extension of `PATHEXT`, which `name` may leave out\n(`\"git\"` finds `git.exe`). Windows itself looks in the current directory\nfirst; this method doesn't, on any system, unless `PATH` names it.\n\nA name with a directory in it (`\"./build\"`, `\"bin/tool\"`) is a path from\nthe current directory: `PATH` is not used. The empty name answers `nil`.\n\n## Examples\n```beamtalk\n(System findExecutable: \"erl\") isNil    // => false\nSystem findExecutable: \"no-such-program\"    // => nil\nSystem findExecutable: \"./no-such-program\"  // => nil\n```",
         "class_side": true
       },
       {

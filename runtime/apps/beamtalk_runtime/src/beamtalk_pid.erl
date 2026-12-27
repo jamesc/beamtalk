@@ -23,6 +23,7 @@ here, and every `is_process_alive/1` guard in `beamtalk_actor.erl` calls
 -export([
     is_alive/1,
     isAlive/1,
+    mailbox_size/1,
     probe_alive/1,
     monitor_established/1,
     ask_alive/3,
@@ -90,22 +91,56 @@ boolean, is a `runtime_error` whose details name the node and what came back.
 -spec ask_alive(pid(), atom(), atom()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
 ask_alive(Pid, Class, Selector) ->
     case probe_alive(Pid) of
-        {ok, Alive} ->
-            {ok, Alive};
-        {error, {node_down, DownNode}} ->
-            {error, beamtalk_error:node_down(Class, Selector, DownNode)};
-        {error, timeout} ->
-            {error,
-                beamtalk_error:timeout(
-                    Class,
-                    Selector,
-                    <<"The actor's node did not answer in time; it may be partitioned or overloaded">>
-                )};
-        {error, {no_room, FullNode}} ->
-            {error, beamtalk_call_failure:no_room_error(Class, Selector, FullNode)};
-        {error, {other, Reason}} ->
-            {error, unexpected_answer_error(Class, Selector, node(Pid), Reason)}
+        {ok, Alive} -> {ok, Alive};
+        {error, Failure} -> {error, probe_error(Class, Selector, Pid, Failure)}
     end.
+
+-doc "The error for a user when the node of the remote `Pid` could not answer a question about it.".
+-spec probe_error(atom(), atom(), pid(), beamtalk_call_failure:erpc_error()) -> #beamtalk_error{}.
+probe_error(Class, Selector, _Pid, {node_down, DownNode}) ->
+    beamtalk_error:node_down(Class, Selector, DownNode);
+probe_error(Class, Selector, _Pid, timeout) ->
+    beamtalk_error:timeout(
+        Class,
+        Selector,
+        <<"The actor's node did not answer in time; it may be partitioned or overloaded">>
+    );
+probe_error(Class, Selector, _Pid, {no_room, FullNode}) ->
+    beamtalk_call_failure:no_room_error(Class, Selector, FullNode);
+probe_error(Class, Selector, Pid, {other, Reason}) ->
+    unexpected_answer_error(Class, Selector, node(Pid), Reason).
+
+-doc """
+`Pid>>mailboxSize` (BT-7267): how many messages wait in the mailbox of `Pid`, or
+`nil` if it has ended. `erlang:process_info/2` is local-only, so the node of a
+remote pid is asked; a node that cannot tell raises as `isAlive/1` does.
+""".
+-spec mailbox_size(pid()) -> non_neg_integer() | nil.
+mailbox_size(Pid) when node(Pid) =:= node() ->
+    queue_length(erlang:process_info(Pid, message_queue_len));
+mailbox_size(Pid) ->
+    Asked = beamtalk_call_failure:erpc(
+        node(Pid),
+        erlang,
+        process_info,
+        [Pid, message_queue_len],
+        ?REMOTE_ALIVE_TIMEOUT,
+        fun is_queue_info/1
+    ),
+    case Asked of
+        {ok, Info} -> queue_length(Info);
+        {error, Failure} -> beamtalk_error:raise(probe_error('Pid', mailboxSize, Pid, Failure))
+    end.
+
+-spec is_queue_info(term()) -> boolean().
+is_queue_info(undefined) -> true;
+is_queue_info({message_queue_len, Length}) -> is_integer(Length);
+is_queue_info(_) -> false.
+
+-spec queue_length(undefined | {message_queue_len, non_neg_integer()}) ->
+    non_neg_integer() | nil.
+queue_length(undefined) -> nil;
+queue_length({message_queue_len, Length}) -> Length.
 
 -doc """
 The raw liveness answer behind `ask_alive/3`, for a caller that builds its own

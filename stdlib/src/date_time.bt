@@ -23,7 +23,8 @@
 /// **Timezone scope:** only fixed UTC offsets are supported. OTP ships no
 /// IANA tzdata, so named timezones (e.g. `"America/New_York"`, with DST
 /// rules) are out of scope here — pass the offset explicitly (from a client
-/// or a tzdata lookup elsewhere) to `toOffset:`.
+/// or a tzdata lookup elsewhere) to `toOffset:`. The one zone that is known is
+/// the machine's own: `toLocal`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -264,6 +265,28 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// // => "2026-07-25T12:30:00Z"
   /// ```
   toUtc -> DateTime => self delegate
+
+  /// Convert to the same instant in the time zone of the machine.
+  ///
+  /// The offset is the one the zone has at that instant, not the one of today:
+  /// in London a date in July gets `+01:00` and one in January `Z`, whenever you
+  /// ask. When the clocks go back, two instants an hour apart have the same wall
+  /// clock but a different `offsetMinutes`, so they stay apart. Arithmetic keeps
+  /// the offset: send `toLocal` again after `addDays:` across such a change.
+  ///
+  /// The zone is read when the node starts. An offset with seconds, as some zones
+  /// had long ago, is rounded to the minute. Raises `type_error` for a date
+  /// before 1902. On Windows the rules of today apply to every year, so a date
+  /// from before a zone changed its rules can be off.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// dt := DateTime fromString: "2026-07-25T12:30:00Z"
+  /// dt toLocal sameInstant: dt      // => true
+  /// dt toLocal toUtc asString       // => "2026-07-25T12:30:00Z"
+  /// DateTime now toLocal            // => _
+  /// ```
+  toLocal -> DateTime => self delegate
 
   /// Convert to an equivalent DateTime expressed at a different fixed UTC
   /// offset (minutes). Same instant; only the wall-clock fields and
