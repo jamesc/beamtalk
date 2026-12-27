@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use beamtalk_core::build_layout::{BUILD_DIR_NAME, DEPS_DIR_NAME};
 use beamtalk_core::file_walker::FileWalker;
+use beamtalk_core::package_owner::nearest_package_root;
 
 /// Canonicalize `path`, falling back to the original path on any I/O error.
 ///
@@ -33,35 +34,23 @@ pub fn try_canonicalize(path: &Path) -> PathBuf {
 }
 
 /// Walk ancestors from `start` to find the package root — the first ancestor
-/// directory containing a `beamtalk.toml` manifest.
+/// directory containing a `beamtalk.toml` manifest, unless `start` is in a
+/// repository of its own below it ([`nearest_package_root`]).
 ///
 /// `start` is canonicalized before the ancestor walk so that single-component
 /// relative paths (e.g. `test/` invoked from the package root) still reach the
 /// real package root instead of running out of parents.
 ///
-/// Returns `None` if no `beamtalk.toml` is found in any ancestor directory.
+/// Returns `None` if no `beamtalk.toml` is found.
 #[must_use]
 pub fn find_package_root(start: &Path) -> Option<PathBuf> {
     let canonical = try_canonicalize(start);
     let start_dir = if canonical.is_file() {
-        canonical.parent()?.to_path_buf()
+        canonical.parent()?
     } else {
-        canonical
+        canonical.as_path()
     };
-
-    let mut dir = start_dir.as_path();
-    loop {
-        // Guard against empty paths produced when walking up from a
-        // single-component relative path — `"".join("beamtalk.toml")` would
-        // otherwise resolve relative to the CWD and report a spurious hit.
-        if dir.as_os_str().is_empty() {
-            return None;
-        }
-        if dir.join("beamtalk.toml").exists() {
-            return Some(dir.to_path_buf());
-        }
-        dir = dir.parent()?;
-    }
+    nearest_package_root(start_dir).map(Path::to_path_buf)
 }
 
 /// The path a compiled module embeds as its source location (the
@@ -91,7 +80,7 @@ pub fn embedded_source_path(source: &Path) -> String {
 }
 
 /// [`embedded_source_path`] for a file inside a package; `None` when no
-/// ancestor holds a `beamtalk.toml`. One canonicalize and one walk, for callers
+/// package holds it ([`find_package_root`]). One canonicalize and one walk, for callers
 /// that pick their own fallback (the compiler port keeps the absolute path).
 #[must_use]
 pub fn embedded_source_path_in_package(source: &Path) -> Option<String> {
@@ -416,6 +405,50 @@ mod tests {
         let found = find_package_root(&file);
         let expected = beamtalk_core::paths::canonicalize(dir).unwrap();
         assert_eq!(found.as_deref(), Some(expected.as_path()));
+    }
+
+    /// Where the walk ends, over the corpus the runtime's walk reads too
+    /// (`beamtalk_source_path_tests:package_root_conformance_test/0`).
+    #[test]
+    fn find_package_root_matches_shared_corpus() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_runtime/test/fixtures/package_root_conformance.json",
+        );
+        let raw = fs::read_to_string(corpus).expect("read corpus");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("a JSON array");
+        assert!(!cases.is_empty());
+        for case in &cases {
+            let tmp = TempDir::new().unwrap();
+            let base = beamtalk_core::paths::canonicalize(tmp.path()).unwrap();
+            for (path, content) in case["files"].as_object().expect("case.files") {
+                let file = base.join(path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, content.as_str().expect("file content")).unwrap();
+            }
+            let start = base.join(case["start"].as_str().expect("case.start"));
+            let expected = case["root"].as_str().map(|root| base.join(root));
+            assert_eq!(find_package_root(&start), expected, "{}", case["name"]);
+
+            // Collecting from each package in the tree agrees on who owns the file.
+            for path in case["files"].as_object().unwrap().keys() {
+                let Some(dir) = path.strip_suffix("beamtalk.toml") else {
+                    continue;
+                };
+                let package = beamtalk_core::paths::canonicalize(base.join(dir)).unwrap();
+                let sources = beamtalk_core::file_walker::collect_project_source_files(
+                    camino::Utf8Path::from_path(&package).unwrap(),
+                )
+                .unwrap();
+                let collected = sources.iter().any(|file| file.as_std_path() == start);
+                let nearest = !start.starts_with(&package)
+                    || expected.is_none()
+                    || expected.as_deref() == Some(&package);
+                if nearest {
+                    let owned = expected.as_deref() == Some(&package);
+                    assert_eq!(collected, owned, "sources of {package:?}: {}", case["name"]);
+                }
+            }
+        }
     }
 
     /// Mirrors

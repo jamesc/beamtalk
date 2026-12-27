@@ -551,27 +551,12 @@ extract_native_refs(Path) ->
     end.
 
 -doc """
-Find the project root by walking up from a file path to find beamtalk.toml.
-Returns the directory containing beamtalk.toml, or undefined if not found.
+The root of the package the file at `Path` is in (the directory with its
+`beamtalk.toml`), or undefined: `beamtalk_source_path:find_package_root/1`.
 """.
 -spec find_project_root(string()) -> string() | undefined.
 find_project_root(Path) ->
-    Dir = filename:dirname(filename:absname(Path)),
-    find_project_root_walk(Dir).
-
--spec find_project_root_walk(string()) -> string() | undefined.
-find_project_root_walk(Dir) ->
-    Parent = filename:dirname(Dir),
-    case Parent =:= Dir of
-        true ->
-            %% Reached filesystem root (/ on Unix, X:/ on Windows)
-            undefined;
-        false ->
-            case filelib:is_file(filename:join(Dir, "beamtalk.toml")) of
-                true -> Dir;
-                false -> find_project_root_walk(Parent)
-            end
-    end.
+    beamtalk_source_path:find_package_root(Path).
 
 -doc """
 Check native module references from a .bt file and recompile stale .erl files.

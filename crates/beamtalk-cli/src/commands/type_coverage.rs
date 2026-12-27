@@ -345,6 +345,7 @@ fn collect_coverage_files(source_path: &Utf8Path, path: &str) -> Result<Vec<Utf8
 
     let files: Vec<Utf8PathBuf> = all_files
         .into_iter()
+        .filter(|f| !lint_pipeline::is_of_other_project(source_path, f))
         .filter(|f| {
             !f.ancestors()
                 .skip(1)

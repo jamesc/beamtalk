@@ -80,6 +80,25 @@ fn package_root_for_file_finds_nearest_manifest_below_workspace_root() {
         "a root found only via a .git marker is not a package root"
     );
 
+    // The walk is `beamtalk lint`'s (BT-7258): a submodule below a package is
+    // part of it, a clone is not.
+    let vendor = pkg.join("src").join("vendor");
+    fs::create_dir_all(&vendor).expect("create submodule dir");
+    fs::write(
+        vendor.join(".git"),
+        "gitdir: ../../.git/modules/src/vendor\n",
+    )
+    .expect("write submodule .git");
+    let vendored = vendor.join("Vendored.bt");
+    fs::write(&vendored, "Object subclass: Vendored").expect("write vendored file");
+    assert_eq!(package_root_for_file(&vendored), Some(pkg.clone()));
+
+    let clone = pkg.join("clone");
+    fs::create_dir_all(clone.join(".git")).expect("create clone");
+    let cloned = clone.join("Cloned.bt");
+    fs::write(&cloned, "Object subclass: Cloned").expect("write cloned file");
+    assert_eq!(package_root_for_file(&cloned), None);
+
     let _ = fs::remove_dir_all(&temp);
 }
 

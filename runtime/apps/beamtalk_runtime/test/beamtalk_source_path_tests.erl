@@ -51,6 +51,47 @@ resolves_against_workspace_root_test() ->
         file:del_dir_r(Root)
     end.
 
+%% Where the walk to a package's root ends (BT-7258), over the corpus the compiler's
+%% walk reads too (`beamtalk_project::package`, `find_package_root_matches_shared_corpus`).
+package_root_conformance_test() ->
+    Cases = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "package_root_conformance.json"
+    ]),
+    ?assert(length(Cases) > 0),
+    lists:foreach(fun check_package_root/1, Cases).
+
+check_package_root(#{
+    <<"name">> := Name, <<"files">> := Files, <<"start">> := Start, <<"root">> := Root
+}) ->
+    Base = beamtalk_test_fs:tmp_dir("package_root"),
+    try
+        maps:foreach(
+            fun(Path, Content) ->
+                File = filename:join(Base, binary_to_list(Path)),
+                ok = filelib:ensure_dir(File),
+                ok = file:write_file(File, Content)
+            end,
+            Files
+        ),
+        Expected =
+            case Root of
+                null -> undefined;
+                _ -> filename:join(Base, binary_to_list(Root))
+            end,
+        ?assertEqual(
+            Expected,
+            beamtalk_source_path:find_package_root(filename:join(Base, binary_to_list(Start))),
+            Name
+        )
+    after
+        beamtalk_test_fs:rm_rf(Base)
+    end.
+
 unresolvable_path_is_returned_unchanged_test() ->
     ?assertEqual("nope/zzz.bt", resolve(undefined, "nope/zzz.bt")).
 

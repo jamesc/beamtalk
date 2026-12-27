@@ -9,6 +9,7 @@
 //! across the codebase with a single, builder-pattern `FileWalker`.
 
 use crate::build_layout::BUILD_DIR_NAME;
+use crate::package_owner::is_in_other_repository;
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -525,13 +526,21 @@ impl FileWalker {
 ///   error everywhere else);
 /// - a package's `test/`, which only `beamtalk test` compiles. As source, a
 ///   dependency's tests would end up in the builds and releases that use it
-///   (BT-7027). A directory without a `beamtalk.toml` has no such layout.
+///   (BT-7027);
+/// - clones and worktrees of other projects ([`is_in_other_repository`]).
+///
+/// A directory without a `beamtalk.toml` has no such tests or other projects.
 #[must_use]
 pub fn is_project_source(project_root: &Utf8Path, file: &Utf8Path) -> bool {
     let is_stub = file.starts_with(project_root.join("stubs"));
-    let is_test =
-        file.starts_with(project_root.join("test")) && project_root.join("beamtalk.toml").is_file();
-    !is_stub && !is_test
+    let is_package = || project_root.join("beamtalk.toml").is_file();
+    let is_test = file.starts_with(project_root.join("test")) && is_package();
+    let is_other = || {
+        file.parent().is_some_and(|dir| {
+            is_in_other_repository(project_root.as_std_path(), dir.as_std_path()) && is_package()
+        })
+    };
+    !is_stub && !is_test && !is_other()
 }
 
 /// Finds a project's `.bt` source files: those in `src/` if it exists, else in

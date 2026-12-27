@@ -57,6 +57,7 @@ pub mod statement_texts;
 // both this crate's `ffi_type_specs::find_runtime_dir_with_layout` and
 // `beamtalk-cli`'s `release::assembly::absolutize` build on (BT-3624; see
 // this module's own doc comment).
+pub mod package_owner;
 pub mod paths;
 pub mod semantic_analysis;
 pub mod source_analysis;
