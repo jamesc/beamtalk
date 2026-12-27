@@ -144,7 +144,7 @@ defmodule BtAttach.Agent.ClaudeTest do
     for {name, input, label, what} <- [
           {"mcp__beamtalk__save_method",
            %{"class" => "Account", "selector" => "withdraw:", "side" => "instance"},
-           "save method", "Account>>withdraw:"},
+           "change method", "Account>>withdraw:"},
           {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
           {"Glob", nil, "glob", ""}

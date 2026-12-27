@@ -102,12 +102,19 @@ defmodule BtAttach.IdeConfig do
   read asks for nothing here; `load/1` reports it.
   """
   @spec agent(String.t()) :: String.t() | nil
-  def agent(path \\ default_path()) do
-    table =
-      with {:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{})
+  def agent(path \\ default_path()), do: lookup("provider", "BT_IDE_AGENT", agent_table(path))
 
-    lookup("provider", "BT_IDE_AGENT", table)
-  end
+  @doc """
+  The longest time of one turn of the agent, as someone wrote it: minutes in
+  `BT_IDE_AGENT_TURN_MINUTES`, else `[agent]` / `turn_minutes = "60"` in `ide.toml`,
+  else `nil`. `BtAttach.Agent.turn_ms/1` reads it.
+  """
+  @spec agent_turn_minutes(String.t()) :: String.t() | nil
+  def agent_turn_minutes(path \\ default_path()),
+    do: lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path))
+
+  defp agent_table(path),
+    do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
 
   # ── resolution ──────────────────────────────────────────────────────────────
 

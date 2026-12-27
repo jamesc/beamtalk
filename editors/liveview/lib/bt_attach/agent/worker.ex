@@ -32,9 +32,6 @@ defmodule BtAttach.Agent.Worker do
   # not lost with it: the next question resumes it.
   @idle_ms 30 * 60 * 1000
 
-  # The longest a turn may work. While a question waits for the person, it doesn't count.
-  @turn_ms 30 * 60 * 1000
-
   defstruct [
     :conversation,
     :guard,
@@ -98,13 +95,18 @@ defmodule BtAttach.Agent.Worker do
       conversation: conversation,
       guard: guard,
       guard_ref: Process.monitor(guard),
-      turn_ms: Keyword.get(opts, :turn_ms, @turn_ms)
+      turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0)
     }
 
     case start_agent(state, session, opts) do
       {:ok, state} -> turn(state, prompt)
       {:error, sentence} -> ended(state, sentence)
     end
+  end
+
+  defp default_turn_ms do
+    {:ok, ms} = BtAttach.Agent.turn_ms(nil)
+    ms
   end
 
   defp start_agent(state, session, opts) do

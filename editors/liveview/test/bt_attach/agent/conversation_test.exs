@@ -63,8 +63,8 @@ defmodule BtAttach.Agent.ConversationTest do
   defp last(snapshot), do: List.last(snapshot.entries)
 
   test "questions and answers, one program, a clean environment", %{server: server, tmp_dir: dir} do
-    System.put_env("BT_AGENT_TEST_SECRET", "s3cret")
-    on_exit(fn -> System.delete_env("BT_AGENT_TEST_SECRET") end)
+    System.put_env(%{"AGENT_TEST_SECRET" => "s3cret"})
+    on_exit(fn -> System.delete_env("AGENT_TEST_SECRET") end)
 
     assert %{
              entries: [%{kind: :question, text: "hëllo"}, %{kind: :text, text: "You said: hëllo"}]

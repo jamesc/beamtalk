@@ -65,8 +65,16 @@ defmodule BtAttach.Application do
   end
 
   # The agent's two processes, and only while the agent is switched on (BT-7277).
-  defp agent_children({:on, _provider}),
-    do: [BtAttach.Agent.Runtime, BtAttach.Agent.Conversation]
+  defp agent_children({:on, _provider}) do
+    case BtAttach.Agent.turn_ms() do
+      {:ok, ms} ->
+        [BtAttach.Agent.Runtime, {BtAttach.Agent.Conversation, turn_ms: ms}]
+
+      # Not with another limit than the one someone asked for.
+      {:error, sentence} ->
+        raise sentence
+    end
+  end
 
   defp agent_children({:off, reason}) do
     if sentence = BtAttach.Agent.describe_off(reason) do
