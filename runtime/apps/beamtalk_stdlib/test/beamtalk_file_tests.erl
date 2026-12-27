@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_file_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 EUnit tests for beamtalk_file module.
