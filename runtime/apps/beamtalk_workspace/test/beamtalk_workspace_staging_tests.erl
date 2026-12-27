@@ -385,6 +385,62 @@ replace_existing_answers_the_helpers_error_test() ->
         ?assertEqual({ok, <<"old">>}, file:read_file(Path))
     end).
 
+%% A file that another handle reads is replaced, as with `file:rename/2`.
+replace_existing_replaces_a_file_that_is_being_read_test() ->
+    with_dir(fun(Dir) ->
+        Path = filename:join(Dir, "a.bt"),
+        New = filename:join(Dir, "new"),
+        ok = file:write_file(Path, <<"old">>),
+        ok = file:write_file(New, <<"new">>),
+        {ok, Reader} = file:open(Path, [read, raw, binary]),
+        try
+            ?assertEqual(ok, beamtalk_workspace_file:replace_existing(New, Path))
+        after
+            file:close(Reader)
+        end,
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual(["a.bt"], file_names(Dir))
+    end).
+
+%% Windows without the helper: `move` takes the paths a flush builds, and
+%% `file:rename/2` is used only for a name `cmd.exe` would read as syntax.
+replace_without_helper_test_() ->
+    case os:type() of
+        {win32, _} ->
+            [
+                {Name, fun() -> replace_without_helper(Name, Renames) end}
+             || {Name, Renames} <- [{"a.bt", 0}, {"with space.bt", 0}, {"100%.bt", 1}]
+            ];
+        _ ->
+            []
+    end.
+
+replace_without_helper(Name, ExpectedRenames) ->
+    with_dir(fun(Dir) ->
+        Path = filename:join(Dir, Name),
+        New = filename:join(Dir, "new"),
+        ok = file:write_file(Path, <<"old">>),
+        ok = file:write_file(New, <<"new">>),
+        {Result, Renames} = beamtalk_test_trace:calls_during(
+            fun() -> beamtalk_workspace_file:replace_without_helper(New, Path, <<"test">>) end,
+            [{file, rename, 2}]
+        ),
+        ?assertEqual({ok, ExpectedRenames}, {Result, length(Renames)}),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual([Name], file_names(Dir))
+    end).
+
+windows_move_args_test() ->
+    ?assertEqual(
+        {ok, ["/D", "/C", "move", "/Y", "\\p\\a b\\t.tmp", "\\p\\a b\\x.bt"]},
+        beamtalk_workspace_file:windows_move_args("/p/a b/t.tmp", "/p/a b/x.bt")
+    ),
+    [
+        ?assertEqual(unsafe, beamtalk_workspace_file:windows_move_args(Tmp, Path))
+     || Bad <- ["%PATH%", "a&b", "a^b", "a|b", "a<b", "a>b", "a!b", "a\"b", [16#E9]],
+        {Tmp, Path} <- [{"t" ++ Bad, "x.bt"}, {"t", "x" ++ Bad ++ ".bt"}]
+    ].
+
 is_otp_swap_name_matches_shared_conformance_fixture_test() ->
     #{<<"swap">> := Swap, <<"not_swap">> := NotSwap} = beamtalk_test_corpus:load_json_fixture([
         "tests", "conformance", "otp_swap_name_conformance.json"
