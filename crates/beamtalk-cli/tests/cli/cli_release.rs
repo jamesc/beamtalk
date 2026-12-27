@@ -1934,6 +1934,30 @@ fn release_output_in_place_after_stop_test() {
     );
 }
 
+/// The entries of `release_upgrade_reads_a_value_older_than_its_field_test` for a value.
+const VALUE_PROBE: &str = "\
+Object subclass: ValueProbe
+
+  class save => (File writeBinary: \"old.bin\" contents: (Binary serialize: Setting new)) unwrap
+
+  class restored =>
+    self report: (Binary deserialize: (File readBinary: \"old.bin\") unwrap) to: \"restored.txt\"
+
+  class hotLoaded =>
+    setting := Setting new
+    mark := Beamtalk codeMark
+    before := Beamtalk codeChangedSince: mark
+    (Erlang code) load_abs: #'bt@cli_subprocess_fixture@setting'
+    after := Beamtalk codeChangedSince: mark
+    (File writeAll: \"mark.txt\" contents: #(before, after) printString) unwrap
+    self report: setting to: \"hot.txt\"
+
+  class report: setting to: path =>
+    owner := [setting owner] on: Error do: [:e | e kind]
+    found := #(setting retries, setting twice, setting fieldAt: #retries, owner, setting)
+    (File writeAll: path contents: found printString) unwrap
+";
+
 /// The actor of `release_upgrade_reads_a_value_older_than_its_field_test`, in the old release.
 const METER_OLD: &str = "\
 Actor subclass: Meter
@@ -2082,31 +2106,7 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
         std::fs::read(root.join(report)).expect("the entry's report")
     };
 
-    write(
-        "ValueProbe.bt",
-        &format!(
-            "Object subclass: ValueProbe\n\
-             \n\
-             \x20\x20class save => (File writeBinary: \"old.bin\" contents: (Binary serialize: Setting new)) unwrap\n\
-             \n\
-             \x20\x20class restored =>\n\
-             \x20\x20\x20\x20self report: (Binary deserialize: (File readBinary: \"old.bin\") unwrap) to: \"restored.txt\"\n\
-             \n\
-             \x20\x20class hotLoaded =>\n\
-             \x20\x20\x20\x20setting := Setting new\n\
-             \x20\x20\x20\x20mark := Beamtalk codeMark\n\
-             \x20\x20\x20\x20before := Beamtalk codeChangedSince: mark\n\
-             \x20\x20\x20\x20(Erlang code) load_abs: ((Erlang erlang) binary_to_atom: \"{MODULE}\")\n\
-             \x20\x20\x20\x20after := Beamtalk codeChangedSince: mark\n\
-             \x20\x20\x20\x20(File writeAll: \"mark.txt\" contents: #(before, after) printString) unwrap\n\
-             \x20\x20\x20\x20self report: setting to: \"hot.txt\"\n\
-             \n\
-             \x20\x20class report: setting to: path =>\n\
-             \x20\x20\x20\x20owner := [setting owner] on: Error do: [:e | e kind]\n\
-             \x20\x20\x20\x20found := #(setting retries, setting twice, setting fieldAt: #retries, owner, setting)\n\
-             \x20\x20\x20\x20(File writeAll: path contents: found printString) unwrap\n"
-        ),
-    );
+    write("ValueProbe.bt", VALUE_PROBE);
     write(
         "Setting.bt",
         "typed Value subclass: Setting\n\
