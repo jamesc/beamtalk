@@ -76,6 +76,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       selector: if(method?, do: row.selector),
       name: name(row, method?),
       what: what(shown, Map.get(row, :was)),
+      was: Map.get(row, :was),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
       lines: lines,
@@ -196,7 +197,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
   @doc "Leave one line for each of `keys`, or open every change when that is so already."
   def fold_all(socket, keys) do
     update(socket, :closed_changes, fn closed ->
-      if Enum.all?(keys, &(&1 in closed)), do: MapSet.new(), else: MapSet.new(keys)
+      if Enum.all?(keys, &(&1 in closed)),
+        do: MapSet.new(),
+        else: MapSet.union(closed, MapSet.new(keys))
     end)
   end
 

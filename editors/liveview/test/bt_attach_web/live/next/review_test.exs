@@ -4,6 +4,8 @@
 defmodule BtAttachWeb.Live.Next.ReviewTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest
+
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Review
 
@@ -18,10 +20,13 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
   defp change(class, selector, diff \\ "- one\n+ two\n", over \\ []) do
     Map.merge(
       %{
-        key: "#{class} #{selector} #{over[:what]}",
+        key: "#{class} #{over[:side]} #{selector} #{over[:what]}",
         class: class,
         selector: selector,
+        side: "instance",
         what: nil,
+        was: nil,
+        files: ["src/#{class}.bt"],
         savable: true,
         lines: Changes.diff_lines("--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n" <> diff)
       },
@@ -97,8 +102,51 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
       refute :same in kinds([edit, other])
     end
 
-    renamed = change("Stock", "a", "", what: "Renamed from z")
-    refute :same in kinds([edit, change("Stock", "a"), renamed])
+    # A rename has the new name, whether the edit was made after it or before.
+    for {class, selector, was} <- [
+          {"Stock", "a", "z"},
+          {"Stock", "z", "a"},
+          {"New", nil, "Stock"}
+        ] do
+      renamed = change(class, selector, "", what: "Renamed from #{was}", was: was)
+      refute :same in kinds([edit, change("Stock", "a"), renamed])
+    end
+  end
+
+  test "it is not said that nothing else changed when a rename writes to one of the files" do
+    edits = [change("Order", "a"), change("Stock", "a")]
+
+    for {over, renamed} <- [
+          {[class: "Other", files: ["src/Other.bt", "/work/shop/src/Stock.bt"]], true},
+          {[class: "Stock", files: []], true},
+          {[class: "Other", files: ["src/Other.bt"]], false},
+          {[class: "Other", files: ["src/BigStock.bt"]], false},
+          # Moved, not renamed: no method changes.
+          {[class: "Stock", selector: nil, was: "Stock"], false}
+        ] do
+      rename = change("Other", "n", "", [what: "Renamed from o", was: "o"] ++ over)
+      rows = [%{"name" => "Stock", "source_file" => "/work/shop/src/Stock.bt"} | @rows]
+      sorted = Review.sort([rename | edits], rows)
+      assert [renamed] == for(%{kind: :same} = same <- sorted.code, do: same.renamed)
+    end
+  end
+
+  test "a class method is another method than the instance method of that name" do
+    changes = [change("Order", "a"), change("Order", "a", "- one\n+ two\n", side: "class")]
+    assert [%{kind: :same, changes: [_, _]}] = code(changes)
+  end
+
+  test "an edit in methods with different names is called by a line that says something" do
+    page = fn diff ->
+      changes = [change("Order", "a", diff), change("Stock", "b", diff)]
+      changes = for c <- changes, do: Map.merge(c, %{by: "Agent", undo: nil, to: "/", name: "n"})
+      args = %{changes: changes, rows: @rows, closed: MapSet.new(), role: :owner}
+      render_component(&Review.list/1, args)
+    end
+
+    assert page.("+ \n+ two\n") =~ ~s(<span class="mono">two</span>)
+    assert page.("- one\n+ \n") =~ ~s(<span class="mono">one</span>)
+    assert page.("+ \n") =~ ~s(<span class="mono">Empty lines</span>)
   end
 
   test "code and tests do not share an edit" do

@@ -10,7 +10,8 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   Every change is in exactly one place. An edit is shown once for several methods
   only when their diffs were compared: the same lines go and come, and nothing else
-  changed in any of them.
+  changed in any of them. A rename can change methods without a row of their own, so
+  when one writes to their files, that is said instead.
   """
 
   use Phoenix.Component
@@ -19,6 +20,7 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.PendingFile
 
   # ── Sorting ─────────────────────────────────────────────────────────────────
 
@@ -28,18 +30,23 @@ defmodule BtAttachWeb.Live.Next.Review do
   `:same` edit in several methods.
   """
   def sort(changes, rows) do
-    {tests, code} = Enum.split_with(changes, &test?(rows, &1.class))
-    %{code: groups(code, changes, "code"), tests: groups(tests, changes, "tests")}
+    classes = changes |> Enum.map(& &1.class) |> Enum.uniq()
+    test_classes = Enum.filter(classes, &test?(rows, &1))
+    {tests, code} = Enum.split_with(changes, &(&1.class in test_classes))
+    %{code: groups(code, changes, rows, "code"), tests: groups(tests, changes, rows, "tests")}
   end
 
   # Also a class that only other test classes inherit from, which cannot run itself.
   # A class that is gone is not known to be one, and is read with the code.
   defp test?(rows, class), do: "TestCase" in Code.ancestors(rows, class)
 
-  defp groups(changes, all, part) do
+  defp groups(changes, all, rows, part) do
+    # A class that only moved is logged as a rename that keeps the name.
+    renames = Enum.filter(all, &(&1.was && {&1.selector, &1.was} != {nil, &1.class}))
+
     same =
       changes
-      |> Enum.filter(&comparable?(&1, all))
+      |> Enum.filter(&comparable?(&1, all, renames))
       |> Enum.group_by(&edit(&1.lines))
       |> Enum.filter(fn {_edit, places} -> length(places) > 1 end)
 
@@ -54,7 +61,8 @@ defmodule BtAttachWeb.Live.Next.Review do
       |> Enum.sort_by(&if(Enum.any?(&1.changes, fn c -> c.what != nil end), do: 0, else: 1))
 
     # By name, so that undoing one of its places does not move an edit.
-    classes ++ (same |> Enum.map(&same(&1, part)) |> Enum.sort_by(&{heading(&1), &1.key}))
+    classes ++
+      (same |> Enum.map(&same(&1, part, renames, rows)) |> Enum.sort_by(&{heading(&1), &1.key}))
   end
 
   # In the order in which the classes come, which is the latest change first. `below`
@@ -76,10 +84,26 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   # Only an edit of a method that is all that happened to it. A rename waits as a
-  # change of its own beside the edit, and what saving leaves out says so in its row.
-  defp comparable?(change, all) do
+  # change of its own beside the edit, under the new name also when the edit has the
+  # old one, and what saving leaves out says so in its row.
+  defp comparable?(change, all, renames) do
     change.selector != nil and change.what == nil and change.savable and change.lines != [] and
-      Enum.count(all, &(&1.class == change.class and &1.selector == change.selector)) == 1
+      Enum.count(all, &(method(&1) == method(change))) == 1 and
+      not Enum.any?(renames, &named_before?(&1, change))
+  end
+
+  defp method(change), do: {change.class, change.side, change.selector}
+
+  defp named_before?(%{selector: nil} = rename, change), do: rename.was == change.class
+
+  defp named_before?(rename, change),
+    do: {rename.class, rename.side, rename.was} == method(change)
+
+  # Whether a rename writes to a file of `change`: it may have changed the method, and
+  # its row does not say which methods it changed.
+  defp renamed_in?(change, renames, rows) do
+    own = for %{"name" => name, "source_file" => file} <- rows, name == change.class, do: file
+    Enum.any?(own ++ change.files, &PendingFile.touched?(renames, rows, &1))
   end
 
   # What goes and comes, without the lines around it: one list for each run of
@@ -91,7 +115,7 @@ defmodule BtAttachWeb.Live.Next.Review do
     |> Enum.map(fn run -> Enum.map(run, &{&1.kind, &1.text}) end)
   end
 
-  defp same({edit, [first | others] = places}, part) do
+  defp same({edit, [first | others] = places}, part, renames, rows) do
     whole = Enum.all?(others, &(&1.lines == first.lines))
 
     %{
@@ -100,6 +124,7 @@ defmodule BtAttachWeb.Live.Next.Review do
       changes: places,
       selector: if(Enum.all?(others, &(&1.selector == first.selector)), do: first.selector),
       whole: whole,
+      renamed: Enum.any?(places, &renamed_in?(&1, renames, rows)),
       lines: if(whole, do: first.lines, else: only_changed(first.lines))
     }
   end
@@ -119,17 +144,38 @@ defmodule BtAttachWeb.Live.Next.Review do
   @doc "The keys that `Fold all` closes: one line is left for each class and each edit."
   def keys(%{code: code, tests: tests}), do: Enum.map(code ++ tests, & &1.key)
 
-  def all_folded?(sorted, closed), do: Enum.all?(keys(sorted), &(&1 in closed))
-
   # ── Showing ─────────────────────────────────────────────────────────────────
 
-  attr :sorted, :map, required: true, doc: "from `sort/2`"
+  # Sorted in the components, not in the page's template: a variable there is worked
+  # out and sent again whenever anything on the page changes.
+
+  attr :changes, :list, required: true
+  attr :rows, :list, required: true
+  attr :closed, :any, required: true, doc: "the keys that are folded"
+
+  @doc "Folds all changes, or opens them; nothing when there is but one."
+  def fold_all(assigns) do
+    assigns = assign(assigns, :keys, assigns.changes |> sort(assigns.rows) |> keys())
+
+    ~H"""
+    <button :if={length(@keys) > 1} type="button" class="link" phx-click="fold_changes">
+      {if Enum.all?(@keys, &(&1 in @closed)), do: "Open all", else: "Fold all"}
+    </button>
+    """
+  end
+
+  attr :changes, :list, required: true
+  attr :rows, :list, required: true
   attr :closed, :any, required: true, doc: "the keys that are folded"
   attr :role, :atom, required: true
 
+  attr :cut, :boolean, default: false, doc: "whether there are changes that are not in the list"
+
   def list(assigns) do
+    assigns = assign(assigns, :sorted, sort(assigns.changes, assigns.rows))
+
     ~H"""
-    <.group :for={group <- @sorted.code} group={group} closed={@closed} role={@role} />
+    <.group :for={group <- @sorted.code} group={group} cut={@cut} closed={@closed} role={@role} />
     <%= if @sorted.code != [] and @sorted.tests != [] do %>
       <h2 class="sort tests-part">
         <.fold key="tests" closed={@closed}>
@@ -138,7 +184,7 @@ defmodule BtAttachWeb.Live.Next.Review do
       </h2>
     <% end %>
     <%= if @sorted.code == [] or "tests" not in @closed do %>
-      <.group :for={group <- @sorted.tests} group={group} closed={@closed} role={@role} />
+      <.group :for={group <- @sorted.tests} group={group} cut={@cut} closed={@closed} role={@role} />
     <% end %>
     """
   end
@@ -171,6 +217,7 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   attr :group, :map, required: true
+  attr :cut, :boolean, required: true
   attr :closed, :any, required: true
   attr :role, :atom, required: true
 
@@ -219,7 +266,10 @@ defmodule BtAttachWeb.Live.Next.Review do
           <span class="mono">{heading(@group)}</span>
           <span class="small">The same edit in {length(@group.changes)} methods</span>
           <span class="mute small">{Enum.join(@by, ", ")}</span>
-          <span class="good small">Checked: nothing else changed in them</span>
+          <span :if={not @group.renamed and not @cut} class="good small">
+            Checked: nothing else changed in them
+          </span>
+          <span :if={@group.renamed} class="mute small">A rename changes their files too</span>
         </.fold>
       </h2>
       <%= if @group.key not in @closed do %>
@@ -246,8 +296,12 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   # Methods with different names: what is new says which edit it is.
   defp heading(%{lines: lines}) do
-    line = Enum.find(lines, &(&1.kind == :add)) || Enum.find(lines, &(&1.kind == :remove))
-    String.trim(line.text)
+    said = for %{kind: kind, text: text} <- lines, String.trim(text) != "", do: {kind, text}
+
+    case List.keyfind(said, :add, 0) || List.keyfind(said, :remove, 0) do
+      {_kind, text} -> String.trim(text)
+      nil -> "Empty lines"
+    end
   end
 
   attr :change, :map, required: true
