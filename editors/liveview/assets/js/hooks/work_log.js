@@ -21,5 +21,9 @@ export const WorkLog = {
   },
   end() {
     this.el.scrollTop = this.el.scrollHeight
+    // One that is higher than the list is read from its first line.
+    const last = this.el.lastElementChild
+    const above = last && this.el.getBoundingClientRect().top - last.getBoundingClientRect().top
+    if (last?.dataset.end != null && above > 0) this.el.scrollTop -= above + 8
   },
 }

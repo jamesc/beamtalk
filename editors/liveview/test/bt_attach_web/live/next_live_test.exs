@@ -2421,6 +2421,16 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       refute has_element?(view, "#commit-form")
       assert has_element?(view, ".block", "No commit from here")
+
+      # As the workspace answers (`beamtalk_git:not_a_repo_error/1`).
+      reason =
+        {:beamtalk_error, :file_not_found, :Git, :git_status, "not a git repository", "git init",
+         %{}}
+
+      Stub.set_git_status({:error, reason})
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".block", "This project isn't a Git repository")
+      refute render(view) =~ "git init"
     end
   end
 

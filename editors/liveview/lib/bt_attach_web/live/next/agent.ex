@@ -18,6 +18,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias BtAttach.Agent, as: Setting
+  alias BtAttach.Agent.Claude
   alias BtAttach.Agent.Conversation
   alias BtAttach.Facade
   alias BtAttach.Rbac
@@ -31,8 +32,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # Arguments that are code. All others are shown as `name: value`.
   @code ~w(code source body if_absent expression)
-  # In the heading, or without a meaning for the reader.
-  @named ~w(class selector side base_version)
+  # Shown in the heading.
+  @named ~w(class selector)
 
   def init_assigns,
     do: %{
@@ -155,25 +156,26 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # ── What a question shows ───────────────────────────────────────────────────
 
   # All that the tool would get, in parts: `{:code | :diff | :text, title, lines}`.
-  defp parts(%{tool: "save_method", input: %{"body" => body} = input}, socket)
+  defp parts(%{tool: "save_method" = tool, input: %{"body" => body} = input}, socket)
        when is_binary(body) do
+    others = others(tool, Map.delete(input, "base_version"), ["body"])
+
     case running(input, socket) do
       {:ok, source} ->
         lines = difference(source, body)
-        same? = Enum.all?(lines, &(&1.kind == :context))
-        [{:diff, if(same?, do: "The same as what runs now"), lines} | others(input, ["body"])]
+        [{:diff, diff_title(lines, input), lines} | others]
 
       {:new, title} ->
-        [{:code, title, lines(body)} | others(input, ["body"])]
+        [{:code, title, lines(body)} | others]
     end
   end
 
-  defp parts(%{input: input}, _socket) when is_map(input) do
+  defp parts(%{tool: tool, input: input}, _socket) when is_map(input) do
     code = for name <- @code, is_binary(input[name]), do: name
     single? = match?([name] when name != "if_absent", code)
 
     Enum.map(code, &{:code, unless(single?, do: title(&1)), lines(input[&1])}) ++
-      others(input, code)
+      others(tool, input, code)
   end
 
   defp parts(_question, _socket), do: []
@@ -181,9 +183,24 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp title("if_absent"), do: "Runs if there is no such method"
   defp title(name), do: String.capitalize(name)
 
-  defp others(input, shown) do
+  # Without a `base_version` the workspace keeps what the new text leaves out of these
+  # (`save-method` in beamtalk_repl_ops_edit).
+  defp diff_title(lines, input) do
+    left_out? = Enum.any?(lines, &(&1.kind == :remove and &1.text =~ ~r/^\s*(\/\/\/|@expect\b)/))
+
+    cond do
+      Enum.all?(lines, &(&1.kind == :context)) -> "The same as what runs now"
+      left_out? and input["base_version"] == nil -> "Its comment and `@expect` are kept"
+      true -> nil
+    end
+  end
+
+  # A `side` that the tool ignores is no part of the heading, so it is listed.
+  defp others(tool, input, shown) do
+    named = if Claude.class_side?(tool, input), do: ["side" | @named], else: @named
+
     lines =
-      for {name, value} <- Enum.sort(Map.drop(input, @named ++ shown)),
+      for {name, value} <- Enum.sort(Map.drop(input, named ++ shown)),
           value != nil,
           line <- lines("#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"),
           do: line
@@ -194,7 +211,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp running(%{"class" => class, "selector" => selector} = input, socket)
        when is_binary(class) and is_binary(selector) do
     side = if input["side"] == "class", do: "class", else: "instance"
-    params = %{class: class, side: side, selector: selector}
+    params = %{class: class, side: side, selector: bare(selector)}
 
     case Facade.dispatch(:browse_method_source, params, RequestContext.build(socket)) do
       {:value, %{"version" => "none"}} -> {:new, "New method"}
@@ -204,6 +221,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp running(_input, _socket), do: {:new, nil}
+
+  # `beamtalk-mcp` takes a selector with or without a leading `#`.
+  defp bare(selector), do: String.replace_prefix(selector, "#", "")
 
   @doc false
   def difference(before, now) do
@@ -437,6 +457,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       )}: </span>
       <span>{@entry.label}</span>
       <span class="mono mute">{@entry.what}</span>
+      <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
     </span>
     """
   end
@@ -444,7 +465,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp state(:running), do: "Running"
   defp state(:ok), do: "Done"
   defp state(:failed), do: "Failed"
+  defp state(:refused), do: "Not allowed"
   defp state(:stopped), do: "Stopped"
+
+  # An error is often what the agent wanted to see, so this says whose it is.
+  defp word(:failed), do: "gave an error"
+  defp word(:refused), do: "not allowed"
+  defp word(:stopped), do: "stopped"
+  defp word(_), do: nil
 
   attr :question, :map, required: true
   attr :parts, :list, required: true
@@ -469,7 +497,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <strong>{if @question.tool == "evaluate",
           do: "Run code",
           else: String.capitalize(@question.label)}</strong>
-        <span :if={subject = subject(@question.input)} class="mono">{subject}</span>
+        <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
       <div :for={{kind, title, lines} <- @shown}>
@@ -525,11 +553,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp subject(%{"class" => class} = input) when is_binary(class) do
-    side = if input["side"] == "class", do: " class"
-    selector = if is_binary(input["selector"]), do: " » #{input["selector"]}"
+  defp subject(%{tool: tool, input: %{"class" => class} = input}) when is_binary(class) do
+    side = if Claude.class_side?(tool, input), do: " class"
+    selector = if is_binary(input["selector"]), do: " » #{bare(input["selector"])}"
     visible("#{class}#{side}#{selector}")
   end
 
-  defp subject(_input), do: nil
+  defp subject(_question), do: nil
 end

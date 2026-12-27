@@ -188,6 +188,66 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#agent-ask-q1") |> render() =~ "The same as what runs now"
   end
 
+  # `#value` and `value` are the same method to beamtalk-mcp. Shown as a new one, the
+  # question would hide that a method is replaced.
+  test "a selector with a # is compared with the method it replaces", %{conn: conn} do
+    Stub.update_compiled_source("Counter", "value", "value =>\n  self.value")
+    view = open(conn)
+    input = %{"class" => "Counter", "selector" => "#value", "body" => "value =>\n  42"}
+    publish(view, status: :running, questions: [asks("save_method", input)])
+
+    refute view |> element("#agent-ask-q1") |> render() =~ "New method"
+    assert view |> element("#agent-ask-q1 .remove") |> render() =~ "self.value"
+    assert view |> element("#agent-ask-q1") |> render() =~ "Counter » value"
+  end
+
+  test "a comment that stays is not shown as lost", %{conn: conn} do
+    Stub.update_compiled_source("Counter", "value", "/// The count.\nvalue => 1")
+    view = open(conn)
+    input = %{"class" => "Counter", "selector" => "value", "body" => "value => 2"}
+    publish(view, status: :running, questions: [asks("save_method", input)])
+    assert view |> element("#agent-ask-q1") |> render() =~ "Its comment and `@expect` are kept"
+
+    # With the version it started from, the text replaces all of the method.
+    whole = Map.put(input, "base_version", "abc")
+    publish(view, status: :running, questions: [])
+    publish(view, status: :running, questions: [asks("save_method", whole)])
+    refute view |> element("#agent-ask-q1") |> render() =~ "are kept"
+  end
+
+  # These tools work on the instance side only, whatever `side` says.
+  test "the class side is named only when the tool works on it", %{conn: conn} do
+    view = open(conn)
+    input = %{"class" => "Counter", "selector" => "reset", "side" => "class"}
+
+    for tool <- ~w(remove_method rename_method) do
+      publish(view, status: :running, questions: [asks(tool, input)])
+      html = view |> element("#agent-ask-q1") |> render()
+      assert html =~ "Counter » reset"
+      assert html =~ "side: class"
+      publish(view, status: :running, questions: [])
+    end
+
+    publish(view, status: :running, questions: [asks("try_method", input)])
+    html = view |> element("#agent-ask-q1") |> render()
+    assert html =~ "Counter class » reset"
+    refute html =~ "side: class"
+  end
+
+  test "an error that the code gave, and a no, are told apart in words", %{conn: conn} do
+    view = open(conn)
+    step = %{kind: :step, tool: "evaluate", label: "evaluate", what: "1/0", result: "x"}
+
+    entries = [
+      Map.merge(step, %{id: 1, use: "a", state: :failed}),
+      Map.merge(step, %{id: 2, use: "b", state: :refused})
+    ]
+
+    publish(view, entries: entries)
+    assert view |> element("#step-1 summary") |> render() =~ "gave an error"
+    assert view |> element("#step-2 summary") |> render() =~ "not allowed"
+  end
+
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
     view |> element(".work-bar button", "Agent") |> render_click()
