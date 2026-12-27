@@ -754,7 +754,7 @@ handle_auth_message(Decoded, State) ->
                                 peer => format_peer(State#ws_state.peer),
                                 connected_at => erlang:system_time(microsecond)
                             },
-                            admit_and_start(
+                            Started = admit_and_start(
                                 admit_target(JoinId, ResumeId), Meta, State#ws_state{
                                     shutdown_only = ShutdownOnly,
                                     grant = Classes,
@@ -762,7 +762,9 @@ handle_auth_message(Decoded, State) ->
                                         maps:get(<<"request_jobs">>, AuthMsg, false) =:=
                                             true
                                 }
-                            );
+                            ),
+                            ok = maybe_interrupt_on_disconnect(AuthMsg, Started),
+                            Started;
                         {{error, VersionMessage}, _} ->
                             ?LOG_WARNING("WebSocket auth failed: version mismatch", #{
                                 peer => State#ws_state.peer,
@@ -802,6 +804,16 @@ handle_auth_message(Decoded, State) ->
             ),
             {[{text, Reply}, {close, 1008, <<"Authentication required">>}], State}
     end.
+
+%% BT-7277: `interrupt_on_disconnect` in `auth` ends what this connection still
+%% evaluates when it goes away, instead of keeping it for a `resume`.
+-spec maybe_interrupt_on_disconnect(map(), {list(), #ws_state{}}) -> ok.
+maybe_interrupt_on_disconnect(
+    #{<<"interrupt_on_disconnect">> := true}, {_Frames, #ws_state{session_pid = Pid}}
+) when is_pid(Pid) ->
+    beamtalk_repl_shell:interrupt_on_disconnect(Pid, self());
+maybe_interrupt_on_disconnect(_AuthMsg, _Started) ->
+    ok.
 
 -doc """
 Take an authenticated connection slot, then start or resume the session

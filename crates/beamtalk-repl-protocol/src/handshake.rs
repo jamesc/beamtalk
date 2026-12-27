@@ -486,6 +486,7 @@ enum AuthPhase {
 /// [`AuthStep`] says. Sync (`tungstenite`) and async (`tokio-tungstenite`)
 /// clients drive the same machine, so the step order and error wording live
 /// in one place; [`perform_auth_sequence`] is the async closure-style driver.
+#[allow(clippy::struct_excessive_bools)] // independent options of the `auth` frame
 pub struct AuthHandshake {
     phase: AuthPhase,
     cookie: String,
@@ -503,6 +504,9 @@ pub struct AuthHandshake {
     /// The access classes to ask for (ADR 0169 Decision 3); `None` asks for
     /// none by name and gets every class.
     access: Option<Vec<String>>,
+    /// Have the workspace interrupt what this connection still evaluates when
+    /// it ends, instead of keeping it for a `resume` (BT-7277).
+    interrupt_on_disconnect: bool,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -521,6 +525,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("request_jobs", &self.request_jobs)
             .field("request_jobs_granted", &self.request_jobs_granted)
             .field("access", &self.access)
+            .field("interrupt_on_disconnect", &self.interrupt_on_disconnect)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -541,6 +546,7 @@ impl AuthHandshake {
             request_jobs: false,
             request_jobs_granted: false,
             access: None,
+            interrupt_on_disconnect: false,
             identity: None,
         }
     }
@@ -570,6 +576,15 @@ impl AuthHandshake {
     #[must_use]
     pub fn with_access(mut self, classes: &[String]) -> Self {
         self.access = Some(classes.to_vec());
+        self
+    }
+
+    /// Have the workspace interrupt what this connection still evaluates as
+    /// soon as the connection is gone, however it ended (BT-7277). Without it
+    /// the eval goes on, and a `resume` finds its session.
+    #[must_use]
+    pub fn with_interrupt_on_disconnect(mut self) -> Self {
+        self.interrupt_on_disconnect = true;
         self
     }
 
@@ -615,6 +630,9 @@ impl AuthHandshake {
         }
         if let Some(classes) = &self.access {
             auth["access"] = Value::from(classes.clone());
+        }
+        if self.interrupt_on_disconnect {
+            auth["interrupt_on_disconnect"] = Value::Bool(true);
         }
         let text =
             serde_json::to_string(&auth).map_err(|e| format!("failed to serialise auth: {e}"))?;
@@ -1342,6 +1360,21 @@ mod tests {
             auth(narrow)["access"],
             serde_json::json!(["read", "change"])
         );
+    }
+
+    /// BT-7277: only a client that asks for it has its eval end with it.
+    #[test]
+    fn auth_frame_asks_for_the_interrupt_on_disconnect() {
+        let auth = |mut h: AuthHandshake| {
+            let Ok(AuthStep::Send(text)) = h.on_frame(r#"{"op":"auth-required"}"#) else {
+                panic!("expected the auth frame");
+            };
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let plain = AuthHandshake::new("c", "mcp", None);
+        assert!(auth(plain).get("interrupt_on_disconnect").is_none());
+        let ending = AuthHandshake::new("c", "mcp", None).with_interrupt_on_disconnect();
+        assert_eq!(auth(ending)["interrupt_on_disconnect"], true);
     }
 
     #[test]
