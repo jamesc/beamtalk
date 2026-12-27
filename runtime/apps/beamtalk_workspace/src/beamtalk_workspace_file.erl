@@ -820,29 +820,68 @@ sweep_stale_temps_in(Dir, MaxAgeSeconds) ->
 `sweep_stale_temps_in/2` over `Dir` and every directory beneath it (symlinked
 directories are not followed). For a workspace that has just started: no flush
 of this node can own a file older than `MaxAgeSeconds`, so what is left is a
-killed writer's (BT-6379). Besides the workspace's own staging names it deletes
-OTP's Windows rename scratch files (`is_otp_swap_name/1`).
+killed writer's (BT-6379).
+
+It also looks at OTP's Windows rename scratch files (`is_otp_swap_name/1`),
+which older versions left in source trees. Such a file is the previous text of
+a source file, and its only copy when the writer was killed before the new file
+was in place. So it is deleted only when it is empty or a file beside it has the
+same bytes. Answers the deleted files and the scratch files that were kept.
 """.
--spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) -> [string()].
+-spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) ->
+    {Deleted :: [string()], Kept :: [string()]}.
 sweep_stale_temps_tree(Dir, MaxAgeSeconds) ->
-    Deleted = sweep(
-        Dir,
-        fun(Name) -> is_any_temp_name(Name) orelse is_otp_swap_name(Name) end,
-        MaxAgeSeconds
-    ),
-    Subs =
+    Names =
         case file:list_dir(Dir) of
-            {ok, Names} ->
-                [
-                    Sub
-                 || Name <- Names,
-                    Sub <- [filename:join(Dir, Name)],
-                    {ok, #file_info{type = directory}} <- [file:read_link_info(Sub)]
-                ];
-            {error, _} ->
-                []
+            {ok, Ns} -> Ns;
+            {error, _} -> []
         end,
-    lists:append([Deleted | [sweep_stale_temps_tree(Sub, MaxAgeSeconds) || Sub <- Subs]]).
+    Temps = sweep(Dir, fun is_any_temp_name/1, MaxAgeSeconds),
+    Now = erlang:system_time(second),
+    {Spare, Unique} = lists:partition(
+        fun(Swap) -> is_spare_copy(Swap, Dir, Names) end,
+        [
+            Swap
+         || Name <- Names,
+            is_otp_swap_name(Name),
+            Swap <- [filename:join(Dir, Name)],
+            older_than(Swap, Now, MaxAgeSeconds)
+        ]
+    ),
+    Deleted = [Swap || Swap <- Spare, file:delete(Swap) =:= ok],
+    Below = [
+        sweep_stale_temps_tree(Sub, MaxAgeSeconds)
+     || Name <- Names,
+        Sub <- [filename:join(Dir, Name)],
+        {ok, #file_info{type = directory}} <- [file:read_link_info(Sub)]
+    ],
+    {DeletedBelow, KeptBelow} = lists:unzip(Below),
+    {lists:append([Temps, Deleted | DeletedBelow]), lists:append([Unique | KeptBelow])}.
+
+%% Nothing is lost with `Swap`: it is empty, or one of the files `Names` in its
+%% directory, not itself a scratch file, has the same bytes. A file that cannot
+%% be read is no copy.
+-spec is_spare_copy(string(), string(), [string()]) -> boolean().
+is_spare_copy(Swap, Dir, Names) ->
+    case file:read_file(Swap) of
+        {ok, <<>>} ->
+            true;
+        {ok, Text} ->
+            Size = byte_size(Text),
+            lists:any(
+                fun(Name) ->
+                    File = filename:join(Dir, Name),
+                    (not is_otp_swap_name(Name)) andalso
+                        (not is_any_temp_name(Name)) andalso
+                        filelib:is_regular(File) andalso
+                        filelib:file_size(File) =:= Size andalso
+                        file:read_file(File) =:= {ok, Text}
+                end,
+                Names
+            );
+        {error, _} ->
+            false
+    end.
 
 %% `erl-<hex pid>-<hex counter>.tmp`: exactly what OTP's Windows
 %% `efile_rename` names the scratch file it moves a destination to (BT-6379).

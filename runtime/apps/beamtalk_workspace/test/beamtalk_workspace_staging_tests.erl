@@ -307,7 +307,8 @@ start_reclaims_killed_writers_files_in_the_source_trees_test() ->
             beamtalk_workspace_file:temp_path(filename:join([Root, "src", "big.bt"])),
             beamtalk_workspace_file:temp_path(filename:join(Nested, "n.bt")),
             beamtalk_workspace_file:temp_path(filename:join([Root, "test", "t.bt"])),
-            %% OTP's Windows rename scratch file (BT-6379).
+            %% OTP's Windows rename scratch file (BT-6379), with the bytes of
+            %% the files beside it.
             filename:join([Root, "src", "erl-1ab0-1.tmp"])
         ],
         Keep = [
@@ -330,6 +331,40 @@ start_reclaims_killed_writers_files_in_the_source_trees_test() ->
         after
             beamtalk_test_proc:stop(Pid)
         end
+    end).
+
+%% BT-6379: OTP's scratch file holds the previous text of a source file. When its
+%% writer was killed between OTP's two moves it is the only copy, so a start
+%% keeps it and warns; it deletes one that is empty or has a copy beside it.
+start_keeps_a_scratch_file_that_may_be_the_only_copy_test() ->
+    with_dir(fun(Root) ->
+        Src = filename:join(Root, "src"),
+        Nested = filename:join(Src, "deep"),
+        ok = filelib:ensure_path(Nested),
+        [OnlyCopy, OnlyCopyBelow, SameContent, Empty] =
+            Files = [
+                filename:join(Src, "erl-1ab0-1.tmp"),
+                filename:join(Nested, "erl-1ab0-2.tmp"),
+                filename:join(Src, "erl-1ab0-3.tmp"),
+                filename:join(Src, "erl-1ab0-4.tmp")
+            ],
+        ok = file:write_file(filename:join(Src, "a.bt"), <<"text">>),
+        %% As long as `a.bt`, and the same as the other scratch file.
+        ok = file:write_file(OnlyCopy, <<"TEXT">>),
+        ok = file:write_file(OnlyCopyBelow, <<"text">>),
+        ok = file:write_file(SameContent, <<"text">>),
+        ok = file:write_file(Empty, <<>>),
+        Past = calendar:system_time_to_universal_time(erlang:system_time(second) - 600, second),
+        [ok = file:change_time(F, Past, Past) || F <- Files],
+        {Deleted, Kept} = beamtalk_workspace_file:sweep_stale_temps_tree(Src, 120),
+        ?assertEqual(lists:sort([SameContent, Empty]), lists:sort(Deleted)),
+        ?assertEqual(lists:sort([OnlyCopy, OnlyCopyBelow]), lists:sort(Kept)),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        beamtalk_test_proc:stop(Pid),
+        ?assertEqual({ok, <<"TEXT">>}, file:read_file(OnlyCopy)),
+        ?assertEqual({ok, <<"text">>}, file:read_file(OnlyCopyBelow)),
+        ?assertEqual(["a.bt", "deep", "erl-1ab0-1.tmp"], file_names(Src))
     end).
 
 %% BT-6379: a commit over an existing file leaves the directory holding the one
