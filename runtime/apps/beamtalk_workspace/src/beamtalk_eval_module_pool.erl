@@ -39,7 +39,9 @@ If all names are taken, new ones are made. The number of names is therefore at m
 
 A node that has not started it (some tests), or the moment of a restart, gets a name from
 another range that is never used again. A restarted server finds the names in use in the
-process dictionaries of their holders, and the rest in the list of loaded modules.
+process dictionaries of their holders, and the rest in the list of loaded modules. It does
+not know how long those have been out of use, nor which have blocks. So once the names have
+reached their bound, a block from before the restart can be replaced earlier than step 3 says.
 
 ## Why an evaluation ended
 
@@ -100,7 +102,6 @@ the module with `load/2`.
 -spec with_name(fun((atom()) -> Result)) -> Result.
 with_name(Fun) ->
     Name = acquire([]),
-    hold(Name, none),
     try
         Fun(Name)
     after
@@ -139,24 +140,33 @@ ending(Pid) ->
 acquire(Busy) ->
     case call({acquire, self(), Busy}, unmanaged) of
         unmanaged ->
-            beamtalk_module_name:repl_eval_module(
+            Name = beamtalk_module_name:repl_eval_module(
                 ?UNMANAGED_BASE + erlang:unique_integer([positive])
-            );
-        {new, Name} ->
+            ),
+            ok = hold(Name, none),
             Name;
-        {used, Name} ->
-            case code:soft_purge(Name) of
-                true -> Name;
-                false -> acquire([Name | Busy])
+        {Kind, Name} ->
+            %% Before the purge, which can take a while: a server that restarts
+            %% meanwhile finds the name here.
+            ok = hold(Name, none),
+            case Kind =:= new orelse code:soft_purge(Name) of
+                true ->
+                    Name;
+                false ->
+                    _ = let_go(Name),
+                    acquire([Name | Busy])
             end
     end.
 
 -spec release(atom()) -> ok.
 release(Name) ->
-    Held = get(?HELD_KEY),
-    #{Name := Loaded} = Held,
-    put(?HELD_KEY, maps:remove(Name, Held)),
-    gen_server:cast(?MODULE, {release, Name, Loaded}).
+    gen_server:cast(?MODULE, {release, Name, let_go(Name)}).
+
+-spec let_go(atom()) -> loaded().
+let_go(Name) ->
+    {Loaded, Held} = maps:take(Name, get(?HELD_KEY)),
+    put(?HELD_KEY, Held),
+    Loaded.
 
 -spec hold(atom(), loaded()) -> ok.
 hold(Name, Loaded) ->
