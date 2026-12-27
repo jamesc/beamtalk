@@ -77,6 +77,87 @@ fn upgrade_reports_and_writes_the_newest_versions_that_fit() {
     assert!(stdout.contains("Nothing to upgrade."), "{stdout}");
 }
 
+/// With `safe.bareRepository=explicit` git refuses a bare repository that it
+/// finds by itself, as the ones are that hold the fetched releases.
+#[test]
+fn upgrade_works_where_git_wants_bare_repositories_named() {
+    let registry = registry();
+    let project = registry.project(PINS);
+
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.bareRepository")
+        .env("GIT_CONFIG_VALUE_0", "explicit")
+        .args(["deps", "upgrade", "--dry-run"])
+        .output()
+        .expect("run beamtalk");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("0.3.6 -> 0.4.0"), "{stdout}");
+}
+
+/// Run `deps args` as a hook of the repository in `project` does: git gives a
+/// hook the `GIT_DIR` of that repository.
+fn deps_in_a_git_hook(project: &Path, args: &[&str]) {
+    let out = cli_common::beamtalk()
+        .current_dir(project)
+        .env("GIT_DIR", project.join(".git"))
+        .arg("deps")
+        .args(args)
+        .output()
+        .expect("run beamtalk");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(".kept-"), "{stderr}");
+}
+
+#[test]
+fn upgrade_in_a_git_hook_leaves_the_repository_alone() {
+    let registry = registry();
+    let project = registry.project(PINS);
+    cli_common::git(project.path(), &["init", "--quiet"]);
+
+    // The second run refreshes the clone of the index that the first one made.
+    for _ in 0..2 {
+        deps_in_a_git_hook(project.path(), &["upgrade", "--dry-run"]);
+    }
+    let bare = cli_common::git(project.path(), &["config", "core.bare"]);
+    assert_eq!(bare, "false");
+    assert_eq!(cli_common::git(project.path(), &["tag"]), "");
+}
+
+/// The project's repository has a branch of the same name as the dependency's.
+#[test]
+fn update_in_a_git_hook_checks_out_and_locks_the_dependency() {
+    let dep = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let url = cli_common::file_url(dep.path());
+    let on_dep = format!("[dependencies]\nhttp = {{ git = \"{url}\", branch = \"main\" }}\n");
+    for (dir, manifest) in [
+        (dep.path(), cli_common::manifest("http", "")),
+        (project.path(), cli_common::manifest("app", &on_dep)),
+    ] {
+        cli_common::write_files(dir, &[("beamtalk.toml", &manifest)]);
+        cli_common::git(dir, &["init", "--quiet", "-b", "main"]);
+        cli_common::git(dir, &["add", "."]);
+        cli_common::git(dir, &["commit", "--quiet", "-m", "first"]);
+    }
+    cli_common::git(
+        project.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    deps_in_a_git_hook(project.path(), &["update"]);
+
+    let head = cli_common::git(project.path(), &["symbolic-ref", "HEAD"]);
+    assert_eq!(head, "refs/heads/main");
+    let locked = cli_common::git(dep.path(), &["rev-parse", "HEAD"]);
+    let lock = read(project.path(), "beamtalk.lock");
+    assert!(lock.contains(&locked), "{lock}");
+}
+
 #[test]
 fn json_is_one_array_on_stdout_with_a_fixed_shape() {
     let registry = registry();

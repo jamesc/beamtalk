@@ -28,6 +28,10 @@ use super::lockfile::{LockEntry, Lockfile};
 use super::registry::{self, RegistryEntry, RegistryLocation, RegistryRelease};
 use crate::commands::git_exec;
 
+/// Names the bare repository git runs in. With `safe.bareRepository=explicit`
+/// git refuses one that it finds by itself.
+const IN_BARE_REPOSITORY: &str = "--git-dir=.";
+
 /// How many repositories are fetched at once.
 const PARALLEL_FETCHES: usize = 8;
 
@@ -290,7 +294,12 @@ impl<'a> ReleaseManifests<'a> {
             .join(self.repositories[fetch].to_string());
         let object = format!("{revision}:{}", file.as_str().replace('\\', "/"));
         let shown = git_exec::run_local_unchecked(
-            &["show", "--end-of-options", object.as_str()],
+            &[
+                IN_BARE_REPOSITORY,
+                "show",
+                "--end-of-options",
+                object.as_str(),
+            ],
             &repository,
         )
         .map_err(|e| e.to_string())?;
@@ -316,7 +325,13 @@ fn fetch_repository(
         target,
         git_exec::LOCAL_TIMEOUT,
     )?;
-    let mut args = vec!["-c", "protocol.ext.allow=never", "fetch", "--quiet"];
+    let mut args = vec![
+        IN_BARE_REPOSITORY,
+        "-c",
+        "protocol.ext.allow=never",
+        "fetch",
+        "--quiet",
+    ];
     match fetch {
         Fetch::Tags(url) => {
             args.extend(["--depth=1", "--", url, "+refs/tags/*:refs/tags/*"]);
