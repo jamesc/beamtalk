@@ -32,7 +32,7 @@ Meanwhile more code is written by asking an agent. Most agents work on text file
 - **The work happens in the workspace.** The browser talks to the front; the front calls the workspace over Erlang distribution (ADR 0091). `beamtalk-mcp` reaches the same operations over the loopback WebSocket. Both end in `beamtalk_repl_ops` and the same ChangeLog.
 - **Operations have an access class.** `beamtalk_repl_op_table` marks each one `read`, `change`, `save` or `admin`. When this ADR was written, `change` and `save` were one class, `execute`; Decision 3 divided it, and that is built.
 - **A connection chooses its own access.** It may ask for less in the `access` field of its `auth` message (BT-5727). Without the field it has everything, which is what `beamtalk-mcp` gets. `docs/repl-protocol.md` is plain that this does not contain anyone: whoever holds the cookie "could always reconnect with full access anyway".
-- **Agent edits are marked, partly.** The structured MCP tools send `author_kind: agent` and a fixed name such as `mcp:save_method`. The client supplies both. An edit an agent makes by evaluating code was recorded as a person's when this was written (Decision 4).
+- **Agent edits are marked, partly.** The structured MCP tools send `author_kind: agent` and a fixed name such as `mcp:save_method`. The client supplies both. An edit an agent makes by evaluating code was recorded as a person's when this was written; now it is recorded as an agent's.
 - **Undo is per method.** `Workspace changes revert:` undoes the *most recent* active edit of that method, whoever made it, and removes a class if the edit created it. It does not work after a save (Git's job from then on) or in a release. Two gaps that stood here, undoing an added method (BT-6898) and undoing a redefined class (BT-6905), are closed, and several entries can be undone in one step (Decision 4).
 - **LiveView sessions are private.** They are left out of the session table on purpose, so no other client can join one.
 - **Git stops at the commit.** There is no push operation.
@@ -140,12 +140,12 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 
 In both modes the front starts `beamtalk-mcp --access read,change`. It holds no `save` and no `admin`, so `flush` and the Git operations are refused.
 
-**What the panel needs first** (BT-7274, the rest of Phase 2a):
+**What the panel needs first.** The first three are the rest of Phase 2a (BT-7274), the fourth is built:
 
 1. Autoflush waits while a hosted agent's edits are pending.
 2. An evaluated `Workspace flush` is refused on a connection without `save`. Today it saves ([evidence](0169-agent-trial-evidence.md) §8).
 3. `beamtalk-mcp` sends the version an edit started from (Decision 4), so that its editing tools cannot silently overwrite the person's newer method. Code that the agent evaluates still can.
-4. Everything the connection does is recorded as an agent's, also a method it compiles by evaluating code. Otherwise undoing the agent's changes misses it.
+4. Everything an MCP connection does is recorded as an agent's, also a method it compiles by evaluating code. Otherwise undoing the agent's changes would miss it.
 
 **What a token still has to do.** *(provisional)* In the first version `beamtalk-mcp` reads the workspace's cookie itself, as it does for any agent, and names its own access; the agent chooses neither. Three things are missing. An entry cannot say which person or turn it belongs to. Between turns the connection still holds `change`. And on a front that several people use, nothing ties an agent to the one who started it. For these, the front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents it in place of the cookie, and the workspace takes author, person and turn from it, never from parameters. Between turns it allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again. This is bookkeeping, not proof: evaluated code runs in the workspace and can reach what keeps the tokens. A front that more than one person uses, or that is not on the person's own machine, must not offer an agent before this exists.
 
@@ -195,7 +195,7 @@ Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
 
 - **Undo restores code, not state.** Money moved between accounts stays moved, and the screen says so.
 - **An edit made from an out-of-date copy is refused.** With two editors side by side this is routine. `save-method` takes an optional version of the method the edit started from (`base_version`), a value that every read and every save returns. The IDE always sends it, and `beamtalk-mcp` is to (Phase 2a). A mismatch is refused, and the screen shows what changed. This holds for editing operations; code that compiles a method itself sends no version.
-- **An agent working through MCP from another program** has no turns. Its edits are marked as an agent's and can be undone as a set by where they start in the ChangeLog. The exception is an edit it makes by evaluating code, such as `Account compile:source:`: that is recorded as a person's, and such a set misses it. Phase 2a lets `beamtalk-mcp` mark its whole connection as an agent's, which closes this.
+- **An agent working through MCP from another program** has no turns. Its edits are marked as an agent's and can be undone as a set by where they start in the ChangeLog. That includes what it changes by evaluating code, such as `Account compile:source:`.
 - **A large change is sorted by how much thought it needs, not by file:** what to read first, identical edits shown once with a check that nothing else changed, and tests. Only what the IDE has verified is shown as "checked". What the agent says it looked at and left alone is shown as the agent's statement.
 
 ### 5. Three places to connect
@@ -393,7 +393,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
 | **5. Switch** | The checklist in Decision 8, then delete the old screens. | LiveView | Whole suite | M |
 
-**Where it stands** (2026-12-27): Phase 0 is done for Claude Code, 1 and 2b are built, and so is the first part of 2a: the classes, `--access`, `base_version`, and the fixes for BT-6898, BT-6905 and BT-6912. The rest of 2a is BT-7274, 3a is BT-7277. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs four parts of 2a (Decision 3) and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
+**Where it stands** (2026-12-27): Phase 0 is done for Claude Code, 1 and 2b are built, and so is the first part of 2a: the classes, `--access`, `base_version` in the operation, marking an MCP connection's edits as an agent's, and the fixes for BT-6898, BT-6905 and BT-6912. The rest of 2a is BT-7274, 3a is BT-7277. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
 
 ## Migration Path
 
