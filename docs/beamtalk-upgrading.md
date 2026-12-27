@@ -10,7 +10,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 
 This is only about Windows, and only about a project whose workspace was killed while it saved, for example by a crash or a shutdown. **Do it before you start 0.9.0 or 0.10.0 again in that project, also for the steps below.**
 
-These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` when a `Workspace flush` was cut off. In rare cases the source file itself is then missing, and that file is its only copy. The next start of 0.9.0 or 0.10.0 deletes it once it is 2 minutes old.
+These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` when a `Workspace flush` was cut off. In rare cases the source file itself is then missing, and that file can be its only copy. The next start of 0.9.0 or 0.10.0 deletes it once it is 2 minutes old.
 
 1. Look for such files, in PowerShell in the project's folder:
 
@@ -18,8 +18,9 @@ These versions could leave a file such as `erl-15c8-1.tmp` in `src/` or `test/` 
    Get-ChildItem src, test -Recurse -Filter erl-*.tmp
    ```
 
-2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project, together with any file beside them whose name contains `.bt-staging.`: every version, 0.11 too, deletes those at a start.
-3. Compare each one with your sources. If the `.bt` file it belongs to is missing, rename it to that name. A file such as `Counter.bt.bt-staging.123.tmp` beside it tells you the name, and holds the newer text that was being saved. If the `.bt` file is there, the copy is an older version of it, and you can delete it.
+2. If there are none, there is nothing to do. Otherwise copy them to a folder outside the project. Also copy everything in `_build\flush-staging\`, and any file beside an `erl-*.tmp` whose name contains `.bt-staging.`. Do this before you start a workspace of any version or run `beamtalk clean --all`: a start, also of 0.11, deletes old staging files, and `clean --all` deletes `_build`.
+3. Find out which source file is missing. A staging file has its name in front: `Counter.bt.bt-staging.<number>….tmp` holds the newer text that was being saved to `Counter.bt`, and the `erl-*.tmp` holds the text from before that. Restore the `.bt` file from the staging file, or from the `erl-*.tmp` if there is none.
+4. If no source file is missing, compare the texts before you delete a copy. A file that you restored from git can be older than the copy.
 
 0.11 replaces a file in one step. It keeps an `erl-*.tmp` that may be the only copy, and names it in the workspace's log.
 
