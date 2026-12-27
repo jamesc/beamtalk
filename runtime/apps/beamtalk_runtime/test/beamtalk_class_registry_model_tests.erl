@@ -62,10 +62,8 @@ A constructor runs in the process that sends it, like every class method: `const
 `made`, and `{made_elsewhere, Pid}` for a constructor that ran in another process, which no
 postcondition accepts.
 
-A removal refuses new constructors from its first step (`beamtalk_class_removal:mark/1`), and the
-class's row goes some steps later. So a constructor that overlaps it finds no class while the readers
-still answer for the class. `construct/1` and `construct_held/1` answer `being_removed` then, which
-only the parallel property accepts (`constructor_during_a_removal_finds_no_class_test_/0`).
+One that overlaps a removal runs until the class's row goes, like every class method
+(`constructor_during_a_removal_runs_test_/0`).
 
 ## What is not checked
 
@@ -1259,8 +1257,7 @@ load_source_module() ->
         fields => [x, y],
         field_kinds => #{x => eager, y => eager},
         method_info => #{alpha => #{arity => 0}},
-        class_method_info => #{},
-        process_bound_class_selectors => [new, spawn]
+        class_method_info => #{}
     },
     Source = [
         io_lib:format("-module(~p).~n-export(['__beamtalk_meta'/0]).~n", [?FACTS_SOURCE_MODULE]),
@@ -1513,13 +1510,12 @@ judge_beside(Writes, Reads) ->
     {Result, _} = ?M:judge(?MODULE, Defined, [], [Run(1, Writes), Run(100, Reads)]),
     Result.
 
-%% A removal refuses constructors before it drops the row. Shrunk from the parallel soak, seed
-%% `11,22,33`, case 2142.
-constructor_during_a_removal_finds_no_class_test_() ->
+%% Shrunk from the parallel soak, seed `11,22,33`, case 2142.
+constructor_during_a_removal_runs_test_() ->
     a_case(fun() ->
         ok = define('BT0162RegA', [gamma]),
         ok = beamtalk_class_removal:mark('BT0162RegA'),
-        ?assertEqual(being_removed, construct('BT0162RegA')),
+        ?assertEqual(made, construct('BT0162RegA')),
         ?assert(lookup('BT0162RegA')),
         ok = beamtalk_class_removal:unmark('BT0162RegA'),
         ?assertEqual(made, construct('BT0162RegA'))
@@ -1690,8 +1686,7 @@ stub_module(Name, Mod) ->
         method_info => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
         class_method_info => maps:from_list([
             {?CONSTRUCTOR, #{arity => 1}} | [{S, #{arity => 0}} || S <- Sels]
-        ]),
-        process_bound_class_selectors => [new, spawn, ?CONSTRUCTOR]
+        ])
     },
     Source = [
         io_lib:format("-module(~p).~n-export(['__beamtalk_meta'/0~s]).~n", [
@@ -2086,10 +2081,8 @@ postcondition(_S, {call, _, F, _}, moved_on) when
     ?M:concurrent();
 postcondition(#{classes := C}, {call, _, construct, [N]}, R) ->
     case C of
-        #{N := _} ->
-            R =:= made orelse (R =:= being_removed andalso ?M:concurrent());
-        _ ->
-            R =:= class_not_found orelse (R =:= being_removed andalso ?M:concurrent())
+        #{N := _} -> R =:= made;
+        _ -> R =:= class_not_found
     end;
 %% A `resolve` that raced a removal in a parallel run holds no class object.
 postcondition(_S, {call, _, F, [H | _]}, unresolved) when F =:= send_held; F =:= construct_held ->
@@ -3002,19 +2995,8 @@ set_doc_of(Name) ->
 construct(Name) ->
     constructed(beamtalk_class_object:new(Name)).
 
-%% `being_removed` is a `class_not_found` that a removal running meanwhile explains.
 constructed(Obj) ->
-    Name = beamtalk_class_object:name(Obj),
-    Generation = beamtalk_class_removal:generation(Name),
-    case answered(Name, fun() -> send_constructor(Obj) end) of
-        class_not_found ->
-            case beamtalk_class_removal:changed_since(Name, Generation) of
-                true -> being_removed;
-                false -> class_not_found
-            end;
-        Answer ->
-            Answer
-    end.
+    answered(beamtalk_class_object:name(Obj), fun() -> send_constructor(Obj) end).
 
 send_constructor(Obj) ->
     Self = self(),

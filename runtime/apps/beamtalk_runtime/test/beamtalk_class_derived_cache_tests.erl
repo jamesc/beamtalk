@@ -32,7 +32,7 @@ derived_cache_test_() ->
             fun invalid_hit_is_recomputed/0},
         {"fetch_cold/3 repairs an invalid hit without a warm-tier write (BT-5989)",
             fun cold_invalid_hit_is_repaired_cold/0},
-        {"insert, merge_identity, set_runtime_class_methods, put_process_bound_selectors and delete each invalidate",
+        {"insert, merge_identity, set_runtime_class_methods, put_facts and delete each invalidate",
             fun metadata_writes_invalidate/0},
         {"a superclass cycle terminates (BT-4065)", fun superclass_cycle_terminates/0}
     ]}.
@@ -335,12 +335,9 @@ metadata_writes_invalidate() ->
             }),
             beamtalk_test_class_row:set_runtime_class_methods(Class, [foo])
         end,
-        %% BT-4299: so must a change to the process-bound list (it feeds the
-        %% in-caller owner memo).
-        fun() -> beamtalk_test_class_row:put_facts(Class, #{process_bound_selectors => [new]}) end,
-        fun() ->
-            beamtalk_test_class_row:put_facts(Class, #{process_bound_selectors => [new, spawn]})
-        end,
+        %% So must whether the class is abstract, which its constructors' owner depends on.
+        fun() -> beamtalk_test_class_row:put_facts(Class, #{is_abstract => true}) end,
+        fun() -> beamtalk_test_class_row:put_facts(Class, #{is_abstract => false}) end,
         fun() -> beamtalk_test_class_row:delete(Class) end
     ],
     lists:foreach(

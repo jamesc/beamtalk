@@ -641,7 +641,10 @@ send_across_rename(Selector, Args) ->
     Send = fun(Name) ->
         beamtalk_message_dispatch:send(beamtalk_class_object:new(Name), Selector, Args)
     end,
-    ?assertBtError(class_not_found, Old, Selector, Send(Old)),
+    %% A remembered owner would answer without the look-up that is renamed under here.
+    beamtalk_test_boot:while_not_ready(fun() ->
+        ?assertBtError(class_not_found, Old, Selector, Send(Old))
+    end),
     ?assertEqual({made, Args}, Send(New)),
     stop([New]).
 

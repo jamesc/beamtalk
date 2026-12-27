@@ -993,10 +993,8 @@ publish_facts(Tag) ->
         is_typed => Tag rem 2 =:= 1,
         is_internal => Tag rem 2 =:= 0,
         shape_version => Tag,
-        direct_constructors => [new],
         defines_user_class_new1 => Tag rem 2 =:= 0,
         defines_user_class_new0 => Tag rem 2 =:= 1,
-        process_bound_selectors => [Sel("pb")],
         constant_class_methods => #{Sel("cm") => Tag},
         caller_safe_primitives => #{Sel("cm") => Sel("prim")},
         slot_getters => [Sel("sg")],
@@ -1025,11 +1023,7 @@ publish_create_writes_every_field_test() ->
         ?assertEqual({ok, [iv_1]}, beamtalk_class_metadata:lookup_instance_variables('Bt5908')),
         ?assertEqual({ok, 1}, beamtalk_class_metadata:lookup_flag('Bt5908', shape_version)),
         ?assertEqual({ok, <<"doc 1">>}, beamtalk_class_metadata:lookup_class_doc('Bt5908')),
-        ?assertEqual(
-            {ok, [pb_1]}, beamtalk_class_metadata:lookup_process_bound_selectors('Bt5908')
-        ),
         ?assertEqual(#{cm_1 => 1}, beamtalk_class_metadata:lookup_constant_class_methods('Bt5908')),
-        ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors('Bt5908')),
         ?assertEqual(#{iv_1 => 1}, beamtalk_class_metadata:lookup_field_defaults('Bt5908')),
         ?assertMatch(
             {ok, #{source := <<"s">>}},

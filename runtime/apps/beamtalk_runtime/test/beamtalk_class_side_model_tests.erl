@@ -111,8 +111,7 @@ after. It does not find an installer that skips its second check under the class
 -define(NAMES, [?A, ?B, ?C, ?RENAMED]).
 -define(MODULES, #{?A => bt6614_side_a, ?B => bt6614_side_b, ?C => bt6614_side_c}).
 -define(SELECTORS, [alpha, beta]).
-%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal, and
-%% `{bound, N}` a method that the class lists as process-bound, so no call site calls it itself.
+%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal.
 -define(VARIANTS, #{
     1 => #{},
     2 => #{alpha => {method, 1}, beta => {method, 1}},
@@ -120,8 +119,7 @@ after. It does not find an installer that skips its second check under the class
     4 => #{beta => {method, 2}},
     5 => #{alpha => {literal, 1}, beta => {method, 1}},
     6 => #{alpha => {literal, 2}, beta => {literal, 1}},
-    7 => #{alpha => {method, 1}, beta => {literal, 2}},
-    8 => #{alpha => {bound, 1}, beta => {method, 1}}
+    7 => #{alpha => {method, 1}, beta => {literal, 2}}
 }).
 %% Fewer than the usual 100: a load of a module takes over a millisecond, and a case has several.
 %% Every change listed above that a pull request catches fails by case 60.
@@ -201,8 +199,7 @@ compile_variant(Name, Module, Methods) ->
         class_method_info => maps:map(fun(_, _) -> #{arity => 0} end, Methods#{viaSelf => self}),
         constant_class_methods => Literals,
         %% For `beamtalk_class_guard_model_tests`: some variants have a generated getter.
-        slot_getters => [value || #{alpha := {method, _}} <- [Methods]],
-        process_bound_class_selectors => [new, spawn] ++ [Sel || Sel := {bound, _} <- Methods]
+        slot_getters => [value || #{alpha := {method, _}} <- [Methods]]
     },
     ViaSelf =
         case Methods of

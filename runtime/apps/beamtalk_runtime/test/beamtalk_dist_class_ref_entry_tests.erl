@@ -116,8 +116,7 @@ class_info() ->
     #{
         superclass => none,
         module => ?HELPER,
-        class_methods => #{testClassSelf => #{arity => 0}},
-        meta => #{process_bound_class_selectors => [new, spawn]}
+        class_methods => #{testClassSelf => #{arity => 0}}
     }.
 
 %% The same class on this node and on the peer.

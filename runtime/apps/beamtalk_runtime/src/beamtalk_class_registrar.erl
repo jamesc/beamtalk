@@ -807,10 +807,8 @@ moved_meta(Row) ->
     maps:filter(
         fun(_Key, Value) -> Value =/= undefined end,
         #{
-            direct_constructors => maps:get(direct_constructors, Row),
             defines_user_class_new1 => maps:get(defines_user_class_new1, Row),
             defines_user_class_new0 => maps:get(defines_user_class_new0, Row),
-            process_bound_class_selectors => maps:get(process_bound_selectors, Row),
             left_module => maps:get(left_module, Row)
         }
     ).
