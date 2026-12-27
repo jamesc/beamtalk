@@ -1230,7 +1230,11 @@ fn stage_exec_helper_from(
         .join(format!("{}-{}", stdlib.name, stdlib.vsn))
         .join("priv")
         .join("exec")
-        .join(platform_dir(&current_platform()))
+        .join(platform_dir(
+            &current_platform(),
+            // Built together with this executable, so for the same C library.
+            cfg!(target_env = "musl"),
+        ))
         .join(beamtalk_env::binary_file_name("beamtalk-exec"));
     let dest = release_dir.join(&rel);
     if let Some(dir) = dest.parent() {
@@ -1711,9 +1715,8 @@ mod tests {
         assert_eq!(
             to_forward_slash(rel.as_str()),
             format!(
-                "lib/beamtalk_stdlib-0.4.0/priv/exec/{}-{}/beamtalk-exec{}",
-                std::env::consts::OS,
-                std::env::consts::ARCH,
+                "lib/beamtalk_stdlib-0.4.0/priv/exec/{}/beamtalk-exec{}",
+                platform_dir(&current_platform(), cfg!(target_env = "musl")),
                 std::env::consts::EXE_SUFFIX
             )
         );

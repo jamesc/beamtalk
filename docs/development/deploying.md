@@ -536,9 +536,14 @@ cannot start a program: the 'beamtalk-exec' in this release is for linux-x86_64,
 ```
 
 Build the release on the target platform, or install Beamtalk there and put its
-`bin` directory on `PATH`. The names do not tell Linux systems with different C
-libraries apart: for Alpine (musl), build on Alpine. Otherwise the helper cannot
-run there, and the error is `beamtalk-exec exited before starting the process`.
+`bin` directory on `PATH`. Alpine is a platform of its own (`linux-x86_64-musl`),
+because its C library is another one.
+
+A Linux system whose glibc is older than the build machine's has the same
+platform name, but cannot run the helper: the error there is `beamtalk-exec
+exited before starting the process`. `PATH` and `BEAMTALK_EXEC_PORT_BIN` do not
+help then, since the release's own helper comes first. Build on a system that is
+as old as the target, or replace the file in the release with one that runs there.
 
 An upgrade that OTP's `release_handler` installs into a running node (Beamtalk
 makes no relup itself) unpacks a new version of `beamtalk_stdlib`, with its

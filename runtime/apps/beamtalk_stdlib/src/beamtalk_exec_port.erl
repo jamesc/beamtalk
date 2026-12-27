@@ -671,7 +671,9 @@ host_platform() ->
     platform(os:type(), erlang:system_info(system_architecture)).
 
 -doc """
-The name of a platform: `linux-x86_64`, `macos-aarch64`. `beamtalk release` makes
+The name of a platform: `linux-x86_64`, `macos-aarch64`, and `linux-x86_64-musl`
+where the C library is musl (Alpine), since a helper built for glibc does not
+start there. `beamtalk release` makes
 the same names (`provenance::platform_dir`); the fixture
 `exec_platform_conformance.json` holds both to it. Erlang does not tell the
 processor on Windows, so the name is `windows` there.
@@ -679,30 +681,41 @@ processor on Windows, so the name is `windows` there.
 -spec platform({unix | win32, atom()}, string()) -> string().
 platform({win32, _}, _Architecture) ->
     "windows";
+%% What `config.guess` answers on a Mac with Apple's processor.
+platform({unix, darwin}, "arm-" ++ _) ->
+    "macos-aarch64";
 platform({unix, Name}, Architecture) ->
     Os =
         case Name of
             darwin -> "macos";
             _ -> atom_to_list(Name)
         end,
-    Os ++ "-" ++ processor(hd(string:split(Architecture, "-"))).
+    [Processor | Rest] = string:split(Architecture, "-", all),
+    Musl =
+        case lists:any(fun(Part) -> lists:prefix("musl", Part) end, Rest) of
+            true -> "-musl";
+            false -> ""
+        end,
+    Os ++ "-" ++ processor(Processor) ++ Musl.
 
+%% Rust's names.
 processor("amd64") -> "x86_64";
 processor("arm64") -> "aarch64";
-%% What `config.guess` answers on a Mac with Apple's processor.
-processor("arm") -> "aarch64";
+processor("armv" ++ _) -> "arm";
+processor([$i, _, $8, $6]) -> "x86";
 processor(Processor) -> Processor.
 
 -doc """
 Whether a helper for `Platform` runs on `Host`, as far as the names tell. macOS
 (Rosetta) and Windows also run `x86_64` programs on an ARM processor, and a
-`beamtalk` for `x86_64` beside an Erlang for ARM is a set-up people have.
+`beamtalk` for `x86_64` beside an Erlang for ARM is a set-up people have. A
+helper built for musl holds its C library, so it also runs beside glibc.
 """.
 -spec runs_on(string(), string()) -> boolean().
 runs_on(Platform, Platform) -> true;
 runs_on("windows-" ++ _, "windows") -> true;
 runs_on("macos-x86_64", "macos-aarch64") -> true;
-runs_on(_Platform, _Host) -> false.
+runs_on(Platform, Host) -> Platform =:= Host ++ "-musl".
 
 find_exec_binary_dev() ->
     ExeName = exe_name(),

@@ -295,7 +295,7 @@ pub fn utf8_boot_flags() -> String {
 pub const HALT_FLUSH_ARGS: [&str; 2] = ["+zhft", "5000"];
 
 /// Environment variable naming the `beamtalk-exec` helper
-/// (`beamtalk_exec_port:find_exec_binary/0` reads it first).
+/// (`beamtalk_exec_port:find_exec_binary/0` reads it after a release's own).
 pub const EXEC_PORT_BIN_ENV: &str = "BEAMTALK_EXEC_PORT_BIN";
 
 /// Hand a node the `beamtalk-exec` helper of this install (BT-6159).

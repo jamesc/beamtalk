@@ -132,11 +132,13 @@ pub fn current_platform() -> String {
 }
 
 /// The name of `platform` ([`current_platform`]) as a directory:
-/// `linux-x86_64`. `beamtalk_exec_port:platform/2` makes the same names from
+/// `linux-x86_64`, or `linux-x86_64-musl` for a helper built for musl, as glibc
+/// ones do not start on Alpine. `beamtalk_exec_port:platform/2` makes the same names from
 /// what Erlang knows about the machine; the fixture
 /// `exec_platform_conformance.json` holds both to it.
-pub fn platform_dir(platform: &str) -> String {
-    platform.replace('/', "-")
+pub fn platform_dir(platform: &str, musl: bool) -> String {
+    let suffix = if musl { "-musl" } else { "" };
+    format!("{}{suffix}", platform.replace('/', "-"))
 }
 
 #[cfg(test)]
@@ -254,7 +256,8 @@ mod tests {
         assert!(!cases.is_empty());
         for case in cases {
             let platform = case["platform"].as_str().unwrap();
-            assert_eq!(platform_dir(platform), case["dir"].as_str().unwrap());
+            let musl = case["musl"].as_bool().unwrap_or(false);
+            assert_eq!(platform_dir(platform, musl), case["dir"].as_str().unwrap());
         }
     }
 
