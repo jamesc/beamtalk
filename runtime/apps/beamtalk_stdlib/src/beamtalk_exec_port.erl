@@ -501,8 +501,9 @@ replace_file(From, To) ->
             {error, {no_helper, unicode:characters_to_binary(Text)}}
     end.
 
-%% What `run/3` of the `--replace-from` mode means. `no_helper` only when the
-%% mode did not run: after anything else the file may have been replaced.
+%% What `run/3` of the `--replace-from` mode means. `no_helper` only when it
+%% is certain that the mode did not run: after anything else the file may have been
+%% replaced.
 -spec replace_answer(
     {ok, integer(), binary(), binary()}
     | {error, timeout | binary() | {no_helper, binary()}}

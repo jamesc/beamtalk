@@ -71,7 +71,6 @@ broken link and `beamtalk_exec_port` to replace a file.
     root_folds/2,
     replace_existing/2,
     replace_without_helper/3,
-    windows_move_args/2,
     is_otp_swap_name/1,
     link_step/3,
     long_name/3,
@@ -912,10 +911,9 @@ SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`, and for a
 moment there is no `Path`. So the `beamtalk-exec` helper replaces the file in
 one step there (`beamtalk_exec_port:replace_file/2`).
 
-Without that helper, or with one too old to do this, `cmd.exe`'s `move /Y`
-replaces the file where it can (`windows_move_args/2`), and `file:rename/2` is
-the last way, with a warning in the log. An error of the helper is the answer:
-no other way is tried after it.
+Without that helper, or with one too old to do this, it is `file:rename/2`, with
+a warning in the log. An error of the helper is the answer: no other way is tried
+after it.
 """.
 -spec replace_file(string(), string()) -> ok | {error, term()}.
 replace_file(Tmp, Path) ->
@@ -940,106 +938,15 @@ replace_existing(Tmp, Path) ->
             Result
     end.
 
+%% OTP's rename, for when the helper did not run.
 -spec replace_without_helper(string(), string(), binary()) -> ok | {error, term()}.
 replace_without_helper(Tmp, Path, Reason) ->
-    Moved =
-        case windows_move_args(Tmp, Path) of
-            {ok, Args} -> run_cmd(Args);
-            unsafe -> error
-        end,
-    case Moved of
-        ok ->
-            ok;
-        error ->
-            ?LOG_WARNING("Replacing a file with OTP's rename, which is not one step on Windows", #{
-                file => beamtalk_native_text:from_native(Path),
-                no_helper => Reason,
-                domain => [beamtalk, runtime]
-            }),
-            file:rename(Tmp, Path)
-    end.
-
-%% The arguments of `cmd.exe` for `move /Y Tmp Path`, or `unsafe` when a path
-%% holds a character `cmd.exe` would expand or treat as syntax, or a non-ASCII
-%% one (the code page decides how it reads those), or when the two are on
-%% different drives, where `move` copies. The paths need `\\`: `move` does not
-%% find a file whose path has `/` (BT-6379).
--spec windows_move_args(string(), string()) -> {ok, [string()]} | unsafe.
-windows_move_args(Tmp, Path) ->
-    Bad = "%^&|<>!\"",
-    Safe = fun(P) ->
-        lists:all(fun(C) -> C >= 32 andalso C < 127 andalso not lists:member(C, Bad) end, P)
-    end,
-    Drive = fun(P) -> string:lowercase(hd(filename:split(filename:absname(P)))) end,
-    case Safe(Tmp) andalso Safe(Path) andalso Drive(Tmp) =:= Drive(Path) of
-        true -> {ok, ["/D", "/C", "move", "/Y", backslashes(Tmp), backslashes(Path)]};
-        false -> unsafe
-    end.
-
-%% `filename:nativename/1`, whatever the platform.
--spec backslashes(string()) -> string().
-backslashes(Path) ->
-    [
-        case C of
-            $/ -> $\\;
-            _ -> C
-        end
-     || C <- Path
-    ].
-
--spec run_cmd([string()]) -> ok | error.
-run_cmd(Args) ->
-    case os:getenv("ComSpec") of
-        false ->
-            error;
-        Cmd ->
-            try
-                Port = erlang:open_port(
-                    {spawn_executable, Cmd},
-                    [{args, Args}, exit_status, hide, stderr_to_stdout, binary]
-                ),
-                await_exit(Port)
-            catch
-                error:_ -> error
-            end
-    end.
-
--spec await_exit(port()) -> ok | error.
-await_exit(Port) ->
-    Result = await_exit_loop(Port),
-    drain_port(Port),
-    Result.
-
--spec await_exit_loop(port()) -> ok | error.
-await_exit_loop(Port) ->
-    receive
-        {Port, {exit_status, 0}} -> ok;
-        {Port, {exit_status, _}} -> error;
-        {Port, {data, _}} -> await_exit_loop(Port)
-    after 10000 ->
-        close_port(Port),
-        error
-    end.
-
-%% Best effort: remove what the port already sent from the caller's mailbox, so
-%% a caller that traps exits (a gen_server) is unlikely to see a late
-%% `{'EXIT', Port, _}` in `handle_info`. A port signal still in flight can land
-%% after this; such a caller ignores `'EXIT'` of ports it does not own.
--spec close_port(port()) -> ok.
-close_port(Port) ->
-    try erlang:port_close(Port) of
-        true -> ok
-    catch
-        error:badarg -> ok
-    end.
-
--spec drain_port(port()) -> ok.
-drain_port(Port) ->
-    receive
-        {Port, _} -> drain_port(Port);
-        {'EXIT', Port, _} -> drain_port(Port)
-    after 0 -> ok
-    end.
+    ?LOG_WARNING("Replacing a file with OTP's rename, which is not one step on Windows", #{
+        file => beamtalk_native_text:from_native(Path),
+        no_helper => Reason,
+        domain => [beamtalk, runtime]
+    }),
+    file:rename(Tmp, Path).
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
 sweep(Dir, IsTemp, MaxAgeSeconds) ->
