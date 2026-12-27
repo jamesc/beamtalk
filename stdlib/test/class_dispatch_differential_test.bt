@@ -22,9 +22,9 @@
 // sealed stateless class). BT-4301 must keep every row green.
 //
 // Some rows also pin what the outcome is, where ADR 0142 says it must not
-// change: the ancestor's
-// method being reached (runtime fun), and the constructors. One row pins the outcome ADR 0142 changes: the
-// re-entrant block (`testReentrantBlock`) used to raise `dispatch_error` and
+// change: the ancestor's method being reached (runtime fun), and the
+// constructors. One row pins the outcome ADR 0142 changes: the re-entrant
+// block (`testReentrantBlock`) used to raise `dispatch_error` and
 // answers a value since BT-4300 runs stateless class methods in the caller;
 // that is the only expected change.
 //
