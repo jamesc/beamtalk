@@ -136,6 +136,9 @@ pub fn descendants_of(root: u32, table: &[(u32, u32)]) -> BTreeSet<u32> {
 /// takes one off for it. At zero it sends SIGHUP to the whole group if a member is
 /// stopped, and the group may be that of our caller. A parent killed first makes orphans
 /// while others are still stopped (BT-7246).
+///
+/// This narrows the window, it doesn't close it: the order is that of the signals, not of
+/// the exits, and another orphan of our caller's group can exit while the tree is frozen.
 #[cfg(unix)]
 fn deepest_first(tree: &BTreeSet<u32>, table: &[(u32, u32)]) -> Vec<u32> {
     let parents: HashMap<u32, u32> = table.iter().copied().collect();
