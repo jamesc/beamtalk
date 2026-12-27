@@ -129,6 +129,28 @@ pub fn descendants_of(root: u32, table: &[(u32, u32)]) -> BTreeSet<u32> {
     found
 }
 
+/// The processes `tree` in the order to kill them: each before its parent in `table`.
+///
+/// macOS counts what gives a process group its job control, and when an orphan exits
+/// whose new parent `launchd` is in the same session (a CI runner, a launch agent), it
+/// takes one off for it. At zero it sends SIGHUP to the whole group if a member is
+/// stopped, and the group may be that of our caller. A parent killed first makes orphans
+/// while others are still stopped (BT-7246).
+#[cfg(unix)]
+fn deepest_first(tree: &BTreeSet<u32>, table: &[(u32, u32)]) -> Vec<u32> {
+    let parents: HashMap<u32, u32> = table.iter().copied().collect();
+    let depth = |pid: u32| {
+        std::iter::successors(Some(pid), |pid| parents.get(pid).copied())
+            .skip(1)
+            .take(tree.len())
+            .take_while(|pid| tree.contains(pid))
+            .count()
+    };
+    let mut order: Vec<u32> = tree.iter().copied().collect();
+    order.sort_by_key(|&pid| std::cmp::Reverse(depth(pid)));
+    order
+}
+
 /// Parse `ps -A -o pid= -o ppid=` output into `(pid, ppid)` pairs, skipping
 /// lines that are not two integers.
 #[cfg(unix)]
@@ -147,7 +169,7 @@ pub fn parse_ps(output: &str) -> Vec<(u32, u32)> {
 
 #[cfg(unix)]
 mod unix {
-    use super::{BTreeSet, descendants_of};
+    use super::{BTreeSet, deepest_first, descendants_of};
     use std::time::{Duration, Instant};
 
     /// How many tree walks to make while freezing descendants: one more than
@@ -208,9 +230,11 @@ mod unix {
     /// therefore also checks what it stopped earlier: a stopped descendant
     /// cannot exit or be reparented (its parent is stopped too, or not in the tree),
     /// so one no longer in the tree was not ours, and is resumed and
-    /// dropped. Only pids a later walk confirmed are returned for killing.
-    fn freeze(find: impl Fn(&[(u32, u32)]) -> BTreeSet<u32>) -> BTreeSet<u32> {
+    /// dropped. Only pids a later walk confirmed are returned for killing, in the order
+    /// to kill them ([`deepest_first`]).
+    fn freeze(find: impl Fn(&[(u32, u32)]) -> BTreeSet<u32>) -> Vec<u32> {
         let mut frozen = BTreeSet::new();
+        let mut order = Vec::new();
         for walk in 0..=MAX_WALKS {
             let Some(table) = process_table() else { break };
             let tree = find(&table);
@@ -222,6 +246,7 @@ mod unix {
                 ours
             });
             let new: Vec<u32> = tree.difference(&frozen).copied().collect();
+            order = deepest_first(&tree, &table);
             if new.is_empty() || walk == MAX_WALKS {
                 break;
             }
@@ -230,7 +255,8 @@ mod unix {
                 frozen.insert(pid);
             }
         }
-        frozen
+        order.retain(|pid| frozen.contains(pid));
+        order
     }
 
     fn signal(pid: u32, sig: libc::c_int) {
@@ -247,7 +273,7 @@ mod unix {
     /// thread spawned meanwhile is left to the next walk. A pid that is not
     /// our child (a grandchild, or one its spawner already reaped) gives
     /// `ECHILD` and counts as done.
-    fn reap(killed: &BTreeSet<u32>, deadline: Instant) {
+    fn reap(killed: &[u32], deadline: Instant) {
         let mut pending: Vec<libc::pid_t> = killed
             .iter()
             .filter_map(|&pid| libc::pid_t::try_from(pid).ok())
@@ -318,6 +344,20 @@ mod unix {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_process_is_killed_before_its_parent_bt_7246() {
+        // The pids are not in the order of the tree: they wrap around.
+        let table = [(1, 0), (50, 1), (60, 50), (20, 60), (70, 50), (90, 1)];
+        let tree = BTreeSet::from([20, 50, 60, 70]);
+        assert_eq!(deepest_first(&tree, &table), [20, 60, 70, 50]);
+        // A process that has gone from the table, and a cycle, still give each pid once.
+        assert_eq!(deepest_first(&BTreeSet::from([5]), &table), [5]);
+        assert_eq!(
+            deepest_first(&BTreeSet::from([5, 6]), &[(5, 6), (6, 5)]).len(),
+            2
+        );
+    }
 
     #[test]
     fn descendants_of_walks_the_whole_tree_and_only_it() {
