@@ -1972,6 +1972,44 @@ Object subclass: MeterProbe
     ]
 ";
 
+/// The constructor of `release_upgrade_reads_a_value_older_than_its_field_test`. It goes on in its
+/// own code once the block has answered. `VERSION` differs between the two releases.
+const MAKER: &str = "\
+Object subclass: Maker
+
+  class new: block => #(block value, self version)
+  class startLink => ((Erlang gen_udp) open: 0) unwrap
+  class version => VERSION
+";
+
+/// Loads `Maker` twice while one process is in a constructor of it and another, the probe's own,
+/// holds the port that an earlier one opened. Each load is what `l/1` of the Erlang shell does.
+const MAKER_PROBE: &str = "\
+Object subclass: MakerProbe
+
+  class upgraded =>
+    port := Maker startLink
+    busy := [Maker new: [
+      (Erlang erlang) register: #makerBusy pid: (Erlang erlang) self
+      Timer sleep: 60000
+    ]] fork
+    [((Erlang erlang) whereis: #makerBusy) =:= #undefined] whileTrue: [Timer sleep: 5]
+    first := self loadedWith: port during: busy
+    second := self loadedWith: port during: busy
+    (File writeAll: \"maker.txt\" contents: #(first, second) printString) unwrap
+
+  class loadedWith: port during: busy =>
+    (Erlang code) purge: #'bt@cli_subprocess_fixture@maker'
+    loaded := (Erlang code) load_abs: #'bt@cli_subprocess_fixture@maker'
+    owner := (Erlang erlang) port_info: port item: #connected
+    #(
+      (loaded at: 1) =:= #module,
+      busy isAlive,
+      (owner at: 2) =:= (Erlang erlang) self,
+      (Maker new: [#made])
+    )
+";
+
 /// Builds a release of `project` in its directory `dir`.
 fn release_into(project: &std::path::Path, dir: &str) -> std::path::PathBuf {
     let output_dir = project.join(dir);
@@ -2005,8 +2043,14 @@ fn copy_module(release: &std::path::Path, module: &str, dir: &std::path::Path) {
 /// release is loaded. That release changed, renamed, added and removed a method.
 /// Each method is a function of its own, so the module's functions differ. The
 /// actor keeps its state, answers with the new methods, and does not understand
-/// the two old names. The two releases take most of this test's time, so the
-/// case shares them.
+/// the two old names.
+///
+/// BT-7200: the same with a constructor that runs while its class's module is
+/// loaded twice. The process in it ends with the second load, which needs the
+/// place of the code it runs. The port that another process got from an earlier
+/// constructor of the class stays open, and new constructors run the new code.
+///
+/// The two releases take most of this test's time, so the cases share them.
 #[test]
 fn release_upgrade_reads_a_value_older_than_its_field_test() {
     const HEADER: &str =
@@ -2070,6 +2114,8 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
     );
     write("MeterProbe.bt", METER_PROBE);
     write("Meter.bt", METER_OLD);
+    write("MakerProbe.bt", MAKER_PROBE);
+    write("Maker.bt", &MAKER.replace("VERSION", "1"));
     let old_release = release_into(root, "dist-old");
     eval(&old_release, "value_save", "ValueProbe save", "old.bin");
 
@@ -2083,6 +2129,7 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
          \x20\x20twice -> Integer => self.retries * 2\n",
     );
     write("Meter.bt", METER_NEW);
+    write("Maker.bt", &MAKER.replace("VERSION", "2"));
     let new_release = release_into(root, "dist-new");
     let restored = eval(
         &new_release,
@@ -2092,7 +2139,11 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
     );
     assert_eq!(String::from_utf8_lossy(&restored), EXPECTED);
 
-    for module in [MODULE, "bt@cli_subprocess_fixture@meter"] {
+    for module in [
+        MODULE,
+        "bt@cli_subprocess_fixture@meter",
+        "bt@cli_subprocess_fixture@maker",
+    ] {
         copy_module(&new_release, module, root);
     }
     let hot = eval(&old_release, "value_hot", "ValueProbe hotLoaded", "hot.txt");
@@ -2108,6 +2159,12 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
         String::from_utf8_lossy(&meter),
         "#(#(1, 1, #does_not_understand, #does_not_understand, #dropped), \
          #(11, #does_not_understand, 11, 22, #does_not_understand))"
+    );
+
+    let maker = eval(&old_release, "maker", "MakerProbe upgraded", "maker.txt");
+    assert_eq!(
+        String::from_utf8_lossy(&maker),
+        "#(#(true, true, true, #(#made, 2)), #(true, false, true, #(#made, 2)))"
     );
 }
 
