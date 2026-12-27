@@ -1421,16 +1421,25 @@ def cmd_liveview_agent_files(_args):
         for app in AGENT_APPS:
             shutil.copytree(lib / app / "ebin", target / app / "ebin")
         shutil.copy(source / "LICENSE", target / "agents")
-    missing = agent_files_missing(target)
-    vsn, version = app_version(target / "beamtalk_runtime/ebin/beamtalk_runtime.app"), \
-        (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    if missing or (vsn or "").split("-")[0] != version.split("-")[0]:
+    problem = agent_files_problem(target)
+    if problem:
         rm_rf(target, strict=True)
-        out(f"❌ The built runtime can't be used for the IDE: {', '.join(missing) + ' missing' if missing else f'it is {vsn}, not {version}'}. Run 'just build'.")
+        out(f"❌ The built runtime can't be used for the IDE: {problem}. Run 'just build'.")
         return 1
+    vsn = app_version(target / "beamtalk_runtime/ebin/beamtalk_runtime.app")
     size = sum(f.stat().st_size for f in target.rglob("*") if f.is_file())
     out(f"✅ The IDE's agent files are in {AGENT_FILES}/ ({size / 1e6:.1f} MB, runtime {vsn})")
     return 0
+
+
+def agent_files_problem(directory):
+    """Why the IDE of this checkout can't use these files, or None: incomplete, or another version's."""
+    missing = agent_files_missing(directory)
+    if missing:
+        return f"{', '.join(missing)} missing"
+    vsn = app_version(Path(directory) / "beamtalk_runtime/ebin/beamtalk_runtime.app")
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    return None if (vsn or "").split("-")[0] == version.split("-")[0] else f"it is {vsn}, not {version}"
 
 
 def provide_agent_files():
@@ -1438,9 +1447,9 @@ def provide_agent_files():
     target = ROOT / AGENT_FILES
     given = os.environ.get("BEAMTALK_AGENT_FILES")
     if given:
-        missing = agent_files_missing(given)
-        if missing:
-            out(f"❌ BEAMTALK_AGENT_FILES={given} has no {', '.join(missing)}.")
+        problem = agent_files_problem(given)
+        if problem:
+            out(f"❌ BEAMTALK_AGENT_FILES={given} can't be used: {problem}.")
             return 1
         if Path(given).resolve() != target.resolve():
             rm_rf(target, strict=True)

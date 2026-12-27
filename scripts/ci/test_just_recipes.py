@@ -648,6 +648,10 @@ class DistRecipes(unittest.TestCase):
             with mock.patch.dict(j.os.environ, {"BEAMTALK_AGENT_FILES": str(given)}):
                 self.assertEqual(j.provide_agent_files(), 0)
                 self.assertEqual(j.agent_files_missing(target), [])
+                (root / "VERSION").write_text("1.3.0")
+                self.assertEqual(j.provide_agent_files(), 1)
+                (root / "VERSION").write_text("1.2.3")
+                self.assertEqual(j.provide_agent_files(), 0)
                 (given / "agents/ebin/agents.app").unlink()
                 self.assertEqual(j.provide_agent_files(), 1)
 
