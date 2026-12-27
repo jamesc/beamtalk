@@ -6,7 +6,7 @@ The trial drove one agent (Claude Code) over the Agent Client Protocol against c
 
 ## Summary
 
-Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Four results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, and the project's hooks run whatever tools are allowed.
+Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Five results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, the project's hooks run whatever tools are allowed, and the connectors of the person's account come along unless `strictMcpConfig: true` is set as well (§7).
 
 The two halves have not been run together. The allow-list goes in `_meta`, which `ex_mcp` 1.8.2 does not pass in `new_session`, so every limited run used the small client below. A front on `ex_mcp` as it is would get the agent's default tools. It needs a change in `ex_mcp`, or has to build `session/new` itself.
 
@@ -126,7 +126,7 @@ There was no `~/.claude/.credentials.json`, so the sign-in is probably in the ma
 | And `settingSources: []` | 3 | 42 | Yes |
 | And both | 3 | 42 | None |
 
-This is the agent's own account of its tools; no connector was called. So both settings are needed: `settingSources: []` against hooks, `strictMcpConfig: true` against connectors.
+This is the agent's own account of its tools; no connector was called. So both settings are needed: `settingSources: []` against hooks (§1, tried on Linux only), `strictMcpConfig: true` against connectors.
 
 **The allow-list held.** The agent made the overdraft change in the running system, checked it on a live account and ran the tests. It said that it could not create a file, and nothing changed on disk. Its first `save_method` call, with the method's header, went through.
 
@@ -136,5 +136,6 @@ This is the agent's own account of its tools; no connector was called. So both s
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on a server from a browser.
-- On macOS, the refusal case and the agent's default tools. Windows, and the desktop app.
+- On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
+- Windows, and the desktop app.
 - LiveView itself: no conversation panel was built.
