@@ -12,12 +12,12 @@ A class-side constructor runs in the caller, so what it ties to its process ends
 caller. In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/0` and
 `check/4` around the body of a constructor (`new`, `new:`, `startLink`, `startLink:`), and
 around the generated `new` of a `Value` class whose field defaults run code. When the
-constructor left a link, a monitor or an ETS table with its process, `check/4` logs a warning that names the class, the selector and the
-resource.
+constructor left a link, a monitor or an ETS table with its process, `check/4` logs a warning
+that names the class, the selector and the resource.
 
 `startLink` and `startLink:` are meant to link: the process that they answer may stay linked to
-the caller. When a constructor sends another one, a resource is reported once, by the one that
-ran last when it was made.
+the caller. When a constructor sends another one, a resource is reported once, by the inner one.
+So what was reported stays in the process dictionary while the resource exists.
 
 No call to this module is in an optimised build (`beamtalk release`, an escript,
 `--optimize`) or in the stdlib. The module itself is part of the runtime everywhere, so a class
@@ -26,11 +26,9 @@ from a development build can still be loaded into a release.
 ## Limits
 
 - `ets_count` is of the whole node. When another process creates a table meanwhile, a table
-  that the caller owned before is reported too; when another process deletes one, a new table
+  that the caller made before, outside a constructor, is reported too; when another process deletes one, a new table
   is missed.
 - `links` also grows when another process links to the caller meanwhile.
-- What a constructor reported stays in the caller's process dictionary, so that the constructor
-  that sent it doesn't report it again.
 - A timer is not seen, and nothing is checked when the constructor raises.
 
 `beamtalk_constructor_sweep` tests the constructors of the stdlib and of the example packages
@@ -70,13 +68,14 @@ check(ClassName, Selector, {ProcessBefore, TablesBefore, ReportedBefore}, Answer
             ok;
         New ->
             Reported = reported(),
-            %% Those that a constructor which this one sent has reported.
-            Known = Reported -- ReportedBefore,
+            %% What a constructor that this one sent has reported, and every table that any did:
+            %% `new_tables/2` names all that the process owns.
+            Known = (Reported -- ReportedBefore) ++ [Tie || {table, _} = Tie <- Reported],
             case (New -- Known) -- linked_answer(Selector, Answer) of
                 [] ->
                     ok;
                 Left ->
-                    _ = put(?REPORTED, Left ++ Reported),
+                    _ = put(?REPORTED, Left ++ still_there(Reported, ProcessNow)),
                     warn(ClassName, Selector, Left)
             end
     end.
@@ -92,6 +91,19 @@ reported() ->
         undefined -> [];
         Reported -> Reported
     end.
+
+%% So the list doesn't grow in a process that lives long.
+-spec still_there([tie()], [{atom(), list()}]) -> [tie()].
+still_there(Reported, [{links, Links}, {monitors, Monitors}]) ->
+    Self = self(),
+    lists:filter(
+        fun
+            ({link, Link}) -> lists:member(Link, Links);
+            ({monitor, Monitored}) -> lists:keymember(Monitored, 2, Monitors);
+            ({table, {_Name, Table}}) -> ets:info(Table, owner) =:= Self
+        end,
+        Reported
+    ).
 
 -doc """
 The link that `Selector` may leave: `startLink` and `startLink:` answer the process that they

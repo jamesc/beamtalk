@@ -179,6 +179,38 @@ check_test_() ->
                 warnings(fun() -> [Monitor(), Monitor()] end)
             )
         end},
+        {"what is gone is not remembered, and a reported table is not reported again", fun() ->
+            Leave = fun(Name) ->
+                Before = beamtalk_constructor_check:snapshot(),
+                Table = ets:new(Name, []),
+                Pid = start_linked(),
+                ok = beamtalk_constructor_check:check(?CLASS, new, Before, nil),
+                {Table, Pid}
+            end,
+            Test = self(),
+            Warnings = warnings(fun() ->
+                {First, Pid} = Leave(first),
+                true = ets:delete(First),
+                stop(Pid),
+                {Second, _} = Leave(second),
+                _ = Leave(third),
+                Test ! {remembered, Second, get('$beamtalk_constructor_reported')}
+            end),
+            ?assertMatch(
+                [
+                    {?CLASS, new, [link, table], _},
+                    {?CLASS, new, [link, table], _},
+                    {?CLASS, new, [link, table], _}
+                ],
+                Warnings
+            ),
+            receive
+                {remembered, Second, Remembered} ->
+                    ?assertEqual(4, length(Remembered)),
+                    ?assert(lists:member({table, {second, Second}}, Remembered))
+            after 0 -> error(not_sent)
+            end
+        end},
         {"the check in a class that 0.11 compiled still works", fun() ->
             ?assertMatch(
                 [{?CLASS, new, [table], _}],
