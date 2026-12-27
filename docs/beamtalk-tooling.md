@@ -388,7 +388,7 @@ Module:'__beamtalk_meta'() ->
         slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
         module_abi            => 9,
-        beamtalk_version      => <<"0.10.0-dev+b057876">>,
+        beamtalk_version      => <<"0.11.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
     }
@@ -508,7 +508,7 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 
 An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. It also refuses a stdlib module that changes a method compiled code runs in place (`restart_required`, see [language features](beamtalk-language-features.md#passing-blocks-through-class-methods)). The refusal changes nothing: the class keeps its code, and its actors keep running.
 
-Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.9.
+Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.10.
 
 ## REPL
 
@@ -538,7 +538,7 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 On startup, the REPL prints the version and a help hint:
 
 ```text
-Beamtalk v0.10.0-dev+b057876 (2026-12-14)
+Beamtalk v0.11.0-dev+b057876 (2026-12-14)
 Type :help for available commands, :exit to quit.
 
   Workspace: 2398efd4b2b6 (auto-discovered from /home/you/project)
@@ -550,7 +550,7 @@ Connected to REPL backend on port 45215.
 >
 ```
 
-A release build prints its plain version (for example `Beamtalk v0.10.0`).
+A release build prints its plain version (for example `Beamtalk v0.11.0`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
@@ -1160,7 +1160,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Beamtalk version
-"0.10.0-dev+b057876"
+"0.11.0-dev+b057876"
 
 > Beamtalk allClasses
 #(Demo, Counter, Printable, JsonRepresentable, JsonMappable, Enumerable, ...)

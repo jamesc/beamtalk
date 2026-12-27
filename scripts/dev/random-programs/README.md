@@ -16,7 +16,7 @@ Generates programs that end and touch nothing outside themselves, runs each seve
 
 ```bash
 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build           # after every commit: the prompt needs the client and the workspace from one
-python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 500 --seed 0
+python3 scripts/dev/random-programs/run.py --bt "$PWD"/target/debug/beamtalk --count 500 --seed 0
 python3 scripts/dev/random-programs/run.py --no-prompt ...   # faster, and enough for codegen
 python3 scripts/dev/random-programs/reduce.py SEED           # slow; the last line on stderr is the best so far
 ```

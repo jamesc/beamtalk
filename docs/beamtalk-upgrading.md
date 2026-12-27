@@ -1,370 +1,197 @@
-# Upgrading from 0.9 to 0.10
+# Upgrading from 0.10 to 0.11
 
-This guide takes a project written for Beamtalk 0.9.0 to 0.10. Most projects build and pass their tests without a change: of 15 packages written for 0.9.0 that we moved this way, one needed an edit to build.
+This guide takes a project written for Beamtalk 0.10.0 to 0.11. Most projects need no edit: the first build compiles everything again, and the compiler may report a few more mistakes.
 
 The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has the full list of changes with the reasons. This page has what you need to do.
 
+**Coming from 0.9?** Follow [Upgrading from 0.9 to 0.10](https://github.com/jamesc/beamtalk/blob/v0.10.0/docs/beamtalk-upgrading.md) too. Most of the edits you need are described there.
+
 ## The short version
 
-1. **Save your live edits, still with 0.9.0.** In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
+1. **Save your live edits, still with 0.10.0.** In each project's REPL send `Workspace flush`, then commit. See [Before you install](#before-you-install).
 2. **Stop every workspace:** `beamtalk workspace list`, then `beamtalk workspace stop <id>` for each running one.
-3. **Install 0.10** ([Installation](beamtalk-installation.md)).
+3. **Install 0.11** ([Installation](beamtalk-installation.md)). If you unpack an archive yourself, as on Windows, delete the old folder first.
 4. **See everything that needs an edit:** `beamtalk check`. It goes through all files. `beamtalk build` stops at the first file with an error.
 5. **Fix what it names.** See [Messages you may see](#messages-you-may-see).
-6. **Run your tests:** `beamtalk test`. They find most of what [changes without a message](#changes-without-a-message). Read that section too.
-7. **Look at the new lint findings:** `beamtalk lint`. Then update the generated part of your project's agent files: `beamtalk agents refresh`.
+6. **Run your tests:** `beamtalk test`. It also compiles them, and a field write that was lost in a test is now an error.
+7. **Read [Changes without a message](#changes-without-a-message),** above all if scripts read the output of `beamtalk test` or `bin/<name> rpc`.
+8. **Look at the new lint findings:** `beamtalk lint`. Then update the generated part of your project's agent files: `beamtalk agents refresh`.
 
-You need not delete `_build/`. The first build with 0.10 compiles the project and its dependencies again. `beamtalk.lock` stays valid.
+You need not delete `_build/`. The first build with 0.11 compiles the project and its dependencies again (`module_abi` 9). `beamtalk.lock` stays valid, and a project that builds with 0.10 gets the same versions of its dependencies.
 
 ## Before you install
 
-**Edits you made in a running workspace and have not flushed are not loaded again after a restart.** 0.10 cannot attach to a workspace that 0.9.0 started, and asks you to stop it. So save first, with 0.9.0:
+**Edits you made in a running workspace and have not flushed are not loaded again after a restart.** 0.11 cannot attach to a workspace that 0.10.0 started ("Version mismatch"), and asks you to stop it. So save first, with 0.10.0:
 
 ```text
 > Workspace changes
 > Workspace flush
 ```
 
-If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it. **A flush deletes the `///` comment above each method you edited at the prompt:** put the removed lines back. 0.9.0 has bugs in this area that 0.10 fixes: a class-side method can lose its `class`, and an edit made after a rename can be missing.
+If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it.
 
-Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`. `install.sh` checks this: it lists the running workspaces and changes nothing. If you unpack a release archive yourself, nothing checks it for you.
+**Look closely if you renamed a class and then made a new one with its old name.** 0.10.0 has bugs there that 0.11 fixes:
 
-**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. Do not run the `beamtalk workspace prune` of 0.9.0 before that; it deletes these files. From 0.10 on, `prune` keeps a workspace with such edits unless you give `--discard-edits`.
+- If you edited the same method in both classes, the file of the renamed class can have that method from before your edit.
+- The next edit of a subclass can make it a subclass of the new class. Check the superclass in its file.
+
+Do not install over 0.10.0 while a workspace runs. `install.sh` checks this: it lists the running workspaces and changes nothing. If you unpack a release archive yourself, nothing checks it for you.
+
+**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. `beamtalk workspace prune` keeps a workspace with such edits unless you give `--discard-edits`.
 
 ## Messages you may see
 
-The most common come first. New warnings stop a build that treats them as errors: one with `--warnings-as-errors`, or a package with `type = "error"` under `[diagnostics]` in its `beamtalk.toml`.
+New warnings stop a build that treats them as errors: one with `--warnings-as-errors`, or, for type warnings, a package with `type = "error"` under `[diagnostics]` in its `beamtalk.toml`. The setting of a dependency does not count when you build your own package.
 
-### Lint: "is a dynamic send" (`untyped-element-send`)
+### "Return type of 'strategy' in … is Symbol, incompatible with parent's SupervisionStrategy"
 
-`beamtalk lint` reports a collection without an element type whose elements are sent messages. It is a new check and nothing is broken. Name the element type, such as `items :: List(String)`, or write `List(Dynamic)` if it is meant to be open.
-
-### "`Result` takes 2 type arguments but was given 1"
-
-Write the missing one: `Result(Integer, Error)`. The same holds for any class with type parameters.
-
-### "unknown type `…`"
-
-An annotation names a class that does not exist. In 0.9.0 this was accepted and checked nothing. Correct the name. For "any type", write `Dynamic`. ``Unknown superclass `…` `` is the same for the class after which yours is made: correct the name, or your class is compiled as an actor.
-
-### "Class 'json@Ctr' not found"
-
-A class name with a package now means that package's class. In 0.9.0 `json@Ctr` silently meant whatever class was called `Ctr`. The hint names the package the class is from: write that one, or leave the package out.
-
-### "The types of some Erlang functions could not be read"
-
-`beamtalk lint` and `beamtalk type-coverage` now stop when they cannot read these types, most often because `erl` does not start. In 0.9.0 they went on and gave wrong warnings. The message names the program and what it printed. Make `erl` run where you lint (with mise: `mise trust`).
-
-### "Redundant type annotation: `:: Binary`" and "Binary does not understand …"
-
-A binary that an Erlang call returns now has the type `Binary`, not `String | Binary`. Drop an annotation that only said so. To use it as text, decode it first:
+The parent allows only certain symbols, and `Symbol` is any of them. Declare the type that the parent names. `beamtalk new --app` of 0.10.0 and earlier wrote this line, so most applications have it. The same goes for `class supervisionPolicy` of an actor, where the type is `RestartStrategy`:
 
 ```beamtalk
-bytes := (Erlang base64) encode: "abc"
-bytes class                  // => Binary
-bytes asString unwrap        // => "YWJj"
+Actor subclass: UpgradeWorker
+  class supervisionPolicy -> RestartStrategy => #permanent
+
+Supervisor subclass: UpgradeSup
+  strategy -> SupervisionStrategy => #oneForOne
+  childSpecs => #(UpgradeWorker)
+
+UpgradeWorker supervisionPolicy      // => #permanent
 ```
+
+### "Missing required method(s) of …", "`…` does not conform to protocol `…`"
+
+A value without a protocol's methods is now reported in more places:
+
+- the parameter or return type of a method that overrides another: "Return type of 'best' in KidShop is Plain, incompatible with parent's Pricey", "Parameter 1 of 'sell:' in …";
+- a value under a key of a map shape;
+- the value of a method declared `-> P1 & P2`;
+- an argument of an Erlang call whose parameter is a union. There a class that fits no member of the union is reported too.
+
+Add the methods the message names, or correct the declared type.
+
+### "Cannot assign to field '…' inside this block"
+
+In a method of a `TestCase`, some field writes in a block were lost without a word. They no longer compile. These are a block inside an argument, such as `self take: (x ifNotNil: [:e | self.m := 7])`, and a block of `eachWithIndex:` or `do:separatedBy:` that also assigns a local variable. **Your test may have passed without testing what you meant,** so look at what it asserts. Move the assignment to a statement of its own or to a method, or use `do:`.
+
+### "Symbol does not understand '…' (in union …)"
+
+A guard or a `match:` arm that takes one symbol away leaves the others. After `value =:= #none ifTrue: [^0]`, with `value :: Integer | Symbol`, `value` can still be another symbol. Declare the one symbol you use, and the guard removes it:
+
+```beamtalk
+typed Object subclass: UpgradeGuard
+  class next: value :: Integer | #none -> Integer =>
+    value =:= #none ifTrue: [^0]
+    value + 1
+
+UpgradeGuard next: 4                 // => 5
+UpgradeGuard next: #none             // => 0
+```
+
+### "Cons tail of a list literal is #a, not a List"
+
+`#(1 | #a)` and `#(1 | #{#a => 2})` build a list that does not end in a list, and most messages to it fail. For a list of both, write `#(1, #a)`.
 
 ### "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`)
 
-This check is new after 0.10. A class-side `new`, `new:`, `startLink` or `startLink:` creates an ETS table, a port, a link, a monitor or a timer. Nothing changes at run time yet. In a later release constructors run in the process that calls them, and what they create ends with that caller.
+A class-side `new`, `new:`, `startLink` or `startLink:` creates an ETS table, a port, a link, a monitor or a timer, itself or through a helper of the same package. **Nothing changes at run time yet.** In a later release constructors run in the process that calls them, and what they create ends with that caller.
 
 Create the resource in an Actor's `initialize`, which then owns it. If ending with the caller is what you want, put `@expect class_method_process_resource "why"` on the line before the call.
 
 ### "stale @expect …"
 
-The compiler now knows more, and the problem you silenced is no longer reported. Delete the `@expect` line.
+- An `@expect` above a `uses:` line now applies to that line. Before, it was ignored there.
+- One above a class, protocol, type alias or method definition applies to that definition, and no longer to the next top-level statement.
+- The compiler now knows more, and the problem you silenced may no longer be reported.
 
-### "`hash` cannot be defined", "`isNil` cannot be defined", "`class` cannot be defined by a field"
-
-The compiler answers these messages itself, so your method was never used: `hash`, `yourself`, `class`, `respondsTo:`, `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`. Give the method or field another name.
-
-### "Cannot override sealed method …"
-
-This is now checked across files and packages, not only within one file. So is making a subclass of a sealed class. Give your method a name of its own. The most likely case is a `class new` or `class new:` on a `Value`: write `class withDefaults => self new: #{…}` instead.
-
-`isKindOf:` is newly sealed. If a class should answer for "behaves like a Foo", let callers ask `respondsTo:`, or use a protocol.
-
-### "method `new` collides with the `new` function …"
-
-An instance method (or a field) of a `Value` or `Object` class can't be named `new`, `has_method` or `has_method_local`. Rename it. A constructor of your own is a class method with its own name:
-
-```beamtalk
-Value subclass: UpgradePoint
-  field: x :: Integer = 0
-
-  class atOrigin -> UpgradePoint => self new: #{#x => 0}
-
-UpgradePoint atOrigin x      // => 0
-```
-
-### "unknown field `…` on `…`"
-
-`self.name` reads a field, and no class in the chain declares it. Declare the field, or write `self name` if you meant the message.
-
-### "declares return type Self class, but body returns …"
-
-`-> Self class` means the receiver's own class. If the method always answers another class, declare that one: `species -> List class => List`.
-
-### "`…` does not conform to protocol `…`", "Missing required method(s) of …"
-
-A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
-
-### "does not define `class withAll:`, which `Collection` declares abstract"
-
-`collect:`, `select:` and `reject:` on your own `Collection` subclass now answer your class, and need to know how to build it. This is only a warning, but these messages fail at run time until you add it:
-
-```beamtalk
-Collection(E) subclass: UpgradeStack(E)
-  field: items :: List(E) = #()
-
-  class withAll: list :: List(E) -> UpgradeStack(E) => self new: #{#items => list}
-
-  do: block :: Block(E, Object) -> Nil => self.items do: block
-  size -> Integer => self.items size
-  printString -> String => "UpgradeStack({self.items printString})"
-
-stack := UpgradeStack withAll: #(1, 2)
-(stack collect: [:x | x * 2]) printString   // => "UpgradeStack(#(2, 4))"
-```
-
-If the class only needs iteration, make it a `Value` that `uses: Enumerable` and defines `elements`.
-
-### "JsonMappable provides `asJson`, which … would otherwise inherit from Collection"
-
-Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
-
-### "Float does not understand 'isNaN'"
-
-`isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Both messages say what to do.
-
-`classIncludesSelector:`, sent to a metaclass, is removed too. Send `includesSelector:` instead.
-
-### "`x` is assigned in a block passed to `ifTrue:` …"
-
-If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. A literal block with more than one parameter given to `ifNotNil:` is always refused. In the other cases, where the variable belongs to the block itself, there is no message; the wrong block raises an error when it runs, `stateful_block_dispatch` or `arity_mismatch`.
-
-### "Loop condition `c` never sees the new value of `x`"
-
-A condition kept in a variable does not see what the loop body assigns. Write it directly in front of `whileTrue:`. The receiver is also evaluated only once now: for `(gen nextCondition) whileTrue: […]`, write `[(gen nextCondition) value] whileTrue: […]` to evaluate it on every turn.
-
-### Type parameters and aliases
-
-- "type parameter `t` … must start with an uppercase letter": rename it, `Box(T)`.
-- "empty type parameter list": drop the `()`.
-- "type alias `My_type` maps to the same Erlang type name …": rename one of the two aliases.
-- "body returns Number" for `3 + n`: the type of arithmetic now comes from both operands. Declare `n :: Integer`, or the result `-> Number`.
-
-### "expected end of statement, found …"
-
-A method body has something left on a line after a complete statement, such as `a => 1 2`. In the last method of a class, and in a standalone method (`Foo >> a => 1 2`), this was accepted before, and what was left over was not part of the method. Remove what is left over, or put `.` or a new line between two statements.
+Delete the line, or move it to the line before the code it is about.
 
 ### "This project needs a newer Beamtalk than the one running"
 
-`min-beamtalk` in a `beamtalk.toml` is now checked, for dependencies too. The message names the package that asks for it. Update Beamtalk, or use an older version of that package.
+`beamtalk new` now writes `min-beamtalk`, so Beamtalk 0.10 refuses to build a package that 0.11 made. If the package works with an older version, run its tests there and lower the value. The packages you already have are not changed; adding the line is a good idea, and `beamtalk publish` warns if it is missing.
 
 ### "abi_mismatch"
 
-A compiled file from 0.9.0 was loaded. It happens only with `.beam` files that you copied by hand. Compile them again. If the error names a file in your project, run `beamtalk clean --all` and then `beamtalk build`.
+A compiled file from an earlier version was loaded. It happens only with `.beam` files that you copied by hand, or when new code is loaded into a node that still runs the old version. Compile them again. If the error names a file in your project, run `beamtalk clean --all` and then `beamtalk build`.
 
 ## Changes without a message
 
-The compiler can't see these. Search your code for them.
+The compiler can't see these.
 
-### JSON of a Set, Array, Bag or Interval
+### What `beamtalk test` prints
 
-`Json generate:` now writes every collection as an array. Programs that read your JSON see a different shape.
+- **The log of a test is shown only when that test fails,** below the failure. Of the passing tests you see only a count. `--show-logs` shows everything as it is written, as 0.10 did. CI that searches the log for a text needs that option.
+- Classes that run in parallel are listed as they finish, so their order changes from run to run.
+- The hint or the `Reason:` of an error can stand between the `FAIL` line and the first stack frame, and an empty line stands between two failures.
+- In `--format json`, `frames[].function` of a method of a value, `Object` or `TestCase` class starts with `__method_`: `__method_assert:equals:`, where it was `assert:equals:`. `--raw-mfa` shows the same names. Drop the prefix in a script that reads them.
 
-| Value | 0.9 | 0.10 |
-|-------|-----|------|
-| `Set` | `{"elements":[1,2]}` | `[1,2]`, in no promised order |
-| `Array` | `{"data":{"0":3,"1":1}}` | `[3,1]` |
-| `Bag` | `{"counts":{"a":2}}` | `["a","a"]` |
-| `Interval` | `{"from":1,"to":3,"step":1}` | `[1,2,3]` |
+### `x class new` on an abstract class
 
-```beamtalk
-Json generate: #[3, 1]                      // => "[3,1]"
-Json generate: (1 to: 3)                    // => "[1,2,3]"
-```
-
-Code that parses this JSON gets a `List`: send it `asSet`, `asArray` or `asBag`. A `Collection` subclass of your own is written as an array too. To write something else, define `asJson`. A `Dictionary` is still an object.
-
-### A Set has no order
-
-A `Set` happened to answer its elements sorted. Sort where the order matters:
+Sent to an abstract `Value` class, `new` and `new:` by way of its metaclass made an instance. They now raise the error that `x new` raises. Send `new` to a concrete subclass.
 
 ```beamtalk
-#(3, 1, 2) asSet asList sort                // => #(1, 2, 3)
+abstract Value subclass: UpgradeShape
+  area -> Integer => self subclassResponsibility
+
+UpgradeShape class new   // => ERROR: Cannot call 'new' on UpgradeShape
 ```
 
-`Set elements:` and `aSet withElements:` are gone; use `Set withAll:`. `anArray fieldAt: #data` raises; use `asList`.
+### Versions in `[dependencies]`
 
-### `parallelCollect:` of a Dictionary, and `withAll:`
+A registry version now means "at least this version, within the same series". A series is `0.4.x` before 1.0 and `1.x` after. If two packages name different versions of one series, the highest one named is used, where 0.10 gave an error. A project that resolves today gets the same versions, and nothing newer than what somebody names is ever taken. See [Which Version Is Used](beamtalk-packages.md#which-version-is-used).
 
-`parallelCollect:` of a `Dictionary` answered a `List` of the results. It now keeps the keys:
+- If a raised version breaks your project, name the one you want in [`[overrides]`](beamtalk-packages.md#overriding-a-version). Beamtalk 0.10 and older refuse a project with this table.
+- If your project relies on any of this, set `min-beamtalk = "0.11.0"`.
+- **If you publish packages,** a user of your 0.4.0 can now get 0.4.1 without asking for it. A release that can break code needs a new series.
 
-```beamtalk
-#{#a => 1} parallelCollect: [:x | x + 1]    // => #{#a => 2}
-```
+### `beamtalk publish` needs the registry
 
-Send `values` to the result if you want only the results. `Interval withAll:` and `Dictionary withAll:` answered their argument. Now `Interval withAll:` raises, and `Dictionary withAll:` takes a `Dictionary` or key-value pairs.
+It stops when it can't refresh the registry index. It used the cached copy before.
 
-### An inherited keyword constructor answers the subclass
+### `Result tryDo:` in an actor
 
-`Shape` has a field `a`, and `Square` is a subclass. `Square a: 1` answered a `Shape`; it now answers a `Square`. Write `Shape a: 1` where you want a `Shape`.
+When the block fails, its writes to fields are undone, now also if the block assigns a local variable. In 0.10 such writes stayed.
 
-```beamtalk
-Value subclass: UpgradeShape
-  field: a = 0
+### A program that is not found
 
-UpgradeShape subclass: UpgradeSquare
-  field: b = 2
+`Subprocess` and `ReactiveSubprocess` gave the reason `#not_executable` on Linux when a directory in `PATH` could not be entered. It is now `#not_found`, as for any other missing program.
 
-(UpgradeSquare a: 1) class                  // => UpgradeSquare
-(UpgradeSquare a: 1) b                      // => 2
-```
+### Building the IDE image yourself
 
-A default of a field that the constructor is given no longer runs first. You can tell only if that default has a side effect.
-
-### A condition must be `true` or `false`
-
-`detect:`, `detect:ifNone:`, `Array select:` and `Arbitrary filter:` took any other answer for `false`. They now raise a `type_error`. Make the block answer a Boolean:
-
-```beamtalk
-#(nil, 2) detect: [:x | x notNil]           // => 2
-```
-
-### `>` and `<=` of a `Comparable` class
-
-This is only about a class of your own that has `uses: Comparable` and compares with numbers through `lessThanFromNumber:`. If its `<` accepts only its own kind, `aMoney > 5` and `aMoney <= 5` now raise the error of that `<`; in 0.9 they answered. Let `<` accept a number too, or define `>` and `<=` in the class.
-
-### A program that can't be started
-
-`Subprocess open:…` and `ReactiveSubprocess open:…` answered `Result ok:` for a program that does not exist. They now answer a `Result error:`, so check the result:
-
-```beamtalk
-(Subprocess open: "/no/such/program" args: #()) isError   // => true
-```
-
-Sent to a subclass of `Subprocess` that has its own `native:` backing, `open:args:`, `open:args:dir:` and `open:args:env:dir:` now start a plain `Subprocess`. Use `spawnWith:` on such a subclass.
-
-`spawnWith:` of both classes refuses an option it does not know. For `ReactiveSubprocess`, write `#cleanEnv` instead of `#clean_env`.
-
-### `spawn` does not link a `native:` actor
-
-If the process that sent `spawn` or `spawnWith:` ends, a `native:` actor it started now lives on. In 0.9.0 it ended too when the class was named in the send. Put both under a supervisor, or send `close` when you are done. A `Subprocess` started with `open:…` still ends when its opener crashes.
-
-### An actor needs a running runtime
-
-This is only about Erlang or Elixir code that starts a compiled actor itself. If the `beamtalk_runtime` application is not running, the start now fails, with `class_not_found` as the cause in the error; in 0.9.0 the actor ran. Start the runtime first, for example with `application:ensure_all_started(beamtalk_stdlib)`.
-
-### An actor inherits its `supervisionPolicy`
-
-A supervised actor whose superclass declares `class supervisionPolicy => #permanent` or `#transient` is now restarted as that says. In 0.9.0 such an actor stayed down after a crash, because only a policy in the class itself counted. To keep that, declare it in the subclass:
-
-```beamtalk
-Actor subclass: MyPool
-  class supervisionPolicy => #permanent
-
-MyPool subclass: MyScratchPool
-  class supervisionPolicy => #temporary
-```
-
-### Error kinds in your handlers
-
-An `on:do:` handler for the old class or kind no longer catches these:
-
-| What happens | 0.9 | 0.10 |
-|--------------|-----|------|
-| `nil ++ "a"`, `nil % 2`, `2.5 % 2`, `nil ** 2`, `42 >> #foo` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
-| `"12a" asInteger`, `asFloat` or `asIntegerRadix:`: the text is no number | `argument_error` (a `RuntimeError`) | `parse_error` (an `Error`) |
-| `asIntegerRadix:` with a radix outside 2 to 36 | `argument_error` (a `RuntimeError`) | `invalid_argument` (an `Error`) |
-| A block with too few parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
-| A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
-| A `throw` or an exit in a class method, sent to a class held in a variable or with `perform:` | `RuntimeError` | `ThrowError`, `ExitError` |
-| Bad options for `Subprocess spawnWith:` or `open:…` | `instantiation_error` | `argument_error` or `type_error` |
-| An unknown field in something that an actor's own `initialize` creates, such as `aClass new: #{…}` | `unknown_field` | `InstantiationError`, with the first error as its `reason` |
-| A `native:` actor whose `init/1` stops with a Beamtalk error, started with `spawnAs:` or `spawnWith:as:` | the child's own error | `InstantiationError`, with that error as its `reason` |
-| The same, or a `native:` child that refuses its options, such as a `Subprocess` without a program, started with `DynamicSupervisor startChild:name:` | the child's own error | `child_start_failed`, with that error as its `reason` |
-| A pool child that fails in one of these two ways, as the `reason` of the `SupervisionChildCrashed` announcement | the kind of the child's error | `initialize_failed` |
-
-`5 % 2.5` still raises a `type_error`, with a text that names the argument. Convert it first:
-
-```beamtalk
-5 % 2.5                                     // => ERROR: expects Integer, got Float
-5 % 2.5 truncated                           // => 1
-```
-
-`JsonMapping` refuses an entry with a key other than `#field`, `#key` and `#using`, with an `argument_error`. `File listDirectory:` answers a `Result error:` if a name in the directory is not valid UTF-8; it left such names out before.
-
-### `Future` is gone
-
-Sends to actors are not affected; they already waited for the answer in 0.9. This is only about code that used futures through Erlang. Search for `beamtalk_future`, `async_send`, `future_not_awaited` and `future_expired`.
-
-- To run work side by side and wait for all of it, use `Parallel`. Each block gives a `Result`:
-
-  ```beamtalk
-  (Parallel all: #([1 + 1], [2 + 2])) collect: [:r | r value]   // => #(2, 4)
-  ```
-
-- To send a request, go on working and get the answer later, use a [`PendingCall`](beamtalk-language-features.md#pending-calls-pendingcall) in a `Server`.
-- To send without wanting an answer, use a cast: `worker refresh!`.
-- Remove `on:do:` handlers for `#future_not_awaited` and `#future_expired`. Nothing raises them now.
-
-### Class names and `renameTo:`
-
-In a source file, `x class == Foo` answers `false` where no class `Foo` exists, with no error. (The prompt still raises one.) Messages to `Foo` still raise `class_not_found`. Look for the warning ``Unresolved class `Foo` ``. After `Foo renameTo: #Bar`, a variable that holds the class as `Foo` raises `class_not_found` too; `Foo liveName` answers `nil`.
-
-### Output and text
-
-- Output to a pipe or a file is UTF-8. Remove any conversion from Latin-1.
-- `beamtalk run Class selector`, escripts and a release's `eval` write log events of `warning` and above to stderr. `beamtalk test` shows those of a test that fails, and all of them with `--show-logs`.
-- `"1,5" asFloat` raises an error; it answered `1.5`. Write `"1.5"`.
-- `DateTime now asString` has milliseconds: `…T10:15:30.123Z`.
-- `OS run:` runs the whole command line. It ran only the first command.
-- `File deleteAll: "link/"` is refused for a symbolic link. Write `"link"`.
-
-### At the prompt
-
-An expression in front of a class or method definition in the same text is an error, and nothing runs. Evaluate the two one after the other.
-
-### A package without `src/`
-
-Its `test/` folder is no longer source. Move helper classes that your tests use to `test/fixtures/`.
+`docker build` of the LiveView IDE needs `--build-arg VERSION=<version>`.
 
 ## Releases
 
 An upgrade is a restart. A running node refuses modules of another version, so don't load new code into it.
 
-1. Build with 0.10, and compare with the release that runs now:
+1. Build with 0.11, and compare with the release that runs now:
 
    ```bash
    beamtalk release --upgrade-from /path/to/orders-1.3.0
    ```
 
-   The report has a warning for every class that its `module_abi` changed. That is expected here. Look for errors.
-2. Stop the old release and start the new one. **Stop it with the `bin/<name> stop` of the new release,** as the same user and with the same cookie. The `stop` of a 0.9.0 release can return before the node has ended, and the new one then fails to start with `the name … seems to be in use by another Erlang node`.
-3. systemd and containers wait for the process themselves, so nothing changes there.
+   The report has a warning for every class that its `module_abi` changed from 7 to 9. That is expected here. Look for errors.
+2. Stop the old release with its `bin/<name> stop`, and start the new one.
 
 See [Deploying](development/deploying.md) for the rest.
 
-**Stored data.** `Binary deserialize:` reads what 0.9.0 wrote with `Binary serialize:`, and Beamtalk messages between nodes are converted too. A `Set` needs care if you read it with Erlang's `binary_to_term`, or if your own Erlang code receives it from a node that still runs 0.9.0. If it has more than 32 elements, or both `1` and `1.0`, it answers every message correctly, but it may not be the same (`=:=`) as that `Set` built new. A `Dictionary` with it as a key then does not find it. Convert it with `Set withAll: old asList`.
+**The output of `bin/<name> rpc` has more lines.** It now prints the `Transcript` lines of the entry and of the processes it starts, before the result. A script that reads the result from it has to skip them.
 
-The other way round does not work for files. 0.9.0 cannot use a `Set` with more than 32 elements that 0.10 wrote with `Binary serialize:`: `includes:` answers `false` and `size` raises an error. Keep a copy of your data files if you may have to go back.
+**`Transcript` output is no longer dropped** in a node whose log level is above `notice`, for example with `logger_level` `warning` in `sys.config`. Expect more output there.
 
-If you kept the output of `bin/<name> rpc` or `remote_console` calls, look through it: up to 0.9.0 a crash report there could show values of `class secretState`.
+**Stored data** needs nothing: 0.10 and 0.11 read what the other wrote with `Binary serialize:`.
 
 ## Your own Erlang code
 
-- **A class object is `{'$beamtalk_class', Name}`,** and a metaclass `{'$beamtalk_metaclass', Name}`. Both had a pid as a third element. A clause that matches the old tuple is skipped silently, so search your `.erl` files for `$beamtalk_class`. `beamtalk build` and `beamtalk check` warn about such tuples in the package's `native/*.erl`.
-- **A class has no process.** You can't `link` or monitor one. Subscribe to `ClassLoaded` and `ClassRemoved` on `SystemAnnouncer current`, and send to a class with `beamtalk_native_api`.
-- **`binary_to_term` of data that holds a `Set` with more than 32 elements, or with both `1` and `1.0`:** call `beamtalk_set:upgrade/1` on the result.
-- **Rejecting options in the `init/1` of a `native:` actor:** mark the error with `beamtalk_error:as_config_rejection/1`. Otherwise the caller gets an `InstantiationError`.
-- `beamtalk_actor_sup` and `beamtalk_subprocess_sup` are gone. They never had children.
+**Don't call the functions of a compiled module for a method.** In the module of a value or `Object` class, the function for the method `x` was called `x`, so `'bt@app@point':x(P)` worked. It has another name now. Send the message instead:
+
+```erlang
+beamtalk_native_api:send(P, x, [])
+```
+
+`new` and `spawn` of a module are unchanged. Search your `.erl` files for `'bt@`.
 
 ## Changes that need nothing from you
 
-These are listed as breaking in the changelog, but source code is not affected:
-
-- `perform:` on an actor answers the same as the direct send for `class`, `isNil`, `=:=` and the like.
-- The error of a failed `spawnWith:` of a `native:` actor says why in its hint.
+- `new`, `has_method` and `has_method_local` are allowed again as names of an instance method or a field. 0.10 refused them.
+- An `x := x + 1` with no earlier `x` is reported as `Undefined variable` by `beamtalk check` too. The build failed before as well.
+- `pkg@Name subclass: Kid` is refused when the class `Name` is not from `pkg`, also for a class that was defined only at the prompt.

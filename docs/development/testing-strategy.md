@@ -2863,7 +2863,7 @@ Generated programs that end and touch nothing outside themselves run as methods 
 
    ```bash
    CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build
-   python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 5000 --seed $(date +%Y%m%d)0000
+   python3 scripts/dev/random-programs/run.py --bt "$PWD"/target/debug/beamtalk --count 5000 --seed $(date +%Y%m%d)0000
    ```
 
 2. Pass: the last lines say `0 programs differ, 0 results are missing`. Rejections that [`known.txt`](../../scripts/dev/random-programs/known.txt) lists are counted under `known` with their issue. The file never excuses a wrong result.
