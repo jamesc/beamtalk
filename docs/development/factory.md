@@ -32,7 +32,7 @@ request.
 - **After three times in a row** without green, or 72 hours without a result, the task is held. `factory retry <task>`
   looks again.
 - **You can merge or close it at any time.** If you merge while the service waits, the task ends. If you close it, the
-  task is held. The factory never merges.
+  task is held, or at `ship` it asks you how it goes on. The factory never merges.
 - **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
   the task is held.
 
