@@ -69,7 +69,6 @@ module loading to beamtalk_repl_loader.
     with_changelog_warnings/1,
     announce_binding_changed/2,
     rebuild_bindings_from_steps/3,
-    cleanup_module/1,
     strip_internal_bindings/1,
     inject_output/3,
     handle_class_definition/6,
@@ -182,8 +181,15 @@ with_changelog_warnings(Fun) ->
 -spec do_eval_expression(eval_mode(), string(), beamtalk_repl_state:state(), pid() | undefined) ->
     eval_result().
 do_eval_expression(Mode, Expression, State, Subscriber) ->
-    Counter = beamtalk_repl_state:get_eval_counter(State),
-    ModuleName = beamtalk_module_name:repl_eval_module(Counter),
+    beamtalk_eval_module_pool:with_name(fun(ModuleName) ->
+        do_eval_expression(Mode, Expression, ModuleName, State, Subscriber)
+    end).
+
+-spec do_eval_expression(
+    eval_mode(), string(), atom(), beamtalk_repl_state:state(), pid() | undefined
+) ->
+    eval_result().
+do_eval_expression(Mode, Expression, ModuleName, State, Subscriber) ->
     NewState = beamtalk_repl_state:increment_eval_counter(State),
 
     SessionBindings = beamtalk_repl_state:get_bindings(State),
@@ -230,7 +236,7 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
         {ok, type_alias_definition, AliasInfo, Warnings} ->
             as_mode(Mode, Expression, handle_type_alias_definition(AliasInfo, Warnings, NewState));
         {ok, Binary, ExprInfo, Warnings} ->
-            case code:load_binary(ModuleName, "", Binary) of
+            case beamtalk_eval_module_pool:load(ModuleName, Binary) of
                 {module, ModuleName} ->
                     log_lost_bindings(
                         Expression,
@@ -862,8 +868,8 @@ Evaluate `Source` (a Beamtalk expression) with `self` bound to `Self`, returning
 Stateless evaluate-in-context for the Inspector's value `evaluate:`: the
 expression is compiled with `self` as a known free variable (resolved from the
 bindings map in REPL codegen) and evaluated in this worker with
-`#{self => Self}` as the only binding. No session state is touched, no workspace
-bindings are merged, and the eval module is purged afterwards. Compile and runtime
+`#{self => Self}` as the only binding. No session state is touched and no workspace
+bindings are merged. Compile and runtime
 failures are returned as structured `#beamtalk_error{}` — never raised — so the
 Inspector lifts them to a `Result error:` at the FFI boundary. The one exception
 is a `$bt_nlr` throw (a `^` from a block captured elsewhere): control flow, not a
@@ -885,11 +891,14 @@ eval_with_self(Self, Source) ->
 -spec do_eval_with_self(term(), binary() | string()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 do_eval_with_self(Self, Source) ->
+    beamtalk_eval_module_pool:with_name(fun(ModuleName) ->
+        do_eval_with_self(Self, Source, ModuleName)
+    end).
+
+-spec do_eval_with_self(term(), binary() | string(), atom()) ->
+    {ok, term()} | {error, #beamtalk_error{}}.
+do_eval_with_self(Self, Source, ModuleName) ->
     SourceStr = unicode:characters_to_list(Source),
-    %% Reuse a per-process module name (minted once, cached in the process
-    %% dictionary) instead of a fresh atom per call, so a hot `evaluate:` loop in
-    %% one process cannot exhaust the never-reclaimed atom table.
-    ModuleName = eval_module_name(),
     Bindings = #{self => Self},
     %% Use the no-registration variant — every definition-shaped
     %% result below is rejected immediately via eval_not_an_expression_error/0,
@@ -933,25 +942,17 @@ eval_not_an_expression_error() ->
             <<"evaluate: expects an expression, not a class/method definition">>
         )}.
 
-%% Load the compiled eval module, run its `eval/1` with the self-binding, and
-%% purge it. Any throw/error/exit is captured into a structured error so the
+%% Load the compiled eval module and run its `eval/1` with the self-binding.
+%% Any throw/error/exit is captured into a structured error so the
 %% Inspector never sees a raise, except a `$bt_nlr` throw (a `^` from a captured
 %% block), which is re-raised to its home frame (BT-3735).
 -spec run_self_eval_module(atom(), binary(), map()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 run_self_eval_module(ModuleName, Binary, Bindings) ->
-    %% Fully unload any module left in this process's recycled eval slot before
-    %% loading the new one, so a prior call's code never lingers.
-    purge_eval_module(ModuleName),
-    case code:load_binary(ModuleName, "", Binary) of
+    case beamtalk_eval_module_pool:load(ModuleName, Binary) of
         {module, ModuleName} ->
             try
-                %% A `^` (`$bt_nlr`) unwinding out of a block run here is
-                %% re-raised below to its home frame (BT-3735).
                 {Value, _UpdatedBindings} = beamtalk_eval_bindings:eval(ModuleName, Bindings),
-                %% BT-5019: a block in the result is a value the caller
-                %% may call later, so its module must stay loaded.
-                ok = retain_eval_module_if_referenced(ModuleName, Value),
                 {ok, Value}
             catch
                 %% BT-3735: a `^` out of a captured block is control flow aimed at
@@ -964,123 +965,10 @@ run_self_eval_module(ModuleName, Binary, Bindings) ->
                 Class:Reason:Stacktrace ->
                     ExObj = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stacktrace),
                     {error, beamtalk_repl_errors:ensure_structured_error(ExObj)}
-            after
-                %% The module name is private to this process (never shared with
-                %% an actor). Unless the result holds a block of it (retained
-                %% above), unload it, without killing any process that is still
-                %% running its code (BT-5019).
-                release_eval_module(ModuleName)
             end;
         {error, LoadReason} ->
             {error, eval_with_self_error({load_error, LoadReason})}
     end.
-
-%% The per-process module name for stateless `evaluate:` compilation. Minted once
-%% per process and cached in the process dictionary so repeated `evaluate:` calls
-%% (e.g. a tight loop in one worker) reuse a single atom rather than leaking one
-%% never-reclaimed atom per call. The name is private to the calling process, so
-%% recycling it is race-free: only sequential same-process calls share it, and no
-%% other process can be executing its code when it is purged.
--spec eval_module_name() -> atom().
-eval_module_name() ->
-    case get('$beamtalk_inspector_eval_module') of
-        undefined ->
-            Unique = erlang:unique_integer([positive]),
-            ModuleName = beamtalk_module_name:inspector_eval_module(Unique),
-            put('$beamtalk_inspector_eval_module', ModuleName),
-            ModuleName;
-        ModuleName ->
-            ModuleName
-    end.
-
-%% Fully unload a transient `evaluate:` module. `code:delete/1` moves the current
-%% code to old; `code:purge/1` then reclaims it. The order matters: `purge` before
-%% `delete` is a no-op for a module with no *old* code, so a freshly loaded module
-%% would otherwise stay resident forever. Only for the recycled slot at the start
-%% of a call, where nothing can still reference the module (see
-%% `release_eval_module/1` for the after-eval path).
--spec purge_eval_module(atom()) -> ok.
-purge_eval_module(ModuleName) ->
-    code:delete(ModuleName),
-    code:purge(ModuleName),
-    ok.
-
-%% BT-5019: a block (fun) of the eval module in the `evaluate:` result is held
-%% by the caller and `check_process_code/2` cannot see fun holders, so deleting
-%% and purging the module would turn the block into a `badfun`. Keep the module
-%% loaded and retire this process's cached module name so the next `evaluate:`
-%% loads a fresh module instead of replacing this one.
-%%
-%% Only the returned value is inspected: a block that escapes some other way
-%% (stored in an actor's state or an ETS table, say) is not detected and can
-%% still hit `badfun` once its module is purged. `evaluate:` is documented as
-%% values-only, so this is the supported boundary.
-%%
-%% The retained module is never released automatically: nothing can tell when
-%% the last holder of the block is gone (the same trade-off `cleanup_module/1`
-%% makes for REPL eval modules). It costs one module and one atom per
-%% `evaluate:` call that returns a block. BT-5084 item 12: accepted as is. Any
-%% bound (a cap, a sweep) would turn a block a caller still holds into a
-%% `badfun`, which is worse than the retained module; a leak-free fix needs a
-%% way to know when the last holder is gone, which the VM does not give us.
--spec retain_eval_module_if_referenced(atom(), term()) -> ok.
-retain_eval_module_if_referenced(ModuleName, Value) ->
-    case holds_fun_of(Value, ModuleName) of
-        true -> erase('$beamtalk_inspector_eval_module');
-        false -> ok
-    end,
-    ok.
-
-%% Unload the eval module after a call unless `retain_eval_module_if_referenced/2`
-%% retired it. Never kills a process: when one still runs the module's code
-%% (e.g. spawned from the evaluated source) the old code stays until a later
-%% call finds it unused, and this process moves to a fresh module name.
--spec release_eval_module(atom()) -> ok.
-release_eval_module(ModuleName) ->
-    PendingKey = '$beamtalk_inspector_eval_pending',
-    Pending = [M || M <- get_list(PendingKey), not code:soft_purge(M)],
-    case get('$beamtalk_inspector_eval_module') of
-        ModuleName ->
-            code:delete(ModuleName),
-            case code:soft_purge(ModuleName) of
-                true ->
-                    put(PendingKey, Pending);
-                false ->
-                    erase('$beamtalk_inspector_eval_module'),
-                    put(PendingKey, [ModuleName | Pending])
-            end;
-        _Retired ->
-            put(PendingKey, Pending)
-    end,
-    ok.
-
--spec get_list(term()) -> [atom()].
-get_list(Key) ->
-    case get(Key) of
-        undefined -> [];
-        L -> L
-    end.
-
-%% Does `Term` contain a fun defined in `Module`, directly or captured in the
-%% environment of another fun?
--spec holds_fun_of(term(), atom()) -> boolean().
-holds_fun_of(F, Module) when is_function(F) ->
-    case erlang:fun_info(F, module) of
-        {module, Module} ->
-            true;
-        _ ->
-            %% A closure from another module may capture one of ours.
-            {env, Env} = erlang:fun_info(F, env),
-            holds_fun_of(Env, Module)
-    end;
-holds_fun_of([H | T], Module) ->
-    holds_fun_of(H, Module) orelse holds_fun_of(T, Module);
-holds_fun_of(T, Module) when is_tuple(T) ->
-    holds_fun_of(tuple_to_list(T), Module);
-holds_fun_of(M, Module) when is_map(M) ->
-    holds_fun_of(maps:to_list(M), Module);
-holds_fun_of(_, _) ->
-    false.
 
 %% Wrap a compile/load failure from `eval_with_self/2` as a structured error.
 -spec eval_with_self_error(term()) -> #beamtalk_error{}.
@@ -1413,7 +1301,7 @@ handle_class_definition(
             {ok, ClassName, <<>>, Warnings, NewState2};
         {ok, _ClassName, {trailing, TrailingModName, TrailingBinary}, NewState2} ->
             %% Eval trailing expressions after class load
-            case code:load_binary(TrailingModName, "", TrailingBinary) of
+            case beamtalk_eval_module_pool:load(TrailingModName, TrailingBinary) of
                 {module, TrailingModName} ->
                     %% The trailing statements' facts come with the class compile.
                     #{step_assignments := TrailingAssignments, step_classes := TrailingClasses} =
@@ -1527,7 +1415,7 @@ handle_protocol_definition(ProtocolInfo, Warnings, Expression, State) ->
             {error, Err, <<>>, Warnings, ErrState}
     end.
 
--doc "Evaluate a loaded module: capture IO, execute, process result, cleanup.".
+-doc "Evaluate a loaded module: capture IO, execute, process result.".
 -spec eval_loaded_module(
     atom(),
     statements(),
@@ -1559,8 +1447,6 @@ eval_loaded_module(
                 CaughtBindings = Bindings#{'_error' => CaughtExObj},
                 CaughtState = beamtalk_repl_state:set_bindings(CaughtBindings, State),
                 {error, {eval_error, CaughtClass, CaughtExObj}, CaughtState}
-        after
-            cleanup_module(ModuleName)
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
     apply_output_limit(inject_output(EvalResult, Output, Warnings), Bindings, State).
@@ -1783,27 +1669,6 @@ announce_binding_changed(VarName, Value, SessionId) ->
     beamtalk_announcements:system_announce_safe('BindingChanged', #{
         name => VarName, value => Value, sessionId => SessionId
     }).
-
--doc """
-Release an eval module's old code if nothing runs it (BT-4945, ADR 0150).
-
-Asks the code server instead of enumerating actors: `code:soft_purge/1`
-removes old code only if no process still runs it, and never kills anyone.
-Returns `purged` or `retained` (old code is still referenced and stays).
-
-The module is deliberately NOT `code:delete/1`d. `check_process_code/2` (and
-so `soft_purge/1`) sees processes *running* the module but not processes that
-merely hold one of its funs (verified on OTP 28): deleting and purging would
-leave a block stored in a REPL binding or an actor with a `badfun`. The module
-therefore stays loaded, which is what happened before this change (see
-`beamtalk_repl_eval_tests`, "cleanup_module tests").
-""".
--spec cleanup_module(atom()) -> purged | retained.
-cleanup_module(ModuleName) ->
-    case code:soft_purge(ModuleName) of
-        true -> purged;
-        false -> retained
-    end.
 
 -doc """
 Rebuild bindings from trace steps.
