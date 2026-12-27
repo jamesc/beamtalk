@@ -309,6 +309,41 @@ for no_links in "" 1; do
     check "an update killed at any of $cuts points among the programs can be rolled back${no_links:+ (no hard links)}" $?
 done
 
+# 4g. Windows refuses to replace a program that runs, but lets it be renamed. The
+# functions of the swap run here with a stand-in for its uname and for such an mv:
+# the new beamtalk-exec comes in all the same, and a failure after that, or of the
+# last rename itself, brings the old one back.
+mkdir -p "$T/busybin"
+printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$T/busybin/uname"
+cat > "$T/busybin/mv" <<'FAKEBUSY'
+#!/bin/sh
+case "$*" in
+    -f\ *) shift
+        if [ -e "$2" ]; then echo "refused $2" >> "$BUSY_LOG"; exit 1; fi
+        case "$1" in */"${FAIL_UNIT:-none}") exit 1 ;; esac ;;
+esac
+exec /bin/mv "$@"
+FAKEBUSY
+chmod +x "$T/busybin/"*
+{
+    echo 'set -eu; UNIT_N=0'
+    for f in rollback_swap move_over install_unit; do sed -n "/^$f() {/,/^}/p" "$SCRIPT"; done
+    echo 'install_unit "$STAGE/beamtalk-exec" "$PREFIX/bin/beamtalk-exec"'
+    echo 'install_unit "$STAGE/beamtalk-lsp" "$PREFIX/bin/beamtalk-lsp"'
+} > "$T/swap.sh"
+for unit in "" beamtalk-exec beamtalk-lsp; do
+    P="$T/p4g-$unit"; want=newexec; want_rc=0; result="the new one comes in"
+    [ -z "$unit" ] || { want=oldexec; want_rc=1; result="the old one is back after a failure at $unit"; }
+    mkdir -p "$P/bin" "$P/stage" "$P/.beamtalk-old.x"
+    echo oldexec > "$P/bin/beamtalk-exec"
+    echo newexec > "$P/stage/beamtalk-exec"
+    echo newlsp > "$P/stage/beamtalk-lsp"
+    PATH="$T/busybin:$PATH" BUSY_LOG="$P/refused" FAIL_UNIT="${unit:+stage/$unit}" \
+        PREFIX="$P" STAGE="$P/stage" OLD="$P/.beamtalk-old.x" sh "$T/swap.sh" >"$T/out" 2>&1; rc=$?
+    [ $rc -eq $want_rc ] && [ "$(cat "$P/bin/beamtalk-exec")" = $want ] && [ -s "$P/refused" ]
+    check "a running program on Windows: $result" $?
+done
+
 # 4d. a directory where a binary should go fails before anything is changed
 P="$T/p4d"
 mkdir -p "$P/bin/beamtalk" "$P/lib/beamtalk"
