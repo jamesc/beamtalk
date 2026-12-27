@@ -19,11 +19,13 @@ If the task names an issue (`BT-1234`), read it with the `linear` tools: the des
 comments, its relations and its links. A later comment can replace what the description says.
 Search Linear for other issues about the same thing. If the task is only a text, take that.
 
-Another worker writes to Linear after you, and sees only what you say. Propose for the issue:
+The service writes to Linear after you, and only what is in the block that your task describes. Say outside of
+it why. The issue is the one that this task is to do. If the text only mentions one, as in "Follow-up to
+BT-5", the task has none. Propose for the issue:
 
-- **Status:** the one it has, and In Progress if the work goes on.
-- **Labels:** all it has and all it should have. `docs/agents/expanded.md`, "Work Tracking", lists them:
-  one each for state, area, type and size. Keep one that fits, and any that isn't in those lists.
+- **Status:** In Progress if the work goes on.
+- **Labels:** `docs/agents/expanded.md`, "Work Tracking", lists them: one each for state, area, type and size.
+  Name only what is missing, and the wrong one that it replaces. Leave one that fits, and any that isn't in those lists.
 - **Duplicate:** only if the other issue asks for the same, so that doing one does all of both. One that
   is only related, or smaller, is none: name it. A larger one that covers this one is none either, but the
   owner has to say whether to go on: say so. Give the number and title of both, why they are

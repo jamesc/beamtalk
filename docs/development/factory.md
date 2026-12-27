@@ -6,14 +6,15 @@ repository:
 
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
-| triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
+| triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
+| build | the service, coder, then the service | The plan becomes a comment on the issue. The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
-| ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
+| ship | foreman, then the service | Says what the pull request changes and what was checked. Then the service waits for the merge | always: you merge it, or say what has to change |
 
 What verify or you want changed becomes another commit on the same pull request. At `ship` it was green a
-moment ago: merge it and say so, and the task ends. Or say what has to change, and the task goes back to build.
+moment ago. Merge it, and the task ends by itself within about a minute. Or say what has to change, and the task goes
+back to build. If you close the pull request without merging it, the task says so and asks how it goes on.
 
 **Green** means that the required checks have passed, no review thread is open, no review asks for changes,
 and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
@@ -31,7 +32,7 @@ request.
 - **After three times in a row** without green, or 72 hours without a result, the task is held. `factory retry <task>`
   looks again.
 - **You can merge or close it at any time.** If you merge while the service waits, the task ends. If you close it, the
-  task is held. The factory never merges.
+  task is held, or at `ship` it asks you how it goes on. The factory never merges.
 - **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
   the task is held.
 
@@ -55,9 +56,16 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 **Duplicates:** triage shows you both issues and why it takes them for the same. Only if you say yes is
 this one marked as a duplicate of the other, which moves it to Linear's status Duplicate, and the task
 ends. You can undo that in Linear. If you say no, the work goes on with what you said. The factory closes
-an issue for no other reason. If Linear refuses a change, the task goes on, and
-triage's output says what was not changed. If Linear can't be reached at all, or refuses the key, the task
-[is held](#if-a-task-is-held).
+an issue for no other reason. Only `yes`, `approved` or the button counts as a yes; after something like "ok" it asks again.
+
+**What is written to Linear, the service writes itself**, with no agent: the status, the labels, a duplicate, and one
+comment with the plan word for word and what you decided about it. The comment changes if the task is planned again, and a new
+pull request links to it. The triager only proposes the status and the labels, in a fixed form, and only for a
+`BT` issue that the text of the task names. If the text just mentions one ("Follow-up to BT-5"), nothing is written to it, and
+the plan isn't either. If you change the status or the labels after the triager looked, yours stay. The title, the
+description, closed issues and other issues are never changed. If Linear
+refuses or can't be reached, the task goes on. What was written and what was not is on the task's page and in `factory status`.
+If you delete the comment, the task doesn't write it again.
 
 ## Before you start: what can go wrong
 
@@ -70,11 +78,9 @@ triage's output says what was not changed. If Linear can't be reached at all, or
   a command that would write one is refused, also a listed `git log`, `git diff` or `git show` with
   `--output`. That too prevents accidents and is no sandbox, and such an agent can read whatever your
   user can. Triager and planner read issues: don't start a task on an issue with text you don't trust.
-- **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets
-  the task, what triage proposed and what you said. It also looks up the issue to change it, so text in
-  there can reach it, directly or through triage. That it changes only the status, the labels and the duplicate,
-  and only on the task's issue, is an instruction and no guarantee: the tool can change other fields and
-  other issues, too. The key sets the limit, so give it as little as step 4 says.
+- **No agent is given the key that can write to Linear.** Only the service has it, and it can only do what is said
+  above. But text in an issue can reach the triager and the planner, and with that the labels that are proposed and the
+  plan in the comment. In the comment nobody is mentioned, and the secrets that the service knows are masked.
 - **Workspaces compile as CI does**, without cargo's incremental compilation. `scripts/setup-workspace.sh`,
   which runs when a workspace is made, writes that into a `.cargo/config.toml` next to each clone, so your own checkouts keep yours. With incremental
   compilation, a build after a merge of `main` ended with a linker error on macOS (`Undefined symbols`, names like
@@ -98,8 +104,8 @@ triage's output says what was not changed. If Linear can't be reached at all, or
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#135](https://github.com/jamesc/beamtalk-factory/pull/135), for the checks before the coder
-   starts: an older one refuses this definition, or if it is running, goes on with the one it had. The machine
+   has to include [#154](https://github.com/jamesc/beamtalk-factory/pull/154), with which the service writes to
+   Linear: an older one refuses this definition, or if it is running, goes on with the one it had. The machine
    also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
@@ -131,12 +137,11 @@ triage's output says what was not changed. If Linear can't be reached at all, or
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
-   - Linear, for writing: a second one with only `Create and update issues`, limited to the team `BT`.
-     Only the clerk gets it. Both are made in Linear under Settings, Account, Security & Access
-     ([Linear's page](https://linear.app/docs/api-and-webhooks)). The clerk also has to look up the
-     issue's internal number, and nobody has tried yet whether a key with that one permission may. If
-     Linear refuses the clerk, make a key that has `Read` as well.
-     Without this key a task fails as soon as triage has something to write.
+   - Linear, for writing: a second one with `Read` and `Write`, limited to the team `BT`. Only the service gets it.
+     It reads the issue before it changes anything. A key that can only create or update issues is too little, as there is
+     the comment as well. Both are made in Linear under Settings, Account, Security & Access
+     ([Linear's page](https://linear.app/docs/api-and-webhooks)). Without this key the task goes on and says
+     that nothing was written.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
      and `Pull requests`, and with read access to `Actions` and `Commit statuses`, that ends after some
      days. Only the service gets it.
@@ -183,7 +188,7 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
   broken, mend it. If `main` is broken, wait for its fix and merge it as below. Then `factory retry <task>`
   runs all three again, and the coder starts once they pass.
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
-  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`, the clerk `LINEAR_WRITE_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
+  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
   service and start it with the right one; the task then goes on by itself. This needs a beamtalk-factory with
   [#117](https://github.com/jamesc/beamtalk-factory/pull/117); an older one lets the agent go on without Linear.
 - **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
@@ -229,6 +234,13 @@ In this order, as a new definition can need a newer factory:
 
    The service reads that file only when it starts, so restart it if you changed something.
 
+**From a definition whose clerk was an agent** to this one, once: update the factory first, as above. The old definition and
+open tasks go on with it. Then stop the service. Pull the definition, and in your permissions take out `clerk` below `workers`
+and take over `issues` from the example. Start the service with the new key as `LINEAR_WRITE_KEY`. Do both together: the new definition
+is refused without `issues`, and the old one with it, as no agent may have that key. The message says which of the two files is older.
+`factory check` then tries the key: it only reads, so whether the key may write shows with the first task. Open tasks keep
+their stages. One that has yet to write to Linear writes nothing there and says so, and at `ship` it waits for your answer as before.
+
 **To restart**, enter `beamtalk workspace stop` in the directory of beamtalk-factory, best while no agent is working, and
 then `beamtalk run .` with the same variables and keys. In a new terminal that means the `read` lines of step 4
 and the `export` lines of step 5 again. Open tasks go on.
@@ -242,16 +254,15 @@ and the `export` lines of step 5 again. Open tasks go on.
 - **Notice a conflict after `verify`.** At `ship` nobody looks any more. If there is one by then, answer that it has
   to be solved: the coder gets `main` after the next look at the pull request.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
-- **Do more in Linear** than triage does. An issue gets no comments, and nothing sets it back if you drop
-  the task after triage.
+- **Do more in Linear** than said above. Nothing sets the issue back if you drop the task after triage, and what could not be
+  written isn't tried again later, but the comment is if the work comes back to build.
 - **See open pull requests** that the issue doesn't link to.
 - **Start by itself.** You start each task.
 
 The whole way through the stages was only tried with a stand-in for the agents. Real agents have read an issue
-in Linear, planned and coded, but not got to a pull request yet, and the clerk hasn't changed an issue. So stay
-close to the first tasks, and look in `factory status` for what was refused. Look there first if nothing changes
-in Linear: its documentation doesn't name the tools of its MCP server, so they can get other names than those in
-the permissions. Then put the refused name in your permissions, and restart the service.
+in Linear, planned and coded, but not got to a pull request yet. The service has never written to the real Linear, and
+no task has ended by a real merge: both were only tried with stand-ins. So stay close to the first tasks, and look in
+`factory status` for what was refused or not written.
 
 ## Change it
 

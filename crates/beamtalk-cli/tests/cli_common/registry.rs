@@ -69,12 +69,18 @@ impl Registry {
         file: &str,
         source: &str,
     ) {
+        self.publish_files(name, version, deps, &[(file, source)]);
+    }
+
+    /// Like [`Self::publish_source`], for a package of several files.
+    pub fn publish_files(&mut self, name: &str, version: &str, deps: &str, files: &[(&str, &str)]) {
         let package = self.dir.path().join(name);
         if !package.exists() {
             self.init_repository(name);
         }
         let manifest = super::manifest(name, &format!("[dependencies]\n{deps}\n"));
-        super::write_files(&package, &[("beamtalk.toml", &manifest), (file, source)]);
+        super::write_files(&package, &[("beamtalk.toml", &manifest)]);
+        super::write_files(&package, files);
         set_version(&package, version);
         commit(&package, version);
         super::git(&package, &["tag", &format!("v{version}")]);
