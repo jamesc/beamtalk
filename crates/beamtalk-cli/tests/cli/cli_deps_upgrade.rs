@@ -77,6 +77,27 @@ fn upgrade_reports_and_writes_the_newest_versions_that_fit() {
     assert!(stdout.contains("Nothing to upgrade."), "{stdout}");
 }
 
+/// With `safe.bareRepository=explicit` git refuses a bare repository that it
+/// finds by itself, as the ones are that hold the fetched releases.
+#[test]
+fn upgrade_works_where_git_wants_bare_repositories_named() {
+    let registry = registry();
+    let project = registry.project(PINS);
+
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.bareRepository")
+        .env("GIT_CONFIG_VALUE_0", "explicit")
+        .args(["deps", "upgrade", "--dry-run"])
+        .output()
+        .expect("run beamtalk");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("0.3.6 -> 0.4.0"), "{stdout}");
+}
+
 #[test]
 fn json_is_one_array_on_stdout_with_a_fixed_shape() {
     let registry = registry();
