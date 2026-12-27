@@ -1,0 +1,247 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.AgentTest do
+  @moduledoc """
+  The agent's side of the panel in `/next` (BT-7277), against a conversation that this
+  test plays. The real one is in `BtAttach.Agent.ConversationTest`.
+  """
+  use BtAttachWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias BtAttach.Agent.Conversation
+  alias BtAttachWeb.Live.Next.Agent
+  alias BtAttachWeb.StubWorkspaceClient, as: Stub
+
+  # Answers as the conversation does, and tells the test what was asked of it.
+  defmodule Played do
+    use GenServer
+
+    def start_link({test, snapshot}),
+      do: GenServer.start_link(__MODULE__, {test, snapshot}, name: Conversation)
+
+    @impl true
+    def init(state), do: {:ok, state}
+
+    @impl true
+    def handle_call(:snapshot, _from, {_, snapshot} = state), do: {:reply, snapshot, state}
+
+    def handle_call(call, _from, {test, _} = state) do
+      send(test, {:asked, call})
+      {:reply, Application.get_env(:bt_attach, :played_reply, :ok), state}
+    end
+  end
+
+  @idle %{status: :idle, mode: :ask, questions: [], entries: []}
+
+  setup %{conn: conn} do
+    {:ok, _} = Stub.start_state()
+    Application.put_env(:bt_attach, :workspace_client, Stub)
+    before = Application.get_env(:bt_attach, :agent)
+    Application.put_env(:bt_attach, :agent, "claude")
+
+    on_exit(fn ->
+      Application.delete_env(:bt_attach, :played_reply)
+      Application.put_env(:bt_attach, :agent, before)
+      Application.delete_env(:bt_attach, :workspace_client)
+      Stub.stop_state(2_000)
+    end)
+
+    {:ok, conn: conn}
+  end
+
+  defp open(conn, snapshot \\ @idle) do
+    start_supervised!({Played, {self(), snapshot}})
+    {:ok, view, _html} = live(conn, "/next")
+    view
+  end
+
+  defp publish(view, over) do
+    message = {:agent, Map.merge(@idle, Map.new(over))}
+    Phoenix.PubSub.local_broadcast(BtAttach.PubSub, "agent:conversation", message)
+    render(view)
+  end
+
+  defp asks(tool, input, kind \\ nil) do
+    label = String.replace(tool, "_", " ")
+    %{id: "q1", tool: tool, label: label, what: "", kind: kind || tool, input: input}
+  end
+
+  defp code(text), do: asks("evaluate", %{"code" => text}, :code)
+
+  describe "who has it" do
+    test "without the setting the page has no trace of it", %{conn: conn} do
+      Application.put_env(:bt_attach, :agent, nil)
+      view = open(conn)
+      refute has_element?(view, "#agent-side")
+      refute has_element?(view, ".work-bar .seg")
+
+      publish(view, entries: [%{id: 1, kind: :text, text: "Secret"}])
+      refute render(view) =~ "Secret"
+      render_click(view, "agent_ask", %{"prompt" => "hi"})
+      refute_receive {:asked, _}, 50
+    end
+
+    # Today there are Observers only with OIDC, and then nobody has an agent.
+    test "an Observer never does, whatever they send" do
+      start_supervised!({Played, {self(), @idle}})
+      socket = %Phoenix.LiveView.Socket{assigns: Map.merge(assigns(), %{role: :observer})}
+
+      assert Agent.follow(socket).assigns.agent == nil
+      assert Agent.take(socket, @idle).assigns.agent == nil
+
+      for {event, params} <- [{"ask", %{"prompt" => "x"}}, {"mode", %{"mode" => "auto"}}],
+          do: Agent.event(socket, event, params)
+
+      refute_receive {:asked, _}, 50
+    end
+
+    defp assigns, do: Map.merge(%{__changed__: %{}, current_user: nil}, Agent.init_assigns())
+  end
+
+  test "asking, and what comes back", %{conn: conn} do
+    view = open(conn)
+    assert has_element?(view, "#agent-side[hidden]")
+    view |> element(".work-bar button", "Agent") |> render_click()
+    refute has_element?(view, "#agent-side[hidden]")
+
+    view |> form("#agent-form", prompt: "Why is it 3?") |> render_submit()
+    assert_receive {:asked, {:ask, "Why is it 3?"}}
+    assert_push_event(view, "agent_asked", %{})
+
+    step = %{id: 2, kind: :step, use: "u", tool: "evaluate", label: "evaluate", what: "1 + 2"}
+
+    publish(view,
+      status: :running,
+      entries: [
+        %{id: 1, kind: :question, text: "Why is it 3?"},
+        Map.merge(step, %{state: :ok, result: "3"}),
+        %{id: 3, kind: :text, text: "Because of `Counter`. <script>alert(1)</script>"},
+        %{id: 4, kind: :error, text: "Sign in."}
+      ]
+    )
+
+    assert view |> element(".said.step summary") |> render() =~ "1 + 2"
+    assert view |> element(".said.step .given") |> render() =~ "3"
+    refute render(view) =~ "<script>alert(1)"
+    assert view |> element(".said.error") |> render() =~ "Sign in."
+    assert has_element?(view, ".work-bar .dot.running")
+
+    refute has_element?(view, "#agent-send")
+    view |> element("#agent-stop") |> render_click()
+    assert_receive {:asked, :stop}
+  end
+
+  test "a tab that is opened while the agent works shows it", %{conn: conn} do
+    view = open(conn, %{@idle | status: :running, questions: [code("1")]})
+    refute has_element?(view, "#agent-side[hidden]")
+    assert view |> element(".work-bar .count") |> render() =~ "1"
+    render_patch(view, "/next/changes")
+    assert has_element?(view, "#agent-ask-q1")
+  end
+
+  test "code waits for an answer: once, for the turn, or no", %{conn: conn} do
+    view = open(conn)
+    publish(view, status: :running, questions: [code("Counter spawn")])
+    assert view |> element("#agent-ask-q1 .bt-code") |> render() =~ "spawn"
+
+    view |> element("#agent-ask-q1 button", "Allow once") |> render_click()
+    assert_receive {:asked, {:answer, "q1", :once}}
+    view |> element("#agent-ask-q1 button", "Allow all code for this turn") |> render_click()
+    assert_receive {:asked, {:answer, "q1", :kind}}
+    view |> form("#agent-no-q1", said: "Use a test") |> render_submit()
+    assert_receive {:asked, {:answer, "q1", {:no, "Use a test"}}}
+  end
+
+  test "long code can be allowed only once all of it was shown", %{conn: conn} do
+    view = open(conn)
+    text = Enum.map_join(1..40, "\n", &"line#{&1}")
+    publish(view, status: :running, questions: [code(text)])
+
+    assert render(view) =~ "24 more lines are hidden."
+    refute render(view) =~ "line40"
+    refute has_element?(view, "#agent-ask-q1 button", "Allow")
+    render_click(view, "agent_allow", %{"id" => "q1", "for" => "once"})
+    refute_receive {:asked, _}, 50
+
+    view |> element("#agent-ask-q1 button", "Show all") |> render_click()
+    assert render(view) =~ "line40"
+    view |> element("#agent-ask-q1 button", "Allow once") |> render_click()
+    assert_receive {:asked, {:answer, "q1", :once}}
+  end
+
+  test "an edit is a difference to the method that runs now", %{conn: conn} do
+    Stub.update_compiled_source("Counter", "value", "value =>\n  self.value")
+    view = open(conn)
+    input = %{"class" => "Counter", "selector" => "value", "body" => "value =>\n  42"}
+    publish(view, status: :running, questions: [asks("save_method", input)])
+
+    assert view |> element("#agent-ask-q1 .remove") |> render() =~ "self.value"
+    assert view |> element("#agent-ask-q1 .add") |> render() =~ "42"
+    assert view |> element("#agent-ask-q1") |> render() =~ "Counter » value"
+    assert has_element?(view, "#agent-ask-q1 button", "Allow every save method for this turn")
+  end
+
+  test "the mode, and a new conversation", %{conn: conn} do
+    view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
+    view |> element(".work-bar button", "Agent") |> render_click()
+    assert view |> element(".box .seg .on") |> render() =~ "Ask"
+    view |> element(".box .seg button", "Auto") |> render_click()
+    assert_receive {:asked, {:set_mode, :auto}}
+    view |> element("button", "New conversation") |> render_click()
+    assert_receive {:asked, :clear}
+  end
+
+  test "a refused question stays in the box, and says why", %{conn: conn} do
+    view = open(conn)
+    Application.put_env(:bt_attach, :played_reply, {:error, :busy})
+    view |> form("#agent-form", prompt: "Again") |> render_submit()
+    assert render(view) =~ "The agent still works."
+  end
+
+  test "a conversation that is gone does not take the page down", %{conn: conn} do
+    view = open(conn)
+    stop_supervised!(Played)
+    view |> form("#agent-form", prompt: "Again") |> render_submit()
+    assert render(view) =~ "The agent doesn&#39;t answer."
+  end
+
+  describe "what a question shows" do
+    defp whole?(parts), do: elem(Agent.cut(parts), 1) == nil
+
+    test "one very long line is hidden in part, too" do
+      long = String.duplicate("a", 5_000)
+
+      assert {[{:code, nil, [line]}], "The rest of a long line" <> _} =
+               Agent.cut([{:code, nil, [long]}])
+
+      assert String.length(line) < 1_000
+      assert whole?([{:code, nil, ["short"]}])
+    end
+
+    test "the lines of all parts count together" do
+      parts = [{:code, nil, List.duplicate("a", 10)}, {:text, nil, List.duplicate("b", 10)}]
+      assert {[{:code, _, ten}, {:text, _, six}], "4 more lines are hidden."} = Agent.cut(parts)
+      assert {length(ten), length(six)} == {10, 6}
+    end
+
+    test "characters that hide or turn text are spelled out", %{conn: conn} do
+      view = open(conn)
+      publish(view, status: :running, questions: [code("a \u202E b\u200B")])
+      html = view |> element("#agent-ask-q1") |> render()
+      assert html =~ "⟨U+202E⟩"
+      assert html =~ "⟨U+200B⟩"
+    end
+
+    test "every argument is there", %{conn: conn} do
+      view = open(conn)
+      input = %{"class" => "A", "selector" => "x", "if_absent" => "File delete", "why" => "so"}
+      publish(view, status: :running, questions: [asks("remove_method", input, :code)])
+      html = view |> element("#agent-ask-q1") |> render()
+      assert html =~ "Runs if there is no such method"
+      assert html =~ "delete"
+      assert html =~ "why: so"
+    end
+  end
+end

@@ -29,7 +29,8 @@
 //   NextPage          — the page of `/next` (ADR 0169): paints and copies the code
 //                       shown in it, and starts each new page at its top
 //   NextFind          — arrow keys in `/next`'s "Go to anything"
-//   WorkLog           — keeps the newest run in `/next`'s Workspace panel in view
+//   WorkLog           — keeps the end of a list in `/next`'s panel in view
+//   AgentBox          — the box a question to the agent is written in
 //
 // The Workspace dock and method editor (later Phase 1 issues) build on these.
 
@@ -45,6 +46,7 @@ import { ScrollToSelected } from "./scroll_to_selected"
 import { NextPage } from "./next_page"
 import { NextFind } from "./next_find"
 import { WorkLog } from "./work_log"
+import { AgentBox } from "./agent_box"
 
 export const Hooks = {
   CmEditor,
@@ -59,4 +61,5 @@ export const Hooks = {
   NextPage,
   NextFind,
   WorkLog,
+  AgentBox,
 }

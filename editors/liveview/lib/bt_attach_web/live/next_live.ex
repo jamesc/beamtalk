@@ -28,6 +28,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
@@ -94,6 +95,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Find.init_assigns())
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
+      |> assign(Agent.init_assigns())
 
     if connected?(socket),
       do:
@@ -101,6 +103,7 @@ defmodule BtAttachWeb.NextLive do
          socket
          |> assign(:token, WorkspaceSession.token(socket))
          |> Work.restore_open()
+         |> Agent.follow()
          |> attach()},
       else: {:ok, socket}
   end
@@ -393,6 +396,12 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
+  def handle_event("panel", %{"side" => side}, socket) when side in ["workspace", "agent"],
+    do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
+
+  def handle_event("agent_" <> event, params, socket),
+    do: {:noreply, Agent.event(socket, event, params)}
+
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
 
@@ -406,7 +415,12 @@ defmodule BtAttachWeb.NextLive do
   # An example of the documentation: it is put into the box, and never run.
   def handle_event("work_try", %{"code" => code}, socket) when is_binary(code) do
     if work?(socket.assigns.attached, socket.assigns.role),
-      do: {:noreply, socket |> Work.open(true) |> push_event("work_add", %{text: code})},
+      do:
+        {:noreply,
+         socket
+         |> assign(:panel, :workspace)
+         |> Work.open(true)
+         |> push_event("work_add", %{text: code})},
       else: {:noreply, socket}
   end
 
@@ -699,8 +713,15 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  def handle_info({:agent, snapshot}, socket), do: {:noreply, Agent.take(socket, snapshot)}
+
   def handle_info(:next_code, socket) do
-    socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
+    socket =
+      socket
+      |> assign(:code_stale, false)
+      |> Code.load_rows()
+      |> Changes.load()
+      |> Agent.compare_again()
 
     case socket.assigns.view do
       :code -> {:noreply, read(socket)}

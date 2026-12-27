@@ -172,6 +172,52 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .round.stop { background: var(--ink); color: var(--bg); }
 .work-form .cm-wrap:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 
+/* The agent, on the other side of the panel */
+.work-bar .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.work.folded .seg { flex-direction: column; }
+.work.folded .seg button { writing-mode: vertical-rl; padding: 9px 0; }
+.work.folded .seg .count { writing-mode: horizontal-tb; }
+.talk { gap: 8px; }
+.talk > .mute p { padding: 0 4px; }
+.said { min-width: 0; overflow-wrap: anywhere; }
+.said:is(.text, .note, .error) { padding: 0 4px; }
+.said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--pick); }
+.said.note { color: var(--mute); }
+.said .doc { padding-top: 0; max-width: none; }
+/* Steps follow each other closely, one line each. */
+.said.step + .said.step { margin-top: -8px; }
+.said summary { cursor: pointer; list-style: none; border-radius: 6px; }
+.said summary::-webkit-details-marker { display: none; }
+.said summary:hover { background: var(--pick); }
+.step > .step, .step { min-width: 0; }
+span.step { display: flex; align-items: center; gap: 7px; min-height: 24px; padding: 0 4px; white-space: nowrap; }
+span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.said .given { padding: 2px 4px 6px 19px; max-height: 240px; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--edge); }
+.dot.ok { background: var(--good); }
+.dot.failed { background: var(--bad); }
+.dot.running { background: var(--amber); animation: works 1.2s ease-in-out infinite alternate; }
+@keyframes works { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dot.running { animation: none; } }
+.may { flex: none; margin: 0; padding: 8px 10px; border-color: var(--amberink); overflow-wrap: anywhere; }
+/* A second click must not answer the question that comes after. */
+.may { animation: settle .5s step-end; }
+@keyframes settle { from { pointer-events: none; } }
+.may .bt-code { max-height: 45vh; overflow-y: auto; }
+.may .line { gap: 6px 8px; }
+.may form.line { flex-wrap: nowrap; }
+.may .btn { min-height: 26px; white-space: normal; }
+.may .field { min-height: 26px; }
+.may .line .link { margin-left: auto; }
+.box { border: 1px solid var(--edge); border-radius: 10px; }
+.box:focus-within { border-color: var(--amberink); }
+.box textarea { display: block; width: 100%; max-height: 40vh; padding: 7px 10px 2px; border: 0; outline: none; background: none; resize: none; overflow-y: auto; }
+.box-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 4px 4px; }
+.box-row .seg { border: 0; padding: 0; }
+.box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
+.box:has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
+.round:disabled { opacity: .5; }
+
 /* The list on the left */
 .list .group { padding-top: 8px; }
 .head { font-size: 12.5px; font-weight: 400; color: var(--mute); padding: 0 10px 2px; }
@@ -388,6 +434,9 @@ a.slot:hover { background: var(--side); }
   .work.folded .fold { writing-mode: horizontal-tb; }
   .work-bar .last { display: block; }
   .run-box .cm-scroller { max-height: 20dvh; font-size: 16px; }
+  .box textarea { max-height: 20dvh; font-size: 16px; }
+  .work.folded .seg { flex-direction: row; }
+  .work.folded .seg button { writing-mode: horizontal-tb; padding: 0 9px; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }
