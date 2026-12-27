@@ -25,13 +25,14 @@ Everywhere else, for a destination that does not exist yet and for a directory,
 this is `file:rename/2`.
 """.
 
+-include_lib("kernel/include/file.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 -export([rename/2, rename/3, with_replacer/1]).
 -export_type([replacer/0]).
 
 -ifdef(TEST).
--export([replace_existing/3, replace_without_helper/3]).
+-export([replace_existing/3, replace_without_helper/3, replace_from_other_volume/2]).
 -endif.
 
 %% The helper of `with_replacer/1`, or `own`: one for this file alone.
@@ -40,19 +41,33 @@ this is `file:rename/2`.
 -doc "Rename the file or directory `From` to `To`, and replace `To` if it is a file.".
 -spec rename(file:name_all(), file:name_all()) -> ok | {error, term()}.
 rename(From, To) ->
-    rename(own, From, To).
+    case replaces_on_windows(From, To) of
+        true ->
+            case replace_existing(own, From, To) of
+                {error, exdev} -> replace_from_other_volume(From, To);
+                Result -> Result
+            end;
+        false ->
+            file:rename(From, To)
+    end.
 
--doc "`rename/2` with the helper of `with_replacer/1`.".
+-doc """
+Rename `From` to `To` on the same volume, with the helper of `with_replacer/1`.
+An existing `To` on another volume is `{error, exdev}` on every platform, and
+the caller stages its text again.
+""".
 -spec rename(replacer(), file:name_all(), file:name_all()) -> ok | {error, term()}.
 rename(Replacer, From, To) ->
+    case replaces_on_windows(From, To) of
+        true -> replace_existing(Replacer, From, To);
+        false -> file:rename(From, To)
+    end.
+
+-spec replaces_on_windows(file:name_all(), file:name_all()) -> boolean().
+replaces_on_windows(From, To) ->
     case os:type() of
-        {win32, _} ->
-            case filelib:is_regular(To) andalso not filelib:is_dir(From) of
-                true -> replace_existing(Replacer, From, To);
-                false -> file:rename(From, To)
-            end;
-        _ ->
-            file:rename(From, To)
+        {win32, _} -> filelib:is_regular(To) andalso not filelib:is_dir(From);
+        _ -> false
     end.
 
 -doc """
@@ -78,6 +93,33 @@ replace_existing(Replacer, From, To) ->
             replace_without_helper(From, To, Reason);
         Result ->
             Result
+    end.
+
+%% Windows moves a file between volumes by copying it, and so does OTP's rename
+%% there. The copy is made beside `To`, which is then replaced in one step. A node
+%% killed before the end leaves `From`, and at worst the copy beside `To`. As
+%% `MoveFileEx` does, this succeeds when only `From` cannot be deleted.
+-spec replace_from_other_volume(file:name_all(), file:name_all()) -> ok | {error, term()}.
+replace_from_other_volume(From, To) ->
+    Random = binary:encode_hex(crypto:strong_rand_bytes(8), lowercase),
+    Copy = <<(beamtalk_native_text:from_native(To))/binary, ".bt-new.", Random/binary>>,
+    maybe
+        {ok, #file_info{type = regular, mode = Mode, mtime = MTime}} ?=
+            file:read_link_info(From, [{time, universal}]),
+        {ok, _} ?= file:copy(From, Copy),
+        ok ?=
+            file:write_file_info(Copy, #file_info{mode = Mode, mtime = MTime}, [
+                {time, universal}
+            ]),
+        ok ?= replace_existing(own, Copy, To),
+        _ = file:delete(From),
+        ok
+    else
+        {ok, #file_info{}} ->
+            {error, exdev};
+        {error, _} = Error ->
+            _ = file:delete(Copy),
+            Error
     end.
 
 %% OTP's rename, for when the helper did not run.

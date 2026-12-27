@@ -960,6 +960,38 @@ rename_over_existing_file_test() ->
         beamtalk_test_fs:rm_rf(Dir)
     end.
 
+%% What `rename:to:` does on Windows for a file on another volume, on every
+%% platform: it is copied beside the destination, which is then replaced.
+rename_over_a_file_on_another_volume_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6379_volumes"),
+    Src = filename:join(Dir, "new.txt"),
+    Dst = filename:join(Dir, "old.txt"),
+    Old = {{2020, 1, 2}, {3, 4, 6}},
+    ok = file:write_file(Src, <<"new">>),
+    ok = file:change_time(Src, Old),
+    ok = file:write_file(Dst, <<"old">>),
+    try
+        ?assertEqual(ok, beamtalk_file_replace:replace_from_other_volume(Src, Dst)),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Dst)),
+        ?assertEqual(Old, filelib:last_modified(Dst)),
+        ?assertEqual({ok, ["old.txt"]}, file:list_dir(Dir)),
+        ?assertEqual(
+            {error, enoent}, beamtalk_file_replace:replace_from_other_volume(Src, Dst)
+        ),
+        %% The replace fails after the copy: `Src` stays and the copy goes.
+        ok = file:write_file(Src, <<"newer">>),
+        NoFile = filename:join(Dir, "dir"),
+        ok = file:make_dir(NoFile),
+        ?assertMatch(
+            {error, _}, beamtalk_file_replace:replace_from_other_volume(Src, NoFile)
+        ),
+        ?assertEqual({ok, <<"newer">>}, file:read_file(Src)),
+        {ok, Names} = file:list_dir(Dir),
+        ?assertEqual(["dir", "new.txt", "old.txt"], lists:sort(Names))
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
 rename_to_directory_test() ->
     Src = bt_path("eunit_rename_dir_src"),
     Dst = bt_path("eunit_rename_dir_dst"),
