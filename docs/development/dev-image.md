@@ -35,15 +35,15 @@ docker run --rm -it --init --read-only --tmpfs /tmp:exec --cap-drop=all --securi
 
 ## What is in it
 
-- What `scripts/setup-cloud.sh` installs: Erlang, Elixir and rebar3 at the versions of `.tool-versions`, Rust at the version of
-  `rust-toolchain.toml`, Node.js, the GitHub CLI, `just`, cargo-nextest and the other cargo tools, and Ubuntu's packages, such as
+- What `scripts/setup-cloud.sh` installs: Erlang, Elixir, rebar3 and Node.js at the versions of `.tool-versions`, Rust at the
+  version of `rust-toolchain.toml`, the GitHub CLI, `just`, cargo-nextest and the other cargo tools, and Ubuntu's packages, such as
   Python with PyYAML and a C compiler.
-- `/opt/cache`: the downloads of cargo, npm, Hex and rebar3 for the lock files of the commit, laid out as in a home directory. A
-  newer clone downloads only what has changed since.
+- `/opt/cache`: the downloads of cargo, npm, Hex and rebar3 that `just build`, `just lint` and the editors' tests need at the
+  commit, laid out as in a home directory. A newer clone downloads only what has changed since.
 - No sources of Beamtalk, no keys, and no Claude Code, Codex or anything else that is special to one user. To add something, build
   your own layer on top (`USER root` first). The image has no `ENTRYPOINT`.
 
-mise is set offline (`MISE_OFFLINE=1`), and a user can't install into the system. So for another version of Erlang, Elixir or
+mise is set offline (`MISE_OFFLINE=1`), and a user can't install into the system. So for another version of Erlang, Elixir, Node or
 Rust than the image has, take a newer image.
 
 The labels name the commit (`org.opencontainers.image.revision`), the versions of the tools
@@ -76,7 +76,7 @@ months.
 | A pull request that changes one of these files | no, it only builds and tries |
 
 The trial (`scripts/dev-image/try.sh`) runs as a user without rights, with an empty home, a read-only system and no network. Every
-tool has to start in an empty folder; then `scripts/check-tools.sh` and `just build` have to pass in a fresh clone.
+tool has to start in an empty folder; then `scripts/check-tools.sh`, the downloads and `just build` have to pass in a fresh clone.
 
 To build and try it on your own machine:
 

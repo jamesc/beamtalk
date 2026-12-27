@@ -7,8 +7,9 @@
 # See docs/development/dev-image.md.
 #
 #   tools  Every tool starts in an empty folder, without a network, and all files can be read.
-#   build  `scripts/check-tools.sh` and `just build` in a clone of this checkout's commit, also
-#          without a network: the caches in the image have to be complete.
+#   build  `scripts/check-tools.sh`, the downloads of `just lint` and the editors' tests, and
+#          `just build`, in a clone of this checkout's commit. Also without a network: all of it
+#          has to come from the caches in the image.
 #
 # Usage: scripts/dev-image/try.sh IMAGE tools|build
 
@@ -61,6 +62,11 @@ build() {
     git clone --quiet --no-local /repo /work/beamtalk
     cd /work/beamtalk
     bash scripts/check-tools.sh
+    test "$(node --version)" = "v$(sed -n "s/^nodejs //p" .tool-versions)"
+    # What `just lint` and the tests of the editors download, before the long part.
+    cargo fetch --locked --offline --manifest-path fuzz/Cargo.toml
+    for dir in vscode github-chrome; do (cd "editors/${dir}" && npm ci --offline --ignore-scripts --no-audit --no-fund); done
+    (cd editors/liveview && ELIXIR_ERL_OPTIONS=+fnu mix deps.get)
     time just build
     du -sh /work/beamtalk "${HOME}"
   '

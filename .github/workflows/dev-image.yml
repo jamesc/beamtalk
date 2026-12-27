@@ -8,7 +8,7 @@
 #   - A pull request or a push to main that changes what decides which tools are in it. The
 #     pull request only builds and tries. Lock files aren't among the paths: they only change
 #     the caches in the image, and what is missing there is downloaded.
-#   - Every Monday, for the security updates of Ubuntu, Node and the GitHub CLI.
+#   - Every Monday, for the security updates of Ubuntu and the GitHub CLI.
 #   - By hand; on another branch than main it doesn't publish.
 #
 # Not part of a release: publish-guard.sh and RELEASE_PUBLISH_MODE don't apply. A failed run

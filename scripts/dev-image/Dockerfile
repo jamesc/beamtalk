@@ -28,12 +28,19 @@ RUN apt-get update -q \
 # CARGO_HOME only here: later cargo has to write to the user's own home. The script installs
 # `stable`; only the toolchain that the repository pins stays, as a user can't fetch it here.
 # The versions of Erlang and Elixir go to /etc, as the script sets them in root's home, which no
-# user has: `erl` would then only start inside of a clone.
+# user has: `erl` would then only start inside of a clone. Node comes first, at the version that
+# CI has too: the script would take the newest LTS, and leaves one alone that is there.
 RUN --mount=type=bind,source=scripts/setup-cloud.sh,target=/src/scripts/setup-cloud.sh \
     --mount=type=bind,source=.tool-versions,target=/src/.tool-versions \
     --mount=type=bind,source=rust-toolchain.toml,target=/src/rust-toolchain.toml \
     set -eu; cd /src; \
     export CARGO_HOME=/opt/cargo DEBIAN_FRONTEND=noninteractive; \
+    node="$(awk '$1 == "nodejs" {print $2}' .tool-versions)"; \
+    archive="node-v$node-linux-x64.tar.gz"; \
+    fetch() { curl -fsSL --proto '=https' --retry 5 --retry-all-errors -o "/tmp/$1" "https://nodejs.org/dist/v$node/$1"; }; \
+    fetch "$archive"; fetch SHASUMS256.txt; \
+    (cd /tmp && grep " $archive\$" SHASUMS256.txt | sha256sum -c -); \
+    tar -xzf "/tmp/$archive" -C /usr/local --strip-components=1 --no-same-owner --wildcards '*/bin' '*/include' '*/lib' '*/share'; \
     SKIP_SKILLS=1 CLAUDE_PROJECT_DIR=/src bash scripts/setup-cloud.sh </dev/null; \
     rustup set profile minimal; \
     rustup toolchain install; \
@@ -49,7 +56,7 @@ RUN --mount=type=bind,source=scripts/setup-cloud.sh,target=/src/scripts/setup-cl
 # repository is only mounted, and what is written to it is thrown away.
 RUN --mount=type=bind,target=/repo,rw \
     set -eu; export HOME=/opt/cache; mkdir -p "$HOME"; \
-    cd /repo; cargo fetch --locked; \
+    cd /repo; cargo fetch --locked; cargo fetch --locked --manifest-path fuzz/Cargo.toml; \
     for dir in vscode github-chrome; do (cd "editors/$dir" && npm ci --ignore-scripts --no-audit --no-fund); done; \
     (cd editors/liveview && ELIXIR_ERL_OPTIONS=+fnu mix deps.get); \
     (cd runtime && rebar3 as test get-deps); \
