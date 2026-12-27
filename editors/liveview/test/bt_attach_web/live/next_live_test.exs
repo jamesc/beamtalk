@@ -2827,6 +2827,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, @all <> "[aria-label^='Run all tests']:not([disabled])")
     end
 
+    test "results and a question do not outlast a lost session", %{conn: conn} do
+      results([{"StubDemoTest", "testOne", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".title .good", "1 test passed.")
+      app_runs()
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, "#ask-tests")
+      refute has_element?(view, ".good")
+    end
+
     test "an Observer sees which there are, and runs none", %{observer: conn} do
       view = open(conn, "/next/tests")
       assert has_element?(view, ".test", "StubDemoTest")

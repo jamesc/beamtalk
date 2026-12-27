@@ -48,6 +48,12 @@ defmodule BtAttachWeb.Live.Next.Tests do
     }
   end
 
+  @doc "Forget what was run and loaded: another system may be there after a reconnect."
+  def forget(socket) do
+    kept = [:test_runs, :test_ask, :test_loaded, :test_warnings, :tests_error, :tests_warning]
+    assign(socket, Map.take(init_assigns(), kept))
+  end
+
   # ── Running ─────────────────────────────────────────────────────────────────
 
   @doc """

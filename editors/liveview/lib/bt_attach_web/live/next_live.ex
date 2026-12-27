@@ -116,6 +116,7 @@ defmodule BtAttachWeb.NextLive do
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
       |> TestRunner.stop_for_rebind()
+      |> Tests.forget()
       |> Work.resume()
       |> Code.load_rows()
       |> Changes.load()
