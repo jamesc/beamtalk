@@ -129,7 +129,8 @@ case "$(uname -s)-$(uname -m)" in
 esac
 mkdir -p "$T/stage/beamtalk-9.9.9/bin" "$T/stage/beamtalk-9.9.9/lib/beamtalk/lib" "$T/release"
 printf '#!/bin/sh\necho beamtalk\n' > "$T/stage/beamtalk-9.9.9/bin/beamtalk"
-chmod +x "$T/stage/beamtalk-9.9.9/bin/beamtalk"
+printf '#!/bin/sh\necho exec\n' > "$T/stage/beamtalk-9.9.9/bin/beamtalk-exec"
+chmod +x "$T/stage/beamtalk-9.9.9/bin/beamtalk" "$T/stage/beamtalk-9.9.9/bin/beamtalk-exec"
 echo new > "$T/stage/beamtalk-9.9.9/lib/beamtalk/lib/new.beam"
 mkdir -p "$T/stage/beamtalk-9.9.9/share/beamtalk" "$T/stage/beamtalk-9.9.9/extra"
 echo stub > "$T/stage/beamtalk-9.9.9/share/beamtalk/stub.bt"
@@ -205,6 +206,145 @@ for unit in share/beamtalk bin/beamtalk; do
         && [ -f "$P/share/beamtalk/old.txt" ] && [ "$(cat "$P/bin/beamtalk")" = oldbin ] \
         && no_entries "$P" .beamtalk-
     check "failure while swapping $unit restores the whole previous install" $?
+done
+
+# 4e. BT-7248: the programs are there at every moment of an update and of a
+# rollback. The commands that change files are wrapped to look before and after
+# each call (between two calls nothing can change), and a loop looks all the time,
+# also while a command runs. $CUT_AT kills the installer at that look, counting
+# those at the commands of the swap.
+mkdir -p "$T/lookbin"
+cat > "$T/lookbin/look" <<'FAKELOOK'
+#!/bin/sh
+look() {
+    for f in beamtalk beamtalk-exec; do
+        [ -e "$LOOK_AT/$f" ] || echo "$f missing $1" >> "$LOOK_LOG.missing"
+    done
+    case "$1" in *.beamtalk-old.*|*.beamtalk-stage.*) ;; *) return 0 ;; esac
+    echo "$1" >> "$LOOK_LOG.looks"
+    if [ "$(wc -l < "$LOOK_LOG.looks")" -eq "${CUT_AT:-0}" ]; then
+        kill -9 "$PPID"
+        exit 1
+    fi
+}
+cmd="$(basename "$0")"
+look "before $cmd $*"
+rc=0
+case "$cmd $*" in
+    "mv "*.beamtalk-stage*/"${FAIL_UNIT:-none}"\ *) rc=1 ;;
+    "ln "*) if [ -n "${NO_LINKS:-}" ]; then rc=1; else /bin/ln "$@" || rc=$?; fi ;;
+    *) "/bin/$cmd" "$@" || rc=$? ;;
+esac
+look "after $cmd $*"
+exit $rc
+FAKELOOK
+chmod +x "$T/lookbin/look"
+for c in mv ln cp rm; do ln -s look "$T/lookbin/$c"; done
+old_install() { # prefix: an earlier install whose beamtalk-exec is a symbolic link
+    mkdir -p "$1/bin" "$1/lib/beamtalk" "$1/share/beamtalk"
+    echo oldbin > "$1/bin/beamtalk"; chmod 555 "$1/bin/beamtalk"
+    echo oldexec > "$1/bin/exec-target"
+    ln -s exec-target "$1/bin/beamtalk-exec"
+    echo old > "$1/lib/beamtalk/old.txt"
+    echo old > "$1/share/beamtalk/old.txt"
+}
+is_old_bin() { # prefix
+    [ "$(cat "$1/bin/beamtalk")" = oldbin ] && [ ! -w "$1/bin/beamtalk" -o "$(id -u)" = 0 ] \
+        && [ -L "$1/bin/beamtalk-exec" ] && [ "$(cat "$1/bin/beamtalk-exec")" = oldexec ]
+}
+is_new_bin() { # prefix
+    [ -x "$1/bin/beamtalk" ] && [ -x "$1/bin/beamtalk-exec" ] && [ ! -L "$1/bin/beamtalk-exec" ] \
+        && [ "$(sh "$1/bin/beamtalk")" = beamtalk ] && [ "$(sh "$1/bin/beamtalk-exec")" = exec ]
+}
+look_install() { # prefix; $FAIL_UNIT, $NO_LINKS and $CUT_AT as above
+    rm -f "$T/look.missing" "$T/look.looks"
+    LOOK_AT="$1/bin" LOOK_LOG="$T/look" PATH="$T/lookbin:$T/fakebin:$PATH" \
+        FAKE_RELEASE_DIR="$T/release" BEAMTALK_PREFIX="$1" \
+        sh "$SCRIPT" --version 9.9.9 >"$T/out" 2>&1
+}
+for no_links in "" 1; do
+    for unit in "" bin/beamtalk-exec share/beamtalk; do
+        during="an update"
+        [ -z "$unit" ] || during="the rollback after a failure at $unit"
+        P="$T/p4e-$no_links-$(echo "$unit" | tr / _)"
+        old_install "$P"
+        rm -f "$T/loop.missing"
+        while :; do
+            # The link itself first: on macOS, following a link that is being replaced
+            # fails for an instant (EINVAL), though its name is always there.
+            [ -e "$P/bin/beamtalk" ] || echo beamtalk >> "$T/loop.missing"
+            [ -L "$P/bin/beamtalk-exec" ] || [ -e "$P/bin/beamtalk-exec" ] || echo beamtalk-exec >> "$T/loop.missing"
+        done & LOOP=$!
+        NO_LINKS="$no_links" FAIL_UNIT="$unit" look_install "$P"; rc=$?
+        kill "$LOOP"; wait "$LOOP" 2>/dev/null
+        if [ -z "$unit" ]; then [ $rc -eq 0 ] && is_new_bin "$P"
+        else [ $rc -ne 0 ] && is_old_bin "$P" && [ -f "$P/share/beamtalk/old.txt" ]; fi &&
+            [ -s "$T/look.looks" ] && [ ! -e "$T/look.missing" ] && [ ! -e "$T/loop.missing" ] \
+            && no_entries "$P" .beamtalk-old
+        status=$?
+        [ $status -eq 0 ] || cat "$T/out" "$T/look.missing" "$T/loop.missing" 2>/dev/null
+        check "no program is missing during $during${no_links:+ (no hard links)}" $status
+    done
+done
+
+# 4f. An update that is killed at any point while it replaces programs leaves
+# each of them in place, and the journal is enough to roll back.
+{ echo 'set -eu'; sed -n '/^rollback_swap() {/,/^}/p; /^move_over() {/,/^}/p' "$SCRIPT"; echo rollback_swap; } > "$T/rollback.sh"
+for no_links in "" 1; do
+    cuts=0; status=0; n=0
+    while [ $n -lt 60 ]; do
+        n=$((n + 1))
+        P="$T/p4f-$no_links-$n"
+        old_install "$P"
+        { NO_LINKS="$no_links" CUT_AT=$n look_install "$P"; } 2>/dev/null
+        # From the first directory on, the swap is not about programs.
+        if grep -qF "mv $P/lib/beamtalk " "$T/look.looks"; then break; fi
+        for old in "$P"/.beamtalk-old.*; do
+            [ -d "$old" ] || continue
+            cuts=$((cuts + 1))
+            OLD="$old" sh "$T/rollback.sh" >"$T/out" 2>&1
+        done
+        if [ -e "$T/look.missing" ] || ! is_old_bin "$P" || ! no_entries "$P" .beamtalk-old; then
+            status=1; echo "    | cut at $n: $(tail -1 "$T/look.looks")"
+        fi
+    done
+    [ $status -eq 0 ] && [ $cuts -ge 8 ] && [ $n -lt 60 ]
+    check "an update killed at any of $cuts points among the programs can be rolled back${no_links:+ (no hard links)}" $?
+done
+
+# 4g. Windows refuses to replace a program that runs, but lets it be renamed. The
+# functions of the swap run here with a stand-in for its uname and for such an mv:
+# the new beamtalk-exec comes in all the same, and a failure after that, or of the
+# last rename itself, brings the old one back.
+mkdir -p "$T/busybin"
+printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$T/busybin/uname"
+cat > "$T/busybin/mv" <<'FAKEBUSY'
+#!/bin/sh
+case "$*" in
+    -f\ *) shift
+        if [ -e "$2" ]; then echo "refused $2" >> "$BUSY_LOG"; exit 1; fi
+        case "$1" in */"${FAIL_UNIT:-none}") exit 1 ;; esac ;;
+esac
+exec /bin/mv "$@"
+FAKEBUSY
+chmod +x "$T/busybin/"*
+{
+    echo 'set -eu; UNIT_N=0'
+    for f in rollback_swap move_over install_unit; do sed -n "/^$f() {/,/^}/p" "$SCRIPT"; done
+    echo 'install_unit "$STAGE/beamtalk-exec" "$PREFIX/bin/beamtalk-exec"'
+    echo 'install_unit "$STAGE/beamtalk-lsp" "$PREFIX/bin/beamtalk-lsp"'
+} > "$T/swap.sh"
+for unit in "" beamtalk-exec beamtalk-lsp; do
+    P="$T/p4g-$unit"; want=newexec; want_rc=0; result="the new one comes in"
+    [ -z "$unit" ] || { want=oldexec; want_rc=1; result="the old one is back after a failure at $unit"; }
+    mkdir -p "$P/bin" "$P/stage" "$P/.beamtalk-old.x"
+    echo oldexec > "$P/bin/beamtalk-exec"
+    echo newexec > "$P/stage/beamtalk-exec"
+    echo newlsp > "$P/stage/beamtalk-lsp"
+    PATH="$T/busybin:$PATH" BUSY_LOG="$P/refused" FAIL_UNIT="${unit:+stage/$unit}" \
+        PREFIX="$P" STAGE="$P/stage" OLD="$P/.beamtalk-old.x" sh "$T/swap.sh" >"$T/out" 2>&1; rc=$?
+    [ $rc -eq $want_rc ] && [ "$(cat "$P/bin/beamtalk-exec")" = $want ] && [ -s "$P/refused" ]
+    check "a running program on Windows: $result" $?
 done
 
 # 4d. a directory where a binary should go fails before anything is changed
