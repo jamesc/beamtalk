@@ -40,7 +40,7 @@ command -v timeout >/dev/null 2>&1 || timeout() { # seconds, command...; exits 1
     my $pid = fork // die "fork: $!\n";
     if (!$pid) { setpgrp; exec @ARGV or die "$ARGV[0]: $!\n" }
     $SIG{ALRM} = sub { kill TERM => -$pid; waitpid $pid, 0; exit 124 };
-    $SIG{INT} = $SIG{TERM} = sub { kill TERM => -$pid; exit 130 };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill TERM => -$pid; exit 130 };
     alarm $seconds;
     waitpid $pid, 0;
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
