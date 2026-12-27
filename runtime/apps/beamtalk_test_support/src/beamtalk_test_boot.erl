@@ -156,8 +156,8 @@ is_stdlib_module(Module) ->
 
 -doc """
 Bring up just the class-registry prerequisites (`pg`'s default scope, the
-node-local class scope `beamtalk_local_pg` and every
-`beamtalk_class_registry` ETS table) without starting the runtime
+node-local class scope `beamtalk_local_pg` and every ETS table that a change of a
+class makes) without starting the runtime
 application — the boot ~60 suites copy by hand (BT-4677). Idempotent.
 
 Returns a teardown handle: calling it stops each scope only if this call
@@ -194,6 +194,7 @@ registry() ->
         {beamtalk_pending_load_errors, fun beamtalk_class_registry:ensure_pending_errors_table/0},
         {beamtalk_class_static_call_keys,
             fun beamtalk_class_registry:ensure_static_call_keys_table/0},
+        {beamtalk_class_compiled_for, fun beamtalk_class_heritage:ensure_table/0},
         %% A removal marks the class (BT-6427, BT-6508).
         {beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0}
     ]),
