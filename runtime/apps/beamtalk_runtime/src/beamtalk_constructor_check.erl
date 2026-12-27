@@ -6,12 +6,11 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-The development check of a constructor that runs in the caller (ADR 0167 §4).
+The development check of a constructor (ADR 0167 §4).
 
-The compiler lets a class-side constructor run in the caller only when its allow-list proves
-that the constructor creates nothing tied to the process that runs it. The list can be wrong.
-In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/0` and
-`check/3` around the body of such a constructor, and around the generated `new` of a `Value`
+A class-side constructor runs in the caller, so what it ties to its process ends with the
+caller. In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/0` and
+`check/3` around the body of a constructor, and around the generated `new` of a `Value`
 class whose field defaults run code. When the constructor left a link, a monitor or an ETS
 table with its process, `check/3` logs a warning that names the class, the selector and the
 resource.
