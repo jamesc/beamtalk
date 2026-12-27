@@ -83,7 +83,8 @@ pub fn find_package_root(start: &Utf8Path) -> Option<Utf8PathBuf> {
 ///
 /// A file target must be a `.bt` or `.erl` file. A directory target yields
 /// its `.bt` files (minus each package's type-only `stubs/`, ADR 0075) plus
-/// the `native/` `.erl` files of its package and of each package below it.
+/// the `native/` `.erl` files of its package and of each package below it, but
+/// not those of other projects cloned there ([`is_of_other_project`]).
 ///
 /// # Errors
 ///
@@ -121,6 +122,7 @@ pub fn collect_lint_files(
         FileWalker::lint_files()
             .walk(source_path)?
             .into_iter()
+            .filter(|f| !is_of_other_project(source_path, f))
             .filter(|f| {
                 let root = nested_package_root(source_path, f).unwrap_or(&project_root);
                 !package::is_under_stubs_dir(root.as_std_path(), f.as_std_path())
@@ -226,6 +228,16 @@ fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option
         .skip(1)
         .take_while(|dir| *dir != source_path && dir.starts_with(source_path))
         .find(|dir| dir.join("beamtalk.toml").is_file())
+}
+
+/// Whether `file`, found below the directory `source_path` of a package, is in a
+/// clone or worktree that is no part of the package and has no package of its own
+/// (BT-7258): nobody asked to check that project.
+#[must_use]
+pub fn is_of_other_project(source_path: &Utf8Path, file: &Utf8Path) -> bool {
+    file.parent()
+        .is_some_and(|dir| find_package_root(dir).is_none())
+        && find_package_root(source_path).is_some()
 }
 
 /// Read and lint one native `.erl` file.
@@ -852,6 +864,52 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let dir = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         assert_eq!(find_package_root(&dir), None);
+    }
+
+    /// BT-7258: `lint` of a package leaves out a clone of another project below
+    /// it, and `lint` of that clone doesn't.
+    #[test]
+    fn collect_lint_files_leaves_out_a_clone_of_another_project() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let write = |path: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        };
+        let files = |dir: &Utf8Path| {
+            collect_lint_files(dir, dir.as_str())
+                .unwrap()
+                .0
+                .iter()
+                .map(|f| f.strip_prefix(&root).unwrap().as_str().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+        for path in [
+            "src/a.bt",
+            "src/clone/.git/HEAD",
+            "src/clone/b.bt",
+            "work/clone/.git/HEAD",
+            "work/clone/lib/c.bt",
+        ] {
+            write(path);
+        }
+        // Not in a package: every file below the directory, as before.
+        assert_eq!(
+            files(&root),
+            ["src/a.bt", "src/clone/b.bt", "work/clone/lib/c.bt"]
+        );
+
+        write("beamtalk.toml");
+        assert_eq!(files(&root), ["src/a.bt", "src/clone/b.bt"]);
+        assert_eq!(files(&root.join("work/clone")), ["work/clone/lib/c.bt"]);
+
+        // A clone with a package of its own is checked as that package (BT-7096).
+        write("work/clone/beamtalk.toml");
+        assert_eq!(
+            files(&root),
+            ["src/a.bt", "src/clone/b.bt", "work/clone/lib/c.bt"]
+        );
     }
 
     /// `find_package_root` must work for relative paths like `test/`

@@ -54,15 +54,15 @@ relative; callers that open the file treat that as "not found".
 Walk up from `Path` (a file or directory) to the first directory holding a
 `beamtalk.toml`; `undefined` when there is none.
 
-The walk ends at a directory that is a git repository of its own, a clone or a
-worktree: a `beamtalk.toml` above it belongs to another project (BT-7258). A
-submodule is part of the repository that holds it, so the walk goes on there.
-The compiler has the same walk (`beamtalk_project::package::find_package_root`);
-both are pinned to `test/fixtures/package_root_conformance.json`.
+Also `undefined` when `Path` is in a git clone or worktree below that directory: it
+is a project of its own (BT-7258), unless it lies in the package's `src/`, `test/`,
+`native/` or `stubs/`. A submodule is part of the repository that holds it. The
+compiler has the same walk (`beamtalk_core::package_owner`); both are pinned to
+`test/fixtures/package_root_conformance.json`.
 """.
 -spec find_package_root(file:filename_all()) -> file:filename_all() | undefined.
 find_package_root(Path) ->
-    walk(filename:dirname(absname(Path))).
+    package_root(filename:dirname(absname(Path))).
 
 %% `filename:absname/1` reads the current directory (a `file_server` round trip)
 %% even for a path that is already absolute, and a stack frame resolves a path
@@ -279,41 +279,78 @@ workspace_root() ->
 -spec cwd_root() -> file:filename_all() | undefined.
 cwd_root() ->
     case file:get_cwd() of
-        {ok, Cwd} -> walk(Cwd);
+        {ok, Cwd} -> package_root(Cwd);
         _ -> undefined
     end.
 
--spec walk(file:filename_all()) -> file:filename_all() | undefined.
-walk(Dir) ->
+-spec package_root(file:filename_all()) -> file:filename_all() | undefined.
+package_root(Dir) ->
+    package_root(Dir, "", false).
+
+%% `Below` is the part of the path just below `Dir`, `InRepository` whether a
+%% repository's root was passed on the way up to `Dir`.
+-spec package_root(file:filename_all(), file:filename_all(), boolean()) ->
+    file:filename_all() | undefined.
+package_root(Dir, Below, InRepository) ->
     case exists(filename:join(Dir, "beamtalk.toml")) of
+        true when InRepository ->
+            case is_source_dir(Below) of
+                true -> Dir;
+                false -> undefined
+            end;
         true ->
             Dir;
         false ->
-            Parent = filename:dirname(Dir),
-            case Parent =:= Dir orelse is_repository_root(Dir) of
-                true -> undefined;
-                false -> walk(Parent)
+            case filename:dirname(Dir) of
+                Dir ->
+                    undefined;
+                Parent ->
+                    package_root(
+                        Parent, filename:basename(Dir), InRepository orelse is_repository_root(Dir)
+                    )
             end
     end.
+
+%% The directories of a package that hold what it is built from.
+-spec is_source_dir(file:filename_all()) -> boolean().
+is_source_dir(Name) ->
+    lists:member(beamtalk_native_text:from_native(Name), [
+        <<"src">>, <<"test">>, <<"native">>, <<"stubs">>
+    ]).
 
 %% Whether `Dir` is the root of a git repository of its own: `.git` is a directory
 %% (a clone), or a file that names a git directory directly in a `worktrees/` (a
 %% worktree). A submodule's root is not one, nor is a directory whose `.git` file
-%% can't be read or understood.
+%% can't be read or understood. A submodule's git directory can lie in a `worktrees/`
+%% too, after the submodule's path, but only a worktree's holds a `commondir` file.
 -spec is_repository_root(file:filename_all()) -> boolean().
 is_repository_root(Dir) ->
     DotGit = filename:join(Dir, ".git"),
-    case file:read_file_info(DotGit, [raw, {time, posix}]) of
-        {ok, #file_info{type = directory}} ->
+    case is_directory(DotGit) of
+        true ->
             true;
-        {ok, _} ->
+        false ->
             case file:read_file(DotGit, [raw]) of
-                {ok, Content} ->
-                    Worktree = "^\\s*gitdir:(.*[/\\\\])?\\s*worktrees[/\\\\][^/\\\\]*$",
-                    re:run(Content, Worktree, [{capture, none}]) =:= match;
-                {error, _} ->
-                    false
-            end;
-        {error, _} ->
+                {ok, Content} -> names_worktree(Dir, Content);
+                {error, _} -> false
+            end
+    end.
+
+-spec names_worktree(file:filename_all(), binary()) -> boolean().
+names_worktree(Dir, Content) ->
+    Worktree = "^\\s*gitdir:\\s*((?:.*[/\\\\])?worktrees[/\\\\][^/\\\\]*?)\\s*$",
+    case re:run(Content, Worktree, [{capture, all_but_first, binary}]) of
+        {match, [Named]} ->
+            GitDir = filename:join(beamtalk_native_text:from_native(Dir), Named),
+            %% The git directory can be out of reach, as in a container.
+            not is_directory(GitDir) orelse exists(filename:join(GitDir, "commondir"));
+        nomatch ->
             false
+    end.
+
+-spec is_directory(file:filename_all()) -> boolean().
+is_directory(Path) ->
+    case file:read_file_info(Path, [raw, {time, posix}]) of
+        {ok, #file_info{type = directory}} -> true;
+        _ -> false
     end.

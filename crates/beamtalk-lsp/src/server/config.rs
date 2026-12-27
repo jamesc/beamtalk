@@ -62,7 +62,7 @@ pub(in crate::server) fn workspace_roots(params: &InitializeParams) -> Vec<PathB
     roots
 }
 /// The package root owning `path`: the one
-/// [`beamtalk_project::package::nearest_package_root`] finds, as for `beamtalk
+/// [`beamtalk_core::package_owner::nearest_package_root`] finds, as for `beamtalk
 /// lint` and the build, but spelled as `path` is.
 ///
 /// [`workspace_roots`] resolves each workspace folder once at `initialize`,
@@ -82,7 +82,7 @@ pub(in crate::server) fn package_root_for_file(path: &Path) -> Option<PathBuf> {
         Ok(_) => path.parent()?,
         Err(_) => return None,
     };
-    let root = beamtalk_project::package::nearest_package_root(start)?;
+    let root = beamtalk_core::package_owner::nearest_package_root(start)?;
     if let Some(owner) = beamtalk_core::build_layout::project_root_of_dep_checkout(root) {
         return package_root_for_file(owner);
     }

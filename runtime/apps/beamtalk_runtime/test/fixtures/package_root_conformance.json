@@ -1,37 +1,60 @@
 [
   {
     "name": "a manifest above a file is found",
-    "files": {"pkg/beamtalk.toml": "", "pkg/src/a.bt": ""},
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/src/a.bt": ""
+    },
     "start": "pkg/src/a.bt",
     "root": "pkg"
   },
   {
     "name": "a manifest in the root of the repository is found",
-    "files": {"pkg/beamtalk.toml": "", "pkg/.git/HEAD": "", "pkg/src/a.bt": ""},
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/.git/HEAD": "",
+      "pkg/src/a.bt": ""
+    },
     "start": "pkg/src/a.bt",
     "root": "pkg"
   },
   {
     "name": "a package in a subdirectory of a repository is found",
-    "files": {"repo/.git/HEAD": "", "repo/libs/pkg/beamtalk.toml": "", "repo/libs/pkg/src/a.bt": ""},
+    "files": {
+      "repo/.git/HEAD": "",
+      "repo/libs/pkg/beamtalk.toml": "",
+      "repo/libs/pkg/src/a.bt": ""
+    },
     "start": "repo/libs/pkg/src/a.bt",
     "root": "repo/libs/pkg"
   },
   {
     "name": "the nearest manifest wins",
-    "files": {"pkg/beamtalk.toml": "", "pkg/bench/beamtalk.toml": "", "pkg/bench/src/a.bt": ""},
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/bench/beamtalk.toml": "",
+      "pkg/bench/src/a.bt": ""
+    },
     "start": "pkg/bench/src/a.bt",
     "root": "pkg/bench"
   },
   {
     "name": "a manifest above a clone belongs to another project",
-    "files": {"outer/beamtalk.toml": "", "outer/clone/.git/HEAD": "", "outer/clone/stdlib/src/a.bt": ""},
+    "files": {
+      "outer/beamtalk.toml": "",
+      "outer/clone/.git/HEAD": "",
+      "outer/clone/stdlib/src/a.bt": ""
+    },
     "start": "outer/clone/stdlib/src/a.bt",
     "root": null
   },
   {
     "name": "a file directly in the root of a clone",
-    "files": {"outer/beamtalk.toml": "", "outer/clone/.git/HEAD": "", "outer/clone/a.bt": ""},
+    "files": {
+      "outer/beamtalk.toml": "",
+      "outer/clone/.git/HEAD": "",
+      "outer/clone/a.bt": ""
+    },
     "start": "outer/clone/a.bt",
     "root": null
   },
@@ -121,14 +144,107 @@
   },
   {
     "name": "an empty .git file does not end the walk",
-    "files": {"pkg/beamtalk.toml": "", "pkg/odd/.git": "", "pkg/odd/a.bt": ""},
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/odd/.git": "",
+      "pkg/odd/a.bt": ""
+    },
     "start": "pkg/odd/a.bt",
     "root": "pkg"
   },
   {
     "name": "a .git file that names a git directory elsewhere does not end the walk",
-    "files": {"pkg/beamtalk.toml": "", "pkg/odd/.git": "gitdir: /srv/git/odd\n", "pkg/odd/a.bt": ""},
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/odd/.git": "gitdir: /srv/git/odd\n",
+      "pkg/odd/a.bt": ""
+    },
     "start": "pkg/odd/a.bt",
     "root": "pkg"
+  },
+  {
+    "name": "a clone below src/ is part of the package",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/src/clone/.git/HEAD": "",
+      "pkg/src/clone/a.bt": ""
+    },
+    "start": "pkg/src/clone/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a worktree below src/ is part of the package",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/src/tree/.git": "gitdir: /home/dev/repo/.git/worktrees/tree\n",
+      "pkg/src/tree/a.bt": ""
+    },
+    "start": "pkg/src/tree/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a clone in a clone below src/ is part of the package",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/src/clone/.git/HEAD": "",
+      "pkg/src/clone/in/.git/HEAD": "",
+      "pkg/src/clone/in/a.bt": ""
+    },
+    "start": "pkg/src/clone/in/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a clone in a package without src/ belongs to another project",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/b.bt": "",
+      "pkg/clone/.git/HEAD": "",
+      "pkg/clone/a.bt": ""
+    },
+    "start": "pkg/clone/a.bt",
+    "root": null
+  },
+  {
+    "name": "a file of a package without src/",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/.git/HEAD": "",
+      "pkg/util/a.bt": ""
+    },
+    "start": "pkg/util/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a submodule in a package without src/ is part of it",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/vendor/.git": "gitdir: ../.git/modules/vendor\n",
+      "pkg/vendor/a.bt": ""
+    },
+    "start": "pkg/vendor/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a submodule in a directory called worktrees is part of the package",
+    "files": {
+      "pkg/beamtalk.toml": "",
+      "pkg/.git/modules/worktrees/foo/HEAD": "",
+      "pkg/worktrees/foo/.git": "gitdir: ../../.git/modules/worktrees/foo\n",
+      "pkg/worktrees/foo/a.bt": ""
+    },
+    "start": "pkg/worktrees/foo/a.bt",
+    "root": "pkg"
+  },
+  {
+    "name": "a worktree whose git directory is there belongs to another project",
+    "files": {
+      "outer/beamtalk.toml": "",
+      "outer/src/b.bt": "",
+      "repo/.git/worktrees/tree/commondir": "../..\n",
+      "outer/tree/.git": "gitdir: ../../repo/.git/worktrees/tree\n",
+      "outer/tree/a.bt": ""
+    },
+    "start": "outer/tree/a.bt",
+    "root": null
   }
 ]

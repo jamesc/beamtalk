@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use beamtalk_core::build_layout::{BUILD_DIR_NAME, DEPS_DIR_NAME};
 use beamtalk_core::file_walker::FileWalker;
+use beamtalk_core::package_owner::nearest_package_root;
 
 /// Canonicalize `path`, falling back to the original path on any I/O error.
 ///
@@ -33,8 +34,8 @@ pub fn try_canonicalize(path: &Path) -> PathBuf {
 }
 
 /// Walk ancestors from `start` to find the package root — the first ancestor
-/// directory containing a `beamtalk.toml` manifest, in the repository `start`
-/// is in ([`nearest_package_root`]).
+/// directory containing a `beamtalk.toml` manifest, unless `start` is in a
+/// repository of its own below it ([`nearest_package_root`]).
 ///
 /// `start` is canonicalized before the ancestor walk so that single-component
 /// relative paths (e.g. `test/` invoked from the package root) still reach the
@@ -50,59 +51,6 @@ pub fn find_package_root(start: &Path) -> Option<PathBuf> {
         canonical.as_path()
     };
     nearest_package_root(start_dir).map(Path::to_path_buf)
-}
-
-/// The walk of [`find_package_root`], on `dir` as it is spelled: `dir` or its
-/// nearest ancestor with a `beamtalk.toml`.
-///
-/// It ends at a directory that is a repository of its own
-/// ([`is_repository_root`]): a `beamtalk.toml` above a clone belongs to another
-/// project (BT-7258). A manifest in the repository's root is still found.
-///
-/// The runtime has the same walk (`beamtalk_source_path:find_package_root/1`);
-/// both are pinned to
-/// `runtime/apps/beamtalk_runtime/test/fixtures/package_root_conformance.json`.
-#[must_use]
-pub fn nearest_package_root(dir: &Path) -> Option<&Path> {
-    let mut dir = dir;
-    loop {
-        // Guard against empty paths produced when walking up from a
-        // single-component relative path — `"".join("beamtalk.toml")` would
-        // otherwise resolve relative to the CWD and report a spurious hit.
-        if dir.as_os_str().is_empty() {
-            return None;
-        }
-        if dir.join("beamtalk.toml").exists() {
-            return Some(dir);
-        }
-        if is_repository_root(dir) {
-            return None;
-        }
-        dir = dir.parent()?;
-    }
-}
-
-/// Whether `dir` is the root of a git repository of its own: a clone (`.git` is
-/// a directory) or a worktree (`.git` is a file that names a git directory
-/// directly in a `worktrees/`).
-///
-/// A submodule's root is not one. Its files are part of the repository that
-/// holds it, and a package builds the sources in a submodule below its `src/`
-/// as its own. Nor is a directory whose `.git` file can't be read or understood.
-#[must_use]
-pub fn is_repository_root(dir: &Path) -> bool {
-    let dot_git = dir.join(".git");
-    if dot_git.is_dir() {
-        return true;
-    }
-    let Ok(content) = std::fs::read(&dot_git) else {
-        return false;
-    };
-    String::from_utf8_lossy(&content)
-        .trim()
-        .strip_prefix("gitdir:")
-        .and_then(|git_dir| git_dir.rsplit(['/', '\\']).nth(1))
-        == Some("worktrees")
 }
 
 /// The path a compiled module embeds as its source location (the
@@ -480,6 +428,26 @@ mod tests {
             let start = base.join(case["start"].as_str().expect("case.start"));
             let expected = case["root"].as_str().map(|root| base.join(root));
             assert_eq!(find_package_root(&start), expected, "{}", case["name"]);
+
+            // Collecting from each package in the tree agrees on who owns the file.
+            for path in case["files"].as_object().unwrap().keys() {
+                let Some(dir) = path.strip_suffix("beamtalk.toml") else {
+                    continue;
+                };
+                let package = beamtalk_core::paths::canonicalize(&base.join(dir)).unwrap();
+                let sources = beamtalk_core::file_walker::collect_project_source_files(
+                    camino::Utf8Path::from_path(&package).unwrap(),
+                )
+                .unwrap();
+                let collected = sources.iter().any(|file| file.as_std_path() == start);
+                let nearest = !start.starts_with(&package)
+                    || expected.is_none()
+                    || expected.as_deref() == Some(&package);
+                if nearest {
+                    let owned = expected.as_deref() == Some(&package);
+                    assert_eq!(collected, owned, "sources of {package:?}: {}", case["name"]);
+                }
+            }
         }
     }
 

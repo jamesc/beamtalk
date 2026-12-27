@@ -974,7 +974,7 @@ pub(crate) fn collect_project_alias_infos(
 /// ancestor walk, keyed on a `src/` sibling instead of `beamtalk.toml` —
 /// and returns the first `src/` directory found, or `None` if the ancestor
 /// chain has none up to the root of the repository `test_path` is in
-/// ([`is_repository_root`](beamtalk_project::package::is_repository_root)).
+/// ([`is_repository_root`](beamtalk_core::package_owner::is_repository_root)).
 pub(crate) fn implicit_sibling_src_dir(test_path: &Utf8Path) -> Option<Utf8PathBuf> {
     let start = beamtalk_core::paths::canonicalize(test_path)
         .ok()
@@ -990,7 +990,7 @@ pub(crate) fn implicit_sibling_src_dir(test_path: &Utf8Path) -> Option<Utf8PathB
         if candidate.is_dir() {
             return Some(candidate);
         }
-        if beamtalk_project::package::is_repository_root(d.as_std_path()) {
+        if beamtalk_core::package_owner::is_repository_root(d.as_std_path()) {
             return None;
         }
         dir = d.parent().map(Utf8Path::to_path_buf);
