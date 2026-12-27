@@ -2992,6 +2992,9 @@ cargo +nightly fuzz run parse_arbitrary fuzz/artifacts/parse_arbitrary/crash-abc
 
 # Minimize test case to smallest reproducer
 cargo +nightly fuzz tmin parse_arbitrary fuzz/artifacts/parse_arbitrary/crash-abc123
+
+# Reproduce a hang (also for tmin): without the limit it is reported only after 1200 s
+cargo +nightly fuzz run parse_arbitrary fuzz/artifacts/parse_arbitrary/timeout-abc123 -- -timeout=60
 ```
 
 ### Adding Corpus Files
