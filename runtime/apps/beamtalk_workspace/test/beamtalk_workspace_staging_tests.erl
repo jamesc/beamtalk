@@ -338,13 +338,18 @@ start_reclaims_killed_writers_files_in_the_source_trees_test() ->
 %% are what this checks. The paths are built as a flush builds them, with
 %% forward slashes, and with names that a shell would read as syntax.
 commit_over_existing_file_test_() ->
+    %% A node with a Latin-1 locale cannot name the second file.
+    NonAscii =
+        case file:native_name_encoding() of
+            utf8 -> ["caf\x{E9}.bt", "\x{65E5}.bt"];
+            latin1 -> ["caf\x{E9}.bt"]
+        end,
     [
-        {unicode:characters_to_list(["commit over ", Name]), fun() -> commit_over_existing(Name) end}
-     || Name <- ["a.bt", "with space.bt", "100%PATH%&b^c!.bt", [$c, $a, $f, 16#E9, 16#65E5, ".bt"]]
+        {"commit over " ++ Name, fun() -> commit_over_existing(Name) end}
+     || Name <- ["a.bt", "with space.bt", "100%PATH%&b^c!.bt" | NonAscii]
     ].
 
-commit_over_existing(Name0) ->
-    Name = lists:flatten(Name0),
+commit_over_existing(Name) ->
     with_dir(fun(Dir) ->
         Src = filename:join(Dir, "src"),
         ok = filelib:ensure_path(Src),
