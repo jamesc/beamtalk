@@ -58,7 +58,8 @@ Term-returning handler for the editing ops.
 * `save-method` (`class`, `selector`, `source`; optional `side` =
   `instance` (the default) | `class`, `author`, `author_kind` = `human` |
   `agent`, `base_version`) → `{value, #{<<"class">> => _,
-  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) for the
+  <<"selector">> => _, <<"version">> => _, <<"replaced">> => _}}` (`replaced`
+  is the version that ran before, `"none"` for a new method), plus `<<"warnings">>` (a list of Strings) for the
   compiler's warnings (BT-6757) and when the ChangeLog entry could not be
   recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
@@ -593,14 +594,12 @@ save_method(Class, Selector, Source, Side, Params) ->
                 end)
             end),
             case Result of
-                {ok, ClassName, Version} ->
-                    Saved = #{<<"class">> => ClassName, <<"selector">> => Selector},
+                {ok, ClassName, Replaced, Version} ->
+                    Versions = #{<<"replaced">> => Replaced, <<"version">> => Version},
+                    Known = maps:filter(fun(_Key, V) -> is_binary(V) end, Versions),
                     {value,
                         beamtalk_repl_ops:with_warnings(
-                            case Version of
-                                _ when is_atom(Version) -> Saved;
-                                _ -> Saved#{<<"version">> => Version}
-                            end,
+                            Known#{<<"class">> => ClassName, <<"selector">> => Selector},
                             Warnings
                         )};
                 {error, Reason} ->
@@ -618,7 +617,8 @@ save_method(Class, Selector, Source, Side, Params) ->
     binary() | any, binary(), binary(), instance | class, fun(
         () -> {ok, binary()} | {error, term()}
     )
-) -> {ok, binary(), binary() | unknown | unreadable} | {error, term()}.
+) -> {ok, binary(), Version, Version} | {error, term()} when
+    Version :: binary() | unknown | unreadable.
 save_from_version(BaseVersion, Class, Selector, Side, Save) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [Class],
@@ -632,7 +632,7 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
-                            {ok, ClassName,
+                            {ok, ClassName, Current,
                                 beamtalk_repl_ops_browse:method_version(Class, Side, Selector)};
                         {error, _} = Err ->
                             Err

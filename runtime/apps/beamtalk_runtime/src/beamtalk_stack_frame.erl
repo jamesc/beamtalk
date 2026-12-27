@@ -125,13 +125,15 @@ loaded class modules share it. Which frames are listed is not decided here.
     lookup_method_line/2
 ]).
 
--export_type([render_cwd/0]).
+-export_type([render_cwd/0, t/0]).
 
 -ifdef(TEST).
 -export([relative_to/3]).
 -endif.
 
 -type render_cwd() :: string() | undefined.
+%% A `StackFrame` object: the tag is what makes a spec with `t()` read as that class.
+-type t() :: #{?BT_CLASS_TAG_KEY := 'StackFrame', atom() => term()}.
 
 -doc """
 Convert an Erlang stacktrace (list of tuples) to a list of StackFrame objects.

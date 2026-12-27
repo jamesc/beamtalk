@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Class-editing tool family: `reload_class`, `save_method`, `try_method`,
+//! Class-editing tool family: `reload_class`, `read_method`, `save_method`, `try_method`,
 //! `save_class`, `remove_method`, `remove_class`, `rename_class`,
 //! `rename_method`, and `precheck_method`.
 //!
@@ -23,12 +23,13 @@ use beamtalk_core::unparse::escape_string_literal;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
 use crate::server::params::{
-    MethodSide, PrecheckMethodParams, ReloadClassParams, RemoveClassParams, RemoveMethodParams,
-    RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
-    method_body_rule,
+    MethodSide, PrecheckMethodParams, ReadMethodParams, ReloadClassParams, RemoveClassParams,
+    RemoveMethodParams, RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams,
+    TryMethodParams, method_body_rule,
 };
 use crate::server::{
-    BeamtalkMcp, InternalErr, ToolTimer, check_response, validate_class_name, validate_selector,
+    BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
+    validate_selector,
 };
 
 /// Build the Beamtalk expression for the `try_method` MCP tool — ephemeral
@@ -94,6 +95,58 @@ impl BeamtalkMcp {
         timer.ok_text(text)
     }
 
+    /// Read one method's source and the version `save_method` takes (ADR 0169).
+    ///
+    /// Sends `browse-method-source`, which runs no code.
+    #[tool(
+        description = "Read the source of one method as it runs now, live edits included, with its version. Pass that version to 'save_method' as 'base_version', so that the save is refused instead of replacing a change somebody made meanwhile. Runs no code.",
+        annotations(read_only_hint = true)
+    )]
+    pub(crate) async fn read_method(
+        &self,
+        Parameters(params): Parameters<ReadMethodParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("read_method");
+        validate_class_name(&params.class)?;
+        let selector = params
+            .selector
+            .strip_prefix('#')
+            .unwrap_or(&params.selector);
+        validate_selector(selector)?;
+        tracing::debug!(tool = "read_method", class = %params.class, selector = %selector, "tool invoked");
+
+        let response = self
+            .client
+            .method_source(
+                &params.class,
+                selector,
+                params.side == Some(MethodSide::Class),
+            )
+            .await
+            .internal_err()?;
+
+        check_response!(response, "Failed to read method");
+
+        let value = response.value.unwrap_or_default();
+        let version = value["version"].as_str();
+        let mut text = match (value["source"].as_str(), version) {
+            (Some(source), _) => source.to_string(),
+            (None, Some("none")) => format!(
+                "{} has no source for {selector} of its own: the method is inherited or generated, was added without source, or does not exist.",
+                params.class
+            ),
+            (None, _) => format!(
+                "The source of {}>>{selector} could not be read.",
+                params.class
+            ),
+        };
+        if let Some(version) = version {
+            text.push_str("\n\nVersion: ");
+            text.push_str(version);
+        }
+        timer.ok_text(text)
+    }
+
     /// Durably install a method on a Beamtalk class (ADR 0082 Phase 3).
     ///
     /// Sends the `save-method` operation. The patch installs
@@ -103,7 +156,7 @@ impl BeamtalkMcp {
         description = concat!(
             "Durably install a method on a Beamtalk class. The method patch installs in memory and appends a durable ChangeLog entry that 'flush' will later write to disk (when the class is backed by an in-project .bt file). ",
             method_body_rule!(),
-            " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)"
+            " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). Read the method with 'read_method' first and pass the version it answers as 'base_version': the save is then refused, and nothing lost, if somebody changed the method meanwhile. With 'base_version' a whole method is taken as it is, so a `///` comment or `@expect` you leave out of it is deleted. Answers the class and the version saved, which is the 'base_version' of your next edit. Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)"
         ),
         annotations(read_only_hint = false, destructive_hint = false)
     )]
@@ -136,10 +189,17 @@ impl BeamtalkMcp {
                 selector,
                 &params.body,
                 params.side == Some(MethodSide::Class),
+                params.base_version.as_deref(),
             )
             .await
             .internal_err()?;
 
+        if response.error_kind() == Some("stale_edit") {
+            let message = response.error_message().unwrap_or("The method has changed");
+            return Ok(error_result(format!(
+                "ERROR: {message}\nCall 'read_method' for the text that runs now, make your edit on it, and save with the version it answers. Do not save without 'base_version' to get past this: that would throw the other change away."
+            )));
+        }
         check_response!(response, "Failed to save method");
 
         let mut text = response
@@ -152,6 +212,17 @@ impl BeamtalkMcp {
                 || format!("Method {}>>#{} saved", params.class, selector),
                 str::to_string,
             );
+        if let Some(value) = response.value.as_ref() {
+            if let Some(version) = value["version"].as_str() {
+                text.push_str("\nVersion: ");
+                text.push_str(version);
+            }
+            if params.base_version.is_none()
+                && value["replaced"].as_str().is_some_and(|v| v != "none")
+            {
+                text.push_str("\nNote: saved without 'base_version', so this replaced the method without checking whether somebody had changed it. 'read_method' answers the version to pass.");
+            }
+        }
         append_changelog_warnings(&mut text, response.value.as_ref());
 
         timer.ok_text(text)
@@ -165,7 +236,7 @@ impl BeamtalkMcp {
     /// `save_method` with the same source.
     #[tool(
         description = concat!(
-            "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. ",
+            "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. The try gives the method a new version, so for 'base_version' call 'read_method' again after it. ",
             method_body_rule!(),
             " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). (ADR 0082 Phase 3, BT-2288.)"
         ),

@@ -1,11 +1,12 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// StackFrame — A single frame in an exception stack trace.
+/// StackFrame — A single frame in a stack trace.
 ///
 /// StackFrame wraps Erlang stacktrace entries as first-class Beamtalk objects.
-/// Only available post-exception (via `Exception>>stackTrace`), not during
-/// live execution (BEAM doesn't expose thisContext).
+/// `Exception>>stackTrace` answers where an exception was raised, `Pid>>stackTrace`
+/// where a process is now. A frame only describes a place: it doesn't give the
+/// variables there (BEAM doesn't expose thisContext).
 ///
 /// `printString` always renders the display name (`Counter>>increment`),
 /// whatever the caller wants; it never depends on a flag or setting. The raw

@@ -110,6 +110,19 @@ TestCase subclass: RandomTest
     emptyTuple := Erlang erlang list_to_tuple: #()
     self should: [emptyTuple atRandom] raise: #empty_collection
 
+  testSecureBytes =>
+    self assert: (Random secureBytes: 32) class equals: Binary
+    self assert: (Random secureBytes: 32) size equals: 32
+    self assert: (Random secureBytes: 16) asHex length equals: 32
+    self assert: (Random secureBytes: 0) size equals: 0
+    self deny: (Random secureBytes: 16) =:= (Random secureBytes: 16)
+
+  testSecureBytesErrors =>
+    self should: [Random secureBytes: -1] raise: #type_error
+    self should: [Random secureBytes: 2147483648] raise: #type_error
+    @expect type
+    self should: [Random secureBytes: "16"] raise: #type_error
+
   testErrorHandling =>
     // nextInteger: with zero raises type_error
     self should: [Random nextInteger: 0] raise: #type_error

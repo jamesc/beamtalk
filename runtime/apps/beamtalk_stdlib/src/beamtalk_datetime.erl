@@ -41,7 +41,7 @@ timezones (e.g. `"America/New_York"`, with DST rules) are out of scope for
 this module — callers that need a named zone's offset must supply it
 (e.g. from a browser's `Intl.DateTimeFormat` or a server-side tzdata
 lookup) and pass it to `toOffset:`. Revisit if/when a tzdata dependency is
-adopted.
+adopted. The one zone OTP knows is the machine's own: `toLocal`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -65,7 +65,7 @@ adopted.
     'sameInstant'/2,
     'differentInstant'/2
 ]).
--export(['toUtc'/1, toOffset/2, format/2]).
+-export(['toUtc'/1, toLocal/1, toOffset/2, format/2]).
 
 -type field() :: year | month | day | hour | minute | second.
 -type t() :: #{?BT_CLASS_TAG_KEY := 'DateTime', atom() => term()}.
@@ -358,6 +358,41 @@ seconds; whole-second values print exactly as before.
 -spec 'toUtc'(t()) -> t().
 'toUtc'(Self) ->
     from_timestamp_millis_with_offset('asTimestampMillis'(Self), 0, 'toUtc').
+
+-doc """
+Convert to the same instant in the time zone of the machine, at the offset that
+the zone has at that instant (`erlang:universaltime_to_localtime/1`).
+
+An offset with seconds, as some zones had in the early 20th century, is rounded
+to the nearest minute, as RFC 3339 advises; the instant stays exact. Erlang
+knows no local time before 1902: that raises `type_error`.
+""".
+-spec toLocal(t()) -> t().
+toLocal(Self) ->
+    Millis = 'asTimestampMillis'(Self),
+    #{year := Y, month := Mo, day := D, hour := H, minute := Mi, second := S} =
+        from_timestamp_millis_with_offset(Millis, 0, toLocal),
+    Universal = {{Y, Mo, D}, {H, Mi, S}},
+    from_timestamp_millis_with_offset(Millis, local_offset_minutes(Universal), toLocal).
+
+%% From UTC, never from the local time: when the clocks go back, one local time
+%% stands for two instants.
+-spec local_offset_minutes(calendar:datetime()) -> integer().
+local_offset_minutes(Universal) ->
+    try erlang:universaltime_to_localtime(Universal) of
+        Local ->
+            Seconds =
+                calendar:datetime_to_gregorian_seconds(Local) -
+                    calendar:datetime_to_gregorian_seconds(Universal),
+            round(Seconds / 60)
+    catch
+        error:badarg ->
+            beamtalk_error:raise_type_error(
+                'DateTime',
+                toLocal,
+                <<"The system has no local time for this date (there is none before 1902)">>
+            )
+    end.
 
 -doc """
 Convert to an equivalent DateTime expressed at a different fixed UTC offset

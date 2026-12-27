@@ -16,7 +16,9 @@ across N jobs. These tests pin that:
   with the doctests' shard, the partition proof and the hermetic-home check
   each in exactly one shard;
 * `bt-ci nextest-partition` (scripts/ci/ci_tool/nextest_partition.py) rejects a gap, an overlap or a stray
-  test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report.
+  test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report;
+* nightly.yml's Windows legs together run every suite once, and `publish-nightly`
+  waits for all of them.
 """
 
 import json
@@ -34,6 +36,7 @@ from ci_tool import ci_table
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS_YML = ROOT / ".github/workflows/platform-checks.yml"
 CI_YML = ROOT / ".github/workflows/ci.yml"
+NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 JUSTFILE = ROOT / "Justfile"
 
 
@@ -256,6 +259,53 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(ci_ok.verdict(needs, jobs), ["test-rust: failure"])
         needs["test-rust"]["result"] = "skipped"  # a skipped shard on a code PR reads as red
         self.assertEqual(ci_ok.verdict(needs, jobs), ["test-rust: skipped"])
+
+
+class NightlyWindows(unittest.TestCase):
+    """The nightly's Windows job is a matrix: its suites run side by side, none left out."""
+
+    SUITES = {"test-benches-smoke", "run-test-stdlib", "run-test-bunit", "run-test-runtime",
+              "run-test-integration", "run-test-mcp", "run-test-repl-protocol"}
+
+    def setUp(self):
+        self.jobs = yaml.safe_load(NIGHTLY_YML.read_text())["jobs"]
+        self.job = self.jobs["windows"]
+
+    def steps_of(self, part):
+        """The steps leg PART runs. Only the two comparisons with `matrix.part` are known here."""
+        steps = []
+        for s in self.job["steps"]:
+            found = re.search(r"matrix\.part (==|!=) '(\w+)'", s.get("if", ""))
+            if not found or (found[2] == part) == (found[1] == "=="):
+                steps.append(s)
+        return steps
+
+    def test_every_suite_runs_in_one_leg_after_its_build(self):
+        ran = []
+        for part in self.job["strategy"]["matrix"]["part"]:
+            runs = [s.get("run", "").strip() for s in self.steps_of(part)]
+            suites = [r for r in runs if r.removeprefix("just ") in self.SUITES]
+            for suite in suites:
+                self.assertLess(runs.index("just build-plain"), runs.index(suite), suite)
+            ran += [r.removeprefix("just ") for r in suites]
+        self.assertEqual(sorted(ran), sorted(self.SUITES))
+
+    def test_one_leg_packages_and_tests_the_bundle(self):
+        dist = [s.get("name") for s in self.steps_of("dist")]
+        order = ["Package zip", "Check archive share/ data", "Ctrl-C and Subprocess open:, against the bundle",
+                 "Upload artifact"]
+        self.assertEqual([n for n in dist if n in order], order)
+        for part in ("erlang", "live"):
+            self.assertFalse(set(order) & {s.get("name") for s in self.steps_of(part)}, part)
+
+    def test_a_red_leg_stops_the_publish(self):
+        publish = self.jobs["publish-nightly"]
+        self.assertIn("windows", publish["needs"])
+        for function in ("always()", "cancelled()", "failure()"):
+            self.assertNotIn(function, publish["if"])
+        self.assertIs(self.job["strategy"]["fail-fast"], False)
+        for part in [self.job, *self.job["steps"]]:
+            self.assertNotIn("continue-on-error", part)
 
 
 class Slowest(unittest.TestCase):
