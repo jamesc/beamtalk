@@ -11,6 +11,7 @@ use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
+use super::super::exception_forms::{CatchVars, try_catch_doc};
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::selector_mangler::method_fn_name;
 use super::super::threaded_ir::{
@@ -18,6 +19,7 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form::Layout;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
@@ -909,6 +911,39 @@ impl CoreErlangGenerator {
         super::super::threaded_ir::render(&stmts, &mut ctx)
     }
 
+    /// Whether `method` is a test the runner calls: a unary `test...` method of
+    /// a `TestCase` subclass.
+    fn is_test_method(&self, class_def: &ClassDefinition, method: &MethodDefinition) -> bool {
+        matches!(&method.selector, MessageSelector::Unary(name) if name.starts_with("test"))
+            && self
+                .pattern_class_hierarchy()
+                .is_some_and(|h| h.is_testcase_subclass(&class_def.name.name))
+    }
+
+    /// `body` in a `try` that re-raises everything unchanged (BT-7326).
+    ///
+    /// A failed assertion is reported at the line its frame holds, and a last
+    /// send in tail position leaves no frame. Inside a `try` no call is a tail
+    /// call. For test methods only; what they answer stays the same.
+    fn keep_frame_doc(&mut self, body: Document<'static>) -> Document<'static> {
+        let result = self.fresh_temp_var("Answer");
+        let class = self.fresh_temp_var("Class");
+        let reason = self.fresh_temp_var("Reason");
+        let stack = self.fresh_temp_var("Stack");
+        let raise = Self::emit_raw_raise(class.clone(), reason.clone(), stack.clone());
+        try_catch_doc(
+            body,
+            leaf::var(result),
+            CatchVars {
+                class: leaf::var(class),
+                reason: leaf::var(reason),
+                stack: leaf::var(stack),
+            },
+            raise,
+            Layout::Block,
+        )
+    }
+
     pub(in crate::core_erlang) fn generate_value_type_method(
         &mut self,
         method: &MethodDefinition,
@@ -985,9 +1020,11 @@ impl CoreErlangGenerator {
         // Capture the result so cleanup runs unconditionally before the `?`
         // below propagates an error, same as on the success path.
         let outer_slots = std::mem::replace(&mut frame.method_slots, slots.clone());
-        // Behind a non-local-return frame the match is not the last thing done.
+        // Behind a non-local-return frame, or in the `try` of a test method, the
+        // match is not the last thing done.
+        let has_frame = needs_nlr || frame.is_test_method(class_def, method);
         frame.answer_match_arms = match body.last() {
-            Some(last) if !needs_nlr => answer_match_arms(last),
+            Some(last) if !has_frame => answer_match_arms(last),
             _ => Vec::new(),
         };
         let (body_result, nlr_token_var) = frame.with_nlr_scope(needs_nlr, |g| {
@@ -1024,6 +1061,11 @@ impl CoreErlangGenerator {
             nlr_token_var.as_deref(),
             method.span,
         );
+        let body_doc = if self.is_test_method(class_def, method) {
+            self.keep_frame_doc(body_doc)
+        } else {
+            body_doc
+        };
         // ADR 0160: the prologue sits ahead of the NLR boundary.
         let body_doc = match &guards {
             Some(g) => g.wrap(body_doc),

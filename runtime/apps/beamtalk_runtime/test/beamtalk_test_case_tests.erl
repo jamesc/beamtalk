@@ -342,14 +342,15 @@ test_failure_names_raw_mfa_when_frames_are_hidden_test() ->
         {'bt@user@A', m1, 0, [{file, "a.bt"}, {line, 1}]},
         {'bt@user@A', m2, 0, [{file, "a.bt"}, {line, 2}]},
         {'bt@user@A', m3, 0, [{file, "a.bt"}, {line, 3}]},
-        {'bt@user@A', m4, 0, [{file, "a.bt"}, {line, 4}]}
+        {'bt@user@A', m4, 0, [{file, "a.bt"}, {line, 4}]},
+        {'bt@user@A', m5, 0, [{file, "a.bt"}, {line, 5}]}
     ],
     %% A node that did not set `raw_mfa` (a workspace) gets no hint.
-    {fail, m4, NoFlag, _} = beamtalk_test_case:test_failure(m4, <<"boom">>, 'bt@user@A', Frames),
+    {fail, m5, NoFlag, _} = beamtalk_test_case:test_failure(m5, <<"boom">>, 'bt@user@A', Frames),
     ?assertEqual(nomatch, binary:match(NoFlag, <<"--raw-mfa">>)),
     application:set_env(beamtalk_stdlib, raw_mfa, false),
     try
-        {fail, m4, Msg, _} = beamtalk_test_case:test_failure(m4, <<"boom">>, 'bt@user@A', Frames),
+        {fail, m5, Msg, _} = beamtalk_test_case:test_failure(m5, <<"boom">>, 'bt@user@A', Frames),
         ?assertNotEqual(
             nomatch, binary:match(Msg, <<"\n  (1 frame hidden; --raw-mfa shows all)">>)
         ),
@@ -358,13 +359,42 @@ test_failure_names_raw_mfa_when_frames_are_hidden_test() ->
         ),
         ?assertEqual(nomatch, binary:match(Quiet, <<"--raw-mfa">>)),
         application:set_env(beamtalk_stdlib, raw_mfa, true),
-        {fail, m4, RawMsg, _} = beamtalk_test_case:test_failure(
-            m4, <<"boom">>, 'bt@user@A', Frames
+        {fail, m5, RawMsg, _} = beamtalk_test_case:test_failure(
+            m5, <<"boom">>, 'bt@user@A', Frames
         ),
         ?assertEqual(nomatch, binary:match(RawMsg, <<"hidden">>))
     after
         application:unset_env(beamtalk_stdlib, raw_mfa)
     end.
+
+%% BT-7326: the test's own frame does not count toward the cap, so it pushes no
+%% frame of the code under test out.
+the_test_frame_does_not_count_toward_the_cap_test() ->
+    Lines = fun(Selectors) ->
+        Frames = [
+            case S of
+                {inherited, Name} -> {'bt@user@Parent', Name, 0, [{file, "p.bt"}, {line, 1}]};
+                _ -> {'bt@user@A', S, 0, [{file, "a.bt"}, {line, 1}]}
+            end
+         || S <- Selectors
+        ],
+        {fail, _, Msg, _} = beamtalk_test_case:test_failure(
+            testIt, <<"boom">>, 'bt@user@A', Frames
+        ),
+        [_ | Ats] = binary:split(Msg, <<"\n  at ">>, [global]),
+        [
+            S
+         || At <- Ats, S <- [m1, m2, m3, m4, testIt], string:find(At, atom_to_list(S)) =/= nomatch
+        ]
+    end,
+    ?assertEqual([m1, m2, m3, testIt], Lines([m1, m2, m3, testIt])),
+    ?assertEqual([m1, m2, m4, testIt], Lines([m1, m2, m3, m4, testIt])),
+    %% An inherited test: its frame in the superclass, then the class that ran it.
+    ?assertEqual(
+        [m1, m2, m4, testIt, testIt], Lines([m1, m2, m3, m4, {inherited, testIt}])
+    ),
+    %% As without a frame of its own (a tail call).
+    ?assertEqual([m1, m2, m4, testIt], Lines([m1, m2, m3, m4])).
 
 %% BT-4355: structured frames match the rendered lines. BT-4819: they also
 %% carry the raw MFA and hidden flag under `structured` (both forms).

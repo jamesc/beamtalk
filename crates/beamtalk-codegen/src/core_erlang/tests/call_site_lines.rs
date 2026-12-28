@@ -624,3 +624,38 @@ fn a_destructuring_with_an_assignment_in_its_value_annotates_its_element_reads()
         assert_every_node_annotated(&code, "call 'beamtalk_message_dispatch':'send'(_Arr", 4);
     }
 }
+
+/// BT-7326: the body of a test method is in a `try`, so its last send is no tail
+/// call and its frame has a line for the failure report. Every other method
+/// keeps its tail call.
+#[test]
+fn only_a_test_method_keeps_its_frame_for_its_last_statement() {
+    // The code of the method `head` alone.
+    let method = |class: &str, head: &str| {
+        let src =
+            format!("{class} subclass: Runner\n  {head} => self check: 1\n\n  check: v => v\n");
+        let code = codegen_with_lines(&src);
+        let selector = head.split(' ').next().expect("a selector");
+        let start = code
+            .find(&format!("\n'__method_{selector}'/"))
+            .unwrap_or_else(|| panic!("no method `{selector}`:\n{code}"));
+        let rest = &code[start + 1..];
+        rest[..rest.find("\n'").unwrap_or(rest.len())].to_string()
+    };
+    for (class, head, keeps_frame) in [
+        ("TestCase", "testIt", true),
+        ("TestCase", "testPort -> Integer", true),
+        ("TestCase", "setUp", false),
+        ("TestCase", "helper", false),
+        ("TestCase", "test: v", false),
+        ("Value", "testIt", false),
+        ("Object", "testIt", false),
+    ] {
+        let body = method(class, head);
+        assert_eq!(
+            body.contains("primop 'raw_raise'"),
+            keeps_frame,
+            "{class} {head}:\n{body}"
+        );
+    }
+}

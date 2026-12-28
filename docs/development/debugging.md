@@ -66,7 +66,7 @@ rendered by `beamtalk_stack_frame:render_mfa/1` in the same notation;
 `beamtalk_stack_frame:raw_mfa/1` is the one raw `module:function/arity`
 formatter, used for the machine-readable `mfa` log field and process stats.
 
-A default test failure (3 frames, see below):
+A default test failure (at most 3 frames and the test method, see below):
 
 ```text
 FAIL ParserTest testParse: Expected 3, got 4
@@ -145,6 +145,10 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   calls `subtotal` in tail position, so no `[] in Order>>total` frame appears.
   Following the call with another expression (`r := self items collect: [...].
   r size`) keeps the frame while debugging.
+  A `test...` method of a `TestCase` subclass is the exception: the compiler
+  puts its body in a `try` that re-raises unchanged, so a failed last assertion
+  is reported at its line (BT-7326). A test method added with `Foo >> testX`
+  has no such `try`.
 - **A call the compiler proves never returns** has the same effect on its
   caller: in `outer(X) -> Y = inner(X), {ok, Y}` a single-clause `inner/1` that
   always raises turns the call into a tail call.
@@ -188,10 +192,10 @@ Rust crates.
 Test failure output lists the frames `beamtalk_stack_frame:classify_frames/1`
 shows (below), then applies these rules:
 
-- **Default cap of 3 frames.** If more than 3 frames remain, the output keeps
-  the 2 innermost frames (the error site) plus the outermost frame (the test
-  method), so the caller's file and line are never truncated away. Frames in
-  between are dropped. With 3 or fewer, all are shown.
+- **Default cap of 3 frames.** The test method's own frame is always shown, last,
+  and does not count. If more than 3 other frames remain, the output keeps the 2
+  innermost ones (the error site) plus the outermost one, the call the test made.
+  Frames in between are dropped. With 3 or fewer, all are shown.
 - **`beamtalk test --raw-mfa`** disables the cap and the visibility filter:
   every frame of the trace is printed, hidden ones included, each as its
   display name followed by the raw `module:function/arity` in brackets

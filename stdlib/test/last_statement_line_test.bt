@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7326: a test whose last statement fails is reported at the line of that
+// statement. The last send of any other method is a tail call and leaves no
+// frame.
+//
+// Fixture: stdlib/test/fixtures/last_statement_fixture.bt
+
+TestCase subclass: LastStatementLineTest
+
+  testTheFailureNamesTheLine =>
+    #{
+      #testAssertion => 11,
+      #testBranch => 13,
+      #testHelper => 15,
+      #testWait => 17,
+      #testError => 21,
+      #testReturn => 25,
+      #testBinaryMatch => 34
+    }
+      keysAndValuesDo: [:selector :line |
+        result := TestRunner run: LastStatementFixture method: selector
+        message := result failures first at: #error
+        self assert: result failed equals: 1
+        self assert: (message includesSubstring: "last_statement_fixture.bt:" ++ line printString)
+      ]
+
+  testATestMethodKeepsItsAnswer =>
+    fixture := LastStatementFixture new
+    self assert: fixture testCount equals: 7
+    self assert: fixture testPorts equals: #(8080, 8081)
