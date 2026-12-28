@@ -48,6 +48,8 @@ Each channel workflow has two entry points, as inputs:
 
 The archives and installers have no channel of their own: users get them when the release is marked latest.
 
+**The IDE's agent files (BT-7277).** The IDE archives and the desktop app carry a compiled Beamtalk runtime for the coding agent (ADR 0169). Their runners have no Rust, so the Linux build makes these files (`just liveview-agent-files`) and hands them on as the artifact `liveview-agent-files`: in a release the `liveview-ide` and `desktop-app` jobs therefore wait for the `linux` job, and in a nightly they come from its `linux` job. If making them fails, only the IDE's jobs fail, as they find no artifact: the core bundle is published and uat still gets its dispatch. A run of `liveview-release.yml` or `desktop-release.yml` by hand has no such artifact and builds an IDE without an agent, which says so.
+
 **Nightly IDE archives (BT-5325).** `nightly.yml` has a `liveview-ide` job that calls `liveview-release.yml`'s build-and-attach half with `tag: nightly`, `version: nightly` and `rolling: true`. It attaches `beamtalk-ide-nightly-<platform>.tar.gz` and its `.sha256` for linux-x86_64, macos-arm64 and macos-x86_64 to the rolling `nightly` release (main only). The job:
 
 - runs after `publish-nightly`, because that job's replace-in-place cleanup drops assets the core build does not ship;
