@@ -53,29 +53,33 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
       opts[:filter] || "",
       ClassList.order(opts[:order], places),
       MapSet.new(opts[:open] || ["project"]),
-      opts[:direct],
-      opts[:others]
+      %{name: "shop", dependencies: opts[:direct]},
+      opts[:others] || []
     )
   end
 
   defp shape(groups), do: for(g <- groups, do: {g.level, g.title, g.count})
   defp names(groups, key), do: Enum.find(groups, &(&1.key == key)).rows |> Enum.map(& &1.name)
 
-  test "a project with folders is shown by them, closed, its tests and packages apart" do
+  defp other(name, kind, origin, package),
+    do: %{name: name, to: "/", kind: kind, origin: origin, package: package}
+
+  test "the project is on top under its name, by its folders, then its tests" do
     groups = groups(shop())
 
     assert shape(groups) == [
-             {0, "This project", 7},
+             {0, "shop", 9},
              {1, "cart", 2},
              {1, "price", 1},
              {1, "price/tax", 1},
              {1, "Elsewhere", 1},
              {1, "Without a file", 1},
-             {0, "Tests", 2},
-             {0, "Dependencies", 4},
-             {0, "Standard library", 1},
-             {0, "Type aliases", nil},
-             {0, "Erlang modules", nil}
+             {1, "Tests", 2},
+             {0, "Dependencies", nil},
+             {1, "http", 2},
+             {1, "mint", 1},
+             {1, "yaml", 1},
+             {0, "Standard library", 1}
            ]
 
     assert names(groups, "project") == ["Shop"]
@@ -83,24 +87,33 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
 
     assert names(groups(shop(), open: ["project", "project/cart"]), "project/cart") ==
              ["Basket", "Cart"]
+
+    # What is in a closed package is not on the page.
+    assert [{0, "shop", 9}, {0, "Dependencies", nil} | _] =
+             shape(groups(shop(), open: ["stdlib"]))
   end
 
   test "what is below the tests directory is with the tests, in its folders" do
-    groups = groups(shop(), open: ["tests", "tests/cart"])
-    assert names(groups, "tests") == ["FakeCart"]
-    assert names(groups, "tests/cart") == ["CartTest"]
+    open = ["project", "project#tests", "project#tests/cart"]
+    groups = groups(shop(), open: open)
+    assert {2, "cart", 1} in shape(groups)
+    assert names(groups, "project#tests") == ["FakeCart"]
+    assert names(groups, "project#tests/cart") == ["CartTest"]
 
-    assert names(groups(shop(), open: ["tests"], order: "az"), "tests") == [
+    assert names(groups(shop(), open: open, order: "az"), "project#tests") == [
              "CartTest",
              "FakeCart"
            ]
   end
 
   test "the packages the project asks for come first, then those they need" do
-    open = ["dependency", "dependency:http"]
-    below = &(groups(shop(), &1) |> shape() |> Enum.filter(fn {level, _, _} -> level > 0 end))
+    below = fn direct ->
+      groups(shop(), open: ["package:http"], direct: direct)
+      |> shape()
+      |> Enum.filter(fn {level, _, _} -> level > 0 end)
+    end
 
-    assert below.(open: open, direct: ["yaml", "http"]) == [
+    assert below.(["yaml", "http"]) == [
              {1, "http", 2},
              {2, "wire", 1},
              {1, "yaml", 1},
@@ -110,8 +123,7 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
 
     # The workspace doesn't say, or what it says is about none of them.
     for direct <- [nil, []] do
-      assert [{1, "http", 2}, {2, "wire", 1}, {1, "mint", 1}, {1, "yaml", 1}] =
-               below.(open: open, direct: direct)
+      assert below.(direct) == [{1, "http", 2}, {2, "wire", 1}, {1, "mint", 1}, {1, "yaml", 1}]
     end
   end
 
@@ -135,40 +147,65 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
     assert folder.([row("Cart", "/tmp/cart.bt")]) == nil
   end
 
-  test "a match names its package if it is not the project's" do
-    [found] = groups(shop(), filter: "t")
-    notes = Map.new(found.rows, &{&1.name, &1.note})
+  test "aliases and modules stand in the package they are from, before its tests" do
+    others = [
+      other("Money", "Type alias", "project", nil),
+      other("shop_ffi", "Erlang", "project", nil),
+      other("Body", "Type alias", "dependency", "http"),
+      other("inets_ffi", "Erlang", "dependency", "native"),
+      other("Json", "Type alias", "stdlib", nil)
+    ]
+
+    open = ["project", "project#aliases", "package:http", "package:native", "stdlib"]
+    groups = groups(shop(), others: others, open: open)
+
+    assert ["Without a file", "Type aliases", "Erlang modules", "Tests", "Dependencies"] =
+             for({_, title, _} <- shape(groups), do: title) |> Enum.slice(5, 5)
+
+    assert names(groups, "project#aliases") == ["Money"]
+    assert names(groups, "project#modules") == []
+
+    for key <- ["package:http#aliases", "package:native#modules", "stdlib#aliases"],
+        do: assert(%{count: 1, open: false} = Enum.find(groups, &(&1.key == key)))
+  end
+
+  test "a match says its package if it is not the project's, and its kind if it is no class" do
+    others = [
+      other("Tariff", "Type alias", "project", nil),
+      other("Text", "Type alias", "stdlib", nil),
+      other("tcp_ffi", "Erlang", "dependency", "http")
+    ]
+
+    [found] = groups(shop(), others: others, filter: "t")
     assert found.count == length(found.rows)
-    assert %{"Http" => "http", "Cart" => nil, "CartTest" => nil} = notes
+
+    assert %{
+             "Http" => "http",
+             "Cart" => nil,
+             "CartTest" => nil,
+             "Tariff" => "Alias",
+             "Text" => "Alias, stdlib",
+             "tcp_ffi" => "Erlang, http"
+           } = Map.new(found.rows, &{&1.name, &1.note})
+
+    assert [%{rows: [%{name: "Value", note: "stdlib"}]}] = groups(shop(), filter: "value")
   end
 
-  test "the aliases and modules of dependencies are by package too" do
-    other = &%{name: &1, depth: 0, to: "/", kind: "Type alias", note: &3, origin: &2}
+  test "the groups to open for a class are those it stands in, but not the library" do
+    keys = &ClassList.keys_to(ClassList.places(shop()), &1)
 
-    others = %{
-      "aliases" =>
-        {:ok,
-         [
-           other.("Mine", "project", nil),
-           other.("Body", "dependency", "http"),
-           other.("Json", "stdlib", nil)
-         ]}
-    }
+    for {class, group} <- [
+          {"Tax", "project/price/tax"},
+          {"CartTest", "project#tests/cart"},
+          {"Frame", "package:http/wire"}
+        ],
+        do: assert(class in names(groups(shop(), open: keys.(class)), group))
 
-    groups = groups([], others: others, open: ["aliases", "aliases:http"])
-
-    assert [{0, "Type aliases", 3}, {1, "http", 1}, {1, "Standard library", 1}] =
-             groups |> shape() |> Enum.take(3)
-
-    assert names(groups, "aliases") == ["Mine"]
-    assert [%{name: "Body", note: nil}] = Enum.find(groups, &(&1.key == "aliases:http")).rows
-
-    assert [%{rows: [%{note: "Alias, http"}]}] = groups([], others: others, filter: "body")
+    assert keys.("Value") == []
+    assert keys.("Unknown") == []
   end
 
-  test "only tests, or only the library: that group is open" do
-    tests = Enum.filter(shop(), &(&1["name"] in ["CartTest", "FakeCart"]))
-    assert "FakeCart" in names(groups(tests), "tests")
+  test "with only the library there, it is open" do
     assert names(groups([List.last(shop())]), "stdlib") == ["Value"]
   end
 end

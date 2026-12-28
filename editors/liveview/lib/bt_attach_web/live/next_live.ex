@@ -299,7 +299,7 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q) do
     # Once when a search begins, not again with every key when it can't be read.
     begins = String.trim(q) != "" and String.trim(socket.assigns.class_filter) == ""
-    socket = if begins, do: Code.with_others(socket), else: socket
+    socket = if begins, do: Code.retry_others(socket), else: socket
     {:noreply, assign(socket, :class_filter, q)}
   end
 

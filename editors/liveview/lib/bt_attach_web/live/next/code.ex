@@ -49,9 +49,9 @@ defmodule BtAttachWeb.Live.Next.Code do
       open_groups: MapSet.new(["project"]),
       # The class whose groups were opened last, see `reveal/2`.
       revealed: nil,
-      # The type aliases and the Erlang modules, as `other/4`; nil until one of them
-      # is looked for, because most visits need neither.
-      others: nil,
+      # The type aliases and the Erlang modules by kind, each `{:ok, rows}` as of
+      # `other/4` or `{:error, message}`.
+      others: %{},
       recent: [],
       page: nil,
       method: nil,
@@ -76,7 +76,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def load_rows(socket) do
     ctx = RequestContext.build(socket)
-    socket = assign(socket, :project, Facade.dispatch(:project, %{}, ctx))
+    socket = socket |> assign(:project, Facade.dispatch(:project, %{}, ctx)) |> load_others()
 
     case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
@@ -84,36 +84,16 @@ defmodule BtAttachWeb.Live.Next.Code do
         recent =
           Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
 
-        socket =
-          assign(socket,
-            rows: rows,
-            places: ClassList.places(rows),
-            rows_error: nil,
-            recent: recent
-          )
-
-        if socket.assigns.others, do: load_others(socket), else: socket
+        assign(socket,
+          rows: rows,
+          places: ClassList.places(rows),
+          rows_error: nil,
+          recent: recent
+        )
 
       other ->
         assign(socket, rows_error: error_text(other))
     end
-  end
-
-  @doc """
-  Read the type aliases and the Erlang modules, unless that was done already. What
-  could not be read is read again.
-  """
-  def with_others(%{assigns: %{others: nil}} = socket), do: load_others(socket)
-
-  def with_others(socket) do
-    ctx = RequestContext.build(socket)
-
-    update(socket, :others, fn others ->
-      Map.new(others, fn
-        {key, {:error, _message}} -> {key, listed_others(key, ctx)}
-        read -> read
-      end)
-    end)
   end
 
   defp load_others(socket) do
@@ -121,29 +101,27 @@ defmodule BtAttachWeb.Live.Next.Code do
     assign(socket, :others, Map.new(["aliases", "modules"], &{&1, listed_others(&1, ctx)}))
   end
 
+  @doc "Read the type aliases and the Erlang modules again if they could not be read."
+  def retry_others(socket),
+    do: if(others_error(socket.assigns.others), do: load_others(socket), else: socket)
+
   defp listed_others("aliases", ctx), do: Aliases.listed(ctx)
   defp listed_others("modules", ctx), do: Native.listed(ctx)
 
   @doc "The rows of all type aliases and Erlang modules that could be read."
-  def other_rows(others), do: for({_key, {:ok, rows}} <- others || %{}, row <- rows, do: row)
+  def other_rows(others), do: for({_key, {:ok, rows}} <- others, row <- rows, do: row)
 
   @doc "Why some of them could not be read, or `nil`."
   def others_error(others) do
-    Enum.find_value(others || %{}, fn
+    Enum.find_value(others, fn
       {_key, {:error, message}} -> message
       _read -> nil
     end)
   end
 
-  @doc """
-  A row of a type alias or an Erlang module in the class list: with the name of the
-  package when that is a dependency, and with its `kind` where it stands among classes.
-  """
-  def other(row, name, to, kind) do
-    origin = origin(row)
-    package = if origin == "dependency", do: text(row, "package")
-    %{name: name, depth: 0, to: to, kind: kind, note: package, origin: origin}
-  end
+  @doc "A type alias or an Erlang module, for the lists it stands in."
+  def other(row, name, to, kind),
+    do: %{name: name, to: to, kind: kind, origin: origin(row), package: text(row, "package")}
 
   @doc "Where an origin stands in a list: the project first."
   def place("project"), do: 0
@@ -183,8 +161,6 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   def toggle_group(socket, key) do
-    socket = if key in ["aliases", "modules"], do: with_others(socket), else: socket
-
     update(socket, :open_groups, fn open ->
       if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
     end)

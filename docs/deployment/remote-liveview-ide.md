@@ -75,13 +75,12 @@ fixes only and is to be removed later.
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods; see which classes conform to a protocol. The classes of the project
-  are listed by the folders of their files, if it has folders, or else as a tree by
-  superclass or from A to Z. Its test classes are in a group of their own, and dependencies
-  are listed by package, first those the project asks for. The type aliases and the
-  Erlang modules of the loaded packages are below the classes, folded; an Erlang module
-  shows its source and the methods that call it. *Go to anything* (Ctrl-K or ⌘K) finds a
-  class, a method, a type alias or an Erlang module.
+  classes and methods; see which classes conform to a protocol. The list has the project
+  on top, then the packages it asks for, those they need, and the standard library. In each
+  are its classes, by the folders of their files if the project has folders, or else as a
+  tree by superclass or from A to Z; then, folded, its type aliases, Erlang modules and
+  tests. An Erlang module shows its source and the methods that call it. *Go to anything*
+  (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module.
 - **Inspector:** see which actors are running, whether each is busy and how many messages
   wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.

@@ -58,8 +58,9 @@
           :for={class <- @recent}
           patch={Paths.class(class)}
           class={["item", class == shown_class(assigns) && "on"]}
+          title={class}
         >
-          {class}
+          <span class="cut">{class}</span>
         </.link>
       </div>
       <div class="order">
@@ -97,7 +98,7 @@
         filter={@class_filter}
         chosen={@class_order}
         open={@open_groups}
-        direct={@project && @project[:dependencies]}
+        project={@project}
         others={@others}
         shown={shown_row(%{alias: @alias, erlang: @erlang, page: @page})}
       />

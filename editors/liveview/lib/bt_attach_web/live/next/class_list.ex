@@ -3,14 +3,18 @@
 
 defmodule BtAttachWeb.Live.Next.ClassList do
   @moduledoc """
-  The class list of `/next`: which groups there are, what is in each, and how they
-  look.
+  The list on the left of the Code view of `/next`: which groups there are, what is in
+  each, and how they look.
 
-  The project comes first, its test classes in a group of their own, then the
-  dependencies by package, the standard library, the type aliases and the Erlang
-  modules. In the order *Folders* a project, its tests and a package are divided by
-  the folders of their files. Where a class stands is worked out once, when the
-  classes are read (`places/1`), and not each time the list is drawn.
+  The package comes first and what kind of thing it is second. The project is on top
+  under its name, then the dependencies, each under its own, then the standard library.
+  All are built in the same way: the classes, in the order *Folders* by the folders of
+  their files, then the type aliases, the Erlang modules and the tests, where there are
+  any. Only the matches of the filter mix packages, and there each row says which one it
+  is from.
+
+  Where a class stands is worked out once, when the classes are read (`places/1`), and
+  not each time the list is drawn.
   """
 
   use BtAttachWeb, :html
@@ -26,34 +30,34 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   # ── Where a class stands ────────────────────────────────────────────────────
 
   @doc """
-  For each class its `%{part, package, folder}`. `part` is `:project`, `:tests`,
-  `:dependency` or `:stdlib`. `folder` is the path of the file's folder below `src`
-  or `test`, `nil` for a file directly in it, `:elsewhere` for one that is not in the
-  package's directory, and `:no_file` for a class without a file.
+  For each class its `%{package, test?, folder}`. `package` is `:project`, `:stdlib` or
+  the name of a dependency (`nil` if the workspace can't tell). `folder` is the path of
+  the file's folder below `src` or `test`, `nil` for a file directly in it, `:elsewhere`
+  for one that is not in the package's directory, and `:no_file` for a class without a
+  file.
   """
   def places(rows) do
     rows
-    |> Enum.group_by(&{Code.origin(&1), package(&1)})
-    |> Enum.flat_map(fn {{origin, package}, members} ->
+    |> Enum.group_by(&package(Code.origin(&1), &1["package"]))
+    |> Enum.flat_map(fn {package, members} ->
       dirs = for row <- members, do: {row, dir(row["source_file"])}
       home = home(for {_row, dir} when is_list(dir) <- dirs, do: dir)
 
       for {row, dir} <- dirs do
         {top, folder} = below(dir, home)
         test? = row["is_test"] == true or top == "test"
-        {row["name"], %{part: part(origin, test?), package: package, folder: folder}}
+        # The library is one folder, and its files are not at hand.
+        folder = if package == :stdlib, do: nil, else: folder
+        {row["name"], %{package: package, test?: test? and package != :stdlib, folder: folder}}
       end
     end)
     |> Map.new()
   end
 
-  defp part("project", true), do: :tests
-  defp part("project", false), do: :project
-  defp part("dependency", _test?), do: :dependency
-  defp part(_stdlib, _test?), do: :stdlib
-
-  defp package(%{"package" => package}) when is_binary(package) and package != "", do: package
-  defp package(_row), do: nil
+  defp package("project", _name), do: :project
+  defp package("dependency", name) when is_binary(name) and name != "", do: name
+  defp package("dependency", _none), do: nil
+  defp package(_stdlib, _name), do: :stdlib
 
   defp dir(file) when is_binary(file) and file != "",
     do: file |> String.split(["/", "\\"]) |> Enum.drop(-1)
@@ -97,7 +101,11 @@ defmodule BtAttachWeb.Live.Next.ClassList do
 
   @doc "Whether the project's own files are in folders."
   def folders?(places),
-    do: Enum.any?(places, &match?({_, %{part: :project, folder: f}} when is_binary(f), &1))
+    do:
+      Enum.any?(
+        places,
+        &match?({_, %{package: :project, test?: false, folder: f}} when is_binary(f), &1)
+      )
 
   @doc "The orders to choose from, as `{order, label}`: *Folders* where the project has some."
   def orders(places) do
@@ -111,109 +119,183 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     if chosen in orders, do: chosen, else: hd(orders)
   end
 
-  @doc "The keys of the groups that have to be open to see `class` in the list."
+  @doc """
+  The keys of the groups that have to be open to see `class` in the list. The library
+  is left alone: a step to a class like `Object` would unfold all of it.
+  """
   def keys_to(places, class) do
     case places[class] do
-      %{part: :project} = place -> ["project", key("project", place.folder)]
-      %{part: :tests} = place -> ["tests", key("tests", place.folder)]
-      %{part: :dependency} = place -> package_keys(place)
-      _ -> []
+      %{package: package, folder: folder} = place when package != :stdlib ->
+        key = package_key(package)
+        within = if place.test?, do: key <> "#tests", else: key
+        [key, within, folder_key(within, folder)]
+
+      _ ->
+        []
     end
   end
 
-  defp package_keys(%{package: package, folder: folder}) do
-    key = package_key("dependency", package)
-    ["dependency", key, key(key, folder)]
-  end
+  defp package_key(:project), do: "project"
+  defp package_key(:stdlib), do: "stdlib"
+  defp package_key(name), do: "package:#{name}"
 
-  defp key(key, nil), do: key
-  defp key(key, folder), do: "#{key}/#{folder}"
-
-  defp package_key(key, package), do: "#{key}:#{package}"
+  defp folder_key(key, nil), do: key
+  defp folder_key(key, folder), do: "#{key}/#{folder}"
 
   # ── The groups ──────────────────────────────────────────────────────────────
 
   @doc """
-  The list as groups, one below the other:
-  `%{key, title, level, open, count, rows, error}`. `level` is how deep a group stands
-  in others, and `open` is `nil` for one that does not fold. Each row is
-  `%{name, depth, to, note}`. A closed group has no rows, and what is below it is left
-  out.
+  The list as groups, one below the other: `%{key, title, level, open, count, rows}`.
+  `level` is how deep a group stands in others, and `open` is `nil` for a heading that
+  does not fold. Each row is `%{name, depth, to, note}`. A closed group has no rows, and
+  what is below it is left out.
 
-  With a filter there is one group, of everything whose name matches. `order` is one
-  of `orders/1`, and `direct` the names of the packages that the project itself asks
-  for, `nil` if the workspace does not say.
+  With a filter there is one group, of everything whose name matches. `order` is one of
+  `orders/1`, `project` is `Workspace.project/0`, and `others` are the rows of the type
+  aliases and the Erlang modules (`Code.other/4`).
   """
-  def groups(rows, places, filter, order, open, direct, others) do
+  def groups(rows, places, filter, order, open, project, others) do
     case String.trim(filter) do
-      "" -> all(rows, places, order, open, direct, others)
+      "" -> packages(rows, places, order, open, project, others)
       query -> [found(rows, places, others, String.downcase(query))]
     end
   end
 
   defp found(rows, places, others, q) do
+    classes =
+      for row <- rows,
+          do: %{listed(row["name"], 0) | note: note(nil, places[row["name"]].package)}
+
+    others =
+      for row <- others,
+          do: %{listed(row, 0) | note: note(row.kind, package(row.origin, row.package))}
+
     found =
-      for(row <- rows, do: %{listed(row["name"], 0) | note: note(places[row["name"]])})
-      |> Enum.concat(for row <- Code.other_rows(others), do: %{row | note: other_note(row)})
+      (classes ++ others)
       |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
       |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
 
-    "found"
-    |> group("Matches", 0, nil, length(found), fn -> found end)
-    |> Map.put(:error, Code.others_error(others))
+    group("found", "Matches", 0, nil, length(found), fn -> found end)
   end
 
-  defp note(%{part: part, package: package}) when part in [:dependency, :stdlib], do: package
-  defp note(_place), do: nil
+  # What a match is, if not a class, and whose, if not the project's. Short, because
+  # the name needs the room.
+  defp note(kind, package) do
+    kind = if kind == "Type alias", do: "Alias", else: kind
 
-  defp other_note(%{kind: kind, note: nil}), do: kind
-  # Short, so that the row stays on one line.
-  defp other_note(%{kind: "Type alias", note: package}), do: "Alias, #{package}"
-  defp other_note(%{kind: kind, note: package}), do: "#{kind}, #{package}"
-
-  defp all(rows, places, order, open, direct, others) do
-    parts = Enum.group_by(rows, &places[&1["name"]].part)
-    # Nothing else to look at is no reason for a list of closed groups.
-    open =
-      cond do
-        parts[:project] -> open
-        parts[:tests] -> MapSet.put(open, "tests")
-        true -> MapSet.put(open, "stdlib")
+    package =
+      case package do
+        :project -> nil
+        :stdlib -> "stdlib"
+        name -> name
       end
 
-    Enum.concat([
-      part("project", "This project", 0, parts[:project], places, order, open),
-      part("tests", "Tests", 0, parts[:tests], places, order, open),
-      dependencies(parts[:dependency], places, order, open, direct),
-      part("stdlib", "Standard library", 0, parts[:stdlib], places, library(order), open),
-      others("aliases", "Type aliases", others, open, direct),
-      others("modules", "Erlang modules", others, open, direct)
-    ])
+    case Enum.reject([kind, package], &is_nil/1) do
+      [] -> nil
+      words -> Enum.join(words, ", ")
+    end
   end
 
-  # The library is one folder, and its tree says something.
-  defp library("folders"), do: "tree"
-  defp library(order), do: order
+  defp packages(rows, places, order, open, project, others) do
+    classes = Enum.group_by(rows, &places[&1["name"]].package)
+    others = Enum.group_by(others, &package(&1.origin, &1.package))
 
-  defp part(_key, _title, _level, nil, _places, _order, _open), do: []
+    # Nothing else to look at is no reason for a closed group.
+    open = if classes[:project], do: open, else: MapSet.put(open, "stdlib")
 
-  defp part(key, title, level, rows, places, "folders", open) do
-    by_folder = Enum.group_by(rows, &places[&1["name"]].folder)
-    {direct, folders} = Map.pop(by_folder, nil, [])
-    whole = group(key, title, level, open, length(rows), fn -> ordered(direct, "az") end)
+    show = fn package, title, level ->
+      rows = classes[package] || []
+      # The tree of the library says something, and it has no folders.
+      order = if package == :stdlib and order == "folders", do: "tree", else: order
+      package(package, title, level, rows, others[package] || [], places, order, open)
+    end
+
+    names = (Map.keys(classes) ++ Map.keys(others)) |> Enum.uniq()
+    own = if :project in names, do: show.(:project, project[:name] || "This project", 0), else: []
+    library = if :stdlib in names, do: show.(:stdlib, "Standard library", 0), else: []
+
+    dependencies =
+      case names -- [:project, :stdlib] do
+        [] ->
+          []
+
+        names ->
+          {direct, needed} =
+            names |> Enum.sort_by(&{&1 == nil, &1}) |> split(project[:dependencies])
+
+          show = &show.(&1, &1 || "Package unknown", 1)
+
+          [heading("Dependencies", 0) | Enum.flat_map(direct, show)] ++
+            if(needed == [], do: [], else: [heading("Needed by these", 1)]) ++
+            Enum.flat_map(needed, show)
+      end
+
+    own ++ dependencies ++ library
+  end
+
+  # The packages the project asks for, and those that came with them. If the workspace
+  # does not say, or names none of these, there is one list.
+  defp split(names, direct) do
+    case Enum.split_with(names, &(&1 in (direct || []))) do
+      {[], names} -> {names, []}
+      split -> split
+    end
+  end
+
+  defp package(package, title, level, rows, others, places, order, open) do
+    key = package_key(package)
+    {tests, classes} = Enum.split_with(rows, &places[&1["name"]].test?)
+    {top, folders} = classes(key, level, classes, places, order, open)
+    others = Enum.group_by(others, & &1.kind)
+
+    below =
+      folders ++
+        others(key <> "#aliases", "Type aliases", level + 1, others["Type alias"], open) ++
+        others(key <> "#modules", "Erlang modules", level + 1, others["Erlang"], open) ++
+        tests(key <> "#tests", level + 1, tests, places, order, open)
+
+    # A package can have Erlang modules only: no number is better than a nought.
+    count = if rows != [], do: length(rows)
+    nest(group(key, title, level, open, count, top), below)
+  end
+
+  defp tests(_key, _level, [], _places, _order, _open), do: []
+
+  defp tests(key, level, rows, places, order, open) do
+    {top, folders} = classes(key, level, rows, places, order, open)
+    nest(group(key, "Tests", level, open, length(rows), top), folders)
+  end
+
+  defp others(_key, _title, _level, nil, _open), do: []
+
+  defp others(key, title, level, rows, open) do
+    sorted = fn -> rows |> Enum.sort_by(& &1.name) |> Enum.map(&listed(&1, 0)) end
+    [group(key, title, level, open, length(rows), sorted)]
+  end
+
+  # The rows that stand directly in the group `key`, and its folders.
+  defp classes(key, level, rows, places, "folders", open) do
+    {top, folders} = rows |> Enum.group_by(&places[&1["name"]].folder) |> Map.pop(nil, [])
 
     folders =
-      for {folder, members} <- Enum.sort_by(folders, &folder_place/1), whole.open do
-        group(key(key, folder), folder_title(folder), level + 1, open, length(members), fn ->
-          ordered(members, "az")
-        end)
+      for {folder, members} <- Enum.sort_by(folders, &folder_place/1) do
+        group(
+          folder_key(key, folder),
+          folder_title(folder),
+          level + 1,
+          open,
+          length(members),
+          fn ->
+            ordered(members, "az")
+          end
+        )
       end
 
-    [whole | folders]
+    {fn -> ordered(top, "az") end, folders}
   end
 
-  defp part(key, title, level, rows, _places, order, open),
-    do: [group(key, title, level, open, length(rows), fn -> ordered(rows, order) end)]
+  defp classes(_key, _level, rows, _places, order, _open),
+    do: {fn -> ordered(rows, order) end, []}
 
   defp folder_place({folder, _members}) when is_binary(folder), do: {0, folder}
   defp folder_place({:elsewhere, _members}), do: {1, ""}
@@ -223,77 +305,15 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp folder_title(:no_file), do: "Without a file"
   defp folder_title(folder), do: folder
 
-  defp dependencies(nil, _places, _order, _open, _direct), do: []
+  defp nest(%{open: true} = group, below), do: [group | below]
+  defp nest(group, _below), do: [group]
 
-  defp dependencies(rows, places, order, open, direct) do
-    whole = group("dependency", "Dependencies", 0, open, length(rows), fn -> [] end)
-
-    below =
-      packages("dependency", Enum.group_by(rows, &places[&1["name"]].package), direct, fn
-        key, title, members -> part(key, title, 1, members, places, order, open)
-      end)
-
-    if whole.open, do: [whole | below], else: [whole]
-  end
-
-  # The packages the project asks for, then those that came with them.
-  defp packages(key, by_package, direct, show) do
-    {asked, came_along} =
-      by_package
-      |> Enum.sort_by(fn {package, _rows} -> {package == nil, package} end)
-      |> Enum.split_with(fn {package, _rows} -> direct == nil or package in direct end)
-
-    show = fn {package, rows} ->
-      show.(package_key(key, package), package || "Package unknown", rows)
-    end
-
-    # Under a heading of their own only if there is something above it.
-    heading =
-      if asked != [] and came_along != [],
-        do: [group(key <> ":", "Needed by these", 1, nil, nil, fn -> [] end)],
-        else: []
-
-    Enum.flat_map(asked, show) ++ heading ++ Enum.flat_map(came_along, show)
-  end
-
-  # The type aliases and the Erlang modules are read when their group is opened.
-  defp others(key, title, others, open, direct) do
-    {rows, count, error} =
-      case others[key] do
-        {:ok, rows} -> {rows, length(rows), nil}
-        {:error, message} -> {[], nil, message}
-        nil -> {[], nil, nil}
-      end
-
-    by_origin = Enum.group_by(rows, & &1.origin)
-    sorted = &Enum.sort_by(&1, fn row -> row.name end)
-
-    whole =
-      key
-      |> group(title, 0, open, count, fn -> sorted.(by_origin["project"] || []) end)
-      |> Map.put(:error, error)
-
-    packages =
-      packages(key, Enum.group_by(by_origin["dependency"] || [], & &1.note), direct, fn
-        key, title, rows ->
-          rows = for row <- rows, do: %{row | note: nil}
-          [group(key, title, 1, open, length(rows), fn -> sorted.(rows) end)]
-      end)
-
-    library =
-      for rows <- List.wrap(by_origin["stdlib"] && [by_origin["stdlib"]]),
-          do:
-            group("stdlib-" <> key, "Standard library", 1, open, length(rows), fn ->
-              sorted.(rows)
-            end)
-
-    if whole.open, do: [whole | packages ++ library], else: [whole]
-  end
+  defp heading(title, level), do: group(title, title, level, nil, nil, fn -> [] end)
 
   defp group(key, title, level, open, count, rows) do
     open = open && MapSet.member?(open, key)
     rows = if open == false, do: [], else: rows.()
-    %{key: key, title: title, level: level, open: open, count: count, rows: rows, error: nil}
+    %{key: key, title: title, level: level, open: open, count: count, rows: rows}
   end
 
   defp ordered(rows, "az"),
@@ -302,6 +322,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp ordered(rows, _tree),
     do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(row["name"], depth))
 
+  defp listed(%{name: name, to: to}, depth), do: %{name: name, depth: depth, to: to, note: nil}
   defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
 
   # ── On the page ─────────────────────────────────────────────────────────────
@@ -311,15 +332,16 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   attr :filter, :string, required: true
   attr :chosen, :string, required: true, doc: "the order that was chosen, or `nil`"
   attr :open, MapSet, required: true
-  attr :direct, :list, required: true, doc: "as of `groups/7`"
-  attr :others, :map, required: true
+  attr :project, :map, required: true
+  attr :others, :map, required: true, doc: "`{:ok, rows}` or `{:error, message}` by kind"
   attr :shown, :string, required: true, doc: "the address of the row that is on the page"
 
   @doc "The groups of the list."
   def list(assigns) do
     assigns =
-      assign(
-        assigns,
+      assigns
+      |> assign(:error, Code.others_error(assigns.others))
+      |> assign(
         :groups,
         groups(
           assigns.rows,
@@ -327,8 +349,8 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           assigns.filter,
           order(assigns.chosen, assigns.places),
           assigns.open,
-          assigns.direct,
-          assigns.others
+          assigns.project,
+          Code.other_rows(assigns.others)
         )
       )
 
@@ -356,22 +378,18 @@ defmodule BtAttachWeb.Live.Next.ClassList do
       <.link
         :for={row <- group.rows}
         patch={row.to}
+        title={row.name}
         class={["item", row.to == @shown && "on"]}
         style={"--d:#{row.depth}"}
       >
-        {row.name} <span :if={row.note} class="note">{row.note}</span>
+        <span class="cut">{row.name}</span>
+        <span :if={row.note} class="note">{row.note}</span>
       </.link>
-      <p :if={group.key == "found" and group.rows == [] and group.error == nil} class="mute pad">
+      <p :if={group.key == "found" and group.rows == [] and @error == nil} class="mute pad">
         Nothing matches.
       </p>
-      <p
-        :if={group.key in ["aliases", "modules"] and group.open and group.count == 0}
-        class="mute pad"
-      >
-        None.
-      </p>
-      <p :if={group.open != false and group.error} class="trouble" role="alert">{group.error}</p>
     </div>
+    <p :if={@error} class="trouble" role="alert">{@error}</p>
     """
   end
 end

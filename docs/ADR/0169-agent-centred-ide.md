@@ -276,8 +276,8 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
 | `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
 | `browse_classes`, `browse_protocols`, `browse_categories`, `browse_class_definition`, `browse_method_source`, `browse_native_source`, `symbols`, `subscribe_classes` | Yes: Code and *Go to anything* |
-| `browse_type_aliases`, `browse_alias_source` | Yes: below the classes, and a page for each |
-| `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: below the classes, and a page for each, with its callers |
+| `browse_type_aliases`, `browse_alias_source` | Yes: in the list, in the package they are from, and a page for each |
+| `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: in the list, in the package they are from, and a page for each, with its callers |
 | `conforming_classes` | Yes: on the protocol's page |
 | `required_methods` | Not called, not missing: the protocol's page lists them as its methods |
 | `senders`, `implementors`, `keyword_selector`, `hover`, `complete`, `diagnostics` | Yes: beside a method, and in every box that takes code |
@@ -293,7 +293,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 |---|---|
 | Signing in and out, roles, what an Observer is refused | Yes, by the same code |
 | A session for each tab, taken up again after a reload; a lost workspace and *Reconnect* | Yes |
-| Class tree, filter by name, by origin and by category | Yes by folder, as a tree or from A to Z, in groups by origin and package, with one filter over all. **Dropped:** the view by category |
+| Class tree, filter by name, by origin and by category | Yes: by package, and in it by folder, as a tree or from A to Z, with one filter over all. **Dropped:** the view by category |
 | Methods by protocol or by section, instance and class side | Yes: under the sections where the source has them, else under protocols, both sides on one page. **Dropped:** the switch between the two |
 | Badges for `sealed`, `abstract`, `typed`, `native`, the package, and methods that are not on disk | The definition says the first three, the title names the Erlang module and the package, and Changes lists what is not on disk. **Dropped:** the badges |
 | Methods that the compiler wrote; documentation of classes and methods | Yes |
