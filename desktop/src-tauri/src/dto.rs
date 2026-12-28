@@ -17,6 +17,7 @@ use beamtalk_desktop_shell::empty_state::PickerEmptyState;
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceView {
     pub id: String,
+    pub name: String,
     pub project_path: Option<String>,
     pub alive: bool,
     pub attached: bool,
@@ -26,6 +27,7 @@ impl WorkspaceView {
     pub fn from_summary(summary: &WorkspaceSummary, attached: bool) -> Self {
         Self {
             id: summary.id.clone(),
+            name: summary.name(),
             project_path: summary
                 .project_path
                 .as_ref()

@@ -99,5 +99,8 @@ fn main() {
          cockpit's own `mod+w` binding"
     );
 
+    // Both keys parse, and the items take them after they are built.
+    menu::set_close_accelerator(&built, "CmdOrCtrl+W").expect("the key can be changed");
+
     println!("menu_main_thread: ok");
 }

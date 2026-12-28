@@ -28,6 +28,7 @@ mod app_commands;
 mod commands;
 mod dto;
 mod launcher;
+mod links;
 mod logging;
 // The menu is only installed on macOS (see the `cfg(target_os = "macos")`
 // block below), so on other targets its items are unused outside tests.
@@ -55,7 +56,6 @@ fn main() {
     // comment for why).
     let (logging_guard, log_rx) = logging::init_logging();
 
-    #[allow(unused_mut)] // `mut` is only exercised by the macOS-only block below
     let mut builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // Second launch: focus the existing picker rather than starting
@@ -66,6 +66,19 @@ fn main() {
                 let _ = window.unminimize();
             }
         }));
+
+    builder = builder
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(commands::REMEMBERED)
+                .build(),
+        )
+        .manage(Mutex::new(menu::CloseKey::default()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                menu::focus_changed(window.app_handle(), window.label(), *focused);
+            }
+        });
 
     // BT-3244: a custom app-wide menu, replacing Tauri's own auto-generated
     // default — see `menu::build`'s doc comment. Must be set via this
@@ -185,6 +198,7 @@ fn main() {
         // restart's sweep found it, instead of terminating it immediately
         // (ADR 0097 Broker §4 — "Detach/quit terminates the front process").
         if let tauri::RunEvent::ExitRequested { .. } = event {
+            commands::remember_windows(app_handle);
             let state = app_handle.state::<AppState>();
             commands::detach_all(app_handle, &state);
             // Best-effort and idempotent (`LoggingGuard::flush` is a

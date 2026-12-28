@@ -139,6 +139,17 @@ pub const LAUNCHER_IN_RELEASE: &str = "bin/server";
 #[cfg(windows)]
 pub const LAUNCHER_IN_RELEASE: &str = "bin/bt_attach.bat";
 
+/// The page of a front on `port` that a person starts at: the new screen, from
+/// which the old one is a link away.
+///
+/// `localhost`, not `127.0.0.1`: the front accepts its page's socket only from
+/// the host name it is set up with (`config/runtime.exs`, `PHX_HOST` unset). It
+/// is the same loopback address.
+#[must_use]
+pub fn page_url(port: u16) -> String {
+    format!("http://localhost:{port}/next")
+}
+
 /// Everything needed to spawn one front.
 #[derive(Debug, Clone)]
 pub struct SpawnConfig {

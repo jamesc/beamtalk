@@ -22,6 +22,10 @@
 //! cockpit's existing `mod+w` handler takes it from there — no new JS
 //! plumbing needed (see the issue's Context for this reasoning).
 //!
+//! At `/next` there are no tabs to close, so there ⌘W closes the window like in
+//! any other app ([`CloseKey`], BT-7338): the item's accelerator follows the
+//! window that has the focus and the page it shows.
+//!
 //! Nothing else changes: the traffic-light button and this same item (now
 //! under ⇧⌘W) still both close a window, and ⌘Q
 //! (`PredefinedMenuItem::quit`, untouched below) still quits the app.
@@ -47,9 +51,12 @@
 //! `~/.cargo/registry/.../tauri-<new-version>/src/menu/menu.rs`'s
 //! `Menu::default` after any `tauri` version bump.
 
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
 use tauri::menu::{
-    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItemBuilder, PredefinedMenuItem, Submenu,
-    WINDOW_SUBMENU_ID,
+    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItemBuilder, MenuItemKind, PredefinedMenuItem,
+    Submenu, WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -62,6 +69,85 @@ pub const CLOSE_WINDOW_ITEM_ID: &str = "beamtalk-close-window";
 /// moved to ⇧⌘W, freeing plain ⌘W for the cockpit's own `mod+w` binding (see
 /// this module's doc comment).
 const CLOSE_WINDOW_ACCELERATOR: &str = "CmdOrCtrl+Shift+W";
+
+/// The accelerator of the same item while the focused window shows a page that
+/// has no use for ⌘W itself.
+const CLOSE_WINDOW_ACCELERATOR_PLAIN: &str = "CmdOrCtrl+W";
+
+/// Which key closes the window that has the focus: ⌘W at `/next`, ⇧⌘W where
+/// ⌘W closes a tab (the old screens) or would quit the app (the picker).
+#[derive(Debug, Default)]
+pub struct CloseKey {
+    focused: Option<String>,
+    at_next: HashSet<String>,
+}
+
+impl CloseKey {
+    fn focus(&mut self, label: &str, focused: bool) {
+        if focused {
+            self.focused = Some(label.to_string());
+        } else if self.focused.as_deref() == Some(label) {
+            self.focused = None;
+        }
+    }
+
+    fn page(&mut self, label: &str, path: &str) {
+        if path == "/next" || path.starts_with("/next/") {
+            self.at_next.insert(label.to_string());
+        } else {
+            self.at_next.remove(label);
+        }
+    }
+
+    fn accelerator(&self) -> &'static str {
+        match &self.focused {
+            Some(label) if self.at_next.contains(label) => CLOSE_WINDOW_ACCELERATOR_PLAIN,
+            _ => CLOSE_WINDOW_ACCELERATOR,
+        }
+    }
+}
+
+/// The window `label` got the focus or lost it.
+pub fn focus_changed<R: Runtime>(app_handle: &AppHandle<R>, label: &str, focused: bool) {
+    change_close_key(app_handle, |key| key.focus(label, focused));
+}
+
+/// The window `label` shows the page at `path` now.
+pub fn page_shown<R: Runtime>(app_handle: &AppHandle<R>, label: &str, path: &str) {
+    change_close_key(app_handle, |key| key.page(label, path));
+}
+
+fn change_close_key<R: Runtime>(app_handle: &AppHandle<R>, change: impl FnOnce(&mut CloseKey)) {
+    // Only macOS has a menu, see `main.rs`.
+    let (Some(state), Some(menu)) = (app_handle.try_state::<Mutex<CloseKey>>(), app_handle.menu())
+    else {
+        return;
+    };
+    let (before, after) = {
+        let mut key = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = key.accelerator();
+        change(&mut key);
+        (before, key.accelerator())
+    };
+    if before != after
+        && let Err(e) = set_close_accelerator(&menu, after)
+    {
+        tracing::warn!(error = %e, "could not change the key of Close Window");
+    }
+}
+
+/// Give every "Close Window" item of `menu` the key `accelerator`.
+pub fn set_close_accelerator<R: Runtime>(menu: &Menu<R>, accelerator: &str) -> tauri::Result<()> {
+    for item in menu.items()? {
+        if let Some(MenuItemKind::MenuItem(close)) = item
+            .as_submenu()
+            .and_then(|submenu| submenu.get(CLOSE_WINDOW_ITEM_ID))
+        {
+            close.set_accelerator(Some(accelerator))?;
+        }
+    }
+    Ok(())
+}
 
 /// A fresh "Close Window" item bound to [`CLOSE_WINDOW_ACCELERATOR`]. Called
 /// once per submenu that needs one (below), not shared — same pattern
@@ -249,6 +335,25 @@ mod tests {
     // the process main thread, `#[path]`-including this file to reach
     // `build` and its constants without making this bin-only crate a
     // library. See that file's doc comment for the full reasoning.
+
+    #[test]
+    fn the_close_key_follows_the_focused_windows_page() {
+        let mut key = CloseKey::default();
+        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
+        key.focus("ws-a", true);
+        key.page("ws-a", "/next/code/Counter");
+        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR_PLAIN);
+        // The old screen closes a tab with it, the picker would quit the app.
+        key.page("ws-a", "/");
+        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
+        key.page("ws-a", "/next");
+        key.focus("picker", true);
+        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
+        // The order in which two windows report the change doesn't matter.
+        key.focus("ws-a", true);
+        key.focus("picker", false);
+        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR_PLAIN);
+    }
 
     #[test]
     fn handle_event_ignores_ids_other_than_the_close_window_item() {
