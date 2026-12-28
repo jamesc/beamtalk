@@ -60,14 +60,14 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     worker
   end
 
-  defp may(server, worker, id, tool, input \\ %{}) do
+  defp may(server, worker, id, tool, input \\ %{}, more \\ %{}) do
     request = %{
       "request_id" => id,
       "tool_name" => if(tool =~ "mcp__", do: tool, else: "mcp__beamtalk__" <> tool),
       "tool_input" => input
     }
 
-    GenServer.call(server, {:may, worker, request, ["read_method"]})
+    GenServer.call(server, {:may, worker, Map.merge(request, more), ["read_method"]})
   end
 
   defp says(server, worker, message), do: send(server, {:agent_message, worker, message})
@@ -226,7 +226,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     @tag servers: ["linear"]
     test "asks in Auto, and once it was used the rest asks, too", %{server: server} do
       :ok = Conversation.set_mode(server, :auto)
-      assert last(server).text =~ "Only linear still asks."
+      assert last(server).text =~ "Only tools of linear that can write still ask."
       worker = ask(server)
       assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :allow
       assert may(server, worker, "2", @get, %{"id" => "7"}) == :wait
@@ -272,6 +272,41 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert Conversation.snapshot(server).used == ["linear", "github"]
       assert may(server, worker, "8", "evaluate", %{"code" => "1"}) == :wait
       assert may(server, worker, "9", @comment) == :wait
+    end
+
+    @reads %{"read_only" => true}
+
+    @tag servers: ["github", "linear"]
+    test "reading runs in Auto, and is a use of the server", %{server: server} do
+      :ok = Conversation.set_mode(server, :auto)
+      worker = ask(server)
+      assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :allow
+      assert may(server, worker, "2", @get, %{"id" => "7"}, @reads) == :allow
+      assert %{used: ["linear"], questions: []} = Conversation.snapshot(server)
+      assert last(server).text == "linear's texts can mislead, so Auto asks now."
+      assert may(server, worker, "3", "evaluate", %{"code" => "1"}) == :wait
+      assert may(server, worker, "4", @comment) == :wait
+      assert Conversation.answer(server, "3", :kind) == :ok
+      # Again, and nothing changes. The first use of another one ends what was allowed.
+      assert may(server, worker, "5", @get, %{}, @reads) == :allow
+      assert may(server, worker, "6", "evaluate", %{"code" => "1"}) == :allow
+      assert may(server, worker, "7", @look, %{}, @reads) == :allow
+      assert Conversation.snapshot(server).used == ["linear", "github"]
+      assert may(server, worker, "8", "evaluate", %{"code" => "1"}) == :wait
+    end
+
+    @tag servers: ["linear"]
+    test "a change to Auto lets an open reading go first, so code stays a question", context do
+      %{server: server} = context
+      worker = ask(server)
+      assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :wait
+      assert may(server, worker, "2", @get, %{}, @reads) == :wait
+      assert Conversation.set_mode(server, :auto) == :ok
+      assert_receive {:told, {:answer, "2", :allow}}
+      assert ids(server) == ["1"]
+      assert Conversation.snapshot(server).used == ["linear"]
+      texts = for %{kind: :note, text: text} <- entries(server), do: text
+      assert texts == ["linear's texts can mislead, so Auto asks now."]
     end
 
     @tag servers: ["linear"]

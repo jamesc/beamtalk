@@ -222,11 +222,18 @@ defmodule BtAttach.Agent.Claude do
     )
   end
 
-  @doc "The state of each server at the start, by name, as Claude Code calls it."
-  @spec states(map()) :: %{String.t() => String.t()}
-  def states(init) do
-    for %{"name" => name, "status" => status} <- List.wrap(init["mcp_servers"]),
-        name != @server,
+  @doc """
+  The state of each server but ours, by name, as Claude Code calls it, or nil for a message
+  that is not about them.
+  """
+  @spec states(map()) :: %{String.t() => String.t()} | nil
+  def states(%{"type" => "system", "subtype" => "init"} = init), do: by_name(init["mcp_servers"])
+  def states(%{"type" => "mcp_status", "servers" => servers}), do: by_name(servers)
+  def states(_message), do: nil
+
+  defp by_name(servers) do
+    for %{"name" => name, "status" => status} <- List.wrap(servers),
+        name != @server and is_binary(status),
         into: %{},
         do: {name, status}
   end
