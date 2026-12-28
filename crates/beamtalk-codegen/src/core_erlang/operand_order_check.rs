@@ -613,10 +613,12 @@ impl Scan<'_> {
     }
 
     /// A clause list up to (and including) the word `end`/`after` that closes
-    /// it; whether any body may run code. Patterns and guards are skipped.
+    /// it; whether any body may run code. Patterns and guards are skipped. A
+    /// clause may be annotated: `( <P> when G -> B -| [...] )`.
     fn clauses(&mut self, end: &str) -> Effect {
         let mut runs = QUIET;
         while self.peek().is_some() && !self.at_word(end) {
+            let annotated = self.eat_punct("(");
             self.skip_pattern();
             if self.eat_word("when") {
                 self.expr();
@@ -625,6 +627,12 @@ impl Scan<'_> {
                 break;
             }
             runs = runs.max(self.expr());
+            if annotated {
+                if self.eat_punct("-|") {
+                    self.skip_group();
+                }
+                self.eat_punct(")");
+            }
         }
         if end == "end" {
             self.eat_word("end");
@@ -653,6 +661,16 @@ mod tests {
 
     fn module(body: &str) -> String {
         format!("module 'm' ['f'/1]\n  attributes []\n'f'/1 =\n  fun (X) ->\n    {body}\nend\n")
+    }
+
+    #[test]
+    fn an_annotated_clause_is_read_like_any_other() {
+        let code = module(
+            "case X of <'a'> when 'true' -> 1 \
+             ( <_Y> when 'true' -> [call 'm':'a'(X), call 'm':'b'(X)] -| ['compiler_generated'] ) \
+             <_Z> when 'true' -> [call 'm':'a'(X), call 'm':'b'(X)] end",
+        );
+        assert_eq!(found(&code).len(), 2, "{code}");
     }
 
     #[test]

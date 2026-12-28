@@ -1788,11 +1788,10 @@ fn test_generate_map_literal_with_atoms() {
     let output = doc.to_pretty_string();
     // Symbols become atoms in Core Erlang
     assert_has("Output should contain 'name'", &output, &["'name'"]);
-    // Strings are represented as binaries with character codes
     assert_has(
-        "Output should contain character code for 'A'",
+        "Output should contain the String",
         &output,
-        &["#<65>"],
+        &["{'beamtalk_string', call 'erlang':'list_to_binary'(\"Alice\")}"],
     );
     assert_has("Output should contain 'age'", &output, &["'age'"]);
     assert_has("Output should contain 30", &output, &["30"]);

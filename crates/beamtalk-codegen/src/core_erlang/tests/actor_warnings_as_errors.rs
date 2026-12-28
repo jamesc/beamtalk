@@ -232,3 +232,43 @@ fn unused_destructured_names_raise_no_erlc_warning() {
         }
     }
 }
+
+/// BT-7327: a send, a type pattern or `isKindOf:` on a value that erlc knows to be
+/// a `String` leaves no "this clause cannot match".
+#[test]
+fn a_known_string_receiver_raises_no_erlc_warning() {
+    let statements = [
+        "\"abc\" foldCase",
+        "s := \"abc\"\n    s foldCase",
+        "\"n: {(self.k := self.k + 1)}\" foldCase",
+        "s := \"n: {(self.k := self.k + 1)}\"\n    s foldCase",
+        "y := 0\n    s := \"n: {(y := y + 1)}\"\n    s foldCase\n    y",
+        "s := \"a\" ++ self name\n    s foldCase",
+        "\"n: {(self.k := self.k + 1)}\" isKindOf: Binary",
+        "\"n: {(self.k := self.k + 1)}\" match: [s :: String -> 1]",
+        "\"n: {(self.k := self.k + 1)}\" match: [s :: Binary -> 1]",
+    ];
+    let mut known = 0;
+    for (i, statement) in statements.iter().enumerate() {
+        let src = format!(
+            "Actor subclass: Looper\n  state: k :: Integer = 0\n  name -> String => \"x\"\n  run =>\n    {statement}\n"
+        );
+        let module = format!("bt7327_known_{i}");
+        let code = core_of(&src, &module);
+        // Without the mark, erlc warns about some of these.
+        let unmarked = code.replace("-| ['compiler_generated']", "-| []");
+        for (code, marked) in [(code, true), (unmarked, false)] {
+            let Some(w) = erlc_warnings_in_temp_dir("bt7327", &[(module.clone(), code)])
+                .unwrap_or_else(|e| panic!("erlc rejected the module of `{statement}`:\n{e}"))
+            else {
+                return;
+            };
+            if marked {
+                assert!(w.trim().is_empty(), "erlc warned on `{statement}`:\n{w}");
+            } else if w.contains("cannot match") {
+                known += 1;
+            }
+        }
+    }
+    assert!(known > 0, "no statement has a receiver that erlc knows");
+}

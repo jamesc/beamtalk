@@ -315,13 +315,27 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
     .expect("codegen should succeed")
 }
 
-/// `code` with every `leaf::embedded_text` emptied: the module still compiles.
+/// `code` with every `leaf::embedded_text` emptied but a `String`'s: the module
+/// still compiles, and its methods still answer what they did.
+///
+/// A string literal is written the same way (BT-7327), inside its
+/// `leaf::tag_string` tuple. It is code, so it stays: a test that runs the module
+/// would otherwise compare empty strings.
 ///
 /// A module carries its Beamtalk source as readable text, so a test that looks
 /// for a marker of its own source (a literal, a variable name) in the generated
 /// code would find it there too. The shared helpers below return elided code; a
 /// test of the embedded text itself calls `generate_module` directly.
 pub(crate) fn elide_embedded_text(code: &str) -> String {
+    let tagged =
+        beamtalk_cerl_doc::leaf::tag_string(beamtalk_cerl_doc::Document::Nil).to_pretty_string();
+    let tag = tagged.strip_suffix('}').expect("a tuple");
+    elide_embedded_text_unless(code, |before| before.ends_with(tag))
+}
+
+/// `code` with every `leaf::embedded_text` emptied, but for those where `keep`
+/// holds for the code in front of it.
+pub(crate) fn elide_embedded_text_unless(code: &str, keep: impl Fn(&str) -> bool) -> String {
     let empty = beamtalk_cerl_doc::leaf::embedded_text("").to_pretty_string();
     let open = empty.strip_suffix("\")").expect("a string argument");
     let mut elided = String::with_capacity(code.len());
@@ -334,8 +348,9 @@ pub(crate) fn elide_embedded_text(code: &str) -> String {
         while bytes[end] != b'"' {
             end += if bytes[end] == b'\\' { 2 } else { 1 };
         }
+        let kept = if keep(&elided) { 0 } else { end };
         elided.push_str(open);
-        elided.push_str(&part[end..]);
+        elided.push_str(&part[kept..]);
     }
     elided
 }
@@ -347,6 +362,12 @@ fn elided_code_keeps_everything_but_the_embedded_text() {
     assert_eq!(
         elide_embedded_text(&code),
         format!("a {} b {} c", text(""), text(""))
+    );
+    let string = beamtalk_cerl_doc::leaf::tagged_string_expr("say \"y\"").to_pretty_string();
+    let code = format!("{string} {} {string}", text("x"));
+    assert_eq!(
+        elide_embedded_text(&code),
+        format!("{string} {} {string}", text(""))
     );
 }
 

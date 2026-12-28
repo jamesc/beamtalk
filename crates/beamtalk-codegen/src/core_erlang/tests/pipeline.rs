@@ -102,10 +102,7 @@ fn a_class_builder_block_method_reflects_its_pipeline_as_written() {
          #o: => [:self :x |\n      x foo  // why\n        |> bar\n    ]}; register\n";
     for (path, code) in both_paths(&parse_clean(source)) {
         for text in reflected {
-            let entry = format!(
-                "#{{{}}}#",
-                beamtalk_cerl_doc::binary::binary_byte_segments(text)
-            );
+            let entry = beamtalk_cerl_doc::leaf::embedded_text(text).to_pretty_string();
             assert!(
                 code.contains(&entry),
                 "{path}: the block method should reflect `{text}` as written. Got:\n{code}"
@@ -136,10 +133,7 @@ fn a_class_builder_block_method_reflects_comments_inside_collection_literals() {
          #p => [:self |\n      #{\n        // map\n        #a => 1\n      }\n    ]}; register\n";
     for (path, code) in both_paths(&parse_clean(source)) {
         for text in reflected {
-            let entry = format!(
-                "#{{{}}}#",
-                beamtalk_cerl_doc::binary::binary_byte_segments(text)
-            );
+            let entry = beamtalk_cerl_doc::leaf::embedded_text(text).to_pretty_string();
             assert!(
                 code.contains(&entry),
                 "{path}: the block method should reflect `{text}` as written. Got:\n{code}"

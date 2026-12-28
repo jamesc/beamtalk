@@ -973,10 +973,8 @@ fn test_repl_class_builder_block_method_reflects_pipeline_as_written() {
         .iter()
         .map(|s| s.expression.clone())
         .collect();
-    let entry = format!(
-        "#{{{}}}#",
-        beamtalk_cerl_doc::binary::binary_byte_segments("m => self foo |> bar baz |> qux: 1")
-    );
+    let entry = beamtalk_cerl_doc::leaf::embedded_text("m => self foo |> bar baz |> qux: 1")
+        .to_pretty_string();
 
     let (code, _) = generate_repl_expressions_surfacing_verifier(
         &exprs,
@@ -1023,10 +1021,8 @@ fn test_repl_class_builder_block_method_reflects_literal_comments() {
         .iter()
         .map(|s| s.expression.clone())
         .collect();
-    let entry = format!(
-        "#{{{}}}#",
-        beamtalk_cerl_doc::binary::binary_byte_segments("m =>\n  {\n    1,  // first\n    2\n  }")
-    );
+    let entry = beamtalk_cerl_doc::leaf::embedded_text("m =>\n  {\n    1,  // first\n    2\n  }")
+        .to_pretty_string();
 
     let (code, _) = generate_repl_expressions_surfacing_verifier(
         &exprs,

@@ -136,3 +136,24 @@ TestCase subclass: CallNodeLineTest
     frame := self frameFor: #inlineDirectBinary: in: trace
     self assert: frame line equals: 129
     self assert: (frame file endsWith: "call_node_line_test.bt")
+
+  // BT-7327: a typed send to a `String`, when the guard holds (the String's
+  // method raises) and when it does not (the dynamic send raises).
+  typedStringSend: s :: String =>
+    @expect type "the argument is wrong on purpose"
+    x := s repeat: "no count"
+    x size
+
+  testTypedStringHitFrameReportsItsLine =>
+    trace := [self typedStringSend: "abc"] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #typedStringSend: in: trace
+    self assert: frame line equals: 144
+    self assert: (frame file endsWith: "call_node_line_test.bt")
+
+  testTypedStringMissFrameReportsItsLine =>
+    trace := [self perform: #typedStringSend: withArguments: #(42)]
+      on: Exception
+      do: [:e | e stackTrace]
+    frame := self frameFor: #typedStringSend: in: trace
+    self assert: frame line equals: 144
+    self assert: (frame file endsWith: "call_node_line_test.bt")

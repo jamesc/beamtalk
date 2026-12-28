@@ -162,7 +162,7 @@ fn is_kind_of_binary_literal_admits_strings() {
     assert!(code.contains("'isKindOfBuiltin'("));
     assert!(code.contains("call 'erlang':'is_binary'("));
     assert!(
-        code.contains("<'beamtalk_string'> when 'true'"),
+        code.contains("of <{'beamtalk_string', "),
         "Binary's test must admit a String. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);

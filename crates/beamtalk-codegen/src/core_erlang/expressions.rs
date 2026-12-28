@@ -41,7 +41,8 @@ impl CoreErlangGenerator {
     ///
     /// - Integers: `42` → `42` (a bignum literal renders its digits verbatim)
     /// - Floats: `3.14` → `3.14`
-    /// - Strings: `"hello"` → tagged `{'beamtalk_string', #{#<104>(8,1,...), ...}#}` (BT-4170)
+    /// - Strings: `"hello"` → tagged `{'beamtalk_string', #{#<104>(8,1,...), ...}#}` (BT-4170);
+    ///   as an expression, [`Self::expression_literal_doc`]
     /// - Symbols: `#foo` → atom `'foo'`
     /// - Characters: `$a` → integer `97`
     /// - Arrays: `[1, 2, 3]` → list `[1, 2, 3]`
@@ -57,10 +58,10 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// [`Self::literal_doc`] for a literal in **expression** position: a large
-    /// string, alone or in a list, is written as one string (BT-6786). A
-    /// pattern takes `literal_doc`, which holds no call; a guard names a variable
-    /// bound to this (`guard_literal_doc`).
+    /// [`Self::literal_doc`] for a literal in **expression** position: a string,
+    /// alone or in a list, is written as one string (BT-6786, BT-7327). A
+    /// pattern takes `literal_doc`, which holds no call; a guard takes it too, or
+    /// for a large text names a variable bound to this (`guard_literal_doc`).
     pub(super) fn expression_literal_doc(lit: &Literal) -> Document<'static> {
         match lit {
             Literal::String(s) => leaf::tagged_string_expr(s),
@@ -71,8 +72,8 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// Whether [`Self::expression_literal_doc`] writes `lit` other than
-    /// [`Self::literal_doc`] does.
+    /// Whether `lit` holds a text that a guard names by a variable rather than
+    /// holding it a segment per byte ([`leaf::LARGE_TEXT_BYTES`]).
     pub(super) fn literal_holds_large_text(lit: &Literal) -> bool {
         match lit {
             Literal::String(s) => s.len() >= leaf::LARGE_TEXT_BYTES,
