@@ -144,3 +144,23 @@ none := 10. other := 1
 none
 // => 10
 
+
+// BT-7322: a word with a fixed meaning is no name for a variable.
+
+nil := 5
+// => ERROR: `nil` cannot be the name of a local variable
+
+true :: Integer := 5
+// => ERROR: `true` cannot be the name of a local variable
+
+self := 5
+// => ERROR: `self` cannot be the name of a local variable
+
+super := 5
+// => ERROR: `super` cannot be the name of a local variable
+
+[:nil | nil] value: 5
+// => ERROR: `nil` cannot be the name of a block parameter
+
+nil
+// => nil
