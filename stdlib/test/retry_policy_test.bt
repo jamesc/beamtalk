@@ -251,6 +251,22 @@ TestCase subclass: RetryPolicyTest
     outcome := Result tryDo: [Error signal: "boom"]
     self deny: (rp isNonRetryable: outcome error)
 
+  // BT-7308: these errors had another class before ConcurrencyError existed.
+  // A list from then must not start to retry them.
+  testConcurrencyErrorKeepsItsFormerName =>
+    c := Counter spawn
+    c stop
+    dead := (Result tryDo: [c increment]) error
+    missing := (Counter named: #bt7308RetryNobody) error
+    named := [:n | RetryPolicy new: #{#nonRetryableErrors => #(n)}]
+    self assert: ((named value: "RuntimeError") isNonRetryable: dead)
+    self deny: ((named value: "Error") isNonRetryable: dead)
+    self assert: ((named value: "Error") isNonRetryable: missing)
+    self deny: ((named value: "RuntimeError") isNonRetryable: missing)
+    self assert: ((named value: "ConcurrencyError") isNonRetryable: dead)
+    self assert: ((named value: "ConcurrencyError") isNonRetryable: missing)
+    self deny: (RetryPolicy new isNonRetryable: dead)
+
   // ===== do: executor =====
   testDoSucceedsOnFirstAttempt =>
     rp := RetryPolicy new: #{#initialInterval => 1, #maximumAttempts => 3}

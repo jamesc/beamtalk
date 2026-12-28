@@ -7350,7 +7350,7 @@
       {
         "selector": "isNonRetryable:",
         "signature": "isNonRetryable: anError",
-        "doc": "True when `anError`'s class name appears in `nonRetryableErrors`.\n\n## Examples\n```beamtalk\nrp := RetryPolicy new: #{#nonRetryableErrors => #(\"Error\")}\nrp isNonRetryable: (Result tryDo: [Error signal: \"boom\"]) error   // => true\n```"
+        "doc": "True when `anError`'s class name appears in `nonRetryableErrors`.\n\nOnly the class itself counts, not its superclasses. The exception is\n`ConcurrencyError`: its errors also go by the name they had before that class\nexisted (BT-7308), `\"RuntimeError\"` for a dead actor or an unreachable node and\n`\"Error\"` for the rest, so an older list doesn't start to retry them.\n\n## Examples\n```beamtalk\nrp := RetryPolicy new: #{#nonRetryableErrors => #(\"Error\")}\nrp isNonRetryable: (Result tryDo: [Error signal: \"boom\"]) error   // => true\n```"
       },
       {
         "selector": "do:",

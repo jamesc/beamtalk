@@ -63,8 +63,9 @@ Exception
               └── ThrowError
 ```
 
-Catching `Exception` catches everything. Catching `RuntimeError` catches
-only runtime dispatch and mutation errors. Use the narrowest match appropriate.
+Catching `Exception` catches everything. Catching `RuntimeError` catches runtime
+dispatch and mutation errors, and `ConcurrencyError`. Use the narrowest match
+appropriate.
 
 ### When the other actor may be gone
 
