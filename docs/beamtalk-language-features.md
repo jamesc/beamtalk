@@ -1759,7 +1759,7 @@ Common uses:
     - a constructor that nobody ran, or one that raised;
     - a timer;
     - who made a link: one that another process makes to the caller at the same moment is reported as the constructor's;
-    - whose table it is, if another process makes one at the same moment: the count of tables is of the whole node, so the check can then name a table that the caller already owned.
+    - whose table it is, if another process makes one while a `new` or `new:` runs: the count of tables is of the whole node, so the check can then name a table that the caller already owned. A `startLink` or `startLink:` is never blamed for such a table.
 - **Supervisor lifecycle:** `class supervise`, `class current` (configuration such as `childSpecs` and `strategy` is instance-side, ADR 0135)
 - **Singleton access:** `class current` — ask the runtime for the named Actor that is the singleton (see [A class has no state](#a-class-has-no-state-adr-0153) below)
 

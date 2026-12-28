@@ -3,7 +3,7 @@
 ## Status
 Implemented, all three stages (2026-12-27) — Epic BT-6705. Accepted 2026-12-21. See [Implementation Tracking](#implementation-tracking).
 
-> **Amended (2026-12-27, stage 3), §4: every constructor runs in the caller.** The owners, the allow-list and the published proof are deleted (BT-7200, BT-7201). A class-side `new`, `new:`, `startLink` or `startLink:` runs in the process that sends it, like every other class method, without a time limit, and what it creates ends with that process. The lint (BT-7199), the development check and the CI sweep (BT-7202) cover all constructors. The owner decided this on 2026-12-26 (BT-6716). §4 below describes the rule before that.
+> **Amended (2026-12-27, stage 3), §4: every constructor runs in the caller.** The owners, the allow-list and the published proof are deleted (BT-7200, BT-7201). A class-side `new`, `new:`, `startLink` or `startLink:` runs in the process that sends it, like every other class method, without a time limit, and what it creates ends with that process. The lint (BT-7199), the development check and the CI sweep (BT-7202) cover all constructors. Around a `startLink` or `startLink:` the check also looks at the tables that the caller owns before it runs, because the process that it starts often makes one of its own. The owner decided this on 2026-12-26 (BT-6716). §4 below describes the rule before that.
 
 > **Amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (2026-12-24), §4.** The special case for `new` / `new:` (the `instantiate` kind) is gone: they need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
 
