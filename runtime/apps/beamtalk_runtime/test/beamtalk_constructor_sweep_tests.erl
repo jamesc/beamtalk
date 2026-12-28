@@ -85,6 +85,21 @@ sweep_test_() ->
             %% Its generated `new` and `new:` too.
             ?assertEqual({3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkSelf']))
         end},
+        {"a startLink that answers a process that ran before does not end it", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLinkRunning', 'bt@checked_start_link_running'
+            ),
+            Running = beamtalk_test_proc:spawn_idle(),
+            true = register(checked_start_link_running, Running),
+            try
+                ?assertEqual(
+                    {3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkRunning'])
+                ),
+                ?assert(is_process_alive(Running))
+            after
+                beamtalk_test_proc:kill_and_wait(Running)
+            end
+        end},
         {"a constructor without representative arguments fails and is not skipped", fun() ->
             ok = beamtalk_test_class:ensure_fixture_loaded(
                 'CheckedConstructor', 'bt@checked_constructor'

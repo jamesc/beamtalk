@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: a `startLink` that answers a process that ran before. The
+// constructor sweep must not stop it.
+
+Object subclass: CheckedStartLinkRunning
+
+  class startLink => (Erlang erlang) whereis: #checked_start_link_running
