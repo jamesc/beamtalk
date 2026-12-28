@@ -20,6 +20,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent, as: Setting
   alias BtAttach.Agent.Claude
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Tools
   alias BtAttach.Facade
   alias BtAttach.Rbac
   alias BtAttachWeb.Live.Next.Paths
@@ -29,9 +30,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # What a question shows before *Show all*: lines as wide as the panel.
   @shown_lines 16
   @panel_width 56
-
-  # Arguments that are code. All others are shown as `name: value`.
-  @code ~w(code source body if_absent expression)
 
   def init_assigns,
     do: %{
@@ -169,17 +167,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp parts(%{tool: tool, input: input}, _socket) when is_map(input) do
-    code = for name <- @code, is_binary(input[name]), do: name
-    single? = match?([name] when name != "if_absent", code)
-
-    Enum.map(code, &{:code, unless(single?, do: title(&1)), lines(input[&1])}) ++
-      others(tool, input, code)
+    code = Enum.filter(Tools.code(tool), &is_binary(input[&1]))
+    Enum.map(code, &{:code, title(&1), lines(input[&1])}) ++ others(tool, input, code)
   end
 
   defp parts(_question, _socket), do: []
 
   defp title("if_absent"), do: "Runs if there is no such method"
-  defp title(name), do: String.capitalize(name)
+  defp title(_name), do: nil
 
   # Without a `base_version` the workspace keeps what the new text leaves out of these
   # (`save-method` in beamtalk_repl_ops_edit).
@@ -199,7 +194,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
     lines =
       for {name, value} <- Enum.sort(Map.drop(input, named ++ shown)),
-          value != nil,
           line <- lines("#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"),
           do: line
 
@@ -563,17 +557,16 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp subject(_question), do: nil
 
-  # The inputs that the heading shows: only what the tool reads. An agent can send others,
-  # which `beamtalk-mcp` ignores.
+  # The inputs that the heading shows. Whatever isn't among them is shown below it.
   defp heading(tool, input) do
-    names = for name <- Claude.subject(tool), name in ~w(class selector), do: name
+    names = Tools.heading(tool) -- ["side"]
 
     cond do
-      not is_binary(input["class"]) or "class" not in names -> []
+      "class" not in texts(names, input) -> []
       Claude.class_side?(tool, input) -> ["side" | texts(names, input)]
       true -> texts(names, input)
     end
   end
 
-  defp texts(names, input), do: Enum.filter(names, &is_binary(input[&1]))
+  defp texts(names, input), do: Enum.filter(names, &(is_binary(input[&1]) and input[&1] != ""))
 end

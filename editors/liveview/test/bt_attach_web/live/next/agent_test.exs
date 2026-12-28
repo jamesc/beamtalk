@@ -249,6 +249,29 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     end
   end
 
+  test "a question shows every input of every tool, also one it doesn't know", %{conn: conn} do
+    view = open(conn)
+    tools = "test/fixtures/agent_tools.json" |> File.read!() |> Jason.decode!()
+
+    for {tool, inputs} <- tools do
+      # A value of its own for each, so that each has to be there.
+      input = Map.new(["surprise" | inputs], &{&1, "value-of-#{&1}"})
+      publish(view, status: :running, questions: [asks(tool, input)])
+
+      if has_element?(view, "#agent-ask-q1 button", "Show all to decide"),
+        do: view |> element("#agent-ask-q1 button", "Show all to decide") |> render_click()
+
+      html = view |> element("#agent-ask-q1") |> render()
+      assert html =~ "surprise: value-of-surprise", tool
+
+      # `base_version` is said in words where it matters ("Its comment … kept").
+      for name <- inputs -- ["base_version"],
+          do: assert(html =~ "value-of-#{name}", "#{tool} hides #{name}")
+
+      publish(view, status: :running, questions: [])
+    end
+  end
+
   test "an error that the code gave, and a no, are told apart in words", %{conn: conn} do
     view = open(conn)
     step = %{kind: :step, tool: "evaluate", label: "evaluate", what: "1/0", result: "x"}

@@ -14,9 +14,14 @@ defmodule BtAttach.Agent.Permission do
   | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no |
   | everything else, which it should not have | no | no |
 
+  A call with an input that its tool doesn't have is refused in both modes: the tool would
+  ignore it, and a question could show something else than what is done.
+
   Which tools only read says `beamtalk-mcp` itself (`Installation.reading_tools/1`).
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
+
+  alias BtAttach.Agent.Tools
 
   @prefix "mcp__beamtalk__"
 
@@ -38,10 +43,14 @@ defmodule BtAttach.Agent.Permission do
   @spec decide(request(), mode(), MapSet.t(kind()), [String.t()]) ::
           :allow | {:deny, String.t()} | {:ask, kind()}
   def decide(%{"tool_name" => @prefix <> tool} = request, mode, allowed, reading) do
-    kind = kind(tool, request["tool_input"])
+    input = request["tool_input"] || %{}
+    kind = kind(tool, input)
 
     cond do
-      tool in reading or mode == :auto or MapSet.member?(allowed, kind) -> :allow
+      tool in reading -> :allow
+      not is_map(input) -> {:deny, "The input of `#{tool}` has to be an object."}
+      (unknown = Tools.unknown(tool, input)) != [] -> {:deny, no_input(tool, unknown)}
+      mode == :auto or MapSet.member?(allowed, kind) -> :allow
       true -> {:ask, kind}
     end
   end
@@ -52,6 +61,13 @@ defmodule BtAttach.Agent.Permission do
 
   def decide(_request, _mode, _allowed, _reading),
     do: {:deny, "The IDE doesn't offer this tool. Use those of the `beamtalk` server."}
+
+  defp no_input(tool, unknown) do
+    known = Enum.map_join(Tools.inputs()[tool], ", ", &"`#{&1}`")
+
+    "Nothing was done: `#{tool}` has no input #{Enum.map_join(unknown, ", ", &inspect/1)}. " <>
+      if(known == "", do: "It takes none.", else: "It takes #{known}.")
+  end
 
   # `if_absent` is code that runs when there is no such method.
   defp kind("remove_method", %{"if_absent" => code}) when code not in [nil, ""], do: :code
