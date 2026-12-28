@@ -1,0 +1,23 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for LastStatementLineTest (BT-7326): test methods whose last
+// statement fails. The line numbers are part of that test.
+
+TestCase subclass: LastStatementFixture
+
+  testAssertion =>
+    x := 3
+    self assert: x equals: 4
+
+  testBranch => 1 > 2 ifTrue: [self assert: true] ifFalse: [self fail: "x"]
+
+  testHelper => self check: 5
+
+  testWait => self waitUntil: [false] timeout: 0
+
+  testError =>
+    x := 1
+    x / 0
+
+  check: v => self assert: v equals: 6

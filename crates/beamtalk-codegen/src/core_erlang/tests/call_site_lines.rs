@@ -624,3 +624,37 @@ fn a_destructuring_with_an_assignment_in_its_value_annotates_its_element_reads()
         assert_every_node_annotated(&code, "call 'beamtalk_message_dispatch':'send'(_Arr", 4);
     }
 }
+
+/// BT-7326: a test method answers `nil` after its last statement, so the last
+/// send is no tail call and its frame has a line for the failure report. Every
+/// other method keeps its tail call.
+#[test]
+fn only_a_test_method_answers_nil_after_its_last_statement() {
+    // The code of the method `head` alone.
+    let method = |class: &str, head: &str| {
+        let src =
+            format!("{class} subclass: Runner\n  {head} => self check: 1\n\n  check: v => v\n");
+        let code = codegen_with_lines(&src);
+        let selector = head.split(' ').next().expect("a selector");
+        let start = code
+            .find(&format!("\n'__method_{selector}'/"))
+            .unwrap_or_else(|| panic!("no method `{selector}`:\n{code}"));
+        let rest = &code[start + 1..];
+        rest[..rest.find("\n'").unwrap_or(rest.len())].to_string()
+    };
+    for (class, head, answers_nil) in [
+        ("TestCase", "testIt", true),
+        ("TestCase", "setUp", false),
+        ("TestCase", "helper", false),
+        ("TestCase", "test: v", false),
+        ("Value", "testIt", false),
+        ("Object", "testIt", false),
+    ] {
+        let body = method(class, head);
+        assert_eq!(
+            body.contains("'nil'"),
+            answers_nil,
+            "{class} {head}:\n{body}"
+        );
+    }
+}

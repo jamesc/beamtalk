@@ -145,6 +145,9 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   calls `subtotal` in tail position, so no `[] in Order>>total` frame appears.
   Following the call with another expression (`r := self items collect: [...].
   r size`) keeps the frame while debugging.
+  A `test...` method of a `TestCase` subclass is the exception: the compiler
+  lets it answer `nil` after its last statement, so a failed last assertion is
+  reported at its line (BT-7326).
 - **A call the compiler proves never returns** has the same effect on its
   caller: in `outer(X) -> Y = inner(X), {ok, Y}` a single-clause `inner/1` that
   always raises turns the call into a tail call.

@@ -293,8 +293,7 @@ Value subclass: TestCase
   ///
   /// `condition` runs again every few milliseconds, so it should be quick and
   /// change nothing. When the limit is reached, the test fails at the line of
-  /// this call, or names only the test method when the call is its last
-  /// statement. An error raised by `condition` fails the test at once, as itself.
+  /// this call. An error raised by `condition` fails the test at once, as itself.
   ///
   /// Where there is a reply or an exit to wait for, wait for that instead: call
   /// the actor, or monitor it. Use this for a change that nothing announces.

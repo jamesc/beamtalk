@@ -20,10 +20,12 @@ use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
-    Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
+    Block, ClassDefinition, Expression, Identifier, MessageSelector, MethodDefinition,
+    WellKnownSelector,
 };
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
+use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
     // ──────────────────────────────────────────────────────────────────────────
@@ -909,6 +911,27 @@ impl CoreErlangGenerator {
         super::super::threaded_ir::render(&stmts, &mut ctx)
     }
 
+    /// The `nil` a test method answers after its last statement (BT-7326).
+    ///
+    /// A failed assertion is reported at the line its frame holds, and a last
+    /// send in tail position leaves none. The runner ignores the answer of a
+    /// test method. Any other method, a helper included, keeps its tail call.
+    fn test_method_answer(
+        &self,
+        class_def: &ClassDefinition,
+        method: &MethodDefinition,
+        body: &[&Expression],
+    ) -> Option<Expression> {
+        let last = body.last()?;
+        let is_test = matches!(&method.selector, MessageSelector::Unary(name) if name.starts_with("test"))
+            && !matches!(last, Expression::Return { .. })
+            && self
+                .pattern_class_hierarchy()
+                .is_some_and(|h| h.is_testcase_subclass(&class_def.name.name));
+        let end = last.span().end();
+        is_test.then(|| Expression::Identifier(Identifier::new("nil", Span::new(end, end))))
+    }
+
     pub(in crate::core_erlang) fn generate_value_type_method(
         &mut self,
         method: &MethodDefinition,
@@ -977,7 +1000,9 @@ impl CoreErlangGenerator {
         // maps:put (see generate_field_assignment); field reads use
         // current_self_var() to reference the latest snapshot. Filter out
         // @expect directives — they are compile-time only and generate no code.
-        let body = super::super::util::collect_body_exprs(&method.body);
+        let mut body = super::super::util::collect_body_exprs(&method.body);
+        let test_answer = frame.test_method_answer(class_def, method, &body);
+        body.extend(&test_answer);
 
         // If filtering leaves no executable expressions, emit a safe fallback to
         // avoid generating an empty Core Erlang function body which would be
