@@ -24,7 +24,13 @@ fn version() -> String {
 /// `<dir>/bin/beamtalk` with a runtime that ships `moved` in `beamtalk_runtime`.
 fn install(listed_version: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let bin = installed_binary(dir.path());
+    install_into(dir.path(), listed_version);
+    dir
+}
+
+/// [`install`] with `prefix` as the folder.
+fn install_into(prefix: &Path, listed_version: &str) {
+    let bin = installed_binary(prefix);
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::copy(cli_common::beamtalk_binary(), &bin).unwrap();
     let modules = [
@@ -34,7 +40,7 @@ fn install(listed_version: &str) -> TempDir {
         "beamtalk_workspace/ebin/c.beam",
     ];
     for module in modules {
-        let path = dir.path().join("lib/beamtalk/lib").join(module);
+        let path = prefix.join("lib/beamtalk/lib").join(module);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
     }
@@ -43,8 +49,7 @@ fn install(listed_version: &str) -> TempDir {
         modules.len(),
         modules.join("\n")
     );
-    std::fs::write(dir.path().join("lib/beamtalk/modules.txt"), list).unwrap();
-    dir
+    std::fs::write(prefix.join("lib/beamtalk/modules.txt"), list).unwrap();
 }
 
 fn installed_binary(install: &Path) -> PathBuf {
@@ -124,4 +129,29 @@ fn modules_of_another_version_are_kept_and_doctor_says_so() {
         .success()
         .stdout(contains("are from 0.0.1"));
     assert!(old.exists());
+}
+
+/// BT-7352: `just dist` puts the command into the checkout, where a later `just
+/// build` makes another runtime. That one was used, although a node of another
+/// version refuses the command.
+#[test]
+fn a_command_in_dist_uses_its_own_runtime_not_the_checkouts() {
+    let checkout = tempfile::tempdir().unwrap();
+    let dist = checkout.path().join("dist");
+    install_into(&dist, &version());
+    std::fs::create_dir(checkout.path().join("runtime")).unwrap();
+    std::fs::write(checkout.path().join("runtime/rebar.config"), "").unwrap();
+    // In the checkout itself as well, where `runtime` is in the current folder.
+    for folder in [checkout.path(), dist.as_path()] {
+        let mut cmd = assert_cmd::Command::new(installed_binary(&dist));
+        cmd.envs(cli_common::test_env())
+            .env_remove("RUST_LOG")
+            .env_remove("BEAMTALK_RUNTIME_DIR")
+            .env_remove("CARGO_MANIFEST_DIR")
+            .current_dir(folder)
+            .arg("doctor")
+            .assert()
+            .stdout(contains("installed"))
+            .stdout(contains("checkout").not());
+    }
 }

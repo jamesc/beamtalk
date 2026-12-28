@@ -219,6 +219,14 @@ fn installation(env: &Env) -> Option<PathBuf> {
 
 /// The source tree this command runs from, if it does.
 fn source_tree() -> Option<PathBuf> {
+    // The copy in a checkout's `dist/` has a runtime of its own.
+    if let Some(checkout) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(beamtalk_cli::repl_startup::dist_checkout)
+    {
+        return Some(checkout);
+    }
     let runtime = beamtalk_cli::repl_startup::discover_beam_paths().ok()?;
     (runtime.layout == RuntimeLayout::Dev)
         .then(|| std::path::absolute(runtime.runtime_dir.parent()?).ok())
