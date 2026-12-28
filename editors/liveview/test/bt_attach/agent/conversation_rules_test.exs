@@ -78,6 +78,21 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   defp ids(server), do: Enum.map(Conversation.snapshot(server).questions, & &1.id)
   defp last(server), do: List.last(Conversation.snapshot(server).entries)
 
+  test "a worker without questions may go, but not when one is on its way to it",
+       %{server: server} do
+    worker = ask(server)
+    assert GenServer.call(server, {:retire, worker}) == :busy
+    send(server, {:agent_turn, worker, :ok})
+    assert GenServer.call(server, {:retire, worker}) == :ok
+
+    # The next question gets a new one, and the old one's end is no error.
+    next = ask(server, "And now?")
+    assert next != worker
+    Process.exit(worker, :kill)
+    assert %{status: :running, entries: entries} = Conversation.snapshot(server)
+    assert Enum.map(entries, & &1.kind) == [:question, :question]
+  end
+
   test "one question at a time, and none that is empty or endless", %{server: server} do
     assert Conversation.ask(server, "  ") == {:error, :empty}
     assert Conversation.ask(server, String.duplicate("a", 100_001)) == {:error, :too_long}

@@ -156,6 +156,15 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:may, _pid, _request, _reading}, _from, state),
     do: {:reply, {:deny, "The agent was stopped."}, state}
 
+  # From a worker that nobody asked anything for a while. If a question went to it in the
+  # meantime, it has to stay.
+  def handle_call({:retire, pid}, _from, %{status: :idle, worker: {pid, ref, _}} = state) do
+    Process.demonitor(ref, [:flush])
+    {:reply, :ok, %{state | worker: nil}}
+  end
+
+  def handle_call({:retire, _pid}, _from, state), do: {:reply, :busy, state}
+
   def handle_call({:answer, id, answer}, _from, state) do
     case {Enum.find(state.questions, &(&1.id == id)), answer} do
       {nil, _} ->

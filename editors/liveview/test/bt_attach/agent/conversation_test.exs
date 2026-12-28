@@ -20,13 +20,14 @@ defmodule BtAttach.Agent.ConversationTest do
 
   setup_all do: BtAttach.AgentSetup.files!()
 
-  setup %{tmp_dir: dir} do
+  setup %{tmp_dir: dir} = context do
     assert :ok = Workspace.connect()
     claude = Path.join(dir, "claude")
     File.cp!(@stand_in, claude)
 
     start_supervised!({Runtime, name: __MODULE__.Runtime, find: &BtAttach.AgentSetup.find/0})
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
+    opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms]))
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
     {:ok, server: server}
@@ -88,6 +89,27 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert Conversation.snapshot(server).entries == entries
     assert Conversation.ask(server, "  ") == {:error, :empty}
+  end
+
+  @tag idle_ms: 500
+  test "a question asked while the idle agent leaves is answered", %{server: server} do
+    answer(server, "one")
+    {worker, _, _} = :sys.get_state(server).worker
+
+    # The question is in the conversation's mailbox before the worker says that it leaves.
+    :sys.suspend(server)
+    asked = Task.async(fn -> Conversation.ask(server, "two") end)
+    wait_until(fn -> Process.info(server, :message_queue_len) == {:message_queue_len, 2} end)
+    :sys.resume(server)
+
+    assert Task.await(asked) == :ok
+    snapshot = until(&(&1.status == :idle and length(&1.entries) == 4))
+    assert %{kind: :text, text: "You said: two"} = last(snapshot)
+
+    # Then it leaves, and the next question starts another one.
+    wait_until(fn -> not Process.alive?(worker) end)
+    assert %{entries: entries} = answer(server, "three")
+    assert %{kind: :text, text: "You said: three"} = List.last(entries)
   end
 
   test "an edit is made in the workspace and recorded as an agent's, a save is refused",

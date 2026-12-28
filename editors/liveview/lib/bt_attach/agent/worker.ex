@@ -39,6 +39,7 @@ defmodule BtAttach.Agent.Worker do
     :guard_ref,
     :backend,
     :turn_ms,
+    :idle_ms,
     :began,
     reading: [],
     checked: false,
@@ -96,7 +97,8 @@ defmodule BtAttach.Agent.Worker do
       conversation: conversation,
       guard: guard,
       guard_ref: Process.monitor(guard),
-      turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0)
+      turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0),
+      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms)
     }
 
     case start_agent(state, session, opts) do
@@ -211,13 +213,24 @@ defmodule BtAttach.Agent.Worker do
 
   defp answered(state, how) do
     send(state.conversation, {:agent_turn, self(), how})
+    idle(state)
+  end
 
+  defp idle(state) do
     receive do
       {:ask, prompt} -> turn(state, prompt)
       {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> :ok
     after
-      @idle_ms -> :ok
+      # Not without telling: the next question may be on its way here.
+      state.idle_ms -> if retire(state) == :busy, do: idle(state), else: :ok
     end
+  end
+
+  defp retire(state) do
+    GenServer.call(state.conversation, {:retire, self()}, :infinity)
+  catch
+    # The conversation has ended, and with it this one.
+    :exit, _ -> :ok
   end
 
   # The guard ends the actor under a running call, which then raises or exits.
