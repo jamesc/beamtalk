@@ -140,10 +140,10 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 - **The question shows what will happen:** the code to be evaluated, or the edit as a difference to the method that runs now. If it is too long for the panel, the panel says how much is hidden, and *allow* is offered only where all of it can be reached in the same place.
 - **Three answers:** *allow once*, for that one call with exactly those arguments; *allow this kind for the rest of the turn*, for the same tool; or *don't*, with an optional sentence that goes back to the agent. For a tool that evaluates code the second answer amounts to Auto for that turn, so its button says so: *allow all code for this turn*. Only tools known to edit, load, test or undo get the milder wording, and their button says that what is edited or tested can run without another question. A tool the front does not know gets the other.
 - **It is asked through Claude Code's own permission channel** (`--permission-prompt-tool stdio`), before the MCP call is made. `agents` hands the question to the front and takes the answer later. So nothing in the workspace waits for a person, neither `beamtalk-mcp`'s 30-second limit nor the workspace's one edit owner (ADR 0157), and the agent is not refused and then told to try again, which it did not do by itself in the trial ([evidence](0169-agent-trial-evidence.md) §2).
-- **The two modes differ only in what the front answers.** The agent is started the same way in both, so the mode can change in the middle of a turn. A change to Auto also answers a question that is open; a change to Ask holds from the next call on.
+- **The two modes differ only in what the front answers.** The agent is started the same way in both, so the mode can change in the middle of a turn. A change to Auto also answers a question that is open (except as in Amendment 1); a change to Ask holds from the next call on.
 - **Which tools only read is not a second list in the front.** Each tool of `beamtalk-mcp` already declares it. The front is to take the list from the `beamtalk-mcp` it is going to start. That list names a tool only if it also sends nothing but `read` operations, and a test there is to hold it to the classes in the operation table.
 - **A question waits as long as it takes.** It survives a closed tab, shows on every page, and a stop ends it.
-- **The switch is in the input box,** beside the button that sends. On a change to Auto one line says that the agent can now run any command as the person.
+- **The switch is in the input box,** beside the button that sends. On a change to Auto one line says that the agent can now run any command as the person (another one after a server of the person was used, Amendment 1).
 
 In both modes the front starts `beamtalk-mcp --access read,change`. It holds no `save` and no `admin`, so `flush` and the Git operations are refused.
 
@@ -419,7 +419,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 
 ## Amendment 1: The person's own MCP servers (2026-12-28, BT-7343)
 
-**Status:** Accepted (2026-12-28). The owner decided the four rules in "What is decided"; the rest is how they are carried out. The fourth came after a review of the first draft, which had only a warning in its place.
+**Status:** Accepted (2026-12-28). The owner decided the four rules in "What is decided"; the rest is how they are carried out. Rule 3 came after a review of the first draft, which had only a warning in its place.
 
 ### Why
 
@@ -452,18 +452,18 @@ Decision 2 gives the agent `beamtalk-mcp` and nothing else. So "look at BT-1234 
 - **Which tools only read** is not in the question that Claude Code asks the front, nor in what it says at the start. It lists each server's tools with that mark on request (`mcpServerStatus()` in its SDK). `beamtalk-agents` can't make that request yet. So there are two steps:
   1. Without it, every tool of a named server asks, in Auto too. That needs no new version of `agents` and is stricter than decided, never looser.
   2. With a new version of `agents`, a tool marked as reading runs freely in Auto. `agents` passes on names, states and marks only, as the answer also holds the definitions. A tool without a mark, or one that appears later, counts as writing.
-- **A question about such a tool** shows the server, the tool and all of its input. *Allow for this turn* covers that one tool of that one server. **Switching to Auto answers only the open questions that Auto would not ask**; the others stay open. Today the switch answers all of them.
-- **When Auto starts to ask.** The conversation gets a mark when the front *allows* a call to a named server, not when the answer comes, so nothing can run in between. From then on, whatever needs a question in Ask needs one in Auto: evaluating, editing, loading, testing, undoing, and a tool that the front does not know. The workspace's reading tools stay free, and so do the server's own (rule 2). *Allow for this turn* counts for one turn, as in Ask.
+- **A question about such a tool** shows the server, the tool and all of its input. *Allow for this turn* covers that one tool of that one server. **Switching to Auto answers only the open questions that Auto would not ask**; the others stay open. Today the switch answers all of them. The servers' calls are settled first; if that sets the mark of the next point, open questions for code and changes stay questions.
+- **When Auto starts to ask.** The conversation gets a mark when the front *allows* a call to a named server, not when the answer comes, so nothing can run in between. **Setting it also ends every *allow for this turn* given before for the workspace's tools, in both modes,** and so does the first use of each further server: what was allowed was allowed without that server's texts. The person can allow it again, and the question then names the servers used so far. From then on, whatever needs a question in Ask needs one in Auto: evaluating, editing, loading, testing, undoing, and a tool that the front does not know. The workspace's reading tools stay free, and so do the server's own (rule 2). *Allow for this turn* counts for one turn, as in Ask.
   - **For the conversation, not for the turn,** because the text stays in the agent's memory, also after Claude Code has summed it up. The mark stays when the program is ended and resumed, when the model changes, and when the server is taken off the list. Only a new conversation is without it. If older conversations can be reopened one day (BT-7342), the mark has to be kept with them; one whose mark is unknown counts as marked.
-  - **The panel says why in one line,** when the mark is set in Auto or Auto is chosen after it: "Texts from linear came in. They can mislead the agent, so it asks before it runs code or changes something. A new conversation starts without them." The usual sentence at Auto, that nobody asks first, would be wrong there and is left out.
+  - **The panel says why in one line,** when the mark is set in Auto or Auto is chosen after it: "The agent used linear. Texts from there can mislead it, so it asks before it runs code or changes something. A new conversation starts without them." It names every server that was used. The usual sentence at Auto, that nobody asks first, would be wrong there and is left out.
 - **A change of the list or of a definition counts from the next question on.** Both are read before each question, and if they differ, the idle program ends and the conversation goes on in a new one, as with another model (BT-7341). What a server said before stays in the conversation.
-- **Only tools.** What Claude Code offers for a server's resources and skills is not in `--tools`, so the agent has none of it, and a server that asks the person something in the middle of a call is declined. A result of more than 50,000 characters goes to a file outside the project, which the agent then can't read; it has to ask for less.
+- **Only tools.** A server can also offer prompts, which a person calls by typing `/mcp__linear__…` or `/linear:…`; the text then comes in with no question to the front, so with no mark. The front refuses a question whose first word looks like that, with a sentence. What Claude Code offers for a server's resources and skills is not in `--tools`, so the agent has none of it, and a server that asks the person something in the middle of a call is declined. A result of more than 50,000 characters goes to a file outside the project, which the agent then can't read; it has to ask for less.
 
 ### What this does to the argument of Decision 3
 
 Until now what the agent read came from the project and its own program. **With such a server it reads what others wrote:** anyone who can write an issue, a comment or a review can put instructions in front of an agent that can run code. The server itself speaks too: its instructions and the names and descriptions of its tools reach the model without any question, in Ask as well.
 
-- **In Ask** a person sees every change and all code first, and every call to the server. They can still be misled, as before.
+- **In Ask** a person sees every change and all code first, unless they allowed it for the turn, and every call to the server. They can still be misled, as before.
 - **In Auto nobody would.** A text in an issue could get code to run as the person, with everything that means (Decision 3). No rule about the server's tools prevents that, because the code goes through `beamtalk`. That is what rule 3 is for: once such a text can be there, a person sees the code and the changes again.
 
 What rule 3 leaves open:
@@ -480,7 +480,7 @@ The guide and the threat model say the same. The guide recommends GitHub's own r
 
 **A. Auto stays Auto, with a warning.** The first draft: one more line when Auto is switched on together with such a server, and no further question.
 - *For:* Auto means that nobody is asked, and the person chose it. Rule 3 makes the word mean two things, and the case this amendment is for, "look at the issue, then find it in the running system", is asked again at its first step. Who is asked often stops reading, or allows the whole turn at once.
-- *Why not:* someone who writes an issue on a public repository is a stranger, and their text would run code unseen. A warning is read once and the text comes later. The price is small, one answer a turn, and only where such a server was used. The owner decided this on 2026-12-28.
+- *Why not:* someone who writes an issue on a public repository is a stranger, and their text would run code unseen. A warning is read once and the text comes later. The price is small, one answer a turn for each kind of action, and only where such a server was used. The owner decided this on 2026-12-28.
 
 **B. No servers, but a box to paste an issue into.**
 - *For:* no new program, no keys, no text from strangers that a person hasn't looked at first.
@@ -507,7 +507,7 @@ The guide and the threat model say the same. The guide recommends GitHub's own r
 
 | Step | What | Size |
 |---|---|---|
-| 1a | `mcp` in `ide.toml`, reading and refusing definitions, the check at the start, no key anywhere, every tool asks, and the mark (rule 3) with its line; a stand-in with a made-up server; guide and threat model | M |
+| 1a | `mcp` in `ide.toml`, reading and refusing definitions, the check at the start, no key anywhere, every tool asks, the mark (rule 3) with its line, what it ends, the servers' names in the question, the changed switch to Auto, no prompts of a server; a stand-in with a made-up server; guide and threat model | M |
 | 1b | In the panel: servers and their states, steps with the server's name, what was sent and what came back | M |
 | 2 | `beamtalk-agents`: ask for the servers' tools and pass the marks on (own repository, own release, the owner's yes) | S |
 | 3 | Reading runs freely in Auto | S |
