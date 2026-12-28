@@ -54,6 +54,22 @@ TestCase subclass: ClassBuilderTest
     registryRef := Beamtalk classNamed: #BTBuilderIdentity
     self assert: self.cls == registryRef
 
+  // BT-7331: `register` is the last message to a builder, which stops after its answer.
+  testRegisterStopsTheBuilder =>
+    builder := Object classBuilder
+    builder name: #BTBuilderStops
+    self.cls := builder register
+    self assert: self.cls name equals: #BTBuilderStops
+    self should: [builder name: #BTBuilderStopsAgain] raise: #actor_dead
+
+  // BT-7331: a refused one leaves the builder as it is, for another attempt.
+  testRefusedRegisterKeepsTheBuilder =>
+    builder := Object classBuilder
+    self should: [builder register] raise: #missing_parameter
+    builder name: #BTBuilderSecondTry
+    self.cls := builder register
+    self assert: self.cls name equals: #BTBuilderSecondTry
+
   // BT-3895: removeFromSystem on the object register answers, inline in the
   // method that built it, removes the class.
   testRemoveFromSystemInline =>

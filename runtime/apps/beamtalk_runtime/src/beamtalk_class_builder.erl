@@ -25,8 +25,8 @@ a class to redefine is decided inside the registrar's one request.
 ## Builder Lifecycle
 
 After successful registration, `register/1` stops the builder gen_server
-(if `builderPid` is in the state map) via `gen_server:stop/3` with a 5-second
-timeout. The builder is single-use: create, configure, register, done.
+(if `builderPid` is in the state map): itself, as `self stop` does, when the builder is the
+caller, else via `gen_server:stop/3` with a 5-second timeout. The builder is single-use: create, configure, register, done.
 
 ## References
 
@@ -1053,7 +1053,8 @@ build_method_map(MethodSpecs) when is_map(MethodSpecs) ->
 Stop the builder gen_server process after successful registration.
 
 Only called if builderPid is present in the builder state map.
-Uses gen_server:stop/3 with a 5-second timeout. Catches exit signals for
+A builder that is the caller stops after its answer. For another one it
+uses gen_server:stop/3 with a 5-second timeout. Catches exit signals for
 the case where the builder exits between the call and the stop (TOCTOU).
 
 Not called in error cases — the caller may wish to retry or inspect the builder.
@@ -1064,10 +1065,12 @@ maybe_stop_builder(undefined) ->
 maybe_stop_builder(Pid) when is_pid(Pid) ->
     case Pid =:= self() of
         true ->
-            %% Builder calling register from its own gen_server handler.
-            %% Cannot stop self synchronously — the process will be cleaned up
-            %% when the caller drops the reference.
-            ok;
+            %% The usual case: `register` runs in the builder. It stops once the answer of the
+            %% method is out (BT-7331). A process that is no actor in a method isn't a builder.
+            case beamtalk_actor_state:installed() of
+                true -> ok = beamtalk_actor:sync_stop(Pid, normal, 5000, stop);
+                false -> ok
+            end;
         false ->
             beamtalk_call_failure:tolerate_gone(
                 fun() -> gen_server:stop(Pid, normal, 5000) end,

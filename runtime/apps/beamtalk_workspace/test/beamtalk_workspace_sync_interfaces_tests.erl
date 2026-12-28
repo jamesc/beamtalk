@@ -78,7 +78,15 @@ case_setup() ->
     Workspace = beamtalk_test_fs:start_project_workspace("sync_interfaces", "bt7240"),
     Workspace#{id => beamtalk_test_unique:id()}.
 
+%% Also when a case fails: its actors would be in the actor lists of every later module (BT-7331).
+%% No other test has classes with these names.
 case_teardown(Workspace) ->
+    Classes = [list_to_atom(named(Workspace, Name)) || Name <- ["Aaa", "Thing"]],
+    [
+        ok = beamtalk_test_proc:stop(Pid)
+     || Instances <- maps:values(beamtalk_actor_scan:scan_marked_classes(Classes)),
+        {Pid, _StartedAt} <- Instances
+    ],
     beamtalk_test_fs:stop_project_workspace(Workspace).
 
 %% The reproduction of the issue: whichever file is first, the other one is loaded later.
