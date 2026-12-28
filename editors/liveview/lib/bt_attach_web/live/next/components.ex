@@ -16,6 +16,15 @@ defmodule BtAttachWeb.Live.Next.Components do
   alias BtAttach.DocFormat
   alias BtAttachWeb.Live.Next.Paths
 
+  @doc "The arrow of a part that folds."
+  def chevron(assigns) do
+    ~H"""
+    <svg class="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+      <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" />
+    </svg>
+    """
+  end
+
   attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
   attr :label, :string, default: nil
 
