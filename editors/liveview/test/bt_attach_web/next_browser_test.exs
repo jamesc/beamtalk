@@ -149,6 +149,32 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "the panel keeps its place when another view is opened", %{conn: conn} do
+    top = "document.getElementById('work-log').scrollTop"
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "7 * 6")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "42")
+    |> evaluate("""
+    const tall = document.createElement("style")
+    tall.textContent = ".entry { min-height: 3000px; }"
+    document.head.append(tall)
+    document.getElementById("work-log").scrollTop = 300
+    """)
+    |> click(".tabs a", "Changes")
+    |> assert_has(".body.changes")
+    |> evaluate(top, fn top -> assert top == 300 end)
+    |> click(".tabs a", "Code")
+    |> assert_has(".body.code .list")
+    |> evaluate(top, fn top -> assert top == 300 end)
+    |> click(".tabs a", "Inspector")
+    |> assert_has(".body.objects .list")
+    |> evaluate(top, fn top -> assert top == 300 end)
+  end
+
   test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do
     conn
     |> visit("/next")
