@@ -87,6 +87,12 @@ dispatch(testBadArity, [], _Instance) ->
     error({badarity, {F, [1, 2]}});
 dispatch(testBadFun, [], _Instance) ->
     error({badfun, not_a_fun});
+%% BT-7286: calls a block of an evaluation whose module has been replaced by others.
+dispatch(testExpiredBlock, [], _Instance) ->
+    Block = load_eval_module(1),
+    _ = load_eval_module(2),
+    _ = load_eval_module(3),
+    Block();
 dispatch(testBadArg, [], _Instance) ->
     error(badarg);
 dispatch(testBadArith, [], _Instance) ->
@@ -186,3 +192,15 @@ hinted_error() ->
         ),
         <<"git said no">>
     ).
+
+%% The VM keeps two versions of a module: the third load drops the block of the first.
+load_eval_module(Version) ->
+    Name = beamtalk_module_name:repl_eval_module(1 bsl 50),
+    ok = beamtalk_test_module:load(
+        Name,
+        io_lib:format(
+            "-module(~ts).~n-export([block/0]).~nblock() -> fun() -> ~b end.~n",
+            [Name, Version]
+        )
+    ),
+    Name:block().
