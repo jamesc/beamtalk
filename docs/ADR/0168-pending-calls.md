@@ -9,6 +9,8 @@ The owner accepted it with three decisions on the points this ADR raised:
 2. `timeoutError` is part of the class (§2).
 3. The answer of a pending call is always hidden in every actor's crash log, with nothing to declare (§8).
 
+> **To be amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, not built yet), how an answer arrives.** With `(self ask: anActor then: #selector:) message` the answer will arrive at a method of any `Actor`. `PendingCall send:to:` and `answerIn:` are then deprecated. Until that is built, this ADR describes what there is.
+
 ## Context
 
 A sync send (`agent run: prompt`) keeps the sending actor inside its own method until the answer comes. When the answer takes minutes, that has two costs:

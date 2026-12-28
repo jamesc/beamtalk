@@ -1,7 +1,13 @@
 # ADR 0172: Every Message Between Actors Arrives at a Method
 
 ## Status
-Proposed (2026-12-27), BT-7285. For the owner to read. Nothing is built.
+Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Nothing is built yet.
+
+The owner accepted it with three decisions on the points this ADR raised:
+
+1. A message that the actor doesn't know is logged and the actor carries on, for all four kinds, together with casts that the compiler checks (§5).
+2. The form is `(self after: 500) look`, with the names `after:`, `watch:then:` and `ask:then:` (§2 to §4).
+3. `PendingCall send:to:` and `answerIn:` are deprecated once `ask:then:` is there.
 
 ## The decision in short
 
@@ -15,6 +21,8 @@ self watch: job then: #jobEnded:reason:                // it has ended
 (self ask: self.agent then: #reviewed:) run: prompt    // the answer comes later
 self.run turnOver: 3 tag: self.tag!                    // news for another actor: a cast, as today
 ```
+
+In the last line `self.run` is the slot that holds the other actor, and the `!` belongs to the whole send, not to `self.tag`.
 
 A message that **you** send is written as a message, with its arguments in place. A message that **the runtime** sends you, with a value of its own, is named by its selector. The compiler checks both.
 
@@ -336,7 +344,7 @@ What `cancel` answers: `true` if the message will not come because of this call;
 - **Repeating timers.** The method sets the next one.
 - **Named timers.** `cancel` and a slot do it.
 - **Extra arguments for `watch:then:`.** You get the actor, which can be a key in a `Dictionary`.
-- **A limit for an answer**, such as `(self ask: a then: #m: within: ms) run: p`, which would answer a `Result error:` with the timeout error. ADR 0168 rejected it as a second mechanism beside `Timer`. With one table that reason is gone, and it would save the second handle and both `cancel`s at the top. But of the factory's five classes that ask, we found only `RunGuard` setting a limit. It can be added later without breaking code.
+- **A limit for an answer**, such as `(self ask: a then: #m: within: ms) run: p`, which would answer a `Result error:` with the timeout error. ADR 0168 rejected it as a second mechanism beside `Timer`. With one table that reason is gone, and it would save the second handle and its `cancel`. But of the factory's five classes that ask, we found only `RunGuard` setting a limit. It can be added later without breaking code.
 - **Waiting for several answers together.** Count them.
 - **A clock for tests.** The methods are ordinary, so a test calls them: `watch look`.
 
@@ -582,13 +590,15 @@ If restarting the actor is fine, one release is enough. We haven't tried step 2 
 
 ## Questions for the owner
 
+Answered on 2026-12-28; the answers stand under Status. The questions stay here with what else was possible.
+
 1. **A message that the actor doesn't know: log and carry on?** This draft says yes for all four kinds, together with checked casts. Other answers: crash as today, and then `Run` and its helpers keep a reason to send raw; or log what comes from others, and crash for what the actor set up itself.
 2. **The form: `(self after: 500) look`, or `self after: 500 send: #look`?** This draft takes the first, and with it two forms that the compiler knows. The names `after:`, `watch:then:` and `ask:then:` are part of this question.
 3. **`PendingCall send:to:` and `answerIn:`: deprecate them?** This draft says yes. The other answer is to keep them as a second, visible way.
 
 ## References
 - Related issues: BT-7285, BT-7289 (casts are not checked), BT-7290 (swallowed errors in timers), BT-6742 (`PendingCall`), BT-7067 (monitor race), BT-3968 (`continueWith:`)
-- Amends: [0134](0134-errors-in-no-reply-handlers-crash-the-actor.md) (an unknown cast), [0168](0168-pending-calls.md) (how an answer arrives). Their text gets a note when this is accepted
+- Amends: [0134](0134-errors-in-no-reply-handlers-crash-the-actor.md) (an unknown cast), [0168](0168-pending-calls.md) (how an answer arrives). Both carry a note since this was accepted
 - Related ADRs: [0065](0065-complete-otp-primitives-actor-lifecycle.md) (`Server`), [0100](0100-open-world-diagnostic-policy.md) (diagnostics), [0104](0104-typed-actor-protocols.md) (`withTimeout:`), [0126](0126-distribution-location-transparent-actors.md) (other nodes)
 - Real use: [beamtalk-factory at `59345d5`](https://github.com/jamesc/beamtalk-factory/tree/59345d5d54258ffe50df7489f4040475f8f7df08)
 - OTP: [`gen_server:send_request/4`](https://www.erlang.org/doc/apps/stdlib/gen_server.html#send_request/4)
