@@ -4655,6 +4655,44 @@ fn test_meta_carries_no_constructor_routing() {
     }
 }
 
+/// BT-7296: a selector over the length of an atom stands in the metadata by its
+/// hash, and `long_selectors` says which one it is: written, on either side, and
+/// generated.
+/// Only the generated one goes through `erlc`: a written one does not build (BT-7299).
+#[test]
+fn test_meta_names_the_selectors_that_are_too_long_for_an_atom() {
+    let parts = |before: &str, after: &str| {
+        (0..30).fold(String::new(), |all, n| {
+            all + before + &n.to_string() + after
+        })
+    };
+    let long = |name: &str| parts(&format!("{name}Part"), ":");
+    let fields = parts("  field: aSlotOfSomeLength", " = 0\n");
+    let method = |name: &str| parts(&format!("{name}Part"), ": p ");
+    let constructor = parts("aSlotOfSomeLength", ":");
+    let code = codegen_source(&format!(
+        "Value subclass: Pt\n{fields}  {}=> 1\n  class {}=> 2\n",
+        method("own"),
+        method("klass")
+    ));
+    for selector in [long("own"), long("klass"), constructor] {
+        let atom = crate::core_erlang::selector_mangler::safe_atom_name(&selector);
+        assert_ne!(atom, selector);
+        let entry =
+            docvec![leaf::atom(atom), " => ", leaf::binary_lit(&selector)].to_pretty_string();
+        assert!(code.contains(&entry), "expected `{entry}`");
+    }
+    assert_lacks(
+        "a class without one says nothing.",
+        &codegen_source("Value subclass: Pt\n  field: x = 0\n"),
+        &["long_selectors"],
+    );
+    super::assert_compiles_through_erlc(
+        "test",
+        &codegen_source(&format!("Value subclass: Pt\n{fields}")),
+    );
+}
+
 /// BT-4409: every class bakes its own `defines_user_class_new1` fact (the
 /// one `ClassHierarchy::defines_user_class_new1` rule): false for a plain
 /// Value subclass, true for a class defining a class-side `new:`.

@@ -57,7 +57,13 @@ defmodule BtAttach.MixProject do
           BtAttachWeb.StubWorkspaceClient,
           # ignore_modules matches by exact module name, not prefix — list its
           # per-test Agent struct module separately.
-          BtAttachWeb.StubWorkspaceClient.State
+          BtAttachWeb.StubWorkspaceClient.State,
+          # Test support, too, for the `:workspace` tests of the agent.
+          BtAttach.AgentSetup,
+          # Nothing of these two runs without the Beamtalk runtime. Their tests are
+          # `:workspace` ones (`test/bt_attach/agent/`), which run in liveview-e2e.yml.
+          BtAttach.Agent.Backend,
+          BtAttach.Agent.Runtime
         ],
         # :threshold only takes effect nested under :summary — Mix.Tasks.Test.Coverage
         # reads it from the :summary opts, not the top-level test_coverage opts.

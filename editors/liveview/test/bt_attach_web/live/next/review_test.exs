@@ -28,6 +28,7 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
         was: nil,
         files: ["src/#{class}.bt"],
         savable: true,
+        hidden_with: nil,
         lines: Changes.diff_lines("--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n" <> diff)
       },
       Map.new(over)

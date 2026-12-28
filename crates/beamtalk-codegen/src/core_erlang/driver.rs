@@ -181,6 +181,7 @@ fn generate_prepared(
         analysis_handed_off,
         mut driver_method_return_types,
         protocol_registry,
+        analysed_aliases,
         mut self_flattened,
     } = derive_analysis_basis(&canonical, analysis, &mut generator);
     let module: &Module = &canonical;
@@ -251,7 +252,11 @@ fn generate_prepared(
         analysis_handed_off && !added_beam_meta && !added_superclasses,
         driver_method_return_types.take(),
         self_flattened.take(),
-        options.native_type_registry.as_deref(),
+        KnownTypes {
+            native: options.native_type_registry.clone(),
+            protocols: protocol_registry.clone(),
+            aliases: analysed_aliases,
+        },
     );
     let module: &Module = &lowered;
 
@@ -418,6 +423,7 @@ fn configured_generator(
         generator.register_own_class_module(&class.name.name);
     }
     generator.source_path = options.source_path.take();
+    generator.package_root = options.package_root.take();
     generator
         .native_type_registry
         .clone_from(&options.native_type_registry);
@@ -444,8 +450,12 @@ struct AnalysisBasis {
             beamtalk_core::semantic_analysis::InferredType,
         >,
     >,
-    protocol_registry:
-        Option<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    protocol_registry: Option<
+        std::sync::Arc<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    >,
+    /// The aliases as the analysis resolved them (hand-off path only).
+    analysed_aliases:
+        Option<std::sync::Arc<beamtalk_core::semantic_analysis::alias_registry::AliasRegistry>>,
     /// The `uses:`-flattened clone of the module (self-sufficient path only).
     self_flattened: Option<Module>,
 }
@@ -467,9 +477,11 @@ fn derive_analysis_basis(
     // return-type inference below sees flattened provisions) and its origins.
     let mut self_flattened: Option<Module> = None;
     let mut protocol_registry = None;
+    let mut analysed_aliases = None;
     let (hierarchy, analysis_handed_off, driver_method_return_types) =
         if let Some((stdlib_protocol_uses, analysis)) = analysis {
-            protocol_registry = Some(analysis.protocol_registry);
+            protocol_registry = Some(std::sync::Arc::new(analysis.protocol_registry));
+            analysed_aliases = Some(std::sync::Arc::new(analysis.alias_registry));
             generator.set_stdlib_protocol_uses(stdlib_protocol_uses);
             generator.semantic_facts = analysis.semantic_facts;
             // Carry the driver's already-computed `TypeMap` through
@@ -546,8 +558,24 @@ fn derive_analysis_basis(
         analysis_handed_off,
         driver_method_return_types,
         protocol_registry,
+        analysed_aliases,
         self_flattened,
     }
+}
+
+/// What the types of a module are inferred from, besides the class hierarchy.
+///
+/// The driver's analysis had all of it, so a second inference has to have it too:
+/// with less, one class in the image that analysis didn't know made the code of
+/// every other class slower (BT-7300).
+struct KnownTypes {
+    native:
+        Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>>,
+    protocols: Option<
+        std::sync::Arc<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    >,
+    aliases:
+        Option<std::sync::Arc<beamtalk_core::semantic_analysis::alias_registry::AliasRegistry>>,
 }
 
 /// The module generation reads: as the driver prepared it when its hand-off
@@ -565,9 +593,7 @@ fn lower_for_generation<'m>(
         >,
     >,
     mut self_flattened: Option<Module>,
-    native_type_registry: Option<
-        &beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
-    >,
+    known: KnownTypes,
 ) -> Cow<'m, Module> {
     if trusted_hand_off {
         // `module` is used exactly as the driver prepared it (no
@@ -610,7 +636,7 @@ fn lower_for_generation<'m>(
                 written_by,
             );
         }
-        // ADR 0115 Phase 2 spike §1d: `infer_types_and_returns`
+        // ADR 0115 Phase 2 spike §1d: `infer_types_and_returns_with_registries`
         // returns both `TypeMap` and `method_return_types` from the same
         // single `TypeChecker` pass `infer_method_return_types` already ran
         // — zero extra inference. Refreshes `generator.type_map` for this
@@ -618,10 +644,12 @@ fn lower_for_generation<'m>(
         // `Some(analysis)` branch above set from the driver's now-stale
         // hand-off.
         let (type_map, method_return_types) =
-            beamtalk_core::semantic_analysis::type_checker::infer_types_and_returns(
+            beamtalk_core::semantic_analysis::type_checker::infer_types_and_returns_with_registries(
                 &module_owned,
                 hierarchy,
-                native_type_registry,
+                known.native,
+                known.protocols,
+                known.aliases,
             );
         generator.type_map = type_map;
         beamtalk_core::semantic_analysis::apply_codegen_writebacks(

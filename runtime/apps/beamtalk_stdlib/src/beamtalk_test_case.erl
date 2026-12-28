@@ -1534,9 +1534,15 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
                     true ->
                         try
                             Module:dispatch(tearDown, [], SetUpInstance)
-                            % Don't mask the original test failure
                         catch
-                            _:_ -> ok
+                            %% Don't mask the original test failure
+                            TearDownClass:TearDownReason:TearDownST ->
+                                warn_teardown(
+                                    Module,
+                                    <<"tearDown">>,
+                                    [<<" after ">>, atom_to_binary(MethodName, utf8)],
+                                    {TearDownClass, TearDownReason, TearDownST}
+                                )
                         end;
                     false ->
                         ok
@@ -1698,19 +1704,32 @@ run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
 check_suite_lifecycle_methods(_Module, FlatMethods) when is_map(FlatMethods) ->
     {maps:is_key(setUpOnce, FlatMethods), maps:is_key(tearDownOnce, FlatMethods)}.
 
--doc "Run tearDownOnce, swallowing errors to avoid masking test results.".
+-doc "Run tearDownOnce. An error in it is logged, and does not change the test results.".
 -spec run_teardown_once(atom(), term(), boolean()) -> ok.
 run_teardown_once(Module, Fixture, true) ->
     try
         Instance = beamtalk_class_instantiation:default_instance(Module),
         WithFixture = inject_suite_fixture(Instance, Fixture),
-        Module:dispatch(tearDownOnce, [], WithFixture)
+        _ = Module:dispatch(tearDownOnce, [], WithFixture),
+        ok
     catch
-        _:_ -> ok
-    end,
-    ok;
+        Class:Reason:Stack ->
+            warn_teardown(Module, <<"tearDownOnce">>, <<>>, {Class, Reason, Stack})
+    end;
 run_teardown_once(_Module, _Fixture, false) ->
     ok.
+
+%% BT-7290: an error in a teardown does not fail the test, so the log is the only
+%% place that shows it.
+-spec warn_teardown(atom(), binary(), iodata(), {error | exit | throw, term(), list()}) -> ok.
+warn_teardown(Module, Selector, When, {Class, Reason, Stack}) ->
+    TestClass =
+        case beamtalk_module_activation:extract_class_names(Module) of
+            [Name | _] -> Name;
+            [] -> Module
+        end,
+    What = [atom_to_binary(TestClass, utf8), <<">>">>, Selector, When],
+    beamtalk_callback_log:warn(What, Class, Reason, Stack, #{domain => [beamtalk, stdlib]}).
 
 -doc """
 The one summary line: `N tests, P passed[, S skipped][, F failed] (D.Ds)`.

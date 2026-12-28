@@ -381,6 +381,8 @@ pub struct CoreErlangGenerator {
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
+    /// `CodegenOptions::with_package_root`.
+    pub(in crate::core_erlang) package_root: Option<std::path::PathBuf>,
     /// Diagnostic warnings emitted during code generation.
     ///
     /// Collected during generation and returned to callers via
@@ -498,8 +500,9 @@ pub struct CoreErlangGenerator {
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
-    pub(in crate::core_erlang) protocol_registry:
-        Option<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    pub(in crate::core_erlang) protocol_registry: Option<
+        std::sync::Arc<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    >,
     /// BT-4630: memo for [`Self::protocol_conformers_of`], keyed by protocol
     /// name, so a module without a protocol-typed send never pays the
     /// protocol × class conformance scan.
@@ -746,6 +749,7 @@ impl CoreErlangGenerator {
             builder_instance_blocks: std::collections::HashMap::new(),
             builder_instance_super: None,
             source_path: None,
+            package_root: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
             codegen_diagnostics_enabled: std::env::var("BEAMTALK_CODEGEN_DIAGNOSTICS")

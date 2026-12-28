@@ -35,7 +35,7 @@ mod params;
 mod tools;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // Re-exported so `server::tests`'s `use super::*;` sees every tool-family
 // helper flatly, exactly as it did when this was all one file — tests
@@ -301,6 +301,32 @@ impl BeamtalkMcp {
             + Self::diagnostics_tool_router()
             + Self::flush_tool_router()
     }
+}
+
+/// Declares that it only reads, which is right, but with `scope: "system"` it
+/// sends `process-tree-system`, which has `change` access.
+const NEEDS_CHANGE_FOR_SOME_ARGUMENTS: &str = "supervision_tree";
+
+/// The names of the tools that need no more than `read` access whatever their
+/// arguments are, sorted. They declare that they only read, and
+/// `every_read_only_tool_needs_only_read_access` holds them to the op table.
+pub fn read_only_tools() -> Vec<String> {
+    let mut names: Vec<String> = BeamtalkMcp::tool_router()
+        .list_all()
+        .iter()
+        .filter(|tool| is_read_only(tool))
+        .map(|tool| tool.name.to_string())
+        .filter(|name| name != NEEDS_CHANGE_FOR_SOME_ARGUMENTS)
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Whether `tool` declares MCP's `readOnlyHint`.
+fn is_read_only(tool: &rmcp::model::Tool) -> bool {
+    tool.annotations
+        .as_ref()
+        .is_some_and(|a| a.read_only_hint == Some(true))
 }
 
 /// Create an error `CallToolResult` with `is_error` set to true.

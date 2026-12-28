@@ -18,6 +18,7 @@ tools_ops_test_() ->
         {"help answers what Beamtalk help: and erlangHelp: do", fun help_answers_as_message/0},
         {"help answers the message's error for an unknown name",
             fun help_for_unknown_names_is_the_messages_error/0},
+        {"help answers an unknown class as the other ops do", fun help_for_an_unknown_class/0},
         {"help answers for a type alias of the session", fun help_answers_for_session_alias/0},
         {"help takes one of class and module", fun help_takes_one_target/0},
         {"packages answers what Package all and named: do", fun packages_answers_details/0},
@@ -126,6 +127,21 @@ help_for_unknown_names_is_the_messages_error() ->
                 "Beamtalk erlangHelp: \"tools_ops_no_such_module\""
             }
         ]
+    ].
+
+%% Once with a name that is an atom and once with one that is not.
+help_for_an_unknown_class() ->
+    IsAtom = atom_to_binary('ToolsOpsNoSuchClassAtom', utf8),
+    [
+        begin
+            Expected = beamtalk_repl_errors:class_not_found(Class, repl),
+            {error, Error} = request(<<"help">>, Params#{<<"class">> => Class}),
+            ?assertEqual(
+                Expected#beamtalk_error{details = #{}}, Error#beamtalk_error{details = #{}}
+            )
+        end
+     || Class <- [IsAtom, <<"ToolsOpsNoSuchClassText">>],
+        Params <- [#{}, #{<<"selector">> => <<"printString">>}]
     ].
 
 help_answers_for_session_alias() ->

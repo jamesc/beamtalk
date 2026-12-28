@@ -217,4 +217,51 @@ defmodule BtAttachWeb.WorkspaceChangesSideTest do
              )
     end
   end
+
+  describe "an edit that a later try hides (BT-7274)" do
+    setup %{conn: conn} do
+      StubWorkspaceClient.seed_change_row(%{
+        class: "Bt7274Hidden",
+        selector: "foo",
+        kind: "instance",
+        side: "instance",
+        intent: "durable",
+        flushable: true,
+        flushed: false,
+        author_kind: "agent",
+        diff: "-foo => 1\n+foo => 10",
+        hidden_with: [4, 5]
+      })
+
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+      render_async(view, 2_000)
+      assert render_click(view, "dock_tab", %{"tab" => "changes"}) =~ "hidden by a try"
+      {:ok, view: view}
+    end
+
+    @revert ~s(button[phx-click="revert"][phx-value-class="Bt7274Hidden"])
+
+    test "is reverted together with the try", %{view: view} do
+      assert view |> element(@revert) |> render_click() =~ "Reverted foo"
+
+      assert {:revert_entries, [4, 5]} in StubWorkspaceClient.calls()
+      refute Enum.any?(StubWorkspaceClient.calls(), &(elem(&1, 0) == :revert))
+      refute has_element?(view, @revert)
+    end
+
+    test "says what was left alone", %{view: view} do
+      StubWorkspaceClient.put_left([
+        %{class: "Bt7274Hidden", selector: "foo", reason: "somebody edited it since"}
+      ])
+
+      assert view |> element(@revert) |> render_click() =~ "somebody edited it since"
+      assert has_element?(view, @revert)
+    end
+
+    test "refuses what is not a list of numbers", %{view: view} do
+      render_click(view, "revert", %{"seqs" => "4,x", "selector" => "foo"})
+      refute Enum.any?(StubWorkspaceClient.calls(), &(elem(&1, 0) == :revert_entries))
+      assert has_element?(view, @revert)
+    end
+  end
 end

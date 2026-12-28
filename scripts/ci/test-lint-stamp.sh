@@ -12,6 +12,9 @@
 # the repo root with a clean environment, then from `editors/vscode` with and
 # without hook-style GIT_* variables, and asserts every stamp is equal.
 #
+# Also (BT-7277): a lint that the pre-push hook starts from a worktree can't change
+# the repository that is pushed.
+#
 # The developer's existing .lint-js-stamp is restored on exit, so running this
 # never marks the JS lint as passed.
 #
@@ -155,7 +158,7 @@ else
 fi
 
 if ((failures > 0)); then
-  echo "❌ test-lint-stamp: $failures case(s) disagree with the repo-root stamp" >&2
+  echo "❌ test-lint-stamp: $failures case(s) failed" >&2
   exit 1
 fi
-echo "✅ test-lint-stamp: js stamp is cwd- and GIT_*-independent"
+echo "✅ test-lint-stamp: js stamp is cwd- and GIT_*-independent, and a lint leaves the pushed repository alone"

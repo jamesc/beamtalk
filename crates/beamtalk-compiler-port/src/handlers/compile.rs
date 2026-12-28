@@ -7,8 +7,8 @@ use beamtalk_etf::{map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, FilePackage, analyse_module, class_name_pairs, constructor_check_requested,
-    extract_class_indexes, request_package_of_file,
+    AmbientContext, FilePackage, analyse_module, class_name_pairs, codegen_options,
+    constructor_check_requested, extract_class_indexes, request_package_of_file,
 };
 use crate::diagnostics::{Warning, filter_error_diagnostics};
 use crate::respond::{
@@ -155,6 +155,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         }
     };
 
+    let source_path = map_get(request, "source_path").and_then(term_to_string);
+
     // Protocol-only files need the same early-return path as
     // handle_compile_expression. generate_module assumes at least
     // one class exists and errors with "Value type module has no class" for
@@ -168,10 +170,11 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &module,
             &source,
             &warning_msgs,
-            &class_superclass_index,
-            class_module_index,
+            &scope,
+            (class_module_index, class_superclass_index),
             package,
             module_name_override.as_deref(),
+            source_path.as_deref(),
             stdlib_mode,
             &referenced_aliases,
             Some(analysis),
@@ -181,31 +184,24 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // Extract class info
     let classes = class_name_pairs(&module);
 
-    // Extract optional source file path to embed as beamtalk_source attribute.
-    let source_path = map_get(request, "source_path").and_then(term_to_string);
-    // BT-4940: embed a package-relative path, not the wire's absolute one
-    // (the absolute path is still what scopes this request above).
-    let embedded_path = source_path
-        .as_deref()
-        .map(crate::project_context::embedded_source_path);
-
     // Generate Core Erlang
-    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
-        .with_source(&source)
-        .with_constructor_check(constructor_check_requested(request))
-        .with_class_module_index(class_module_index)
-        .with_class_superclass_index(class_superclass_index)
-        .with_unsettled_classes(unsettled)
-        .with_unpinned_classes(unpinned)
-        .with_package(package)
-        .with_source_path_opt(embedded_path.as_deref());
+    let options = codegen_options(
+        &module_name,
+        &source,
+        &scope,
+        package,
+        (class_module_index, class_superclass_index),
+        source_path.as_deref(),
+    )
+    .with_constructor_check(constructor_check_requested(request))
+    .with_unsettled_classes(unsettled)
+    .with_unpinned_classes(unpinned);
     // Lower the analysed (prepared) tree at the driver boundary; codegen
     // compiles it as is.
     let mut analysis = analysis;
     beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
     match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-        analysis,
-        codegen_options,
+        analysis, options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_ok_response(
             &code,

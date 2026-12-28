@@ -880,6 +880,7 @@
               "active": true,
               "shadowed": false,
               "clean": false,
+              "hiddenByTries": [],
               "holdsAutoflush": false,
               "diff": "-  increment => 1\n+  increment => 2\n",
               "oldClass": null,

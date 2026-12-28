@@ -322,11 +322,19 @@ pub(crate) fn parse_method_infos_from_map(
         ("class_method_info", Some(Term::Map(constants))) => Some(constants),
         _ => None,
     };
+    // BT-7296: the selectors that are too long for an atom, by the atom that the
+    // map has for them.
+    let long_selectors = match map_get(m, "long_selectors") {
+        Some(Term::Map(long)) => Some(long),
+        _ => None,
+    };
     method_map
         .map
         .iter()
         .filter_map(|(sel_term, info_term)| {
-            let selector = term_to_atom(sel_term)?;
+            let selector = long_selectors
+                .and_then(|long| long.map.get(sel_term).and_then(term_to_string))
+                .or_else(|| term_to_atom(sel_term))?;
             let Term::Map(info_map) = info_term else {
                 return None;
             };
