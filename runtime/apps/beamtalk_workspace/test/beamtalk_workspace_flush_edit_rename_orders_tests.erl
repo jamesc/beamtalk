@@ -5,12 +5,13 @@
 
 -moduledoc """
 Every short sequence of method edits and renames that `Workspace flush` can find pending
-of one class (BT-6910, ADR 0082, ADR 0114). `beamtalk_workspace_flush_two_class_orders_tests`
-has those of two classes that use each other, and `beamtalk_workspace_flush_renamed_edits_tests`
+of one class (BT-6910, ADR 0082, ADR 0114). `beamtalk_workspace_flush_conflict_advice_tests`
+does what the conflicts say, `beamtalk_workspace_flush_two_class_orders_tests` has the
+sequences of two classes that use each other, and `beamtalk_workspace_flush_renamed_edits_tests`
 the single cases. They are modules of their own so that node groups share the work and none comes
 near the time limit of a module: a module's name decides its group (`eunit-isolation.escript`).
-This one is apart from each of the other two in three groups (macOS) and in four
-(`test-runtime`), which a rename can change (BT-6978).
+This one is apart from the last two in three groups (macOS) and in four (`test-runtime`), and
+from the first in four, which a rename can change (BT-6978, BT-7332).
 
 `sequences/1` generates every valid sequence of adding, patching, removing and
 renaming over two method names, and of renaming the class once (three steps on the
@@ -24,7 +25,6 @@ and must keep the rules `beamtalk_workspace_flush_renamed_edits_tests` lists.
 -import(beamtalk_workspace_flush_test_helpers, [
     accounted/1,
     fixture/1,
-    follow_advice/1,
     in_steps/0,
     load/2,
     methods/2,
@@ -40,9 +40,7 @@ edit_rename_orders_test_() ->
     fixture([
         fun three_steps/1,
         fun same_text_both_ways/1,
-        fun one_of_two_renames_written/1,
-        fun conflicts_say_what_works/1,
-        fun edit_that_waits_for_another_rename/1
+        fun one_of_two_renames_written/1
     ]).
 
 %% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
@@ -87,88 +85,6 @@ one_of_two_renames_written(Ctx) ->
         %% written edit cannot be undone.
         {After, _} <- edit_sequences(1, {Exists, maps:get(First, #{aa => none, xx => Undo})})
     ].
-
-%% Two method renames, an edit of the method that one of them renames, and a class rename, in
-%% every order. Doing what the conflicts say, and nothing else, writes everything.
-conflicts_say_what_works(Ctx) ->
-    [
-        {sequence_name([Side, Order, Edit, Filter]), fun() ->
-            advised_case(Ctx, Side, Order, Edit, Filter)
-        end}
-     || {Side, Filter} <-
-            [{class, all}] ++
-                [{instance, F} || F <- [all, bbb, yyyy, 'rename-method', 'rename-class']],
-        A <- [aa, xx, edit, rename_class],
-        B <- [aa, xx, edit, rename_class] -- [A],
-        C <- [aa, xx, edit, rename_class] -- [A, B],
-        [D] <- [[aa, xx, edit, rename_class] -- [A, B, C]],
-        Order <- [[A, B, C, D]],
-        Edit <- [save, remove],
-        Filter =:= all orelse Edit =:= remove,
-        %% A removed method can't be renamed.
-        Edit =:= save orelse lists:member(aa, lists:takewhile(fun(S) -> S =/= edit end, Order))
-    ].
-
-%% The shortest of these where `Workspace flush` can't write what is in the way: the edit is made
-%% after the first rename, and the second one has nothing to do with it.
-edit_that_waits_for_another_rename(#{project := Project}) ->
-    {"an edit between two renames", fun() ->
-        beamtalk_workspace_changelog:clear(),
-        Class = "Waits" ++ beamtalk_test_unique:id(),
-        load(
-            filename:join(Project, Class ++ ".bt"),
-            text(Class, instance, [{"xx", "3"}, {"aa", "1"}])
-        ),
-        step(Class, instance, {rename, aa, bbb}, 0),
-        step(Class, instance, {rename, xx, yyyy}, 0),
-        step(Class, instance, {remove, bbb}, 0),
-        {ok, #{conflicts := [#{detail := Detail}]}} =
-            beamtalk_workspace_flush:flush('rename-method', true),
-        ?assertMatch(
-            {_, _},
-            binary:match(
-                Detail,
-                <<"`Workspace changes flushKinds: #(#'remove-method', #'rename-method') confirmDestructive: true`">>
-            )
-        ),
-        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
-        {ok, #{conflicts := [], flushed := 3}} =
-            beamtalk_workspace_flush:flush_kinds(['remove-method', 'rename-method'], true)
-    end}.
-
-advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
-    beamtalk_workspace_changelog:clear(),
-    First = "Advice" ++ U ++ "x" ++ beamtalk_test_unique:id(),
-    load(filename:join(Project, First ++ ".bt"), text(First, Side, [{"xx", "3"}, {"aa", "1"}])),
-    {Class, _} = lists:foldl(
-        fun
-            (rename_class, {Name, Method}) ->
-                rename_class(Name, "New" ++ Name),
-                {"New" ++ Name, Method};
-            (aa, {Name, aa}) ->
-                step(Name, Side, {rename, aa, bbb}, 0),
-                {Name, bbb};
-            (xx, {Name, Method}) ->
-                step(Name, Side, {rename, xx, yyyy}, 0),
-                {Name, Method};
-            (edit, {Name, Method}) ->
-                step(Name, Side, {Edit, Method}, 5),
-                {Name, Method}
-        end,
-        {First, aa},
-        Order
-    ),
-    %% One that waits for the class rename too.
-    _ = [step(Class, Side, {save, zz}, 7) || Side =:= instance],
-    Live = methods(Class, Side),
-    follow_advice(Filter),
-    follow_advice(all),
-    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    ?assertEqual(Live, methods(Class, Side)),
-    Path = filename:join(Project, Class ++ ".bt"),
-    {ok, Text} = file:read_file(Path),
-    load(Path, Text),
-    ?assertEqual(Live, methods(Class, Side)).
 
 two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
     beamtalk_workspace_changelog:clear(),

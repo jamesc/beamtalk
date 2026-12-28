@@ -335,19 +335,6 @@ platform_name_other_atom_test() ->
 %%% maxOpenFiles (BT-6941)
 %%% ============================================================================
 
-%% The limit a node reports is the one it was started under.
-max_open_files_is_the_limit_of_the_process_test_() ->
-    case os:type() of
-        {unix, _} ->
-            Erl = filename:join([code:root_dir(), "bin", "erl"]),
-            Paths = [[" -pa '", filename:absname(Path), "'"] || Path <- code:get_path()],
-            Eval = "io:format(\"~p\", [beamtalk_system:maxOpenFiles()]), halt().",
-            Command = ["ulimit -n 200 && '", Erl, "' -noshell", Paths, " -eval '", Eval, "'"],
-            ?_assertEqual("200", os:cmd(lists:flatten(Command)));
-        _ ->
-            ?_assertEqual(nil, beamtalk_system:maxOpenFiles())
-    end.
-
 max_open_files_unknown_test_() ->
     [
         ?_assertEqual(nil, beamtalk_system:max_open_files(OsType, CheckIo))
@@ -368,6 +355,8 @@ max_open_files_unknown_test_() ->
 %%% ============================================================================
 
 -define(NON_ASCII_VALUE, <<"日本語-é-€"/utf8>>).
+%% Not a limit that a machine has by itself.
+-define(OPEN_FILES, 200).
 -define(NON_ASCII_NAME, <<"BT_TEST_ENV_日本"/utf8>>).
 
 non_ascii_env_test_() ->
@@ -381,6 +370,17 @@ non_ascii_env_test_() ->
         {Title,
             {setup, fun() -> start_env_node(Flag) end, fun stop_env_node/1, fun(Peer) ->
                 [
+                    %% BT-6941. Asked here, as this node is one that a test starts anyway.
+                    {"maxOpenFiles is the limit the node was started under", fun() ->
+                        Expected =
+                            case os:type() of
+                                {unix, _} -> ?OPEN_FILES;
+                                _ -> nil
+                            end,
+                        ?assertEqual(
+                            Expected, peer:call(Peer, beamtalk_system, maxOpenFiles, [])
+                        )
+                    end},
                     {"getEnv: returns a non-ASCII value the OS holds", fun() ->
                         put_os_env(Peer, <<"BT_TEST_NA_GET">>, ?NON_ASCII_VALUE),
                         ?assertEqual(
@@ -441,13 +441,25 @@ non_ascii_env_native_vm_test() ->
     ),
     beamtalk_system:unsetEnv(Name).
 
+%% On Unix a shell starts it, under a limit of `?OPEN_FILES` open files.
 start_env_node(Flag) ->
-    {ok, Peer, _Node} = peer:start_link(#{
+    Args = [Flag | lists:append([["-pa", P] || P <- code:get_path()])],
+    Options = #{
         name => peer:random_name("bt5737"),
         connection => standard_io,
-        args => [Flag | lists:append([["-pa", P] || P <- code:get_path()])],
+        args => Args,
         wait_boot => 60000
-    }),
+    },
+    {ok, Peer, _Node} = peer:start_link(
+        case os:type() of
+            {unix, _} ->
+                Erl = filename:join([code:root_dir(), "bin", "erl"]),
+                Limited = "ulimit -n " ++ integer_to_list(?OPEN_FILES) ++ " && exec \"$0\" \"$@\"",
+                Options#{exec => {"/bin/sh", ["-c", Limited, Erl]}};
+            _ ->
+                Options
+        end
+    ),
     Peer.
 
 stop_env_node(Peer) ->
