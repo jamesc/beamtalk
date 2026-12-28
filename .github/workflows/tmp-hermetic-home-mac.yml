@@ -1,0 +1,58 @@
+# Throwaway: never merged. Runs the hermetic-home check on macOS with cargo and erl as shims of mise.
+name: tmp hermetic-home on macOS
+on:
+  push:
+    branches: [claude/tmp-hermetic-home-mac]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: mise in the real home
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          brew install mise just cargo-nextest
+          mkdir -p ~/.config/mise
+          printf '[tools]\nerlang = "28.5"\n[env]\nMADE_UP = "1"\n' > ~/.config/mise/config.toml
+          mise trust
+          mise install rust erlang elixir rebar
+          mise reshim
+          echo "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
+      - name: An environment like a terminal's
+        # mise trusts every config when it sees CI, which hides the fault. Without the runner's
+        # variables, and with no cargo on PATH but the shim.
+        run: |
+          cat > /tmp/term <<'X'
+          #!/bin/sh
+          exec env -i HOME="$HOME" USER="$USER" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 CARGO_INCREMENTAL=0 \
+            PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$@"
+          X
+          chmod +x /tmp/term
+          /tmp/term mise trust
+          /tmp/term sh -c 'command -v just python3 cargo cargo-nextest erl; mise --version; cargo nextest --version'
+          echo "--- cargo with an empty HOME"
+          D=$(mktemp -d); ! /tmp/term env HOME="$D" cargo --version
+      - name: Tests of just_recipes
+        run: cd scripts/ci && /tmp/term python3 -m unittest -v test_just_recipes.HermeticHomeWithMise
+      - name: Build
+        run: /tmp/term sh -c 'just build && just build-bins && just pack-rust-tests'
+      - name: Before the fix (must fail)
+        run: |
+          cp scripts/ci/just_recipes.py /tmp/new.py
+          git show c9dc637:scripts/ci/just_recipes.py > scripts/ci/just_recipes.py
+          rc=0; /tmp/term just run-test-hermetic-home || rc=$?
+          cp /tmp/new.py scripts/ci/just_recipes.py
+          echo "exit code without the fix: $rc"; [ "$rc" -ne 0 ]
+      - name: With the fix
+        if: ${{ !cancelled() }}
+        run: /tmp/term just run-test-hermetic-home
+      - name: Rust tests that set a HOME of their own
+        if: ${{ !cancelled() }}
+        run: /tmp/term cargo nextest run -p beamtalk-cli --test cli --no-fail-fast -E 'test(tilde) or test(home)'
