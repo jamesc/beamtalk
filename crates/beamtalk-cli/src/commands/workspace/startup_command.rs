@@ -103,9 +103,7 @@ pub(super) fn build_detached_node_command(
     // building changed dependencies).
     // Preserve any user-provided BEAMTALK_COMPILER_PORT_BIN (e.g. via Nix/Homebrew
     // wrapper), falling back to auto-discovery next to the beamtalk binary.
-    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
-        cmd.env(name, binary);
-    }
+    beamtalk_cli::compiler_port::pin_node_binaries(&mut cmd, env);
 
     // Last, so it replaces the HOME forwarded above (BT-5185).
     cookie_home.apply_cleared(&mut cmd);

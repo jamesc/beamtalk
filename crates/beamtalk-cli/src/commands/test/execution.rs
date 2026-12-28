@@ -305,6 +305,7 @@ fn build_beam_test_command(
     if let Ok(cwd) = beamtalk_core::paths::canonicalize(".") {
         cmd.current_dir(cwd);
     }
+    beamtalk_cli::compiler_port::pin_node_binaries(&mut cmd, env);
     cmd.arg("-noshell");
     // Stderr is `Console errorLine:` and the log of what belongs to no test
     // (all of the log with `--show-logs`; BT-6934, BT-7169). It is for the person

@@ -112,6 +112,72 @@ fn test_docs_uses_the_compiler_beside_the_command() {
     assert!(out.status.success(), "{out:?}");
 }
 
+/// Write a file named as the compiler that is none.
+fn write_broken_compiler(dir: &Path) -> std::path::PathBuf {
+    let name = format!("beamtalk-compiler-port{}", std::env::consts::EXE_SUFFIX);
+    let compiler = dir.join(name);
+    std::fs::create_dir_all(dir).expect("create dir");
+    std::fs::write(&compiler, "not a compiler").expect("write compiler");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    compiler
+}
+
+/// BT-7333: code that compiles inside a test gets the compiler beside the command,
+/// also when another toolchain's is first on `PATH`, and the one that the user named
+/// when there is one.
+#[test]
+fn a_test_node_uses_the_compiler_of_its_command_bt_7333() {
+    let project = cli_common::fixture_project();
+    let started = "(Erlang application ensure_all_started: #beamtalk_compiler) isOk";
+    std::fs::write(
+        project.path().join("test/CompilesTest.bt"),
+        format!(
+            "TestCase subclass: CompilesTest\n\n  \
+             testCompilerStarts => self assert: {started}\n"
+        ),
+    )
+    .expect("write test");
+    std::fs::write(
+        project.path().join("compiles.btscript"),
+        format!("{started}\n// => true\n"),
+    )
+    .expect("write script");
+    let other = project.path().join("other-toolchain");
+    let other_compiler = write_broken_compiler(&other);
+    let path = std::env::join_paths(
+        std::iter::once(other).chain(std::env::split_paths(&path_without_compiler())),
+    )
+    .expect("join PATH");
+
+    for args in [
+        &["test", "test/CompilesTest.bt"][..],
+        &["test-script", "compiles.btscript"],
+    ] {
+        for named in [None, Some(&other_compiler)] {
+            let mut cmd = cli_common::beamtalk_std();
+            cmd.current_dir(project.path())
+                .env_remove("BEAMTALK_COMPILER_PORT_BIN")
+                .env("PATH", &path)
+                .args(args);
+            if let Some(compiler) = named {
+                cmd.env("BEAMTALK_COMPILER_PORT_BIN", compiler);
+            }
+            let out = cmd.output().expect("run beamtalk");
+            assert_eq!(
+                out.status.success(),
+                named.is_none(),
+                "{args:?} with {named:?} named:\n{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
 /// A program may never compile anything, so it runs, and says what it lacks.
 #[test]
 fn a_program_runs_without_its_compiler_bt_6928() {

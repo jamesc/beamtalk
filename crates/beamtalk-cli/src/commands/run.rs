@@ -384,9 +384,7 @@ fn run_script(
         .stderr(Stdio::inherit());
     beamtalk_process::erl::mark_redirected_stdin(&mut cmd);
 
-    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
-        cmd.env(name, binary);
-    }
+    beamtalk_cli::compiler_port::pin_node_binaries(&mut cmd, env);
 
     let (mut child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;

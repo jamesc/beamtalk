@@ -157,9 +157,7 @@ pub(crate) fn start_beam_node(
     // Tell the compiler app where to find the compiler port binary and this command.
     // In installed mode, they live next to the beamtalk binary in bin/.
     // In dev mode, they live in target/{debug,release}/.
-    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
-        cmd.env(name, binary);
-    }
+    beamtalk_cli::compiler_port::pin_node_binaries(&mut cmd, env);
 
     let (child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
