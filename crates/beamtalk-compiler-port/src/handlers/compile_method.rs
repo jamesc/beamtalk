@@ -408,10 +408,6 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // aliases, FFI registry, and `[diagnostics]` table apply here too (same
     // session-wins merge and stdlib/manifest-less fallbacks).
     let source_path = map_get(request, "source_path").and_then(term_to_string);
-    // BT-4940: embed a package-relative path, not the wire's absolute one.
-    let embedded_path = source_path
-        .as_deref()
-        .map(crate::project_context::embedded_source_path);
     // A method patch is never part of a `load_project` batch: always verify
     // the project scope afresh.
     let scope = crate::project_context::RequestScope::for_source(
@@ -640,7 +636,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         &scope,
         package,
         (class_module_index, class_superclass_index),
-        embedded_path.as_deref(),
+        source_path.as_deref(),
     )
     .with_constructor_check(constructor_check_requested(request));
     match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(

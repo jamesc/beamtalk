@@ -253,6 +253,7 @@ pub fn write_core_erlang_with_bindings(
     bindings: &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable,
     hierarchy: &ClassHierarchyContext,
     source: Option<(&str, Option<&str>)>,
+    package_root: Option<std::path::PathBuf>,
     native_type_registry: Option<std::sync::Arc<NativeTypeRegistry>>,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
     validate_module_name(module_name)?;
@@ -272,9 +273,7 @@ pub fn write_core_erlang_with_bindings(
         .with_class_module_index(hierarchy.class_module_index.clone())
         .with_class_superclass_index(hierarchy.class_superclass_index.clone())
         .with_source_path_opt(source_path)
-        .with_path_to_embed(|path| {
-            beamtalk_project::package::embedded_source_path(std::path::Path::new(path))
-        })
+        .with_package_root(package_root)
         // The package's classes and cross-module type aliases (so an
         // alias-typed annotation referencing a `type Name = ...` from another
         // module in the same compilation unit resolves to a `user_type`
@@ -616,6 +615,7 @@ pub(crate) fn compile_source_with_bindings(
         bindings,
         &ctx.hierarchy,
         Some((&source, embed_source_path)),
+        beamtalk_project::package::find_package_root(source_path.as_std_path()),
         ctx.native_type_registry.clone(),
     )
     .wrap_err_with(|| format!("Failed to generate Core Erlang for '{source_path}'"))?;

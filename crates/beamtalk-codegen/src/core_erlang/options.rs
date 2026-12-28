@@ -67,9 +67,8 @@ pub struct CodegenOptions {
     /// This survives workspace restarts and is the definitive source of truth
     /// for `Behaviour >> sourceFile`. Absent for stdlib and `ClassBuilder` classes.
     pub(in crate::core_erlang) source_path: Option<String>,
-    /// How to embed the path of another source file, one that a method comes from
-    /// (`uses:`): the rule that `source_path` was made with. As given by default.
-    pub(in crate::core_erlang) path_to_embed: fn(&str) -> String,
+    /// See [`Self::with_package_root`].
+    pub(in crate::core_erlang) package_root: Option<std::path::PathBuf>,
     /// Whether this module is being compiled in stdlib mode.
     ///
     /// When true, the generated `register_class/0` emits `stdlibMode => true` in
@@ -121,7 +120,7 @@ impl CodegenOptions {
             unsettled_classes: std::collections::HashSet::new(),
             unpinned_classes: std::collections::HashSet::new(),
             source_path: None,
-            path_to_embed: str::to_string,
+            package_root: None,
             stdlib_mode: false,
             package: std::sync::Arc::default(),
             codegen_diagnostics: None,
@@ -270,12 +269,13 @@ impl CodegenOptions {
         self
     }
 
-    /// Sets the rule for the path of a protocol's file, whose methods the class has
-    /// (`uses:`). Give the one that made [`Self::with_source_path_opt`]'s path, so a
-    /// module never names a directory of the machine that compiled it (BT-7296).
+    /// Sets the root of the package that the compiled source is in, `None` outside a
+    /// package. A method from a protocol (`uses:`) notes the protocol's file relative
+    /// to it, as that is the root the runtime resolves a module's paths against
+    /// (`beamtalk_source_path`).
     #[must_use]
-    pub fn with_path_to_embed(mut self, rule: fn(&str) -> String) -> Self {
-        self.path_to_embed = rule;
+    pub fn with_package_root(mut self, root: Option<std::path::PathBuf>) -> Self {
+        self.package_root = root;
         self
     }
 

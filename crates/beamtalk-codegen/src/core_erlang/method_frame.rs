@@ -35,6 +35,7 @@ use super::CoreErlangGenerator;
 use super::field_types::trusted_param_types;
 use super::generator::body_state::BodyState;
 use beamtalk_core::ast::MethodDefinition;
+use beamtalk_core::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE;
 
 /// The class-object variable every class-method body reads as `self`.
 pub(in crate::core_erlang) const CLASS_SELF_VAR: &str = "ClassSelf";
@@ -189,9 +190,13 @@ impl<'a> MethodFrame<'a> {
                 // file they are not in (the stack-frame selector table would
                 // then read them against the user's own methods). Bare line
                 // annotations carry no file, and the renderer falls back.
-                generator.source_path = protocol_source
-                    .path
-                    .map(|path| (generator.path_to_embed)(&path));
+                generator.source_path = protocol_source.path.as_deref().map(|path| {
+                    embedded_protocol_path(
+                        path,
+                        protocol_source.package.as_deref(),
+                        generator.package_root.as_deref(),
+                    )
+                });
                 (prev_text, prev_path)
             })
         };
@@ -213,6 +218,28 @@ impl<'a> MethodFrame<'a> {
             param_vars,
         )
     }
+}
+
+/// The path of a protocol's file for the line annotations of a method that a class
+/// has from it (BT-7296): relative to `package_root`, the root of the class's
+/// package, for a file under it, such as one of a dependency in `_build/deps`.
+/// Another file has its absolute path, whichever way the driver spelled it. The
+/// stdlib's protocols come with the compiler: their path names no file here.
+fn embedded_protocol_path(
+    path: &str,
+    package: Option<&str>,
+    package_root: Option<&std::path::Path>,
+) -> String {
+    let (Some(root), false) = (package_root, package == Some(STDLIB_PACKAGE)) else {
+        return path.to_string();
+    };
+    beamtalk_core::paths::canonicalize(path).map_or_else(
+        |_| path.to_string(),
+        |file| {
+            beamtalk_core::paths::slash_path_below(&file, root)
+                .unwrap_or_else(|| file.to_string_lossy().into_owned())
+        },
+    )
 }
 
 impl std::ops::Deref for MethodFrame<'_> {
@@ -255,5 +282,38 @@ impl Drop for MethodFrame<'_> {
         if let Some(outer) = self.outer_body.take() {
             self.generator.unpark_body_state(outer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::embedded_protocol_path;
+
+    /// The runtime resolves the path of a frame against the package of the class,
+    /// so a file of another package keeps the way to it.
+    #[test]
+    fn a_protocol_path_leads_from_the_package_of_the_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = beamtalk_core::paths::canonicalize(dir.path()).unwrap();
+        let write = |name: &str| {
+            let file = base.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            file.to_str().unwrap().to_string()
+        };
+        let own = write("app/src/shape.bt");
+        let dependency = write("app/_build/deps/dep/src/loud.bt");
+        let elsewhere = write("other/src/loud.bt");
+        let root = base.join("app");
+        let embedded =
+            |path: &str, package: &str| embedded_protocol_path(path, Some(package), Some(&root));
+        assert_eq!(embedded(&own, "app"), "src/shape.bt");
+        assert_eq!(embedded(&dependency, "dep"), "_build/deps/dep/src/loud.bt");
+        assert_eq!(embedded(&elsewhere, "other"), elsewhere);
+        assert_eq!(
+            embedded("stdlib/src/comparable.bt", "stdlib"),
+            "stdlib/src/comparable.bt"
+        );
+        assert_eq!(embedded_protocol_path(&own, Some("app"), None), own);
     }
 }

@@ -155,11 +155,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         }
     };
 
-    // BT-4940: embed a package-relative path, not the wire's absolute one
-    // (the absolute path is still what scopes this request above).
-    let embedded_path = map_get(request, "source_path")
-        .and_then(term_to_string)
-        .map(|path| crate::project_context::embedded_source_path(&path));
+    let source_path = map_get(request, "source_path").and_then(term_to_string);
 
     // Protocol-only files need the same early-return path as
     // handle_compile_expression. generate_module assumes at least
@@ -178,7 +174,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             (class_module_index, class_superclass_index),
             package,
             module_name_override.as_deref(),
-            embedded_path.as_deref(),
+            source_path.as_deref(),
             stdlib_mode,
             &referenced_aliases,
             Some(analysis),
@@ -195,7 +191,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         &scope,
         package,
         (class_module_index, class_superclass_index),
-        embedded_path.as_deref(),
+        source_path.as_deref(),
     )
     .with_constructor_check(constructor_check_requested(request))
     .with_unsettled_classes(unsettled)

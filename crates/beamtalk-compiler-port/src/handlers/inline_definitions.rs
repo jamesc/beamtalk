@@ -247,7 +247,7 @@ pub(crate) fn handle_inline_protocol_definition(
     class_indexes: ClassIndexes,
     package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     module_name_override: Option<&str>,
-    embedded_path: Option<&str>,
+    source_path: Option<&str>,
     stdlib_mode: bool,
     referenced_aliases: &[ecow::EcoString],
     analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
@@ -268,7 +268,7 @@ pub(crate) fn handle_inline_protocol_definition(
         scope,
         package,
         class_indexes,
-        embedded_path,
+        source_path,
     );
     // No lowering needed here — both callers only reach this function once
     // `module.classes` is confirmed empty (a protocol-only compile), and the

@@ -418,7 +418,7 @@ fn configured_generator(
         generator.register_own_class_module(&class.name.name);
     }
     generator.source_path = options.source_path.take();
-    generator.path_to_embed = options.path_to_embed;
+    generator.package_root = options.package_root.take();
     generator
         .native_type_registry
         .clone_from(&options.native_type_registry);

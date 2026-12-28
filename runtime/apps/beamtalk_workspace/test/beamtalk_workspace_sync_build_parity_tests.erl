@@ -56,6 +56,13 @@ files() ->
             "typed Value subclass: Square\n  uses: Shape\n  field: side :: Integer = 1\n\n",
             "  sides -> Integer => 4\n"
         ],
+        "Rank" => [
+            "typed Value subclass: Rank\n  uses: Comparable\n  field: level :: Integer = 0\n\n",
+            "  < other :: Rank -> Boolean => self.level < other level\n"
+        ],
+        "Horn" => [
+            "typed Value subclass: Horn\n  uses: Loud\n\n  sound -> String => \"toot\"\n"
+        ],
         "Mode" => [
             "type SwitchMode = #on | #off\n\n",
             "typed Value subclass: Mode\n  field: mode :: SwitchMode = #off\n"
@@ -124,8 +131,10 @@ setup() ->
     #{project := Project} = Ctx = beamtalk_test_fs:start_project_workspace("sync_parity", "bt7296"),
     ok = file:write_file(
         filename:join(Project, "beamtalk.toml"),
-        "[package]\nname = \"bt7296\"\nversion = \"0.1.0\"\n"
+        "[package]\nname = \"bt7296\"\nversion = \"0.1.0\"\n\n"
+        "[dependencies]\nbt7296_dep = { path = \"bt7296_dep\" }\n"
     ),
+    ok = write_dependency(filename:join(Project, "bt7296_dep")),
     ok = filelib:ensure_path(filename:join(Project, "native")),
     ok = write_native(Project, plain),
     write(Project, ""),
@@ -182,6 +191,18 @@ write(Project, End) ->
             ok = file:write_file(filename:join([Project, "src", Name ++ ".bt"]), [Text, End])
         end,
         files()
+    ).
+
+%% A package with a protocol, whose methods `Horn` has.
+write_dependency(Dir) ->
+    ok = filelib:ensure_path(filename:join(Dir, "src")),
+    ok = file:write_file(
+        filename:join(Dir, "beamtalk.toml"),
+        "[package]\nname = \"bt7296_dep\"\nversion = \"0.1.0\"\n"
+    ),
+    file:write_file(
+        filename:join([Dir, "src", "Loud.bt"]),
+        "Protocol define: Loud\n  sound -> String\n\n  louder -> String => self sound ++ \"!\"\n"
     ).
 
 write_native(Project, Answer) ->
@@ -266,6 +287,9 @@ interesting(Built) ->
             {"User", <<"= call 'bt7296_native':'twice'(">>},
             {"User", <<"'bt_class_guard@Wide':'changed'()">>},
             {"Wide", <<"'long_selectors' => ">>},
+            {"Square", <<"{'file', \"src/Shape.bt\"}">>},
+            {"Horn", <<"{'file', \"bt7296_dep/src/Loud.bt\"}">>},
+            {"Rank", <<"{'file', \"stdlib/src/comparable.bt\"}">>},
             {"Shape", <<"'beamtalk_source'">>}
         ]
     ).

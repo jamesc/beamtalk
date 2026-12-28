@@ -33,6 +33,7 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 use beamtalk_core::semantic_analysis::{AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
 use beamtalk_etf::{map_get, term_to_bool, term_to_string};
+use beamtalk_project::package::find_package_root;
 use eetf::{Map, Term};
 
 use crate::decode::{
@@ -366,8 +367,9 @@ pub(super) fn constructor_check_requested(request: &Map) -> bool {
 /// that `beamtalk build` gives it and a request can say (BT-7296).
 ///
 /// The registry of the Erlang modules (`scope`) is what lets an FFI call that
-/// needs no conversion go straight to its function. `embedded_path` is the source
-/// path to note in the module, `None` for text that belongs to no file. The image
+/// needs no conversion go straight to its function. `source_path` is the file,
+/// noted in the module relative to its package (BT-4940), `None` for text that
+/// belongs to no file. The image
 /// lists its protocols as classes in `class_superclass_index` too: those are left
 /// out, see [`image_classes`].
 pub(super) fn codegen_options(
@@ -376,17 +378,19 @@ pub(super) fn codegen_options(
     scope: &RequestScope,
     package: Arc<PackageContext>,
     (class_module_index, mut class_superclass_index): ClassIndexes,
-    embedded_path: Option<&str>,
+    source_path: Option<&str>,
 ) -> CodegenOptions {
     class_superclass_index.retain(|_, superclass| superclass != PROTOCOL_CLASS);
+    let embedded_path = source_path.map(crate::project_context::embedded_source_path);
+    let package_root = source_path.and_then(|path| find_package_root(Path::new(path)));
     CodegenOptions::new(module_name)
         .with_source(source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
         .with_native_type_registry(scope.analysis_project().native_type_registry.clone())
         .with_package(package)
-        .with_source_path_opt(embedded_path)
-        .with_path_to_embed(crate::project_context::embedded_source_path)
+        .with_source_path_opt(embedded_path.as_deref())
+        .with_package_root(package_root)
 }
 
 /// `(class name, superclass name)` for every class in `module`, for the
