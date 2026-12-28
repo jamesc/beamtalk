@@ -63,7 +63,7 @@ TestCase subclass: TimerTest
       t := Timer after: 20 do: [Wait until: [(gate at: #open) notNil]]
       self assert: t isActive
       gate at: #open put: true
-      Wait until: [t isActive not]
+      self waitUntil: [t isActive not]
       self deny: t isActive
     ] ensure: [gate delete]
 
@@ -104,7 +104,7 @@ TestCase subclass: TimerTest
   testIsActiveAfterFired =>
     // isActive returns false after a one-shot timer fires
     t := Timer after: 10 do: []
-    Wait until: [t isActive not]
+    self waitUntil: [t isActive not]
     self deny: t isActive
 
   testPrintString =>

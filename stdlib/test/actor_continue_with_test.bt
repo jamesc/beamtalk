@@ -89,14 +89,14 @@ TestCase subclass: ActorContinueWithTest
   testNamedSupervisorChildContinuationMayCallParent =>
     sup := Bt3992NamedCallerSup spawn
     child :: Bt3992ParentCaller := (sup which: Bt3992ParentCaller) unwrap
-    Wait until: [child parentCount notNil]
+    self waitUntil: [child parentCount notNil]
     self assert: child parentCount equals: 1
     sup stop
 
   testClassMethodSupervisorChildContinuationMayCallParent =>
     sup := Bt3992ClassMethodCallerSup spawn
     child :: Bt3992ParentCaller := (sup which: Bt3992ParentCaller) unwrap
-    Wait until: [child parentCount notNil]
+    self waitUntil: [child parentCount notNil]
     self assert: child parentCount equals: 1
     sup stop
 

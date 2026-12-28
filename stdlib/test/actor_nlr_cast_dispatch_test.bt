@@ -23,7 +23,7 @@ TestCase subclass: ActorNlrCastDispatchTest
     v stop
     // Wait for the callback instead of sleeping a fixed time:
     // the exit callback fires the cast asynchronously.
-    Wait until: [self.sender debugLog size >= 4]
+    self waitUntil: [self.sender debugLog size >= 4]
     self
       assert: self.sender debugLog
       equals: #(

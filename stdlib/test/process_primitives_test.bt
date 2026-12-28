@@ -57,7 +57,7 @@ TestCase subclass: ProcessPrimitivesTest
     pid send: #two
     self assert: pid mailboxSize equals: 2
     pid kill
-    Wait until: [pid isAlive not]
+    self waitUntil: [pid isAlive not]
     self assert: pid mailboxSize equals: nil
 
   testMailboxSizeOfAnActor =>
@@ -78,7 +78,7 @@ TestCase subclass: ProcessPrimitivesTest
     server getCount
     pid := server pid
     // Its last answer can be here before the actor waits again.
-    Wait until: [(pid stackTrace ifNil: [#()]) anySatisfy: [:f | f moduleName =:= "gen_server"]]
+    self waitUntil: [(pid stackTrace ifNil: [#()]) anySatisfy: [:f | f moduleName =:= "gen_server"]]
     frames := pid stackTrace ifNil: [#()]
     self assert: frames size equals: 1
     self assert: frames first class equals: StackFrame
@@ -90,8 +90,9 @@ TestCase subclass: ProcessPrimitivesTest
   testStackTraceOfAProcessInAMethod =>
     // The block hangs in a method of this class.
     pid := [self sleepForTheStackTrace] fork
-    Wait
-      until: [(pid stackTrace ifNil: [#()]) anySatisfy: [:f | f method =:= #sleepForTheStackTrace]]
+    self waitUntil: [
+      (pid stackTrace ifNil: [#()]) anySatisfy: [:f | f method =:= #sleepForTheStackTrace]
+    ]
     frame := (pid stackTrace ifNil: [#()]) detect: [:f | f method =:= #sleepForTheStackTrace]
     self assert: frame receiverClass equals: #ProcessPrimitivesTest
     self assert: frame line class equals: Integer
@@ -187,7 +188,7 @@ TestCase subclass: ProcessPrimitivesTest
     ref := watcher watch: victim pid
     pid := victim pid
     victim stop
-    Wait until: [watcher getLastMsg notNil]
+    self waitUntil: [watcher getLastMsg notNil]
     msg := watcher getLastMsg
     self assert: (msg at: 1) equals: #DOWN
     self assert: (msg at: 2) =:= ref
@@ -202,15 +203,15 @@ TestCase subclass: ProcessPrimitivesTest
     pid := [table at: #ran put: true] fork
     self assert: pid class equals: Pid
     self deny: pid =:= Pid current
-    Wait until: [(table at: #ran) notNil]
+    self waitUntil: [(table at: #ran) notNil]
     self assert: (table at: #ran) equals: true
-    Wait until: [pid isAlive not]
+    self waitUntil: [pid isAlive not]
     self deny: pid isAlive
     table delete
 
   testForkedRaiseCrashesOnlyTheWorker =>
     pid := [1 / 0] fork
-    Wait until: [pid isAlive not]
+    self waitUntil: [pid isAlive not]
     self deny: pid isAlive
     // The worker is unlinked: the caller carries on.
     self assert: Pid current isAlive
@@ -219,19 +220,19 @@ TestCase subclass: ProcessPrimitivesTest
     // The block waits on an Ets gate so the monitor below is established
     // before the `^` fires; otherwise the DOWN could carry `noproc`.
     // `watch:` is a synchronous call, so the monitor exists once it returns.
-    // The fork's gate bound (`Wait`'s 20 s) is far longer than any plausible delay
+    // The fork's gate bound (`waitUntil:`'s 20 s) is far longer than any plausible delay
     // before the gate opens, so under load it never gives up early and
     // fires `^` before the monitor is in place (BT-4425). It stays bounded
     // so a failed test does not leave the fork polling forever.
     table := Ets new: #forkNlrGate type: #set
     watcher := HandleInfoCounter spawn
     pid := [
-      Wait until: [(table at: #go) notNil]
+      self waitUntil: [(table at: #go) notNil]
       ^42
     ] fork
     ref := watcher watch: pid
     table at: #go put: true
-    Wait until: [watcher getLastMsg notNil]
+    self waitUntil: [watcher getLastMsg notNil]
     msg := watcher getLastMsg
     self assert: (msg at: 1) equals: #DOWN
     self assert: (msg at: 2) =:= ref

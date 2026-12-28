@@ -287,6 +287,50 @@ Value subclass: TestCase
   should: block :: Block raise: errorKind :: Symbol -> Nil =>
     (Erlang beamtalk_test_case) should: block raise: errorKind
 
+  // === Waiting ===
+
+  /// Wait until `condition` answers `true`, for up to 20 seconds.
+  ///
+  /// `condition` runs again every few milliseconds, so it should be quick and
+  /// change nothing. When the limit is reached, the test fails at the line of
+  /// this call. An error raised by `condition` fails the test at once, as itself.
+  ///
+  /// Where there is a reply or an exit to wait for, wait for that instead: call
+  /// the actor, or monitor it. Use this for a change that nothing announces.
+  ///
+  /// The limit is far above what a busy machine needs, so only a hang reaches
+  /// it, and below the 30 seconds a test may take (`testTimeouts`), so that the
+  /// failure names the wait.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self waitUntil: [store isLoaded]
+  /// ```
+  waitUntil: condition :: Block(Boolean) -> Nil =>
+    self waitUntil: condition timeout: 20000
+    nil
+
+  /// Like `waitUntil:`, with a limit in milliseconds, or a Duration.
+  ///
+  /// `condition` runs at least once, also with a limit of 0.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self waitUntil: [store isLoaded] timeout: 500
+  /// // fails: "Gave up waiting after 503 ms (limit 500 ms): the condition did not become true"
+  /// ```
+  waitUntil: condition :: Block(Boolean) timeout: ms :: Integer | Duration -> Nil =>
+    limit :: Integer := (Erlang beamtalk_duration) to_timeout: ms
+    start := Time monotonic: #millisecond
+    [condition value] whileFalse: [
+      waited := (Time monotonic: #millisecond) - start
+      waited >= limit ifTrue: [
+        self fail: "Gave up waiting after {waited} ms (limit {limit} ms): the condition did not become true"
+      ]
+      Timer sleep: 5
+    ]
+    nil
+
   // === Failing and skipping ===
 
   /// Fail the test immediately with the given `message`.
