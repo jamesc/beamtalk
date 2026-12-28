@@ -45,14 +45,14 @@ defmodule BtAttach.Agent.Installation do
   end
 
   defp program(env) do
-    candidates =
-      case env["BEAMTALK_CLI_PATH"] do
-        path when path in [nil, ""] ->
-          Enum.map(Environment.path_dirs(env), &Path.join(&1, exe("beamtalk")))
+    named = env["BEAMTALK_CLI_PATH"]
+    name = if named in [nil, ""], do: exe("beamtalk"), else: named
 
-        path ->
-          [path]
-      end
+    # A name without a folder is looked up in `PATH`, like a command.
+    candidates =
+      if Path.basename(name) == name,
+        do: Enum.map(Environment.path_dirs(env), &Path.join(&1, name)),
+        else: [name]
 
     case Enum.find(candidates, &File.regular?/1) do
       nil ->
