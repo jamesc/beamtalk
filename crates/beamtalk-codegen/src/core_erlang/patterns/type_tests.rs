@@ -934,35 +934,20 @@ impl CoreErlangGenerator {
         success: Document<'static>,
         rest: &Document<'static>,
     ) -> Document<'static> {
-        let no_match_tag = self.fresh_temp_var("NoMatch");
-        let v = leaf::var(match_var.to_string());
+        let bytes = self.fresh_temp_var("StringBytes");
+        let other = self.fresh_temp_var("NoMatch");
         docvec![
-            "case call 'erlang':'is_tuple'(",
-            v.clone(),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            v.clone(),
-            "), ",
-            leaf::int_lit(string_tag_size()),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'element'(1, ",
-            v,
-            ") of ",
-            "<",
+            "case ",
+            leaf::var(match_var.to_string()),
+            " of <{",
             leaf::atom(STRING_TAG),
-            "> when 'true' -> ",
+            ", ",
+            leaf::var(bytes),
+            "}> when 'true' -> ",
             success,
             " <",
-            leaf::var(no_match_tag),
+            leaf::var(other),
             "> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
             rest.clone(),
             " end"
         ]
