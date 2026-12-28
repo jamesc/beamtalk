@@ -932,7 +932,10 @@ pub(crate) mod tests {
     }
 
     /// A real beam from the installed OTP passes, and fails once truncated.
+    /// `parallel(cwd)`: `erl` does not boot in a directory that a
+    /// `#[serial(cwd)]` test has deleted, and this test would then check nothing.
     #[test]
+    #[serial_test::parallel(cwd)]
     fn beam_is_well_formed_accepts_a_real_otp_beam() {
         let Ok(out) =
             beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
