@@ -18,6 +18,7 @@ use ecow::EcoString;
 
 use super::expressions::parse_integer_literal;
 use super::{Diagnostic, Parser};
+use crate::source_analysis::is_value_word;
 
 /// Converts a literal binary segment value parsed by the match side's
 /// literal parsers into a construction value (ADR 0143), so a literal reads
@@ -525,6 +526,26 @@ impl Parser {
         }
     }
 
+    /// The pattern for the name a segment binds. `nil`, `true` and `false` are
+    /// rejected (BT-7319): a segment is a number, text or bits, never one of
+    /// them, and as a variable the word would match any segment.
+    fn binary_segment_binding(&mut self, name: EcoString, span: Span) -> Pattern {
+        if name == "_" {
+            return Pattern::Wildcard(span);
+        }
+        if is_value_word(&name) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    format!("'{name}' cannot be a variable in a binary pattern"),
+                    span,
+                )
+                .with_hint("a segment holds a number, text or bits; bind it to another name"),
+            );
+            return Pattern::Wildcard(span);
+        }
+        Pattern::Variable(Identifier::new(name, span))
+    }
+
     /// Parses a binary pattern segment's value and optional `:size`: a
     /// variable, `_`, or an integer, float, string or character literal
     /// (optionally negated).
@@ -550,11 +571,7 @@ impl Parser {
                 // Strip trailing `:` to recover variable name; adjust span to exclude `:`
                 let name: EcoString = kw.trim_end_matches(':').into();
                 let var_span = Span::new(kw_span.start(), kw_span.end().saturating_sub(1));
-                let var = if name == "_" {
-                    Pattern::Wildcard(var_span)
-                } else {
-                    Pattern::Variable(Identifier::new(name, var_span))
-                };
+                let var = self.binary_segment_binding(name, var_span);
                 let sz = self.parse_binary_segment_size();
                 (var, sz)
             }
@@ -564,7 +581,7 @@ impl Parser {
                 let token = self.advance();
                 let span = token.span();
                 let var = if let TokenKind::Identifier(name) = token.into_kind() {
-                    Pattern::Variable(Identifier::new(name, span))
+                    self.binary_segment_binding(name, span)
                 } else {
                     unreachable!()
                 };

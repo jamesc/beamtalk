@@ -234,8 +234,8 @@ Send a message with explicit timeout.
 Same as send/3 but passes Timeout to beamtalk_actor:sync_send/4.
 For actor receivers, the timeout applies to gen_server:call. For class
 objects it bounds what the send waits for (`beamtalk_class_dispatch:class_send/4`,
-BT-4556): a class that is loading, a constructor owner, a test run. A class method
-runs in the caller (ADR 0142) for as long as it takes. For value types
+BT-4556): a class that is loading, a `spawn`, a test run. A class method, a constructor
+included, runs in the caller (ADR 0142, ADR 0167 §4) for as long as it takes. For value types
 and metaclasses, timeout is ignored and dispatch falls through to the
 normal synchronous path.
 """.

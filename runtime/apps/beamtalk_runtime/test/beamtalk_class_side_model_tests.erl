@@ -112,7 +112,7 @@ after. It does not find an installer that skips its second check under the class
 -define(MODULES, #{?A => bt6614_side_a, ?B => bt6614_side_b, ?C => bt6614_side_c}).
 -define(SELECTORS, [alpha, beta]).
 %% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal, and
-%% `{bound, N}` a method that the class's constructor owner runs, not the caller.
+%% `{bound, N}` a method that the class lists as process-bound, so no call site calls it itself.
 -define(VARIANTS, #{
     1 => #{},
     2 => #{alpha => {method, 1}, beta => {method, 1}},
@@ -155,7 +155,6 @@ real_time_order() -> true.
 
 setup() ->
     _ = beamtalk_test_boot:registry(),
-    StopOwners = beamtalk_test_boot:constructor_owners(),
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}),
     Roots = [
         root(Root, Super)
@@ -171,16 +170,15 @@ setup() ->
     Ready = beamtalk_class_shadow_flags:is_ready(),
     ok = beamtalk_class_shadow_flags:mark_ready(),
     ok = reset(),
-    #{registrar => Registrar, stop_owners => StopOwners, ready => Ready, roots => Roots}.
+    #{registrar => Registrar, ready => Ready, roots => Roots}.
 
-teardown(#{registrar := Registrar, stop_owners := StopOwners, ready := Ready, roots := Roots}) ->
+teardown(#{registrar := Registrar, ready := Ready, roots := Roots}) ->
     ok = reset(),
     Ready orelse persistent_term:erase(beamtalk_class_shadow_ready),
     [ok = beamtalk_class_registrar:remove(Root) || {made, Root} <- Roots],
     [ok = beamtalk_test_module:unload(Module) || Module <- maps:values(?MODULES)],
     true = ets:delete(?LOADS),
-    ok = beamtalk_test_boot:stop_server(Registrar),
-    ok = StopOwners().
+    ok = beamtalk_test_boot:stop_server(Registrar).
 
 %% The two classes the pool stands on, unless the node has the standard library.
 root(Name, Superclass) ->

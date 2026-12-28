@@ -177,8 +177,7 @@ instance-side `initialize`.
 An ordinary `X supervise` send never reaches this body: the runtime routes
 it straight to `class_start/4` in the caller (`beamtalk_class_dispatch`). This shim serves the
 remaining paths: a `self supervise` (or `super supervise`) inside one of the
-class's own class methods, which runs where that method runs: in the process
-that sent it, or in the class's constructor owner for `startLink`.
+class's own class methods, which runs in the process that sent it.
 """.
 -spec startLink(beamtalk_object()) ->
     {ok, {beamtalk_supervisor, atom(), module(), pid()}} | {error, #beamtalk_error{}}.
@@ -2141,11 +2140,9 @@ method transforms raw constructor args into properly shaped state before calling
 `spawnWith:`.
 
 Runs the class method directly in the supervisor process via
-`call_class_method_direct` (not `class_send`). This is critical because
-`gen_server:start_link` inside the class method must link the new child to
-the supervisor process. `class_send` runs a constructor in the class's
-constructor owner (`beamtalk_constructor_owner`), which would be linked to the
-child instead, and the supervisor would not detect the child's exit.
+`call_class_method_direct` (not `class_send`), as the link of
+`gen_server:start_link` inside the class method must be to the supervisor
+process: without it the supervisor would not detect the child's exit.
 
 `?BT_SUPERVISOR_SPAWN_CONTEXT_KEY` is
 set here (and only here), so `beamtalk_actor:safe_spawn/2` and

@@ -1206,3 +1206,187 @@ fn optional_map_key_bound_to_wildcard_warns() {
         "got: {warnings:?}"
     );
 }
+
+// ── `nil`/`true`/`false` inside a pattern (BT-7319) ────────────
+
+/// The value of the first map entry of the first arm's pattern.
+fn first_map_value(module: &Module) -> &Pattern {
+    let Expression::Match { arms, .. } = &module.expressions[0].expression else {
+        panic!("expected Expression::Match");
+    };
+    let Pattern::Map { pairs, .. } = &arms[0].pattern else {
+        panic!("expected Pattern::Map, got: {:?}", arms[0].pattern);
+    };
+    &pairs[0].value
+}
+
+#[test]
+fn map_value_nil_in_arm_is_a_nil_test() {
+    let module = parse_ok("m match: [#{\"h\" => nil} -> 1; _ -> 0]");
+    assert!(matches!(first_map_value(&module), Pattern::Nil(_)));
+}
+
+#[test]
+fn map_value_bare_boolean_in_arm_is_the_whole_arm_error() {
+    for word in ["true", "false"] {
+        let (_, whole) = parse_with_diagnostics(&format!("m match: [{word} -> 1; _ -> 0]"));
+        for key in ["#h", "\"h\"", "?#h", "?\"h\""] {
+            let source = format!("m match: [#{{{key} => {word}}} -> 1; _ -> 0]");
+            let (module, diags) = parse_with_diagnostics(&source);
+            assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+            assert_eq!(diags[0].message, whole[0].message, "{source}");
+            assert!(
+                matches!(first_map_value(&module), Pattern::Wildcard(_)),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn map_value_boolean_type_pattern_in_arm_parses() {
+    // The form the error for a bare `true` / `false` names. That it matches
+    // only the boolean is run by `stdlib/test/map_value_word_pattern_test.bt`.
+    for value in ["_ :: True", "x :: True", "_ :: False", "x :: False"] {
+        let module = parse_ok(&format!("m match: [#{{\"h\" => {value}}} -> 1; _ -> 0]"));
+        assert!(matches!(first_map_value(&module), Pattern::Type { .. }));
+    }
+}
+
+#[test]
+fn optional_map_value_nil_is_refused_like_a_literal() {
+    for source in [
+        "m match: [#{?#h => nil} -> 1; _ -> 0]",
+        "#{?#h => nil} := m",
+    ] {
+        let (_, diags) = parse_with_diagnostics(source);
+        assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+        assert!(
+            diags[0].message.contains("not a literal"),
+            "{source}: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn nil_true_false_in_a_destructuring_target_are_one_error() {
+    // Each shape is parsed as a literal and converted, or (with an annotation,
+    // an optional key or a list tail) by the pattern grammar.
+    let targets = [
+        "#{#h => W}",
+        "#{#h => W, #x => x :: Integer}",
+        "#{#h => W, ?#x => x}",
+        "#{?#x => x, #h => W}",
+        "{W, b}",
+        "{W, b :: Integer}",
+        "{a, {W, b}}",
+        "#[W, b]",
+        "#[W, b :: Integer]",
+        "#(W, b)",
+        "#(W, b :: Integer)",
+        "#[a, ...W]",
+        "#(a, ...W)",
+        "#(a :: Integer, ...W)",
+        "#{#h => W :: Integer}",
+        "{W :: Integer, b}",
+    ];
+    for word in ["nil", "true", "false"] {
+        for target in targets {
+            let source = format!("{} := v", target.replace('W', word));
+            let (_, diags) = parse_with_diagnostics(&source);
+            assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+            assert_eq!(
+                diags[0].message,
+                format!("'{word}' cannot be a variable in a destructuring assignment"),
+                "{source}"
+            );
+            // `x :: True` is a trusted annotation in a `:=`, not a test, so
+            // the hint may name it only as the form for an arm.
+            // No arm takes a `...rest`, so its hint names none.
+            let hint = diags[0].hint.as_deref().unwrap_or_default();
+            assert_eq!(
+                hint.contains("`match:` arm"),
+                !target.contains("..."),
+                "{source}: {hint}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_value_word_in_a_destructuring_target_is_not_a_duplicate_binding() {
+    for word in ["nil", "true"] {
+        for target in ["#{#h => W, #k => W}", "#[W, W]", "#(W, W)", "{W, W}"] {
+            let source = format!("{} := v", target.replace('W', word));
+            let (module, diags) = parse_with_diagnostics(&source);
+            assert_eq!(diags.len(), 2, "{source}: {diags:?}");
+            let Expression::DestructureAssignment { pattern, .. } =
+                &module.expressions[0].expression
+            else {
+                panic!("{source}: expected Expression::DestructureAssignment");
+            };
+            let values: Vec<&Pattern> = match pattern {
+                Pattern::Map { pairs, .. } => pairs.iter().map(|p| &p.value).collect(),
+                Pattern::Array { elements, .. } | Pattern::Tuple { elements, .. } => {
+                    elements.iter().collect()
+                }
+                other => panic!("{source}: unexpected {other:?}"),
+            };
+            assert!(
+                values.iter().all(|v| matches!(v, Pattern::Wildcard(_))),
+                "{source}: {values:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nil_in_a_list_tail_destructuring_target_stays_a_test() {
+    let module = parse_ok("#(nil | t) := v");
+    let Expression::DestructureAssignment { pattern, .. } = &module.expressions[0].expression
+    else {
+        panic!("expected Expression::DestructureAssignment");
+    };
+    let Pattern::List { elements, .. } = pattern else {
+        panic!("expected Pattern::List, got: {pattern:?}");
+    };
+    assert!(matches!(elements[0], Pattern::Nil(_)));
+}
+
+#[test]
+fn boolean_in_an_arm_after_a_destructure_keeps_the_arm_message() {
+    // The `:=` context must not outlive the target, nor reach an arm in a
+    // binary segment's size inside it.
+    for source in [
+        "{a, b} := x match: [true -> 1; _ -> 0]",
+        "{<<n:(v match: [true -> 8; _ -> 16])>>, c} := x",
+    ] {
+        let (_, diags) = parse_with_diagnostics(source);
+        let words: Vec<_> = diags
+            .iter()
+            .filter(|d| d.message.contains("'true'"))
+            .collect();
+        assert_eq!(words.len(), 1, "{source}: {diags:?}");
+        assert!(
+            words[0].message.contains("bare 'true'"),
+            "{source}: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn nil_true_false_as_a_binary_segment_are_rejected() {
+    for word in ["nil", "true", "false"] {
+        for segment in ["W", "W:8", "W/binary"] {
+            let segment = segment.replace('W', word);
+            let source = format!("b match: [<<{segment}>> -> 1; _ -> 0]");
+            let (_, diags) = parse_with_diagnostics(&source);
+            assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+            assert_eq!(
+                diags[0].message,
+                format!("'{word}' cannot be a variable in a binary pattern"),
+                "{source}"
+            );
+        }
+    }
+}

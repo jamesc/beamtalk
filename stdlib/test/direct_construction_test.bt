@@ -5,8 +5,8 @@
 // of a stateless Value subclass build in the caller — statically as a
 // direct module call, dynamically via the baked `direct_constructors`
 // verdict — while a custom `new` / `new:` (only `Object` subclasses can
-// define them; `Value` seals both) keeps routing through the class
-// gen_server and wins.
+// define them; `Value` seals both) wins, and runs in the caller too
+// (ADR 0167 §4).
 //
 // Fixtures: fixtures/direct_ctor_point.bt, fixtures/direct_ctor_custom.bt,
 // fixtures/direct_ctor_child.bt.
@@ -89,21 +89,21 @@ TestCase subclass: DirectConstructionTest
     self assert: p name equals: "pkg"
     self assert: p version equals: "1.0"
 
-  // --- custom constructors win through the gen_server ----------------------
-  testCustomNewWinsInClassProcess =>
+  // --- custom constructors win ---------------------------------------------
+  testCustomNewWinsStatically =>
     pid := DirectCtorCustom new
-    self deny: (pid =:= Erlang erlang self)
+    self assert: pid equals: Erlang erlang self
 
   testCustomNewWinsDynamically =>
     cls := DirectCtorCustom
     pid := cls new
-    self deny: (pid =:= Erlang erlang self)
+    self assert: pid equals: Erlang erlang self
 
-  testCustomNewWithMapWinsInClassProcess =>
+  testCustomNewWithMapWinsStatically =>
     pid := DirectCtorCustom new: #{#x => 1}
-    self deny: (pid =:= Erlang erlang self)
+    self assert: pid equals: Erlang erlang self
 
   testCustomNewWithMapWinsDynamically =>
     cls := DirectCtorCustom
     pid := cls new: #{#x => 1}
-    self deny: (pid =:= Erlang erlang self)
+    self assert: pid equals: Erlang erlang self

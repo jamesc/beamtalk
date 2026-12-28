@@ -22,9 +22,8 @@ not matter. It may follow text without a newline on the same line.
 
 Each test has a group leader of its own, the *relay*, which forwards to the
 group leader it replaces. Every process inherits the group leader of the process
-that spawns it, however it is spawned, and a constructor owner takes its
-caller's, so a log event names its test by the group leader of the process that
-logged it. That holds for a process that outlives its test, and for one whose
+that spawns it, however it is spawned, so a log event names its test by the group
+leader of the process that logged it. That holds for a process that outlives its test, and for one whose
 parent is gone. A capture or a property's mark
 (`beamtalk_property_cleanup`) that a test puts in front has the relay as its own
 group leader, so the chain is followed. A relay lives as long as the node: a

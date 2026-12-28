@@ -5,7 +5,8 @@
 ///
 /// Raised for runtime failures such as `does_not_understand`,
 /// `arity_mismatch`, `immutable_value`, `index_out_of_bounds`,
-/// and `class_not_found`.
+/// and `class_not_found`. An actor that is gone or didn't answer raises its
+/// subclass `ConcurrencyError`.
 ///
 /// ## Examples
 /// ```beamtalk

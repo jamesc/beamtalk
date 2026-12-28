@@ -192,6 +192,7 @@ defmodule BtAttach.MixProject do
       # this flag is the only way to hold them to warnings-as-errors.
       test: ["test --warnings-as-errors"],
       "assets.setup": [
+        &fetch_programs/1,
         "tailwind.install --if-missing",
         "esbuild.install --if-missing",
         # CodeMirror is bundled into app.js by esbuild (BT-2538); fetch it with
@@ -211,5 +212,101 @@ defmodule BtAttach.MixProject do
         "phx.digest"
       ]
     ]
+  end
+
+  @doc """
+  The programs `mix assets.setup` downloads itself: the version, and a checksum per target
+  (Tailwind's `sha256sums.txt`; the npm registry's `integrity` of the archive).
+  """
+  def programs do
+    %{
+      tailwind:
+        {"3.4.3", :sha256,
+         %{
+           "linux-arm64" => "vXvhtfHd/Pg4Pv6X23Y9nC1OFUeju5vBn9SEOaI5G6E=",
+           "linux-x64" => "POpm9f2HmGU4cBpVHHNCwpoK4+MTnu1Xxb2RUfZtq5Y=",
+           "macos-arm64" => "Wsys6Iagq/dwOKb+htMWosLL51blPxxq3PX8ioZ1UZw=",
+           "macos-x64" => "vVbDvu3R66AwCZgg75k1Mjp2oVsrkdMXtqHA5sdACEo="
+         }},
+      esbuild:
+        {"0.21.5", :sha512,
+         %{
+           "darwin-arm64" =>
+             "DwqXqZyuk5AiWWf3UfLiRDJ5EDd49zg6O9wclZ7kUMv2WRFr4HKjXp/5t8JZ11QbQfUS6/cRCKGwYhtNAY88kQ==",
+           "darwin-x64" =>
+             "se/JjF8NlmKVG4kNIuyWMV/22ZaerB+qaSi5MdrXtd6R08kvs2qCN4C09miupktDitvh8jRFflwGFBQcxZRjbw==",
+           "linux-arm64" =>
+             "ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
+           "linux-x64" =>
+             "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ=="
+         }}
+    }
+  end
+
+  # `tailwind.install` can't download from GitHub on macOS: Erlang rejects the certificate
+  # chain (`max_path_length_reached`). `esbuild.install` downloads in the same way. curl has
+  # no such limit. Without curl or a checksum, or if curl fails, the tasks still do it.
+  defp fetch_programs(_args) do
+    Mix.Task.run("loadpaths")
+    curl = System.find_executable("curl")
+
+    if curl do
+      tailwind = apply(Tailwind, :bin_path, [])
+      target = apply(Tailwind, :configured_target, [])
+      base = "https://github.com/tailwindlabs/tailwindcss/releases/download"
+      version = apply(Tailwind, :configured_version, [])
+      url = "#{base}/v#{version}/tailwindcss-#{target}"
+      installed = apply(Tailwind, :bin_version, [])
+      fetch_program(curl, :tailwind, installed, version, target, url, tailwind, & &1)
+
+      esbuild = apply(Esbuild, :bin_path, [])
+      target = esbuild |> Path.basename() |> String.replace_prefix("esbuild-", "")
+      version = apply(Esbuild, :configured_version, [])
+      url = "https://registry.npmjs.org/@esbuild/#{target}/-/#{target}-#{version}.tgz"
+
+      installed = apply(Esbuild, :bin_version, [])
+
+      fetch_program(curl, :esbuild, installed, version, target, url, esbuild, fn archive ->
+        member = ~c"package/bin/esbuild"
+
+        {:ok, [{^member, program}]} =
+          :erl_tar.extract({:binary, archive}, [:memory, :compressed, files: [member]])
+
+        program
+      end)
+    end
+  end
+
+  defp fetch_program(curl, name, installed, version, target, url, path, unpack) do
+    {known, algorithm, sums} = programs()[name]
+
+    if version == known && sums[target] && installed != {:ok, version} do
+      part = path <> ".part"
+      File.mkdir_p!(Path.dirname(path))
+      Mix.shell().info("Downloading #{url}")
+
+      args =
+        ~w(-fsSL --retry 5 --retry-delay 2 --connect-timeout 20 -o) ++
+          [part, url]
+
+      case System.cmd(curl, args, into: IO.stream()) do
+        {_, 0} -> install_program(part, url, algorithm, sums[target], path, unpack)
+        {_, status} -> Mix.shell().error("curl couldn't download #{url} (#{status})")
+      end
+    end
+  end
+
+  defp install_program(part, url, algorithm, sum, path, unpack) do
+    content = File.read!(part)
+    got = Base.encode64(:crypto.hash(algorithm, content))
+
+    if got != sum do
+      File.rm!(part)
+      Mix.raise("#{url} has the checksum #{got}, not #{sum}")
+    end
+
+    File.write!(part, unpack.(content))
+    File.chmod!(part, 0o755)
+    File.rename!(part, path)
   end
 end

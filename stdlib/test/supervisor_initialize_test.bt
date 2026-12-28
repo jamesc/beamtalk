@@ -45,12 +45,12 @@ TestCase subclass: SupervisorInitializeTest
     self assert: ensured count equals: 1
     ensured stop
 
-  // `startLink` runs in the constructor owner, so a start in it does not run in the caller.
-  testStartInOwnStartLinkDoesNotRunInTheCaller =>
+  // `startLink` is a constructor, and runs in the caller like any class method (ADR 0167 §4).
+  testStartInOwnStartLinkRunsInTheCaller =>
     (Erlang erlang) erase: #starter
     self assert: StarterProbeSup current equals: nil
     sup := StarterProbeSup startLink unwrap
-    self deny: ((Erlang erlang) get: #starter) =:= (Erlang erlang) self
+    self assert: ((Erlang erlang) get: #starter) equals: (Erlang erlang) self
     self assert: sup count equals: 1
     sup stop
 

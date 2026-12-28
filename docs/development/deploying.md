@@ -559,7 +559,7 @@ start uses the new helper.
 
 ## `--upgrade-from` as a deploy gate
 
-Moving a running release from Beamtalk 0.10 to 0.11? See
+Moving a running release from Beamtalk 0.11 to 0.12? See
 [Upgrading](../beamtalk-upgrading.md#releases) first.
 
 ```bash

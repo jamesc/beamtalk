@@ -1735,8 +1735,10 @@ mod tests {
     #[ignore = "integration test"]
     async fn test_a_lost_connection_ends_its_eval_only_when_asked()
     -> Result<(), Box<dyn std::error::Error>> {
-        async fn count(file: &std::path::Path) -> Option<u32> {
-            tokio::fs::read_to_string(file).await.ok()?.parse().ok()
+        /// How often the eval wrote so far. It appends one byte each time: a file
+        /// it wrote anew would be empty for a moment each time (BT-7320).
+        async fn writes(file: &std::path::Path) -> u64 {
+            tokio::fs::metadata(file).await.map_or(0, |meta| meta.len())
         }
         let (port, cookie) = test_port_and_cookie()?;
         let dir = tempfile::tempdir()?;
@@ -1752,7 +1754,8 @@ mod tests {
             let file = dir.path().join(format!("{how}-{interrupt_on_disconnect}"));
             // At most 10 s, so that the eval nobody stops ends by itself.
             let code = format!(
-                "1 to: 100 do: [:i | Erlang file write_file: {:?} with: i printString. \
+                "1 to: 100 do: [:i | \
+                 (File appendAll: {:?} contents: \"x\") unwrap. \
                  Erlang timer sleep: 100]",
                 file.to_string_lossy()
             );
@@ -1774,19 +1777,28 @@ mod tests {
                 }
             });
             for _ in 0..100 {
-                if count(&file).await.is_some() {
+                if writes(&file).await > 0 || eval.is_finished() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            assert!(count(&file).await.is_some(), "never started: {case}");
+            // Only an eval that is still running can be seen to stop.
+            assert!(
+                !eval.is_finished(),
+                "the eval ended by itself: {case}: {:?}",
+                eval.await
+            );
+            assert!(
+                writes(&file).await > 0,
+                "the eval neither wrote nor answered: {case}"
+            );
             // Not `eval.abort()`: a request that is dropped stops itself.
             client.close().await;
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let after = count(&file).await;
+            let after = writes(&file).await;
             tokio::time::sleep(Duration::from_millis(500)).await;
             assert_eq!(
-                count(&file).await == after,
+                writes(&file).await == after,
                 interrupt_on_disconnect,
                 "{case}"
             );

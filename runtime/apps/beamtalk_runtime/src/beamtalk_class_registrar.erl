@@ -61,8 +61,6 @@ It keeps no state, so nothing is lost but that request, whose caller gets
 - a removal took effect when the row is gone: its caller announces it, and the new registrar
   drops what still hangs off the class (`finish_unfinished/0`).
 
-The new registrar also stops the constructor owners of classes that are gone.
-
 ## persistent_term
 
 Replacing or erasing a `persistent_term` key can cost a scan of every process on the
@@ -329,7 +327,6 @@ init([]) ->
     ok = finish_definitions(),
     ok = beamtalk_class_shadow_flags:erase_all_static_call_keys(),
     ok = beamtalk_class_assumptions:start(),
-    ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 
 %% The process that calls this owns each table it creates here. In the runtime that is the
@@ -797,13 +794,10 @@ reparent_subclasses(OldName, NewName) ->
         beamtalk_class_metadata:match_subclasses(OldName)
     ).
 
-%% What is left under the old name once its row is gone. ADR 0167 §4: what the class's
-%% constructors made follows it. Here and not in the caller of the rename: a class that is
-%% defined under the old name next would take the owner and its tables for its own.
+%% What is left under the old name once its row is gone.
 -spec settle_rename(class_name()) -> ok.
 settle_rename(OldName) ->
     ok = beamtalk_protocol_registry:unregister_uses(OldName),
-    ok = beamtalk_constructor_owner:class_gone(OldName),
     beamtalk_protocol_registry:invalidate_conforms_cache().
 
 %% The facts that come from a compiled module's meta, as the old row holds them, in the shape
@@ -838,7 +832,4 @@ remove_class(Name) ->
 -spec forget_class(class_name()) -> ok.
 forget_class(Name) ->
     ok = beamtalk_class_registry:forget_renames_to(Name),
-    ok = beamtalk_class_heritage:removed(Name),
-    %% Here and not in the caller, as for a rename (`settle_rename/1`): a class defined under
-    %% the name next would keep the owner and the tables of this one.
-    beamtalk_constructor_owner:class_gone(Name).
+    beamtalk_class_heritage:removed(Name).

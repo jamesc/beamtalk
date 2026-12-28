@@ -36,6 +36,8 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     with_start_cause/2,
     as_config_rejection/1,
     is_config_rejection/1,
+    as_unanswered/1,
+    is_unanswered/1,
     format/1,
     format_safe/1,
     format_safe/2,
@@ -43,6 +45,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     raise/1,
     node_down/3,
     timeout/3,
+    timeout/4,
     actor_timeout/1,
     actor_dead/2,
     stale_handle/3,
@@ -293,6 +296,21 @@ report or a larger term was raised by other code.
 -spec is_config_rejection(term()) -> boolean().
 is_config_rejection(#beamtalk_error{details = #{?BT_CONFIG_REJECTION_KEY := true}}) -> true;
 is_config_rejection(_) -> false.
+
+-doc """
+Mark the `timeout` error `Error` as one where an actor, a supervisor or another node did
+not answer in time. That makes it a `ConcurrencyError` (BT-7308); any other `timeout`, such
+as a program that ran too long, is a plain `Error`. `Exception>>details` leaves the mark
+out. `with_details/2` replaces all details, so mark last. `timeout/3,4` do it themselves.
+""".
+-spec as_unanswered(#beamtalk_error{}) -> #beamtalk_error{}.
+as_unanswered(#beamtalk_error{kind = timeout, details = Details} = Error) ->
+    Error#beamtalk_error{details = Details#{?BT_UNANSWERED_KEY => true}}.
+
+-doc "Was the error marked by `as_unanswered/1`?".
+-spec is_unanswered(#beamtalk_error{}) -> boolean().
+is_unanswered(#beamtalk_error{details = #{?BT_UNANSWERED_KEY := true}}) -> true;
+is_unanswered(#beamtalk_error{}) -> false.
 
 -doc """
 Format an error for user-facing display.
@@ -1153,10 +1171,19 @@ node_down(Class, Selector, Node) ->
         #{node => Node}
     ).
 
--doc "A `timeout` error whose hint says what ran out of time (varies by site).".
+-doc """
+The `timeout` error for an actor, a supervisor or another node that did not answer in time
+(`as_unanswered/1`). The hint says what ran out of time. Build any other `timeout` with
+`new/4`.
+""".
 -spec timeout(atom(), atom(), binary()) -> #beamtalk_error{}.
 timeout(Class, Selector, Hint) ->
-    new(timeout, Class, Selector, Hint).
+    timeout(Class, Selector, Hint, #{}).
+
+-doc "`timeout/3` with details.".
+-spec timeout(atom(), atom(), binary(), map()) -> #beamtalk_error{}.
+timeout(Class, Selector, Hint, Details) ->
+    as_unanswered(with_details(new(timeout, Class, Selector, Hint), Details)).
 
 -doc "The `timeout` error for an actor that did not answer a send in time.".
 -spec actor_timeout(atom()) -> #beamtalk_error{}.

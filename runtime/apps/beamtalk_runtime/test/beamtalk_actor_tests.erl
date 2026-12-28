@@ -1883,27 +1883,6 @@ propagated_author_is_bounded_test() ->
     after 5000 -> ?assert(false)
     end.
 
-%% BT-5842: a process-bound class method carries the author into the class
-%% process in the session context it sends, so an actor's class-side edit
-%% records it too.
-class_call_context_carries_the_author_test() ->
-    Self = self(),
-    spawn(fun() ->
-        Before = beamtalk_class_dispatch:local_session_context(),
-        ok = beamtalk_refactor_support:set_propagated_author(<<"liveview:alice@example.com">>),
-        After = beamtalk_class_dispatch:local_session_context(),
-        Self ! {ctx, Before, After}
-    end),
-    receive
-        {ctx, Before, After} ->
-            ?assertEqual({undefined, undefined, undefined, undefined}, Before),
-            ?assertEqual(
-                {undefined, undefined, #{author => <<"liveview:alice@example.com">>}, undefined},
-                After
-            )
-    after 5000 -> ?assert(false)
-    end.
-
 %% BT-5842: the spawn wrapper `fork`, timers and `Parallel` use hands the
 %% author to the new process, and is the plain fun when there is none.
 %% White-box: plants the `beamtalk_session_meta` process-dictionary entry `with_session_author` captures from the calling process; that entry is the author source.
@@ -1938,7 +1917,7 @@ save_mark_travels_with_the_author_test_() ->
                 }
             end,
             ?assertEqual({true, Author}, Seen()),
-            {Ctx, Class} = beamtalk_refactor_support:without_save(fun() ->
+            Ctx = beamtalk_refactor_support:without_save(fun() ->
                 ?assertEqual({false, Author}, Seen()),
                 spawn(
                     beamtalk_refactor_support:with_session_author(fun() ->
@@ -1950,10 +1929,7 @@ save_mark_travels_with_the_author_test_() ->
                         Self ! {marked, Seen()}
                     end)
                 ),
-                {
-                    beamtalk_actor_send:get_propagated_ctx(),
-                    beamtalk_class_dispatch:local_session_context()
-                }
+                beamtalk_actor_send:get_propagated_ctx()
             end),
             ?assertEqual({true, Author}, Seen()),
             spawn(fun() ->
@@ -1961,10 +1937,6 @@ save_mark_travels_with_the_author_test_() ->
                 During = Seen(),
                 ok = beamtalk_actor:clear_propagated_author(),
                 Self ! {actor, During, Seen()}
-            end),
-            spawn(fun() ->
-                _ = beamtalk_class_session:seed_session_context_from(Class),
-                Self ! {class, Seen()}
             end),
             NoAuthor = {<<"repl">>, human},
             [
@@ -1975,8 +1947,7 @@ save_mark_travels_with_the_author_test_() ->
              || Expected <- [
                     {forked, {false, Author}},
                     {marked, {false, NoAuthor}},
-                    {actor, {false, Author}, {true, NoAuthor}},
-                    {class, {false, Author}}
+                    {actor, {false, Author}, {true, NoAuthor}}
                 ]
             ]
         end)
@@ -1989,8 +1960,8 @@ save_mark_travels_with_the_author_test_() ->
     ].
 
 %% ADR 0169: code evaluated on an MCP connection edits as an agent, any other
-%% session as a person. The same in a forked block, in an actor the session
-%% messages and in a class method that runs in its constructor owner.
+%% session as a person. The same in a forked block and in an actor the session
+%% messages.
 %% White-box: plants the `beamtalk_session_meta` process-dictionary entry `current_author_context/0` reads.
 mcp_session_edits_as_an_agent_test_() ->
     [
@@ -2007,12 +1978,6 @@ mcp_session_edits_as_an_agent_test_() ->
                 Ctx = beamtalk_actor_send:get_propagated_ctx(),
                 spawn(fun() ->
                     ok = beamtalk_actor:restore_propagated_ctx(Ctx),
-                    Report()
-                end),
-                ?assertEqual(Expected, reported_author()),
-                {_, _, ClassMeta, _} = beamtalk_class_dispatch:local_session_context(),
-                spawn(fun() ->
-                    put(beamtalk_session_meta, ClassMeta),
                     Report()
                 end),
                 ?assertEqual(Expected, reported_author())

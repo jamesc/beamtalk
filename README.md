@@ -57,13 +57,13 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 
 ## What's New in 0.11
 
-- **An upgrade guide.** [Upgrading from 0.10 to 0.11](docs/beamtalk-upgrading.md) has the steps and what to do about each message. Before you install, flush the edits in your workspaces and stop them.
+- **An upgrade guide.** [Upgrading from 0.10 to 0.11](https://github.com/jamesc/beamtalk/blob/v0.11.0/docs/beamtalk-upgrading.md) has the steps and what to do about each message. Before you install, flush the edits in your workspaces and stop them.
 - **Every package is compiled again (`module_abi` 9).** The first build does it by itself. A release is upgraded by a restart.
 - **Dependencies that fit together.** A registry version means "at least this version, within the same series", so two packages that need 0.4.0 and 0.4.1 of a third no longer conflict. `[overrides]` in `beamtalk.toml` has the last word, and `beamtalk deps upgrade` moves your versions to the newest that fit.
 - **Quieter tests.** `beamtalk test` shows a test's log only when it fails, reports each class as it finishes, and shows the hint of an error.
 - **Faster programs.** Typed getters, class-side sends, `match:` and `super` calls skip the look-up of a class that has not changed, and lists and tuples are read in place. Lox in Beamtalk takes 30 to 42 % less time.
 - **The compiler finds more mistakes:** a value that lacks a protocol's methods in more places, a field write in a test that would be lost, and a constructor that creates a resource tied to its process.
-- **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed. On Windows, a workspace killed while it saved could lose a source file; [look for one before you upgrade](docs/beamtalk-upgrading.md#on-windows-look-for-a-lost-source-file-first).
+- **Live edits are kept.** More cases in which a rename, a removal or an interrupted edit lost work or left a file wrong are fixed. On Windows, a workspace killed while it saved could lose a source file; [look for one before you upgrade](https://github.com/jamesc/beamtalk/blob/v0.11.0/docs/beamtalk-upgrading.md#on-windows-look-for-a-lost-source-file-first).
 - **In the LiveView IDE's preview at `/next`:** a "Try it" button on the examples in the documentation.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
@@ -367,7 +367,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - [Syntax Rationale](docs/beamtalk-syntax-rationale.md) — Why we keep/change Smalltalk conventions
 - [Object Model](docs/ADR/0005-beam-object-model-pragmatic-hybrid.md) — How Smalltalk objects map to BEAM
 - [Known Limitations](docs/known-limitations.md) — Current limitations
-- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.10 project to 0.11
+- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.11 project to 0.12
 
 ### Architecture
 

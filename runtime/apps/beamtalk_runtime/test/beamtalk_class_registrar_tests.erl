@@ -23,15 +23,13 @@ setup() ->
     _ = application:stop(beamtalk_runtime),
     beamtalk_test_boot:registry(),
     ok = beamtalk_protocol_registry:init(),
-    StopOwners = beamtalk_test_boot:constructor_owners(),
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}),
     ok = meck:new(beamtalk_class_publish, [passthrough]),
-    {StopOwners, Registrar}.
+    Registrar.
 
-teardown({StopOwners, Registrar}) ->
+teardown(Registrar) ->
     _ = meck:unload(),
-    ok = beamtalk_test_boot:stop_server(Registrar),
-    StopOwners().
+    ok = beamtalk_test_boot:stop_server(Registrar).
 
 registrar_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -60,8 +58,6 @@ registrar_test_() ->
             fun interrupted_rename/0},
         {"a rename whose registrar is killed after the old row went is settled",
             fun rename_not_settled/0},
-        {"what a renamed class's constructors made does not go to the class defined next",
-            fun rename_takes_constructed/0},
         {"a class whose registrar is killed right after its row is there", fun() ->
             interrupted_define(published)
         end},
@@ -79,8 +75,6 @@ registrar_test_() ->
             fun() -> killed_in_a_removal('after') end},
         {"a class whose move to another superclass was killed is a subclass of one class only",
             fun killed_while_it_moved/0},
-        {"a class defined right after its predecessor was removed gets none of its owners",
-            fun removal_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
         {"a class method is found while its class is renamed", fun send_during_rename/0},
         {"a send whose class is renamed during its lookup finds no class", fun() ->
@@ -371,7 +365,6 @@ interrupted_rename() ->
     {ok, Old} = beamtalk_class_registrar:register(Old, (info())#{meta => Meta}),
     ?assertEqual(['BT6711Protocol'], beamtalk_protocol_registry:used_protocols(Old)),
     {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
-    {ok, Owner} = beamtalk_constructor_owner:ensure(Old),
     ok = hold_at(published, New),
     Rename = spawn_monitor(fun() -> exit({answer, beamtalk_class_registrar:rename(Old, New)}) end),
     ok = beamtalk_test_proc:kill_and_wait(held()),
@@ -383,11 +376,9 @@ interrupted_rename() ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
     ?assertEqual(['BT6711Protocol'], beamtalk_protocol_registry:used_protocols(New)),
     ?assertEqual([], beamtalk_protocol_registry:used_protocols(Old)),
-    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(New)),
     ?assertEqual([], beamtalk_class_registry:unfinished_renames()),
     ?assertEqual({error, class_not_found}, beamtalk_class_registrar:rename(Old, New)),
     stop([Sub, New]),
-    ok = beamtalk_constructor_owner:stop_all(New),
     beamtalk_test_boot:stop_server(Next).
 
 rename_not_begun() ->
@@ -421,53 +412,28 @@ rename_not_settled() ->
     stop([New]),
     beamtalk_test_boot:stop_server(Next).
 
-%% The define waits behind the rename, so it runs before the renamer has its answer.
-rename_takes_constructed() ->
-    Old = beamtalk_test_unique:atom("BT6711Maker"),
-    New = beamtalk_test_unique:atom("BT6711MakerNow"),
-    {ok, _} = beamtalk_class_registrar:register(Old, info()),
-    {ok, Owner} = beamtalk_constructor_owner:ensure(Old),
-    ok = hold_at(publish_class, New),
-    {Renamer, _} =
-        Rename = spawn_monitor(fun() ->
-            exit({answer, beamtalk_object_class:rename(Old, New)})
-        end),
-    Registrar = held(),
-    {Definer, _} = Define = define(Old, info()),
-    ok = await_waiting(Definer),
-    true = erlang:suspend_process(Renamer),
-    Registrar ! release,
-    ?assertMatch({ok, _}, answer(Define)),
-    true = erlang:resume_process(Renamer),
-    ?assertMatch({ok, _}, answer(Rename)),
-    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(New)),
-    ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Old)),
-    stop([Old, New]),
-    ok = beamtalk_constructor_owner:stop_all(New).
-
 %% The row is gone when the registrar dies, and what hangs off it is not.
 interrupted_removal() ->
-    {Name, Owner} = class_with_owner(),
+    Name = beamtalk_test_unique:atom("BT6711Removed"),
+    {ok, Name} = beamtalk_class_registrar:register(Name, info()),
     Registrar = whereis(beamtalk_class_registrar),
-    ok = meck:new(beamtalk_constructor_owner, [passthrough]),
+    ok = meck:new(beamtalk_class_heritage, [passthrough]),
     ok = meck:expect(
-        beamtalk_constructor_owner,
-        class_gone,
+        beamtalk_class_heritage,
+        removed,
         fun(Gone) ->
             Gone =:= Name andalso self() =:= Registrar andalso exit(self(), kill),
             meck:passthrough([Gone])
         end
     ),
     ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
-    ok = meck:unload(beamtalk_constructor_owner),
+    ok = meck:unload(beamtalk_class_heritage),
     ?assertNot(is_process_alive(Registrar)),
     ?assertEqual(
         1, meck:num_calls(beamtalk_class_publish, announce_class_lifecycle, ['ClassRemoved', Name])
     ),
     Next = next_registrar(),
-    ok = beamtalk_test_wait:dead(Owner),
     ?assertEqual(gone, beamtalk_class_registrar:remove(Name)),
-    ?assertEqual([], beamtalk_constructor_owner:owners(Name)),
     ok = beamtalk_test_boot:stop_server(Next).
 
 interrupted_removal_at_the_row() ->
@@ -563,21 +529,6 @@ kill_at_flag(Write, Point, Name) ->
         Kill('after', N),
         ok
     end).
-
-%% The registrar takes them within the removal, so a define that follows it at once is late.
-removal_takes_constructed() ->
-    {Name, Owner} = class_with_owner(),
-    ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
-    ?assertMatch({ok, _}, beamtalk_class_registrar:register(Name, info())),
-    ok = beamtalk_test_wait:dead(Owner),
-    ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Name)),
-    stop([Name]).
-
-class_with_owner() ->
-    Name = beamtalk_test_unique:atom("BT6711Removed"),
-    {ok, Name} = beamtalk_class_registrar:register(Name, info()),
-    {ok, Owner} = beamtalk_constructor_owner:ensure(Name),
-    {Name, Owner}.
 
 %% The caller is told that the define failed. With a row the class is there; without one it is
 %% not. Defined again, it is complete in both cases.
@@ -682,7 +633,6 @@ send_across_rename(Selector, Args) ->
     Old = beamtalk_test_unique:atom("BT6711Crossing"),
     New = beamtalk_test_unique:atom("BT6711Crossed"),
     {ok, Old} = beamtalk_class_registrar:register(Old, constructing()),
-    {ok, _Owner} = beamtalk_constructor_owner:ensure(Old),
     ok = meck:new(beamtalk_class_dispatch, [passthrough]),
     ok = meck:expect(beamtalk_class_dispatch, run_class_method, fun(S, A, Name) ->
         Name =:= Old andalso ({ok, New} = beamtalk_class_registrar:rename(Old, New)),
@@ -693,8 +643,7 @@ send_across_rename(Selector, Args) ->
     end,
     ?assertBtError(class_not_found, Old, Selector, Send(Old)),
     ?assertEqual({made, Args}, Send(New)),
-    stop([New]),
-    ok = beamtalk_constructor_owner:stop_all(New).
+    stop([New]).
 
 constructing() ->
     (info())#{
