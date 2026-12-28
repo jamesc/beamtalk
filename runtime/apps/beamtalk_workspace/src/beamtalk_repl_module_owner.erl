@@ -31,7 +31,7 @@ The names exist in a running workspace only. `beamtalk build` compiles each file
 module, and so does a restarted workspace.
 """.
 
--export([module_for/4, check/3, loading_file/3]).
+-export([module_for/4, check/3, loading_file/3, is_in/2]).
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
@@ -80,6 +80,11 @@ check(Module, Defined, Replaced) ->
                     <<"Load it again">>
                 )}
     end.
+
+-doc "Whether the live class `Class` is in `Module`.".
+-spec is_in(binary(), binary()) -> boolean().
+is_in(Class, Module) ->
+    lists:member({Class, Module}, entries()).
 
 %% The live classes whose module came from the file `Path` and which its source, defining
 %% `Defined`, no longer has. A class with a rename that is not written to disk yet is not among
