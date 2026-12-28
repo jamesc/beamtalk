@@ -71,9 +71,8 @@ selectors(ProcDict) ->
 -doc """
 The actors of `Pids`, all of class `ClassName`, that wait for a message which the
 class has no method for, each with those selectors. For a reload that removed the
-method: the message will only be logged. None, if the class has a
-`doesNotUnderstand:args:` of its own that gets it: an actor's dispatch runs no
-inherited one. Reads one entry of each actor's dictionary, and asks no actor.
+method: the message will only be logged. None, if the class has or inherits a
+`doesNotUnderstand:args:` that gets it. Reads one entry of each actor's dictionary, and asks no actor.
 """.
 -spec without_method(beamtalk_object_class:class_name(), [pid()]) -> [{pid(), [atom(), ...]}].
 without_method(ClassName, Pids) ->
@@ -92,7 +91,7 @@ without_method(ClassName, Pids) ->
     ],
     case
         Waiting =/= [] andalso
-            beamtalk_object_class:has_method_local(ClassName, 'doesNotUnderstand:args:')
+            beamtalk_behaviour_intrinsics:overridesDoesNotUnderstandFromName(ClassName)
     of
         true -> [];
         false -> Waiting
