@@ -1133,11 +1133,9 @@ fn write_tarball_with_appended(
 /// application's `.beam`s; this is the other half, the native port
 /// executable `beamtalk_compiler_port_server` spawns.
 ///
-/// Discovery mirrors `startup_command.rs`'s: `BEAMTALK_COMPILER_PORT_BIN`
-/// when set (a Nix/Homebrew wrapper's override), else the file next to this
-/// process's own executable — the single place both look, so a build
-/// running under either wrapper finds the same binary the CLI itself would
-/// launch. `<release_dir>/bin/` is deliberately the same directory a future
+/// Takes the file next to this process's own executable, else the one that
+/// `BEAMTALK_COMPILER_PORT_BIN` names (a Nix/Homebrew wrapper's override); see
+/// `release_compiler_port_binary`. `<release_dir>/bin/` is deliberately the same directory a future
 /// launcher (`bin/<name>`, BT-3573) will occupy: `startup_command.rs`'s own
 /// discovery convention (`bin_dir.join(compiler_name)`, `bin_dir` = the
 /// running executable's parent) finds it there for free once that launcher
@@ -1154,7 +1152,7 @@ fn write_tarball_with_appended(
 ///
 /// Returns an error if the binary is found but cannot be copied.
 pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<Utf8PathBuf> {
-    let found = beamtalk_cli::compiler_port::compiler_port_binary(env)
+    let found = beamtalk_cli::compiler_port::release_compiler_port_binary(env)
         .and_then(|p| Utf8PathBuf::from_path_buf(p).ok());
 
     let Some(src) = found else {
@@ -1201,7 +1199,7 @@ pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<U
 /// copied.
 pub fn stage_exec_helper(release_dir: &Utf8Path, closure: &AppClosure) -> Result<Utf8PathBuf> {
     // Not `BEAMTALK_EXEC_PORT_BIN`, which may name another installation's.
-    let Some(src) = beamtalk_process::erl::own_exec_helper() else {
+    let Some(src) = beamtalk_env::sibling_binary("beamtalk-exec") else {
         miette::bail!(
             "no beamtalk-exec was found beside the beamtalk executable. The release needs it \
              to start programs.\n\n\
@@ -1261,14 +1259,15 @@ pub fn exec_helper_mismatch(env: &Env, ebins: &[Utf8PathBuf]) -> Result<Option<S
         ebins.iter().map(|d| d.as_std_path()),
         "case beamtalk_exec_port:other_platform() of \
              none -> ok; \
-             Reason -> io:format(\"~ts\", [Reason]) \
+             Reason -> io:format(\"~nmismatch:~ts\", [Reason]) \
          end, \
          halt(0).",
         "check the release's beamtalk-exec",
     )?;
-    let reason = String::from_utf8_lossy(&output.stdout);
-    let reason = reason.trim();
-    Ok((!reason.is_empty()).then(|| {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // After the mark only: a user's `.erlang` may print too.
+    Ok(stdout.split_once("\nmismatch:").map(|(_, reason)| {
+        let reason = reason.trim();
         format!(
             "beamtalk and Erlang on this machine are for different platforms: {reason}. \
              With such an Erlang the release does not use its own beamtalk-exec, and can start \

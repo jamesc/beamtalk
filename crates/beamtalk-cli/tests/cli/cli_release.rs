@@ -713,13 +713,22 @@ fn release_no_include_erts_skips_erts_and_still_boots_test() {
     );
 }
 
-/// BT-7278: `BEAMTALK_EXEC_PORT_BIN` is set in every node the CLI starts, so a
-/// `beamtalk release` run from one can inherit another installation's helper.
-/// The release takes its own, and does not warn where that one can be used.
+/// BT-7278: `BEAMTALK_EXEC_PORT_BIN` and `BEAMTALK_COMPILER_PORT_BIN` are set in
+/// every node the CLI starts, so a `beamtalk release` run from one can inherit
+/// another installation's binaries. The release takes its own, and does not warn
+/// where its helper can be used.
 #[test]
-fn release_packs_its_own_exec_helper_test() {
+fn release_packs_its_own_binaries_test() {
     let project = cli_common::fixture_project();
     make_releasable(project.path());
+    let manifest_path = project.path().join("beamtalk.toml");
+    let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str("\n[release]\ninclude-compiler = true\n");
+    std::fs::write(&manifest_path, manifest).unwrap();
+    let port_name = beamtalk_cli::compiler_port::compiler_port_file_name();
+    let own_port = cli_common::beamtalk_binary().with_file_name(&port_name);
+    let other_port = project.path().join(&port_name);
+    std::fs::write(&other_port, "another installation's").unwrap();
     let other = project.path().join("other-exec");
     std::fs::write(&other, "another installation's").unwrap();
 
@@ -727,6 +736,7 @@ fn release_packs_its_own_exec_helper_test() {
     cli_common::beamtalk()
         .current_dir(project.path())
         .env("BEAMTALK_EXEC_PORT_BIN", &other)
+        .env("BEAMTALK_COMPILER_PORT_BIN", &other_port)
         .args(["release", "--no-include-erts", "--output"])
         .arg(&output_dir)
         .timeout(std::time::Duration::from_mins(3))
@@ -741,12 +751,17 @@ fn release_packs_its_own_exec_helper_test() {
     .unwrap();
     let packed = output_dir.join(provenance["exec_helper"].as_str().expect("exec_helper"));
     let own = cli_common::beamtalk_binary().with_file_name(packed.file_name().unwrap());
-    assert!(
-        std::fs::read(&packed).unwrap() == std::fs::read(&own).unwrap(),
-        "{} is not {}",
-        packed.display(),
-        own.display()
-    );
+    for (packed, own) in [
+        (packed, own),
+        (output_dir.join("bin").join(&port_name), own_port),
+    ] {
+        assert!(
+            std::fs::read(&packed).unwrap() == std::fs::read(&own).unwrap(),
+            "{} is not {}",
+            packed.display(),
+            own.display()
+        );
+    }
 }
 
 /// ADR 0125 §1.3/§3.3: `strip-beams = true` drops `debug_info` from staged
