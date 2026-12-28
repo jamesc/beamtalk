@@ -14,8 +14,9 @@
 //! class `PendingCall`, anywhere in an instance method of
 //!
 //! 1. an `Actor` subclass that is not a `Server`;
-//! 2. a `Server` that is not abstract and has no `handleInfo:` in it or an
-//!    ancestor below `Server`. (An abstract one may leave it to its subclasses.)
+//! 2. a `Server` that is not abstract and has no `handleInfo:` in it, an ancestor
+//!    below `Server` or a known subclass. (An abstract one may leave it to its
+//!    subclasses.)
 //!
 //! **What it can't see.** A call made in a class method or in a `Value` on the
 //! actor's behalf, one made through a variable or `perform:`, and a

@@ -57,6 +57,9 @@ dictionary (`sys:get_status/1`, `process_info/2`) shows them.
 -export([selectors/1, without_method/2]).
 -export([arrived/2, ended/3, answered/2, intercept/3, arriving/0]).
 
+%% Runs for every raw message to a `Server`, and nearly always finds nothing to do.
+-compile({inline, [answered/2]}).
+
 %% Set to the `source()` while the method of such a message runs.
 -define(ARRIVING_KEY, '$bt_arriving').
 
