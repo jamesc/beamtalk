@@ -1390,3 +1390,183 @@ fn nil_true_false_as_a_binary_segment_are_rejected() {
         }
     }
 }
+
+// ── A map pattern inside a map pattern (ADR 0173, BT-7324) ─────
+
+#[test]
+fn map_pattern_as_a_required_value_in_an_arm_parses() {
+    for source in [
+        "m match: [#{\"h\" => #{\"s\" => s}} -> s; _ -> 0]",
+        "m match: [#{#h => #{#r => #{#n => n :: String}, #s => nil}} -> n; _ -> 0]",
+        "m match: [#{\"h\" => #{\"s\" => s}, ?\"d\" => d = false} -> d; _ -> 0]",
+        "m match: [#{\"h\" => #{}} -> 1; _ -> 0]",
+    ] {
+        let module = parse_ok(source);
+        assert!(
+            matches!(first_map_value(&module), Pattern::Map { .. }),
+            "{source}"
+        );
+    }
+    parse_ok("m match: [{#ok, #{\"h\" => #{\"s\" => s}}} -> s; _ -> 0]");
+    parse_ok("m match: [Result ok: #{\"h\" => #{\"s\" => s}} -> s; _ -> 0]");
+}
+
+/// The one error `source` gives, and its hint.
+#[track_caller]
+fn only_error(source: &str) -> (String, String) {
+    let (_, diags) = parse_with_diagnostics(source);
+    assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+    let hint = diags[0].hint.as_deref().unwrap_or_default();
+    (diags[0].message.to_string(), hint.to_string())
+}
+
+#[test]
+fn optional_key_in_or_around_a_nested_map_is_one_error() {
+    let (message, hint) = only_error("m match: [#{\"h\" => #{?\"s\" => s}} -> s; _ -> 0]");
+    assert_eq!(
+        message,
+        "optional keys are supported only in a top-level map pattern"
+    );
+    assert!(hint.contains("`match:` of its own"), "{hint}");
+
+    let (message, hint) = only_error("m match: [#{?\"h\" => #{\"s\" => s}} -> s; _ -> 0]");
+    assert_eq!(
+        message,
+        "an optional key must bind a variable or a type pattern, not a map pattern"
+    );
+    assert!(hint.contains("make the key required"), "{hint}");
+}
+
+#[test]
+fn other_patterns_as_a_map_value_are_one_error_in_an_arm() {
+    for value in [
+        "#(first | _)",
+        "#(a, b)",
+        "#[a, b]",
+        "{a, b}",
+        "Result ok: v",
+        "<<n:8>>",
+        "<<a:8, b:8>>",
+        "[a]",
+    ] {
+        for rest in ["", ", \"b\" => b"] {
+            let source = format!("m match: [#{{\"h\" => {value}{rest}}} -> 1; _ -> 0]");
+            let (message, hint) = only_error(&source);
+            assert_eq!(
+                message, "Map pattern value must be a variable, '_', a literal or a map pattern",
+                "{source}"
+            );
+            assert!(hint.contains("the arm's body"), "{source}: {hint}");
+        }
+    }
+}
+
+#[test]
+fn nested_map_in_a_destructuring_target_is_one_error() {
+    // As a literal that is converted, and (with an annotation, an optional
+    // key, a tuple or a list tail) by the pattern grammar.
+    for target in [
+        "#{\"h\" => #{\"s\" => s}}",
+        "#{#h => #{#s => #{#t => t}}, #b => b}",
+        "#{\"h\" => #{\"s\" => nil}}",
+        "#{\"h\" => #{\"s\" => s :: String}}",
+        "#{\"h\" => #{\"s\" => s}, \"b\" => b :: Integer}",
+        "#{\"h\" => #{?\"s\" => s}}",
+        "#{?\"h\" => #{\"s\" => s}}",
+        "{#ok, #{\"h\" => #{\"s\" => s}}}",
+        "#(#{\"h\" => #{\"s\" => s}} | t)",
+    ] {
+        let source = format!("{target} := v");
+        let (message, hint) = only_error(&source);
+        assert_eq!(
+            message, "a map pattern inside a map pattern is supported only in a `match:` arm",
+            "{source}"
+        );
+        assert!(hint.contains("second `:=`"), "{source}: {hint}");
+    }
+}
+
+#[test]
+fn other_patterns_as_a_map_value_in_a_destructuring_target_name_its_forms() {
+    let (message, _) = only_error("#{\"h\" => {a, b}, \"c\" => c :: Integer} := v");
+    assert_eq!(
+        message,
+        "Map pattern value must be a variable, '_' or 'x :: T'"
+    );
+}
+
+#[test]
+fn a_mistake_in_a_nested_map_is_reported_at_its_place() {
+    let source = "m match: [#{\"h\" => #{s => s}} -> s; _ -> 0]";
+    let (_, diags) = parse_with_diagnostics(source);
+    assert!(
+        diags[0].message.contains("did you mean '#s'"),
+        "got: {diags:?}"
+    );
+    assert_eq!(
+        diags[0].span.start() as usize,
+        source.find("s => s").unwrap()
+    );
+}
+
+#[test]
+fn deeply_nested_map_patterns_hit_the_nesting_limit_without_overflow() {
+    let depth = 5_000;
+    let source = format!(
+        "m match: [{}x{} -> 1; _ -> 0]",
+        "#{#k => ".repeat(depth),
+        "}".repeat(depth)
+    );
+    let (_, diags) = parse_with_diagnostics(&source);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("nesting is too deep")),
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn a_half_typed_map_value_does_not_swallow_what_follows() {
+    for value in [
+        "(a", "#(a, b", "[a", "((a", "^", "", "(a]", "#[(a, b]", "{a; b", "<<n",
+    ] {
+        for (open, close) in [("#{\"h\" => ", "}"), ("#{?\"h\" => h = ", "}")] {
+            // `(a}` ends at the `}`: the errors are on the line of the value,
+            // and the later arm and method are still there.
+            let source = format!(
+                "Object subclass: K\n\n  a: m =>\n    m match: [\n      {open}{value}{close} -> 1;\n      _ -> 0\n    ]\n\n  b => 7\n\n  c => 8\n"
+            );
+            let (module, diags) = parse_with_diagnostics(&source);
+            assert!(!diags.is_empty(), "{source}");
+            // A `]` left over may be the one of the `match:`, so the arm after
+            // it can be lost, but not the next method.
+            if !value.contains(']') {
+                let line_end = source.find(" -> 1;").unwrap() + " -> 1;".len();
+                for diag in &diags {
+                    assert!(
+                        (diag.span.start() as usize) < line_end,
+                        "{source}: {diag:?}"
+                    );
+                }
+            }
+            assert_eq!(module.classes[0].methods.len(), 3, "{source}");
+        }
+    }
+}
+
+#[test]
+fn default_on_a_nested_map_is_told_to_go() {
+    let (message, hint) = only_error("m match: [#{\"h\" => #{\"s\" => s} = 1} -> s; _ -> 0]");
+    assert_eq!(message, "only an optional key can have a default");
+    assert!(hint.contains("remove the default"), "{hint}");
+}
+
+#[test]
+fn a_missing_brace_before_a_guard_is_reported_as_that() {
+    // `x when:` is a variable and the arm's guard, not a constructor pattern.
+    let (module, diags) = parse_with_diagnostics("m match: [#{#a => x when: [x > 0] -> x; _ -> 0]");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].message, "Expected '}' to close map pattern");
+    assert!(matches!(first_map_value(&module), Pattern::Variable(_)));
+}

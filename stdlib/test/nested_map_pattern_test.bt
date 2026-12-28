@@ -1,0 +1,200 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A map pattern as the value of a required key in a `match:` arm (ADR 0173,
+// BT-7324). The scrutinees go through untyped or `Dictionary`-typed helpers so
+// the type checker does not see literal shapes.
+
+TestCase subclass: NestedMapPatternTest
+
+  // --- the pull request of the ADR: each part reads what it needs ---
+  headOf: pull :: Object -> String =>
+    pull match: [
+      #{"head" => #{"ref" => ref :: String, "repo" => #{"full_name" => name :: String}}} ->
+        "{name}:{ref}";
+      _ -> ""
+    ]
+
+  commitOf: pull :: Object -> String =>
+    pull match: [
+      #{"head" => #{"sha" => sha :: String}} -> sha;
+      _ -> ""
+    ]
+
+  pullWithHead: head :: Object -> Dictionary => #{"number" => 1, "head" => head}
+
+  testCompletePull =>
+    pull := self pullWithHead: #{
+      "ref" => "fix",
+      "sha" => "c1",
+      "repo" => #{"full_name" => "acme/app"}
+    }
+    self assert: (self headOf: pull) equals: "acme/app:fix"
+    self assert: (self commitOf: pull) equals: "c1"
+
+  testDeletedForkKeepsTheCommit =>
+    pull := self pullWithHead: #{"ref" => "fix", "sha" => "c1", "repo" => nil}
+    self assert: (self headOf: pull) equals: ""
+    self assert: (self commitOf: pull) equals: "c1"
+
+  testMissingParts =>
+    noRef := self pullWithHead: #{"sha" => "c1", "repo" => #{"full_name" => "acme/app"}}
+    self assert: (self headOf: noRef) equals: ""
+    self assert: (self commitOf: noRef) equals: "c1"
+    noSha := self pullWithHead: #{"ref" => "fix", "repo" => #{"full_name" => "acme/app"}}
+    self assert: (self headOf: noSha) equals: "acme/app:fix"
+    self assert: (self commitOf: noSha) equals: ""
+
+  testNilOrNoMapOnTheWayIsAMiss =>
+    #(nil, "text", 5, #(1), #[1], {1, 2}, #{}) do: [:head |
+      pull := self pullWithHead: head
+      self assert: (self headOf: pull) equals: ""
+      self assert: (self commitOf: pull) equals: ""
+    ]
+    #(nil, "text", #{}, #{"number" => 1})
+      do: [:pull | self assert: (self commitOf: pull) equals: ""]
+
+  // --- choosing by what is inside; a miss at any level tries the next arm ---
+  textOf: event :: Dictionary -> Object =>
+    event match: [
+      #{"raw" => #{"type" => "result", "result" => text :: String}} -> {#result, text};
+      #{
+        "raw" => #{
+          "method" => "done",
+          "params" => #{"item" => #{"type" => "message", "text" => text}}
+        }
+      } -> {#message, text};
+      #{"raw" => #{"method" => method}} -> {#method, method};
+      #{"raw" => #{}} -> #anyMap;
+      _ -> #none
+    ]
+
+  testChoosesByInnerValues =>
+    self
+      assert: (self textOf: #{"raw" => #{"type" => "result", "result" => "a"}})
+      equals: {#result, "a"}
+    item := #{"type" => "message", "text" => "b"}
+    self
+      assert: (self textOf: #{"raw" => #{"method" => "done", "params" => #{"item" => item}}})
+      equals: {#message, "b"}
+
+  testInnerMissReachesTheNextArm =>
+    item := #{"type" => "other", "text" => "b"}
+    self
+      assert: (self textOf: #{"raw" => #{"method" => "done", "params" => #{"item" => item}}})
+      equals: {#method, "done"}
+    self
+      assert: (self textOf: #{"raw" => #{"type" => "result", "result" => 5}})
+      equals: #anyMap
+    self
+      assert: (self textOf: #{"raw" => "text"})
+      equals: #none
+
+  // --- nil and booleans inside ---
+  forkOf: pull :: Dictionary -> Symbol =>
+    pull match: [
+      #{"head" => #{"repo" => nil}} -> #deleted;
+      #{"head" => #{"draft" => _ :: True}} -> #draft;
+      _ -> #present
+    ]
+
+  testNilAndBooleanInside =>
+    self assert: (self forkOf: #{"head" => #{"repo" => nil}}) equals: #deleted
+    self assert: (self forkOf: #{"head" => #{"repo" => 1, "draft" => true}}) equals: #draft
+    self assert: (self forkOf: #{"head" => #{"repo" => 1, "draft" => false}}) equals: #present
+    self assert: (self forkOf: #{"head" => #{"x" => 1}}) equals: #present
+
+  // --- the guard sees the inner variables ---
+  guarded: d :: Dictionary -> Object =>
+    d match: [
+      #{#a => #{#n => n :: Integer}, #limit => limit} when: [n > limit] -> #over;
+      #{#a => #{#n => n}} -> n;
+      _ -> #none
+    ]
+
+  testGuardOverInnerVariables =>
+    self assert: (self guarded: #{#a => #{#n => 5}, #limit => 3}) equals: #over
+    self assert: (self guarded: #{#a => #{#n => 2}, #limit => 3}) equals: 2
+    self assert: (self guarded: #{#a => #{#n => "x"}, #limit => 3}) equals: "x"
+
+  // --- beside an optional key every type test counts, wherever the key is ---
+  optionalBetween: d :: Dictionary -> Object =>
+    d match: [
+      #{
+        "a" => #{"n" => n :: Integer, "m" => #{"k" => k :: String, "j" => _ :: Symbol}},
+        ?"b" => b :: Integer = 0,
+        "c" => c :: Integer
+      } -> #(n, k, b, c);
+      _ -> #miss
+    ]
+
+  optionalFirst: d :: Dictionary -> Object =>
+    d match: [
+      #{
+        ?"b" => b :: Integer = 0,
+        "a" => #{"n" => n :: Integer, "m" => #{"k" => k :: String, "j" => _ :: Symbol}},
+        "c" => c :: Integer
+      } -> #(n, k, b, c);
+      _ -> #miss
+    ]
+
+  optionalLast: d :: Dictionary -> Object =>
+    d match: [
+      #{
+        "c" => c :: Integer,
+        "a" => #{"m" => #{"j" => _ :: Symbol, "k" => k :: String}, "n" => n :: Integer},
+        ?"b" => b :: Integer = 0
+      } -> #(n, k, b, c);
+      _ -> #miss
+    ]
+
+  allThree: d :: Dictionary -> List =>
+    #(self optionalBetween: d, self optionalFirst: d, self optionalLast: d)
+
+  n: n k: k j: j c: c -> Dictionary =>
+    #{"a" => #{"n" => n, "m" => #{"k" => k, "j" => j}}, "c" => c}
+
+  testOptionalKeyBesideNestedMapMatches =>
+    hit := #(1, "k", 0, 2)
+    self assert: (self allThree: (self n: 1 k: "k" j: #j c: 2)) equals: #(hit, hit, hit)
+    present := (self n: 1 k: "k" j: #j c: 2) at: "b" put: 7
+    self
+      assert: (self allThree: present)
+      equals: #(#(1, "k", 7, 2), #(1, "k", 7, 2), #(1, "k", 7, 2))
+
+  testNoTypeTestIsLostBesideAnOptionalKey =>
+    miss := #(#miss, #miss, #miss)
+    self assert: (self allThree: (self n: "1" k: "k" j: #j c: 2)) equals: miss
+    self assert: (self allThree: (self n: 1 k: 5 j: #j c: 2)) equals: miss
+    self assert: (self allThree: (self n: 1 k: "k" j: 5 c: 2)) equals: miss
+    self assert: (self allThree: (self n: 1 k: "k" j: #j c: "s")) equals: miss
+    self assert: (self allThree: ((self n: 1 k: "k" j: #j c: 2) at: "b" put: "s")) equals: miss
+
+  // --- a Value inside a map matches by its fields ---
+  xOf: d :: Dictionary -> Object =>
+    d match: [
+      #{#at => #{#from => from}, ?#name => name = "none"} -> {from, name};
+      _ -> #miss
+    ]
+
+  testNestedValueMatchesByItsFields =>
+    self assert: (self xOf: #{#at => (1 to: 3)}) equals: (self xOf: #{#at => #{#from => 1}})
+
+  // --- under a tuple and a Result ---
+  testInsideATupleAndAResult =>
+    pair := {#ok, #{"a" => #{"b" => 1}}}
+    self
+      assert: (pair match: [
+        {#ok, #{"a" => #{"b" => b :: Integer}}} -> b;
+        _ -> 0
+      ]
+      )
+      equals: 1
+    result := Result ok: #{"a" => #{"b" => 1}}
+    self
+      assert: (result match: [
+        Result ok: #{"a" => #{"b" => b}} -> b;
+        _ -> 0
+      ]
+      )
+      equals: 1

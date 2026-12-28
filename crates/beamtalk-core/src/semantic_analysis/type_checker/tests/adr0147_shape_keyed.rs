@@ -153,6 +153,31 @@ fn key_local_bound_to_a_singleton() {
     silent("  m: o :: #{#a => Integer} => k := #a. self takeInteger: (o at: k)");
 }
 
+/// ADR 0173: each nested map pattern is checked against the type at its place.
+#[test]
+fn nested_map_patterns_type_their_variables() {
+    let arm = |pattern: &str, body: &str| {
+        format!(
+            "  m: o :: #{{#h => #{{#ref => String}}, #n => Integer}} => o match: [{pattern} -> {body}; _ -> 0]"
+        )
+    };
+    expects(
+        &arm("#{#h => #{#ref => r}}", "self takeInteger: r"),
+        "got String",
+    );
+    silent(&arm(
+        "#{#h => #{#ref => r}, #n => n}",
+        "self takeInteger: n",
+    ));
+    expects(
+        &arm("#{#h => #{#reff => r}}", "r"),
+        "`#reff` is not a key of",
+    );
+    silent(
+        "  m: o :: Dictionary => o match: [#{\"h\" => #{\"ref\" => r :: Integer}} -> self takeInteger: r; _ -> 0]",
+    );
+}
+
 #[test]
 fn map_patterns_type_their_variables() {
     expects(
