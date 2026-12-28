@@ -28,7 +28,15 @@ interfaces_test_() ->
         fun a_method_from_a_protocol/1,
         fun an_unsaved_edit/1,
         fun a_new_class_in_a_folder/1,
-        fun a_new_class_with_the_old_name_of_another/1
+        fun a_new_class_with_the_old_name_of_another/1,
+        fun a_running_actor_finds_a_new_class/1,
+        fun new_and_changed_need_each_other/1,
+        fun a_new_subclass_of_a_changed_class/1,
+        fun new_subclasses_of_changed_classes/1,
+        fun a_new_class_with_an_error/1,
+        fun a_new_protocol_with_an_error/1,
+        fun a_new_subclass_with_an_error/1,
+        fun the_answer_keeps_its_order/1
     ],
     {setup, fun suite_setup/0, fun suite_teardown/1, [
         {foreach, fun case_setup/0, fun case_teardown/1, [
@@ -187,6 +195,7 @@ a_file_with_an_error(Ctx) ->
     write(Ctx, "Walk", "Object subclass: Walk\n  class go => 1\n"),
     write(Ctx, "Outcome", "Object subclass: Outcome\n  class make => 1\n"),
     write(Ctx, "Alone", "Object subclass: Alone\n  class make => 1\n"),
+    write(Ctx, "Caller", "Object subclass: Caller\n  class go => 1\n"),
     ?assertEqual({[], []}, sync(Ctx)),
     Outcome = fun(Body) ->
         write(Ctx, "Outcome", ["Object subclass: Outcome\n  class build => ", Body, "\n"])
@@ -194,6 +203,7 @@ a_file_with_an_error(Ctx) ->
     write(Ctx, "Walk", [
         "Object subclass: Walk\n  class go => Outcome build\n  class other => Renamed make\n"
     ]),
+    write(Ctx, "Caller", "Object subclass: Caller\n  class go => Outcome build\n"),
     Outcome("^missing"),
     write(Ctx, "Alone", "Object subclass: Renamed\n  class make => missing\n"),
     {Errors, []} = sync(Ctx),
@@ -208,7 +218,9 @@ a_file_with_an_error(Ctx) ->
         ])
     ),
     ?assertEqual(1, eval(Ctx, "Outcome make")),
-    ?assertEqual(does_not_understand, failure(Ctx, "Walk go")),
+    ?assertEqual(does_not_understand, failure(Ctx, "Caller go")),
+    %% It needs `Renamed`, which is new and has an error (BT-7303).
+    ?assertEqual(1, eval(Ctx, "Walk go")),
     Outcome("2"),
     write(Ctx, "Alone", "Object subclass: Renamed\n  class make => 3\n"),
     %% It warns that the file of `Alone` has no such class now.
@@ -313,6 +325,182 @@ a_new_class_with_the_old_name_of_another(Ctx) ->
     ?assertEqual(<<"new">>, eval(Ctx, "Aaa who")).
 
 %%% Helpers
+
+%% BT-7303: the class that the new code of a running actor needs is there before that code, also when
+%% the order of the files is another one.
+a_running_actor_finds_a_new_class(Ctx) ->
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", ticking("Zed new size")),
+    write(Ctx, "Zed", "typed Value subclass: Zed\n  field: size :: Integer = 1000\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+new_and_changed_need_each_other(Ctx) ->
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", [ticking("Zed size"), "  class big -> Integer => 1000\n"]),
+    write(Ctx, "Zed", "typed Object subclass: Zed\n  class size -> Integer => Aaa big\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% `Thing` has to be loaded before the new class, which has to be loaded before `Aaa`.
+a_new_subclass_of_a_changed_class(Ctx) ->
+    write(Ctx, "Thing", "typed Value subclass: Thing\n  size -> Integer => 1\n"),
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", ticking("Zed new size")),
+    write(Ctx, "Thing", "typed Value subclass: Thing\n  size -> Integer => 1000\n"),
+    write(Ctx, "Zed", "Thing subclass: Zed\n  other -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% Each changed class has a new subclass, and needs the new one of the next class. So it is loaded
+%% before its subclass, but after the next two. The order in which the file system lists them can't
+%% be right for all by chance.
+new_subclasses_of_changed_classes(Ctx) ->
+    Actor = start_ticking(Ctx),
+    New = fun(Name) -> [named(Ctx, Name), "New"] end,
+    With = fun(Name, Class) ->
+        write(Ctx, Name, Class),
+        write(Ctx, lists:flatten(New(Name)), [Name, " subclass: ", New(Name), "\n"])
+    end,
+    With("Aaa", ticking([New("Walk"), " size"])),
+    lists:foldl(
+        fun(Name, Size) ->
+            With(Name, ["Object subclass: ", Name, "\n  class size -> Integer => ", Size, "\n"]),
+            [New(Name), " size"]
+        end,
+        "1000",
+        ["Child", "Outcome", "Base", "Walk"]
+    ),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% `Aaa` needs `Zed` through another new class. What runs stays as it is, and the answer says why.
+a_new_class_with_an_error(Ctx) ->
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", ticking("Live size")),
+    write(Ctx, "Live", "typed Object subclass: Live\n  class size -> Integer => Zed new size\n"),
+    write(Ctx, "Zed", "typed Value subclass: Zed\n  size -> Integer => missing\n"),
+    {Errors, _} = sync(Ctx),
+    [_] = [E || #{<<"path">> := Path} = E <- Errors, contains(Path, named(Ctx, "Zed"))],
+    [Held] = [
+        M
+     || #{<<"path">> := Path, <<"message">> := M} <- Errors, contains(Path, named(Ctx, "Aaa"))
+    ],
+    ?assert(contains(Held, ["needs ", named(Ctx, "Zed")]), Held),
+    ?assertEqual(2, length(Errors)),
+    Ticks = ticks(Actor),
+    ok = until_ticked(Actor, Ticks + 2),
+    ?assert(ticks(Actor) < 1000),
+    write(Ctx, "Zed", "typed Value subclass: Zed\n  size -> Integer => 1000\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% Code can name a protocol as it does a class. The file that is left out has nothing to fix, although
+%% `Caller`, which is loaded, names its class.
+a_new_protocol_with_an_error(Ctx) ->
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", ticking("Zed requiredMethods size * 1000")),
+    write(Ctx, "Caller", "Object subclass: Caller\n  class go => Aaa\n"),
+    Zed = fun(Body) ->
+        write(Ctx, "Zed", [
+            "Protocol define: Zed\n  one -> Integer\n\n  odd -> Integer => ", Body, "\n"
+        ])
+    end,
+    Zed("missing"),
+    {Errors, _} = sync(Ctx),
+    [Held] = [
+        M
+     || #{<<"path">> := Path, <<"message">> := M} <- Errors, contains(Path, named(Ctx, "Aaa"))
+    ],
+    ?assert(contains(Held, ["needs ", named(Ctx, "Zed")]), Held),
+    ?assert(contains(Held, ["against the new version of ", named(Ctx, "Aaa")]), Held),
+    ?assertNot(contains(Held, "The old version"), Held),
+    Ticks = ticks(Actor),
+    ok = until_ticked(Actor, Ticks + 2),
+    ?assert(ticks(Actor) < 1000),
+    Zed("3"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% The changed superclass has to be loaded first, and refers to the new class. It can't be left out,
+%% so the answer names it.
+a_new_subclass_with_an_error(Ctx) ->
+    Thing = fun(Body) ->
+        write(Ctx, "Thing", ["Object subclass: Thing\n  class answer => ", Body, "\n"])
+    end,
+    Thing("1"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Thing("Zed one"),
+    Zed = fun(Body) ->
+        write(Ctx, "Zed", ["Thing subclass: Zed\n  class one => ", Body, "\n"])
+    end,
+    Zed("missing"),
+    {[#{<<"message">> := Message}], _} = sync(Ctx),
+    ?assert(
+        contains(Message, [named(Ctx, "Thing"), " is loaded and needs ", named(Ctx, "Zed")]),
+        Message
+    ),
+    Zed("2"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(2, eval(Ctx, "Thing answer")).
+
+%% What a person reads is in the order of the files, not in that of the loads.
+the_answer_keeps_its_order(#{project := Project, options := Options} = Ctx) ->
+    Text = fun(Name, Body) -> ["Object subclass: ", Name, "\n  class go => ", Body, "\n"] end,
+    write(Ctx, "Aaa", Text("Aaa", "1")),
+    write(Ctx, "Walk", Text("Walk", "1")),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Changed = ["Aaa", "Outcome", "Walk", "Zed"],
+    [write(Ctx, Name, Text(Name, [Name, " nope"])) || Name <- Changed],
+    {ok, #{classes := Classes, warnings := Warnings}} =
+        beamtalk_workspace_project_sync:sync_project(Project, Options),
+    #{files := Files} =
+        beamtalk_workspace_project_files:scan(filename:join(Project, "src"), ".bt"),
+    InOrder = [unicode:characters_to_binary(filename:basename(F, ".bt")) || #{path := F} <- Files],
+    ?assertEqual(4, length(Classes)),
+    ?assertEqual([C || C <- InOrder, lists:member(C, Classes)], Classes),
+    ?assertEqual(Classes, [C || W <- Warnings, C <- Classes, contains(W, [C, ".bt"])]).
+
+%% An actor that adds to its count every millisecond, and files that give a sync some length.
+start_ticking(Ctx) ->
+    write(Ctx, "Aaa", ticking("1")),
+    Others = fun(N) ->
+        [
+            write(Ctx, Name, ["Object subclass: ", Name, "\n  class go => ", N, "\n"])
+         || Name <- ["Base", "Child", "Outcome", "Walk"]
+        ]
+    end,
+    Others("1"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    #beamtalk_object{pid = Actor} = eval(Ctx, "Aaa spawn"),
+    Others("2"),
+    ok = until_ticked(Actor, 1),
+    Actor.
+
+ticking(Step) ->
+    [
+        "typed Server subclass: Aaa\n",
+        "  state: looks :: Integer = 0\n",
+        "  initialize -> Nil =>\n    self continueWith: #look\n    nil\n",
+        "  look -> Nil =>\n",
+        "    self.looks := self.looks + ",
+        Step,
+        "\n",
+        "    Timer send: #look to: self after: 1\n    nil\n",
+        "  handleInfo: _m :: Object -> Nil => self look\n"
+    ].
+
+%% White-box: the count is the actor's state, which it changes without being asked.
+ticks(Actor) ->
+    #{looks := Looks} = sys:get_state(Actor),
+    Looks.
+
+%% The actor must live.
+until_ticked(Actor, Count) ->
+    beamtalk_test_wait:until(fun() ->
+        ?assert(is_process_alive(Actor)),
+        ticks(Actor) >= Count
+    end).
 
 kind(object) -> "Object subclass: Thing\n  class answer => 7\n";
 kind(value) -> "Value subclass: Thing\n  field: n = 0\n";

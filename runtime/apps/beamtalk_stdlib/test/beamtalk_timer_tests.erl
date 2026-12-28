@@ -358,6 +358,358 @@ a_running_block_dies_with_the_caller_test() ->
     wait_for_exit(Runner, 1000).
 
 %%% ============================================================================
+%%% A block that fails is logged (BT-7290)
+%%% ============================================================================
+
+-define(RELOADED, beamtalk_timer_tests_reloaded).
+
+%% Load version `N` of a module with a block, as a reload of its class does. The
+%% third load drops the code of the first version.
+load_version(N) ->
+    ok = beamtalk_test_module:load(
+        ?RELOADED,
+        io_lib:format(
+            "-module(~ts).~n-export([block/1, run/1]).~n"
+            "run(Test) -> (block(Test))(), ok.~n"
+            "block(Test) -> fun() -> Test ! {running, ~b, self()}, "
+            "receive release -> Test ! {finished, ~b} end end.~n",
+            [?RELOADED, N, N]
+        )
+    ).
+
+reload_until_purged() ->
+    lists:foreach(fun load_version/1, [2, 3]).
+
+%% The next logged event whose text has `Text` in it.
+await_log(Text) ->
+    beamtalk_test_log:await(
+        fun(Event) -> string:find(log_text(Event), Text) =/= nomatch end, 1000
+    ).
+
+log_text(#{msg := {report, _}}) -> "";
+log_text(#{msg := {string, Text}}) -> unicode:characters_to_list(Text);
+log_text(#{msg := {Format, Args}}) -> lists:flatten(io_lib:format(Format, Args)).
+
+%% How often the errors with this reason had happened when each was logged.
+logged_failures(Events, Reason) ->
+    [N || #{meta := #{error := R, failures := N}} <- Events, R =:= Reason].
+
+after_do_logs_the_error_of_its_block_test() ->
+    beamtalk_test_log:with_capture(fun() ->
+        T = beamtalk_timer:'after'(1, fun() -> error(some_reason) end),
+        {ok, #{level := Level, meta := Meta} = Event} = await_log("after:do:"),
+        ?assertEqual(warning, Level),
+        ?assertMatch(
+            #{
+                error_class := error,
+                error := some_reason,
+                stacktrace := [{?MODULE, _, _, _} | _],
+                domain := [beamtalk, stdlib]
+            },
+            Meta
+        ),
+        ?assertNotEqual(nomatch, string:find(log_text(Event), "some_reason")),
+        wait_for_exit(maps:get(pid, T), 1000)
+    end).
+
+every_do_logs_an_error_and_goes_on_test() ->
+    Test = self(),
+    beamtalk_test_log:with_capture(fun() ->
+        T = beamtalk_timer:every(1, fun() ->
+            Test ! {tick_in, self()},
+            throw(some_reason)
+        end),
+        {ok, #{meta := Meta}} = await_log("every:do:"),
+        ?assertMatch(#{error_class := throw, error := some_reason, failures := 1}, Meta),
+        [?awaitMessage({tick_in, _}, 1000) || _ <- lists:seq(1, 3)],
+        ?assert(beamtalk_timer:'isActive'(T)),
+        ?assert(beamtalk_timer:cancel(T))
+    end).
+
+%% The 21st tick starts after the 20th was logged or not.
+every_do_does_not_flood_the_log_test() ->
+    Test = self(),
+    beamtalk_test_log:with_capture(fun() ->
+        T = beamtalk_timer:every(1, fun() ->
+            Tick = get_tick(),
+            Tick =:= 21 andalso hold(Test),
+            error(some_reason)
+        end),
+        ?awaitMessage({held, Runner}, 4000),
+        Events = beamtalk_test_log:drain(),
+        ?assertEqual([1, 2, 4, 8, 16], logged_failures(Events, some_reason)),
+        ?assertNotEqual(
+            nomatch, string:find(log_text(lists:last(Events)), "16 times so far")
+        ),
+        ?assert(beamtalk_timer:cancel(T)),
+        Runner ! release,
+        wait_for_exit(maps:get(pid, T), 1000)
+    end).
+
+%% A different error is not hidden by those before it.
+every_do_logs_a_new_error_at_once_test() ->
+    Test = self(),
+    beamtalk_test_log:with_capture(fun() ->
+        T = beamtalk_timer:every(1, fun() ->
+            case get_tick() of
+                Tick when Tick < 7 ->
+                    error(old_reason);
+                7 ->
+                    error(new_reason);
+                _ ->
+                    hold(Test)
+            end
+        end),
+        ?awaitMessage({held, Runner}, 4000),
+        Events = beamtalk_test_log:drain(),
+        ?assertEqual([1, 2, 4], logged_failures(Events, old_reason)),
+        ?assertEqual([1], logged_failures(Events, new_reason)),
+        ?assert(beamtalk_timer:cancel(T)),
+        Runner ! release,
+        wait_for_exit(maps:get(pid, T), 1000)
+    end).
+
+%% The number of this tick: every tick runs in the same process.
+get_tick() ->
+    Tick =
+        case get(tick) of
+            undefined -> 1;
+            N -> N + 1
+        end,
+    put(tick, Tick),
+    Tick.
+
+%% Stop at this tick until the test has looked at the log.
+hold(Test) ->
+    Test ! {held, self()},
+    gated_wait().
+
+gated_wait() ->
+    receive
+        release -> ok
+    end.
+
+an_error_with_a_secret_is_redacted_test() ->
+    ok = beamtalk_actor_redaction:install_crash_report_filter(),
+    ok = beamtalk_test_class:ensure_fixture_loaded('SecretApiKey', 'bt@secret_api_key'),
+    Marker = "timer-secret-marker",
+    Key = 'bt@secret_api_key':'new'(#{
+        owner => {beamtalk_string, <<"ann">>}, key => {beamtalk_string, list_to_binary(Marker)}
+    }),
+    beamtalk_test_log:with_capture(fun() ->
+        _ = beamtalk_timer:'after'(1, fun() -> error({refused, Key}) end),
+        {ok, #{meta := Meta} = Event} = await_log("after:do:"),
+        ?assertNotEqual(nomatch, string:find(log_text(Event), "refused")),
+        ?assertEqual(nomatch, string:find(log_text(Event), Marker)),
+        ?assertEqual(nomatch, string:find(io_lib:format("~tp", [Meta]), Marker))
+    end).
+
+%% A purge does not end a timer that waits, since holding a block is not running it. The
+%% call of the block fails.
+a_block_purged_while_the_timer_waits_is_logged_test_() ->
+    [
+        {atom_to_list(Kind), fun() -> purged_while_waiting(Kind, Load, Text) end}
+     || {Kind, Load, Text} <- [
+            {'after', fun reload_until_purged/0, "after:do:"},
+            {every, fun reload_until_purged/0, "every:do:"},
+            {'after', fun() -> beamtalk_test_module:unload(?RELOADED) end, "after:do:"}
+        ]
+    ].
+
+purged_while_waiting(Kind, Load, Selector) ->
+    load_version(1),
+    Test = self(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            %% Hold the timer, so that the loads are done before it fires.
+            T = beamtalk_timer:Kind(1000, ?RELOADED:block(Test)),
+            Pid = maps:get(pid, T),
+            Load(),
+            ?assert(is_process_alive(Pid)),
+            {ok, #{meta := Meta} = Event} = beamtalk_test_log:await(
+                fun(E) -> string:find(log_text(E), Selector) =/= nomatch end, 3000
+            ),
+            Text = log_text(Event),
+            %% The name was read before the code was gone.
+            ?assertNotEqual(nomatch, string:find(Text, "beamtalk_timer_tests_reloaded")),
+            ?assertNotEqual(nomatch, string:find(Text, "block/1")),
+            ?assertNotEqual(nomatch, string:find(Text, "no longer loaded")),
+            ?assertNotEqual(nomatch, string:find(Text, "a new block uses the current code")),
+            ?assertMatch(#{error_class := error, stacktrace := [_ | _]}, Meta),
+            ?assertEqual(Kind =:= every, beamtalk_timer:cancel(T))
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% An actor can keep a block, and set a timer with it after the code is gone. The VM has
+%% no name for such a block, and the caller has to survive the error.
+a_block_purged_before_the_timer_is_set_is_logged_test_() ->
+    [
+        {atom_to_list(Kind) ++ ", " ++ Case, fun() -> purged_before(Kind, Load) end}
+     || Kind <- ['after', every],
+        {Case, Load} <- [
+            {"class loaded again", fun reload_until_purged/0},
+            {"class removed", fun() -> beamtalk_test_module:unload(?RELOADED) end}
+        ]
+    ].
+
+purged_before(Kind, Load) ->
+    load_version(1),
+    Test = self(),
+    Block = ?RELOADED:block(Test),
+    Load(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            {Caller, CallerRef} = spawn_monitor(fun() ->
+                Test ! {timer, beamtalk_timer:Kind(1, Block)},
+                gated_wait()
+            end),
+            ?awaitMessage({timer, #{pid := Pid} = T}, 1000),
+            {ok, Event} = await_log(atom_to_list(Kind) ++ ":do:"),
+            Text = log_text(Event),
+            ?assertNotEqual(nomatch, string:find(Text, "a block of beamtalk_timer_tests_reloaded")),
+            ?assertNotEqual(nomatch, string:find(Text, "no longer loaded")),
+            case Kind of
+                every -> ?assert(beamtalk_timer:cancel(T));
+                'after' -> ok
+            end,
+            wait_for_exit(Pid, 1000),
+            Caller ! release,
+            ?awaitMessage({'DOWN', CallerRef, process, Caller, normal}, 1000)
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% A native function can throw or exit with a value, which is a tagged map as an exception is.
+every_do_goes_on_after_a_thrown_value_test_() ->
+    [
+        {atom_to_list(Class), fun() ->
+            Test = self(),
+            T = beamtalk_timer:every(1, fun() ->
+                Test ! {tick_of, Class},
+                erlang:raise(Class, beamtalk_duration:milliseconds(5), [])
+            end),
+            [?awaitMessage({tick_of, Class}, 1000) || _ <- lists:seq(1, 5)],
+            ?assert(beamtalk_timer:cancel(T))
+        end}
+     || Class <- [throw, exit, error]
+    ].
+
+%% The timer's block is fine, but it calls another one whose code is gone. To set the
+%% timer again would not help.
+a_stale_block_called_by_the_block_is_told_apart_test() ->
+    load_version(1),
+    Handler = ?RELOADED:block(self()),
+    reload_until_purged(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            _ = beamtalk_timer:'after'(1, fun() -> Handler() end),
+            {ok, Event} = await_log("after:do:"),
+            Text = log_text(Event),
+            ?assertNotEqual(nomatch, string:find(Text, "a block that it called")),
+            ?assertNotEqual(nomatch, string:find(Text, "Make that block again")),
+            ?assertEqual(nomatch, string:find(Text, "et the timer again"))
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% The block's own class is current, but it runs a method of one that is loaded again.
+a_block_killed_in_a_method_of_another_class_is_logged_test() ->
+    load_version(1),
+    Test = self(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            Caller = spawn(fun() ->
+                _ = beamtalk_timer:every(1, fun() -> ?RELOADED:run(Test) end),
+                gated_wait()
+            end),
+            ?awaitMessage({running, 1, _Runner}, 1000),
+            reload_until_purged(),
+            {ok, Event} = await_log("was ended"),
+            Text = log_text(Event),
+            ?assertNotEqual(
+                nomatch, string:find(Text, "runs a method of a class that was loaded again")
+            ),
+            ?assertNotEqual(nomatch, string:find(Text, "Set the timer again")),
+            wait_for_exit(Caller, 1000)
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% A purge kills a process that runs the block, and its `try` does not see that.
+a_block_killed_by_a_purge_is_logged_test() ->
+    load_version(1),
+    Test = self(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            {Caller, CallerRef} = spawn_monitor(fun() ->
+                Test ! {timer, beamtalk_timer:every(1, ?RELOADED:block(Test))},
+                gated_wait()
+            end),
+            ?awaitMessage({timer, T}, 1000),
+            ?awaitMessage({running, 1, Runner}, 1000),
+            reload_until_purged(),
+            {ok, #{level := Level, meta := Meta} = Event} = await_log("was ended"),
+            ?assertEqual(warning, Level),
+            ?assertMatch(#{exit_reason := killed, block_pid := Runner}, Meta),
+            Text = log_text(Event),
+            ?assertNotEqual(nomatch, string:find(Text, "every:do:")),
+            ?assertNotEqual(nomatch, string:find(Text, "its class was loaded again")),
+            ?assertNotEqual(nomatch, string:find(Text, "Set the timer again")),
+            %% The link to the caller works as before.
+            wait_for_exit(maps:get(pid, T), 1000),
+            ?awaitMessage({'DOWN', CallerRef, process, Caller, killed}, 1000)
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% One reload keeps the old version, so the block goes on.
+a_block_runs_after_one_reload_test() ->
+    load_version(1),
+    try
+        T = beamtalk_timer:'after'(50, ?RELOADED:block(self())),
+        load_version(2),
+        ?awaitMessage({running, 1, Runner}, 1000),
+        Runner ! release,
+        ?awaitMessage({finished, 1}, 1000),
+        wait_for_exit(maps:get(pid, T), 1000)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+a_block_process_ended_from_outside_is_logged_test() ->
+    Test = self(),
+    beamtalk_test_log:with_capture(fun() ->
+        Caller = spawn(fun() ->
+            _ = beamtalk_timer:every(60000, fun() -> ok end),
+            _ = beamtalk_timer:every(1, gated_block(Test)),
+            gated_wait()
+        end),
+        ?awaitMessage({running, Runner}, 1000),
+        exit(Runner, helper_crashed),
+        {ok, Event} = await_log("was ended"),
+        ?assertNotEqual(nomatch, string:find(log_text(Event), "helper_crashed")),
+        wait_for_exit(Caller, 1000)
+    end).
+
+%% A normal exit does not go through a link, also now that the timer traps exits.
+a_timer_goes_on_after_a_normal_exit_of_the_caller_test() ->
+    Test = self(),
+    Caller = spawn(fun() ->
+        T = beamtalk_timer:every(1, fun() -> Test ! {tick_in, self()} end),
+        Test ! {timer, T}
+    end),
+    ?awaitMessage({timer, T}, 1000),
+    wait_for_exit(Caller, 1000),
+    [?awaitMessage({tick_in, _}, 1000) || _ <- lists:seq(1, 20)],
+    ?assert(beamtalk_timer:cancel(T)).
+
+%%% ============================================================================
 %%% send:to:after: / send:to:every: — message timers (BT-4048)
 %%% ============================================================================
 

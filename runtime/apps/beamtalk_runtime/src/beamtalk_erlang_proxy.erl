@@ -1296,6 +1296,10 @@ when the spec proves the payload passes through unchanged. The
 `inline_result_samples` of `test/fixtures/ffi_passthrough_conformance.json`
 pin that inline path to this one; a change to the clauses below must keep the
 fixture and `inline_result_doc` in step.
+
+And to its `unchanged_result_doc` (BT-7296), which hands only a tuple, a list, `ok` or `error` to
+this function: every other value must come out as it went in.
+`bt7296_unchanged_matches_proxy_for_every_shape_test` checks that with the samples of the fixture.
 """.
 -spec coerce_ffi_result(atom(), term(), coercion_mode()) -> term().
 coerce_ffi_result(_Module, Result, _Mode) when

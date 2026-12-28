@@ -163,6 +163,61 @@ fn directive_defaults() {
     );
 }
 
+/// BT-7296: a class of the live image has the selectors that its source has, also
+/// those that its metadata names by a hash. A send in a source file has the full one,
+/// so the class seemed not to understand it.
+#[test]
+fn a_selector_too_long_for_an_atom_is_read_back_in_full() {
+    use eetf::{FixInteger, List};
+
+    let method = || {
+        Term::from(Map::from([
+            (atom("arity"), Term::from(FixInteger::from(1))),
+            (
+                atom("param_types"),
+                Term::from(List::from(vec![atom("Integer")])),
+            ),
+            (atom("return_type"), atom("Integer")),
+        ]))
+    };
+    let long = "aRatherLongPart:".repeat(20);
+    let meta = Map::from([
+        (atom("class"), atom("Wide")),
+        (atom("superclass"), atom("Object")),
+        (
+            atom("method_info"),
+            Term::from(Map::from([(atom("kw_01"), method())])),
+        ),
+        (
+            atom("class_method_info"),
+            Term::from(Map::from([
+                (atom("kw_02"), method()),
+                (atom("kw_03"), method()),
+            ])),
+        ),
+        (
+            atom("long_selectors"),
+            Term::from(Map::from([
+                (atom("kw_01"), binary(&long)),
+                (atom("kw_02"), binary(&format!("the{long}"))),
+            ])),
+        ),
+    ]);
+    let classes =
+        parse_class_hierarchy_from_term(&Term::from(Map::from([(atom("Wide"), Term::from(meta))])));
+    let selectors =
+        |methods: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo]| {
+            let mut names: Vec<_> = methods.iter().map(|m| m.selector.to_string()).collect();
+            names.sort();
+            names
+        };
+    assert_eq!(selectors(&classes[0].methods), std::slice::from_ref(&long));
+    assert_eq!(
+        selectors(&classes[0].class_methods),
+        ["kw_03".to_string(), format!("the{long}")]
+    );
+}
+
 /// ADR 0050 Phase 4: roundtrip — construct ETF `class_hierarchy` map, deserialize,
 /// verify `ClassInfo` fields match.
 #[test]

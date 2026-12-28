@@ -50,7 +50,9 @@ handle_term(<<"help">>, Params, _Msg, SessionPid) ->
     ],
     case Read of
         [{ok, Class}, {ok, undefined}, {ok, Selector}] when Class =/= undefined ->
-            answer(<<"help">>, fun() -> class_help(Class, Selector, SessionPid) end);
+            answer(<<"help">>, fun() ->
+                known_class(Class, fun() -> class_help(Class, Selector, SessionPid) end)
+            end);
         [{ok, undefined}, {ok, Module}, {ok, Selector}] when Module =/= undefined ->
             answer(<<"help">>, fun() -> erlang_help(Module, Selector) end);
         [{ok, _}, {ok, _}, {ok, _}] ->
@@ -145,6 +147,17 @@ answer(Op, Fun) ->
     case Result of
         {ok, Value} -> {ok, Value, <<>>, Warnings};
         {error, _} = Err -> Err
+    end.
+
+%% The op answers an unknown class as every other op does (BT-7298). The message's own error
+%% names no workspace, since `Beamtalk help:` also runs where there is none.
+-spec known_class(binary(), fun(() -> T)) -> T.
+known_class(Class, Help) ->
+    try
+        Help()
+    catch
+        error:#{error := #beamtalk_error{kind = class_not_found, class = 'Beamtalk'}} ->
+            beamtalk_error:raise(beamtalk_repl_errors:class_not_found(Class, repl))
     end.
 
 %% `Beamtalk help: Name` in a session also answers for the session's type

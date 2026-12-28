@@ -1179,8 +1179,16 @@ protocols_unknown_class_is_error_test() ->
         beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
         self()
     ),
+    assert_unknown_class(<<"__NoSuchBrowseClass__">>, Response).
+
+%% The common answer to an unknown class, without the name of the op (BT-7298).
+assert_unknown_class(Name, Response) ->
     Decoded = beamtalk_test_repl:assert_error_response(Response),
-    ?assertNotEqual(nomatch, binary:match(maps:get(<<"error">>, Decoded), <<"Unknown class">>)).
+    ?assertEqual(<<"class_not_found">>, maps:get(<<"error_kind">>, Decoded)),
+    ?assertEqual(
+        <<"Unknown class: ", Name/binary, "\nHint: Use Workspace classes to see loaded classes.">>,
+        maps:get(<<"error">>, Decoded)
+    ).
 
 method_source_missing_selector_is_error_test() ->
     %% Class resolves (registered in the fixture setup is not active here, so use
@@ -1998,7 +2006,7 @@ browse_tests(#{class_name := Class}) ->
                 beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
                 self()
             ),
-            _ = beamtalk_test_repl:assert_error_response(Response)
+            assert_unknown_class(<<"__bt3337_never_a_class__">>, Response)
         end},
         {"browse-categories: missing class is an argument error", fun() ->
             Response = beamtalk_repl_ops_browse:handle(
@@ -2035,7 +2043,7 @@ browse_tests(#{class_name := Class}) ->
                 beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
                 self()
             ),
-            _ = beamtalk_test_repl:assert_error_response(Response)
+            assert_unknown_class(<<"__bt3337_never_a_class__">>, Response)
         end},
         {"browse-method-source: missing selector is an argument error", fun() ->
             Response = beamtalk_repl_ops_browse:handle(
@@ -2053,7 +2061,7 @@ browse_tests(#{class_name := Class}) ->
                 beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
                 self()
             ),
-            _ = beamtalk_test_repl:assert_error_response(Response)
+            assert_unknown_class(<<"__bt3337_never_a_class__">>, Response)
         end},
         {"browse-class-definition: missing class is an argument error", fun() ->
             Response = beamtalk_repl_ops_browse:handle(

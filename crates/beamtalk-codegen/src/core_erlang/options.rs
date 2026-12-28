@@ -67,6 +67,8 @@ pub struct CodegenOptions {
     /// This survives workspace restarts and is the definitive source of truth
     /// for `Behaviour >> sourceFile`. Absent for stdlib and `ClassBuilder` classes.
     pub(in crate::core_erlang) source_path: Option<String>,
+    /// See [`Self::with_package_root`].
+    pub(in crate::core_erlang) package_root: Option<std::path::PathBuf>,
     /// Whether this module is being compiled in stdlib mode.
     ///
     /// When true, the generated `register_class/0` emits `stdlibMode => true` in
@@ -118,6 +120,7 @@ impl CodegenOptions {
             unsettled_classes: std::collections::HashSet::new(),
             unpinned_classes: std::collections::HashSet::new(),
             source_path: None,
+            package_root: None,
             stdlib_mode: false,
             package: std::sync::Arc::default(),
             codegen_diagnostics: None,
@@ -263,6 +266,16 @@ impl CodegenOptions {
     #[must_use]
     pub fn with_source_path_opt(mut self, path: Option<&str>) -> Self {
         self.source_path = path.map(String::from);
+        self
+    }
+
+    /// Sets the root of the package that the compiled source is in, `None` outside a
+    /// package. A method from a protocol (`uses:`) notes the protocol's file relative
+    /// to it, as that is the root the runtime resolves a module's paths against
+    /// (`beamtalk_source_path`).
+    #[must_use]
+    pub fn with_package_root(mut self, root: Option<std::path::PathBuf>) -> Self {
+        self.package_root = root;
         self
     }
 

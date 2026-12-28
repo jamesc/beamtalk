@@ -146,14 +146,11 @@ fn compile_run_body_with_lines(body: &str) -> String {
 }
 
 fn assert_direct(code: &str, module: &str, function: &str, mode: &str) {
-    // A plain direct call is `try call 'M':'F'(`; an inline `Result` (BT-4762)
-    // binds the raw result first: `try let <Raw> = call 'M':'F'(`.
-    let call = format!("call '{module}':'{function}'(");
-    let try_call = format!("try {call}");
-    let try_let = "try let _FfiRaw".to_string();
+    // Every form looks at what comes back, inside the `try`:
+    // `try let <Raw> = call 'M':'F'(`.
+    let call = format!("= call '{module}':'{function}'(");
     assert!(
-        code.contains(&try_call)
-            || (code.contains(&try_let) && code.contains(&format!("= {call}"))),
+        code.contains("try let _FfiRaw") && code.contains(&call),
         "expected a `try` around `{call}` in:\n{code}"
     );
     assert_has(
@@ -227,11 +224,42 @@ fn scalar_arg_scalar_result_is_direct() {
     // The argument is bound before the `try`, so a raise while evaluating it
     // is not translated.
     let bind = code.find("FfiArg");
-    let try_pos = code.find("try call 'erlang':'phash2'(_FfiArg");
+    let try_pos = code.find("try let _FfiRaw");
     assert!(
-        matches!((bind, try_pos), (Some(b), Some(t)) if b < t)
+        code.contains("= call 'erlang':'phash2'(_FfiArg")
+            && matches!((bind, try_pos), (Some(b), Some(t)) if b < t)
             && code[..try_pos.unwrap_or(0)].contains(" = _n@"),
         "argument bound before the try:\n{code}"
+    );
+}
+
+/// BT-7296: the module can have been replaced since its spec was read, so a value
+/// of a shape that the proxy may convert goes to the proxy's coercion, as it came
+/// back: the function isn't called again.
+#[test]
+fn a_result_that_the_spec_does_not_promise_is_coerced() {
+    let code = compile_run_body("Erlang erlang monotonic_time");
+    let raw = code
+        .split_once("try let <")
+        .or_else(|| code.split_once("try let "))
+        .map(|(_, rest)| rest.split([' ', '>']).next().unwrap_or_default())
+        .expect("a bound result");
+    let tests: Vec<_> = [
+        format!("call 'erlang':'is_tuple'({raw})"),
+        format!("call 'erlang':'is_list'({raw})"),
+        format!("call 'erlang':'=:='({raw}, 'ok')"),
+        format!("call 'erlang':'=:='({raw}, 'error')"),
+        format!("-> call 'beamtalk_erlang_proxy':'coerce_ffi_result'('erlang', {raw}, 'stock')"),
+        format!("<> when 'true' -> {raw}"),
+    ]
+    .into_iter()
+    .filter(|part| !code.contains(part))
+    .collect();
+    assert!(tests.is_empty(), "missing {tests:?} in:\n{code}");
+    assert_eq!(
+        code.matches("call 'erlang':'monotonic_time'(").count(),
+        1,
+        "{code}"
     );
 }
 
@@ -565,7 +593,7 @@ fn beamtalk_module_result_stays_on_proxy() {
 }
 
 /// BT-4851: `stdlib/test/call_node_line_test.bt`'s `inlineDirect:` relies on
-/// this exact send taking the BT-4485 direct `try call` form; if the proofs
+/// this exact send taking the BT-4485 direct form; if the proofs
 /// stop holding it silently falls back to the proxy and that `BUnit` case would
 /// no longer cover the direct path.
 #[test]

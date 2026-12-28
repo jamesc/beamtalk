@@ -1,0 +1,333 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.Conversation do
+  @moduledoc """
+  The one conversation with the agent (ADR 0169 Decision 2, BT-7277).
+
+  It belongs to the front and not to a browser tab: closing a tab does not stop the
+  agent, and every tab shows the same conversation. It is kept in memory only.
+  Stopping the front ends it, and the agent with it.
+
+  `snapshot/0` is all there is to show, `subscribe/0` sends `{:agent, snapshot}`
+  whenever that changes. A snapshot is a map:
+
+    * `:status`: `:idle`, `:running` or `:stopping`;
+    * `:mode`: `:ask` or `:auto` (`BtAttach.Agent.Permission`); a new conversation
+      starts in `:ask`;
+    * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
+      kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
+      tool, and `input` is all of what the tool would get;
+    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
+      `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
+      `:result`).
+  """
+
+  use GenServer
+
+  alias BtAttach.Agent.{Claude, Permission, Worker}
+
+  require Logger
+
+  @topic "agent:conversation"
+  # The oldest entries go first. Claude Code keeps the whole session itself.
+  @max_entries 500
+  @max_prompt 100_000
+
+  defstruct status: :idle,
+            entries: [],
+            next: 1,
+            session: nil,
+            worker: nil,
+            mode: :ask,
+            questions: [],
+            # The kinds the person allowed for the rest of this turn.
+            allowed: MapSet.new(),
+            opts: []
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+  end
+
+  @doc "Ask a question. One at a time: `{:error, :busy}` while the agent works."
+  @spec ask(GenServer.server(), String.t()) :: :ok | {:error, :busy | :empty | :too_long}
+  def ask(server \\ __MODULE__, prompt) when is_binary(prompt),
+    do: GenServer.call(server, {:ask, String.trim(prompt)})
+
+  @doc "Stop the agent and what it evaluates in the workspace."
+  @spec stop(GenServer.server()) :: :ok
+  def stop(server \\ __MODULE__), do: GenServer.call(server, :stop)
+
+  @doc """
+  Answer an open question: allow this one call, or everything of its kind for the rest
+  of the turn, or say no, with a sentence for the agent or without.
+  """
+  @spec answer(GenServer.server(), String.t(), :once | :kind | {:no, String.t() | nil}) ::
+          :ok | {:error, :gone}
+  def answer(server \\ __MODULE__, id, answer), do: GenServer.call(server, {:answer, id, answer})
+
+  @doc """
+  Change the mode, also in the middle of a turn. `:auto` allows what is being asked, and
+  `:ask` holds from the next call on.
+  """
+  @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
+  def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
+    do: GenServer.call(server, {:set_mode, mode})
+
+  @doc "Forget the conversation; the next question starts another one."
+  @spec clear(GenServer.server()) :: :ok | {:error, :busy}
+  def clear(server \\ __MODULE__), do: GenServer.call(server, :clear)
+
+  @spec snapshot(GenServer.server()) :: %{
+          status: atom(),
+          mode: Permission.mode(),
+          questions: [map()],
+          entries: [map()]
+        }
+  def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
+
+  def subscribe, do: Phoenix.PubSub.subscribe(BtAttach.PubSub, @topic)
+
+  @impl true
+  def init(opts) do
+    # So that `terminate/2` runs when the front stops.
+    Process.flag(:trap_exit, true)
+    {:ok, %__MODULE__{opts: opts}}
+  end
+
+  @impl true
+  def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
+
+  def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
+
+  def handle_call({:ask, prompt}, _from, state) when byte_size(prompt) > @max_prompt,
+    do: {:reply, {:error, :too_long}, state}
+
+  def handle_call({:ask, prompt}, _from, %{status: :idle} = state) do
+    state = add(state, %{kind: :question, text: prompt})
+
+    worker =
+      case state.worker do
+        nil ->
+          Worker.start(prompt, state.session, state.opts)
+
+        {pid, _ref, _guard} = worker ->
+          Worker.ask(pid, prompt)
+          worker
+      end
+
+    {:reply, :ok, publish(%{state | status: :running, worker: worker, allowed: MapSet.new()})}
+  end
+
+  def handle_call({:ask, _prompt}, _from, state), do: {:reply, {:error, :busy}, state}
+
+  def handle_call(:stop, _from, %{status: :running, worker: {_pid, _ref, guard}} = state) do
+    Worker.stop(guard)
+    {:reply, :ok, publish(%{state | status: :stopping, questions: []})}
+  end
+
+  def handle_call(:stop, _from, state), do: {:reply, :ok, state}
+
+  def handle_call(:clear, _from, %{status: :idle} = state) do
+    end_worker(state.worker)
+    {:reply, :ok, publish(%__MODULE__{opts: state.opts, next: state.next})}
+  end
+
+  def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
+
+  # From the worker, which waits for the reply.
+  def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
+      when state.status == :running do
+    case Permission.decide(request, state.mode, state.allowed, reading) do
+      {:ask, kind} ->
+        question =
+          request["tool_name"]
+          |> Claude.step(request["tool_input"])
+          |> Map.merge(%{id: request["request_id"], kind: kind, input: request["tool_input"]})
+
+        {:reply, :wait, publish(%{state | questions: state.questions ++ [question]})}
+
+      answer ->
+        {:reply, answer, state}
+    end
+  end
+
+  def handle_call({:may, _pid, _request, _reading}, _from, state),
+    do: {:reply, {:deny, "The agent was stopped."}, state}
+
+  # From a worker that nobody asked anything for a while. If a question went to it in the
+  # meantime, it has to stay.
+  def handle_call({:retire, pid}, _from, %{status: :idle, worker: {pid, ref, _}} = state) do
+    Process.demonitor(ref, [:flush])
+    {:reply, :ok, %{state | worker: nil}}
+  end
+
+  def handle_call({:retire, _pid}, _from, state), do: {:reply, :busy, state}
+
+  def handle_call({:answer, id, answer}, _from, state) do
+    case {Enum.find(state.questions, &(&1.id == id)), answer} do
+      {nil, _} ->
+        {:reply, {:error, :gone}, state}
+
+      {question, :kind} ->
+        state = %{state | allowed: MapSet.put(state.allowed, question.kind)}
+        {:reply, :ok, publish(settle(state, &(&1.kind == question.kind), :allow))}
+
+      {_, :once} ->
+        {:reply, :ok, publish(settle(state, &(&1.id == id), :allow))}
+
+      {_, {:no, sentence}} ->
+        no = {:deny, Permission.refusal(sentence)}
+        {:reply, :ok, publish(settle(state, &(&1.id == id), no))}
+    end
+  end
+
+  def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
+
+  def handle_call({:set_mode, :ask}, _from, state),
+    do: {:reply, :ok, publish(%{state | mode: :ask})}
+
+  def handle_call({:set_mode, :auto}, _from, state) do
+    text = "Auto: the agent can now run any command as you, and nobody asks you first."
+    state = add(%{state | mode: :auto}, %{kind: :note, text: text})
+    {:reply, :ok, publish(settle(state, fn _ -> true end, :allow))}
+  end
+
+  @impl true
+  def handle_info({:agent_message, pid, message}, %{worker: {pid, _, _}} = state) do
+    state = if id = message["session_id"], do: %{state | session: id}, else: state
+
+    case Claude.entries(message) do
+      [] -> {:noreply, state}
+      entries -> {:noreply, entries |> Enum.reduce(state, &take/2) |> publish()}
+    end
+  end
+
+  def handle_info({:agent_withdrew, pid, id}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
+
+  def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, %{state | session: nil}}
+
+  def handle_info({:agent_turn, pid, how}, %{worker: {pid, _, _}, status: :running} = state) do
+    state = finish_steps(state)
+
+    state =
+      case how do
+        :ok -> state
+        {:error, sentence} -> add(state, %{kind: :error, text: sentence})
+      end
+
+    {:noreply, publish(%{state | status: :idle})}
+  end
+
+  def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
+    Process.demonitor(ref, [:flush])
+    state = add(finish_steps(%{s | worker: nil}), %{kind: :error, text: sentence})
+    {:noreply, publish(%{state | status: :idle})}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{worker: {_, ref, _}} = state) do
+    state = finish_steps(%{state | worker: nil})
+
+    state =
+      case state.status do
+        :idle ->
+          state
+
+        :stopping ->
+          add(state, %{
+            kind: :note,
+            text: "Stopped. What the agent changed until then is under Changes."
+          })
+
+        :running ->
+          Logger.error("The agent's process ended: #{inspect(reason)}")
+
+          add(state, %{
+            kind: :error,
+            text: "The agent ended unexpectedly. Ask again to start it anew."
+          })
+      end
+
+    {:noreply, publish(%{state | status: :idle})}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, state), do: end_worker(state.worker)
+
+  # Wait for the guard: it is done when the agent's process group is gone.
+  defp end_worker(nil), do: :ok
+
+  defp end_worker({_pid, ref, guard}) do
+    Process.demonitor(ref, [:flush])
+    guard_ref = Process.monitor(guard)
+    Worker.stop(guard)
+
+    receive do
+      {:DOWN, ^guard_ref, :process, _, _} -> :ok
+    after
+      4_000 -> :ok
+    end
+  end
+
+  defp take({:text, text}, state), do: add(state, %{kind: :text, text: text})
+
+  defp take({:step, id, step}, state),
+    do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
+
+  defp take({:step_done, id, how, result}, state) do
+    how = if how == :failed and Permission.refused?(result), do: :refused, else: how
+    update_steps(state, &(&1.use == id), &%{&1 | state: how, result: result})
+  end
+
+  # A step whose end was not reported: the agent was stopped or failed in it. Its
+  # question is gone, too.
+  defp finish_steps(state) do
+    %{state | questions: []}
+    |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
+  end
+
+  # Give `answer` to the open questions that `match?`.
+  defp settle(state, match?, answer) do
+    {settled, open} = Enum.split_with(state.questions, match?)
+
+    for question <- settled,
+        {pid, _, _} = state.worker,
+        do: Worker.answer(pid, question.id, answer)
+
+    %{state | questions: open}
+  end
+
+  defp update_steps(state, match?, change) do
+    entries =
+      Enum.map(state.entries, fn entry ->
+        if entry.kind == :step and match?.(entry), do: change.(entry), else: entry
+      end)
+
+    %{state | entries: entries}
+  end
+
+  defp add(state, entry) do
+    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    %{state | entries: entries, next: state.next + 1}
+  end
+
+  defp view(state) do
+    %{
+      status: state.status,
+      mode: state.mode,
+      questions: state.questions,
+      entries: Enum.reverse(state.entries)
+    }
+  end
+
+  defp publish(state) do
+    if Process.whereis(BtAttach.PubSub),
+      do: Phoenix.PubSub.local_broadcast(BtAttach.PubSub, @topic, {:agent, view(state)})
+
+    state
+  end
+end

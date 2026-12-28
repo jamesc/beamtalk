@@ -57,6 +57,23 @@ started (all further ticks of a repeating timer). `false` means there was
 nothing left to stop: a one-shot had already fired, or the timer had ended or
 was already cancelled.
 
+## A block that fails (BT-7290)
+
+An error in a block is logged as a warning, and an `every:do:` timer goes on. A
+block that fails at every tick is logged the 1st, 2nd, 4th, 8th time and so on
+(`beamtalk_callback_log:tally/4`), so it cannot flood the log.
+
+A reload of the block's class has two effects, and neither stops the load:
+
+- **The timer waits.** Its processes hold the block but do not run it, so a purge
+  of the old code does not end them. The call of the block then fails, inside the
+  `try` in `run_block/3`, which logs it.
+- **The block runs.** A purge kills the block's process, which no `try` sees. The
+  timer process monitors it and logs its end (`block_ended/3`). It then exits with the
+  same reason, so the caller gets the exit signal as before. To live long enough for
+  that, the timer process traps exits, and passes on any other exit signal
+  as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/4`).
+
 ## FFI Shims
 
 `beamtalk_erlang_proxy:native_call` names the Erlang function with
@@ -78,6 +95,7 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 -endif.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 %% Largest delay `erlang:send_after/3` and `receive ... after` accept.
 -define(MAX_TIMEOUT_MS, 4294967295).
@@ -316,7 +334,7 @@ resolve_dest(Selector, _Other) ->
 %% One-shot message timer for a remote target (send_after/3 is local-only).
 -spec send_once(non_neg_integer(), pid() | {atom(), node()}, term()) -> ok.
 send_once(Ms, Dest, Msg) ->
-    wait_or_cancel(Ms, undefined, fun() ->
+    wait_or_cancel(Ms, no_target(), fun() ->
         Dest ! Msg,
         ok
     end).
@@ -329,7 +347,7 @@ send_once(Ms, Dest, Msg) ->
 ) -> ok.
 send_loop(Ms, Dest, Msg, Mon, Next) ->
     Wait = max(0, Next - erlang:monotonic_time(millisecond)),
-    wait_or_cancel(Wait, Mon, fun() ->
+    wait_or_cancel(Wait, {none, Mon, fun(_Reason) -> ok end}, fun() ->
         %% badarg only if a registered name vanished just before this send
         (try
             Dest ! Msg
@@ -361,43 +379,83 @@ ask(Pid, Question) ->
             false
     end.
 
-%% The wait every timer process shares: answer `ask/2`, stop on a cancel or,
-%% when `Mon` is a monitor reference, on its target's `'DOWN'`; otherwise run
-%% `OnTimeout` after `Ms`.
--spec wait_or_cancel(non_neg_integer(), reference() | undefined, fun(() -> ok)) -> ok.
-wait_or_cancel(Ms, Mon, OnTimeout) ->
+%% What a timer process watches while it waits, and what to do when that ends.
+-type watched() :: {pid() | none, reference() | none, fun((Reason :: term()) -> ok)}.
+
+-spec no_target() -> watched().
+no_target() ->
+    {none, none, fun(_Reason) -> ok end}.
+
+%% The wait every timer process shares: answer `ask/2`, stop on a cancel or on the
+%% `'DOWN'` of what it watches; otherwise run `OnTimeout` after `Ms`. The `'EXIT'`
+%% clauses are for a block timer, which traps exits.
+-spec wait_or_cancel(non_neg_integer(), watched(), fun(() -> ok)) -> ok.
+wait_or_cancel(Ms, {Watched, Mon, OnDown} = Target, OnTimeout) ->
     Started = erlang:monotonic_time(millisecond),
+    Again = fun() ->
+        Waited = erlang:monotonic_time(millisecond) - Started,
+        wait_or_cancel(max(0, Ms - Waited), Target, OnTimeout)
+    end,
     receive
         {cancel, From, Ref} ->
             From ! {Ref, true},
             ok;
         {is_active, From, Ref} ->
             From ! {Ref, true},
-            Waited = erlang:monotonic_time(millisecond) - Started,
-            wait_or_cancel(max(0, Ms - Waited), Mon, OnTimeout);
-        {'DOWN', Mon, process, _, _} ->
-            ok
+            Again();
+        {'DOWN', Mon, process, _, Reason} ->
+            OnDown(Reason);
+        {'EXIT', From, Reason} ->
+            ok = pass_on_exit(From, Reason, Watched),
+            Again()
     after Ms ->
         OnTimeout()
     end.
+
+%% What an exit signal does to a process that does not trap exits. That of the
+%% block's own process is left to its `'DOWN'`, which comes too.
+-spec pass_on_exit(pid(), term(), pid() | none) -> ok.
+pass_on_exit(Watched, _Reason, Watched) -> ok;
+pass_on_exit(_From, normal, _Watched) -> ok;
+pass_on_exit(_From, Reason, _Watched) -> exit(Reason).
+
+%% A block timer's block, and what a log line calls it. The name is read when the
+%% timer is set: once the block's code is purged, the VM no longer knows it. It is `[]`
+%% if that has happened already, to a block that an actor kept for example.
+-record(block, {
+    timer :: once | repeat,
+    function :: function(),
+    mfa :: {module(), atom() | [], arity()}
+}).
 
 %% Start the process of an `after:do:` (`once`) or `every:do:` (`repeat`) timer,
 %% linked to the caller. BT-5842: `Block` runs for the session author that set
 %% the timer, so that is captured here, in the caller.
 -spec start_block_timer(non_neg_integer(), once | repeat, function()) -> pid().
-start_block_timer(Ms, Mode, Block) ->
+start_block_timer(Ms, Mode, Function) ->
+    [{module, Module}, {name, Name}, {arity, Arity}] =
+        [erlang:fun_info(Function, Item) || Item <- [module, name, arity]],
+    Block = #block{timer = Mode, function = Function, mfa = {Module, Name, Arity}},
     RunnerFun = beamtalk_refactor_support:with_session_author(fun() -> block_runner(Block) end),
-    spawn_link(fun() -> block_timer(Ms, Mode, RunnerFun, undefined) end).
+    spawn_link(fun() ->
+        _ = process_flag(trap_exit, true),
+        block_timer(Ms, Block, RunnerFun, undefined)
+    end).
 
 -spec block_timer(
-    non_neg_integer(), once | repeat, fun(() -> ok), {pid(), reference()} | undefined
+    non_neg_integer(), #block{}, fun(() -> ok), {pid(), reference()} | undefined
 ) -> ok.
-block_timer(Ms, Mode, RunnerFun, Runner0) ->
-    wait_or_cancel(Ms, undefined, fun() ->
+block_timer(Ms, Block, RunnerFun, Runner0) ->
+    Watched =
+        case Runner0 of
+            undefined -> no_target();
+            {Pid0, Mon0} -> {Pid0, Mon0, fun(Reason) -> block_ended(Block, Pid0, Reason) end}
+        end,
+    wait_or_cancel(Ms, Watched, fun() ->
         {Pid, Mon} = Runner = ensure_runner(Runner0, RunnerFun),
         Pid ! {run_block, self()},
-        case await_block(Pid, Mon, Mode, false) of
-            next -> block_timer(Ms, Mode, RunnerFun, Runner);
+        case await_block(Pid, Mon, Block, false) of
+            next -> block_timer(Ms, Block, RunnerFun, Runner);
             stop -> ok
         end
     end).
@@ -409,8 +467,8 @@ ensure_runner(Runner, _RunnerFun) -> Runner.
 %% Answer `ask/2` while the block runs. A one-shot has fired, so it cannot be
 %% cancelled any more; cancelling a repeating timer stops its further ticks.
 %% `stop` when there is no further tick to wait for.
--spec await_block(pid(), reference(), once | repeat, boolean()) -> next | stop.
-await_block(Pid, Mon, Mode, Cancelled) ->
+-spec await_block(pid(), reference(), #block{}, boolean()) -> next | stop.
+await_block(Pid, Mon, #block{timer = Mode} = Block, Cancelled) ->
     receive
         {block_done, Pid} when Mode =:= repeat, not Cancelled ->
             next;
@@ -419,45 +477,146 @@ await_block(Pid, Mon, Mode, Cancelled) ->
         {cancel, From, Ref} ->
             Stopped = Mode =:= repeat andalso not Cancelled,
             From ! {Ref, Stopped},
-            await_block(Pid, Mon, Mode, Cancelled orelse Stopped);
+            await_block(Pid, Mon, Block, Cancelled orelse Stopped);
         {is_active, From, Ref} ->
             From ! {Ref, not Cancelled},
-            await_block(Pid, Mon, Mode, Cancelled);
-        {'DOWN', Mon, process, Pid, _Reason} ->
-            %% The block ended its own process. An abnormal reason also takes
-            %% this one down through the link.
-            stop
+            await_block(Pid, Mon, Block, Cancelled);
+        {'DOWN', Mon, process, Pid, Reason} ->
+            ok = block_ended(Block, Pid, Reason),
+            stop;
+        {'EXIT', From, Reason} ->
+            ok = pass_on_exit(From, Reason, Pid),
+            await_block(Pid, Mon, Block, Cancelled)
+    end.
+
+%% The process of the block ended under it: killed because a load replaced the code it
+%% ran, or by an exit signal, of a process that the block linked to for example. An
+%% abnormal reason takes the timer process down too, and through its link the caller.
+-spec block_ended(#block{}, pid(), term()) -> ok.
+block_ended(#block{function = Function} = Block, Pid, Reason) ->
+    ?LOG_WARNING(
+        "The process of ~ts was ended: ~ts",
+        [
+            describe(Block),
+            case Reason =:= killed andalso beamtalk_callback_log:is_replaced(Function) of
+                false when Reason =:= killed ->
+                    %% Nothing tells who killed it, so this names the likely cause.
+                    [
+                        <<
+                            "killed. A reload does that to a block that runs a method of a class "
+                            "that was loaded again, since only the last two versions of a class "
+                            "are kept. The timer has ended. "
+                        >>,
+                        advice(once)
+                    ];
+                true ->
+                    [
+                        <<
+                            "it still ran the block when its class was loaded again. Only the "
+                            "last two versions of a class are kept, and a process that runs an "
+                            "older one is killed. "
+                        >>,
+                        advice(once)
+                    ];
+                false ->
+                    [beamtalk_error:term_text(Reason), <<". The timer has ended.">>]
+            end
+        ],
+        #{domain => [beamtalk, stdlib], exit_reason => Reason, block_pid => Pid}
+    ),
+    case Reason of
+        normal -> ok;
+        _ -> exit(Reason)
     end.
 
 %% The process a timer's block runs in: the same one for every tick. It ends
 %% with its timer process, however that ends. The link does not do that for a
 %% normal exit, so it monitors the timer while it waits for the next tick, and
 %% only then: a block can empty its own mailbox.
--spec block_runner(function()) -> ok.
+-spec block_runner(#block{}) -> ok.
 block_runner(Block) ->
     receive
-        {run_block, Timer} -> run_ticks(Block, Timer)
+        {run_block, Timer} -> run_ticks(Block, Timer, #{})
     end.
 
--spec run_ticks(function(), pid()) -> ok.
-run_ticks(Block, Timer) ->
-    run_block(Block),
+-spec run_ticks(#block{}, pid(), beamtalk_callback_log:tally() | #{}) -> ok.
+run_ticks(Block, Timer, Failures0) ->
+    Failures = run_block(Block, Timer, Failures0),
     Timer ! {block_done, self()},
     Mon = erlang:monitor(process, Timer),
     receive
         {run_block, Timer} ->
             erlang:demonitor(Mon, [flush]),
-            run_ticks(Block, Timer);
+            run_ticks(Block, Timer, Failures);
         {'DOWN', Mon, process, Timer, _Reason} ->
             ok
     end.
 
-%% A timer block's own failure never kills the timer.
--spec run_block(function()) -> ok.
-run_block(Block) ->
+%% A timer block's own failure never kills the timer. It is logged: nobody else
+%% hears of it.
+-spec run_block(#block{}, pid(), beamtalk_callback_log:tally() | #{}) ->
+    beamtalk_callback_log:tally() | #{}.
+run_block(#block{function = Function} = Block, Timer, Failures0) ->
     try
-        Block(),
-        ok
+        Function(),
+        Failures0
     catch
-        _:_ -> ok
+        Class:Reason:Stack ->
+            {Verdict, Count, Failures} =
+                beamtalk_callback_log:tally(Class, Reason, Stack, Failures0),
+            case Verdict of
+                quiet ->
+                    ok;
+                log ->
+                    beamtalk_callback_log:warn(describe(Block), Class, Reason, Stack, #{
+                        domain => [beamtalk, stdlib],
+                        callback => Function,
+                        advice => advice(Block#block.timer),
+                        failures => Count,
+                        meta => #{timer_pid => Timer}
+                    })
+            end,
+            Failures
     end.
+
+-spec describe(#block{}) -> iodata().
+describe(#block{timer = Mode, mfa = {Module, Name, _Arity} = Mfa}) ->
+    Selector =
+        case Mode of
+            once -> <<"after:do:">>;
+            repeat -> <<"every:do:">>
+        end,
+    [
+        <<"The block of a Timer ">>,
+        Selector,
+        <<" (">>,
+        case Name of
+            [] -> [<<"a block of ">>, owner(Module)];
+            _ -> beamtalk_stack_frame:render_mfa(Mfa)
+        end,
+        <<")">>
+    ].
+
+%% The class of a module, or the module if it has none (any more).
+-spec owner(module()) -> binary().
+owner(Module) ->
+    case beamtalk_class_registry:class_name_for_module(Module) of
+        {ok, Class} -> atom_to_binary(Class, utf8);
+        not_found -> atom_to_binary(Module, utf8)
+    end.
+
+%% What to do about a block that a reload made useless: `repeat` for a timer that
+%% goes on, `once` for one that has ended.
+-spec advice(once | repeat) -> binary().
+advice(repeat) ->
+    <<"Cancel this timer and set it again: ", (why_again())/binary>>;
+advice(once) ->
+    <<"Set the timer again: ", (why_again())/binary>>.
+
+-spec why_again() -> binary().
+why_again() ->
+    <<
+        "a new block uses the current code. A timer that sends a message "
+        "(`Timer send:to:after:` or `send:to:every:`) holds no block, so a reload does not "
+        "affect it."
+    >>.

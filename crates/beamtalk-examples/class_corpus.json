@@ -9676,7 +9676,7 @@
   {
     "name": "Timer",
     "superclass": "Object",
-    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:` — the shape for periodic work.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"hello\"]  // fire once after 10s\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
+    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:` — the shape for periodic work.\n\nAn error in the block of a block timer has no caller to go to, so it is\nlogged as a warning, with the error and its stack trace. `every:do:` goes\non; if its block keeps failing, the 1st, 2nd, 4th, 8th time and so on is\nlogged, with the count.\n\nA block belongs to the version of the class that made it, and the last two\nversions of a class are kept. After its class was loaded again twice, or\nremoved, the block can't run any more: the timer logs that instead. If the\nblock is running at that moment, its process is killed, and with it the\ntimer and the process that set it. The same happens if the block is inside\na method of another class whose version is dropped. Set the timer again\nafter a reload, or use a message timer, which holds no block.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"hello\"]  // fire once after 10s\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
     "methods": [
       "cancel",
       "isActive",
@@ -9706,13 +9706,13 @@
       {
         "selector": "after:do:",
         "signature": "after: ms do: block",
-        "doc": "Evaluate `block` once after `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ndelay raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 100 do: [Transcript showCr: \"fired\"]\nt class    // => Timer\nt2 := Timer after: (Duration seconds: 10) do: [Transcript showCr: \"fired\"]\nt2 cancel  // => true\n```",
+        "doc": "Evaluate `block` once after `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ndelay raises a `type_error`. An error in `block` is logged as a warning.\n\n## Examples\n```beamtalk\nt := Timer after: 100 do: [Transcript showCr: \"fired\"]\nt class    // => Timer\nt2 := Timer after: (Duration seconds: 10) do: [Transcript showCr: \"fired\"]\nt2 cancel  // => true\n```",
         "class_side": true
       },
       {
         "selector": "every:do:",
         "signature": "every: ms do: block",
-        "doc": "Evaluate `block` every `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ninterval raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer every: 100 do: [Transcript showCr: \"tick\"]\nt class    // => Timer\nt cancel   // => true\n```",
+        "doc": "Evaluate `block` every `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ninterval raises a `type_error`. An error in `block` is logged as a\nwarning, and the timer goes on.\n\n## Examples\n```beamtalk\nt := Timer every: 100 do: [Transcript showCr: \"tick\"]\nt class    // => Timer\nt cancel   // => true\n```",
         "class_side": true
       },
       {

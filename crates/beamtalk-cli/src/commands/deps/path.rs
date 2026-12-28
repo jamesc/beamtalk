@@ -652,7 +652,7 @@ pub(crate) fn write_source_root_marker(ebin_path: &Utf8Path, dep_root: &Utf8Path
     let ebin = beamtalk_core::paths::canonicalize(ebin_path.as_std_path())
         .unwrap_or_else(|_| ebin_path.as_std_path().to_path_buf());
     let mut contents = Vec::new();
-    if let Some(rel) = relative_to_dir(&root, &ebin) {
+    if let Some(rel) = beamtalk_core::paths::relative_to_dir(&root, &ebin) {
         contents.extend_from_slice(rel.as_os_str().as_encoded_bytes());
         contents.push(b'\n');
     }
@@ -664,30 +664,6 @@ pub(crate) fn write_source_root_marker(ebin_path: &Utf8Path, dep_root: &Utf8Path
     std::fs::write(marker, contents)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to write source-root marker in {ebin_path}"))
-}
-
-/// `target` as a path relative to `from` (`../../dep`), or `None` when they
-/// share no root (different Windows drives) or either is not absolute.
-fn relative_to_dir(target: &std::path::Path, from: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::path::Component;
-    if !target.is_absolute() || !from.is_absolute() {
-        return None;
-    }
-    let t: Vec<Component> = target.components().collect();
-    let f: Vec<Component> = from.components().collect();
-    let common = t.iter().zip(&f).take_while(|(a, b)| a == b).count();
-    // No shared prefix at all (e.g. different drives): not expressible.
-    if common == 0 {
-        return None;
-    }
-    let mut rel = std::path::PathBuf::new();
-    for _ in common..f.len() {
-        rel.push("..");
-    }
-    for c in &t[common..] {
-        rel.push(c.as_os_str());
-    }
-    Some(rel)
 }
 
 /// The FFI type registry a dependency compiles against (BT-4225): the

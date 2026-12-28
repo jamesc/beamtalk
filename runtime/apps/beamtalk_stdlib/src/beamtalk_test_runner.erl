@@ -58,7 +58,7 @@ TestResult is a tagged map:
 
 %% Exported for white-box tests only (no production caller).
 -ifdef(TEST).
--export([path_suffix_match/2, result_summary/1, result_print_string/1]).
+-export([path_suffix_match/2, result_summary/1, result_print_string/1, partition_classes/1]).
 -endif.
 
 %% Profiling a whole run (BT-6061)
@@ -942,7 +942,8 @@ partition_classes(Classes) ->
 Check whether a class declares `serial => true`.
 
 Sends `serial` to the class.
-Returns `false` if the class is not registered or doesn't respond.
+Returns `false` if the class is not registered, and if `serial` raises, which is
+logged (BT-7290).
 """.
 -spec is_serial(atom()) -> boolean().
 is_serial(ClassName) ->
@@ -953,7 +954,15 @@ is_serial(ClassName) ->
             try
                 beamtalk_object_class:class_send(ClassName, serial, []) =:= true
             catch
-                _:_ -> false
+                Class:Reason:Stack ->
+                    What = [
+                        atom_to_binary(ClassName, utf8),
+                        <<" class>>serial (the class runs as if it answered false)">>
+                    ],
+                    ok = beamtalk_callback_log:warn(What, Class, Reason, Stack, #{
+                        domain => [beamtalk, stdlib]
+                    }),
+                    false
             end
     end.
 
