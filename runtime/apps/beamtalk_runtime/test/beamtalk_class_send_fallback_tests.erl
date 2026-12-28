@@ -18,7 +18,6 @@ The sends to a class that is still loading are in `beamtalk_class_load_window_te
 -include("beamtalk.hrl").
 
 -define(HELPER, beamtalk_class_dispatch_test_helper).
--define(READY_KEY, beamtalk_class_shadow_ready).
 -define(LIMIT, 1000).
 
 setup() ->
@@ -28,8 +27,8 @@ setup() ->
 
 fallback_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
-        {"without the published list a method runs in the caller", fun no_list/0},
-        {"an inherited method without the published list runs in the caller", fun inherited/0},
+        {"a method runs in the caller", fun own/0},
+        {"an inherited method runs in the caller", fun inherited/0},
         {"before the runtime is ready a method runs in the caller", fun not_ready/0},
         {"a method that takes longer than the send's timeout answers, on every route",
             fun no_timeout/0},
@@ -38,11 +37,8 @@ fallback_test_() ->
         {"a removed class raises class_not_found, and runs nothing", fun removed_class/0}
     ]}.
 
-no_list() ->
-    with_class('BtFallbackPlain', none, methods(), fun(Name) ->
-        ?assertEqual(unknown, beamtalk_class_dispatch:process_bound_selectors(Name)),
-        runs_in_caller(Name)
-    end).
+own() ->
+    with_class('BtFallbackPlain', none, methods(), fun runs_in_caller/1).
 
 inherited() ->
     with_class('BtFallbackRoot', none, methods(), fun(Root) ->
@@ -51,29 +47,22 @@ inherited() ->
 
 not_ready() ->
     with_class('BtFallbackEarly', none, methods(), fun(Name) ->
-        true = beamtalk_class_shadow_flags:is_ready(),
-        true = persistent_term:erase(?READY_KEY),
-        try
-            runs_in_caller(Name)
-        after
-            ok = beamtalk_class_shadow_flags:mark_ready()
-        end
+        beamtalk_test_boot:while_not_ready(fun() -> runs_in_caller(Name) end)
     end).
 
 %% The timeout is for what a send waits for, never for the method. Each route is tried with
-%% a memoised owner and without.
+%% a memoised owner and, before the runtime is ready, without.
 no_timeout() ->
-    Slow = #{'testSleep:' => #{arity => 1}},
-    Listed = (info(none, Slow))#{meta => #{process_bound_class_selectors => [new, 'new:']}},
-    [
-        with_class(Name, Info, fun(_) ->
+    with_class('BtFallbackSlow', none, #{'testSleep:' => #{arity => 1}}, fun(Name) ->
+        Answers = fun() ->
             [
                 ?assertEqual({Route, self()}, {Route, Send()})
              || {Route, Send} <- slow_sends(Name)
             ]
-        end)
-     || {Name, Info} <- [{'BtFallbackSlow', info(none, Slow)}, {'BtFallbackSlowListed', Listed}]
-    ].
+        end,
+        Answers(),
+        beamtalk_test_boot:while_not_ready(Answers)
+    end).
 
 slow_sends(Name) ->
     Class = beamtalk_class_object:new(Name),

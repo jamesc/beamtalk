@@ -125,8 +125,8 @@ impl CoreErlangGenerator {
             };
 
             // BT-4301: every caller passes the real class object as
-            // `ClassSelf` (static guarded direct calls, the in-caller dynamic
-            // path, the constructor owner), so the parameter is `ClassSelf` itself
+            // `ClassSelf` (static guarded direct calls and the dynamic
+            // path), so the parameter is `ClassSelf` itself
             // and nothing resolves a `nil` (the BT-4029 prologue is gone).
             // ADR 0160: the callee prologue of an allowlisted stdlib class,
             // ahead of the method's own body and NLR boundary.

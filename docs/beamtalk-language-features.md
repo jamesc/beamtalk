@@ -6302,7 +6302,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
-| Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A value is a variable, `_`, `x :: T`, or in an arm a literal or `nil`. A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
+| Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A value is a variable, `_`, `x :: T`, or in an arm a literal, `nil` or, for a required key, [another map pattern](#maps-inside-maps-adr-0173) (ADR 0173). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
 | Constructor | `Result ok: v` | Match sealed type by constructor (Phase 1: Result only) |
 | Binary | `<<n:8, payload:n/binary>>` | Match bytes/bits; sizes may name earlier segments, params/locals, or parenthesized exprs; `bits` for unaligned tails; `utf8`/`utf16`/`utf32` and `unit:N`; integer, float, character and string literal values; a misfit literal warns (BT-663, BT-4096, BT-4097, BT-4143, BT-4376) |
 | Nil | `nil` | Matches `nil` exactly; narrows subsequent arms to exclude `Nil` (BT-2854, ADR 0107) |
@@ -6437,6 +6437,35 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 // => #pattern_mismatch
 ```
 
+### Maps Inside Maps (ADR 0173)
+
+In a `match:` arm, the value of a required key may itself be a map pattern, to
+any depth. The arm matches only if every level does, and a value on the way that
+is `nil`, or not a map, is a miss like any other:
+
+```beamtalk
+pull := #{"head" => #{"sha" => "c1", "repo" => nil}}
+pull match: [#{"head" => #{"sha" => sha :: String}} -> sha; _ -> "none"]
+// => "c1"
+pull match: [#{"head" => #{"repo" => #{"full_name" => name}}} -> name; _ -> "none"]
+// => "none"
+```
+
+What has to be there together goes into one pattern. What may be missing by
+itself gets a `match:` of its own, as above, where the missing `repo` doesn't
+cost the `sha`.
+
+- **Other keys are ignored** at every level, so `#{"head" => #{}}` matches any map
+  under `"head"`, not only an empty one.
+- **Type tests run after the whole shape has matched**, in source order, and then
+  the `when:` guard, which sees the variables of every level.
+- **Only a map may stand there.** For a list, tuple, array or `Result ok:` as the
+  value, bind the value and match it in the arm's body.
+- **Not in `:=`.** Take the inner map apart in a second statement:
+  `#{"head" => head} := pull`, then `#{"sha" => sha} := head`.
+- **An optional key** may stand beside a nested map, but not inside one, and its
+  own value can't be a map pattern. See the next section.
+
 ### Optional Map Keys (ADR 0155)
 
 A map-pattern key marked with a leading `?` is optional. When the key is absent,
@@ -6474,11 +6503,11 @@ path
 - **A default is a scalar constant:** a number (negative too), string, symbol,
   character, `nil`, `true`, `false`, `#()` or `#{}`. For a computed default,
   bind the key without one and use `ifNil:`.
-- **The value of an optional key** is a variable, `x :: T` or `_ :: T`. A literal
-  or `nil` value is a compile error, and `?#k => _` warns that it has no effect.
+- **The value of an optional key** is a variable, `x :: T` or `_ :: T`. A literal,
+  `nil` or a map pattern as its value is a compile error, and `?#k => _` warns that it has no effect.
 - **Top level only.** An optional key may appear only in a map pattern that is
   the whole arm pattern or the whole destructuring target. In a map nested
-  inside a tuple, list or `Result ok:` pattern it is a compile error.
+  inside a map, tuple, list or `Result ok:` pattern it is a compile error.
 - A key cannot be both required and optional in one pattern.
 
 A whole-arm map pattern with only required keys, and a destructure, also accept
@@ -6498,6 +6527,46 @@ optional key that no closed shape names is always absent, and warns.
 key is one `maps:get/3` with its constant default, or one `maps:find/2` when it
 carries a type test. No closure is built and nothing is dispatched, so a pattern
 costs less than the equivalent `at:ifAbsent:` lookups.
+
+### One Value by Its Path (BT-7323)
+
+To read one value out of nested data, send `atPath:ifAbsent:` instead of matching.
+The path is a list of keys, one below the other:
+
+```beamtalk
+pull := #{"head" => #{"sha" => "4a81", "repo" => nil}, "labels" => #("bug", "ui")}
+pull atPath: #("head", "sha") ifAbsent: [""]
+// => "4a81"
+pull atPath: #("base", "sha") ifAbsent: [""]
+// => ""
+pull atPath: #("head", "repo", "full_name") ifAbsent: [""]
+// => ""
+pull atPath: #("head", "repo") ifAbsent: [""]
+// => nil
+pull atPath: #("labels", 2) ifAbsent: [""]
+// => "ui"
+```
+
+- `Dictionary` and `List` understand it, and the path goes through both. In a
+  `List` an Integer is an index from 1, as for `at:`.
+- **Absent** is a key or index that isn't there, and any value on the way that is
+  neither a `Dictionary` nor a `List`: `nil`, a String, an `Array`, a value object.
+- **The last value is answered as it is**, also when it is `nil`, as
+  `at:ifAbsent:` does.
+- An empty path answers the receiver. For the value or `nil`, write `ifAbsent: [nil]`.
+- The block can't assign a local of the enclosing method, unlike the one of
+  `at:ifAbsent:`: assign what the send answers.
+- **Type:** along a path written as a list literal, the checker follows the
+  receiver's type (a [shape](ADR/0147-map-shape-types.md), `Dictionary(K, V)`,
+  `List(E)`, `JsonValue`) and adds the type of the block. Any other path, or a
+  receiver whose type doesn't say what it holds, answers `Dynamic`. A Symbol key
+  that a closed shape doesn't have draws the same warning as in `at:ifAbsent:`; a
+  key of another kind, such as a String, is absent without a warning. A receiver
+  that is itself a union (`Dictionary(K, V) | Nil`) isn't followed and answers
+  `Dynamic`: test it for `nil` first. A union further down the path is followed.
+
+Use a path for one value. Use a map pattern for parts that belong together, or when
+what is inside chooses the arm.
 
 ### List Patterns (BT-5301)
 

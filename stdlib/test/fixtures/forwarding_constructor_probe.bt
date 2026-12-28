@@ -1,10 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// ADR 0167 §4: class-side constructors the compiler can prove create nothing
-// tied to the process that runs them. Fixture for constructor_process_test.bt.
+// ADR 0167 §4: class-side constructors that forward to a class method or to an
+// Erlang function. Fixture for constructor_process_test.bt.
 
-Object subclass: ProvenConstructorProbe
+Object subclass: ForwardingConstructorProbe
 
   class new: items => self wrap: items
 

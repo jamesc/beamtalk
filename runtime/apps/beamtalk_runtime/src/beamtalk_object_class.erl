@@ -77,8 +77,7 @@ ordinary class's rename does (`beamtalk_class_refactor:classRenameTo/2`).
 
 All of it in one request to `beamtalk_class_registrar`, so by the time this answers:
 
-- the class's row, with the facts that move with it (constructors, process-bound
-  selectors, the explicit `isConstructible:` value);
+- the class's row, with the facts that move with it (constructors, the explicit `isConstructible:` value);
 - a rename record from `OldName` (and every record that led to `OldName`) to `NewName`,
   so a class object that holds `OldName` follows the class;
 - its `uses:` list (`beamtalk_protocol_registry`);

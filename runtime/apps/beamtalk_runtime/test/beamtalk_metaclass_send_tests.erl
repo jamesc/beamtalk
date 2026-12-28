@@ -15,7 +15,6 @@ A send to a metaclass object (`cls class foo`) runs in the caller, as the class 
 -include("beamtalk.hrl").
 
 -define(HELPER, beamtalk_class_dispatch_test_helper).
--define(META, #{process_bound_class_selectors => [new, 'new:', startLink, 'startLink:']}).
 
 setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
@@ -75,7 +74,7 @@ reload() ->
         superclass => none,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
-        meta => ?META
+        meta => #{}
     },
     ok = load_versioned_module(Module, v1),
     try
@@ -157,7 +156,7 @@ methods() ->
     }.
 
 info(Superclass, Methods) ->
-    #{superclass => Superclass, module => ?HELPER, class_methods => Methods, meta => ?META}.
+    #{superclass => Superclass, module => ?HELPER, class_methods => Methods, meta => #{}}.
 
 with_methods(Name, Superclass, Methods, Fun) ->
     Name = beamtalk_test_class:start(Name, info(Superclass, Methods)),

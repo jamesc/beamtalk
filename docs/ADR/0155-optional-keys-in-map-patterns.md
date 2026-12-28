@@ -683,7 +683,8 @@ considered:
 
 ### Neutral
 - Nested map or tuple patterns inside a map value are still not supported
-  (separate gap). The Linear `state { name }` example uses two destructures.
+  (separate gap). [ADR 0173](0173-map-pattern-inside-a-map-pattern.md)
+  adds a map as the value of a required key in an arm. The Linear `state { name }` example uses two destructures.
 - A future `...rest` in map patterns would leave optional keys out of the
   rest map.
 - `at:ifAbsent:` is unchanged and remains the tool for computed defaults and

@@ -138,8 +138,8 @@ body takes it away, and the call site's fallback answers as a dynamic send.
 BT-4409, ADR 0170 §2: a class-literal `X new` or `X new: aMap` that may build in the caller is
 keyed `{Module, new, Tag}` with arity 0, or `{Module, 'new:', Tag}` with arity 1: its hit path
 calls `Module:new/0` or `Module:new/1`, which take no `ClassSelf`, so the stored class reference
-is only the "installed" witness. `new` is process-bound, so `in_caller_owner/2` never names it;
-instead the key needs the dynamic path's own answer,
+is only the "installed" witness. `in_caller_owner/2` names a constructor only where a user wrote
+it; here the key needs the dynamic path's own answer,
 `beamtalk_class_dispatch:lookup_direct_constructor/3`, to be `{ok, Module}`, so the static and
 dynamic paths ask one question. Every class-metadata write of the class or an ancestor erases the
 key; a constructor that came with it is then answered by the fallback, which runs it
@@ -685,8 +685,8 @@ static_call_ref(Key, ClassName, Selector, Arity) ->
             false
     end.
 
-%% BT-4409, ADR 0170 §2: a constructor key. `new` is process-bound, so `in_caller_owner/2`
-%% never names it; what decides is the dynamic path's own answer
+%% BT-4409, ADR 0170 §2: a constructor key. `in_caller_owner/2` names a constructor only where a
+%% user wrote it; what decides here is the dynamic path's own answer
 %% (`beamtalk_class_dispatch:lookup_direct_constructor/3`, which also requires
 %% `direct_call_ok/2` and the exported constructor). The reference is only the "installed"
 %% witness: `new/0` and `new/1` take no `ClassSelf`.

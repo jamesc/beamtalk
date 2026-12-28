@@ -31,6 +31,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_expression_trace/4,
     compile_file/4,
     compile_file/5,
+    ask_for_file/5,
     compile_class_file/3,
     compile_for_codegen/3,
     compile_file_for_codegen/2,
@@ -53,7 +54,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     assemble_class_result/5,
     compile_trailing_expressions/2,
     compile_standard_expression/3,
-    compile_file_core/4,
+    compile_file_core/5,
     format_core_error/1,
     type_alias_definition_result/1
 ]).
@@ -102,7 +103,7 @@ compile_expression(Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
 Compile a Beamtalk expression the same way `compile_expression/3` does, but
 without the `beamtalk_alias_xref` registration (or the bytecode compile that
 triggers it) `compile_class_definition_result/2`/
-`compile_protocol_definition_result/2` normally perform for a
+`compile_protocol_definition_result/3` normally perform for a
 `class_definition`/`protocol_definition` result.
 
 CONTRACT WARNING: the `class_definition`/`method_definition`/
@@ -594,7 +595,7 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
                 %% `additive`: this is the REPL-inline path, which
                 %% may be missing file-local alias context.
                 {ok, protocol_definition, ProtocolInfo} ->
-                    compile_protocol_definition_result(ProtocolInfo, additive);
+                    compile_protocol_definition_result(ProtocolInfo, additive, none);
                 %% ADR 0108 Phase 8: type alias definition — no
                 %% Core Erlang/bytecode step (aliases erase entirely).
                 {ok, type_alias_definition, AliasInfo} ->
@@ -661,9 +662,11 @@ correct and is still the only way to ever retire a stale edge);
 for why never removing an edge is the safe default for a REPL-inline compile
 that might be missing file-local context).
 """.
--spec compile_protocol_definition_result(map(), replace | additive) ->
+-spec compile_protocol_definition_result(
+    map(), replace | additive, beamtalk_workspace_compile_first:compiled() | none
+) ->
     {ok, protocol_definition, map(), [beamtalk_repl_protocol:warning()]} | {error, binary()}.
-compile_protocol_definition_result(ProtocolInfo, Mode) ->
+compile_protocol_definition_result(ProtocolInfo, Mode, First) ->
     #{
         core_erlang := CoreErlang,
         module_name := ModuleNameBin,
@@ -672,7 +675,7 @@ compile_protocol_definition_result(ProtocolInfo, Mode) ->
     } = ProtocolInfo,
     % elp:fixme W0023 intentional atom creation
     ModuleName = binary_to_atom(ModuleNameBin, utf8),
-    case beamtalk_compiler:compile_core_erlang(CoreErlang) of
+    case compile_core_erlang(CoreErlang, First) of
         {ok, _CompiledMod, Binary} ->
             ReferencedAliases = maps:get(referenced_aliases, ProtocolInfo, []),
             register_alias_xref_for_protocols(Protocols, ReferencedAliases, Mode),
@@ -698,13 +701,13 @@ registers `ClassInfo`'s `referenced_aliases` into `beamtalk_alias_xref` for
 every class this REPL-inline definition installs — see
 `register_alias_xref_for_classes/3`'s doc for why the same flat set is
 registered against every class in a multi-class source. Previously this
-never registered anything (only the file-compile path's `compile_file_core/4`
+never registered anything (only the file-compile path's `compile_file_core/5`
 did) because the compiler port hardcoded an empty `referenced_aliases` set
 for REPL-inline class definitions; now that the port computes a genuine set
 for aliases declared in the REPL session, registering here is as
-safe as `compile_file_core/4` doing it for the file-compile path for aliases
+safe as `compile_file_core/5` doing it for the file-compile path for aliases
 declared *at the REPL* — but this function is exclusively the REPL-inline
-call site (unlike `compile_protocol_definition_result/2`, `compile_file_core/4`
+call site (unlike `compile_protocol_definition_result/3`, `compile_file_core/5`
 handles classes for the file-compile path directly), so it always registers
 `additive`: a class whose alias reference was declared *inside the
 same file* the class originally came from, not in the REPL session, is
@@ -858,7 +861,54 @@ file_warning(Path, Warning) ->
         beamtalk_native_text:from_native(Path)
     ]).
 
-compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
+compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Indexes) ->
+    {First, PrebuiltIndexes} = take_compiled_first(Indexes),
+    {SourceBin, Options, Replaces} =
+        file_request(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes),
+    wrap_compiler_errors(
+        fun() ->
+            Compile = fun(Opts) -> compile_source(SourceBin, Opts, First) end,
+            case compile_in_own_module(Compile, Options, Replaces, Path) of
+                {ok,
+                    #{
+                        core_erlang := CoreErlang,
+                        module_name := ModNameBin,
+                        classes := Classes
+                    } = CR} ->
+                    % elp:fixme W0023 intentional atom creation
+                    ModuleName = binary_to_atom(ModNameBin, utf8),
+                    ReferencedAliases = maps:get(referenced_aliases, CR, []),
+                    case
+                        compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases, First)
+                    of
+                        {ok, Binary, ClassNames, ModuleName} ->
+                            {ok, Binary, with_start(ClassNames, Options), ModuleName,
+                                maps:get(warnings, CR, [])};
+                        {error, _} = Error ->
+                            Error
+                    end;
+                %% Protocol definitions from the compile path — compile
+                %% Core Erlang to BEAM and return a protocol_definition result.
+                %% `compile_protocol_definition_result/3`
+                %% itself registers `beamtalk_alias_xref` edges from
+                %% `ProtocolInfo`'s `referenced_aliases` — see that
+                %% function's doc. `replace`: this is the file-compile path,
+                %% which always has the complete alias picture for its own
+                %% file.
+                {ok, protocol_definition, ProtocolInfo} ->
+                    compile_protocol_definition_result(ProtocolInfo, replace, First);
+                {error, Diagnostics} ->
+                    {error, {compile_error, format_formatted_diagnostics(Diagnostics)}}
+            end
+        end,
+        wrapped
+    ).
+
+%% What the compiler is asked for a file, and the classes that the compile replaces.
+-spec file_request(
+    string(), string(), boolean(), binary() | undefined, map() | use_runtime_indexes
+) -> {binary(), map(), [binary()]}.
+file_request(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
     SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     Options0 = #{stdlib_mode => StdlibMode},
     Options1 = apply_module_name_override(Options0, ModuleNameOverride),
@@ -873,43 +923,45 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Prebuil
             use_runtime_indexes -> add_class_indexes(Options2);
             _ -> maps:merge(Options2, Indexes)
         end,
-    Options = with_image_context(Options3),
-    wrap_compiler_errors(
-        fun() ->
-            Compile = fun(Opts) -> beamtalk_compiler:compile(SourceBin, Opts) end,
-            case compile_in_own_module(Compile, Options, Replaces, Path) of
-                {ok,
-                    #{
-                        core_erlang := CoreErlang,
-                        module_name := ModNameBin,
-                        classes := Classes
-                    } = CR} ->
-                    % elp:fixme W0023 intentional atom creation
-                    ModuleName = binary_to_atom(ModNameBin, utf8),
-                    ReferencedAliases = maps:get(referenced_aliases, CR, []),
-                    case compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases) of
-                        {ok, Binary, ClassNames, ModuleName} ->
-                            {ok, Binary, with_start(ClassNames, Options), ModuleName,
-                                maps:get(warnings, CR, [])};
-                        {error, _} = Error ->
-                            Error
-                    end;
-                %% Protocol definitions from the compile path — compile
-                %% Core Erlang to BEAM and return a protocol_definition result.
-                %% `compile_protocol_definition_result/2`
-                %% itself registers `beamtalk_alias_xref` edges from
-                %% `ProtocolInfo`'s `referenced_aliases` — see that
-                %% function's doc. `replace`: this is the file-compile path,
-                %% which always has the complete alias picture for its own
-                %% file.
-                {ok, protocol_definition, ProtocolInfo} ->
-                    compile_protocol_definition_result(ProtocolInfo, replace);
-                {error, Diagnostics} ->
-                    {error, {compile_error, format_formatted_diagnostics(Diagnostics)}}
-            end
-        end,
-        wrapped
-    ).
+    {SourceBin, with_image_context(Options3), Replaces}.
+
+-doc """
+Ask the compiler for a file as `compile_file/5` does, for `beamtalk_workspace_compile_first`. Answers
+the source and the options that it was asked with, and what it said.
+""".
+-spec ask_for_file(string(), string(), boolean(), binary() | undefined, map()) ->
+    {binary(), map(), term()}.
+ask_for_file(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
+    {SourceBin, Options, _Replaces} =
+        file_request(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes),
+    {SourceBin, Options, beamtalk_compiler:compile(SourceBin, Options)}.
+
+%% The result of the file from before the first load, and the options without it.
+-spec take_compiled_first(map() | use_runtime_indexes) ->
+    {beamtalk_workspace_compile_first:compiled() | none, map() | use_runtime_indexes}.
+take_compiled_first(#{compiled_first := First} = Options) ->
+    {First, maps:remove(compiled_first, Options)};
+take_compiled_first(Options) ->
+    {none, Options}.
+
+-spec compile_source(binary(), map(), beamtalk_workspace_compile_first:compiled() | none) -> term().
+compile_source(Source, Options, #{answer := Answer} = First) ->
+    Edits = beamtalk_workspace_edit_executor:edits(),
+    Aliases = beamtalk_compiler_server:get_aliases(),
+    case beamtalk_workspace_compile_first:fits(First, Source, Options, Edits, Aliases) of
+        true -> Answer;
+        false -> beamtalk_compiler:compile(Source, Options)
+    end;
+compile_source(Source, Options, none) ->
+    beamtalk_compiler:compile(Source, Options).
+
+-spec compile_core_erlang(binary(), beamtalk_workspace_compile_first:compiled() | none) ->
+    {ok, atom(), binary()} | {error, term()}.
+compile_core_erlang(CoreErlang, First) ->
+    case beamtalk_workspace_compile_first:beam(First, CoreErlang) of
+        none -> beamtalk_compiler:compile_core_erlang(CoreErlang);
+        Compiled -> beamtalk_compiler:use_compiled_ahead(Compiled)
+    end.
 
 %% `Compile`, and again under another module name when the first one belongs to a class that
 %% the source does not define (`beamtalk_repl_module_owner:module_for/4`).
@@ -947,10 +999,12 @@ in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled) ->
 %% tolerance). `replace`: this is the file-compile path, which always has
 %% the complete alias picture for its own file — it remains the
 %% sole authority that can retire a stale edge.
--spec compile_file_core(binary(), atom(), list(), [binary()]) ->
+-spec compile_file_core(
+    binary(), atom(), list(), [binary()], beamtalk_workspace_compile_first:compiled() | none
+) ->
     {ok, binary(), list(), atom()} | {error, term()}.
-compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases) ->
-    case beamtalk_compiler:compile_core_erlang(CoreErlang) of
+compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases, First) ->
+    case compile_core_erlang(CoreErlang, First) of
         {ok, _CompiledMod, Binary} ->
             ClassNames = [
                 #{

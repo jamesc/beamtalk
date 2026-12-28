@@ -142,11 +142,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_class_method_fun/2,
     has_runtime_class_methods/1,
     %% ADR 0129 Phase 0b: direct-dispatch eligibility set for dynamic class-side sends.
-    %% ADR 0142 §1 rule 3 / ADR 0153 §5: the generated process-bound
-    %% class-side selector list, the one input to where a class method runs.
-    lookup_process_bound_selectors/1,
-    %% direct-construction eligibility set for dynamic `new`/`new:`.
-    lookup_direct_constructors/1,
     %% BT-4363: certified literal class-side bodies (BT-4504: every scalar
     %% literal kind).
     is_module_less/1,
@@ -157,7 +152,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_caller_safe_primitives/1,
     lookup_slot_getters/1,
     is_constant_value/1,
-    lookup_direct_constructor/2,
     %% BT-4409: the per-class `new:` fact and its run-time chain walk.
     lookup_defines_user_class_new1/1,
     %% BT-4479: the unary counterpart.
@@ -255,13 +249,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     is_typed :: boolean() | undefined,
     is_internal :: boolean() | undefined,
     shape_version :: pos_integer() | undefined,
-    %% `direct_constructors` from the compiled module's
-    %% `__beamtalk_meta/0` — the `[new]` / `[new, 'new:']` subset
-    %% `direct_constructors` (Rust) deemed buildable in the caller.
-    %% A plain list (at most two elements); `[]` for
-    %% dynamic classes, stateful classes, and modules compiled before the
-    %% key existed.
-    direct_constructors = [] :: [selector()],
     %% BT-4409: `defines_user_class_new1` from the compiled module's
     %% `__beamtalk_meta/0`: whether this class itself defines a class-side
     %% `new:` that is user code (Rust's `defines_user_class_new1`; `Value`'s
@@ -281,12 +268,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% builder set none (BT-6237). Written by `publish/3` with the rest of the row
     %% (BT-6240), nowhere else.
     is_constructible :: boolean() | undefined,
-    %% ADR 0142 §1 rule 3 (BT-4299): `process_bound_class_selectors` from the
-    %% compiled module's `__beamtalk_meta/0`, the class-side selectors that
-    %% keep their class-process routing. Rust owns the list
-    %% (`ClassInfo::process_bound_class_selectors`); `undefined` for dynamic
-    %% classes and modules compiled before the key existed (unknown, not empty).
-    process_bound_selectors :: [selector()] | undefined,
     %% BT-4363: `constant_class_methods` from the compiled module's
     %% `__beamtalk_meta/0`, each class-side selector whose whole body is one
     %% scalar literal mapped to the term it compiles to (BT-4504,
@@ -351,10 +332,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     is_typed := boolean(),
     is_internal := boolean(),
     shape_version := pos_integer(),
-    direct_constructors := [selector()],
     defines_user_class_new1 := boolean() | undefined,
     defines_user_class_new0 := boolean() | undefined,
-    process_bound_selectors := [selector()] | undefined,
     constant_class_methods := #{selector() => constant_value()},
     caller_safe_primitives := #{selector() => atom()},
     slot_getters := [selector()],
@@ -475,7 +454,7 @@ ensure_table(Table, Opts) ->
 Publish a class's complete metadata row with **one** `ets:insert/2` (BT-5908).
 
 `Facts` carries every field the class publishes: identity, class-method
-selectors, the constructor/constant/process-bound facts, field defaults, the
+selectors, the constructor and constant facts, field defaults, the
 reflection state, flags and doc. The row is built in memory and lands whole, so
 a concurrent reader sees the previous row or this one, never a mix of the two,
 and never a row whose reflection fields are still `undefined`.
@@ -563,7 +542,7 @@ publish_with(
         superclass => Row#class_metadata.superclass,
         selectors => Row#class_metadata.selectors,
         funs => maps:keys(Funs),
-        process_bound => Row#class_metadata.process_bound_selectors
+        is_abstract => Row#class_metadata.is_abstract
     }),
     %% BT-6689: a method that compiled code stands in for is raised before its record can be seen.
     beamtalk_inlined_method:note_publish(Name, Records),
@@ -597,7 +576,7 @@ This is the writer for every change after registration that is not a reload:
 list, declared fields, return-type maps, flags, doc and runtime-fun gate from
 `Facts`, and inserts the result whole, so a concurrent reader sees the
 previous row or this one, never a mix (the same guarantee `publish/3` gives). Identity (module, superclass, `is_abstract`) and
-the constructor, constant and process-bound facts are carried over from the
+the constructor and constant facts are carried over from the
 existing row untouched.
 
 Ordering around the insert is that of `publish/3`: new method records and
@@ -748,10 +727,8 @@ publish_row(Base, Facts, HasFuns) ->
             left_module = left_module(Base, Facts),
             superclass = maps:get(superclass, Facts),
             is_abstract = maps:get(is_abstract, Facts),
-            direct_constructors = maps:get(direct_constructors, Facts),
             defines_user_class_new1 = maps:get(defines_user_class_new1, Facts),
             defines_user_class_new0 = maps:get(defines_user_class_new0, Facts),
-            process_bound_selectors = maps:get(process_bound_selectors, Facts),
             constant_class_methods = maps:get(constant_class_methods, Facts),
             caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
             slot_getters = maps:get(slot_getters, Facts),
@@ -1516,18 +1493,6 @@ put_class_method_fun(Name, Selector, Info) ->
             ok
     end.
 
--doc """
-A class's generated process-bound class-side selector list, or `unknown` when
-its module carried none (callers must then treat every selector as
-process-bound).
-""".
--spec lookup_process_bound_selectors(class_name()) -> {ok, [selector()]} | unknown.
-lookup_process_bound_selectors(Name) ->
-    case field(Name, #class_metadata.process_bound_selectors) of
-        L when is_list(L) -> {ok, L};
-        _ -> unknown
-    end.
-
 -doc "A class's certified caller-safe primitives (`#{}` when none or unknown).".
 -spec lookup_caller_safe_primitives(class_name()) -> #{selector() => atom()}.
 lookup_caller_safe_primitives(Name) ->
@@ -1622,39 +1587,6 @@ lookup_defines_user_class_new0(Name) ->
     case field(Name, #class_metadata.defines_user_class_new0) of
         B when is_boolean(B) -> B;
         _ -> unknown
-    end.
-
--doc "Read a class's whole direct-construction eligibility set (`[]` when none or unknown).".
--spec lookup_direct_constructors(class_name()) -> [selector()].
-lookup_direct_constructors(Name) ->
-    case field(Name, #class_metadata.direct_constructors) of
-        Ctors when is_list(Ctors) -> Ctors;
-        _ -> []
-    end.
-
--doc """
-Resolve a constructor to a direct-callable module for a class,
-or `error` when the send must take the ordinary class-side path.
-
-The row must name a module, the class must have no runtime-installed
-class-method funs (ADR 0084), and the baked verdict must list the selector.
-The target is always `new` itself (`new/0` for `new`, `new/1` for `new:`) —
-the caller checks the export at the right arity.
-""".
--spec lookup_direct_constructor(class_name(), selector()) -> {ok, module()} | error.
-lookup_direct_constructor(Name, Selector) ->
-    case row(Name) of
-        {ok, #class_metadata{
-            module = Module,
-            has_runtime_class_methods = false,
-            direct_constructors = Ctors
-        }} when Module =/= undefined, is_list(Ctors) ->
-            case lists:member(Selector, Ctors) of
-                true -> {ok, Module};
-                false -> error
-            end;
-        _ ->
-            error
     end.
 
 -doc """

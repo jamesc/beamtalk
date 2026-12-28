@@ -6,8 +6,8 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-Every class-side constructor of the stdlib that runs in the caller creates nothing tied to that
-process (ADR 0167 §4), and the sweep that tests it catches one that does.
+Every class-side constructor of the stdlib creates nothing tied to the process that runs it
+(ADR 0167 §4), and the sweep that tests it catches one that does.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -22,7 +22,7 @@ stdlib_classes() ->
         beamtalk_class_registry:is_stdlib_module(Module)
     ].
 
-%% Sweep a class whose published facts put its constructor in the caller.
+%% Sweep a class over an Erlang module.
 sweep_forced(Class, Module, ClassMethods, Meta) ->
     {module, Module} = code:ensure_loaded(Module),
     ClassName = beamtalk_test_class:start(Class, #{
@@ -41,7 +41,7 @@ sweep_test_() ->
             ?assertEqual([], Failures),
             ?assert(Swept > 0)
         end},
-        {"the sweep includes the stdlib's own constructors that are proven", fun() ->
+        {"the sweep includes the stdlib's own constructors", fun() ->
             [
                 ?assertEqual(
                     {Class, true},
@@ -62,9 +62,7 @@ sweep_test_() ->
         {"a constructor that leaves resources with the caller fails, by class and selector",
             fun() ->
                 {1, [{{'SweepLeaky', new}, {left, Left}}]} = sweep_forced(
-                    'SweepLeaky', beamtalk_leaky_constructor_helper, #{}, #{
-                        direct_constructors => [new]
-                    }
+                    'SweepLeaky', beamtalk_leaky_constructor_helper, #{}, #{}
                 ),
                 ?assertEqual([link, monitor, table], lists:sort([Kind || {Kind, _} <- Left]))
             end},

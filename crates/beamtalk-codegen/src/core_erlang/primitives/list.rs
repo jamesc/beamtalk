@@ -8,7 +8,7 @@
 //! Lists are Erlang linked lists — fast prepend, sequential access.
 //! Complex operations delegate to `beamtalk_list` helper module.
 
-use super::{call_p0_self, call_self_p0, param};
+use super::{at_path_if_absent_call, call_p0_self, call_self_p0, param};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -19,8 +19,10 @@ use beamtalk_cerl_doc::leaf;
 pub(crate) fn generate_list_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     match selector {
         // Access and ordering
-        "size" | "isEmpty" | "first" | "rest" | "last" | "at:" | "includes:" | "sort" | "sort:"
-        | "reversed" | "unique" => generate_list_access_bif(selector, params),
+        "size" | "isEmpty" | "first" | "rest" | "last" | "at:" | "atPath:ifAbsent:"
+        | "includes:" | "sort" | "sort:" | "reversed" | "unique" => {
+            generate_list_access_bif(selector, params)
+        }
         // Search, iteration, functional
         "detect:" | "detect:ifNone:" | "do:" | "collect:" | "select:" | "reject:"
         | "inject:into:" | "take:" | "drop:" | "flatten" | "flatMap:" | "count:"
@@ -94,6 +96,7 @@ fn generate_list_access_bif(selector: &str, params: &[String]) -> Option<Documen
             ])
         }
         "at:" => Some(call_self_p0("beamtalk_list", "at", param(params, 0, "_N"))),
+        "atPath:ifAbsent:" => Some(at_path_if_absent_call(params)),
         // Honours an `equals:` override on the elements. Takes
         // `lists:member/2` first and only dispatches on a raw miss, so the
         // positive case keeps the BIF's speed.

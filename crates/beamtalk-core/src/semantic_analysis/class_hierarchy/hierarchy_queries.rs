@@ -7,7 +7,7 @@
 //! questions about class relationships (is-actor, is-value, is-typed, etc.)
 //! and aggregate inherited state information.
 
-use crate::ast::{ClassDefinition, ClassKind, Expression, MethodDefinition, Module, SlotKind};
+use crate::ast::{ClassDefinition, ClassKind, Module, SlotKind};
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use ecow::EcoString;
 use std::collections::{BTreeSet, HashSet};
@@ -624,10 +624,10 @@ impl ClassHierarchy {
 
     /// Constructor direct-call eligibility for the named class.
     ///
-    /// A `Value` constructor builds a plain map without touching the class
-    /// process, so when the class is a stateless non-native `Value` whose
-    /// constructors are all synthesized, sends to them compile (static) or
-    /// dispatch (dynamic) to a direct module call in the caller:
+    /// A generated constructor of a non-native `Value` is a function of its
+    /// module, so a static send of one compiles to a guarded call of it that
+    /// skips the look-up (a dynamic send reaches it by the same rule at run
+    /// time):
     /// - `new` is honoured from the chain too (BT-4479): a class with no
     ///   `new` of its own whose ancestor defines a user class-side `new`
     ///   (`Announcer subclass: MyAnnouncer`) must run that constructor, not
@@ -645,13 +645,17 @@ impl ClassHierarchy {
     /// - keyword constructors ignore `ClassSelf` and resolve own-first, so
     ///   only the class's own synthesis record matters.
     ///
+    /// A concrete class with a class-side `new` of its own, `Value` or not,
+    /// has a `new/0` that calls it (`generate_delegating_new` in codegen), so
+    /// its `new` is a direct call too.
+    ///
     /// Abstractness is decided here: an abstract class gets no direct
     /// constructors (BT-4200). A caller's static `X new` is guarded by the
     /// BT-4316 static call key `{Module, new, Tag}` (BT-4409), installed only
-    /// while the class's published `direct_constructors` still lists `new`.
-    /// Reloading the class as `abstract` publishes `[]`, which erases the key
+    /// while `beamtalk_class_dispatch:lookup_direct_constructor/3` answers the
+    /// module. Reloading the class as `abstract` ends that and erases the key
     /// (`beamtalk_class_metadata:publish/3`), so the next
-    /// send takes `class_send` and gets the `gen_server` `{new, _}` abstract
+    /// send takes `class_send` and gets the abstract
     /// rejection without recompiling the caller. The callee cannot reject it
     /// itself, because a Value subclass's generated `new/0` chains through
     /// its superclass module's `new/0` to collect inherited field defaults
@@ -669,6 +673,9 @@ impl ClassHierarchy {
         };
         if info.surface_incomplete {
             return result;
+        }
+        if self.has_own_new_function(info) {
+            result.new0 = true;
         }
         let Some(auto_ctors) = info.auto_ctors.as_ref() else {
             return result;
@@ -691,209 +698,17 @@ impl ClassHierarchy {
         result
     }
 
-    /// BT-4464: whether `class`'s own explicit class-side `new` may build in
-    /// the caller, the explicit-constructor counterpart of the synthesized
-    /// `new0` verdict of [`Self::direct_constructors`]: the `new` case of
-    /// [`Self::explicit_class_constructor_builds_in_caller`].
-    ///
-    /// A class that defines `class new => <body>` compiles a `new/0` that delegates to the body
-    /// (`generate_delegating_new` in codegen: `class_new(ClassSelf)`), and
-    /// a constructor sent as `new` only ever calls that `new/0`.
-    /// Codegen bakes the verdict into `direct_constructors` and every direct
-    /// `new` is guarded at run time (BT-4409,
-    /// `beamtalk_class_dispatch:lookup_direct_constructor/3`).
-    #[must_use]
-    pub fn explicit_class_new_builds_in_caller(&self, class: &ClassDefinition) -> bool {
-        self.explicit_class_constructor_builds_in_caller(class, "new")
-    }
-
-    /// The process-bound constructors `class` itself defines on the class side
-    /// that run in the caller as ordinary class methods, in the order of
-    /// [`IN_CALLER_CONSTRUCTORS`]: `new:` (BT-4475), `startLink` and
-    /// `startLink:` (ADR 0167 §4), each by
-    /// [`Self::explicit_class_constructor_builds_in_caller`].
-    ///
-    /// Codegen drops them from this class's published
-    /// `process_bound_class_selectors`, and a send of one takes the ADR 0142
-    /// in-caller path (`beamtalk_class_dispatch:in_caller_owner/2`) with the
-    /// real class reference as `self`, behind the same run-time guard
-    /// (`beamtalk_class_shadow_flags:direct_call_ok/2`) as every in-caller
-    /// class method. A constructor that stays on the published list needs a
-    /// process that outlives the caller. The published list only ever speaks
-    /// for the receiving class: a subclass inheriting such a constructor
-    /// publishes its own, complete list.
-    ///
-    /// `new` is not here: it has no such path. Its verdict is the `new` entry
-    /// of the published `direct_constructors`.
-    #[must_use]
-    pub fn in_caller_constructors_of(&self, class: &ClassDefinition) -> Vec<EcoString> {
-        if self.constructor_chain_allows_in_caller(&class.name.name) {
-            Self::in_caller_constructor_shapes(class)
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// The chain-independent half of [`Self::in_caller_constructors_of`]
-    /// ([`Self::explicit_class_constructor_shape`]), which
-    /// `from_class_definition` publishes as
-    /// [`ClassInfo::in_caller_constructors`].
-    pub(super) fn in_caller_constructor_shapes(class: &ClassDefinition) -> Vec<EcoString> {
-        IN_CALLER_CONSTRUCTORS
-            .iter()
-            .filter(|selector| Self::explicit_class_constructor_shape(class, selector))
-            .map(|selector| EcoString::from(*selector))
-            .collect()
-    }
-
-    /// The list of Erlang functions that the shapes in
-    /// [`ClassInfo::in_caller_constructors`] were judged by, as text. A cache
-    /// of `ClassInfo`s keeps it and is stale when it differs.
-    #[must_use]
-    pub fn in_caller_constructor_rule_key() -> String {
-        crate::semantic_analysis::validators::resource_free_ffi_key()
-    }
-
-    /// The one rule behind [`Self::explicit_class_new_builds_in_caller`]
-    /// (`new`, BT-4464) and [`Self::in_caller_constructors_of`] (`new:`,
-    /// `startLink`, `startLink:`; BT-4475, ADR 0167 §4): whether `class`'s own
-    /// explicit class-side `selector` is proven to create nothing tied to the
-    /// process that runs it, so that it may run in the caller. Everything else
-    /// needs a process that outlives the caller to own what it may create. It
-    /// is an allow-list: what is not recognised answers `false`, which costs a
-    /// hop, not a lost resource.
-    ///
-    /// The body must be a single statement that is
-    ///
-    /// - a direct `(Erlang mod) fn` FFI call whose arguments are all literals,
-    ///   `self` or the method's own parameters, `mod:fn` being on the curated safe
-    ///   table (`RESOURCE_FREE_FFI`, `class_process_ffi_validators.rs`);
-    /// - `self delegate` on a `native:` class (lowered to
-    ///   `beamtalk_erlang_proxy:native_call/5`), when the backing module's
-    ///   function of that selector is on the same table. Any other delegate
-    ///   can do anything;
-    /// - (not `new`) its own selector primitive (`class withAll: list =>
-    ///   @primitive`);
-    /// - (not `new`) a send to `self`, with such arguments, of
-    ///   one of the class's own class methods that already runs in the caller
-    ///   ([`Self::is_direct_call_eligible`]: not process-bound) and whose own
-    ///   body is one of the three shapes above: `List class new: elements =>
-    ///   self withAll: elements`. The target's body is checked, not just its
-    ///   routing, and never another class's, so the verdict cannot go stale
-    ///   when another class is reloaded. A forward to a forward is not
-    ///   recognised. `new` has no forward shape.
-    ///
-    /// A `Value` class without its own explicit constructor (`Random` has one)
-    /// is not classified here: its synthesized `new`/`new:` are the verdict of
-    /// [`Self::direct_constructors`].
-    ///
-    /// The class must also be concrete, compile as a non-actor, have a fully
-    /// known surface and no instance-side method of the same selector. This
-    /// only makes the class eligible to *try* the in-caller path: an ADR 0084
-    /// runtime fun of the selector turns the direct call off through the
-    /// run-time guard, and the dynamic send that answers instead runs the fun
-    /// (in the caller, as the selector is not process-bound; ADR 0153 §5).
-    #[must_use]
-    pub fn explicit_class_constructor_builds_in_caller(
-        &self,
-        class: &ClassDefinition,
-        selector: &str,
-    ) -> bool {
-        Self::explicit_class_constructor_shape(class, selector)
-            && self.constructor_chain_allows_in_caller(&class.name.name)
-    }
-
-    /// The chain-dependent half of
-    /// [`Self::explicit_class_constructor_builds_in_caller`], and the one place
-    /// the rule lives: not an actor, a fully known surface, and a chain that
-    /// resolves to its root ([`Self::chain_resolves_to_root`]; BT-4644).
-    /// Evaluated at query time against whatever hierarchy is in hand, so a
-    /// sibling-file ancestor injected later is seen (BT-4640); both codegen
-    /// (through that method) and cross-file callers
-    /// ([`Self::runs_class_method_in_caller`], from the published
-    /// [`ClassInfo::in_caller_constructors`] shapes) call it. `supervisor_kind` and
-    /// `is_abstract` are AST facts already folded into the shape.
-    pub(super) fn constructor_chain_allows_in_caller(&self, class_name: &str) -> bool {
-        let Some(info) = self.get_class(class_name) else {
-            return false;
-        };
-        !info.surface_incomplete
-            && self.chain_resolves_to_root(class_name)
-            && match self.resolve_class_kind(class_name) {
+    /// Whether the module of the class has a `new/0` that calls a class-side
+    /// `new` of the class's own: it is concrete and does not compile as an
+    /// actor, whose `new/0` refuses.
+    fn has_own_new_function(&self, info: &ClassInfo) -> bool {
+        !info.is_abstract
+            && self.defines_user_class_new0(&info.name)
+            && match self.resolve_class_kind(&info.name) {
                 ClassKind::Actor => false,
                 ClassKind::Value => true,
-                ClassKind::Object => !self.has_cross_file_parent(class_name),
+                ClassKind::Object => !self.has_cross_file_parent(&info.name),
             }
-    }
-
-    /// Whether `class_name`'s superclass chain can be followed to its root:
-    /// every link is a known class, none is a superclass-index stub
-    /// ([`ClassInfo::is_superclass_index_stub`]), and there is no cycle. Any
-    /// doubt answers `false`, so an in-caller constructor verdict fails
-    /// closed on a chain this hierarchy cannot see (BT-4644).
-    fn chain_resolves_to_root(&self, class_name: &str) -> bool {
-        let mut last = None;
-        for info in self.ancestors(class_name) {
-            if info.is_superclass_index_stub() {
-                return false;
-            }
-            last = Some(info);
-        }
-        last.is_some_and(|info| info.superclass.is_none())
-    }
-
-    /// The chain-independent half of
-    /// [`Self::explicit_class_constructor_builds_in_caller`]: everything
-    /// decided by `class`'s own AST (BT-4640). It is what `from_class_definition`
-    /// publishes as [`ClassInfo::in_caller_constructors`], so it survives
-    /// Pass 1 extraction and cross-file callers combine it with their own view
-    /// of the chain ([`Self::constructor_chain_allows_in_caller`]).
-    #[must_use]
-    pub fn explicit_class_constructor_shape(class: &ClassDefinition, selector: &str) -> bool {
-        fn primary<'m>(
-            methods: &'m [MethodDefinition],
-            selector: &str,
-        ) -> Option<&'m MethodDefinition> {
-            methods.iter().find(|m| m.selector.name() == selector)
-        }
-        let is_new = selector == "new";
-        if !is_new && !IN_CALLER_CONSTRUCTORS.contains(&selector) {
-            return false;
-        }
-        if class.is_abstract || class.supervisor_kind.is_some() {
-            return false;
-        }
-        let Some(method) = primary(&class.class_methods, selector) else {
-            return false;
-        };
-        if resource_free_ffi_body(class, method) {
-            return true;
-        }
-        // `new` has only the two shapes above (see
-        // `explicit_class_constructor_builds_in_caller`).
-        if is_new {
-            return false;
-        }
-        if is_selector_primitive_body(method) {
-            return true;
-        }
-        // `self <sel> <args>`, one level down and never further.
-        let Some(Expression::MessageSend {
-            receiver,
-            selector: sent,
-            arguments,
-            ..
-        }) = method.sole_expr()
-        else {
-            return false;
-        };
-        let sent = sent.name();
-        receiver.is_self()
-            && arguments.iter().all(|arg| plain_argument(method, arg))
-            && !ClassInfo::is_process_bound_class_selector(&sent)
-            && primary(&class.class_methods, &sent).is_some_and(|target| {
-                resource_free_ffi_body(class, target) || is_selector_primitive_body(target)
-            })
     }
 
     /// Whether any ancestor of the named class defines a class-side `new:`
@@ -901,7 +716,7 @@ impl ClassHierarchy {
     /// each ancestor).
     ///
     /// The compile-time half of the `new:` chain rule: it only ever keeps the
-    /// baked `direct_constructors` verdict off. At run time the ordinary
+    /// [`Self::direct_constructors`] verdict off. At run time the ordinary
     /// look-up decides (`beamtalk_class_dispatch:constructor_answer/2`), so an
     /// ancestor reloaded with a user `new:` turns a descendant's fast path off
     /// without recompiling the descendant.
@@ -977,7 +792,7 @@ impl ClassHierarchy {
     /// each ancestor) (BT-4479).
     ///
     /// The compile-time half of the `new` chain rule: it only ever keeps the
-    /// baked `direct_constructors` verdict off; at run time the ordinary
+    /// [`Self::direct_constructors`] verdict off; at run time the ordinary
     /// look-up decides (`beamtalk_class_dispatch:constructor_answer/2`).
     /// Unlike the `new:` walk, anything unknown (an unknown ancestor, a cycle,
     /// a chain deeper than the cap) answers `false`, so the class keeps its
@@ -1440,59 +1255,4 @@ pub(super) enum KeywordDecision {
     /// The class side already holds the selector (a user method or an
     /// earlier synthesis): not derivable, so no anchor.
     Ambiguous,
-}
-
-/// The process-bound constructors that a class may publish as running in the
-/// caller ([`ClassHierarchy::in_caller_constructors_of`]).
-const IN_CALLER_CONSTRUCTORS: &[&str] = &["new:", "startLink", "startLink:"];
-
-/// An argument of a constructor's call that reads nothing: a literal, `self`
-/// (the class object, already in hand), or one of `method`'s own parameters
-/// (`ClassHierarchy::explicit_class_constructor_builds_in_caller`).
-fn plain_argument(method: &MethodDefinition, arg: &Expression) -> bool {
-    match arg {
-        Expression::Literal(..) => true,
-        Expression::Identifier(id) => {
-            arg.is_self() || method.parameters.iter().any(|p| p.name.name == id.name)
-        }
-        _ => false,
-    }
-}
-
-/// Whether `method`'s whole body is one call of an Erlang function on the
-/// resource-free table (`validators::ffi_call_is_resource_free`): a direct
-/// `(Erlang mod) fn` with plain arguments ([`plain_argument`]), or
-/// `self delegate` to the backing module of `class`.
-fn resource_free_ffi_body(class: &ClassDefinition, method: &MethodDefinition) -> bool {
-    use crate::semantic_analysis::validators::ffi_call_is_resource_free;
-    if method.is_self_delegate() {
-        return class
-            .backing_module
-            .as_ref()
-            .is_some_and(|module| ffi_call_is_resource_free(&module.name, &method.selector));
-    }
-    let Some(Expression::MessageSend {
-        receiver,
-        selector,
-        arguments,
-        ..
-    }) = method.sole_expr()
-    else {
-        return false;
-    };
-    crate::ffi_receiver::erlang_module_of_receiver(receiver)
-        .is_some_and(|module| ffi_call_is_resource_free(module, selector))
-        && arguments.iter().all(|arg| plain_argument(method, arg))
-}
-
-/// Whether `method`'s whole body is its own selector primitive (`=> @primitive`).
-fn is_selector_primitive_body(method: &MethodDefinition) -> bool {
-    matches!(
-        method.sole_expr(),
-        Some(Expression::Primitive {
-            is_inferred: true,
-            is_intrinsic: false,
-            ..
-        })
-    )
 }

@@ -298,22 +298,18 @@ pub struct AutoConstructors {
     pub keyword_constructor: Option<EcoString>,
 }
 
-/// Constructor direct-call eligibility: which value-construction
-/// sends for a class build in the caller instead of routing through the
-/// class's constructor owner.
+/// Constructor direct-call eligibility: which static construction sends to a
+/// class compile to a guarded call of the constructor function in its module.
 ///
 /// Computed once per class by
 /// [`ClassHierarchy::direct_constructors`](super::ClassHierarchy::direct_constructors):
-/// codegen consults it for static sends and bakes the `new`/`new:` answers
-/// into `__beamtalk_meta` (as `direct_constructors`) for dynamic sends, so
-/// the runtime never re-derives eligibility.
+/// codegen consults it. Dynamic sends, and the guard of the static ones, decide
+/// at run time (`beamtalk_class_dispatch:lookup_direct_constructor/3`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DirectConstructors {
     /// `Class new` (no args) builds via a direct `Module:'new'()` call.
     pub new0: bool,
     /// `Class new: map` is eligible for a direct `Module:'new'(Map)` call.
-    /// Consulted by dynamic sends only: static `new:` keeps `class_send`
-    /// so the chain verdict stays single-sourced in the baked metadata.
     pub new1: bool,
     /// Keyword constructor selector callable directly (e.g. `x:y:`), if any.
     pub keyword: Option<EcoString>,
@@ -380,21 +376,6 @@ pub struct ClassInfo {
     /// the current module (their parse errors surface directly).
     #[cfg_attr(feature = "serde", serde(default))]
     pub surface_incomplete: bool,
-    /// The process-bound constructors (`new:`, `startLink`, `startLink:`) this
-    /// class itself defines on the class side whose body is proven to create
-    /// nothing tied to the process that runs it
-    /// ([`ClassHierarchy::explicit_class_constructor_shape`]; BT-4501, ADR
-    /// 0167 §4). Combined with the chain conditions it is
-    /// [`ClassHierarchy::in_caller_constructors_of`], i.e. codegen leaves them
-    /// out of the class's published `process_bound_class_selectors`. Decided
-    /// where the AST is in hand (`ClassInfo::from_class_definition`, so Pass 1
-    /// extraction carries it to cross-file callers, BT-4640; and the stdlib
-    /// snapshot in `generated_builtins.rs`) and chain-independent: the chain
-    /// half is re-evaluated by [`ClassHierarchy::runs_class_method_in_caller`]
-    /// against the hierarchy at hand. Own-class only: a subclass inheriting
-    /// such a constructor goes to its constructor owner, so this is never inherited.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub in_caller_constructors: Vec<EcoString>,
     /// The methods of this class that create something tied to the process that
     /// runs them, or give it up, themselves or through each other (BT-7199). The
     /// `class-method-process-resource` lint reads it for a constructor of
@@ -410,8 +391,7 @@ pub struct ClassInfo {
     /// Whether this class has no compiled BEAM module (BT-4069).
     ///
     /// True for live `ClassBuilder` classes (whose methods are ADR 0084
-    /// runtime funs, run in the caller unless the selector is process-bound,
-    /// ADR 0153 §5 — set by the live-image decode in
+    /// runtime funs, ADR 0153 §5 — set by the live-image decode in
     /// `beamtalk-compiler-port`, comparing the meta map's `module` to the
     /// class name) and for synthetic hierarchy entries. A module-less class
     /// registers its own class name as its module, so its instances dispatch
@@ -531,25 +511,11 @@ pub struct ResourceMethod {
     pub through: Vec<(bool, EcoString)>,
 }
 
-/// The class-side selectors that keep their dedicated routing whatever the
-/// class declares (ADR 0142 §1 rule 3): a constructor that is not proven to
-/// create nothing runs in the class's constructor owner. The single copy of
-/// the list: codegen emits it into every class's `__beamtalk_meta/0` as
-/// `'process_bound_class_selectors'`, so the runtime reads it as generated
-/// metadata and never keeps its own copy (the Erlang clauses that route part
-/// of it are pinned to the emitted list by
-/// `beamtalk_process_bound_selectors_tests`).
-///
-/// - `new`, `new:`, `startLink`, `startLink:`: process-state constructors
-///   (ADR 0129); `basicNew`/`basicNewWith` pass the class name and
-///   module their compiled bodies captured.
-///
-/// Not here since ADR 0167 §3: `supervise` and the spawn family (`spawn`,
-/// `spawnWith:`, `spawnAs:`, `spawnWith:as:`), which have dedicated routes
-/// too but start the actor or supervisor in the caller, and the test run
-/// selectors (`runAll`, `run:`, `run:replay:` of `TestCase`; `runAll:`,
-/// `run:method:` and the rest of `TestRunner`).
-const PROCESS_BOUND_CLASS_SELECTORS: &[&str] = &["new", "new:", "startLink", "startLink:"];
+/// The class-side constructor selectors. They run in the calling process, as
+/// every class method does (ADR 0167 §4); this names the methods whose purpose is
+/// to create something, which the `class-method-process-resource` lint follows
+/// further than others.
+const CONSTRUCTOR_SELECTORS: &[&str] = &["new", "new:", "startLink", "startLink:"];
 
 impl ClassInfo {
     /// Test fixture: a plain, non-sealed, non-abstract class named `name`
@@ -577,7 +543,6 @@ impl ClassInfo {
             auto_ctors: None,
             handle_scope: None,
             surface_incomplete: false,
-            in_caller_constructors: Vec::new(),
             resource_methods: Vec::new(),
             slot_getters: Vec::new(),
             is_module_less: false,
@@ -621,20 +586,10 @@ impl ClassInfo {
         !self.is_sealed
     }
 
-    /// Whether `selector` is one of the process-bound class-side selectors
-    /// (ADR 0142 §1 rule 3, [`PROCESS_BOUND_CLASS_SELECTORS`]) that keep their
-    /// class-process or dedicated routing whatever the class declares.
+    /// Whether `selector` is one of the four class-side constructors.
     #[must_use]
-    pub fn is_process_bound_class_selector(selector: &str) -> bool {
-        PROCESS_BOUND_CLASS_SELECTORS.contains(&selector)
-    }
-
-    /// The process-bound class-side selectors (ADR 0142 §1 rule 3), in a fixed
-    /// order: see [`PROCESS_BOUND_CLASS_SELECTORS`]. Codegen emits them into
-    /// every class's `__beamtalk_meta/0`.
-    #[must_use]
-    pub fn process_bound_class_selectors() -> &'static [&'static str] {
-        PROCESS_BOUND_CLASS_SELECTORS
+    pub fn is_constructor_selector(selector: &str) -> bool {
+        CONSTRUCTOR_SELECTORS.contains(&selector)
     }
 
     /// Build a `ClassInfo` from a parsed `ClassDefinition` AST node.
@@ -669,7 +624,6 @@ impl ClassInfo {
             auto_ctors: None,
             handle_scope: class.handle_scope.as_ref().map(|s| s.name.clone()),
             surface_incomplete: false,
-            in_caller_constructors: ClassHierarchy::in_caller_constructor_shapes(class),
             resource_methods: crate::semantic_analysis::validators::resource_methods_of(class),
             // Set below with the other generated methods.
             slot_getters: Vec::new(),

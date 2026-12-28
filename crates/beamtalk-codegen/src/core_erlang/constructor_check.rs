@@ -5,11 +5,10 @@
 //!
 //! **DDD Context:** Code Generation
 //!
-//! A class-side constructor runs in the caller when the compiler's allow-list
-//! proves that it creates nothing tied to the process that runs it. In a build
-//! that is not optimised, its body is bracketed by
-//! `beamtalk_constructor_check:snapshot/0` and `check/3`, which log a warning
-//! when it did leave something there. The check is part of the constructor's own
+//! What a class-side constructor creates belongs to the process that calls it.
+//! In a build that is not optimised, the body of a `new` or `new:` is bracketed
+//! by `beamtalk_constructor_check:snapshot/0` and `check/3`, which log a warning
+//! when it left something there. The check is part of the constructor's own
 //! function, so every route to it (static, dynamic, `perform:`) is covered.
 //!
 //! The constructor a `Value` class gets from the compiler runs in the caller too.
@@ -25,24 +24,14 @@ const CHECK_MODULE: &str = "beamtalk_constructor_check";
 
 impl CoreErlangGenerator {
     /// `body`, the body of the class-side method `selector` of `class`, checked
-    /// when that method is a constructor proven to run in the caller.
+    /// when that method is `new` or `new:`.
     pub(in crate::core_erlang) fn checked_class_method_body(
         &self,
         class: &ClassDefinition,
         selector: &str,
         body: Document<'static>,
     ) -> Document<'static> {
-        // `new` is never in `own_in_caller_constructors`: its verdict is the
-        // `new` entry of `direct_constructors`, which a class with a `new` of its
-        // own has only when that `new` is proven.
-        let in_caller = if selector == "new" {
-            self.own_direct_constructors.iter().any(|own| own == "new")
-        } else {
-            self.own_in_caller_constructors
-                .iter()
-                .any(|own| own == selector)
-        };
-        if in_caller {
+        if matches!(selector, "new" | "new:") {
             self.checked_constructor_body(class, selector, body)
         } else {
             body
