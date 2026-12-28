@@ -49,16 +49,28 @@ defmodule BtAttach.DraftsTest do
     assert (File.stat!(file).mode &&& 0o777) == 0o600
   end
 
-  test "a file that can't be read or written costs a warning, not the page", %{tmp_dir: dir} do
+  test "a file that makes no sense is set aside, and not put in the log", %{tmp_dir: dir} do
     file = Path.join(dir, "drafts.json")
 
-    for broken <- ["{", "{}"] do
+    for broken <- [~s({"text": "secret), ~s({"text": "secret"}), ~s([{"text": "secret"}])] do
       File.write!(file, broken)
-      assert capture_log(fn -> assert Drafts.load(file) == %{} end) =~ file
-    end
+      log = capture_log(fn -> assert Drafts.load(file) == %{} end)
+      assert log =~ file
+      refute log =~ "secret"
 
-    File.write!(file, ~s([1, {"class": "Counter"}]))
-    assert Drafts.load(file) == %{}
+      Drafts.store([{@value, draft("x")}], file)
+      assert Drafts.load(file) == %{@value => draft("x")}
+      assert File.read!(file <> ".unreadable") == broken
+    end
+  end
+
+  test "a file that can't be read is left as it is", %{tmp_dir: dir} do
+    # A directory: reading it fails for every user, also for root.
+    file = Path.join(dir, "drafts.json")
+    File.mkdir!(file)
+    assert capture_log(fn -> assert Drafts.load(file) == %{} end) =~ file
+    assert capture_log(fn -> :ok = Drafts.store([{@value, draft("x")}], file) end) =~ file
+    assert File.ls!(dir) == ["drafts.json"]
 
     missing = Path.join([dir, "missing", "drafts.json"])
     assert capture_log(fn -> :ok = Drafts.store([{@value, draft("x")}], missing) end) =~ missing

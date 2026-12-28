@@ -34,7 +34,7 @@ defmodule BtAttach.PortReportTest do
     path = Path.join(dir, "front.port")
     assert PortReport.maybe_write(BoundEndpoint, path) == :ok
     assert File.read!(path) == "51234\n"
-    refute File.exists?(path <> ".tmp"), "the temp file must be renamed, not left behind"
+    assert File.ls!(dir) == ["front.port"], "the temp file must be renamed, not left behind"
   end
 
   test "is a no-op when no port file is requested", %{dir: dir} do

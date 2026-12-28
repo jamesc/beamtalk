@@ -30,32 +30,20 @@ defmodule BtAttach.Drafts do
   def load(nil), do: %{}
 
   def load(file) do
-    with {:ok, json} <- File.read(file),
-         {:ok, entries} when is_list(entries) <- Jason.decode(json) do
-      for %{
-            "class" => class,
-            "side" => side,
-            "selector" => selector,
-            "base" => base,
-            "version" => version,
-            "text" => text
-          } <- entries,
-          Enum.all?([class, side, base, text], &is_binary/1),
-          into: %{},
-          do: {{class, side, selector}, %{base: base, version: version, text: text}}
-    else
-      {:error, :enoent} ->
-        %{}
+    case read(file) do
+      {:ok, drafts} ->
+        drafts
 
-      other ->
-        Logger.warning("The kept drafts in #{file} can't be read: #{inspect(other)}")
+      {:error, reason} ->
+        Logger.warning("The kept drafts in #{file} can't be read: #{reason}")
         %{}
     end
   end
 
   @doc """
   Write the drafts that changed; `nil` takes one away. The others in the file stay, as
-  another page may have put them there.
+  another page may have put them there. What can't be read is not written over: a file
+  that makes no sense is renamed to `*.unreadable`, and any other is left as it is.
   """
   @spec store([{key(), draft() | nil}], Path.t() | nil) :: :ok
   def store(changed, file \\ file())
@@ -68,23 +56,59 @@ defmodule BtAttach.Drafts do
   end
 
   defp merge(changed, file) do
-    drafts =
-      Enum.reduce(changed, load(file), fn
-        {key, nil}, drafts -> Map.delete(drafts, key)
-        {key, draft}, drafts -> Map.put(drafts, key, draft)
-      end)
-
-    entries =
-      for {{class, side, selector}, draft} <- Enum.sort(drafts),
-          do: Map.merge(draft, %{class: class, side: side, selector: selector})
-
-    with {:ok, json} <- Jason.encode(entries),
+    with {:ok, drafts} <- read_or_set_aside(file),
+         {:ok, json} <- changed |> Enum.reduce(drafts, &change/2) |> encode(),
          :ok <- AtomicFile.write(file, json, mode: 0o600) do
       :ok
     else
       {:error, reason} ->
-        Logger.warning("What was typed can't be kept in #{file}: #{inspect(reason)}")
+        Logger.warning("What was typed can't be kept in #{file}: #{reason}")
     end
+  end
+
+  defp change({key, nil}, drafts), do: Map.delete(drafts, key)
+  defp change({key, draft}, drafts), do: Map.put(drafts, key, draft)
+
+  defp read_or_set_aside(file) do
+    with {:error, :malformed} <- read(file),
+         :ok <- File.rename(file, file <> ".unreadable"),
+         do: {:ok, %{}}
+  end
+
+  # The errors are atoms: a decoder's own error has what was typed in it, which has no
+  # place in the log.
+  defp read(file) do
+    with {:ok, json} <- File.read(file),
+         {:ok, entries} when is_list(entries) <- Jason.decode(json),
+         drafts = Enum.map(entries, &decode/1),
+         false <- :malformed in drafts do
+      {:ok, Map.new(drafts)}
+    else
+      {:error, :enoent} -> {:ok, %{}}
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _ -> {:error, :malformed}
+    end
+  end
+
+  defp decode(%{
+         "class" => class,
+         "side" => side,
+         "selector" => selector,
+         "base" => base,
+         "version" => version,
+         "text" => text
+       })
+       when is_binary(class) and is_binary(side) and is_binary(base) and is_binary(text),
+       do: {{class, side, selector}, %{base: base, version: version, text: text}}
+
+  defp decode(_entry), do: :malformed
+
+  defp encode(drafts) do
+    entries =
+      for {{class, side, selector}, draft} <- Enum.sort(drafts),
+          do: Map.merge(draft, %{class: class, side: side, selector: selector})
+
+    with {:error, _what_was_typed} <- Jason.encode(entries), do: {:error, :not_text}
   end
 
   defp file do

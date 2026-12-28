@@ -12,7 +12,8 @@ defmodule BtAttach.AtomicFile do
   """
   @spec write(Path.t(), iodata(), mode: non_neg_integer()) :: :ok | {:error, File.posix()}
   def write(path, content, opts \\ []) do
-    tmp = path <> ".tmp"
+    # A name of its own: another IDE of the same workspace may write at this moment.
+    tmp = "#{path}.#{System.pid()}.#{System.unique_integer([:positive])}.tmp"
 
     with :ok <- restrict(tmp, opts[:mode]),
          :ok <- File.write(tmp, content),
