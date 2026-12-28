@@ -1,0 +1,43 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+/// Plain actor that asks.
+typed Actor subclass: Asker
+  state: got :: List = #()
+  state: call :: Object = nil
+  /// got
+  got -> List => self.got
+  /// n
+  count -> Integer => self.got size
+  /// ask
+  ask: a :: Object sel: s :: Symbol args: args :: List extra: x :: List -> Nil =>
+    self.call := Erlang bt7285 ask: a sel: s args: args then: {#answered:key:, x}
+    nil
+  /// watch
+  watch: a :: Object -> Nil =>
+    self.call := Erlang bt7285 watch: a then: #ended:reason:
+    nil
+  /// later
+  later: ms :: Integer key: k :: Object -> Nil =>
+    self.call := Erlang bt7285 later: ms sel: #answered:key: args: #("later", k)
+    nil
+  /// cancel
+  cancelIt -> Object => Erlang bt7285 cancel: self.call
+  /// cancel, with the message in the mailbox already
+  busyCancel: ms :: Integer -> Object =>
+    Timer sleep: ms
+    Erlang bt7285 cancel: self.call
+  /// the death or the notice arrives while this method runs
+  killThenCancel: v :: Actor -> Object =>
+    v kill
+    Timer sleep: 50
+    Erlang bt7285 cancel: self.call
+  /// answer
+  answered: r :: Object key: k :: Object -> Nil =>
+    self.got := self.got add: "{k}: {r printString}"
+    nil
+  /// end
+  ended: _a :: Object reason: r :: Object -> Nil =>
+    self.got := self.got add: "ended {r printString}"
+    nil
+  /// entries in the table
+  open -> Object => Erlang bt7285 size

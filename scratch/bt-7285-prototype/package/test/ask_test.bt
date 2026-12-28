@@ -1,0 +1,64 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+TestCase subclass: AskTest
+  p: x => File appendAll: "out.txt" contents: x ++ "\n"
+  testAll =>
+    a := Asker spawn
+    w := Worker spawn
+    a ask: w sel: #slow:value: args: #(150, 42) extra: #("ok")
+    self p: "answers others while waiting: {a count}"
+    Timer sleep: 250
+    a ask: w sel: #bad args: #() extra: #("raises")
+    a ask: w sel: #nonsense args: #() extra: #("dnu")
+    a ask: w sel: #callBack: args: #(a) extra: #("callback")
+    Timer sleep: 100
+    a ask: w sel: #park args: #() extra: #("deferred")
+    Timer sleep: 50
+    w release: "released"
+    Timer sleep: 50
+    n := Erlang bt7285 native
+    a ask: n sel: #foo: args: #(1) extra: #("native")
+    a ask: n sel: #slow args: #() extra: #("native deferred")
+    Timer sleep: 120
+    self p: (a got printString)
+    b := Asker spawn
+    b ask: w sel: #slow:value: args: #(100, 1) extra: #("X")
+    self p: "cancel while waiting {b cancelIt}"
+    Timer sleep: 200
+    b ask: w sel: #slow:value: args: #(1, 1) extra: #("X")
+    self p: "cancel with answer in mailbox {b busyCancel: 100}"
+    b later: 10 key: "X"
+    self p: "cancel fired timer {b busyCancel: 50}"
+    v := Worker spawn
+    b ask: v sel: #slow:value: args: #(5000, 1) extra: #("X")
+    self p: "cancel with death in mailbox {b killThenCancel: v}"
+    v2 := Worker spawn
+    b watch: v2
+    self p: "demonitor with notice in mailbox {b killThenCancel: v2}"
+    Timer sleep: 50
+    self p: "after all cancels got {b got printString}"
+    c := Asker spawn
+    d := Worker spawn
+    c ask: d sel: #slow:value: args: #(5000, 1) extra: #("dies")
+    d kill
+    Timer sleep: 30
+    c ask: d sel: #park args: #() extra: #("was dead")
+    e := Worker spawn
+    c watch: e
+    e stop
+    c later: 10 key: "t"
+    Timer sleep: 60
+    self p: (c got printString)
+    f := Asker spawn
+    f ask: w sel: #slow:value: args: #(80, 1) extra: #("X")
+    f kill
+    Timer sleep: 150
+    g := Asker spawn
+    1 to: 50 do: [:i |
+      m := Erlang bt7285 native
+      g ask: m sel: #stopping args: #() extra: #(i)
+    ]
+    Timer sleep: 150
+    self p: "answers then stops: 50 asked, {g count} got, open {g open}; others open {a open} {b open} {c open}"
+    self p: "asker died, worker alive {w isAlive}"
+    self assert: true

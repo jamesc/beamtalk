@@ -1,0 +1,12 @@
+# Copyright 2026 askprobe authors
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "askprobe"
+version = "0.1.0"
+# The oldest Beamtalk that can build this package: at first, the one that made
+# it. Raise it when you use something newer. Lower it only after you have run
+# the tests with that older version.
+min-beamtalk = "0.12.0"
+
+[dependencies]

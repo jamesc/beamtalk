@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+/// Before.
+typed Server subclass: Reviewer
+  state: agent :: Agent
+  state: call :: PendingCall | Nil = nil
+  state: outcome :: String = "none"
+
+  /// Ask.
+  review: prompt :: String -> Nil =>
+    call := PendingCall send: #run: to: self.agent withArguments: #(prompt)
+    Timer send: {#tooSlow, call} to: self after: 600000
+    self.call := call
+    nil
+
+  handleInfo: msg :: Object -> Nil =>
+    call := self.call
+    call isNil ifTrue: [^nil]
+    (call answerIn: msg) match: [
+      Result ok: text -> self finish: "done: {text}";
+      Result error: e -> self finish: "failed: {e message}";
+      _ -> msg =:= {#tooSlow, call} ifTrue: [
+        call cancel
+        self finish: "gave up"
+      ]
+    ]
+    nil
+
+  /// End.
+  finish: outcome :: String -> Nil =>
+    self.call := nil
+    self.outcome := outcome
+    nil
+
+  /// Outcome.
+  outcome -> String => self.outcome

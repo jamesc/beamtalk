@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+/// After: only the methods that the messages arrive at.
+typed Actor subclass: Reviewer2
+  state: call :: PendingCall | Nil = nil
+  state: limit :: Timer | Nil = nil
+  state: outcome :: String = "none"
+
+  /// Answer.
+  reviewed: answer :: Result(String, Exception) -> Nil =>
+    self stopWaiting
+    self.outcome := answer match: [
+      Result ok: text -> "done: {text}";
+      Result error: e -> "failed: {e message}"
+    ]
+    nil
+
+  /// Late.
+  tooSlow -> Nil =>
+    self stopWaiting
+    self.outcome := "gave up"
+    nil
+
+  /// Outcome.
+  outcome -> String => self.outcome
+
+  /// Both.
+  stopWaiting -> Nil =>
+    self.call match: [nil -> nil; call -> call cancel]
+    self.limit match: [nil -> nil; timer -> timer cancel]
+    nil
+
+  /// Stand-in for `review:`, with today's sends.
+  pretend: agent :: Agent -> Nil =>
+    self stopWaiting
+    self.call := PendingCall send: #run: to: agent withArguments: #("x")
+    self.limit := Timer send: #tooSlow to: self after: 60000
+    nil

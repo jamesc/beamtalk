@@ -1,0 +1,15 @@
+--- a/runtime/apps/beamtalk_runtime/src/beamtalk_actor.erl
++++ b/runtime/apps/beamtalk_runtime/src/beamtalk_actor.erl
+@@ -1835,6 +1835,12 @@
+ """.
+ -spec handle_info(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
+ handle_info(Msg, State) ->
++    case bt7285:route(Msg) of
++        {Sel, Args} -> (maps:get(?BT_CLASS_MOD_KEY, State)):handle_cast({cast, Sel, Args, #{}}, State);
++        drop -> {noreply, State};
++        pass -> handle_info1(Msg, State)
++    end.
++handle_info1(Msg, State) ->
+     case handle_linked_exit(Msg, State) of
+         pass ->
+             %% Ignore unknown info messages by default

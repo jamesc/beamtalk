@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+/// Slow.
+typed Actor subclass: Agent
+  /// Run.
+  run: prompt :: String -> String =>
+    Timer sleep: 30
+    "ok {prompt}"

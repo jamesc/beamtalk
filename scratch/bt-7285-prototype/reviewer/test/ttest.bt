@@ -1,0 +1,23 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+TestCase subclass: TTest
+  testBefore =>
+    r := Reviewer spawnWith: #{#agent => Agent spawn}
+    r review: "x"
+    self assert: r outcome equals: "none"
+    Timer sleep: 100
+    self assert: r outcome equals: "done: ok x"
+  testAfterParts =>
+    r := Reviewer2 spawn
+    r reviewed: (Result ok: "a")
+    self assert: r outcome equals: "done: a"
+    r tooSlow
+    self assert: r outcome equals: "gave up"
+  testStopWaiting =>
+    r := Reviewer2 spawn
+    a := Agent spawn
+    r pretend: a
+    r pretend: a
+    r tooSlow
+    r reviewed: (Result ok: "b")
+    self assert: r outcome equals: "done: b"

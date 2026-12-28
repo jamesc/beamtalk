@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+/// Receiver.
+typed Actor subclass: Worker
+  state: waiter :: ReplyTo | Nil = nil
+  /// slow
+  slow: ms :: Integer value: v :: Object -> Object =>
+    Timer sleep: ms
+    v
+  /// bad
+  bad -> Object => self error: "bad"
+  /// deferred
+  park -> Object =>
+    self.waiter := self deferReply
+    nil
+  /// release
+  release: v :: Object -> Nil =>
+    w := self.waiter
+    w isNil ifFalse: [w reply: v]
+    nil
+  /// calls the sender back, sync
+  callBack: a :: Asker -> Integer => a count
