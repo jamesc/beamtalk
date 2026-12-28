@@ -666,7 +666,7 @@ liveview-agent-files:
 # Usage: just dist-desktop-platform appimage,deb
 # Build the desktop app (Tauri shell, ADR 0097) bundle(s) for specific Tauri
 # bundle targets (BT-2987). Needs the Tauri toolchain — `cargo install
-# tauri-cli --version "^2.0.0"` plus, on Linux, the webkit2gtk-4.1/glib/gtk3
+# tauri-cli --version "=2.11.5" --locked` plus, on Linux, the webkit2gtk-4.1/glib/gtk3
 # dev packages listed in desktop/README.md. Bundles a freshly-built
 # dist-liveview/ release as a Tauri resource, so run `just dist-liveview`
 # first (or after any editors/liveview change). Same recipe
