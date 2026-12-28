@@ -376,7 +376,10 @@ the_test_frame_does_not_count_toward_the_cap_test() ->
             testIt, <<"boom">>, 'bt@user@A', Frames
         ),
         [_ | Ats] = binary:split(Msg, <<"\n  at ">>, [global]),
-        [S || At <- Ats, S <- [m1, m2, m3, m4, testIt], string:find(At, atom_to_list(S)) =/= nomatch]
+        [
+            S
+         || At <- Ats, S <- [m1, m2, m3, m4, testIt], string:find(At, atom_to_list(S)) =/= nomatch
+        ]
     end,
     ?assertEqual([m1, m2, m3, testIt], Lines([m1, m2, m3, testIt])),
     ?assertEqual([m1, m2, m4, testIt], Lines([m1, m2, m3, m4, testIt])),
