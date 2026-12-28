@@ -7,6 +7,8 @@ on:
     branches: [claude/bt-7325-measure]
 permissions:
   contents: read
+env:
+  CARGO_INCREMENTAL: "0"
 jobs:
   measure:
     runs-on: windows-2022
@@ -15,8 +17,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - uses: ./.github/actions/setup-beamtalk
         with:
-          otp-version: '28'
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
       - shell: bash
-        run: bash exp/run.sh
+        run: |
+          just build-erlang > erl.log 2>&1 & erl=$!
+          cargo test -p beamtalk-cli --bin beamtalk --no-run
+          wait $erl || { tail -30 erl.log; exit 1; }
+          bin=$(ls -t target/debug/deps/beamtalk-*.exe | head -1)
+          cd crates/beamtalk-cli
+          end=$((SECONDS + 90)); ok=0; bad=0
+          while [ $SECONDS -lt $end ]; do
+            if "../../$bin" never_misses > out.txt 2>&1; then ok=$((ok + 1)); else bad=$((bad + 1)); grep -A3 "panicked" out.txt; fi
+          done
+          echo "RESULT ok=$ok bad=$bad"; grep "^test " out.txt
+          "../../$bin" beam_compiler:: native_beams:: | grep -E "^test |result"
