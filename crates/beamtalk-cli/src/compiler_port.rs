@@ -4,9 +4,10 @@
 //! Locating the `beamtalk-compiler-port` binary (BT-4674).
 //!
 //! One rule for every site that hands the binary to a BEAM node (`run`,
-//! `repl`, workspace startup, release assembly): a user-provided
-//! `BEAMTALK_COMPILER_PORT_BIN` wins, otherwise the binary next to the
-//! running `beamtalk` executable, with the platform's executable suffix.
+//! `repl`, workspace startup): a user-provided `BEAMTALK_COMPILER_PORT_BIN`
+//! wins, otherwise the binary next to the running `beamtalk` executable, with
+//! the platform's executable suffix. A release prefers the latter
+//! ([`release_compiler_port_binary`]).
 
 use crate::env::Env;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,16 @@ pub fn compiler_port_binary(env: &Env) -> Option<PathBuf> {
         env.var_os(COMPILER_PORT_BIN_ENV).map(PathBuf::from),
         std::env::current_exe().ok().as_deref(),
     )
+}
+
+/// The compiler port binary for a release: the one next to the current
+/// executable, and the `BEAMTALK_COMPILER_PORT_BIN` override only when there is
+/// none. Every node the CLI starts has the variable set ([`node_binaries`]), so
+/// a release built from such a node by another installation would else pack a
+/// compiler that is not its own (BT-7278).
+#[must_use]
+pub fn release_compiler_port_binary(env: &Env) -> Option<PathBuf> {
+    beamtalk_env::sibling_binary(COMPILER_PORT_NAME).or_else(|| compiler_port_binary(env))
 }
 
 /// The binaries a node runs, each with the variable that names it to the node:
