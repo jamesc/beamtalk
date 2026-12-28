@@ -6,7 +6,9 @@
 //! The working directory is process-global, so a test that changes it must be
 //! `#[serial(cwd)]`, and must put it back even when an assertion panics: a
 //! test that strands the process cwd inside a temp directory another test then
-//! deletes breaks every later cwd-relative read. [`with_cwd`] and [`CwdGuard`]
+//! deletes breaks every later cwd-relative read. A test that starts a program
+//! (`erl`, `erlc`) without a `current_dir` is `#[parallel(cwd)]`, since the
+//! program inherits the cwd and fails when that is deleted. [`with_cwd`] and [`CwdGuard`]
 //! are the single implementation of that restore, shared by `beamtalk-cli`,
 //! `beamtalk-core` and `beamtalk-package` (see
 //! `docs/development/architecture-principles.md` § Duplication & the
