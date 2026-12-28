@@ -894,8 +894,8 @@ fn finish_pass2(
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
     let output_dir = work.output_dir;
     let total_files = work.pairs.len();
-    // BT-5074: the erlc worker writes beams one module at a time, so a batch
-    // that fails - or a build killed mid-batch - can leave a new beam beside a
+    // BT-5074: the beams are moved into place one after another, so a build that
+    // fails or is killed between two moves can leave a new beam beside a
     // stored hash that still describes the previous content. Forget the batch's
     // hashes *before* compiling; success writes them back below. Skipped when
     // nothing compiles, so a no-change build does no extra sidecar I/O.

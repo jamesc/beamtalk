@@ -304,6 +304,7 @@ patterns = [
 scope = "ci"
 patterns = [
   "crates/beamtalk-exec/*",
+  "crates/beamtalk-process/src/replace.rs",
   "crates/beamtalk-workspace/src/pid_liveness.rs",
   "crates/beamtalk-cli/src/commands/workspace/cli.rs",
   "crates/beamtalk-cli/src/commands/workspace/lifecycle.rs",

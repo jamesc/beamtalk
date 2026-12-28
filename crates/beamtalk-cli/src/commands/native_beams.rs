@@ -22,6 +22,7 @@ use tracing::info;
 use super::build_cache::{
     NativeBeamRecord, NativeBeamRecords, load_native_beam_records, save_native_beam_records,
 };
+use super::fs_retry::replace_retrying;
 use super::util::{content_hash_of, mtime_of};
 use beamtalk_package::content_hash::sha256_hex;
 
@@ -246,7 +247,7 @@ fn publish(
         let output = content_hash_of(&staged)
             .ok_or_else(|| miette::miette!("erlc wrote no '{module}.beam' for '{source}'"))?;
         if content_hash_of(&target).as_ref() != Some(&output) {
-            fs::rename(&staged, &target)
+            replace_retrying(staged.as_std_path(), target.as_std_path())
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to write '{target}'"))?;
         }
@@ -515,45 +516,20 @@ mod tests {
         assert_eq!(project.beam("uses"), uses);
     }
 
-    struct SetOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
-
-    impl Drop for SetOnDrop<'_> {
-        fn drop(&mut self) {
-            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
     /// Another reader of the `ebin` finds a whole beam at every moment, while builds
     /// with and without a change run.
     #[test]
     #[serial_test::parallel(cwd)]
     fn a_reader_never_misses_a_beam_while_builds_run() {
-        use std::sync::atomic::{AtomicBool, Ordering};
         let project = Project::new();
         project.build();
         let beam = project.ebin().join("plain.beam");
-        let done = AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            let reader = scope.spawn(|| {
-                let mut reads = 0;
-                while !done.load(Ordering::Relaxed) {
-                    if !crate::commands::util::beam_file_is_well_formed(&beam) {
-                        return Err(reads);
-                    }
-                    reads += 1;
-                }
-                Ok(reads)
-            });
-            // Stops the reader also when a build assert fails: the scope joins
-            // it before the failure can be reported.
-            let stop = SetOnDrop(&done);
+        crate::commands::util::assert_always_a_whole_beam(&beam, || {
             for value in ["2", "3", "4"] {
                 project.write("plain.erl", &module("plain", value, ""));
                 assert_eq!(project.build(), 1);
                 assert_eq!(project.build(), 0);
             }
-            drop(stop);
-            assert!(reader.join().unwrap().expect("a read found no whole beam") > 0);
         });
     }
 }
