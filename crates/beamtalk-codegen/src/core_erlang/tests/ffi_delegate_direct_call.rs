@@ -148,6 +148,12 @@ fn function_body<'a>(code: &'a str, name: &str) -> &'a str {
     &rest[..end]
 }
 
+/// Whether `body` makes `call` (`'M':'F'(`) itself, inside the `try` that keeps the
+/// proxy's error translation.
+fn calls_directly(body: &str, call: &str) -> bool {
+    body.contains("try let _FfiRaw") && body.contains(&format!("= call {call}"))
+}
+
 /// `Binary>>bitSize -> Integer => self delegate`: the receiver is a
 /// `Binary` (guarded by `is_binary`) and the spec result is an `Integer`.
 #[test]
@@ -155,7 +161,7 @@ fn binary_bit_size_is_a_guarded_direct_call() {
     let code = binary_class();
     let body = function_body(&code, "bitSize");
     assert!(
-        body.contains("try call 'beamtalk_binary':'bitSize'("),
+        calls_directly(body, "'beamtalk_binary':'bitSize'("),
         "bitSize is a direct call:\n{body}"
     );
     assert!(
@@ -197,7 +203,7 @@ fn unproved_result_keeps_native_call_only() {
     let code = binary_class();
     let body = function_body(&code, "asHex");
     assert!(body.contains("'native_call'("), "{body}");
-    assert!(!body.contains("try call"), "{body}");
+    assert!(!body.contains("try "), "{body}");
     assert!(!body.contains("'ffi_call_raised'"), "{body}");
 }
 
@@ -207,12 +213,9 @@ fn unproved_result_keeps_native_call_only() {
 fn zero_arg_class_delegate_is_direct_without_a_guard() {
     let code = probe_class("  class count -> Integer => self delegate\n");
     let body = function_body(&code, "class_count");
+    assert!(calls_directly(body, "'beamtalk_probe':'count'()"), "{body}");
     assert!(
-        body.contains("try call 'beamtalk_probe':'count'()"),
-        "{body}"
-    );
-    assert!(
-        !body.contains("case <> of"),
+        body.contains("= fun (ClassSelf) ->\n    try let _FfiRaw"),
         "no arguments, no guard:\n{body}"
     );
     assert!(!body.contains("'native_call'("), "no proxy hop:\n{body}");
@@ -229,10 +232,7 @@ fn zero_arg_class_delegate_is_direct_without_a_guard() {
 fn scalar_arg_class_delegate_is_guarded_without_snapshot() {
     let code = probe_class("  class scaled: n :: Integer -> Integer => self delegate\n");
     let body = function_body(&code, "class_scaled:");
-    assert!(
-        body.contains("try call 'beamtalk_probe':'scaled'("),
-        "{body}"
-    );
+    assert!(calls_directly(body, "'beamtalk_probe':'scaled'("), "{body}");
     assert!(body.contains("call 'erlang':'is_number'("), "{body}");
     assert!(!body.contains("'is_binary'"), "{body}");
     assert!(!body.contains("'snapshot'"), "{body}");
@@ -262,7 +262,7 @@ fn unproved_delegates_keep_native_call_only() {
     ] {
         let body = function_body(&code, name);
         assert!(body.contains("'native_call'("), "{name}:\n{body}");
-        assert!(!body.contains("try call"), "{name}:\n{body}");
+        assert!(!body.contains("try "), "{name}:\n{body}");
         assert!(!body.contains("'ffi_call_raised'"), "{name}:\n{body}");
     }
 }
@@ -276,9 +276,9 @@ fn untrusted_or_unspecced_backing_keeps_native_call_only() {
     let src = "sealed typed Object subclass: Probe native: beamtalk_probe\n  \
                class count -> Integer => self delegate\n";
     let code = compile_with_registry(src, untrusted);
-    assert!(!function_body(&code, "class_count").contains("try call"));
+    assert!(!function_body(&code, "class_count").contains("try "));
     let code = compile_with_registry(src, NativeTypeRegistry::new());
-    assert!(!function_body(&code, "class_count").contains("try call"));
+    assert!(!function_body(&code, "class_count").contains("try "));
 }
 
 fn native_class(methods: &str) -> String {
@@ -320,7 +320,7 @@ fn ok_result_delegate_is_built_inline() {
 fn dictionary_param_delegate_is_guarded_by_is_map() {
     let code = native_class("  class size: d :: Dictionary -> Integer => self delegate\n");
     let body = function_body(&code, "class_size:");
-    assert!(body.contains("try call 'probe_native':'size'("), "{body}");
+    assert!(calls_directly(body, "'probe_native':'size'("), "{body}");
     assert!(body.contains("call 'erlang':'is_map'(_"), "{body}");
     assert!(body.contains("{'Probe', 'size:'}"), "{body}");
     assert!(!body.contains("'is_binary'"), "{body}");

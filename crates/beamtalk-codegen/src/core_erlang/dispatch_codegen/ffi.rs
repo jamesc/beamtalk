@@ -56,7 +56,9 @@ fn ffi_arg_runtime_guard(args: &[(String, FfiArgGuard)]) -> Document<'static> {
 /// What a proved direct FFI call does with the value the function hands back.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FfiResultForm {
-    /// The spec proves that nothing needs to be done (BT-4485).
+    /// The spec proves that nothing needs to be done (BT-4485), and the value is
+    /// checked, as the module may be another version by the time of the call
+    /// ([`CoreErlangGenerator::unchanged_result_doc`], BT-7296).
     Unchanged,
     /// A stock-mode `{ok, V}` / `ok` spec: the call site builds the `Result`
     /// ([`CoreErlangGenerator::inline_result_doc`], BT-4762).
@@ -358,7 +360,7 @@ impl CoreErlangGenerator {
     /// let <A1> = <arg1> in
     /// case <> of
     ///   <> when is_number(A1) or is_atom(A1) or is_pid(A1) ->
-    ///     try call 'M':'F'(A1)
+    ///     try <call 'M':'F'(A1), its result checked: `unchanged_result_doc`>
     ///     of <R> -> R
     ///     catch <C, E, Raw> ->
     ///       let S = primop 'build_stacktrace'(Raw) in
@@ -625,7 +627,10 @@ impl CoreErlangGenerator {
         // BT-4762: the `Result` is built inside the `try`, as the proxy's
         // `apply_with_coercion/6` coerces inside its own.
         let call_expr = match result_form {
-            FfiResultForm::Unchanged => remote_call,
+            FfiResultForm::Unchanged => {
+                let raw_var = self.fresh_temp_var("FfiRaw");
+                Self::unchanged_result_doc(&raw_var, remote_call, module_atom, mode_atom)
+            }
             FfiResultForm::InlineResult => {
                 let vars = [
                     self.fresh_temp_var("FfiRaw"),
@@ -646,6 +651,59 @@ impl CoreErlangGenerator {
             leaf::var(result_var),
             catch,
             handler,
+            Layout::Flat,
+        )
+    }
+
+    /// BT-7296: the call of a function whose spec says that its result needs no
+    /// coercion.
+    ///
+    /// ```text
+    /// let <Raw> = call 'M':'F'(Args) in
+    /// case <> of
+    ///   <> when is_tuple(Raw) or is_list(Raw) or Raw =:= 'ok' or Raw =:= 'error' ->
+    ///     call 'beamtalk_erlang_proxy':'coerce_ffi_result'('M', Raw, Mode)
+    ///   <> when 'true' -> Raw
+    /// end
+    /// ```
+    ///
+    /// The spec is the one of the module as it was when this call was compiled.
+    /// A hot load can replace the module without this code: a function that
+    /// answered an `Integer` then answers `{ok, V}`, and must give a `Result`. So
+    /// a value of a shape that `coerce_ffi_result/3` may change goes there,
+    /// already returned, and every other one skips it.
+    fn unchanged_result_doc(
+        raw_var: &str,
+        remote_call: Document<'static>,
+        module_atom: &Document<'static>,
+        mode_atom: &Document<'static>,
+    ) -> Document<'static> {
+        let raw = || leaf::var(raw_var.to_string());
+        let may_change = [
+            form::call("erlang", "is_tuple", [raw()]),
+            form::call("erlang", "is_list", [raw()]),
+            form::call("erlang", "=:=", [raw(), leaf::atom("ok")]),
+            form::call("erlang", "=:=", [raw(), leaf::atom("error")]),
+        ]
+        .into_iter()
+        .reduce(|acc, test| form::call("erlang", "or", [acc, test]));
+        let clauses = [
+            form::clause(
+                [],
+                may_change,
+                form::call(
+                    "beamtalk_erlang_proxy",
+                    "coerce_ffi_result",
+                    [module_atom.clone(), raw(), mode_atom.clone()],
+                ),
+                Layout::Flat,
+            ),
+            form::clause([], None, raw(), Layout::Flat),
+        ];
+        form::let_in(
+            raw(),
+            remote_call,
+            form::case_of(Document::Str("<>"), clauses, Layout::Flat),
             Layout::Flat,
         )
     }

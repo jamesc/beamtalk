@@ -67,6 +67,9 @@ pub struct CodegenOptions {
     /// This survives workspace restarts and is the definitive source of truth
     /// for `Behaviour >> sourceFile`. Absent for stdlib and `ClassBuilder` classes.
     pub(in crate::core_erlang) source_path: Option<String>,
+    /// How to embed the path of another source file, one that a method comes from
+    /// (`uses:`): the rule that `source_path` was made with. As given by default.
+    pub(in crate::core_erlang) path_to_embed: fn(&str) -> String,
     /// Whether this module is being compiled in stdlib mode.
     ///
     /// When true, the generated `register_class/0` emits `stdlibMode => true` in
@@ -118,6 +121,7 @@ impl CodegenOptions {
             unsettled_classes: std::collections::HashSet::new(),
             unpinned_classes: std::collections::HashSet::new(),
             source_path: None,
+            path_to_embed: str::to_string,
             stdlib_mode: false,
             package: std::sync::Arc::default(),
             codegen_diagnostics: None,
@@ -263,6 +267,15 @@ impl CodegenOptions {
     #[must_use]
     pub fn with_source_path_opt(mut self, path: Option<&str>) -> Self {
         self.source_path = path.map(String::from);
+        self
+    }
+
+    /// Sets the rule for the path of a protocol's file, whose methods the class has
+    /// (`uses:`). Give the one that made [`Self::with_source_path_opt`]'s path, so a
+    /// module never names a directory of the machine that compiled it (BT-7296).
+    #[must_use]
+    pub fn with_path_to_embed(mut self, rule: fn(&str) -> String) -> Self {
+        self.path_to_embed = rule;
         self
     }
 

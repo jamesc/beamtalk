@@ -189,7 +189,9 @@ impl<'a> MethodFrame<'a> {
                 // file they are not in (the stack-frame selector table would
                 // then read them against the user's own methods). Bare line
                 // annotations carry no file, and the renderer falls back.
-                generator.source_path = protocol_source.path.map(|path| path.to_string());
+                generator.source_path = protocol_source
+                    .path
+                    .map(|path| (generator.path_to_embed)(&path));
                 (prev_text, prev_path)
             })
         };

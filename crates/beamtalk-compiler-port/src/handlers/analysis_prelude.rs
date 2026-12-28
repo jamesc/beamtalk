@@ -24,10 +24,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use beamtalk_codegen::core_erlang::CodegenOptions;
 use beamtalk_core::ast::{Module, ProtocolDefinition};
+use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
+use beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo;
 use beamtalk_core::semantic_analysis::protocol_source::{
     ProtocolSource, ProtocolSourceMap, insert_protocol_source,
 };
+use beamtalk_core::semantic_analysis::stdlib_protocols::is_reserved_stdlib_protocol_name;
 use beamtalk_core::semantic_analysis::{AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
 use beamtalk_etf::{map_get, term_to_bool, term_to_string};
@@ -101,9 +105,10 @@ pub(super) fn request_package(
     extent: SourceExtent,
 ) -> Result<Arc<PackageContext>, Term> {
     let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
+    let protocols = extract_protocol_registry(request);
     Ok(package_context(request, scope, extent)
-        .with_classes(extract_class_hierarchy(request))
-        .with_protocols(extract_protocol_registry(request))
+        .with_classes(image_classes(request, &protocols))
+        .with_protocols(protocols)
         .with_protocol_defs(defs)
         .with_protocol_sources(sources)
         .into_shared())
@@ -146,11 +151,12 @@ pub(super) fn request_package_of_file(
         _ => BTreeSet::new(),
     };
     let interfaces = crate::batch::interfaces(&token, failed, &defs).unwrap_or_default();
+    let protocols = extract_protocol_registry(request);
     let overlaid = crate::batch::overlay(
         &interfaces,
         module,
-        extract_class_hierarchy(request),
-        extract_protocol_registry(request),
+        image_classes(request, &protocols),
+        protocols,
         defs,
         sources,
         class_module_index,
@@ -166,6 +172,18 @@ pub(super) fn request_package_of_file(
         unsettled: overlaid.unsettled,
         unpinned: overlaid.unpinned,
     })
+}
+
+/// The classes of the live image, without the entry that it has for each protocol
+/// as well (`protocols`). `beamtalk build` has no such entries, and analysis drops
+/// them (`inject_cross_file_classes`). To codegen each one was a class that
+/// analysis did not know, so it dropped what analysis had found out about types
+/// and worked it out again with less knowledge (BT-7296).
+fn image_classes(request: &Map, protocols: &[ProtocolInfo]) -> Vec<ClassInfo> {
+    let protocols: HashSet<&str> = protocols.iter().map(|p| p.name.as_str()).collect();
+    let mut classes = extract_class_hierarchy(request);
+    classes.retain(|class| !protocols.contains(class.name.as_str()));
+    classes
 }
 
 /// The request's `protocol_sources`, parsed.
@@ -340,6 +358,37 @@ pub(super) fn constructor_check_requested(request: &Map) -> bool {
     map_get(request, "constructor_check")
         .and_then(term_to_bool)
         .unwrap_or(false)
+}
+
+/// What codegen gets for a class or a protocol, whichever handler compiles it: all
+/// that `beamtalk build` gives it and a request can say (BT-7296).
+///
+/// The registry of the Erlang modules (`scope`) is what lets an FFI call that
+/// needs no conversion go straight to its function. `embedded_path` is the source
+/// path to note in the module, `None` for text that belongs to no file. The image
+/// lists its protocols as classes in `class_superclass_index` too: those are left
+/// out, see [`image_classes`].
+pub(super) fn codegen_options(
+    module_name: &str,
+    source: &str,
+    scope: &RequestScope,
+    package: Arc<PackageContext>,
+    (class_module_index, mut class_superclass_index): ClassIndexes,
+    embedded_path: Option<&str>,
+) -> CodegenOptions {
+    // The request's protocols are the packages' ones; the compiler has the stdlib's.
+    class_superclass_index.retain(|name, _| !is_reserved_stdlib_protocol_name(name));
+    for protocol in package.protocols() {
+        class_superclass_index.remove(protocol.name.as_str());
+    }
+    CodegenOptions::new(module_name)
+        .with_source(source)
+        .with_class_module_index(class_module_index)
+        .with_class_superclass_index(class_superclass_index)
+        .with_native_type_registry(scope.analysis_project().native_type_registry.clone())
+        .with_package(package)
+        .with_source_path_opt(embedded_path)
+        .with_path_to_embed(crate::project_context::embedded_source_path)
 }
 
 /// `(class name, superclass name)` for every class in `module`, for the

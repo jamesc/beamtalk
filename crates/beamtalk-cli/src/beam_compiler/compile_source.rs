@@ -272,6 +272,9 @@ pub fn write_core_erlang_with_bindings(
         .with_class_module_index(hierarchy.class_module_index.clone())
         .with_class_superclass_index(hierarchy.class_superclass_index.clone())
         .with_source_path_opt(source_path)
+        .with_path_to_embed(|path| {
+            beamtalk_project::package::embedded_source_path(std::path::Path::new(path))
+        })
         // The package's classes and cross-module type aliases (so an
         // alias-typed annotation referencing a `type Name = ...` from another
         // module in the same compilation unit resolves to a `user_type`

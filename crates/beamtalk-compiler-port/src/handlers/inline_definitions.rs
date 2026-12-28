@@ -7,7 +7,9 @@
 
 use eetf::Term;
 
+use super::analysis_prelude::{ClassIndexes, codegen_options};
 use crate::diagnostics::Warning;
+use crate::project_context::RequestScope;
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 
 use crate::respond::{
@@ -53,9 +55,9 @@ pub(crate) fn derive_class_module_name(
 /// Merges any standalone method definitions into the class, generates code,
 /// and returns a `class_definition` response.
 /// Also compiles any trailing expressions and includes them in the response.
-/// Accepts `class_superclass_index` to resolve cross-file inheritance chains.
-/// Accepts `class_module_index` for package-qualified class references in trailing
-/// expressions and the class body itself.
+/// Accepts `class_indexes`: the modules of the classes, for package-qualified class
+/// references in trailing expressions and the class body itself, and their
+/// superclasses, to resolve cross-file inheritance chains.
 /// Accepts optional `module_name_override` so package-qualified names
 /// are used consistently across all load paths.
 /// Accepts `referenced_aliases` — the caller's already-computed
@@ -78,8 +80,8 @@ pub(crate) fn handle_inline_class_definition(
     source: &str,
     expr_module_name: &str,
     warnings: &[Warning],
-    class_superclass_index: &std::collections::HashMap<String, String>,
-    class_module_index: std::collections::HashMap<String, String>,
+    scope: &RequestScope,
+    class_indexes: ClassIndexes,
     package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     module_name_override: Option<&str>,
     referenced_aliases: &[ecow::EcoString],
@@ -150,7 +152,7 @@ pub(crate) fn handle_inline_class_definition(
             &module.pipeline_sends,
             &module.literal_comments,
             expr_module_name,
-            class_module_index.clone(),
+            class_indexes.0.clone(),
             analysis.as_ref().map(|a| &a.class_hierarchy),
             inject_verifier_violation,
         );
@@ -165,22 +167,25 @@ pub(crate) fn handle_inline_class_definition(
         }
     };
 
-    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&class_module_name)
-        .with_source(source)
-        .with_constructor_check(constructor_check)
-        .with_class_superclass_index(class_superclass_index.clone())
-        .with_class_module_index(class_module_index)
-        .with_package(package);
+    // Text typed at the prompt is in no file.
+    let options = codegen_options(
+        &class_module_name,
+        source,
+        scope,
+        package,
+        class_indexes,
+        None,
+    )
+    .with_constructor_check(constructor_check);
     let generated = if let Some(mut analysis) = analysis {
         // Lower the analysed (prepared) tree at the driver boundary; codegen
         // compiles it as is.
         beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
         beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-            analysis,
-            codegen_options,
+            analysis, options,
         )
     } else {
-        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
+        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, options)
     };
     match generated {
         Ok((code, verifier_diagnostics)) => {
@@ -238,10 +243,11 @@ pub(crate) fn handle_inline_protocol_definition(
     module: &beamtalk_core::ast::Module,
     source: &str,
     warnings: &[Warning],
-    class_superclass_index: &std::collections::HashMap<String, String>,
-    class_module_index: std::collections::HashMap<String, String>,
+    scope: &RequestScope,
+    class_indexes: ClassIndexes,
     package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     module_name_override: Option<&str>,
+    embedded_path: Option<&str>,
     stdlib_mode: bool,
     referenced_aliases: &[ecow::EcoString],
     analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
@@ -256,22 +262,24 @@ pub(crate) fn handle_inline_protocol_definition(
         .map(|p| p.name.name.to_string())
         .collect();
 
-    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&protocol_module_name)
-        .with_source(source)
-        .with_class_superclass_index(class_superclass_index.clone())
-        .with_class_module_index(class_module_index)
-        .with_package(package);
+    let options = codegen_options(
+        &protocol_module_name,
+        source,
+        scope,
+        package,
+        class_indexes,
+        embedded_path,
+    );
     // No lowering needed here — both callers only reach this function once
     // `module.classes` is confirmed empty (a protocol-only compile), and the
     // writeback trio only ever touches `module.classes`, so it would be a
     // no-op.
     let generated = if let Some(analysis) = analysis {
         beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-            analysis,
-            codegen_options,
+            analysis, options,
         )
     } else {
-        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, codegen_options)
+        beamtalk_codegen::core_erlang::generate_module_surfacing_verifier(module, options)
     };
     match generated {
         Ok((code, verifier_diagnostics)) => protocol_definition_ok_response(

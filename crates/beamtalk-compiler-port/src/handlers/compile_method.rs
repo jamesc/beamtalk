@@ -9,8 +9,8 @@ use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_bool, term_
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, SourceExtent, analyse_module, class_name_pairs, constructor_check_requested,
-    extract_class_indexes, request_package,
+    AmbientContext, SourceExtent, analyse_module, class_name_pairs, codegen_options,
+    constructor_check_requested, extract_class_indexes, request_package,
 };
 use crate::decode::merge_method;
 use crate::diagnostics::{
@@ -634,16 +634,17 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // compiles it as is.
     let mut analysis = analysis;
     beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysis);
-    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
-        .with_source(&merged_class_source)
-        .with_constructor_check(constructor_check_requested(request))
-        .with_class_module_index(class_module_index)
-        .with_class_superclass_index(class_superclass_index)
-        .with_package(package)
-        .with_source_path_opt(embedded_path.as_deref());
+    let options = codegen_options(
+        &module_name,
+        &merged_class_source,
+        &scope,
+        package,
+        (class_module_index, class_superclass_index),
+        embedded_path.as_deref(),
+    )
+    .with_constructor_check(constructor_check_requested(request));
     match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-        analysis,
-        codegen_options,
+        analysis, options,
     ) {
         Ok((code, verifier_diagnostics)) => compile_method_ok_response(
             &code,

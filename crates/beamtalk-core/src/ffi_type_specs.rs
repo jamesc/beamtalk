@@ -471,35 +471,10 @@ impl TypeCache {
             debug!("Failed to create type cache dir {base}: {e}");
             return;
         }
-        // Persist an absolute (canonicalised) path so freshness
-        // validation in `load_type_cache_registry` works when `beamtalk lint`
-        // runs from a different working directory than the build that wrote
-        // the cache. If `canonicalize_utf8` fails (typically because the
-        // `.beam` vanished or moved mid-build), fall back to a manually-built
-        // absolute path: if `beam_path` is already absolute, use it as-is;
-        // otherwise resolve it against the current working directory. We
-        // intentionally do *not* leave `beam_path` empty here — that would
-        // make `is_cache_entry_fresh` treat the entry as legacy/fresh, so
-        // lint would keep replaying stale specs instead of detecting that
-        // the underlying `.beam` is gone.
-        let canonical_beam_path = crate::paths::canonicalize_utf8(beam_path).map_or_else(
-            |_| {
-                if beam_path.is_absolute() {
-                    beam_path.as_str().to_string()
-                } else {
-                    std::env::current_dir()
-                        .ok()
-                        .and_then(|cwd| Utf8PathBuf::from_path_buf(cwd).ok())
-                        .map(|cwd| cwd.join(beam_path).into_string())
-                        .unwrap_or_default()
-                }
-            },
-            Utf8PathBuf::into_string,
-        );
         let entry = TypeCacheEntry {
             beam_mtime_secs,
             beam_mtime_nanos,
-            beam_path: canonical_beam_path,
+            beam_path: absolute_beam_path(beam_path).into_string(),
             mapping_stamp: current_spec_mapping_stamp().to_string(),
             specs_line: specs_line.to_string(),
         };
@@ -827,7 +802,11 @@ pub fn load_type_cache_registry(cache_dir: &Utf8Path) -> Option<NativeTypeRegist
             .or_insert((mtime, path));
     }
 
-    let mut registry = NativeTypeRegistry::new();
+    // The same split as [`extract_type_specs`]: OTP's and the package's own
+    // specs may prove a direct FFI call, a dependency's never (BT-4507).
+    let otp_beams = otp_beam_paths();
+    let mut trusted = NativeTypeRegistry::new();
+    let mut untrusted = NativeTypeRegistry::new();
     for (_, path) in latest_by_module.values() {
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
@@ -839,15 +818,60 @@ pub fn load_type_cache_registry(cache_dir: &Utf8Path) -> Option<NativeTypeRegist
             continue;
         }
         if !entry.specs_line.is_empty() {
-            parse_specs_line(&entry.specs_line, &mut registry);
+            let beam = Utf8Path::new(&entry.beam_path);
+            let registry =
+                if otp_beams.contains(beam) || beam.parent().is_some_and(is_own_native_ebin) {
+                    &mut trusted
+                } else {
+                    &mut untrusted
+                };
+            parse_specs_line(&entry.specs_line, registry);
         }
     }
+    trusted.trust_all_modules();
+    let mut registry = trusted;
+    registry.merge(untrusted);
 
     if registry.module_count() == 0 {
         None
     } else {
         Some(registry)
     }
+}
+
+/// `beam_path` as a cache entry records it: absolute (canonicalised), so
+/// freshness validation in [`load_type_cache_registry`] works when `beamtalk lint`
+/// runs from a different working directory than the build that wrote the cache.
+///
+/// If canonicalising fails (typically because the `.beam` vanished or moved
+/// mid-build), an absolute `beam_path` stands as it is and another is resolved
+/// against the current working directory. It is intentionally *not* left empty:
+/// that would make [`is_cache_entry_fresh`] treat the entry as legacy/fresh, so
+/// lint would keep replaying stale specs instead of detecting that the
+/// underlying `.beam` is gone.
+fn absolute_beam_path(beam_path: &Utf8Path) -> Utf8PathBuf {
+    if let Ok(canonical) = crate::paths::canonicalize_utf8(beam_path) {
+        return canonical;
+    }
+    if beam_path.is_absolute() {
+        return beam_path.to_path_buf();
+    }
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| Utf8PathBuf::from_path_buf(cwd).ok())
+        .map(|cwd| cwd.join(beam_path))
+        .unwrap_or_default()
+}
+
+/// The paths a cache entry ([`TypeCacheEntry::beam_path`]) can have for OTP's
+/// modules; empty when the installation is not found.
+fn otp_beam_paths() -> std::collections::HashSet<Utf8PathBuf> {
+    discover_otp_beam_files()
+        .map(|otp| otp.beam_files)
+        .unwrap_or_default()
+        .iter()
+        .map(|beam| absolute_beam_path(beam))
+        .collect()
 }
 
 /// Sanitizes a module name derived from a beam file path by stripping any
@@ -1933,6 +1957,46 @@ mod tests {
 
     use std::fs;
     use tempfile::TempDir;
+
+    /// BT-7296: a workspace reads the cache that the build wrote, and trusts the
+    /// specs that the build trusts, so both compile an FFI call the same way.
+    #[test]
+    fn the_cache_trusts_what_the_build_trusts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let layout = BuildLayout::new(&root);
+        let cache = TypeCache::new(layout.type_cache_dir());
+        let store = |module: &str, beam: &Utf8Path| {
+            let (secs, nanos) = beam_mtime(beam);
+            let specs = format!(
+                "beamtalk-specs-module:{module}:[#{{name => <<\"size\">>,arity => 0,params => [],return_type => <<\"Integer\">>}}]"
+            );
+            cache.store(module, beam, secs, nanos, &specs);
+        };
+        for (module, ebin) in [
+            ("own", layout.native_ebin_dir()),
+            ("path_dependency", layout.dep_ebin_dir("other")),
+            ("hex_dependency", layout.rebar_lib_dir().join("hex/ebin")),
+        ] {
+            fs::create_dir_all(&ebin).unwrap();
+            let beam = ebin.join(format!("{module}.beam"));
+            fs::write(&beam, module).unwrap();
+            store(module, &beam);
+        }
+        let otp = discover_otp_beam_files().unwrap().beam_files;
+        let lists = otp.iter().find(|b| b.file_stem() == Some("lists")).unwrap();
+        store("lists", lists);
+
+        let registry = load_type_cache_registry(&layout.type_cache_dir()).unwrap();
+        let mut trusted = Vec::new();
+        for module in ["own", "path_dependency", "hex_dependency", "lists"] {
+            assert!(registry.lookup(module, "size", 0).is_some(), "{module}");
+            if registry.is_result_trusted(module) {
+                trusted.push(module);
+            }
+        }
+        assert_eq!(trusted, ["own", "lists"]);
+    }
 
     /// BT-5186: helper beams count only while the package has `native/test/`.
     #[test]
