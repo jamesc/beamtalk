@@ -1762,7 +1762,12 @@ mod tests {
     }
 
     /// BT-7278: the staged runtime says whether its Erlang can use the helper.
+    ///
+    /// `parallel(cwd)`: `erl` starts in the process cwd. When a `#[serial(cwd)]`
+    /// test has moved that to a directory it then deletes, `erl` can start no
+    /// program of its own (`Can not execute …/inet_gethost : enoent`).
     #[test]
+    #[serial_test::parallel(cwd)]
     fn exec_helper_mismatch_names_both_platforms() {
         let tmp = TempDir::new().unwrap();
         let root = Utf8Path::from_path(tmp.path()).unwrap();
