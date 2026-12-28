@@ -226,7 +226,8 @@ defmodule BtAttach.MixProject do
            "linux-arm64" => "vXvhtfHd/Pg4Pv6X23Y9nC1OFUeju5vBn9SEOaI5G6E=",
            "linux-x64" => "POpm9f2HmGU4cBpVHHNCwpoK4+MTnu1Xxb2RUfZtq5Y=",
            "macos-arm64" => "Wsys6Iagq/dwOKb+htMWosLL51blPxxq3PX8ioZ1UZw=",
-           "macos-x64" => "vVbDvu3R66AwCZgg75k1Mjp2oVsrkdMXtqHA5sdACEo="
+           "macos-x64" => "vVbDvu3R66AwCZgg75k1Mjp2oVsrkdMXtqHA5sdACEo=",
+           "windows-x64.exe" => "Mtih4pcJd+hElgDwxPjQe+6LpJLIOADLeG6RiwWWwNE="
          }},
       esbuild:
         {"0.21.5", :sha512,
@@ -238,14 +239,17 @@ defmodule BtAttach.MixProject do
            "linux-arm64" =>
              "ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
            "linux-x64" =>
-             "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ=="
+             "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ==",
+           "win32-x64" =>
+             "tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="
          }}
     }
   end
 
-  # `tailwind.install` can't download from GitHub on macOS: Erlang rejects the certificate
-  # chain (`max_path_length_reached`). `esbuild.install` downloads in the same way. curl has
-  # no such limit. Without curl or a checksum, or if curl fails, the tasks still do it.
+  # `tailwind.install` can't always download from GitHub: Erlang rejects a certificate chain
+  # that is too long for it (`max_path_length_reached`). `esbuild.install` downloads in the
+  # same way. curl has no such limit. Without curl or a checksum, or if curl fails, the tasks
+  # still do it.
   defp fetch_programs(_args) do
     Mix.Task.run("loadpaths")
     curl = System.find_executable("curl")
@@ -267,7 +271,10 @@ defmodule BtAttach.MixProject do
       installed = apply(Esbuild, :bin_version, [])
 
       fetch_program(curl, :esbuild, installed, version, target, url, esbuild, fn archive ->
-        member = ~c"package/bin/esbuild"
+        member =
+          if String.starts_with?(target, "win32-"),
+            do: ~c"package/esbuild.exe",
+            else: ~c"package/bin/esbuild"
 
         {:ok, [{^member, program}]} =
           :erl_tar.extract({:binary, archive}, [:memory, :compressed, files: [member]])
