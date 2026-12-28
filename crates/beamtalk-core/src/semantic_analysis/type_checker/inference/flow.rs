@@ -14,13 +14,14 @@
 use crate::ast::{
     Expression, Literal, MapPatternDefault, MatchArm, MessageSelector, Pattern, WellKnownSelector,
 };
+use crate::semantic_analysis::block_facts::arm_outer_writes;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
+use crate::semantic_analysis::type_checker::inference::block_outer_writes::DeferredBlockWrite;
 use crate::semantic_analysis::type_checker::narrowing::NarrowingInfo;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
-use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx};
-use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
+use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx, LoopCondition};
 use crate::semantic_analysis::type_checker::narrowing::visitors::{
     block_has_return, block_may_reassign, expr_may_write_fields,
 };
@@ -800,7 +801,7 @@ impl TypeChecker {
             }
             // The true block diverges, so any execution reaching the next
             // statement came through the false path.
-            Self::push_method_remainder(&facts.when_false, env);
+            facts.when_false.push_onto(env);
         } else if is_if_false {
             // `<receiver> ifFalse: [diverging]` — reaching the next statement
             // proves the condition held.
@@ -808,18 +809,45 @@ impl TypeChecker {
                 return;
             };
             if self.block_diverges(false_block) {
-                Self::push_method_remainder(&facts.when_true, env);
+                facts.when_true.push_onto(env);
             }
         }
     }
 
-    /// Narrow the rest of the enclosing method by `facts`. Unlike the
-    /// block-scoped narrowings pushed inside `infer_block_with_narrowings`,
-    /// the refinement outlives the guard send.
-    fn push_method_remainder(facts: &Facts, env: &mut TypeEnv) {
-        for (key, ty) in facts.iter() {
-            env.push_refinement(RefinementLayer::new(key.clone(), ty.clone()));
-        }
+    /// BT-7336: narrow the environment after `[cond] whileTrue: [...]` (or
+    /// `whileFalse:`) by the opposite of what its body starts with. The
+    /// condition's last answer is what ended the loop, and nothing runs
+    /// between it and the next statement, so unlike a guard's these facts
+    /// need no look at the blocks. Only for a loop that is a statement of its
+    /// own: in a cascade or a larger expression more code follows it.
+    pub(in crate::semantic_analysis::type_checker) fn apply_loop_exit_narrowing(
+        &mut self,
+        expr: &Expression,
+        env: &mut TypeEnv,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Expression::MessageSend {
+            receiver,
+            selector,
+            arguments,
+            is_cast: false,
+            ..
+        } = expr
+        else {
+            return;
+        };
+        let Some(condition) = LoopCondition::of(receiver, selector, arguments) else {
+            return;
+        };
+        let mut facts = self.loop_condition_facts(
+            condition.expression,
+            !condition.runs_on,
+            FactsCtx::post_guard(),
+            env,
+            hierarchy,
+        );
+        facts.drop_unbound_locals(env);
+        facts.push_onto(env);
     }
 
     /// BT-4715: can a send to `self`/`super` run on a path that falls through
@@ -864,7 +892,7 @@ impl TypeChecker {
                 .keys()
                 .any(|key| block_may_reassign(true_block, key))
         {
-            Self::push_method_remainder(when_true, env);
+            when_true.push_onto(env);
         }
     }
 
@@ -952,6 +980,7 @@ impl TypeChecker {
         let scrutinee_key = extract_variable_name(value.unwrap_parens());
         let mut residual_scrutinee_ty = scrutinee_ty.clone();
 
+        let mut arm_writes: Vec<DeferredBlockWrite> = Vec::new();
         let arm_types: Vec<InferredType> = arms
             .iter()
             .map(|arm| {
@@ -1045,12 +1074,7 @@ impl TypeChecker {
                     self.infer_expr(&arm.body, hierarchy, &mut arm_env, in_abstract_method);
                 let arm_deferred =
                     std::mem::replace(&mut self.deferred_block_widenings, outer_deferred);
-                let (bound, _) = crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
-                self.deferred_block_widenings.extend(
-                    arm_deferred
-                        .into_iter()
-                        .filter(|w| !bound.iter().any(|id| id.name == w.name)),
-                );
+                arm_writes.extend(self.writes_of_match_arm(arm, arm_deferred, &arm_env, env));
                 if arm.guard.is_none() {
                     if matches!(arm.pattern, Pattern::Nil(_)) {
                         residual_scrutinee_ty =
@@ -1084,11 +1108,41 @@ impl TypeChecker {
                 }
             })
             .collect();
+        // The arms exclude each other, so none saw another's writes; the code
+        // after the `match:` sees all of them.
+        Self::apply_deferred_block_widenings(&arm_writes, env);
         if arm_types.is_empty() {
             InferredType::Dynamic(DynamicReason::AmbiguousControlFlow)
         } else {
             InferredType::union_of(&arm_types)
         }
+    }
+
+    /// What a `match:` arm wrote outside itself. The writes its blocks
+    /// `deferred` go on to the enclosing send, except those of a name the
+    /// arm's own pattern binds (BT-4650). Answered are the writes that are
+    /// only in `arm_env`, which is dropped with the arm (BT-7336); an arm
+    /// that is a bare `^` hands none on.
+    fn writes_of_match_arm(
+        &mut self,
+        arm: &MatchArm,
+        deferred: Vec<DeferredBlockWrite>,
+        arm_env: &TypeEnv,
+        env: &TypeEnv,
+    ) -> Vec<DeferredBlockWrite> {
+        let (bound, _) = crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
+        self.deferred_block_widenings.extend(
+            deferred
+                .into_iter()
+                .filter(|w| !bound.iter().any(|id| w.is_local(&id.name))),
+        );
+        if Self::is_return_arm(arm) {
+            return Vec::new();
+        }
+        arm_outer_writes(arm, &|name| env.get_local(name).is_some())
+            .into_iter()
+            .filter_map(|write| DeferredBlockWrite::of(write, arm_env))
+            .collect()
     }
 
     /// The type of the values of type `ty` that an unguarded arm with

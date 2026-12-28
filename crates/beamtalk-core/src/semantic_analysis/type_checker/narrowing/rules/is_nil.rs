@@ -11,13 +11,13 @@
 //! branches once the live type is known.
 //!
 //! Supports `x isNil`, `x notNil` and `self.field isNil` / `notNil`
-//! (synthetic key path via [`extract_variable_name`]).
+//! (synthetic key path via [`tested_variable`]).
 
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{EnvKey, InferredType};
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::NarrowingInfo;
 use super::NarrowingRule;
 
@@ -37,7 +37,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         Some(WellKnownSelector::NotNil) => true,
         _ => return None,
     };
-    let var_name = extract_variable_name(inner_recv)?;
+    let var_name = tested_variable(inner_recv)?;
     let mut info = nil_check_info(var_name);
     info.nil_test_negated = negated;
     Some(info)

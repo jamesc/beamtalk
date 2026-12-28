@@ -9,7 +9,7 @@
 //! [`OuterWriteWalker`]; the scope-tracking walk behind [`outer_local_writes`].
 
 use super::{LocalThreadingConstruct, local_threading_construct};
-use crate::ast::{Block, Expression};
+use crate::ast::{Block, Expression, MatchArm};
 use crate::ast_walker::for_each_child;
 use crate::source_analysis::Span;
 use std::collections::HashSet;
@@ -83,6 +83,27 @@ pub fn outer_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
     };
     walker.block(block);
     walker.state_writes
+}
+
+/// What one `match:` arm (its guard and body, nested blocks included) writes
+/// outside itself: the locals `bound_outside` names, then the fields of
+/// `self`. A variable of the arm's pattern is the arm's own (BT-7336).
+pub fn arm_outer_writes(
+    arm: &MatchArm,
+    bound_outside: &dyn Fn(&str) -> bool,
+) -> Vec<OuterLocalWrite> {
+    let mut walker = OuterWriteWalker {
+        bound_outside,
+        frames: Vec::new(),
+        writes: Vec::new(),
+        state_writes: Vec::new(),
+        blocks_entered: 1,
+        nested: NestedBlocks::All,
+    };
+    walker.arm(arm);
+    let mut writes = walker.writes;
+    writes.append(&mut walker.state_writes);
+    writes
 }
 
 /// The names `stmt` itself binds by assignment or destructuring: those not
@@ -215,6 +236,18 @@ impl OuterWriteWalker<'_> {
         self.frames.pop();
     }
 
+    /// A `match:` arm: its pattern's variables are its own.
+    fn arm(&mut self, arm: &MatchArm) {
+        let (ids, _) = crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
+        self.frames
+            .push(ids.into_iter().map(|id| id.name).collect());
+        if let Some(guard) = &arm.guard {
+            self.expr(guard);
+        }
+        self.expr(&arm.body);
+        self.frames.pop();
+    }
+
     /// A message send. Unless every block is walked, only the blocks of a
     /// nested construct are (its writes are the enclosing construct's too);
     /// any other block operand is a closure.
@@ -269,15 +302,7 @@ impl OuterWriteWalker<'_> {
             Expression::Match { value, arms, .. } => {
                 self.expr(value);
                 for arm in arms {
-                    let (ids, _) =
-                        crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
-                    self.frames
-                        .push(ids.into_iter().map(|id| id.name).collect());
-                    if let Some(guard) = &arm.guard {
-                        self.expr(guard);
-                    }
-                    self.expr(&arm.body);
-                    self.frames.pop();
+                    self.arm(arm);
                 }
             }
             Expression::MessageSend {

@@ -10,7 +10,7 @@
 use crate::ast::{Expression, MessageSelector, WellKnownSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType};
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::NarrowingInfo;
 use super::NarrowingRule;
 
@@ -67,7 +67,7 @@ fn detect_is_error(receiver: &Expression) -> Option<NarrowingInfo> {
 }
 
 fn build_info(inner_recv: &Expression, is_error: bool) -> Option<NarrowingInfo> {
-    let var_name = extract_variable_name(inner_recv)?;
+    let var_name = tested_variable(inner_recv)?;
     Some(NarrowingInfo {
         is_result_ok_check: !is_error,
         is_result_error_check: is_error,

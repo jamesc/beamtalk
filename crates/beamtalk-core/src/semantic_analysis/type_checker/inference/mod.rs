@@ -1215,6 +1215,7 @@ impl TypeChecker {
             // rest.  Divergence covers both `^` returns and calls to
             // `-> Never` methods like `self error: "..."`.
             self.apply_early_return_narrowing(expr, env, hierarchy);
+            self.apply_loop_exit_narrowing(expr, env, hierarchy);
 
             if matches!(expr, Expression::Return { .. }) {
                 break;

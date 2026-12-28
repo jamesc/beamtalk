@@ -256,6 +256,17 @@ validate: x :: Object =>
   x doSomething    // x is non-nil from here on
 ```
 
+The condition of a loop narrows its body in the same way, until the body
+assigns the variable again:
+
+```
+line := Console readLine          // String | Nil
+[line notNil] whileTrue: [
+  Transcript show: line           // line is String here
+  line := Console readLine
+]
+```
+
 **Union + narrowing compose** — the killer feature:
 
 ```

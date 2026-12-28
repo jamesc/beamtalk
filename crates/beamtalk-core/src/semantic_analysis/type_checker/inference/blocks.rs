@@ -844,8 +844,10 @@ impl TypeChecker {
     /// The environment a block literal's body is inferred in: a child of
     /// `env` ([`Self::block_child_env`]) with the loop-head join applied for a
     /// block that may run more than once (BT-5298, see `loop_head`), then
-    /// `narrowings` pushed as block-scoped refinements and the parameters
-    /// bound to `param_types`.
+    /// `narrowings` pushed as block-scoped refinements, a loop body's
+    /// condition applied ([`Self::apply_loop_condition`], BT-7336: after the
+    /// join, since the condition tests the value of every run) and the
+    /// parameters bound to `param_types`.
     fn block_entry_env(
         &mut self,
         block: &crate::ast::Block,
@@ -857,7 +859,9 @@ impl TypeChecker {
     ) -> TypeEnv {
         // ADR 0166 §3a: the parameters that are elements of a bare generic.
         let bare_params = self.block_param_bare_generics.get(&block.span).cloned();
-        let build = |widenings: &[super::loop_head::LoopHeadWidening]| {
+        let stripped = self.without_fields_written_by_loop(block, env);
+        let env = stripped.as_ref().unwrap_or(env);
+        let build = |checker: &mut Self, widenings: &[super::loop_head::LoopHeadWidening]| {
             let mut block_env = Self::block_child_env(block, env);
             Self::apply_loop_head_widenings(widenings, &mut block_env);
             // Narrowing uses the unified refinement API; the layers are
@@ -868,6 +872,7 @@ impl TypeChecker {
                     (*narrowed_type).clone(),
                 ));
             }
+            checker.apply_loop_condition(block, &mut block_env, hierarchy);
             for (i, (param, ty)) in block.parameters.iter().zip(param_types).enumerate() {
                 block_env.set_local(param.name.clone(), ty.clone());
                 if let Some(Some(decl)) = bare_params.as_ref().and_then(|p| p.get(i)) {
@@ -884,7 +889,7 @@ impl TypeChecker {
             self.resolved_block_params
                 .insert(block.span, param_types.to_vec());
         }
-        build(&widenings)
+        build(self, &widenings)
     }
 
     /// Type-check a block expression with the given variables narrowed in one

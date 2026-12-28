@@ -759,10 +759,11 @@ pub struct TypeChecker {
     /// the value-type body path, where a self-send cannot change the caller's
     /// fields (see `infer_message_send_with_receiver_ty`).
     pub(super) in_value_type_body: bool,
-    /// BT-4636: `(local, type the block left it with)` pairs collected while
+    /// BT-4636: the writes of blocks to outer locals (with the type the block
+    /// left them with) and to fields, collected while
     /// [`Self::defer_block_widening`] is set.
     pub(in crate::semantic_analysis::type_checker) deferred_block_widenings:
-        Vec<inference::block_outer_writes::BlockWriteWidening>,
+        Vec<inference::block_outer_writes::DeferredBlockWrite>,
     /// BT-5298: the spans of the block literals that run at most once per
     /// evaluation of their send (`ifTrue:` arms, a `value` receiver, ...).
     /// Every other block literal's body starts from the loop-head join of
@@ -773,6 +774,10 @@ pub struct TypeChecker {
     /// `do:separatedBy:`), those other blocks: their writes reach its loop
     /// head too.
     pub(super) loop_siblings: HashMap<Span, Vec<crate::ast::Block>>,
+    /// BT-7336: for the body of a `whileTrue:` / `whileFalse:` loop, by block
+    /// span: the condition's last expression and the answer the body runs
+    /// under (see `inference::loop_head`).
+    pub(super) loop_conditions: HashMap<Span, std::rc::Rc<(crate::ast::Expression, bool)>>,
     /// BT-5298: the parameter types each block literal's body was last
     /// inferred with, so a later sibling's loop head can infer it again with
     /// the same parameters.
@@ -822,6 +827,7 @@ impl TypeChecker {
             deferred_block_widenings: Vec::new(),
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
+            loop_conditions: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
             module_bare_generics: HashMap::new(),
@@ -863,6 +869,7 @@ impl TypeChecker {
             deferred_block_widenings: Vec::new(),
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
+            loop_conditions: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
             module_bare_generics: HashMap::new(),

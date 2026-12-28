@@ -8,6 +8,9 @@
 //! **DDD Context:** Semantic Analysis
 
 use crate::ast::{Expression, WellKnownSelector};
+use crate::semantic_analysis::block_facts::{
+    OuterLocalWrite, WriteKind, outer_local_writes, outer_state_writes,
+};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
 use crate::semantic_analysis::type_checker::type_resolver;
@@ -25,6 +28,39 @@ pub(in crate::semantic_analysis::type_checker) struct BlockWriteWidening {
     pub(in crate::semantic_analysis::type_checker) ty: InferredType,
     pub(in crate::semantic_analysis::type_checker) remote:
         Option<crate::semantic_analysis::type_checker::known_remote::KnownRemote>,
+}
+
+/// A write of a block, queued until every arm of the enclosing send is
+/// inferred.
+#[derive(Debug, Clone)]
+pub(in crate::semantic_analysis::type_checker) enum DeferredBlockWrite {
+    /// An outer local: joined into its type.
+    Local(BlockWriteWidening),
+    /// A field of `self`: any narrowing of it ends (BT-7336).
+    Field(ecow::EcoString),
+}
+
+impl DeferredBlockWrite {
+    /// What `write` (of a block or a `match:` arm that finished with
+    /// `after`) means for the enclosing scope.
+    pub(in crate::semantic_analysis::type_checker) fn of(
+        write: OuterLocalWrite,
+        after: &TypeEnv,
+    ) -> Option<Self> {
+        match write.kind {
+            WriteKind::ObjectState => Some(Self::Field(write.name)),
+            WriteKind::Local => Some(Self::Local(BlockWriteWidening {
+                ty: after.get_local(&write.name)?,
+                remote: after.known_remote(&EnvKey::local(write.name.clone())),
+                name: write.name,
+            })),
+        }
+    }
+
+    /// Whether this is a write of the local `name`.
+    pub(in crate::semantic_analysis::type_checker) fn is_local(&self, name: &str) -> bool {
+        matches!(self, Self::Local(w) if w.name == name)
+    }
 }
 
 impl TypeChecker {
@@ -55,6 +91,9 @@ impl TypeChecker {
     /// the same rule to their own parent, so a write under `ifFalse: [...]`
     /// inside a `do:` block reaches the method scope one level at a time.
     ///
+    /// A field of `self` the block writes has no type to join: it reads back
+    /// as declared, so only a narrowing of it is dropped (BT-7336).
+    ///
     /// While `deferring` (the block is an argument of a send) the pair is
     /// queued instead, and [`Self::apply_deferred_block_widenings`] joins all
     /// of the send's arms at once. A block stored in a local is widened where
@@ -73,29 +112,15 @@ impl TypeChecker {
         if block_has_return(block) {
             return;
         }
-        let writes = crate::semantic_analysis::block_facts::outer_local_writes(block, &|name| {
-            env.get_local(name).is_some()
-        });
-        for write in writes {
-            if !matches!(
-                write.kind,
-                crate::semantic_analysis::block_facts::WriteKind::Local
-            ) {
-                continue;
-            }
-            let Some(after) = block_env.get_local(&write.name) else {
-                continue;
-            };
-            let widening = BlockWriteWidening {
-                remote: block_env.known_remote(&EnvKey::local(write.name.clone())),
-                name: write.name,
-                ty: after,
-            };
-            if deferring {
-                self.deferred_block_widenings.push(widening);
-            } else {
-                Self::apply_deferred_block_widenings(&[widening], env);
-            }
+        let writes = outer_local_writes(block, &|name| env.get_local(name).is_some())
+            .into_iter()
+            .chain(outer_state_writes(block))
+            .filter_map(|write| DeferredBlockWrite::of(write, block_env));
+        if deferring {
+            self.deferred_block_widenings.extend(writes);
+        } else {
+            let writes: Vec<DeferredBlockWrite> = writes.collect();
+            Self::apply_deferred_block_widenings(&writes, env);
         }
     }
 
@@ -203,13 +228,21 @@ impl TypeChecker {
     }
 
     /// Join each deferred block write into `env`: the local's current type
-    /// joined with every type the send's arms left it with.
+    /// joined with every type the send's arms left it with. A written field
+    /// loses its narrowing.
     pub(in crate::semantic_analysis::type_checker) fn apply_deferred_block_widenings(
-        deferred: &[BlockWriteWidening],
+        deferred: &[DeferredBlockWrite],
         env: &mut TypeEnv,
     ) {
+        let mut locals: Vec<&BlockWriteWidening> = Vec::new();
+        for write in deferred {
+            match write {
+                DeferredBlockWrite::Local(widening) => locals.push(widening),
+                DeferredBlockWrite::Field(name) => env.remove(&EnvKey::self_field(name.clone())),
+            }
+        }
         let mut names: Vec<&ecow::EcoString> = Vec::new();
-        for w in deferred {
+        for w in &locals {
             if !names.contains(&&w.name) {
                 names.push(&w.name);
             }
@@ -220,7 +253,7 @@ impl TypeChecker {
             };
             let key = EnvKey::local(name.clone());
             let writes: Vec<&BlockWriteWidening> =
-                deferred.iter().filter(|w| w.name == *name).collect();
+                locals.iter().copied().filter(|w| w.name == *name).collect();
             // ADR 0126 §6: see `KnownRemote::join`.
             let remote = crate::semantic_analysis::type_checker::known_remote::KnownRemote::join(
                 env.known_remote(&key),
@@ -233,6 +266,8 @@ impl TypeChecker {
                 // longer known to be a `Result`'s error variant, even though
                 // its type is unchanged.
                 env.clear_result_error_variant(&key);
+                // BT-7336: nor is it the value a held condition tested.
+                env.invalidate_cond_aliases(&key);
                 match remote {
                     Some(remote) => env.mark_known_remote(key, remote),
                     None => env.clear_known_remote(&key),

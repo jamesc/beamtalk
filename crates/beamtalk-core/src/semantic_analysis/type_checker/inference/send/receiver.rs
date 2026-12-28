@@ -113,8 +113,6 @@ struct BlockFacts {
     branch: Option<CondFacts>,
     /// `and:` / `or:`: facts the lazy block runs under.
     connective: Option<Facts>,
-    /// `whileTrue:` / `whileFalse:`: facts the body runs under.
-    loop_body: Option<Facts>,
 }
 
 impl TypeChecker {
@@ -146,7 +144,9 @@ impl TypeChecker {
     /// seen, and neither is a block that runs repeatedly (`to:do:`, `do:`,
     /// `[cond] whileTrue: […]`, `[…] repeat`): a self-send late in its body
     /// can reassign a field before an earlier statement of the next
-    /// iteration reads it. Likewise a diverging block passed to a user method
+    /// iteration reads it. (A direct write there is seen, see
+    /// [`TypeChecker::without_fields_written_by_loop`].)
+    /// Likewise a diverging block passed to a user method
     /// that catches internally (`self try: [self reset. self error: "x"]`,
     /// where `try:` wraps `on:do:`) is still rewound.
     #[allow(clippy::too_many_arguments)] // split from infer_message_send to share body
@@ -521,15 +521,15 @@ impl TypeChecker {
     }
 
     /// What the receiver proves for the send's lazy block arguments:
-    /// `ifTrue:`-family branch facts (ADR 0068 Phase 1g, BT-4710), the facts
-    /// an `and:` / `or:` block runs under, and a `whileTrue:` / `whileFalse:`
-    /// body's facts (BT-4713).
+    /// `ifTrue:`-family branch facts (ADR 0068 Phase 1g, BT-4710) and the
+    /// facts an `and:` / `or:` block runs under. A `whileTrue:` /
+    /// `whileFalse:` body gets its facts in its entry environment, where the
+    /// loop-head join is made ([`Self::apply_loop_condition`], BT-7336).
     fn send_block_facts(&mut self, ctx: &SendCtx<'_>, env: &mut TypeEnv) -> BlockFacts {
         let SendCtx {
             receiver,
             selector,
             selector_name,
-            arguments,
             span,
             hierarchy,
             ..
@@ -579,14 +579,9 @@ impl TypeChecker {
             _ => None,
         };
 
-        // BT-4713: the body of `[cond] whileTrue: [body]` runs only when the
-        // condition block's last expression answered true (`whileFalse:`:
-        // false), so the body sees the facts that expression proves.
-        let loop_facts = self.loop_body_facts(receiver, selector, arguments, env, hierarchy, span);
         BlockFacts {
             branch: branch_facts,
             connective: connective_facts,
-            loop_body: loop_facts,
         }
     }
 
@@ -615,10 +610,10 @@ impl TypeChecker {
         let BlockFacts {
             branch: branch_facts,
             connective: connective_facts,
-            loop_body: loop_facts,
         } = self.send_block_facts(ctx, env);
         Self::forget_error_variants_written_by_send_blocks(None, selector, arguments, env);
         self.mark_run_once_blocks(None, selector, arguments);
+        self.note_loop_condition(receiver, selector, arguments);
 
         // `Object >> then:` (ADR 0145 § 2, BT-4515): types a literal block's
         // parameter as the receiver and answers the block's result type. Only
@@ -687,15 +682,6 @@ impl TypeChecker {
             types
         } else if is_object_then {
             self.infer_args_for_then(arguments, receiver_ty, hierarchy, env, in_abstract_method)
-        } else if let (Some(assumed), Some(arg)) = (loop_facts.as_ref(), arguments.first()) {
-            let narrowings: Vec<(&EnvKey, &InferredType)> = assumed.iter().collect();
-            vec![self.infer_block_with_narrowings(
-                arg,
-                &narrowings,
-                hierarchy,
-                env,
-                in_abstract_method,
-            )]
         } else if let (Some(assumed), Some(arg)) = (connective_facts.as_ref(), arguments.first()) {
             // `X notNil and: [...]`, `<cond> or: [...]`, any chain of tests:
             // the block sees the facts its receiver proves. Because

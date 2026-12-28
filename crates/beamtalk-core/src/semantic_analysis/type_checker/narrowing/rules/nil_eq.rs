@@ -18,7 +18,7 @@ use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::type_checker::EnvKey;
 use crate::source_analysis::equality_operator_is_negated;
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::NarrowingInfo;
 use super::NarrowingRule;
 use super::is_nil::nil_check_info;
@@ -54,5 +54,5 @@ fn nil_tested_variable(lhs: &Expression, rhs: &Expression) -> Option<EnvKey> {
         (true, false) => rhs,
         _ => return None,
     };
-    extract_variable_name(var_expr)
+    tested_variable(var_expr)
 }
