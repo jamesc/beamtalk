@@ -147,7 +147,8 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   r size`) keeps the frame while debugging.
   A `test...` method of a `TestCase` subclass is the exception: the compiler
   puts its body in a `try` that re-raises unchanged, so a failed last assertion
-  is reported at its line (BT-7326).
+  is reported at its line (BT-7326). A test method added with `Foo >> testX`
+  has no such `try`.
 - **A call the compiler proves never returns** has the same effect on its
   caller: in `outer(X) -> Y = inner(X), {ok, Y}` a single-clause `inner/1` that
   always raises turns the call into a tail call.

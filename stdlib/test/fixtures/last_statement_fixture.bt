@@ -27,3 +27,9 @@ TestCase subclass: LastStatementFixture
   testCount => 3 + 4
 
   testPorts => #(8080, 8081)
+
+  testBinaryMatch =>
+    "ab" match: [
+      <<$z, rest/binary>> -> self check: rest;
+      <<_, rest/binary>> -> self check: rest
+    ]

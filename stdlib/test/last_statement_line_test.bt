@@ -16,7 +16,8 @@ TestCase subclass: LastStatementLineTest
       #testHelper => 15,
       #testWait => 17,
       #testError => 21,
-      #testReturn => 25
+      #testReturn => 25,
+      #testBinaryMatch => 34
     }
       keysAndValuesDo: [:selector :line |
         result := TestRunner run: LastStatementFixture method: selector

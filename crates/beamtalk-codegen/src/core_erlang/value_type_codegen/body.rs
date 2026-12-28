@@ -1020,9 +1020,11 @@ impl CoreErlangGenerator {
         // Capture the result so cleanup runs unconditionally before the `?`
         // below propagates an error, same as on the success path.
         let outer_slots = std::mem::replace(&mut frame.method_slots, slots.clone());
-        // Behind a non-local-return frame the match is not the last thing done.
+        // Behind a non-local-return frame, or in the `try` of a test method, the
+        // match is not the last thing done.
+        let has_frame = needs_nlr || frame.is_test_method(class_def, method);
         frame.answer_match_arms = match body.last() {
-            Some(last) if !needs_nlr => answer_match_arms(last),
+            Some(last) if !has_frame => answer_match_arms(last),
             _ => Vec::new(),
         };
         let (body_result, nlr_token_var) = frame.with_nlr_scope(needs_nlr, |g| {
