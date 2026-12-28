@@ -38,6 +38,14 @@ pub fn launcher_for(app: &AppHandle, state: &AppState, id: &str) -> Result<PathB
     };
     let archive = match choice(state, bundled, &version) {
         Choice::Here(ide) => return Ok(ide.launcher()),
+        // Only the newest nightly has its IDE published.
+        Choice::Published(archive)
+            if archive.is_nightly()
+                && projects::installed_version(state).as_ref() != Some(&version) =>
+        {
+            locked(&state.declined).insert(version);
+            return Ok(own);
+        }
         Choice::Published(archive) if !locked(&state.declined).contains(&version) => archive,
         Choice::Published(_) | Choice::None => return Ok(own),
     };
@@ -67,7 +75,8 @@ pub fn launcher_for(app: &AppHandle, state: &AppState, id: &str) -> Result<PathB
 }
 
 /// Have the IDE of the installed Beamtalk on this computer, which `beamtalk ide`
-/// opens the workspace `id` with in the browser. `false` if the person doesn't
+/// opens the workspace `id` with in the browser. Nothing is downloaded for one
+/// from before that command, which then says so itself. `false` if the person doesn't
 /// want to download it.
 ///
 /// # Errors
@@ -81,6 +90,9 @@ pub fn ready_for_browser(app: &AppHandle, state: &AppState, id: &str) -> Result<
     ) else {
         return Ok(true);
     };
+    if !projects::has_ide_command(state) {
+        return Ok(true);
+    }
     let named = env.var_os(ide_source::IDE_DIR_VAR);
     let tree = source_tree(state);
     let found = ide_source::find(&root, None, tree.as_deref(), &version);

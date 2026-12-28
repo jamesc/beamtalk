@@ -143,7 +143,7 @@ fn is_version(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
-/// The first release whose IDE the desktop app downloads. Earlier ones were
+/// The first release whose IDE the desktop app takes from anywhere but itself. Earlier ones were
 /// never opened in its window, and those before 0.10 lack the page it shows.
 const FIRST_FOR_THE_APP: (u32, u32) = (0, 11);
 
@@ -179,7 +179,8 @@ pub enum Choice {
 
 /// The IDE that fits a workspace running Beamtalk `version`: the build in
 /// `source_tree`, else the download, else the app's own in `bundled`, else the
-/// published one for `platform` (see [`platform`]), if it works in the app.
+/// published one for `platform` (see [`platform`]). Of a version whose IDE never
+/// worked in the app, only its own.
 ///
 /// Unlike [`find`], it takes no build of another version: there the person asks
 /// for the IDE of the tree, here for a project that may run anything.
@@ -194,9 +195,12 @@ pub fn choose(
     if !is_version(version) {
         return Choice::None;
     }
+    let outside = works_in_the_app(version);
     let here = [
-        source_tree.map(|tree| tree.join(BUILD_FOLDER)),
-        Some(ide_home(root).join(version)),
+        source_tree
+            .filter(|_| outside)
+            .map(|tree| tree.join(BUILD_FOLDER)),
+        outside.then(|| ide_home(root).join(version)),
         Some(bundled.to_path_buf()),
     ]
     .into_iter()
@@ -209,7 +213,7 @@ pub fn choose(
     });
     match here {
         Some(ide) => Choice::Here(ide),
-        None if works_in_the_app(version) => {
+        None if outside => {
             Archive::published_for(version, platform, None).map_or(Choice::None, Choice::Published)
         }
         None => Choice::None,
@@ -261,6 +265,12 @@ pub struct Archive {
 }
 
 impl Archive {
+    /// Whether tomorrow's archive takes the place of this one.
+    #[must_use]
+    pub fn is_nightly(&self) -> bool {
+        self.tag == "nightly"
+    }
+
     /// The archive published for `cli_version` on `platform` (see [`platform`]).
     ///
     /// # Errors
@@ -522,7 +532,16 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
     let output = Command::new("curl")
         .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(["--fail", "--location", "--silent", "--show-error"])
-        .args(["--connect-timeout", "30", "--retry", "3", "--", url])
+        // A transfer that stalls ends too: others wait for it.
+        .args([
+            "--connect-timeout",
+            "30",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "60",
+        ])
+        .args(["--retry", "3", "--", url])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -615,6 +634,8 @@ mod tests {
         assert!(matches!(of("1.2.0"), Choice::Published(_)));
         assert_eq!(of("0.11.0-dev+abc1234"), Choice::None);
         // Its IDE has no page `/next`.
+        assert_eq!(of("0.9.0"), Choice::None);
+        build_ide(&tree.join(BUILD_FOLDER), "0.9.0");
         assert_eq!(of("0.9.0"), Choice::None);
         assert_eq!(on("windows-x86_64", "0.11.0"), Choice::None);
     }

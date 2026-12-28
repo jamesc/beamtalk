@@ -185,10 +185,10 @@ fn find(state: &AppState, id: &str) -> Result<WorkspaceSummary, Failure> {
 }
 
 /// The version of Beamtalk that the workspace runs, if it says so or this app
-/// has reached it.
+/// has reached it. What it says goes first: it is written at each start.
 pub fn version_in(state: &AppState, workspace: &WorkspaceSummary) -> Option<String> {
-    let reached = locked(&state.versions).get(&workspace.id).cloned();
-    reached.or_else(|| workspace.version.clone())
+    let reached = || locked(&state.versions).get(&workspace.id).cloned();
+    workspace.version.clone().or_else(reached)
 }
 
 /// [`version_in`] by the workspace's id.
@@ -201,6 +201,11 @@ pub fn installed_version(state: &AppState) -> Option<String> {
     with_cli(state, |cli| cli.version())
         .inspect_err(|e| tracing::warn!(error = %e, "the version of `beamtalk` is not known"))
         .ok()
+}
+
+/// Whether the installed Beamtalk has the command `beamtalk ide`.
+pub fn has_ide_command(state: &AppState) -> bool {
+    with_cli(state, |cli| Ok(cli.has_ide())).unwrap_or(false)
 }
 
 /// Stop the workspace and close its window. `false` when it goes on: the person
@@ -418,6 +423,16 @@ mod tests {
             version: None,
             last_active: None,
         }
+    }
+
+    #[test]
+    fn a_workspace_started_again_elsewhere_has_the_version_it_says() {
+        let state = AppState::new(Launcher::Named(PathBuf::new()));
+        let mut shop = workspace("shop", Path::new("/shop"), true);
+        locked(&state.versions).insert("shop".to_string(), "0.11.0".to_string());
+        assert_eq!(version_in(&state, &shop).as_deref(), Some("0.11.0"));
+        shop.version = Some("0.12.0".to_string());
+        assert_eq!(version_in(&state, &shop).as_deref(), Some("0.12.0"));
     }
 
     #[test]

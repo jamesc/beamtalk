@@ -305,6 +305,7 @@ pub fn init_logging() -> LoggingGuard {
 /// sorts before all of them ascending, i.e. last descending, which is
 /// exactly where a file that predates rotation belongs relative to any
 /// dated one.
+#[cfg(any(unix, test))]
 fn list_rotated_log_files(root_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root_dir) else {
         return Vec::new();
@@ -342,6 +343,7 @@ fn list_rotated_log_files(root_dir: &Path) -> Vec<PathBuf> {
 /// zero-padded). Guards [`list_rotated_log_files`]'s prefix match against
 /// picking up an unrelated file that merely starts with
 /// `"{LOG_FILE_NAME}."`, e.g. a stray `launcher.log.bak`.
+#[cfg(any(unix, test))]
 fn is_daily_rotation_date_suffix(suffix: &str) -> bool {
     let bytes = suffix.as_bytes();
     bytes.len() == 10

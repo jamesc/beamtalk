@@ -202,6 +202,13 @@ impl Cli<'_> {
         ))
     }
 
+    /// Whether it has the command `beamtalk ide`. Those up to 0.11 have not.
+    #[must_use]
+    pub fn has_ide(&self) -> bool {
+        let args = ["ide", "--help"].map(str::to_string);
+        self.run(&args, None).is_ok()
+    }
+
     /// Its version, in the form that workspaces and IDEs name theirs.
     ///
     /// # Errors
