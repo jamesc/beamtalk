@@ -61,9 +61,12 @@ case_setup() ->
     Native = list_to_atom("bt7291_native_" ++ Id),
     Ctx = Workspace#{id => Id, owner => Owner, native => Native},
     %% The classes' names are only looked for in a project with a native module.
-    write(Project, ["native/", atom_to_list(Native), ".erl"], [
-        "-module(", atom_to_list(Native), ").\n"
-    ]),
+    NativeFile = ["native/", atom_to_list(Native), ".erl"],
+    write(Project, NativeFile, ["-module(", atom_to_list(Native), ").\n"]),
+    %% As old as the classes: each sync of its first two seconds would read it once more.
+    ok = file:change_time(
+        filename:join(Project, lists:flatten(NativeFile)), {{2020, 1, 1}, {0, 0, 0}}
+    ),
     [write_class(Ctx, N, 1) || N <- lists:seq(1, ?FEW)],
     ?assertEqual({?FEW + 1, 0}, sync(Ctx)),
     Ctx.

@@ -12,7 +12,7 @@
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %% Called in a peer node.
--export([tables_of_a_class_change/0]).
+-export([tables_of_a_class_change/0, class_tables_not_made_again/0]).
 
 until_returns_ok_when_true_test() ->
     ?assertEqual(ok, beamtalk_test_wait:until(fun() -> true end, 100)).
@@ -118,6 +118,18 @@ registry_and_runtime_test() ->
 %% them. `beamtalk_class_assumptions` is not one of them (see its doc).
 %% In a node of its own, since here an earlier module may have made them.
 registry_leaves_no_class_table_to_a_test_process_test_() ->
+    in_a_peer(fun(Peer) ->
+        ?_assertEqual([], peer:call(Peer, ?MODULE, tables_of_a_class_change, []))
+    end).
+
+%% An earlier module can leave some of the class tables and take the others with it. A registrar
+%% that then makes the missing one takes it down each time it is killed.
+registry_makes_each_missing_class_table_test_() ->
+    in_a_peer(fun(Peer) ->
+        ?_assertEqual([], peer:call(Peer, ?MODULE, class_tables_not_made_again, []))
+    end).
+
+in_a_peer(Test) ->
     {setup,
         fun() ->
             {ok, Peer, _Node} = peer:start_link(#{
@@ -125,9 +137,21 @@ registry_leaves_no_class_table_to_a_test_process_test_() ->
             }),
             Peer
         end,
-        fun peer:stop/1, fun(Peer) ->
-            ?_assertEqual([], peer:call(Peer, ?MODULE, tables_of_a_class_change, []))
-        end}.
+        fun peer:stop/1, Test}.
+
+%% The class tables that `registry/0` does not make again, or leaves to its caller.
+class_tables_not_made_again() ->
+    _ = beamtalk_test_boot:registry(),
+    [
+        Table
+     || Table <- beamtalk_test_class_row:class_tables(),
+        begin
+            %% White-box: loses one of the tables, as the end of its owner does.
+            ets:delete(Table),
+            _ = beamtalk_test_boot:registry(),
+            lists:member(ets:info(Table, owner), [undefined, self()])
+        end
+    ].
 
 %% The tables that a process owns after it has defined, changed, renamed and removed classes.
 tables_of_a_class_change() ->
