@@ -74,8 +74,11 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
 
 -export_type([dependency_state/0, batch_file/0]).
 
-%% A file of a project load. Without `source` the port reads it from disk.
--type batch_file() :: #{path := binary(), source => binary(), module_name => binary()}.
+%% A file of a project load. Without `source` the port reads it from disk. `other_module`: the
+%% module that its path gives has another class, so it gets `module_name`, which is free now.
+-type batch_file() :: #{
+    path := binary(), source => binary(), module_name => binary(), other_module => true
+}.
 
 -doc "The dependencies of a project in build order, and whether `_build/` is current.".
 -type dependency_state() :: #{

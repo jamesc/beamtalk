@@ -265,15 +265,19 @@ impl TypeChecker {
         }
     }
 
-    /// Whether the send makes an instance through a value typed `Class` or
-    /// `Behaviour` (the answer of `Beamtalk classNamed:`). That value is a class
-    /// object, and which class is not known, so neither is whether it can.
-    pub(in super::super) fn constructs_through_some_class(
+    /// Whether the receiver is a value typed `Class` or `Behaviour` (the answer
+    /// of `Beamtalk classNamed:`), and some class may answer the message on its
+    /// class side. That value is a class object, and which class is not known:
+    /// it may be that one, or one that makes instances.
+    pub(in super::super) fn some_class_may_answer(
         receiver_class: &str,
         selector: &str,
+        hierarchy: &ClassHierarchy,
     ) -> bool {
         matches!(receiver_class, "Class" | "Behaviour")
-            && ConstructorSelectors::Instantiation.contains(selector)
+            && (ConstructorSelectors::Instantiation.contains(selector)
+                || (!hierarchy.resolves_selector(receiver_class, selector)
+                    && hierarchy.any_class_answers(selector)))
     }
 
     /// Whether a class object answers `selector` without a class method of its
@@ -684,7 +688,7 @@ impl TypeChecker {
         // the instance-side DNU override and cross-file-parent checks).
         if !receiver_knowledge::classify_receiver(effective_class, hierarchy, false)
             .is_closed_complete()
-            || Self::constructs_through_some_class(effective_class, selector)
+            || Self::some_class_may_answer(effective_class, selector, hierarchy)
         {
             return;
         }
