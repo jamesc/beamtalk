@@ -1561,3 +1561,12 @@ fn default_on_a_nested_map_is_told_to_go() {
     assert_eq!(message, "only an optional key can have a default");
     assert!(hint.contains("remove the default"), "{hint}");
 }
+
+#[test]
+fn a_missing_brace_before_a_guard_is_reported_as_that() {
+    // `x when:` is a variable and the arm's guard, not a constructor pattern.
+    let (module, diags) = parse_with_diagnostics("m match: [#{#a => x when: [x > 0] -> x; _ -> 0]");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].message, "Expected '}' to close map pattern");
+    assert!(matches!(first_map_value(&module), Pattern::Variable(_)));
+}

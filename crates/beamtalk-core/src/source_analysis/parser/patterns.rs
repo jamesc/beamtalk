@@ -689,8 +689,10 @@ impl Parser {
             // The same rule as for a whole arm: `nil` is a test, a bare
             // `true` / `false` an error (BT-7319).
             TokenKind::Identifier(name) if is_value_word(name) => self.parse_pattern(),
-            TokenKind::Identifier(_)
-                if !matches!(self.peek_kind(), Some(TokenKind::Keyword(_))) =>
+            // Not a constructor pattern such as `Result ok: v`.
+            TokenKind::Identifier(name)
+                if !(name.chars().next().is_some_and(char::is_uppercase)
+                    && matches!(self.peek_kind(), Some(TokenKind::Keyword(_)))) =>
             {
                 self.parse_binding_pattern()
             }
