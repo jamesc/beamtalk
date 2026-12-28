@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shared recognizer for the sends that say *how* an actor's message is sent
-//! (ADR 0172 §2): `(self after: ms) look`.
+//! Shared recognizer for the sends that set up a message to the actor itself
+//! (ADR 0172 §2, §3): `(self after: ms) look`, `self watch: job then: #ended:reason:`.
 //!
 //! **DDD Context:** shared leaf — depended on by `semantic_analysis` and by the
 //! `beamtalk-codegen` crate; itself depends only on `ast`.
@@ -16,24 +16,58 @@
 //! The *shape* is decided here. Whether it is the form also depends on where it
 //! stands: in an instance method of an `Actor` subclass. Anywhere else
 //! `after:` is a method like any other.
+//!
+//! `self watch: job then: #ended:reason:` is an ordinary send of a method of
+//! `Actor`. Its symbol names the message that comes, so the tools treat it as a
+//! send of that name to `self` ([`message_named_to_self`]).
 
-use crate::ast::{Expression, MessageSelector};
+use crate::ast::{Expression, Literal, MessageSelector};
+use crate::source_analysis::Span;
+use ecow::EcoString;
 
 /// The selector that says "later" (`Actor >> after:`).
 pub const AFTER_SELECTOR: &str = "after:";
 
-/// Whether the first argument of `selector` is the name of a message for the
-/// receiver itself.
+/// Tells an actor when another one has ended (`Actor >> watch:then:`).
+pub const WATCH_SELECTOR: &str = "watch:then:";
+
+/// The position of the argument of `selector` that names a message for the
+/// receiver itself, if there is one.
 #[must_use]
-pub fn takes_a_message_name(selector: &str) -> bool {
-    matches!(
-        selector,
+pub fn message_name_argument(selector: &str) -> Option<usize> {
+    match selector {
         "perform:"
-            | "perform:withArguments:"
-            | "perform:withArguments:timeout:"
-            | "continueWith:"
-            | "continueWith:withArguments:"
-    )
+        | "perform:withArguments:"
+        | "perform:withArguments:timeout:"
+        | "continueWith:"
+        | "continueWith:withArguments:" => Some(0),
+        WATCH_SELECTOR => Some(1),
+        _ => None,
+    }
+}
+
+/// The message that `self watch: actor then: #ended:reason:` sets up: its name,
+/// and the span of the symbol. `None` for any other send and for a computed name.
+///
+/// In an instance method of an actor the message goes to `self`. In any other
+/// class `watch:then:` is a method like any other, so whoever knows the class
+/// decides, as for [`delay_of_self_after`].
+#[must_use]
+pub fn message_named_to_self<'a>(
+    receiver: &Expression,
+    selector: &MessageSelector,
+    arguments: &'a [Expression],
+) -> Option<(&'a EcoString, Span)> {
+    if !receiver.is_self() || selector.name() != WATCH_SELECTOR {
+        return None;
+    }
+    match arguments
+        .get(message_name_argument(WATCH_SELECTOR)?)?
+        .unwrap_parens()
+    {
+        Expression::Literal(Literal::Symbol(name), span) => Some((name, *span)),
+        _ => None,
+    }
 }
 
 /// Whether an actor can send itself `selector` later: not what the reference
@@ -60,6 +94,7 @@ pub fn can_be_sent_later(selector: &str) -> bool {
                 | "onExit:"
                 | "pid"
                 | "registeredName"
+                | WATCH_SELECTOR
         )
 }
 

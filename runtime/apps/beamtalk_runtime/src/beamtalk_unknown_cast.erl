@@ -76,9 +76,13 @@ report_to(none) ->
 report_to(Fun) when is_function(Fun, 1) ->
     persistent_term:put(?REPORT_KEY, Fun).
 
--spec source_text(cast | later) -> string().
-source_text(cast) -> "sent with !";
-source_text(later) -> "which a timer sent (after:)".
+-spec source_text(beamtalk_actor_waits:source()) -> iodata().
+source_text(cast) ->
+    "sent with !";
+source_text(later) ->
+    "which a timer sent (after:)";
+source_text({ended, Class}) ->
+    ["sent because a watched ", atom_to_binary(Class), " ended (watch:then:)"].
 
 -spec report(report()) -> ok.
 report(Report) ->

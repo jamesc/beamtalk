@@ -8,26 +8,29 @@
 -moduledoc """
 What an actor waits for, and the messages that arrive for it (ADR 0172 §7).
 
-`(self after: 500) look: x` sends a message to the actor itself, later. The
+`(self after: 500) look: x` sends a message to the actor itself, later, and
+`self watch: job then: #ended:reason:` one when another actor has ended. The
 actor keeps a table of such messages in its process dictionary, next to the
 steps of `continueWith:`:
 
 | What is sent | Entry |
 |---|---|
 | `{'$bt_later', Ref, Selector}`, by `erlang:send_after/3` | `Ref => {Selector, Args}` |
+| `{{'$bt_ended', Selector}, Ref, process, _, Reason}`, by `erlang:monitor/3` | `Ref => {Selector, [Actor]}` |
 
-The message names a selector and holds no code, no arguments and no trace
-context. So it can wait through any number of reloads and state migrations,
+The message names a selector and holds no code, no arguments of the actor's and
+no trace context. So it can wait through any number of reloads and state migrations,
 and the arguments never leave the process.
 
 - **It arrives** in the actor's `handle_info/2`, which asks `intercept/3` (a
   `Server`) or `arrived/2` (any other actor, through
   `beamtalk_actor:handle_info/2`). The entry is taken out and the class's own
   `handle_cast/2` is called: the method runs exactly as for a cast. The call
-  names the module, so it is the newest version of the class that runs.
+  names the module, so it is the newest version of the class that runs. A
+  watch's method gets the actor and an `ExitReason` (`beamtalk_exit_reason`).
 - **It was cancelled**: `cancel/1` takes the entry out, so cancelling is final
-  also for a message that is in the mailbox already. A message without an entry
-  is dropped.
+  also for a message that is in the mailbox already. `demonitor/1` does so for a
+  watch. A message without an entry is dropped.
 
 An actor that never uses this has no table and pays nothing.
 
@@ -39,15 +42,21 @@ dictionary (`sys:get_status/1`, `process_info/2`) shows them.
 -include("beamtalk.hrl").
 
 -export([later/3, cancel/1, is_waiting/1]).
+%% `watch:then:` and `Reference >> demonitor`: called from the class modules.
+-export([watch/3, demonitor/1]).
+-export([check_self/2, only_for_self_error/1]).
 -export([selectors/1]).
--export([arrived/2, intercept/3, arriving/0]).
+-export([arrived/2, ended/3, intercept/3, arriving/0]).
 
-%% Set while the method of such a message runs.
+%% Set to the `source()` while the method of such a message runs.
 -define(ARRIVING_KEY, '$bt_arriving').
 
 %% A message to come: the entry's key, the selector and its arguments.
 -type table() :: #{reference() => {Selector :: atom(), Args :: list()}}.
--export_type([table/0]).
+%% What sent the message that an actor handles: a timer, the end of an actor of
+%% this class, or somebody with `!`.
+-type source() :: later | {ended, Class :: atom()} | cast.
+-export_type([table/0, source/0]).
 
 -doc """
 The selectors of the messages to come, sorted, from another process's dictionary.
@@ -87,6 +96,154 @@ is_waiting(Ref) ->
     is_map_key(Ref, table()).
 
 -doc """
+`Self watch: Actor then: Selector`: send `Selector` to the calling actor when
+`Actor` has ended, with `Actor` and an `ExitReason`. Answers the watch, for
+`demonitor/1`.
+
+The watch is on the process that `Actor` names now. If there is none, the
+message comes at once. A name on another node is not looked up first, so this
+never waits for that node. For an actor on this node an end from now on comes
+with its real reason (`beamtalk_pid:monitor_established/2`).
+""".
+-spec watch(#beamtalk_object{}, term(), term()) -> reference().
+watch(Self, Actor, Selector) ->
+    ok = check_self(Self, 'watch:then:'),
+    ok = check_ended_selector(Selector),
+    Tag = {?BT_ENDED_TAG, Selector},
+    Ref =
+        case beamtalk_actor_send:receiver_process(Actor) of
+            {ok, Pid, _Class, _Name} when Pid =:= self() ->
+                watch_error(
+                    unsupported_operation,
+                    <<"An actor can't watch itself: when it has ended, no method of it runs">>,
+                    <<"Clean up in `terminate:`, or let another actor watch this one">>
+                );
+            {ok, Process, _Class, _Name} ->
+                beamtalk_pid:monitor_established(Process, [{tag, Tag}]);
+            {nobody, _Class, _Name} ->
+                Gone = make_ref(),
+                self() ! {Tag, Gone, process, Actor, noproc},
+                Gone;
+            not_an_actor ->
+                watch_error(
+                    type_error,
+                    <<"watch:then: takes an actor to watch">>,
+                    <<"Give it the actor itself, not its Pid or its class">>
+                )
+        end,
+    _ = put(?BT_WAITS_KEY, (table())#{Ref => {Selector, [Actor]}}),
+    Ref.
+
+%% The method takes the actor and the reason. A send that is no method of the
+%% actor's own, such as `perform:withArguments:`, would take them for something else.
+-spec check_ended_selector(term()) -> ok.
+check_ended_selector(Selector) when not is_atom(Selector) ->
+    watch_error(
+        type_error,
+        <<"The message to send must be named by a Symbol">>,
+        <<"Write `self watch: anActor then: #ended:reason:`">>
+    );
+check_ended_selector(Selector) ->
+    case beamtalk_class_builder:selector_arity(Selector) of
+        2 ->
+            case beamtalk_actor:is_restricted_or_perform(Selector) of
+                false ->
+                    ok;
+                true ->
+                    watch_error(
+                        unsupported_operation,
+                        beamtalk_error:format_text("'~ts' can't be sent when an actor ends", [
+                            Selector
+                        ]),
+                        <<"Name a method of this actor that takes the actor and an ExitReason">>
+                    )
+            end;
+        Arity ->
+            watch_error(
+                arity_mismatch,
+                beamtalk_error:format_text(
+                    "#~ts takes ~B argument(s), but the message comes with 2: "
+                    "the actor that ended and an ExitReason",
+                    [Selector, Arity]
+                ),
+                <<"Name a method that takes both, such as #ended:reason:">>
+            )
+    end.
+
+-spec watch_error(atom(), binary(), binary()) -> no_return().
+watch_error(Kind, Message, Hint) ->
+    Error = beamtalk_error:new(Kind, 'Actor', 'watch:then:'),
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(beamtalk_error:with_message(Error, Message), Hint)
+    ).
+
+-doc """
+`Reference >> demonitor`. For a watch of this actor it is final: the entry goes,
+and with it a notice that is in the mailbox already. For any other monitor it is
+`erlang:demonitor/1`, after which a `'DOWN'` that has arrived still comes.
+
+Only the process that monitors can end it.
+""".
+-spec demonitor(reference()) -> true.
+demonitor(Ref) ->
+    case take(Ref) of
+        none -> demonitor_own(Ref);
+        _Entry -> erlang:demonitor(Ref, [flush])
+    end.
+
+-spec demonitor_own(reference()) -> true.
+demonitor_own(Ref) ->
+    try
+        erlang:demonitor(Ref)
+    catch
+        error:badarg ->
+            Error = beamtalk_error:new(unsupported_operation, 'Reference', demonitor),
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    beamtalk_error:with_message(
+                        Error, <<"Only the process that set up a monitor can end it">>
+                    ),
+                    <<"Send `demonitor` in a method of the actor that monitors">>
+                )
+            )
+    end.
+
+-doc """
+Whether the caller is the actor `Self`, in a method of its own. `self` in a block
+names the actor that wrote it, but the block may run in another process, whose
+table and mailbox are not the actor's.
+""".
+-spec check_self(#beamtalk_object{}, atom()) -> ok.
+check_self(#beamtalk_object{pid = Pid}, Selector) ->
+    case Pid =:= self() andalso beamtalk_actor_state:installed() of
+        true -> ok;
+        false -> beamtalk_error:raise(only_for_self_error(Selector))
+    end.
+
+-doc "`Selector` was sent to an actor by somebody else, or outside its methods.".
+-spec only_for_self_error(atom()) -> #beamtalk_error{}.
+only_for_self_error(Selector) ->
+    Error = beamtalk_error:new(unsupported_operation, 'Actor', Selector),
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            Error,
+            beamtalk_error:format_text(
+                "'~ts' is only for `self`, in a method of the actor itself", [Selector]
+            )
+        ),
+        self_hint(Selector)
+    ).
+
+-spec self_hint(atom()) -> binary().
+self_hint('after:') ->
+    <<"In an actor write `(self after: 500) look`. Elsewhere use `Timer after: 500 do: [...]`">>;
+self_hint('watch:then:') ->
+    <<
+        "In an actor write `self watch: job then: #ended:reason:`. Elsewhere use "
+        "`job onExit: [:reason | ...]`"
+    >>.
+
+-doc """
 What a `Server`'s `handle_info/2` asks first: the result of a message that this
 module sent, or else what `beamtalk_actor_chain:linked_exit/3` answers.
 """.
@@ -98,6 +255,10 @@ module sent, or else what `beamtalk_actor_chain:linked_exit/3` answers.
     | pass.
 intercept({?BT_LATER_TAG, Ref, _Selector}, State, _Class) when is_reference(Ref) ->
     arrived(Ref, State);
+intercept({{?BT_ENDED_TAG, _Selector}, Ref, process, _, Reason}, State, _Class) when
+    is_reference(Ref)
+->
+    ended(Ref, Reason, State);
 intercept(Msg, State, Class) ->
     beamtalk_actor_chain:linked_exit(Msg, State, Class).
 
@@ -107,22 +268,40 @@ newest version of the actor's class. Dropped if it was cancelled.
 """.
 -spec arrived(reference(), map()) ->
     {noreply, map()} | {noreply, map(), term()} | {stop, term(), map()}.
-arrived(Ref, #{?BT_CLASS_MOD_KEY := Module} = State) ->
+arrived(Ref, State) ->
     case take(Ref) of
-        {Selector, Args} ->
-            %% The empty context: a timer carries neither the trace nor the
-            %% session author of the message that set it. One that sets itself
-            %% again would carry them for ever.
-            _ = put(?ARRIVING_KEY, later),
-            Result = Module:handle_cast({cast, Selector, Args, #{}}, State),
-            _ = erase(?ARRIVING_KEY),
-            Result;
+        {Selector, Args} -> run(later, Selector, Args, State);
+        none -> {noreply, State}
+    end.
+
+-doc """
+The actor of the watch `Ref` has ended with `Reason`: run the watch's method, as
+`arrived/2` does. Dropped after `demonitor/1`.
+""".
+-spec ended(reference(), term(), map()) ->
+    {noreply, map()} | {noreply, map(), term()} | {stop, term(), map()}.
+ended(Ref, Reason, State) ->
+    case take(Ref) of
+        {Selector, [Actor]} ->
+            Args = [Actor, beamtalk_exit_reason:from_term(Reason)],
+            run({ended, element(2, Actor)}, Selector, Args, State);
         none ->
             {noreply, State}
     end.
 
--doc "What sent the message that the calling actor handles: `later`, or a `cast`.".
--spec arriving() -> later | cast.
+%% The empty context: neither a timer nor a watch carries the trace and the
+%% session author of the message that set it. A timer that sets itself again
+%% would carry them for ever.
+-spec run(source(), atom(), list(), map()) ->
+    {noreply, map()} | {noreply, map(), term()} | {stop, term(), map()}.
+run(Source, Selector, Args, #{?BT_CLASS_MOD_KEY := Module} = State) ->
+    _ = put(?ARRIVING_KEY, Source),
+    Result = Module:handle_cast({cast, Selector, Args, #{}}, State),
+    _ = erase(?ARRIVING_KEY),
+    Result.
+
+-doc "What sent the message that the calling actor handles.".
+-spec arriving() -> source().
 arriving() ->
     case get(?ARRIVING_KEY) of
         undefined -> cast;

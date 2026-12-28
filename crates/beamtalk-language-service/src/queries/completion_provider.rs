@@ -45,7 +45,7 @@ use beamtalk_core::semantic_analysis::type_checker::native_type_registry::Native
 use beamtalk_core::semantic_analysis::{
     AliasRegistry, ClassHierarchy, InferredType, ProtocolRegistry,
 };
-use beamtalk_core::source_analysis::{Span, TokenKind, lex};
+use beamtalk_core::source_analysis::{Span, Token, TokenKind, lex};
 use ecow::EcoString;
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -258,6 +258,13 @@ pub(crate) fn compute_completions_with_analysis(
     ) {
         return keys;
     }
+    if let ClassContext::InstanceMethod(_) | ClassContext::StandaloneInstanceMethod(_) = &context
+        && is_naming_a_watch_method(source, offset)
+        && let Some((class_name, _)) = context.self_class()
+        && hierarchy.is_actor_subclass(&class_name)
+    {
+        return compute_watch_method_completions(&class_name, hierarchy, current_package);
+    }
     let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
     // The file's type map and the hierarchy with its inferred return types
     // overlaid, from the one TypeChecker pass. The TypeChecker consults its
@@ -304,6 +311,82 @@ pub(crate) fn compute_completions_with_analysis(
     deduplicate_completions(&mut completions);
     completions
 }
+/// Whether the symbol at the cursor names the method of
+/// `self watch: job then: #` (ADR 0172 §3).
+///
+/// Read from the tokens, since the send doesn't parse yet: back from `then:` to
+/// the `watch:` of the same send, which follows `self`, or the `;` of a cascade
+/// on it.
+fn is_naming_a_watch_method(source: &str, offset: u32) -> bool {
+    let Some(before) = source.get(..offset as usize) else {
+        return false;
+    };
+    let tokens = lex(before);
+    let [prior @ .., then, name] = tokens.as_slice() else {
+        return false;
+    };
+    let is_keyword =
+        |token: &Token, text: &str| matches!(token.kind(), TokenKind::Keyword(k) if k == text);
+    if !matches!(name.kind(), TokenKind::Hash | TokenKind::Symbol(_))
+        || name.span().end() != offset
+        || !is_keyword(then, "then:")
+    {
+        return false;
+    }
+    let mut depth = 0_u32;
+    for (at, token) in prior.iter().enumerate().rev() {
+        match token.kind() {
+            TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => depth += 1,
+            TokenKind::LeftParen
+            | TokenKind::LeftBracket
+            | TokenKind::LeftBrace
+            | TokenKind::MapOpen
+            | TokenKind::ListOpen
+            | TokenKind::ArrayOpen => {
+                let Some(outer) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = outer;
+            }
+            _ if depth == 0 && is_keyword(token, "watch:") => {
+                return at.checked_sub(1).is_some_and(|before| {
+                    matches!(prior[before].kind(), TokenKind::Semicolon)
+                        || matches!(prior[before].kind(), TokenKind::Identifier(i) if i == "self")
+                });
+            }
+            TokenKind::Keyword(_) if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The methods of the actor class that `watch:then:` can name: those that take
+/// two arguments. Its own come first, then what it inherits up to `Actor`.
+fn compute_watch_method_completions(
+    class_name: &str,
+    hierarchy: &ClassHierarchy,
+    current_package: Option<&str>,
+) -> Vec<Completion> {
+    hierarchy
+        .all_methods(class_name)
+        .into_iter()
+        .filter(|method| {
+            method.selector.matches(':').count() == 2
+                && hierarchy.is_actor_subclass(&method.defined_in)
+                && method.defined_in != "Actor"
+                && !is_cross_package_internal_method(method, hierarchy, current_package)
+        })
+        .map(|method| {
+            let doc = method_completion_doc(&method, false);
+            with_method_doc(
+                Completion::new(method.selector.as_str(), CompletionKind::Function),
+                doc,
+            )
+        })
+        .collect()
+}
+
 /// Checks if the cursor is in an `Erlang <module>` context and returns
 /// specialized completions.
 ///

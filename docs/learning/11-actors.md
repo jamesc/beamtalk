@@ -393,10 +393,53 @@ For work that repeats, let the method set the next one: the last line of `look`
 is `(self after: 1000) look`. See
 [Messages to Itself, Later](../beamtalk-language-features.md#messages-to-itself-later).
 
+## When another actor ends
+
+An actor can watch another one. When that one ends, for whatever reason, the
+method you name gets a message with the actor and an `ExitReason`.
+
+```beamtalk
+Actor subclass: Oven
+  explode => self error: "too hot"
+
+Actor subclass: Cook
+  state: notes = #()
+
+  use: oven => self watch: oven then: #ended:reason:
+
+  ended: _oven reason: reason =>
+    self.notes := self.notes add: reason kind
+
+  notes => self.notes
+
+TestCase subclass: Ch11Watch
+
+  testHearsOfTheEnd =>
+    cook := Cook spawn
+    oven := Oven spawn
+    cook use: oven
+    oven stop
+    self waitUntil: [cook notes notEmpty]
+    self assert: cook notes equals: #(#normal)
+
+  testHearsOfACrash =>
+    cook := Cook spawn
+    oven := Oven spawn
+    cook use: oven
+    oven explode!
+    self waitUntil: [cook notes notEmpty]
+    self assert: cook notes equals: #(#crashed)
+```
+
+`reason kind` tells how it ended: `#normal`, `#shutdown`, `#crashed`, `#killed`,
+`#gone` (it had ended before) or `#disconnected` (its node can't be reached).
+After a crash `reason error` is the exception. See
+[When Another Actor Ends](../beamtalk-language-features.md#when-another-actor-ends).
+
 ## Actor vs Server
 
 Most actors use `Actor subclass:`. If you need to receive raw Erlang messages
-(monitor DOWN tuples, messages from Erlang libraries), use `Server subclass:`
+(from sockets, ports and Erlang libraries), use `Server subclass:`
 instead. Server is an abstract subclass of Actor — migration is a one-word
 change. See the [Server documentation](../beamtalk-language-features.md#server--otp-interop-adr-0065)
 for details.

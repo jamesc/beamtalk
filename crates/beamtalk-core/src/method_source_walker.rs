@@ -87,10 +87,12 @@ pub enum ReceiverKind {
     SelfReceiver,
     /// The receiver is the `super` pseudo-variable.
     SuperReceiver,
-    /// The receiver is `self after: ms` (ADR 0172 §2). In an instance method of
-    /// an actor the message goes to `self`; in any other class `after:` is a
-    /// method like any other, and this is [`ReceiverKind::Other`]. A method's
-    /// source doesn't tell which, so whoever knows the class decides.
+    /// The receiver is `self after: ms` (ADR 0172 §2), or the message is named
+    /// by the symbol of `self watch: job then: #ended:reason:` (§3). In an
+    /// instance method of an actor the message goes to `self`; in any other class
+    /// `after:` and `watch:then:` are methods like any other, and this is
+    /// [`ReceiverKind::Other`]. A method's source doesn't tell which, so whoever
+    /// knows the class decides.
     SelfAfterReceiver,
     /// The receiver is the `Erlang` FFI bridge (`Erlang foo` or
     /// `(Erlang foo) bar:`). These are Erlang calls, not Beamtalk sends.
@@ -126,6 +128,9 @@ pub struct SendHit {
 /// one entry per occurrence. Hits follow a stable pre-order walk — an outer
 /// send is recorded before the sends in its receiver/argument subtrees, so the
 /// order is not strictly left-to-right by source position.
+///
+/// The symbol of `self watch: job then: #ended:reason:` counts as a send too
+/// ([`crate::actor_send_forms::message_named_to_self`]).
 ///
 /// Redundant send-operand parentheses are transparent here as they are to
 /// the compiler (BT-4059): the parsed method is peeled
@@ -296,6 +301,18 @@ trait SendVisitor {
         cascade_receiver: &Expression,
         source: &str,
     );
+
+    /// Called for the symbol that names a message to `self`
+    /// ([`crate::actor_send_forms::message_named_to_self`]), after the send that
+    /// it is an argument of. `span` is the symbol's, `receiver` that send's.
+    fn visit_named_message(
+        &mut self,
+        _name: &str,
+        _span: Span,
+        _receiver: &Expression,
+        _source: &str,
+    ) {
+    }
 }
 
 fn walk_expr<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
@@ -303,11 +320,13 @@ fn walk_expr<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
         Expression::MessageSend {
             receiver,
             selector,
+            arguments,
             span,
             ..
         } => {
             if !receiver_rooted_in_error(receiver) {
                 visitor.visit_send(selector, *span, receiver, source);
+                visit_message_named_in(receiver, selector, arguments, source, visitor);
             }
             walk_children(expr, source, visitor);
         }
@@ -332,6 +351,20 @@ fn walk_expr<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
     }
 }
 
+fn visit_message_named_in<V: SendVisitor>(
+    receiver: &Expression,
+    selector: &MessageSelector,
+    arguments: &[Expression],
+    source: &str,
+    visitor: &mut V,
+) {
+    if let Some((name, span)) =
+        crate::actor_send_forms::message_named_to_self(receiver, selector, arguments)
+    {
+        visitor.visit_named_message(name, span, receiver, source);
+    }
+}
+
 /// Recurses into `expr`'s direct children via the shared
 /// [`crate::ast_walker::for_each_child`].
 fn walk_children<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
@@ -349,6 +382,8 @@ fn walk_cascade<V: SendVisitor>(
     for msg in messages {
         if !error_rooted {
             visitor.visit_cascade_message(&msg.selector, msg.span, cascade_receiver, source);
+            let shared = crate::ast_walker::cascade_shared_receiver(cascade_receiver);
+            visit_message_named_in(shared, &msg.selector, &msg.arguments, source, visitor);
         }
         for arg in &msg.arguments {
             walk_expr(arg, source, visitor);
@@ -399,6 +434,21 @@ impl SendVisitor for SendHitVisitor<'_> {
             None
         };
         push_send(selector, msg_span, kind, module, source, self.hits);
+    }
+
+    fn visit_named_message(
+        &mut self,
+        name: &str,
+        span: Span,
+        _receiver: &Expression,
+        source: &str,
+    ) {
+        self.hits.push(SendHit {
+            selector: name.to_string(),
+            line: span.line_number(source),
+            receiver: ReceiverKind::SelfAfterReceiver,
+            target_module: None,
+        });
     }
 }
 
@@ -650,6 +700,39 @@ impl SendVisitor for SelectorSpanVisitor<'_> {
             self.out.push(spans);
         }
     }
+
+    fn visit_named_message(
+        &mut self,
+        name: &str,
+        span: Span,
+        _receiver: &Expression,
+        source: &str,
+    ) {
+        if self.is_self_or_super(ReceiverKind::SelfAfterReceiver)
+            && name == self.old_selector
+            && let Some(site) = symbol_rename_span(name, span, source, self.new_selector)
+        {
+            self.out.push(vec![site]);
+        }
+    }
+}
+
+/// The rewrite of the symbol `#old_selector` at `span` to `#new_selector`.
+/// `None` for a symbol that is spelled otherwise (quoted), which is never
+/// spliced blindly, and for a selector of another arity.
+#[must_use]
+pub fn symbol_rename_span(
+    old_selector: &str,
+    span: Span,
+    source: &str,
+    new_selector: &str,
+) -> Option<SelectorSendSpan> {
+    let as_written = source.get(span.start() as usize..span.end() as usize)?;
+    let same_shape = old_selector.matches(':').count() == new_selector.matches(':').count();
+    (same_shape && as_written.strip_prefix('#') == Some(old_selector)).then(|| SelectorSendSpan {
+        span,
+        new_text: format!("#{new_selector}"),
+    })
 }
 
 /// Builds the per-occurrence rewrite spans for one matched self/super send
@@ -911,6 +994,19 @@ impl SendVisitor for ReceiverSpanVisitor<'_> {
         self.hits.push(ReceiverSpanHit {
             selector: selector.name().to_string(),
             span: crate::ast_walker::cascade_shared_receiver(cascade_receiver).span(),
+        });
+    }
+
+    fn visit_named_message(
+        &mut self,
+        name: &str,
+        _span: Span,
+        receiver: &Expression,
+        _source: &str,
+    ) {
+        self.hits.push(ReceiverSpanHit {
+            selector: name.to_string(),
+            span: receiver.span(),
         });
     }
 }
@@ -1445,6 +1541,40 @@ mod tests {
                 ReceiverKind::Other,
                 ReceiverKind::Other,
             ]
+        );
+    }
+
+    /// ADR 0172 §3: the symbol in `self watch: job then: #ended:reason:` is a send
+    /// to `self` in an actor, also in a later message of a cascade.
+    #[test]
+    fn the_method_named_in_a_watch_counts_as_a_send() {
+        let src = "go => self watch: a then: #ended:why:. self foo; watch: b then: (#ended:why:). \
+                   other watch: a then: #ended:why:. self watch: a then: #'ended:why:'. \
+                   self tell: #ended:why:";
+        let named: Vec<_> = find_all_sends_in_source(src)
+            .into_iter()
+            .filter(|hit| hit.selector == "ended:why:")
+            .map(|hit| hit.receiver)
+            .collect();
+        assert_eq!(named, [ReceiverKind::SelfAfterReceiver; 3]);
+        let spans = |new, in_actor| {
+            find_selector_send_spans(src, "ended:why:", new, in_actor)
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .map(|site| {
+                    (
+                        &src[site.span.start() as usize..site.span.end() as usize],
+                        site.new_text,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spans("done:reason:", false), vec![]);
+        // The quoted one is left alone, as any symbol that is spelled otherwise.
+        assert_eq!(
+            spans("done:reason:", true),
+            vec![("#ended:why:", "#done:reason:".to_string()); 2]
         );
     }
 

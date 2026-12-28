@@ -10,6 +10,7 @@
       "isRegistered",
       "withTimeout:",
       "after:",
+      "watch:then:",
       "initialize",
       "terminate:",
       "delegate",
@@ -86,6 +87,11 @@
         "selector": "after:",
         "signature": "after: ms",
         "doc": "Send a message to this actor itself after `ms` (Integer milliseconds or a\nDuration): `(self after: 500) look`. The message follows as an ordinary\nsend, and is checked like one. It answers a `Timer`, to `cancel` it.\n\nThe method runs as for a cast: it waits its turn, its answer is dropped\nand an error in it crashes the actor. The delay and the arguments are\nevaluated now. The message names a selector and holds no code, so after a\nhot reload the newest method runs.\n\nOnly for the literal `self`, in an instance method of an actor. The two\nsends are compiled as one, so `self after: 500` alone is a compile error,\nand sent to another actor this method raises.\n\n## Examples\n```beamtalk\n(self after: 500) look                     // => Timer(active)\n(self after: (Duration seconds: 5)) look: 1 at: 2\nself.next := (self after: 500) look\nself.next cancel                           // => true if it had not come yet\n```"
+      },
+      {
+        "selector": "watch:then:",
+        "signature": "watch: actor then: selector",
+        "doc": "Send `selector` to this actor when `actor` has ended:\n`self watch: job then: #ended:reason:`. The method gets the actor, the same\nreference that was given here, and an `ExitReason`.\n\nThe method runs as for a cast: it waits its turn, its answer is dropped\nand an error in it crashes this actor. What `actor` sent to this actor\ncomes before it. The message names a selector and holds no code, so after\na hot reload the newest method runs.\n\nThe watch is on the process: if a named actor is started again, watch the\nnew one. An actor that had ended before gives the message at once, with\nthe kind `#gone`. Watching twice gives two messages. The Reference is only\nneeded to stop watching, with `demonitor`, which is final.\n\nOnly for `self`, in the actor's own process. Sent to another actor, or\nfrom a block that runs elsewhere, it raises.\n\n## Examples\n```beamtalk\njob := Job spawn\nself watch: job then: #ended:reason:\njob run!                  // watched before it works: its reason is sure to come\n\nended: job :: Job reason: reason :: ExitReason =>\n  reason kind             // => #normal\n```"
       },
       {
         "selector": "initialize",
@@ -3924,6 +3930,35 @@
     "is_abstract": false
   },
   {
+    "name": "ExitReason",
+    "superclass": "Value",
+    "doc": "ExitReason — Why an actor has ended (ADR 0172).\n\nThe second argument of the method that `self watch: actor then: selector`\nnames. `kind` says in one of six symbols what happened:\n\n| `kind` | When |\n|---|---|\n| `#normal` | it stopped by itself, or by `stop` |\n| `#shutdown` | its supervisor stopped it, or `stopWith: #shutdown` or `stopWith: {#shutdown, x}` |\n| `#crashed` | an error, or any other `stopWith:` |\n| `#killed` | `kill`, or a supervisor that lost patience |\n| `#gone` | it had ended before the watch began |\n| `#disconnected` | its node can't be reached; it may still run |\n\nAn actor that ends itself with `stopWith: #killed` or `stopWith: #noproc`\nlooks killed or gone: Erlang can't tell them apart.\n\nA test can call the method itself, with an ExitReason of its own.\n\n## Examples\n```beamtalk\nreason := ExitReason new: #{#kind => #killed, #raw => #killed}\nreason kind    // => #killed\nreason error   // => nil\n```",
+    "methods": [
+      "kind",
+      "error",
+      "raw"
+    ],
+    "method_details": [
+      {
+        "selector": "kind",
+        "signature": "kind",
+        "doc": "What happened: `#normal`, `#shutdown`, `#crashed`, `#killed`, `#gone` or\n`#disconnected`.\n\n## Examples\n```beamtalk\nExitReason new kind   // => #normal\n```"
+      },
+      {
+        "selector": "error",
+        "signature": "error",
+        "doc": "The Exception that crashed the actor, or `nil` for every other `kind`.\n\n## Examples\n```beamtalk\nExitReason new error   // => nil\n```"
+      },
+      {
+        "selector": "raw",
+        "signature": "raw",
+        "doc": "The reason as Erlang gives it, such as the `x` of `stopWith: x`.\n\n## Examples\n```beamtalk\nExitReason new raw   // => #normal\n```"
+      }
+    ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
     "name": "False",
     "superclass": "Boolean",
     "doc": "False — The false boolean value.\n\nImplements control flow messages for the false case.\nAll methods are pure Beamtalk — no primitives needed.\n\n## Examples\n```beamtalk\nfalse class                  // => False\nfalse ifFalse: [\"no\"]        // => \"no\"\nfalse not                    // => true\n```",
@@ -7148,7 +7183,7 @@
       {
         "selector": "demonitor",
         "signature": "demonitor",
-        "doc": "Cancel a monitor associated with this reference.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
+        "doc": "Stop watching the actor that this reference is about.\n\nFor a reference from `Actor>>watch:then:` this is final: the message does\nnot come any more, also if the actor has ended already.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\nOnly the process that watches can stop it; in any other one this raises.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
       },
       {
         "selector": "new",
