@@ -11,7 +11,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1]
+  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1, pencil: 1]
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
   alias BtAttach.SessionRegistry
@@ -222,15 +222,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
                 title="Edit again"
                 aria-label="Edit again"
               >
-                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
-                  <path
-                    d="M10.8 2.7l2.5 2.5L5.6 13H3v-2.6zM9 4.5L11.5 7"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.4"
-                    stroke-linejoin="round"
-                  />
-                </svg>
+                <.pencil />
               </button>
             </div>
             <.given :if={entry[:output]} class="out" text={entry.output} />

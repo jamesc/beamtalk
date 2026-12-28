@@ -276,9 +276,89 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
       |> click(".may button", "Allow once")
       |> assert_has(".said.step .dot.ok")
-      |> assert_has("#agent-send")
+      |> refute_has("#agent-stop")
       |> click(".said.step summary")
       |> assert_has(".said.step .given", text: "42")
+    end
+
+    test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      |> type("#agent-in", "and then")
+      # Written on before the server has taken the first one.
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.value += " more"
+      """)
+      |> assert_has(".next-up li", text: "and then")
+      |> evaluate("document.getElementById('agent-in').value", fn left ->
+        assert left == " more"
+      end)
+      |> evaluate("document.getElementById('agent-in').value = ''")
+      |> click(".next-up [title^=Change]")
+      |> refute_has(".next-up li")
+      |> evaluate("document.getElementById('agent-in').value", fn text ->
+        assert text == "and then"
+      end)
+      |> press("#agent-in", "Enter")
+      |> assert_has(".next-up li", text: "and then")
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.text", text: "You said: and then")
+      |> refute_has(".next-up li")
+    end
+
+    test "sends nothing twice, whatever comes before the server has answered", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      # An empty box sends nothing, and holds nothing up.
+      |> press("#agent-in", "Enter")
+      |> type("#agent-in", "one")
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", count: 1)
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      |> type("#agent-in", "two")
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.value += "three"
+      box.form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", count: 3)
+      |> evaluate(
+        "[...document.querySelectorAll('.next-up .what')].map((e) => e.innerText)",
+        fn all ->
+          assert all == ["one", "two", "three"]
+        end
+      )
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      # Without a connection nothing is sent, and afterwards it can be sent again.
+      |> type("#agent-in", "four")
+      |> evaluate("""
+      new Promise((resolve) => liveSocket.disconnect(resolve)).then(() =>
+        document.getElementById("agent-in").form.requestSubmit())
+      """)
+      |> refute_has(".phx-connected .work-bar")
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".next-up li", count: 4)
+      |> click("#agent-stop")
     end
 
     # A line's indent is the agent's to choose. It must not move code out of sight while the

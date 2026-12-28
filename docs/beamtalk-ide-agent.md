@@ -29,8 +29,12 @@ IDE's log then says so when it starts.
 
 ## Work with it
 
-- **Enter sends**, Shift+Enter makes a new line. While the agent works, the round button
-  stops it.
+- **Enter sends**, Shift+Enter makes a new line. While the agent works, the
+  square button stops it.
+- **You can write on while it works.** The message stands above the box as *Next* and goes
+  out when the turn has ended. Until then the pencil puts it back into the box, and the
+  cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
+  with the arrow, change it, or take it back. To say something at once, stop the agent first.
 - **Each step is one line.** Click it to see what came back.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent and forgets the

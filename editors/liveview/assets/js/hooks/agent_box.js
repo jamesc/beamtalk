@@ -3,7 +3,8 @@
 //
 // AgentBox — the box a question to the agent is written in (BT-7277). Enter sends and
 // Shift-Enter makes a new line; on a touch device Enter makes a new line. The box
-// grows with its text, and is emptied once the question was taken.
+// grows with its text, and is emptied once the question was taken. A message that waits for
+// the end of a turn comes back into it to be changed (BT-7342).
 
 export const AgentBox = {
   mounted() {
@@ -17,12 +18,50 @@ export const AgentBox = {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
       if (touch.matches && !event.ctrlKey && !event.metaKey) return
       event.preventDefault()
-      // While the agent works there is no button to send with; the text stays.
-      if (document.getElementById("agent-send")) this.el.form.requestSubmit()
+      this.el.form.requestSubmit()
     })
+    // One at a time: until the server has answered, the box still holds what was sent, and
+    // sending again would send it twice. What was written on by then goes afterwards.
+    this.sent = null
+    this.again = false
+    this.el.form.addEventListener("submit", (event) => {
+      const empty = this.el.value.trim() === ""
+      if (this.sent === null && !empty) {
+        this.sent = this.el.value
+        return
+      }
+      if (!empty) this.again = true
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    // Only what was sent goes: someone may have written on in the meantime.
     this.handleEvent("agent_asked", () => {
-      this.el.value = ""
+      const { sent, again } = this
+      this.forget()
+      if (sent && this.el.value.startsWith(sent)) this.el.value = this.el.value.slice(sent.length)
       fit()
+      if (again && this.el.value.trim() !== "") this.el.form.requestSubmit()
     })
+    this.handleEvent("agent_not_asked", () => this.forget())
+    // A waiting message to change. What was being written stays below it.
+    this.handleEvent("agent_text", ({ text }) => {
+      const end = text.length
+      this.el.value = this.el.value.trim() === "" ? text : `${text}\n\n${this.el.value}`
+      fit()
+      this.el.focus()
+      this.el.setSelectionRange(end, end)
+    })
+  },
+  // No answer comes any more. What was sent is still in the box, to look at.
+  disconnected() {
+    this.forget()
+  },
+  // What was sent in between went nowhere.
+  reconnected() {
+    this.forget()
+  },
+  forget() {
+    this.sent = null
+    this.again = false
   },
 }
