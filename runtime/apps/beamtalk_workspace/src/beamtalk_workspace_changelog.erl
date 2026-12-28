@@ -110,6 +110,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     is_durable_pending/1,
     flushable_pending/0,
     waiting_for_save/0,
+    hidden_by_tries/0,
     unflushable_pending/0,
     current_source/1,
     pending_new_class_source/1,
@@ -397,13 +398,35 @@ is not among them, since a flush writes the newer one; nor is one that says what
 """.
 -spec waiting_for_save() -> [entry()].
 waiting_for_save() ->
-    Newest = maps:from_list(with_shadow_keys(flushable_pending())),
-    lists:keysort(#entry.seq, [
+    [
         E
-     || E <- maps:values(Newest),
+     || E <- written_by_a_flush(),
         E#entry.without_save =:= true,
         not beamtalk_workspace_changelog_views:is_clean(E)
-    ]).
+    ].
+
+-doc """
+The edits that a flush would write although something else runs: a later try of the same method,
+which no flush writes. The view of the active entries leaves them out as shadowed, so without
+this nobody sees that they are not saved. An edit that says what the file says is not among them.
+
+Each comes with the sequence numbers of the tries that hide it, oldest first.
+""".
+-spec hidden_by_tries() -> [{entry(), [non_neg_integer()]}].
+hidden_by_tries() ->
+    Active = with_shadow_keys(active_entries()),
+    [
+        {E, Tries}
+     || {Key, E} <- with_shadow_keys(written_by_a_flush()),
+        [_ | _] = Tries <- [[S || {K, #entry{seq = S}} <- Active, K =:= Key, S > E#entry.seq]],
+        not beamtalk_workspace_changelog_views:is_clean(E)
+    ].
+
+%% The newest edit of each target that a flush can write, oldest first.
+-spec written_by_a_flush() -> [entry()].
+written_by_a_flush() ->
+    Newest = maps:from_list(with_shadow_keys(flushable_pending())),
+    lists:keysort(#entry.seq, maps:values(Newest)).
 
 -doc """
 The durable entries that no flush can write: live edits of a class without a

@@ -470,6 +470,14 @@ defmodule BtAttachWeb.Live.Dock do
   # entry from a class-side one, which are otherwise indistinguishable by
   # `(class, selector)` alone. Refreshes the Changes pane so the fresh revert
   # entry is visible.
+  #
+  # An edit that later tries hide carries `seqs`, its own and theirs, and is undone with
+  # them: reverting by name would only drop the newest try and bring the edit back.
+  def handle_event("revert", %{"seqs" => seqs, "selector" => selector}, socket)
+      when is_binary(seqs) and is_binary(selector) do
+    {:noreply, GitChanges.revert_hidden(socket, seqs, selector)}
+  end
+
   def handle_event("revert", %{"class" => class, "selector" => selector} = params, socket)
       when is_binary(class) and is_binary(selector) do
     side = GitChanges.present_side_param(Map.get(params, "entry-side"))
