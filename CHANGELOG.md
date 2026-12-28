@@ -28,9 +28,11 @@
 ### Runtime
 
 - **Autoflush (`Workspace autoflush: true`) waits while an edit is pending that was made on a connection without `save` access (BT-7274, #7424)**, such as an agent's on `beamtalk-mcp --access read,change`. Your own edits wait with it until it is saved, undone or replaced. On such a connection, `Workspace flush` and `Workspace autoflush: true` are refused. See [`autoflush`](docs/beamtalk-language-features.md#autoflush).
-- **Fix: three faults around loading a class, which 0.10.0, 0.11.0 and 0.11.1 have (#7392).** Unloading a class module just after loading it, or reloading the same code, could turn the runtime's caches off for 5 seconds, which made message sends slower. The caches could stay off until the node restarted if a runtime module was replaced during a load. And if the Erlang code server was held up for more than 5 seconds during a load, an answer from the replaced code, such as whether a class conforms to a protocol, could stay cached until the next class change.
+- **Fix: three faults around loading a class, which 0.10.0, 0.11.0 and 0.11.2 have (#7392).** Unloading a class module just after loading it, or reloading the same code, could turn the runtime's caches off for 5 seconds, which made message sends slower. The caches could stay off until the node restarted if a runtime module was replaced during a load. And if the Erlang code server was held up for more than 5 seconds during a load, an answer from the replaced code, such as whether a class conforms to a protocol, could stay cached until the next class change.
 
-## 0.11.1 — 2026-12-28
+## 0.11.2 — 2026-12-28
+
+0.11.1 was never released, because the builds of its browser IDE and desktop app failed.
 
 Only fixes for 0.11.0. Your code needs no change, and packages compiled with 0.11.0 still load (`module_abi` is still 9). As before every update, save your live edits (`Workspace flush`) and stop your workspaces before you install.
 
