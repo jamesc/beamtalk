@@ -16,15 +16,15 @@
 //! Files are shown the way `build` shows them: a project file relative to the
 //! project root, a dependency's as `<package>/<path in the package>`.
 //!
-//! The scan parses every project and dependency source, so the verdict is
+//! The scan needs what every project and dependency source declares
+//! ([`crate::file_declarations`]), so the verdict is
 //! memoized per root on the files' `(mtime, length)` fingerprints; a
 //! `project_batch` token (REPL `load_project`) lets later requests of the same
 //! batch skip even the re-stat, as the compiler port's project scope does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use beamtalk_core::file_walker::collect_project_source_files;
 use beamtalk_core::semantic_analysis::{
@@ -36,6 +36,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::dependencies::parse_manifest_dependencies;
 use crate::dependency_graph::discover_dependency_graph;
+use crate::file_declarations::{self, Stamp, stamp};
 
 /// The class-name diagnostics of one project.
 #[derive(Debug, Clone, Default)]
@@ -173,7 +174,7 @@ fn relative_to_root(root: &Utf8Path, file: &Utf8Path) -> Option<String> {
 /// rescan).
 const MAX_CACHED_PROJECTS: usize = 64;
 
-type Fingerprint = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
+type Fingerprint = Vec<(PathBuf, Option<Stamp>)>;
 
 struct CacheEntry {
     fingerprint: Fingerprint,
@@ -403,22 +404,7 @@ fn shown_in_dependency(dep: &PackageSources, file: &Utf8Path) -> String {
 
 /// The class names `file` declares; empty when it cannot be read.
 fn declared_class_names(file: &Utf8Path) -> Vec<String> {
-    let Ok(source) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
-    let (module, _) = beamtalk_core::source_analysis::parse(
-        beamtalk_core::source_analysis::lex_with_eof(&source),
-    );
-    module
-        .classes
-        .iter()
-        .map(|class| class.name.name.to_string())
-        .collect()
-}
-
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some((metadata.modified().ok()?, metadata.len()))
+    file_declarations::of_file(file).map_or_else(Vec::new, |found| found.classes.clone())
 }
 
 #[cfg(test)]

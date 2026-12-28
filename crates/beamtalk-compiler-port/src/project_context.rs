@@ -75,7 +75,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::compilation::dep_graph::{
@@ -92,6 +91,7 @@ use beamtalk_core::semantic_analysis::{KnowledgeScope, ProjectAnalysisContext};
 use beamtalk_etf::{map_get, term_to_string};
 use beamtalk_project::dependencies::parse_manifest_dependencies;
 use beamtalk_project::dependency_graph::discover_dependency_graph;
+use beamtalk_project::file_declarations::{Stamp, metadata_stamp, stamp};
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use eetf::Map;
@@ -399,21 +399,12 @@ const MAX_CACHED_PROJECTS: usize = 64;
 /// the size changes (BT-4365). A same-size, same-mtime edit is the accepted
 /// residual: hashing contents would read every source on every verified
 /// compile, which is the cost this memo exists to avoid.
-pub(crate) type Fingerprint = (PathBuf, Option<(SystemTime, u64)>);
-
-/// The `(mtime, length)` stamp of a stat result, or `None` when the
-/// platform cannot report an mtime.
-fn metadata_stamp(metadata: &std::fs::Metadata) -> Option<(SystemTime, u64)> {
-    Some((metadata.modified().ok()?, metadata.len()))
-}
+pub(crate) type Fingerprint = (PathBuf, Option<Stamp>);
 
 /// Fingerprint of a single file (a missing file fingerprints as absent, so
 /// creating or deleting it re-resolves).
 fn file_fingerprint(path: &Path) -> Fingerprint {
-    let stamp = std::fs::metadata(path)
-        .ok()
-        .and_then(|m| metadata_stamp(&m));
-    (path.to_path_buf(), stamp)
+    (path.to_path_buf(), stamp(path))
 }
 
 static PROJECT_CACHE: std::sync::LazyLock<Mutex<HashMap<PathBuf, CachedProject>>> =
@@ -573,34 +564,27 @@ impl Declarations {
         }
     }
 
-    /// Parse every file and add the names it declares. `alias_package`
+    /// Add the names that every file declares. `alias_package`
     /// also adds its `type` aliases, stamped with that package by the build's own
-    /// [`extract_package_alias_infos`](AliasRegistry::extract_package_alias_infos).
+    /// [`in_package`](AliasRegistry::in_package).
     /// Unreadable files are skipped, like the build's scan.
     fn add_files(&mut self, files: &[Utf8PathBuf], alias_package: Option<&str>) {
         for file in files {
-            let Ok(source) = std::fs::read_to_string(file.as_std_path()) else {
+            let Some(found) = beamtalk_project::file_declarations::of_file(file) else {
                 self.complete = false;
                 continue;
             };
-            let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-            let (module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-            // The parser may have dropped a declaration it could not read.
-            self.complete &= !diagnostics
-                .iter()
-                .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
+            self.complete &= found.complete;
+            let names = found.classes.iter().chain(&found.protocols);
+            self.names.extend(names.map(EcoString::from));
             self.names
-                .extend(module.classes.iter().map(|class| class.name.name.clone()));
-            self.names
-                .extend(module.protocols.iter().map(|p| p.name.name.clone()));
-            self.names
-                .extend(module.type_aliases.iter().map(|a| a.name.name.clone()));
+                .extend(found.type_aliases.iter().map(|alias| alias.name.clone()));
             let Some(package) = alias_package else {
                 continue;
             };
             self.aliases.extend(
-                AliasRegistry::extract_package_alias_infos(
-                    &module,
+                AliasRegistry::in_package(
+                    found.type_aliases.clone(),
                     Some(package),
                     Some(file.as_str()),
                 )

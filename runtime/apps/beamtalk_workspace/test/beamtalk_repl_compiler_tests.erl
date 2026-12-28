@@ -343,7 +343,7 @@ compile_standard_expression_bad_core_test() ->
     ?assertMatch({error, _}, Result).
 
 %%====================================================================
-%% compile_file_core/4
+%% compile_file_core/5
 %%====================================================================
 
 compile_file_core_bad_core_test() ->
