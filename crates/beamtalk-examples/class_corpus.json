@@ -2673,6 +2673,14 @@
     "is_abstract": false
   },
   {
+    "name": "ConcurrencyError",
+    "superclass": "RuntimeError",
+    "doc": "ConcurrencyError — The actor is gone or didn't answer.\n\nCatch it around a send when the other actor may be gone. Unlike\n`on: Error do:`, it lets a misspelt message (`does_not_understand`) and the\nreceiver's own errors through, so it hides no bug. `e kind` says what\nhappened:\n\n- `actor_dead`: the actor has stopped or crashed.\n- `no_such_process`: no process has the name that the actor was looked up by.\n- `name_not_registered`: `named:` found nothing under that name.\n- `node_down`: the other node can't be reached. The actor may still run.\n- `timeout`: an actor, a supervisor (`stopWithin:`) or another node didn't\n  answer in time. The work may still be done.\n\nIt doesn't catch:\n\n- any other `timeout`, which is a plain `Error`: a program that ran too long\n  (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading\n  or whose `new` takes too long.\n- `deadlock_detected`: two actors that wait for each other are a bug.\n- `stale_handle`: a supervisor that isn't running any more.\n- what a call into Erlang raises by itself, such as an `ExitError`.\n\nA `Result error:` holds the same exception, so\n`result error isKindOf: ConcurrencyError` asks the same question about the\nanswer of a `PendingCall`.\n\n## Examples\n```beamtalk\ngone := Counter spawn\ngone stop\n[gone increment] on: ConcurrencyError do: [:e | e kind]     // => #actor_dead\n[Counter spawn incremet] on: ConcurrencyError do: [:_ | 0]  // => ERROR: does not understand 'incremet'\n```",
+    "methods": [],
+    "is_sealed": false,
+    "is_abstract": false
+  },
+  {
     "name": "Console",
     "superclass": "Object",
     "doc": "Console — the running process's standard I/O (ADR 0099 §1).\n\n`Console` wraps this OS process's `stdin`/`stdout`/`stderr`: line-oriented,\npoint-to-point with the terminal, meaningful only while the program runs.\nAll methods are class-side — `Console` has no instances (same shape as\n`System` and `OS`).\n\n## `Console` vs `Transcript`\n\n`Transcript` is the *workspace* log — pub/sub, per-workspace, consumed by\nREPL/IDE subscribers, surviving across script runs. `Console` is *this\nprocess's* stdio. A CLI tool writes to `Console`; a live-coding session\nobserves `Transcript`. `Object >> show:` / `showCr:` continue to target\n`Transcript`, unchanged.\n\n## REPL caveat\n\nInteractive console I/O is a `beamtalk run` / packaged-script story. Under a\ndetached/persistent workspace, `Console` writes reach the *node's* stdout\n(not the connected client) and `Console readLine` reads the server's stdin\n(typically closed) and returns `nil` (`readAll` returns `\"\"`). Inside the\nREPL, prefer `Transcript`.\n\n## Text and bytes\n\nText I/O is UTF-8. `printLine:` writes a `String` as UTF-8 and `readLine`\ndecodes UTF-8 from stdin. For raw bytes use `writeBytes:`. A stdin line\nthat is not valid UTF-8 is not detected: the BEAM decodes it as latin1.\n\n## Closed streams\n\nA *closed, absent, or broken* device is benign: writes drop silently\n(returning `nil`), `readLine` returns `nil` and `readAll` returns `\"\"`, so a\ndetached node's stdio never crashes a program. This includes a **broken\ndownstream pipe** — e.g. `beamtalk run Greeter main: | head -1`, where the\nreader exits early — so the program exits 0 (the conventional Unix\nbehaviour) rather than erroring. A *genuine* data error (e.g. malformed\noutput) is surfaced as an `io_error`.\n\n## Examples\n```beamtalk\nConsole printLine: \"Hello, World!\"\n// => nil\nConsole print: 42\n// => nil\nConsole errorLine: \"something went wrong\"\n// => nil\nConsole flush\n// => nil\n```",
@@ -6464,7 +6472,7 @@
       {
         "selector": "answerIn:",
         "signature": "answerIn: msg",
-        "doc": "The answer in the message `msg`, or `nil` if `msg` is about something else.\n\n`Result ok:` holds the value. `Result error:` holds the exception an ordinary\nsend would have raised: the receiver's own error, `does_not_understand`,\n`actor_dead`, `no_such_process` or `node_down`.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil\n```"
+        "doc": "The answer in the message `msg`, or `nil` if `msg` is about something else.\n\n`Result ok:` holds the value. `Result error:` holds the exception an ordinary\nsend would have raised: the receiver's own error, `does_not_understand`,\n`actor_dead`, `no_such_process` or `node_down`. The last three are\n`ConcurrencyError`s: the receiver is gone.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil\n```"
       },
       {
         "selector": "cancel",
@@ -6474,7 +6482,7 @@
       {
         "selector": "timeoutError",
         "signature": "timeoutError",
-        "doc": "The `timeout` error an ordinary send to this receiver would raise now, for the\nmessage of a call that took too long. If a failed migration has suspended the\nreceiver, its `hint` says so.\n\nAsks the receiver's node for 200 ms at most. Does not cancel the call.\n\n## Examples\n```beamtalk\ncall := PendingCall send: #increment to: Counter spawn\ncall timeoutError kind    // => #timeout\n```"
+        "doc": "The `timeout` error an ordinary send to this receiver would raise now, for the\nmessage of a call that took too long. If a failed migration has suspended the\nreceiver, its `hint` says so. It is a `ConcurrencyError`.\n\nAsks the receiver's node for 200 ms at most. Does not cancel the call.\n\n## Examples\n```beamtalk\ncall := PendingCall send: #increment to: Counter spawn\ncall timeoutError kind    // => #timeout\n```"
       },
       {
         "selector": "printString",
@@ -7356,7 +7364,7 @@
   {
     "name": "RuntimeError",
     "superclass": "Error",
-    "doc": "RuntimeError — Message dispatch and mutation errors.\n\nRaised for runtime failures such as `does_not_understand`,\n`arity_mismatch`, `immutable_value`, `index_out_of_bounds`,\nand `class_not_found`.\n\n## Examples\n```beamtalk\n[42 unknownMsg] on: RuntimeError do: [:e | e message]\n```",
+    "doc": "RuntimeError — Message dispatch and mutation errors.\n\nRaised for runtime failures such as `does_not_understand`,\n`arity_mismatch`, `immutable_value`, `index_out_of_bounds`,\nand `class_not_found`. An actor that is gone or didn't answer raises its\nsubclass `ConcurrencyError`.\n\n## Examples\n```beamtalk\n[42 unknownMsg] on: RuntimeError do: [:e | e message]\n```",
     "methods": [],
     "is_sealed": false,
     "is_abstract": false

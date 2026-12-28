@@ -1,3 +1,4 @@
+<!-- btfixture: fixtures/counter.bt -->
 <!-- btfixture: fixtures/parser.bt -->
 <!-- btfixture: fixtures/validator.bt -->
 <!-- btfixture: fixtures/validation_error.bt -->
@@ -54,6 +55,7 @@ Beamtalk's exception classes form a hierarchy:
 Exception
   └── Error
         ├── RuntimeError        (does_not_understand, arity_mismatch, immutable_value, etc.)
+        │     └── ConcurrencyError  (the actor is gone or didn't answer)
         ├── TypeError           (type mismatches, bad arithmetic such as 1 / 0)
         ├── InstantiationError  (e.g. `new` on an actor class)
         └── BEAMError           (Erlang `exit` and `throw`)
@@ -63,6 +65,42 @@ Exception
 
 Catching `Exception` catches everything. Catching `RuntimeError` catches
 only runtime dispatch and mutation errors. Use the narrowest match appropriate.
+
+### When the other actor may be gone
+
+An actor can stop, crash or be too busy to answer. Catch `ConcurrencyError` for
+that, not `Error`. `on: Error do:` around a send also catches a misspelt message
+and every bug in the receiver, and you never hear of them.
+
+```beamtalk
+TestCase subclass: Ch12ConcurrencyError
+
+  testActorIsGone =>
+    counter := Counter spawn
+    counter stop
+    n := [counter getValue] on: ConcurrencyError do: [:_ | 0]
+    self assert: n equals: 0
+
+  testMisspeltMessageIsNotCaught =>
+    counter := Counter spawn
+    self should: [
+      [counter perform: #getVlaue] on: ConcurrencyError do: [:_ | 0]
+    ] raise: #does_not_understand
+```
+
+It covers these kinds:
+
+| `e kind` | What happened |
+|----------|---------------|
+| `actor_dead` | the actor has stopped or crashed |
+| `no_such_process` | no process has the name the actor was looked up by |
+| `name_not_registered` | `named:` found nothing under that name |
+| `node_down` | the other node can't be reached; the actor may still run |
+| `timeout` | an actor, a supervisor or another node didn't answer in time; the work may still be done |
+
+Another `timeout`, such as a program that `OS run:timeout:` ended, is a plain
+`Error`. `ConcurrencyError` is a subclass of `RuntimeError`, so code that catches
+`RuntimeError` for a dead actor keeps working.
 
 ### Custom exception classes
 
@@ -319,6 +357,7 @@ TestCase subclass: Ch12Validator
 ```
 [code] on: Exception do: [:e | handler]     — catch by class
 [code] on: MyCustomError do: [:e | handler]  — catch custom exception
+[send] on: ConcurrencyError do: [:e | other] — the actor is gone or didn't answer
 [code] ensure: [always-runs]                 — guaranteed cleanup
 self error: "message"                        — raise from your code
 MyError signal: "message"                    — raise custom exception
@@ -328,6 +367,7 @@ MyError signal: "message"                    — raise custom exception
 
 ```
 Exception → Error → RuntimeError / TypeError / InstantiationError / BEAMError / YourCustomError
+                    RuntimeError → ConcurrencyError
 ```
 
 **Result:**

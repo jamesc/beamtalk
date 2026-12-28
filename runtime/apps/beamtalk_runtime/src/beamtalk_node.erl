@@ -421,7 +421,8 @@ remote_introspect(Name, Selector, Fun, Args) ->
         {error, {node_down, _}} ->
             {error, introspection_error(node_down, Selector, Name, <<>>)};
         {error, timeout} ->
-            {error, introspection_error(timeout, Selector, Name, <<>>)};
+            {error,
+                beamtalk_error:as_unanswered(introspection_error(timeout, Selector, Name, <<>>))};
         {error, {no_room, _}} ->
             {error, beamtalk_call_failure:no_room_error('Node', Selector, Name)};
         {error, {other, undef}} ->
@@ -623,13 +624,12 @@ remote_manifest_node_down_error(Name) ->
 -doc "`remote_shape_manifest/1`'s `erpc` timeout mapping.".
 -spec remote_manifest_timeout_error(node()) -> #beamtalk_error{}.
 remote_manifest_timeout_error(Name) ->
-    Error0 = beamtalk_error:new(
-        timeout,
+    beamtalk_error:timeout(
         'Node',
         shapeManifest,
-        <<"Remote shapeManifest fetch did not complete within the timeout">>
-    ),
-    beamtalk_error:with_details(Error0, #{node => Name}).
+        <<"Remote shapeManifest fetch did not complete within the timeout">>,
+        #{node => Name}
+    ).
 
 -doc "`remote_shape_manifest/1`'s catch-all for any other `erpc`/remote-side failure.".
 -spec remote_manifest_error(node(), term()) -> #beamtalk_error{}.

@@ -98,10 +98,11 @@
 %%     node_down | remote_code_mismatch | not_serialisable |
 %%     shape_version_ahead | shape_migration_failed | wire_version_unsupported
 %%     | insecure_distribution | invalid_node_name | uninitialized_state_error
-%%     | stateful_block_dispatch
+%%     | stateful_block_dispatch | no_such_process | name_not_registered
 %%   Any other kind (e.g. `user_error`, `file_not_found`, `io_error`,
 %%   `permission_denied`, workspace and supervisor operation errors) is valid
-%%   and classifies as plain `Error` (ADR 0015).
+%%   and classifies as plain `Error` (ADR 0015). So does `timeout`, unless an actor,
+%%   a supervisor or another node did not answer (`beamtalk_error:as_unanswered/1`).
 %% - class: The class name where the error occurred (e.g., 'Integer')
 %% - selector: The method that failed (if applicable)
 %% - message: Human-readable explanation using user-facing names
@@ -132,6 +133,10 @@
 %% The `details` key that marks an actor's `init/1` error, compiled or `native:`, as a
 %% rejection of the caller's options (`beamtalk_error:as_config_rejection/1`).
 -define(BT_CONFIG_REJECTION_KEY, config_rejection).
+
+%% The `details` key that marks a `timeout` error as "whom we asked did not answer"
+%% (`beamtalk_error:as_unanswered/1`), which makes it a `ConcurrencyError` (BT-7308).
+-define(BT_UNANSWERED_KEY, unanswered).
 
 %% @doc Located error wrapper for compile-time errors with source spans.
 %%

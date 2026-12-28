@@ -256,6 +256,32 @@ Actor subclass: Counter
 - **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
 - **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
 
+### When the Other Actor Is Gone (`ConcurrencyError`)
+
+A send to an actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Catch it around a send when the other actor may be gone:
+
+```beamtalk
+gone := Counter spawn
+gone stop
+[gone getValue] on: ConcurrencyError do: [:_ | 0]
+// => 0
+```
+
+**Don't write `on: Error do:` for this.** It also catches a misspelt message (`does_not_understand`) and every error of the receiver, and hides them. `ConcurrencyError` lets both through.
+
+| `e kind` | What happened |
+|---|---|
+| `actor_dead` | the actor has stopped or crashed |
+| `no_such_process` | no process has the name that the actor was looked up by |
+| `name_not_registered` | `named:` found nothing under that name |
+| `node_down` | the other node can't be reached; the actor may still run |
+| `timeout` | an actor, a supervisor (`stopWithin:`) or another node didn't answer in time; the work may still be done |
+
+- **Any other `timeout` is a plain `Error`**: a program that ran too long (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading or whose `new` takes too long.
+- **Also not included:** `deadlock_detected`, which is a bug in the program, and `stale_handle`, a supervisor that isn't running any more.
+- **Pending calls:** the `Result error:` of a `PendingCall` holds the same exception, and `timeoutError` answers one. Ask `result error isKindOf: ConcurrencyError`.
+- **Other nodes:** the class is the same for a local and a remote actor, and also for an error that a remote actor passes on.
+
 ### Actor Lifecycle Hooks
 
 Actors support two optional lifecycle hooks:
@@ -9883,6 +9909,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 |-------|-------------|
 | **Result** | Typed success/error for expected failures ([ADR 0060](ADR/0060-result-type-hybrid-error-handling.md)) |
 | **Error**, **RuntimeError**, **TypeError** | Error hierarchy |
+| **ConcurrencyError** | The actor is gone or didn't answer; a `RuntimeError` |
 | **BEAMError**, **ExitError**, **ThrowError** | BEAM exception wrappers |
 | **Exception** | Base exception type |
 

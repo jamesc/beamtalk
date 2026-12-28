@@ -778,6 +778,9 @@ kind list in Phase 0. `node_down` is distinct from
 `actor_dead` on purpose: after a partition the actor may be perfectly alive,
 and retry logic must be able to tell "try again later" from "it's gone".
 
+> **Note (2026-12-28, BT-7308):** `node_down` and `actor_dead` are now both `ConcurrencyError`s, a subclass of
+> `RuntimeError`. The kind still tells them apart.
+
 **Result vs raise** follows ADR 0060 unchanged: connect, spawn and lookup
 (`Node connect`, `spawnOn:`, `named:on:`) are expected-failure operations and
 return `Result`; **sends raise**, exactly like local sends. A caller that wants
