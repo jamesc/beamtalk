@@ -106,6 +106,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `NO_COLOR` | Disables the colour output of the REPL and of `beamtalk test`. |
 | `TERM` | `dumb` disables the colour output of the REPL and of `beamtalk test`. |
 | `HOME` | Home directory for `~/.beamtalk` on every platform, Windows included (then `USERPROFILE`). Also forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
+| `TZ` | Time zone of `DateTime toLocal`. The CLI forwards it to the detached workspace node (`crates/beamtalk-process/src/erl/mod.rs`, BT-7267). |
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
