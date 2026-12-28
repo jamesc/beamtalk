@@ -34,7 +34,8 @@ IDE's log then says so when it starts.
 - **Each step is one line.** Click it to see what came back.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent and forgets the
-  conversation.
+  conversation. In the desktop app closing the window stops the IDE, so
+  the app asks first if the agent is at work.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.

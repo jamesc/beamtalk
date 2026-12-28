@@ -217,12 +217,27 @@ The step said *not allowed*, and opened, *Only files of this project can be read
 
 **The same build on Linux, with a stand-in for Claude Code.** Whole sessions ran in the built release: a refused read, and evaluations through `beamtalk-mcp`. While the front's runtime was up, a changed file was loaded again in the workspace, and then a class was reloaded. Both changes took effect, the session went on, and a new conversation started after them. One run.
 
-**Still open of the gate in Decision 2:** a whole session in the desktop app.
+## 13. A whole session in the desktop app (BT-7338)
+
+On 2026-12-28 on Linux (WebKitGTK, a virtual display): the desktop app with an IDE from `just dist-liveview`, a project from `beamtalk new --app`, and a stand-in for Claude Code. The app was started with the short `PATH` of an app from a menu and found `claude`, `erl` and `beamtalk` through the login shell. In one conversation, with the front's runtime up throughout:
+
+| Step | Result |
+|---|---|
+| A file read that Claude Code asks about | *not allowed*, as in §12 |
+| A method compiled through `beamtalk-mcp`, asked about in *Ask* and allowed once | Live at once, on the class's page and under *Changes* as the agent's |
+| The classes listed through `beamtalk-mcp` | No question, an answer |
+| Stopped in the middle of a turn | The stand-in was gone, although it ignores `SIGTERM` |
+| `Counter reload` in the workspace after its file had changed | Took effect; the next question in the same conversation was answered |
+| The window closed in the middle of a turn | The app asked first; then neither the front nor the stand-in was left |
+
+*Auto* and quitting the app in the middle of a turn were tried in another session, with the same result. One run each.
+
+**Not tried:** the desktop app on a Mac, and the desktop app with the real Claude Code.
 
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on a server from a browser.
 - On macOS, everything except what §7 and §12 report. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project over ACP (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
-- Windows, and the desktop app.
+- Windows.
 - LiveView itself: no conversation panel was built for the trial. §9 ran the runtime beside it; §12 is about the finished panel.

@@ -27,8 +27,8 @@
 //! window that has the focus and the page it shows.
 //!
 //! Nothing else changes: the traffic-light button and this same item (now
-//! under ⇧⌘W) still both close a window, and ⌘Q
-//! (`PredefinedMenuItem::quit`, untouched below) still quits the app.
+//! under ⇧⌘W) still both close a window, and ⌘Q ([`QUIT_ITEM_ID`]) still quits
+//! the app, the way its own Quit button does.
 //!
 //! Windows/Linux: `PredefinedMenuItem::close_window` binds Ctrl+W there too,
 //! so the same swap applies uniformly by construction — *if* this menu ever
@@ -64,6 +64,9 @@ use tauri::{AppHandle, Manager, Runtime};
 /// `PredefinedMenuItem::close_window` everywhere in [`build`] — matched in
 /// `main.rs`'s `on_menu_event` handler to close the focused window.
 pub const CLOSE_WINDOW_ITEM_ID: &str = "beamtalk-close-window";
+
+/// Id of the app menu's "Quit" (⌘Q), which `main.rs` handles.
+pub const QUIT_ITEM_ID: &str = "beamtalk-quit";
 
 /// Accelerator for the custom close-window item: ⌘W minus the OS-menu claim
 /// moved to ⇧⌘W, freeing plain ⌘W for the cockpit's own `mod+w` binding (see
@@ -226,10 +229,11 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     &PredefinedMenuItem::hide(app_handle, None)?,
                     &PredefinedMenuItem::hide_others(app_handle, None)?,
                     &PredefinedMenuItem::separator(app_handle)?,
-                    // Quit stays the native predefined item — ⌘Q is
-                    // unaffected by this module (BT-3244 acceptance
-                    // criteria: "Quit (⌘Q) is unaffected").
-                    &PredefinedMenuItem::quit(app_handle, None)?,
+                    // Not the predefined item: that one ends the app without
+                    // asking it, and so without stopping the fronts (BT-7338).
+                    &MenuItemBuilder::with_id(QUIT_ITEM_ID, format!("Quit {}", pkg_info.name))
+                        .accelerator("CmdOrCtrl+Q")
+                        .build(app_handle)?,
                 ],
             )?,
             #[cfg(not(any(

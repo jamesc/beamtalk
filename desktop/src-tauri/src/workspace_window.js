@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Runs in every page of a workspace window. A browser goes back and forward
-// with these keys; a window of the app has no button for it either. An editor
-// that uses the key itself keeps it (`defaultPrevented`).
+// with these keys; a window of the app has no button for it either. Not while the
+// person writes: an editor uses the keys itself, and leaving would drop the text.
 addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.shiftKey) return
+  if (event.target.closest?.(".cm-editor, textarea")) return
   const mac = navigator.platform.startsWith("Mac")
   const held = mac
     ? event.metaKey && !event.ctrlKey && !event.altKey

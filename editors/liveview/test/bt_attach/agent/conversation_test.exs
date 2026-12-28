@@ -153,6 +153,7 @@ defmodule BtAttach.Agent.ConversationTest do
       # It waits: no answer comes from anywhere else.
       Process.sleep(1_500)
       assert %{status: :running, questions: [^first]} = Conversation.snapshot(server)
+      assert Conversation.working?(server)
 
       assert :ok = Conversation.answer(server, first.id, :once)
       assert Conversation.answer(server, first.id, :once) == {:error, :gone}
@@ -175,6 +176,7 @@ defmodule BtAttach.Agent.ConversationTest do
       assert [_] = asked()
       :ok = Conversation.stop(server)
       assert until(&(&1.status == :idle)).questions == []
+      refute Conversation.working?(server)
     end
 
     test "reading needs no question, and Auto answers the one that is open", %{server: server} do

@@ -6,7 +6,7 @@ Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it)
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
 - **Firm:** Decisions 1, 3, 4, 5, 7 and 8, except the parts marked *provisional*, and now Decision 2 and the first version in Decisions 3, 5 and 6.
-- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app is still open), the token (Decision 3), the turn and the person on a ChangeLog entry (Decision 4), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
+- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app on a Mac is still open), the token (Decision 3), the turn and the person on a ChangeLog entry (Decision 4), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
 
 **What changed on 2026-12-27.** Decision 2 said that the front speaks the Agent Client Protocol (ACP) to any agent the person has. Now the front runs Claude Code through the Beamtalk package `beamtalk-agents`, and Codex is to follow. It works in one of two modes: in **Ask**, the normal one, the person is asked before anything is changed or run; in **Auto** nobody is. The owner decided both on that day, after a second review of this text ([evidence](0169-agent-trial-evidence.md) §10).
 
@@ -395,7 +395,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
 | **5. Switch** | The checklist in Decision 8, then delete the old screens. | LiveView | Whole suite | M |
 
-**Where it stands** (2026-12-28): Phase 0 is done for Claude Code, and 1, 2a, 2b and 3a are built (BT-7274 was the last part of 2a, BT-7277 is 3a). Of the gate in Decision 2, whole sessions in a built release on Linux and on macOS and the reload in the workspace are done ([evidence](0169-agent-trial-evidence.md) §12); a whole session in the desktop app is not. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
+**Where it stands** (2026-12-28): Phase 0 is done for Claude Code, and 1, 2a, 2b and 3a are built (BT-7274 was the last part of 2a, BT-7277 is 3a). Of the gate in Decision 2, whole sessions in a built release on Linux and on macOS and the reload in the workspace are done ([evidence](0169-agent-trial-evidence.md) §12), and a whole session in the desktop app is done on Linux with a stand-in for Claude Code (§13 there), not yet on a Mac. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
 
 ## Migration Path
 
