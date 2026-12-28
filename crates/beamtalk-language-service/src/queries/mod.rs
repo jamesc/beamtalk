@@ -47,6 +47,7 @@ pub mod folding_range_provider;
 pub mod hover_provider;
 pub mod implementors_provider;
 pub mod later_send_fix_provider;
+pub mod pending_call_fix_provider;
 pub mod references_provider;
 pub mod return_value_fix_provider;
 pub mod selector_rename_query;

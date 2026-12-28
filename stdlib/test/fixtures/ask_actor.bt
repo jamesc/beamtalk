@@ -1,0 +1,102 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a plain actor that asks others. Used by ask_test.bt. The
+// workers are in pending_call_worker.bt.
+
+Actor subclass: AskActor
+  state: seen :: List = #()
+  state: call :: PendingCall | Nil = nil
+
+  seen -> List => self.seen
+
+  size -> Integer => self.seen size
+
+  note: x :: Object -> Nil =>
+    self.seen := self.seen add: x
+    nil
+
+  // === The messages ===
+  answered: answer :: Result(Dynamic, Exception) -> Nil =>
+    answer ifOk: [:value | self note: {#ok, value}] ifError: [:e | self note: {#error, e kind}]
+
+  answered: answer :: Result(Dynamic, Exception) for: name :: Object -> Nil =>
+    self note: {name, answer isOk}
+
+  keep: answer :: Result(Dynamic, Exception) -> Nil => self note: answer
+
+  failOn: _answer :: Object -> Nil =>
+    self error: "from a message about an answer"
+
+  // === Asking ===
+  park: worker :: PendingCallWorker -> PendingCall =>
+    self.call := (self ask: worker then: #answered:) park
+
+  value: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #answered:) value
+
+  add: worker :: PendingCallWorker a: a :: Integer b: b :: Integer -> PendingCall =>
+    (self ask: worker then: #answered:) add: a to: b
+
+  // The arguments are evaluated now, in the order in which they are written.
+  addInOrder: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: (self value: worker note: #actor) then: #answered:)
+      add: (self value: 1 note: #first)
+      to: (self value: 2 note: #second)
+
+  value: value note: x =>
+    self note: x
+    value
+
+  keepFailure: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #keep:) fail
+
+  missing: worker :: PendingCallWorker -> PendingCall =>
+    @expect dnu
+    (self ask: worker then: #answered:) noSuchMessage
+
+  crash: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #answered:) crash
+
+  failOn: worker :: PendingCallWorker by: name :: Object -> PendingCall =>
+    @expect type
+    (self ask: worker then: name) value
+
+  failInAnswer: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #failOn:) value
+
+  each: workers :: List(PendingCallWorker) -> Nil =>
+    workers
+      eachWithIndex: [:worker :i | (self ask: worker then: #answered:for: withArguments: #(i)) park]
+    nil
+
+  perform: name :: Object on: worker :: Object with: arguments :: List -> PendingCall =>
+    @expect type
+    (self ask: worker then: #answered:) perform: name withArguments: arguments
+
+  // The worker sends this actor a message before it answers.
+  callBack: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #answered:) sizeOf: self
+
+  askMyself: me :: AskActor -> PendingCall =>
+    (self ask: me then: #answered:) seen
+
+  askFromATimer: worker :: PendingCallWorker -> Timer =>
+    Timer
+      after: 0
+      do: [
+        result := [(self ask: worker then: #answered:) value] on: Exception do: [:e | e kind]
+        self note: result
+      ]
+
+  // === Not waiting any more ===
+  cancel -> Boolean => self.call cancel
+
+  cancelTwice -> List => #(self.call cancel, self.call cancel)
+
+  // The answer, or the news of the end, is in the mailbox: the actor is busy.
+  cancelInTheMailbox: worker :: PendingCallWorker by: block :: Block -> Boolean =>
+    call := (self ask: worker then: #answered:) park
+    block value: worker
+    Timer sleep: 20
+    call cancel

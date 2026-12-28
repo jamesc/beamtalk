@@ -183,10 +183,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // A cascade shared receiver: `erlang_module_of_receiver` is handed
     // `(Erlang lists)` as the shared receiver of `(Erlang lists); f: x`.
     ("beamtalk-core/src/ffi_receiver.rs", 1),
-    // `delay_of_self_after` and `message_named_to_self`: rename reads the receiver
-    // `(self after: 500)` and the name in `then: (#ended:reason:)` from the tree as
-    // written, whose spans it splices.
-    ("beamtalk-core/src/actor_send_forms.rs", 2),
+    // `delay_of_self_after`, `question_of_self` and `message_named_to_self`: rename
+    // reads the receivers `(self after: 500)` and `(self ask: agent then: #answered:)`
+    // and the name in `then: (#ended:reason:)` from the tree as written, whose spans it
+    // splices.
+    ("beamtalk-core/src/actor_send_forms.rs", 3),
     // Predicates called on a statement, an assignment or return value and an
     // operand alike (`local_threading_construct`, the site rules, `match_arms`,
     // `repl_*_sites`, `LoopBodyContext`), assignment and literal-element

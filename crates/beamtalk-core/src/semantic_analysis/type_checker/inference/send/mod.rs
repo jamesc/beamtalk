@@ -13,6 +13,8 @@
 pub(in crate::semantic_analysis::type_checker) mod ffi;
 pub(in crate::semantic_analysis::type_checker) mod receiver;
 
+use ecow::EcoString;
+
 use crate::ast::{Expression, Literal, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -62,19 +64,15 @@ impl TypeChecker {
             env,
             in_abstract_method,
         );
-        // ADR 0172 §2: `(self after: ms) look` is checked as the send to `self`
-        // it stands for, but answers the handle of what it scheduled.
-        let ty = if Self::is_later_send_of_an_actor(
+        let ty = self.type_of_form(
             receiver,
             &receiver_ty,
-            &selector.name(),
+            selector,
+            arguments,
+            ty,
             hierarchy,
             env,
-        ) {
-            InferredType::known(WellKnownClass::Timer.as_str())
-        } else {
-            ty
-        };
+        );
         self.note_bare_generic_send(
             receiver,
             &receiver_ty,
@@ -149,7 +147,8 @@ impl TypeChecker {
     ///
     /// Only the name is checked, not the number of arguments, and not whether
     /// the method is internal to another package. The arguments of the method in
-    /// `watch:then:` are known, so [`Self::check_watch_method`] checks them.
+    /// `watch:then:` and `ask:then:` are known, so [`Self::check_watch_method`] and
+    /// [`Self::check_answer_method`] check them.
     pub(in crate::semantic_analysis::type_checker) fn check_named_message(
         &mut self,
         receiver: &Expression,
@@ -193,6 +192,9 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         env: &TypeEnv,
     ) {
+        if selector.name() != crate::actor_send_forms::WATCH_SELECTOR {
+            return;
+        }
         let (Some((name, span)), Some(class), false) = (
             crate::actor_send_forms::message_named_to_self(receiver, selector, arguments),
             receiver_ty.as_known(),
@@ -203,40 +205,198 @@ impl TypeChecker {
         if !hierarchy.is_actor_subclass(class) || !hierarchy.resolves_selector(class, name) {
             return;
         }
-        let takes = name.matches(':').count();
-        if takes != 2 {
-            self.diagnostics.push(
-                Diagnostic::warning(
-                    format!(
-                        "`{name}` takes {takes} argument{}, but the message comes with 2: the \
-                         actor that ended and an ExitReason",
-                        if takes == 1 { "" } else { "s" }
-                    ),
-                    span,
-                )
-                .with_category(DiagnosticCategory::Type)
-                .with_hint("Name a method that takes both, such as `#ended:reason:`"),
-            );
-            return;
+        let what = "the actor that ended and an ExitReason";
+        if self.check_argument_count(name, span, 2, what, "#ended:reason:") {
+            let watched = self.type_of_actor_argument(arguments.first(), hierarchy);
+            let reason = InferredType::known(WellKnownClass::ExitReason.as_str());
+            self.check_named_method_arguments(class, name, span, &[watched, reason], hierarchy);
         }
-        // What isn't an actor, `nil` too, has its hint from the parameter of
-        // `watch:then:`.
-        let watched = arguments
-            .first()
+    }
+
+    /// The class of the actor whose instance method `env` is in, when `receiver`
+    /// is its `self` ([`crate::actor_send_forms`]).
+    fn actor_class_of_self(
+        &self,
+        receiver: &Expression,
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) -> Option<EcoString> {
+        if env.in_class_method || !receiver.is_self() {
+            return None;
+        }
+        let class = self.type_map.get(receiver.span())?.as_known()?;
+        hierarchy.is_actor_subclass(class).then(|| class.clone())
+    }
+
+    /// The type of a send that is part of a form of ADR 0172, or `ty` for any
+    /// other send.
+    ///
+    /// `(self after: ms) look` is checked as the send to `self` it stands for, but
+    /// answers the handle of what it scheduled (§2). `self ask: agent then: …`
+    /// stands for `agent`, so the message that follows is checked as one to
+    /// `agent`, and answers the handle of the question (§4).
+    ///
+    /// A message that the receiver doesn't know keeps the type any unknown send
+    /// has, so completion half-way through a word sees no `Timer`.
+    #[allow(clippy::too_many_arguments)] // mirrors infer_message_send
+    fn type_of_form(
+        &mut self,
+        receiver: &Expression,
+        receiver_ty: &InferredType,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+        ty: InferredType,
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) -> InferredType {
+        use crate::actor_send_forms::{ASK_SELECTORS, delay_of_self_after, question_of_self};
+        let known = |class: &EcoString| hierarchy.resolves_selector(class, &selector.name());
+        if delay_of_self_after(receiver).is_some() {
+            let to_an_actor = !env.in_class_method
+                && receiver_ty
+                    .as_known()
+                    .is_some_and(|class| hierarchy.is_actor_subclass(class) && known(class));
+            return if to_an_actor {
+                InferredType::known(WellKnownClass::Timer.as_str())
+            } else {
+                ty
+            };
+        }
+        if ASK_SELECTORS.contains(&selector.name().as_str())
+            && self.actor_class_of_self(receiver, hierarchy, env).is_some()
+        {
+            return self.type_of_actor_argument(arguments.first(), hierarchy);
+        }
+        let Expression::MessageSend { receiver: me, .. } = receiver else {
+            return ty;
+        };
+        if let Some(question) = question_of_self(receiver)
+            && let Some(class) = self.actor_class_of_self(me, hierarchy, env)
+        {
+            let understood = receiver_ty.as_known().is_none_or(known);
+            let value = if understood {
+                ty.clone()
+            } else {
+                InferredType::Dynamic(super::super::DynamicReason::Unknown)
+            };
+            self.check_answer_method(&class, &question, value, hierarchy);
+            if understood {
+                return InferredType::known(WellKnownClass::PendingCall.as_str());
+            }
+        }
+        ty
+    }
+
+    /// The type of the actor that `watch:then:` or `ask:then:` is given. What isn't
+    /// an actor, `nil` too, has its hint from that parameter, so it gets no second
+    /// one here.
+    fn type_of_actor_argument(
+        &self,
+        actor: Option<&Expression>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        actor
             .and_then(|actor| self.type_map.get(actor.span()))
             .map(|ty| Self::non_nil_type(ty, &self.cx(hierarchy)))
             .filter(|ty| {
                 ty.as_known()
                     .is_none_or(|class| hierarchy.is_actor_subclass(class))
             })
-            .unwrap_or(InferredType::Dynamic(super::super::DynamicReason::Unknown));
+            .unwrap_or(InferredType::Dynamic(super::super::DynamicReason::Unknown))
+    }
+
+    /// The method that `(self ask: agent then: #answered:) run: prompt` names gets
+    /// a `Result` with what `run:` returns, and then the `withArguments:` (ADR 0172
+    /// §2). `value` is the type of that send.
+    fn check_answer_method(
+        &mut self,
+        class: &EcoString,
+        question: &crate::actor_send_forms::Question<'_>,
+        value: InferredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Expression::Literal(Literal::Symbol(name), span) = question.answer else {
+            return;
+        };
+        if !hierarchy.resolves_selector(class, name) {
+            return;
+        }
+        let mut given = vec![InferredType::known_with_args(
+            WellKnownClass::Result.as_str(),
+            vec![value, InferredType::known("Exception")],
+        )];
+        match question.arguments {
+            None => {}
+            Some(Expression::ListLiteral {
+                elements,
+                tail: None,
+                ..
+            }) => given.extend(elements.iter().map(|element| {
+                self.type_map
+                    .get(element.span())
+                    .cloned()
+                    .unwrap_or(InferredType::Dynamic(super::super::DynamicReason::Unknown))
+            })),
+            // How many there are shows only when it runs.
+            Some(_) => return,
+        }
+        let what = if given.len() == 1 {
+            "the answer, a Result"
+        } else {
+            "the answer, a Result, and those of `withArguments:`"
+        };
+        if self.check_argument_count(name, *span, given.len(), what, "#answered:") {
+            self.check_named_method_arguments(class, name, *span, &given, hierarchy);
+        }
+    }
+
+    /// Whether the method `name` takes the `comes` arguments that its message
+    /// comes with, `what`; a warning if it doesn't.
+    fn check_argument_count(
+        &mut self,
+        name: &str,
+        span: Span,
+        comes: usize,
+        what: &str,
+        example: &str,
+    ) -> bool {
+        let takes = name.matches(':').count();
+        if takes == comes {
+            return true;
+        }
+        self.diagnostics.push(
+            Diagnostic::warning(
+                format!(
+                    "`{name}` takes {takes} argument{}, but the message comes with {comes}: {what}",
+                    if takes == 1 { "" } else { "s" }
+                ),
+                span,
+            )
+            .with_category(DiagnosticCategory::Type)
+            .with_hint(if comes == 1 {
+                format!("Name a method that takes it, such as `{example}`")
+            } else if comes == 2 {
+                format!("Name a method that takes both, such as `{example}`")
+            } else {
+                "Name a method that takes them all".to_string()
+            }),
+        );
+        false
+    }
+
+    /// Checks the arguments of a message to `self` that a symbol names.
+    fn check_named_method_arguments(
+        &mut self,
+        class: &EcoString,
+        name: &str,
+        span: Span,
+        given: &[InferredType],
+        hierarchy: &ClassHierarchy,
+    ) {
         self.check_argument_types_with_known_remote(
             class,
             name,
-            &[
-                watched,
-                InferredType::known(WellKnownClass::ExitReason.as_str()),
-            ],
+            given,
             span,
             hierarchy,
             false,
@@ -246,25 +406,6 @@ impl TypeChecker {
             None,
             true,
         );
-    }
-
-    /// Whether a send to `receiver` is a message sent later (ADR 0172 §2): the
-    /// receiver is `self after: ms`, in an instance method of an actor.
-    ///
-    /// A message that the actor doesn't know keeps the type any unknown send
-    /// has, so completion half-way through a word sees no `Timer`.
-    fn is_later_send_of_an_actor(
-        receiver: &Expression,
-        receiver_ty: &InferredType,
-        selector: &str,
-        hierarchy: &ClassHierarchy,
-        env: &TypeEnv,
-    ) -> bool {
-        !env.in_class_method
-            && crate::actor_send_forms::delay_of_self_after(receiver).is_some()
-            && receiver_ty.as_known().is_some_and(|class| {
-                hierarchy.is_actor_subclass(class) && hierarchy.resolves_selector(class, selector)
-            })
     }
 
     /// Infer a send's receiver expression (shared by plain sends and cascades).

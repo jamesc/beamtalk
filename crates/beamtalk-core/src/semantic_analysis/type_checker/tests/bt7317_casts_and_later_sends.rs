@@ -222,3 +222,106 @@ fn a_watch_in_another_class_is_not_checked() {
         go => self watch: 3 then: #one:\n";
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+/// An agent with `run:`, and an actor that asks it. `self ask: agent then: …` stands
+/// for `agent` (ADR 0172 §4).
+const ASKER: &str = "typed Actor subclass: Agent\n  \
+    run: x :: Integer -> String => x printString\n  \
+    look -> Nil => nil\n\n\
+    typed Actor subclass: Asker\n  \
+    text: a :: Result(String, Exception) -> Nil => a isOk. nil\n  \
+    number: a :: Result(Integer, Exception) -> Nil => a isOk. nil\n  \
+    raw: a :: String -> Nil => a size. nil\n  \
+    any: a :: Object -> Nil => a isNil. nil\n  \
+    text: a :: Result(String, Exception) for: x :: Integer -> Nil => a isOk. x isZero. nil\n  \
+    none -> Nil => nil\n  \
+    go: agent :: Agent or: maybe :: Agent | Nil any: any :: Dynamic list: list :: List -> Nil =>\n    ";
+
+fn ask_said(send: &str) -> Vec<String> {
+    messages(&format!("{ASKER}{send}\n    nil\n"))
+}
+
+#[test]
+fn the_message_of_a_question_gets_the_diagnostic_of_the_plain_send() {
+    for wrong in ["lok", "run: \"a\"", "run: 1 too: 2", "run"] {
+        let plain = ask_said(&format!("agent {wrong}"));
+        assert_eq!(plain.len(), 1, "{wrong}: {plain:?}");
+        assert_eq!(
+            ask_said(&format!("(self ask: agent then: #any:) {wrong}")),
+            plain,
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn the_answer_method_is_checked() {
+    for (send, expected) in [
+        ("(self ask: agent then: #text:) run: 1", vec![]),
+        ("(self ask: agent then: #any:) run: 1", vec![]),
+        ("(self ask: any then: #number:) run: 1", vec![]),
+        (
+            "(self ask: agent then: #any:) perform: #run: withArguments: #(1)",
+            vec![],
+        ),
+        ("name := #lok. (self ask: agent then: name) run: 1", vec![]),
+        (
+            "(self ask: agent then: #text:for: withArguments: #(1)) run: 1",
+            vec![],
+        ),
+        (
+            "(self ask: agent then: #text:for: withArguments: list) run: 1",
+            vec![],
+        ),
+        (
+            "(self ask: agent then: #number:) run: 1",
+            vec![
+                "Argument 1 of 'number:' on Asker expects Result(Integer, Exception), got \
+                 Result(String, Exception)",
+            ],
+        ),
+        (
+            "(self ask: any then: #raw:) run: 1",
+            vec!["Argument 1 of 'raw:' on Asker expects String, got Result(Dynamic, Exception)"],
+        ),
+        (
+            "(self ask: agent then: #none) run: 1",
+            vec!["`none` takes 0 arguments, but the message comes with 1: the answer, a Result"],
+        ),
+        (
+            "(self ask: agent then: #text:for:) run: 1",
+            vec![
+                "`text:for:` takes 2 arguments, but the message comes with 1: the answer, a Result",
+            ],
+        ),
+        (
+            "(self ask: agent then: #text:for: withArguments: #(\"a\")) run: 1",
+            vec!["Argument 2 of 'text:for:' on Asker expects Integer, got String"],
+        ),
+        (
+            "(self ask: maybe then: #text:) run: 1",
+            vec!["Argument 1 of 'ask:then:' on Asker expects Actor, got Agent | Nil"],
+        ),
+        (
+            "(self ask: 3 then: #any:) run: 1",
+            vec!["Argument 1 of 'ask:then:' on Asker expects Actor, got Integer"],
+        ),
+    ] {
+        assert_eq!(ask_said(send), expected, "{send}");
+    }
+}
+
+#[test]
+fn an_unknown_answer_method_gets_the_hint_of_the_plain_send() {
+    let plain = ask_said("self lok: any");
+    assert_eq!(plain.len(), 1, "{plain:?}");
+    assert_eq!(ask_said("(self ask: agent then: #lok:) run: 1"), plain);
+}
+
+#[test]
+fn a_question_answers_a_pending_call() {
+    assert_eq!(
+        ask_said("n :: Integer := (self ask: agent then: #text:) run: 1. n isZero"),
+        ["Type mismatch: declared as Integer, got PendingCall"]
+    );
+}
