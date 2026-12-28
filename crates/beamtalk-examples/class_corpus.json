@@ -9361,12 +9361,12 @@
       {
         "selector": "waitUntil:",
         "signature": "waitUntil: condition",
-        "doc": "Wait until `condition` answers `true`, for up to 20 seconds.\n\n`condition` runs again every few milliseconds, so it should be quick and\nchange nothing. When the limit is reached, the test fails at the line of\nthis call. An error raised by `condition` fails the test at once, as itself.\n\nWhere there is a reply or an exit to wait for, wait for that instead: call\nthe actor, or monitor it. Use this for a change that nothing announces.\n\nThe limit is far above what a busy machine needs, so only a hang reaches\nit, and below the 30 seconds a test may take (`testTimeouts`), so that the\nfailure names the wait.\n\n## Examples\n```beamtalk\nself waitUntil: [store isLoaded]\n```"
+        "doc": "Wait until `condition` answers `true`, for up to 20 seconds.\n\n`condition` runs again every few milliseconds, so it should be quick and\nchange nothing. When the limit is reached, the test fails at the line of\nthis call. An error raised by `condition` fails the test at once, as itself.\n\nWhere there is a reply or an exit to wait for, wait for that instead: call\nthe actor, or monitor it. Use this for a change that nothing announces.\n\nThe limit is far above what a busy machine needs, so only a hang reaches\nit, and below the 30 seconds a test may take (`testTimeouts`), so that the\nfailure names the wait.\n\n## Examples\nIn a test the receiver is `self`: `self waitUntil: [store isLoaded]`.\n```beamtalk\nfired := AtomicCounter new: #waitUntilExample\nTimer after: 10 do: [fired increment]\nTestCase new waitUntil: [fired value =:= 1]   // => nil\n```"
       },
       {
         "selector": "waitUntil:timeout:",
         "signature": "waitUntil: condition timeout: ms",
-        "doc": "Like `waitUntil:`, with a limit in milliseconds, or a Duration.\n\n`condition` runs at least once, also with a limit of 0.\n\n## Examples\n```beamtalk\nself waitUntil: [store isLoaded] timeout: 500\n// fails: \"Gave up waiting after 503 ms (limit 500 ms): the condition did not become true\"\n```"
+        "doc": "Like `waitUntil:`, with a limit in milliseconds, or a Duration.\n\n`condition` runs at least once, also with a limit of 0.\n\n## Examples\n```beamtalk\nTestCase new waitUntil: [3 > 2] timeout: 500   // => nil\nTestCase new waitUntil: [2 > 3] timeout: 20    // => ERROR: Gave up waiting after\n```"
       },
       {
         "selector": "fail:",

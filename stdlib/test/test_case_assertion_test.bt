@@ -195,9 +195,11 @@ TestCase subclass: TestCaseAssertionTest
     @expect type
     self should: [self waitUntil: [nil] timeout: 20] raise: #type_error
 
-  nameOrFail: name :: String | Nil -> String => name ifNil: [self fail: "no name"]
+  nameOrFail: name :: String | Nil -> String =>
+    name ifNil: [self fail: "no name"]
 
-  nameOrSkip: name :: String | Nil -> String => name ifNil: [self skip: "no name"]
+  nameOrSkip: name :: String | Nil -> String =>
+    name ifNil: [self skip: "no name"]
 
   testFailAndSkipNeverReturn =>
     // They are typed as Never, as `error:` is: the checker takes Nil off the
