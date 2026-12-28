@@ -345,7 +345,12 @@ impl TypeChecker {
         } else {
             "the answer, a Result, and those of `withArguments:`"
         };
-        if self.check_argument_count(name, *span, given.len(), what, "#answered:") {
+        let example = if given.len() == 1 {
+            "#answered:"
+        } else {
+            "#answered:for:"
+        };
+        if self.check_argument_count(name, *span, given.len(), what, example) {
             self.check_named_method_arguments(class, name, *span, &given, hierarchy);
         }
     }

@@ -12,22 +12,30 @@
 /// typed Actor subclass: Reviewer
 ///   state: agent :: Agent
 ///   state: call :: PendingCall | Nil = nil
+///   state: limit :: Timer | Nil = nil
 ///   state: outcome :: String = "none"
 ///
 ///   review: prompt :: String -> Nil =>
+///     self stopWaiting
 ///     self.call := (self ask: self.agent then: #answered:) run: prompt
-///     (self after: 600000) tooSlow
+///     self.limit := (self after: 600000) tooSlow
 ///     nil
 ///
 ///   answered: answer :: Result(String, Exception) -> Nil =>
+///     self stopWaiting
 ///     answer
 ///       ifOk: [:text | self.outcome := "done: {text}"]
 ///       ifError: [:e | self.outcome := "failed: {e message}"]
 ///     nil
 ///
 ///   tooSlow -> Nil =>
-///     self.call cancel
-///       ifTrue: [self.outcome := "gave up: {self.call timeoutError hint}"]
+///     self.call
+///       ifNotNil: [:open | self.outcome := "gave up: {open timeoutError hint}"]
+///     self stopWaiting
+///
+///   stopWaiting -> Nil =>
+///     self.call ifNotNil: [:open | open cancel]
+///     self.limit ifNotNil: [:timer | timer cancel]
 ///     nil
 /// ```
 ///

@@ -311,6 +311,27 @@ fn the_answer_method_is_checked() {
     }
 }
 
+/// The method that the hint names takes as many arguments as come.
+#[test]
+fn the_hint_about_an_answer_method_names_one_that_fits() {
+    for (send, example) in [
+        ("(self ask: agent then: #text:for:) run: 1", "`#answered:`"),
+        (
+            "(self ask: agent then: #text: withArguments: #(1)) run: 1",
+            "`#answered:for:`",
+        ),
+    ] {
+        let hints = analyse_diags(&format!("{ASKER}{send}\n    nil\n"))
+            .into_iter()
+            .filter_map(|d| d.hint)
+            .collect::<Vec<_>>();
+        assert!(
+            hints.iter().any(|hint| hint.contains(example)),
+            "{send}: {hints:?}"
+        );
+    }
+}
+
 #[test]
 fn an_unknown_answer_method_gets_the_hint_of_the_plain_send() {
     let plain = ask_said("self lok: any");

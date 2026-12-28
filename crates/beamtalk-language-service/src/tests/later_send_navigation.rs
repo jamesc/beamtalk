@@ -444,6 +444,10 @@ fn a_pending_call_offers_the_question() {
             "(self ask: worker then: #answered:) + (-1)",
         ),
         (
+            "PendingCall send: #run: to: worker withArguments: #(x |> size)",
+            "(self ask: worker then: #answered:) run: (x |> size)",
+        ),
+        (
             "PendingCall send: name to: worker withArguments: list",
             "(self ask: worker then: #answered:) perform: name withArguments: list",
         ),

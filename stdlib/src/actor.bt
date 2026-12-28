@@ -785,9 +785,10 @@ Object subclass: Actor
   /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self.call := (self ask: self.agent then: #answered:) run: prompt
-  /// (self after: 600000) tooSlow
+  /// self.limit := (self after: 600000) tooSlow
   ///
   /// answered: answer :: Result(String, Exception) =>
+  ///   self.limit cancel       // or it would cancel the next question
   ///   answer ifOk: [:text | self show: text] ifError: [:e | self show: e message]
   ///
   /// tooSlow =>

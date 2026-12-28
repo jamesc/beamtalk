@@ -59,7 +59,7 @@ typed Server subclass: Reviewer
     nil
 ```
 
-**After** (proposed; `after:` and `ask:then:` don't exist yet):
+**After:**
 
 ```beamtalk
 typed Actor subclass: Reviewer

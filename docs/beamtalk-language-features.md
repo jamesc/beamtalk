@@ -5212,19 +5212,27 @@ An ordinary send keeps the sender inside its method until the answer comes. When
 ```beamtalk
 Actor subclass: Reviewer
   state: call = nil
+  state: limit = nil
   state: outcome = "none"
 
   review: prompt with: agent =>
+    self stopWaiting
     self.call := (self ask: agent then: #answered:) run: prompt
-    (self after: 600000) tooSlow
+    self.limit := (self after: 600000) tooSlow
 
   answered: answer =>
+    self stopWaiting
     answer
       ifOk: [:text | self.outcome := "done: {text}"]
       ifError: [:e | self.outcome := "failed: {e message}"]
 
   tooSlow =>
-    self.call cancel ifTrue: [self.outcome := "gave up: {self.call timeoutError hint}"]
+    self.outcome := "gave up: {self.call timeoutError hint}"
+    self stopWaiting
+
+  stopWaiting =>
+    self.call ifNotNil: [:open | open cancel]
+    self.limit ifNotNil: [:timer | timer cancel]
 
   outcome => self.outcome
 ```
@@ -5233,7 +5241,7 @@ Actor subclass: Reviewer
 - **The answer** is a `Result(T, Exception)`, where `T` is what the asked method answers. The compiler checks the method that `then:` names against it.
 - **A failure is an answer.** `Result error:` holds the exception that the ordinary send would have raised: the actor's own error, `does_not_understand`, `actor_dead`, `no_such_process` or `node_down`, also when the actor had ended before.
 - **More arguments** for the method that gets the answer: `(self ask: agent then: #answered:for: withArguments: #(ticket)) run: prompt`. They come after the answer, and never leave this actor.
-- **No limit of its own.** If the actor lives on and never answers, nothing comes. Set a limit with `self after:`, as above.
+- **No limit of its own.** If the actor lives on and never answers, nothing comes. Set a limit with `self after:`, as above, and cancel it when the answer is here: it would else end the next question.
 - **It answers a `PendingCall`.** Its `cancel` stops waiting, and is final: the answer doesn't come, even when it was in the mailbox already. The other actor isn't told and may still do the work. `timeoutError` is the error that an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the actor. Only the actor that asked can `cancel`.
 - The method runs as for a cast (`!`): it waits its turn, its answer is dropped, `self deferReply` isn't possible, and an error in it crashes the actor.
 - The question goes on through any number of hot reloads and a state migration, and the answer arrives at the newest method. If a reload removed the method, the answer is logged as a message that the actor doesn't know, and the actor carries on. Pass data, not blocks: a block is code of the class that wrote it.

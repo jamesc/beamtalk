@@ -124,13 +124,14 @@ fn message(sent: &Expression, given: Option<&Expression>, source: &str) -> Optio
     })
 }
 
-/// `expr` as written, in parentheses unless it can stand anywhere without them.
+/// `expr` as written, in parentheses unless it can stand anywhere without them. A
+/// pipeline (`x |> size`) is a send too, but binds looser than any message.
 fn operand(expr: &Expression, source: &str) -> Option<String> {
     let text = source.get(expr.span().as_range())?;
     let stands_alone = match expr {
         Expression::MessageSend {
             selector, is_cast, ..
-        } => matches!(selector, MessageSelector::Unary(_)) && !is_cast,
+        } => matches!(selector, MessageSelector::Unary(_)) && !is_cast && !text.contains("|>"),
         Expression::Literal(..)
         | Expression::Identifier(..)
         | Expression::ClassReference { .. }
