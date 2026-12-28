@@ -16,15 +16,14 @@ What is compared is a sync of classes that are loaded. The first load of a proje
 until a class is loaded, the code for its callers doesn't rely on it
 (`beamtalk_workspace_sync_interfaces_tests:nothing_is_relied_on_too_early/1`). A constructor of a
 class of a dependency differs too, and is not in the project: the metadata of a loaded class does not
-say that its generated constructor may be called directly, so a sync sends the message. And while the
-image has a class whose metadata the compiler was not given (one of a `ClassBuilder`, the old name of
-a renamed class), codegen works types out again with less knowledge: slower code, that does the same (BT-7300).
+say that its generated constructor may be called directly, so a sync sends the message.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -define(NATIVE, bt7296_native).
+-define(BUILT_CLASS, 'Bt7296FromABuilder').
 -define(PROMPT_PROTOCOL, 'Bt7296AtThePrompt').
 
 parity_test_() ->
@@ -36,6 +35,9 @@ parity_test_() ->
             end},
             {"every class has the same code", fun() -> same_code(Built, Synced) end},
             {"the code has what the cases are about", fun() -> interesting(Built) end},
+            {"the path of a protocol of a dependency leads to its file", fun() ->
+                a_path_out_of_the_package(Ctx)
+            end},
             {"the prompt knows a constructor longer than an atom", fun() ->
                 a_long_constructor_at_the_prompt()
             end},
@@ -123,18 +125,22 @@ setup() ->
     Cache = os:getenv("BEAMTALK_CACHE_DIR", filename:basedir(user_cache, "")),
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Actor'),
-    ok = classes_have_metadata(),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
     %% As the command that starts a workspace does: the package is in the names of the modules.
     ok = application:set_env(beamtalk_runtime, root_package, <<"bt7296">>),
-    #{project := Project} = Ctx = beamtalk_test_fs:start_project_workspace("sync_parity", "bt7296"),
+    #{project := Project} =
+        Ctx0 = beamtalk_test_fs:start_project_workspace("sync_parity", "bt7296"),
+    Dependency = beamtalk_test_fs:tmp_dir("sync_parity_dep"),
+    Ctx = Ctx0#{dependency => Dependency},
     ok = file:write_file(
         filename:join(Project, "beamtalk.toml"),
-        "[package]\nname = \"bt7296\"\nversion = \"0.1.0\"\n\n"
-        "[dependencies]\nbt7296_dep = { path = \"bt7296_dep\" }\n"
+        [
+            "[package]\nname = \"bt7296\"\nversion = \"0.1.0\"\n\n",
+            ["[dependencies]\nbt7296_dep = { path = \"../", filename:basename(Dependency), "\" }\n"]
+        ]
     ),
-    ok = write_dependency(filename:join(Project, "bt7296_dep")),
+    ok = write_dependency(Dependency),
     ok = filelib:ensure_path(filename:join(Project, "native")),
     ok = write_native(Project, plain),
     write(Project, ""),
@@ -148,33 +154,22 @@ setup() ->
             atom_to_binary(?PROMPT_PROTOCOL), beamtalk_repl_compiler:build_class_superclass_index()
         )
     ),
+    %% The compiler knows its superclass, and has no metadata of it (BT-7300).
+    _ = eval(["Object classBuilder name: #", atom_to_list(?BUILT_CLASS), "; register"]),
+    ?assertNot(is_map_key(?BUILT_CLASS, beamtalk_compiler_server:get_classes())),
+    ?assert(
+        is_map_key(
+            atom_to_binary(?BUILT_CLASS), beamtalk_repl_compiler:build_class_superclass_index()
+        )
+    ),
     write(Project, "\n"),
     ?assertEqual(maps:keys(Built), maps:keys(sync(Project))),
     write(Project, ""),
     {Ctx, Built, sync(Project)}.
 
-%% The classes that the modules before this one left behind, and `clear_classes/0` made unknown.
-classes_have_metadata() ->
-    Known = beamtalk_compiler_server:get_classes(),
-    Indexed = [binary_to_atom(Name) || Name <- maps:keys(superclasses())],
-    lists:foreach(
-        fun(Class) ->
-            case beamtalk_class_metadata:read_meta(beamtalk_runtime_api:module_name(Class)) of
-                {ok, Meta} -> beamtalk_compiler_server:register_class(Class, Meta);
-                not_available -> beamtalk_test_class:stop(Class)
-            end
-        end,
-        (Indexed -- maps:keys(Known)) -- beamtalk_class_metadata:all_builtins()
-    ).
-
-%% Without the protocols, which have no metadata of a class.
-superclasses() ->
-    maps:filter(
-        fun(_Class, Superclass) -> Superclass =/= <<"Protocol">> end,
-        beamtalk_repl_compiler:build_class_superclass_index()
-    ).
-
-teardown({Ctx, _Built, _Synced}) ->
+teardown({#{dependency := Dependency} = Ctx, _Built, _Synced}) ->
+    ok = beamtalk_test_class:stop(?BUILT_CLASS),
+    ok = file:del_dir_r(Dependency),
     #{module := AtThePrompt} = beamtalk_protocol_registry:protocol_info(?PROMPT_PROTOCOL),
     ok = beamtalk_protocol_registry:unregister_protocol(?PROMPT_PROTOCOL, AtThePrompt),
     ok = beamtalk_test_class:stop(?PROMPT_PROTOCOL),
@@ -288,13 +283,22 @@ interesting(Built) ->
             {"User", <<"'bt_class_guard@Wide':'changed'()">>},
             {"Wide", <<"'long_selectors' => ">>},
             {"Square", <<"{'file', \"src/Shape.bt\"}">>},
-            {"Horn", <<"{'file', \"bt7296_dep/src/Loud.bt\"}">>},
+            {"Horn", <<"{'file', \"../bt_sync_parity_dep">>},
             {"Rank", <<"{'file', \"stdlib/src/comparable.bt\"}">>},
             {"Shape", <<"'beamtalk_source'">>}
         ]
     ).
 
 %%% Behaviour
+
+%% What a stack trace reads the lines of `Horn louder` from (BT-7302).
+a_path_out_of_the_package(#{dependency := Dependency}) ->
+    Noted = filename:join(["..", filename:basename(Dependency), "src", "Loud.bt"]),
+    {ok, File} = beamtalk_source_path:resolve_strict('bt@bt7296@horn', Noted),
+    ?assertEqual(
+        file:read_file(filename:join([Dependency, "src", "Loud.bt"])), file:read_file(File)
+    ),
+    ?assertMatch({ok, _}, file:read_file(File)).
 
 %% The metadata of the loaded `Wide` names it by a hash.
 a_long_constructor_at_the_prompt() ->

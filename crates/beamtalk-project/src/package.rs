@@ -86,7 +86,8 @@ pub fn embedded_source_path(source: &Path) -> String {
 pub fn embedded_source_path_in_package(source: &Path) -> Option<String> {
     let canonical = try_canonicalize(source);
     let root = find_package_root(&canonical)?;
-    beamtalk_core::paths::slash_path_below(&canonical, &root)
+    let relative = canonical.strip_prefix(&root).ok()?;
+    Some(beamtalk_core::paths::slash_path(relative))
 }
 
 /// The package name declared by the `beamtalk.toml` directly inside `root`.

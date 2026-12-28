@@ -222,8 +222,9 @@ impl<'a> MethodFrame<'a> {
 
 /// The path of a protocol's file for the line annotations of a method that a class
 /// has from it (BT-7296): relative to `package_root`, the root of the class's
-/// package, for a file under it, such as one of a dependency in `_build/deps`.
-/// Another file has its absolute path, whichever way the driver spelled it. The
+/// package, whichever way the driver spelled it. A file of a path dependency
+/// beside the package starts with `../`, so that no directory of the machine is in
+/// the module (BT-4940, BT-7302); one on another Windows drive stays absolute. The
 /// stdlib's protocols come with the compiler: their path names no file here.
 fn embedded_protocol_path(
     path: &str,
@@ -236,8 +237,10 @@ fn embedded_protocol_path(
     beamtalk_core::paths::canonicalize(path).map_or_else(
         |_| path.to_string(),
         |file| {
-            beamtalk_core::paths::slash_path_below(&file, root)
-                .unwrap_or_else(|| file.to_string_lossy().into_owned())
+            beamtalk_core::paths::relative_to_dir(&file, root).map_or_else(
+                || file.to_string_lossy().into_owned(),
+                |relative| beamtalk_core::paths::slash_path(&relative),
+            )
         },
     )
 }
@@ -309,7 +312,7 @@ mod tests {
             |path: &str, package: &str| embedded_protocol_path(path, Some(package), Some(&root));
         assert_eq!(embedded(&own, "app"), "src/shape.bt");
         assert_eq!(embedded(&dependency, "dep"), "_build/deps/dep/src/loud.bt");
-        assert_eq!(embedded(&elsewhere, "other"), elsewhere);
+        assert_eq!(embedded(&elsewhere, "other"), "../other/src/loud.bt");
         assert_eq!(
             embedded("stdlib/src/comparable.bt", "stdlib"),
             "stdlib/src/comparable.bt"
