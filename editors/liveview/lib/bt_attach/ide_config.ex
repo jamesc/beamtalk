@@ -136,11 +136,17 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   The person's own MCP servers for the agent: `[agent]` / `mcp = ["linear"]` in `ide.toml`,
-  as it is written there, else `nil`. `BtAttach.Agent.Servers` reads it before each
-  question, unlike the other settings.
+  as it is written there, else `nil`, or `{:error, why}` for a file that can't be read.
+  `BtAttach.Agent.Servers` reads it before each question, unlike the other settings.
   """
-  @spec agent_mcp(String.t()) :: term()
-  def agent_mcp(path \\ default_path()), do: agent_table(path)["mcp"]
+  @spec agent_mcp(String.t()) :: term() | {:error, String.t()}
+  def agent_mcp(path \\ default_path()) do
+    case read_file(path) do
+      {:ok, %{"agent" => %{"mcp" => names}}} -> names
+      {:ok, _} -> nil
+      {:error, why} -> {:error, why}
+    end
+  end
 
   defp agent_table(path),
     do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
