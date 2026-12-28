@@ -66,6 +66,57 @@ sweep_test_() ->
                 ),
                 ?assertEqual([link, monitor, table], lists:sort([Kind || {Kind, _} <- Left]))
             end},
+        {"a startLink may leave the process it answers, and nothing else", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLink', 'bt@checked_start_link'
+            ),
+            ?assertMatch(
+                {3, [
+                    {{'CheckedStartLink', new}, {left, [{link, _}, {table, checked_start_link}]}},
+                    {{'CheckedStartLink', 'startLink:'}, no_arguments}
+                ]},
+                beamtalk_constructor_sweep:sweep(['CheckedStartLink'])
+            )
+        end},
+        {"a startLink that answers its caller does not stop the sweep", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLinkSelf', 'bt@checked_start_link_self'
+            ),
+            %% Its generated `new` and `new:` too.
+            ?assertEqual({3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkSelf']))
+        end},
+        {"a startLink that answers a process that ran before does not end it", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLinkRunning', 'bt@checked_start_link_running'
+            ),
+            Running = beamtalk_test_proc:spawn_idle(),
+            true = register(checked_start_link_running, Running),
+            try
+                ?assertEqual(
+                    {3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkRunning'])
+                ),
+                ?assert(is_process_alive(Running))
+            after
+                beamtalk_test_proc:kill_and_wait(Running)
+            end
+        end},
+        {"the sweep ends a process that a startLink started without a link", fun() ->
+            ok = beamtalk_test_class:ensure_fixture_loaded(
+                'CheckedStartLinkUnlinked', 'bt@checked_start_link_unlinked'
+            ),
+            Sleepers = fun() ->
+                [
+                    P
+                 || P <- processes(),
+                    {initial_call, {timer, sleep, 1}} =:= process_info(P, initial_call)
+                ]
+            end,
+            Before = Sleepers(),
+            ?assertEqual(
+                {3, []}, beamtalk_constructor_sweep:sweep(['CheckedStartLinkUnlinked'])
+            ),
+            ?assertEqual([], Sleepers() -- Before)
+        end},
         {"a constructor without representative arguments fails and is not skipped", fun() ->
             ok = beamtalk_test_class:ensure_fixture_loaded(
                 'CheckedConstructor', 'bt@checked_constructor'

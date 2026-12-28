@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0167 §4: the development check of a constructor. It is around `new`,
-//! `new:` and the generated `new` whose defaults run code, and code generated without
+//! ADR 0167 §4: the development check of a constructor. It is around every
+//! constructor and the generated `new` whose defaults run code, and code generated without
 //! [`CodegenOptions::with_constructor_check`] does not name it.
 
 use crate::core_erlang::{CodegenOptions, generate_module};
@@ -29,26 +29,28 @@ fn checked(source: &str) -> Vec<String> {
     );
     let code = generate(source, true);
     super::assert_compiles_through_erlc("test", &code);
-    let selectors: Vec<_> = code
-        .split(&format!("call '{CHECK_MODULE}':'check'('Tag', '"))
-        .skip(1)
-        .map(|rest| rest.split('\'').next().unwrap().to_string())
-        .collect();
-    let snapshots = code
-        .matches(&format!("call '{CHECK_MODULE}':'snapshot'()"))
-        .count();
-    assert_eq!(snapshots, selectors.len(), "one snapshot per check");
+    let named_after = |call: &str| -> Vec<String> {
+        code.split(&format!("call '{CHECK_MODULE}':{call}"))
+            .skip(1)
+            .map(|rest| rest.split('\'').next().unwrap().to_string())
+            .collect()
+    };
+    let selectors = named_after("'check'('Tag', '");
+    assert_eq!(
+        named_after("'snapshot'('"),
+        selectors,
+        "one snapshot per check, for the same constructor"
+    );
     selectors
 }
 
-/// Whatever they do: no proof is asked for.
 #[test]
-fn new_and_new_with_an_argument_are_checked() {
+fn every_constructor_is_checked_and_no_other_class_method() {
     assert_eq!(
         checked(
-            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang my_native) open: x\n\n  class make => (Erlang erlang) make_ref\n",
+            "Object subclass: Tag\n\n  class new => (Erlang erlang) make_ref\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang erlang) make_ref\n\n  class startLink: x => (Erlang my_native) open: x\n\n  class make => (Erlang erlang) make_ref\n",
         ),
-        ["new", "new:"]
+        ["new", "new:", "startLink", "startLink:"]
     );
 }
 
@@ -85,7 +87,7 @@ fn a_generated_new_calls_its_superclass_outside_the_check() {
         .find("let ParentState =")
         .unwrap_or_else(|| panic!("no superclass call: {code}"));
     let after = &code[parent..];
-    let snapshot = after.find("'snapshot'()").expect("snapshot after it");
+    let snapshot = after.find("'snapshot'(").expect("snapshot after it");
     let check = after.find("'check'('Tag', 'new'").expect("check of Tag");
     assert!(snapshot < check, "{code}");
 }

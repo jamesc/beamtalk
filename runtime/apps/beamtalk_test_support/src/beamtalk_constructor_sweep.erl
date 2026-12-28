@@ -11,7 +11,8 @@ The sweep over the class-side constructors (ADR 0167 §4).
 A constructor runs in the caller, so what it ties to its process ends with the caller. `sweep/1`
 runs every constructor of the given classes, each in a fresh process, and answers those that
 left that process with a link (a port is one), a monitor or an ETS table. The process owns
-nothing before, so there are no false positives.
+nothing before, so there are no false positives. The process that a `startLink` answers may be
+linked.
 
 The constructors are read from what the classes published, so a new one is
 swept without a change here. It must be given arguments in `arguments/2`, though, when it takes
@@ -127,9 +128,12 @@ run_in_fresh_process(Class, Selector, Args) ->
 
 -spec construct(atom(), atom(), list()) -> ok | problem().
 construct(Class, Selector, Args) ->
+    Before = processes(),
     try beamtalk_class_dispatch:class_send(Class, Selector, Args) of
         Instance ->
-            Problem = left_here(),
+            Linked = beamtalk_constructor_check:linked_answer(Selector, Instance),
+            Problem = left_here(Linked),
+            ok = stop(Linked, Before),
             ok = clean_up(Class, Instance),
             Problem
     catch
@@ -138,7 +142,7 @@ construct(Class, Selector, Args) ->
         error:#{error := #beamtalk_error{kind = Kind}} when
             Kind =:= instantiation_error; Kind =:= user_error
         ->
-            left_here();
+            left_here([]);
         _:Reason ->
             {raised, Reason}
     end.
@@ -151,17 +155,27 @@ clean_up('AtomicCounter', Counter) ->
 clean_up(_Class, _Instance) ->
     ok.
 
+%% The process that a `startLink` answered would outlive the sweep, and a registered one would be in
+%% the way of the next constructor. It may have no link to this process (`self supervise`). One that
+%% was there `Before`, this process included, is not the constructor's.
+-spec stop([{link, pid()}], [pid()]) -> ok.
+stop(Linked, Before) ->
+    lists:foreach(
+        fun beamtalk_test_proc:kill_and_wait/1,
+        [Pid || {link, Pid} <- Linked, not lists:member(Pid, Before)]
+    ).
+
 %% A fresh process owns nothing, so all it has now is the constructor's.
--spec left_here() -> ok | problem().
-left_here() ->
+-spec left_here([{link, pid()}]) -> ok | problem().
+left_here(Meant) ->
     [{links, Links}, {monitors, Monitors}] = process_info(self(), [links, monitors]),
     Left =
         [{link, Link} || Link <- Links] ++
             [{monitor, Monitored} || {_Type, Monitored} <- Monitors] ++
             [{table, ets:info(T, name)} || T <- beamtalk_constructor_check:owned_tables()],
-    case Left of
+    case Left -- Meant of
         [] -> ok;
-        _ -> {left, Left}
+        Unmeant -> {left, Unmeant}
     end.
 
 -doc """

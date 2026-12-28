@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: `startLink` answers a process that it linked to its caller, which
+// the development check leaves alone. `startLink:` creates an ETS table besides,
+// and `new` sends it and keeps the process to itself.
+
+Object subclass: CheckedStartLink
+
+  class startLink =>
+    (Erlang erlang) spawn_link: #timer function: #sleep args: #(#infinity)
+
+  class startLink: name =>
+    (Erlang ets) new: name options: #(#set)
+    self startLink
+
+  class new =>
+    self startLink: #checked_start_link
+    #made

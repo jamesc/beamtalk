@@ -1058,8 +1058,8 @@ def example_dirs(need):
 
 
 def sweep_constructors(package):
-    """Run the constructors of a built example that run in the caller, and check that each leaves
-    nothing tied to that process (ADR 0167 §4, `beamtalk_constructor_sweep`)."""
+    """Run every constructor of a built example, and check that each leaves nothing tied to the
+    process that sent it (ADR 0167 §4, `beamtalk_constructor_sweep`)."""
     paths = [*sorted((RUNTIME / "_build/default/lib").glob("*/ebin")),
              RUNTIME / "apps/beamtalk_stdlib/ebin", package / "_build/dev/ebin"]
     return run(["erl", "-noshell", "-pa", *map(str, paths), "-run", "beamtalk_constructor_sweep", "main",

@@ -1,8 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// ADR 0167 §4: constructors the compiler proves create nothing, so they run in
-// the caller and a development build checks them. `new:` still leaves an ETS
+// ADR 0167 §4: constructors that a development build checks. `new:` leaves an ETS
 // table behind when its argument's own `asList` makes one (checked_items.bt).
 
 Object subclass: CheckedConstructor

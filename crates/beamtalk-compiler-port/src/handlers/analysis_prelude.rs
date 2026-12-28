@@ -373,8 +373,8 @@ pub(super) fn extract_class_indexes(request: &Map) -> Result<ClassIndexes, Term>
     Ok((class_module_index, class_superclass_index))
 }
 
-/// Whether the node wants the development check of the constructors that run in
-/// the caller (`CodegenOptions::with_constructor_check`). Only a development
+/// Whether the node wants the development check of constructors
+/// (`CodegenOptions::with_constructor_check`). Only a development
 /// workspace asks for it; a release that ships a compiler does not.
 pub(super) fn constructor_check_requested(request: &Map) -> bool {
     map_get(request, "constructor_check")
