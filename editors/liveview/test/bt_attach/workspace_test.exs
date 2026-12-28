@@ -266,8 +266,8 @@ defmodule BtAttach.WorkspaceTest do
       assert holds.([Map.put(edit, :holdsAutoflush, true), other]) == [true, true]
     end
 
-    test "an edit that autoflush waits for has a row also when a later try hides it" do
-      hidden = Map.put(entry(1, :increment, shadowed: true), :holdsAutoflush, true)
+    test "an edit that a save writes has a row also when a later try hides it" do
+      hidden = Map.put(entry(1, :increment, shadowed: true), :hiddenByTry, true)
       before = entry(0, :increment, shadowed: true)
       others = [entry(2, :reset, clean: true), entry(3, :increment, side: :class, clean: true)]
       clean = entry(4, :increment, clean: true)

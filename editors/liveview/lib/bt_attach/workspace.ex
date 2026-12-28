@@ -2444,7 +2444,7 @@ defmodule BtAttach.Workspace do
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
                    orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
-                   holdsAutoflush),
+                   holdsAutoflush hiddenByTry),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2738,7 +2738,7 @@ defmodule BtAttach.Workspace do
     agent_seqs = agent_seqs(entries)
 
     # Autoflush is on and waits (ADR 0169 Decision 4).
-    holds_autoflush = Enum.any?(entries, &holds_autoflush?/1)
+    holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
 
     entries
     |> Enum.filter(&pending_entry?/1)
@@ -2773,12 +2773,10 @@ defmodule BtAttach.Workspace do
       (a[:side] == b[:side] or nil in [a[:side], b[:side]])
   end
 
-  defp holds_autoflush?(entry), do: Map.get(entry, :holdsAutoflush, false) == true
-
   # For an edit that a later try of the same method hides: its `seq` and those of the
   # tries, which are undone together. Undoing the newest alone would bring the edit back.
   # `nil` for any other entry.
-  defp hidden_with(%{shadowed: true, seq: seq} = entry, entries) do
+  defp hidden_with(%{hiddenByTry: true, seq: seq} = entry, entries) do
     target = &{&1[:className], &1[:selector], &1[:side]}
 
     for %{active: true, seq: later} = other <- entries,
@@ -2808,10 +2806,10 @@ defmodule BtAttach.Workspace do
   # with `Workspace changes` on every other surface. Older workspace builds may
   # not emit these flags; absence defaults to not-shadowed / not-clean.
   #
-  # An edit that autoflush waits for stays in the view when a later try shadows it: it is
-  # what a save writes, and nothing else is written until it is saved or undone.
+  # An edit that only a later try shadows stays in the view: a save writes the edit, not
+  # the try.
   defp pending_entry?(%{active: true} = entry) do
-    holds_autoflush?(entry) or
+    Map.get(entry, :hiddenByTry, false) == true or
       (Map.get(entry, :shadowed, false) != true and Map.get(entry, :clean, false) != true)
   end
 
