@@ -371,7 +371,13 @@ test_failure_names_raw_mfa_when_frames_are_hidden_test() ->
 %% frame of the code under test out.
 the_test_frame_does_not_count_toward_the_cap_test() ->
     Lines = fun(Selectors) ->
-        Frames = [{'bt@user@A', S, 0, [{file, "a.bt"}, {line, 1}]} || S <- Selectors],
+        Frames = [
+            case S of
+                {inherited, Name} -> {'bt@user@Parent', Name, 0, [{file, "p.bt"}, {line, 1}]};
+                _ -> {'bt@user@A', S, 0, [{file, "a.bt"}, {line, 1}]}
+            end
+         || S <- Selectors
+        ],
         {fail, _, Msg, _} = beamtalk_test_case:test_failure(
             testIt, <<"boom">>, 'bt@user@A', Frames
         ),
@@ -383,6 +389,10 @@ the_test_frame_does_not_count_toward_the_cap_test() ->
     end,
     ?assertEqual([m1, m2, m3, testIt], Lines([m1, m2, m3, testIt])),
     ?assertEqual([m1, m2, m4, testIt], Lines([m1, m2, m3, m4, testIt])),
+    %% An inherited test: its frame in the superclass, then the class that ran it.
+    ?assertEqual(
+        [m1, m2, m4, testIt, testIt], Lines([m1, m2, m3, m4, {inherited, testIt}])
+    ),
     %% As without a frame of its own (a tail call).
     ?assertEqual([m1, m2, m4, testIt], Lines([m1, m2, m3, m4])).
 

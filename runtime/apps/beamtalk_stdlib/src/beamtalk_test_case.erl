@@ -776,14 +776,16 @@ single wrap and selection so the note cannot disagree with the lines.
 build_trace_counted(Module, MethodName, Stacktrace) ->
     Wrapped = beamtalk_stack_frame:wrap(Stacktrace),
     Cwd = beamtalk_stack_frame:render_cwd(),
+    IsTestSelector = fun(W) ->
+        beamtalk_stack_frame:method_selector(maps:get(function, W, undefined)) =:= MethodName
+    end,
     IsTestFrame = fun(W) ->
-        maps:get(module, W, undefined) =:= Module andalso
-            beamtalk_stack_frame:method_selector(maps:get(function, W, undefined)) =:=
-                MethodName
+        maps:get(module, W, undefined) =:= Module andalso IsTestSelector(W)
     end,
     %% The test's own frame, the outermost one, does not count toward the cap:
-    %% it would push out a frame of the code under test (BT-7326).
-    {Callees, TestFrame} = split_outermost(IsTestFrame, shown_of(Wrapped)),
+    %% it would push out a frame of the code under test (BT-7326). Its module is
+    %% a superclass's when the test is inherited.
+    {Callees, TestFrame} = split_outermost(IsTestSelector, shown_of(Wrapped)),
     Relevant = select_frames(Callees) ++ TestFrame,
     NotShown = length(Wrapped) - length(Relevant),
     HasTestFrame = lists:any(IsTestFrame, Relevant),
@@ -832,7 +834,7 @@ collapse_repeats([{Line, Parts, N, Src, Std} | Rest]) ->
 Select up to 3 representative frames from a filtered stacktrace.
 
 When 3 or fewer frames exist, return all of them. When more than 3,
-keep the 2 innermost (error site) plus the outermost (test method)
+keep the 2 innermost (error site) plus the outermost (the call the test made)
 so the caller's file/line info is preserved rather than being truncated
 and replaced by a synthetic frame from build_trace/3.
 With `--raw-mfa` (`raw_mfa/0`) every frame is kept.
