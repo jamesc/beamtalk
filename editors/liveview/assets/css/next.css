@@ -233,6 +233,14 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
 .box:has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 .round:disabled { opacity: .5; }
+/* While the agent works, the button to send comes with the first letter. */
+.box:has(textarea:placeholder-shown) .round.later { display: none; }
+/* ... and the one to stop stays where it is. */
+.box-row .stop { order: 1; }
+/* What is sent when the turn has ended */
+.next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow-y: auto; }
+.next-up li { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 10px; font-size: 12.5px; }
+.next-up .what { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The list on the left */
 .list .group { padding-top: 8px; }

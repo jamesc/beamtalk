@@ -38,6 +38,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     status: :idle,
     mode: :ask,
     questions: [],
+    waiting: [],
     entries: [],
     choice: @default,
     default: @default,
@@ -210,7 +211,6 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element(".said.error") |> render() =~ "Sign in."
     assert has_element?(view, ".work-bar .dot.running")
 
-    refute has_element?(view, "#agent-send")
     view |> element("#agent-stop") |> render_click()
     assert_receive {:asked, :stop}
   end
@@ -424,9 +424,44 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "a refused question stays in the box, and says why", %{conn: conn} do
     view = open(conn)
-    Application.put_env(:bt_attach, :played_reply, {:error, :busy})
+    Application.put_env(:bt_attach, :played_reply, {:error, :too_many})
     view |> form("#agent-form", prompt: "Again") |> render_submit()
-    assert render(view) =~ "The agent still works."
+    assert render(view) =~ "No more messages can wait."
+    assert_push_event(view, "agent_not_asked", %{})
+    # The box waits for an answer to this, too.
+    Application.put_env(:bt_attach, :played_reply, {:error, :empty})
+    view |> form("#agent-form", prompt: " ") |> render_submit()
+    assert_push_event(view, "agent_not_asked", %{})
+  end
+
+  test "a message that waits is shown, and can be changed, taken back and sent", context do
+    view = open(context.conn)
+    message = %{id: 7, text: "Then\ntest it", held: false}
+    publish(view, status: :running, waiting: [message])
+    assert view |> element("#agent-next-7") |> render() =~ "Next"
+    refute has_element?(view, "#agent-next-7 [title=Send]")
+    # Another one can be written.
+    view |> form("#agent-form", prompt: "And save") |> render_submit()
+    assert_receive {:asked, {:ask, "And save"}}
+
+    publish(view, waiting: [%{message | held: true}])
+    assert view |> element("#agent-next-7") |> render() =~ "Not sent"
+    view |> element("#agent-next-7 [title=Send]") |> render_click()
+    assert_receive {:asked, {:release, 7}}
+    view |> element("#agent-next-7 [title='Take back']") |> render_click()
+    assert_receive {:asked, {:take_back, 7}}
+    refute_push_event(view, "agent_text", %{})
+
+    Application.put_env(:bt_attach, :played_reply, {:ok, "Then\ntest it"})
+    view |> element("#agent-next-7 [title^=Change]") |> render_click()
+    assert_push_event(view, "agent_text", %{text: "Then\ntest it"})
+
+    # It was sent in the meantime.
+    Application.put_env(:bt_attach, :played_reply, {:error, :gone})
+    view |> element("#agent-next-7 [title^=Change]") |> render_click()
+    refute_push_event(view, "agent_text", %{})
+    render_hook(view, "agent_send", %{"id" => "x"})
+    assert_receive {:asked, {:release, nil}}
   end
 
   test "a conversation that is gone does not take the page down", %{conn: conn} do

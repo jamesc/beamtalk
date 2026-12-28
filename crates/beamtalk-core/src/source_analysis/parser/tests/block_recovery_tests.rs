@@ -205,7 +205,11 @@ fn code_that_ends_too_early_says_what_is_missing() {
         ("a foo;", ";", "a message"),
         ("a foo: // none\n\n", "foo:", "a value"),
         ("Object subclass: U\n  a => 1 foo:\n", "foo:", "a value"),
-        ("Object subclass: U\n  a: x => x +\n\n  b => 1\n", "+", "a value"),
+        (
+            "Object subclass: U\n  a: x => x +\n\n  b => 1\n",
+            "+",
+            "a value",
+        ),
     ];
     for (source, token, what) in cases {
         let (_, diagnostics) = parse(lex_with_eof(source));
