@@ -25,14 +25,19 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     {:ok, server: server}
   end
 
-  defp pass_on(test) do
+  defp pass_on(test), do: pass_on(test, Process.monitor(test))
+
+  defp pass_on(test, ref) do
     receive do
       {:end, result} ->
         result
 
+      {:DOWN, ^ref, :process, _, _} ->
+        exit(:normal)
+
       message ->
         send(test, {:told, message})
-        pass_on(test)
+        pass_on(test, ref)
     end
   end
 

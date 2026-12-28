@@ -39,6 +39,9 @@ defmodule BtAttach.Agent.Runtime do
 
   @supervisor :beamtalk_runtime_sup
 
+  # The program that this module named to the runtime, if it did.
+  @exec :agent_exec
+
   @doc false
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -73,8 +76,6 @@ defmodule BtAttach.Agent.Runtime do
     {:ok,
      %{
        installation: nil,
-       # The program this process named to the runtime, if it did.
-       exec: nil,
        monitor: nil,
        find: Keyword.get(opts, :find, &Installation.find/0),
        files: Keyword.get(opts, :files, &Files.find/0)
@@ -85,8 +86,7 @@ defmodule BtAttach.Agent.Runtime do
   def handle_call(:ensure_started, _from, %{installation: nil} = state) do
     case start(state) do
       {:ok, installation} ->
-        {:reply, {:ok, installation},
-         %{state | installation: installation, exec: installation.exec, monitor: monitor()}}
+        {:reply, {:ok, installation}, %{state | installation: installation, monitor: monitor()}}
 
       {:error, {reason, sentence}} = error ->
         Logger.warning("The agent can't start (#{reason}): #{sentence}")
@@ -104,13 +104,13 @@ defmodule BtAttach.Agent.Runtime do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp start(%{find: find, files: files} = state) do
+  defp start(%{find: find, files: files}) do
     began = System.monotonic_time(:millisecond)
 
     with {:ok, dirs} <- files.(),
          {:ok, installation} <- find.(),
          :ok <- load_runtime(dirs),
-         :ok <- start_applications(installation, state),
+         :ok <- start_applications(installation),
          :ok <- load_package(dirs.agents) do
       took = System.monotonic_time(:millisecond) - began
       Logger.info("The Beamtalk runtime for the agent started in #{took} ms")
@@ -135,11 +135,18 @@ defmodule BtAttach.Agent.Runtime do
     end
   end
 
-  defp start_applications(installation, state) do
+  defp start_applications(installation) do
     # The runtime starts every subprocess through this program.
     # A later start may have found another installation; only the person's own value stays.
-    if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [nil, "", state.exec],
-      do: System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
+    # Which value is ours is noted at once, since the start can still fail.
+    if System.get_env("BEAMTALK_EXEC_PORT_BIN") in [
+         nil,
+         "",
+         Application.get_env(:bt_attach, @exec)
+       ] do
+      Application.put_env(:bt_attach, @exec, installation.exec)
+      System.put_env("BEAMTALK_EXEC_PORT_BIN", installation.exec)
+    end
 
     # A runtime that ended leaves the stdlib application marked as started, without
     # its classes: it has to start again after the runtime.

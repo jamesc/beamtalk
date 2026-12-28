@@ -26,6 +26,7 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     without_method/4,
     precheck_method/4,
     precheck_class_shape/2,
+    no_source_error/1,
     splice_out_span/2,
     text_and_whole/1
 ]).
@@ -189,7 +190,11 @@ install_class_method(
         fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
     ).
 
-%% A class that is not there is `class_not_found`, as for every op that takes a class (BT-7298).
+-doc """
+Why a method of `ClassNameBin`, a class whose source the workspace does not have,
+cannot be installed. A class that is not there is `class_not_found`, as for every op
+that takes a class (BT-7298).
+""".
 -spec no_source_error(binary()) -> #beamtalk_error{} | {compile_error, binary()}.
 no_source_error(ClassNameBin) ->
     Exists =

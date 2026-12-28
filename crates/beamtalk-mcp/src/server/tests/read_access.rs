@@ -110,3 +110,43 @@ fn the_printed_list_leaves_out_a_tool_that_changes_something() {
         assert!(!names.contains(&name.to_string()), "{name}");
     }
 }
+
+/// The IDE's agent panel shows a person every input of a call that does more than read,
+/// and refuses one that the tool doesn't have (`BtAttach.Agent.Tools`). Its lists are
+/// compared with the same file by `editors/liveview/test/bt_attach/agent/tools_test.exs`.
+#[test]
+fn the_ide_knows_every_input_of_every_tool() {
+    type Tools =
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>;
+    let reading = read_only_tools();
+    let mut declared = Tools::new();
+    for tool in BeamtalkMcp::tool_router().list_all() {
+        let mut inputs: Vec<String> = tool
+            .input_schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .map(|properties| properties.keys().cloned().collect())
+            .unwrap_or_default();
+        inputs.sort();
+        let name = tool.name.to_string();
+        let access = if reading.contains(&name) {
+            "read"
+        } else {
+            "more"
+        };
+        declared
+            .entry(access.to_string())
+            .or_default()
+            .insert(name, inputs);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../editors/liveview/test/fixtures/agent_tools.json");
+    let known: Tools = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        known,
+        declared,
+        "put this into {} and the inputs into BtAttach.Agent.Tools:\n{}",
+        path.display(),
+        serde_json::to_string_pretty(&declared).unwrap()
+    );
+}

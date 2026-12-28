@@ -384,6 +384,9 @@ pub(crate) use method_body_rule;
 
 /// Parameters for the `precheck_method` MCP tool (ADR 0105 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+// Refuses a `side`: it checks the instance side only, and with it ignored it would
+// answer about another method than the caller named.
+#[serde(deny_unknown_fields)]
 pub struct PrecheckMethodParams {
     /// Name of the Beamtalk class the pending edit targets.
     #[schemars(

@@ -11,7 +11,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [code: 1]
+  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1]
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
   alias BtAttach.SessionRegistry
@@ -142,6 +142,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :pending, :string, required: true
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
 
+  attr :side, :atom, default: :workspace, doc: "what is shown: `:workspace` or `:agent`"
+  attr :agent, :map, default: nil, doc: "the agent's conversation; `nil` without an agent"
+  slot :inner_block, doc: "the agent's side"
+
   def panel(assigns) do
     ~H"""
     <section class={["work", !@open && "folded"]} aria-label="Workspace">
@@ -151,18 +155,37 @@ defmodule BtAttachWeb.Live.Next.Workspace do
           class="fold"
           phx-click="work_fold"
           aria-expanded={to_string(@open)}
-          aria-controls="work-in"
+          aria-controls={if @side == :agent, do: "agent-side", else: "work-in"}
+          aria-label={@agent && "Panel"}
         >
-          <svg class="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-            <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" />
-          </svg>
-          <strong>Workspace</strong>
+          <.chevron />
+          <strong :if={!@agent}>Workspace</strong>
         </button>
+        <div :if={@agent} class="seg" role="group" aria-label="Panel">
+          <button
+            :for={{side, label} <- [workspace: "Workspace", agent: "Agent"]}
+            type="button"
+            class={@open && @side == side && "on"}
+            aria-pressed={to_string(@open and @side == side)}
+            phx-click="panel"
+            phx-value-side={side}
+          >
+            {label}<.news :if={side == :agent} agent={@agent} />
+          </button>
+        </div>
         <button :if={!@open} type="button" class="last mono" phx-click="work_fold" tabindex="-1">
           {last(List.last(@entries))}
         </button>
         <button
-          :if={@open and @entries != []}
+          :if={@open and @side == :agent and @agent.status == :idle and @agent.entries != []}
+          type="button"
+          class="link small end"
+          phx-click="agent_new"
+        >
+          New conversation
+        </button>
+        <button
+          :if={@open and @side == :workspace and @entries != []}
           type="button"
           class="icon end"
           phx-click="work_clear"
@@ -179,7 +202,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
           </svg>
         </button>
       </div>
-      <div class="work-in" id="work-in" hidden={!@open}>
+      <div :if={@agent} class="work-in" id="agent-side" hidden={!@open or @side != :agent}>
+        {render_slot(@inner_block)}
+      </div>
+      <div class="work-in" id="work-in" hidden={!@open or @side != :workspace}>
         <div class="work-log" id="work-log" phx-hook="WorkLog" role="log" aria-label="What was run">
           <p :if={@dropped > 0} class="mute small">{dropped(@dropped)}</p>
           <p :if={@entries == [] and @pending == nil} class="mute">
@@ -221,7 +247,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
               {not_run(length(entry.rest))}
             </p>
           </div>
-          <div :if={@pending} id="entry-now" class="entry">
+          <div :if={@pending} id="entry-now" class="entry" data-end>
             <div class="entry-code"><.source text={@pending} /></div>
             <p class="note now mute" aria-hidden="true">Running…</p>
           </div>
@@ -274,6 +300,15 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     </section>
     """
   end
+
+  attr :agent, :map, required: true
+
+  # On every page: that the agent waits for an answer, or works.
+  defp news(%{agent: %{questions: [_ | _]}} = assigns),
+    do: ~H|<span class="count" title="The agent asks">{length(@agent.questions)}</span>|
+
+  defp news(%{agent: %{status: :idle}} = assigns), do: ~H||
+  defp news(assigns), do: ~H|<span class="dot running" title="The agent works"></span>|
 
   attr :text, :string, required: true
 

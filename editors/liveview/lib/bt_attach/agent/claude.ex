@@ -239,8 +239,10 @@ defmodule BtAttach.Agent.Claude do
   @spec subject(String.t()) :: [String.t()]
   def subject(tool)
       when tool in ~w(save_method try_method read_method precheck_method remove_method
-                      rename_method docs),
+                      rename_method),
       do: ["class", "selector"]
+
+  def subject("docs"), do: ["class", "erlang_module", "selector"]
 
   def subject(tool) when tool in ~w(remove_class rename_class reload_class unload), do: ["class"]
   def subject("test"), do: ["class", "file"]
@@ -260,6 +262,11 @@ defmodule BtAttach.Agent.Claude do
   def subject(_tool), do: []
 
   # One line that says what a step is about.
+  # With a class, `show_codegen` ignores the code.
+  defp what("show_codegen" = tool, %{"class" => class, "code" => _} = input)
+       when class not in [nil, ""],
+       do: what(tool, Map.delete(input, "code"))
+
   defp what(tool, input) do
     named =
       for name <- subject(tool), is_binary(input[name]) and input[name] != "", do: input[name]
