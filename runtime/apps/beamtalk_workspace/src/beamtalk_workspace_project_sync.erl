@@ -621,6 +621,9 @@ launcher_project_path() ->
 
 -type definition() :: binary() | {protocol, binary()}.
 %% The compile options of one load.
+%% The kind of the error of a file that is left out for a new class that can't be loaded.
+-define(NEEDS_MISSING, <<"needs_missing">>).
+
 -type project_batch() :: #{
     project_batch := binary(),
     batch_failed := [binary()],
@@ -687,10 +690,10 @@ with_needs_here(Infos) ->
     ],
     {Sortable, Here}.
 
-%% One step of a load: a file, the classes in it that are not loaded yet, and whether it
-%% replaces what is loaded.
+%% One step of a load: a file, the classes and protocols in it that are not loaded yet, whether it
+%% replaces what is loaded, and the names that it needs. Code names a protocol as it does a class.
 -type load_step() :: #{
-    path := string(), new := [binary()], replaces := boolean(), refers := [definition()]
+    path := string(), new := [binary()], replaces := boolean(), refers := [binary()]
 }.
 
 %% The order in which the files are loaded. Between two loads the actors run, those of a changed
@@ -711,9 +714,9 @@ load_plan(Sorted, Infos) ->
         #{
             Path => #{
                 path => Path,
-                new => [D || D <- New, is_binary(D)],
+                new => lists:map(fun name_of/1, New),
                 replaces => New =:= [] orelse New =/= Defined,
-                refers => lists:usort(Refers ++ Needs)
+                refers => lists:usort(Refers ++ lists:map(fun name_of/1, Needs))
             }
          || #{path := Path, defined := Defined, needs := Needs, refers := Refers} <- Files,
             New <- [[D || D <- Defined, not is_loaded(D)]]
@@ -748,6 +751,10 @@ add_needed(NeededBy) ->
             #{} -> lists:foldl(Add, Set#{Path => true}, maps:get(Path, NeededBy))
         end
     end.
+
+-spec name_of(definition()) -> binary().
+name_of({protocol, Name}) -> Name;
+name_of(Name) -> Name.
 
 -spec is_loaded(definition()) -> boolean().
 is_loaded({protocol, Name}) ->
@@ -894,7 +901,8 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
     Error#{<<"message">> := iolist_to_binary([Message, Notes])}.
 
 %% Say in the first error of a file that the old version of its class stays loaded, when another file
-%% that was loaded names the class: that file was checked against the version with the error.
+%% that was loaded names the class: that file was checked against the version with the error. A file
+%% that was left out has nothing to fix, and its error says that it stays as it was.
 -spec name_old_versions(
     [map()], [bt_file_info()], #{string() => string()}
 ) -> [map()].
@@ -907,11 +915,12 @@ name_old_versions(Errors, Infos, LiveSources) ->
         {Needs, batch_source(Path, LiveSources)}
      || #{path := Path, needs := Needs} <- Infos, not lists:member(Path, Failed)
     ],
+    ToFix = [PathOf(E) || #{<<"kind">> := Kind} = E <- Errors, Kind =/= ?NEEDS_MISSING],
     Old =
         #{
             Path => Names
          || #{path := Path, defined := Defined} <- Infos,
-            lists:member(Path, Failed),
+            lists:member(Path, ToFix),
             Names <- [
                 [N || N <- Defined, is_binary(N), is_file_class(N), is_named_in(N, Loaded)]
             ],
@@ -1089,7 +1098,7 @@ on the old provisions (BT-5776): in the order of `Sorted`, whatever the order of
 Per-file errors are returned as structured maps with path, kind, and message
 so callers can handle partial failures programmatically.
 
-A new class that can't be loaded leaves those that need it as they are (`missing_for/3`).
+A new class or protocol that can't be loaded leaves the classes that need it as they are (`missing_for/3`).
 """.
 -spec load_files(
     [string()],
@@ -1157,12 +1166,12 @@ load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
     ]),
     {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
 
-%% The new classes that could not be loaded, each with those to fix for it: itself, or the ones
-%% that it was left out for.
--type missing() :: #{definition() => [binary()]}.
+%% The new classes and protocols that could not be loaded, each with those to fix for it: itself, or
+%% the ones that it was left out for.
+-type missing() :: #{binary() => [binary()]}.
 
-%% The missing classes that the file needs, itself or through other new classes (`Refers`).
--spec missing_for(load_step(), #{binary() => [definition()]}, missing()) -> [binary()].
+%% The missing ones that the file needs, itself or through other new ones (`Refers`).
+-spec missing_for(load_step(), #{binary() => [binary()]}, missing()) -> [binary()].
 missing_for(_Step, _Refers, Missing) when map_size(Missing) =:= 0 ->
     [];
 missing_for(#{refers := Refs}, Refers, Missing) ->
@@ -1193,7 +1202,7 @@ name_too_soon(_Step, _TooSoon, Done) ->
 needs_missing_error(Path, Needed) ->
     #{
         <<"path">> => beamtalk_native_text:from_native(Path),
-        <<"kind">> => <<"load_error">>,
+        <<"kind">> => ?NEEDS_MISSING,
         <<"message">> => iolist_to_binary([
             "Not loaded: it needs ",
             lists:join(" and ", Needed),

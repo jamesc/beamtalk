@@ -1460,7 +1460,8 @@ doc comment or a string literal is reported, and a file declaring several
 classes reports all of them.
 
 Returns `{ok, #{classes := [#{name := binary(), superclass => binary(), uses => [binary()]}],
-protocols := [binary()], native_refs := [binary()]}}'. `superclass' is absent for a root class and for
+protocols := [binary()], native_refs := [binary()], class_refs := [binary()]}}'.
+`class_refs' are the classes and protocols that the code names, not those of type annotations only. `superclass' is absent for a root class and for
 a package-qualified superclass. Transport failures return
 `{error, port_error, Message}'.
 """.

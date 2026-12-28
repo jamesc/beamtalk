@@ -33,6 +33,7 @@ interfaces_test_() ->
         fun new_and_changed_need_each_other/1,
         fun a_new_subclass_of_a_changed_class/1,
         fun a_new_class_with_an_error/1,
+        fun a_new_protocol_with_an_error/1,
         fun a_new_subclass_with_an_error/1,
         fun the_answer_keeps_its_order/1
     ],
@@ -368,6 +369,32 @@ a_new_class_with_an_error(Ctx) ->
     ok = until_ticked(Actor, Ticks + 2),
     ?assert(ticks(Actor) < 1000),
     write(Ctx, "Zed", "typed Value subclass: Zed\n  size -> Integer => 1000\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
+%% Code can name a protocol as it does a class. The file that is left out has nothing to fix, although
+%% `Caller`, which is loaded, names its class.
+a_new_protocol_with_an_error(Ctx) ->
+    Actor = start_ticking(Ctx),
+    write(Ctx, "Aaa", ticking("Zed requiredMethods size * 1000")),
+    write(Ctx, "Caller", "Object subclass: Caller\n  class go => Aaa\n"),
+    Zed = fun(Body) ->
+        write(Ctx, "Zed", [
+            "Protocol define: Zed\n  one -> Integer\n\n  odd -> Integer => ", Body, "\n"
+        ])
+    end,
+    Zed("missing"),
+    {Errors, _} = sync(Ctx),
+    [Held] = [
+        M
+     || #{<<"path">> := Path, <<"message">> := M} <- Errors, contains(Path, named(Ctx, "Aaa"))
+    ],
+    ?assert(contains(Held, ["needs ", named(Ctx, "Zed")]), Held),
+    ?assertNot(contains(Held, "The old version"), Held),
+    Ticks = ticks(Actor),
+    ok = until_ticked(Actor, Ticks + 2),
+    ?assert(ticks(Actor) < 1000),
+    Zed("3"),
     ?assertEqual({[], []}, sync(Ctx)),
     ok = until_ticked(Actor, 1000).
 
