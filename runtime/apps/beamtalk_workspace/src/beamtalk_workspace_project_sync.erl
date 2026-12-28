@@ -390,6 +390,16 @@ do_sync_project_clean(
         end,
     %% Not for a forced load, which takes every file from disk.
     PutOff = [P || not Force, P <- put_off(ChangedBt, PrevBtMtimes)],
+    BatchInfos = ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled],
+    %% Before the sources: an edit from here on is noticed when the file is loaded.
+    %% Not of a class that two files define: the load of the first looks like an edit then.
+    AllDefined = lists:append([Defined || #{defined := Defined} <- BatchInfos]),
+    Twice = AllDefined -- lists:usort(AllDefined),
+    TrackedSources =
+        #{
+            P => beamtalk_repl_loader_support:tracked_sources(Defined -- Twice)
+         || #{path := P, defined := Defined} <- BatchInfos
+        },
     LiveSources = unsaved_sources(Recompiled ++ PutOff),
     lists:foreach(
         fun(P) ->
@@ -450,7 +460,6 @@ do_sync_project_clean(
         not sets:is_element(P, ErlErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
-    BatchInfos = ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled],
     SortedChanged = sort_bt_infos(BatchInfos),
     Plan = load_plan(SortedChanged, BatchInfos),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
@@ -464,7 +473,10 @@ do_sync_project_clean(
         QueuedWarnings
     } =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            Loaded = load_files(SortedChanged, Plan, LiveSources, SessionPid, LoadWait),
+            Sources = #{
+                live => LiveSources, live_first => Recompiled ++ PutOff, tracked => TrackedSources
+            },
+            Loaded = load_files(SortedChanged, Plan, Sources, SessionPid, LoadWait),
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
@@ -622,6 +634,14 @@ launcher_project_path() ->
 %% The kind of the error of a file that is left out for a new class or protocol that can't be loaded.
 -define(NEEDS_MISSING, <<"needs_missing">>).
 
+-type sources() :: #{
+    %% The files that are loaded from an unsaved source.
+    live := #{string() => string()},
+    %% Those for which an unsaved source counts, and not the file.
+    live_first := [string()],
+    %% What the workspace held for each file when the sync read the sources.
+    tracked := #{string() => beamtalk_repl_loader_support:tracked_sources()}
+}.
 -type definition() :: binary() | {protocol, binary()}.
 %% The compile options of one load.
 -type project_batch() :: #{
@@ -629,6 +649,7 @@ launcher_project_path() ->
     batch_failed := [binary()],
     batch_ahead => true,
     compiled_first => beamtalk_workspace_compile_first:compiled(),
+    tracked_sources => beamtalk_repl_loader_support:tracked_sources(),
     load_wait := beamtalk_repl_loader_support:load_wait(),
     users_later := true,
     report_warnings := true
@@ -1124,12 +1145,12 @@ A new class or protocol that can't be loaded leaves the classes that need it as 
 -spec load_files(
     [string()],
     [load_step()],
-    #{string() => string()},
+    sources(),
     pid() | undefined,
     beamtalk_repl_loader_support:load_wait()
 ) ->
     {[map()], [map()], [binary()]}.
-load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
+load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file
@@ -1144,7 +1165,7 @@ load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
                 #{Path := First} -> FileBatch#{compiled_first => First#{edits => Next}};
                 #{} -> FileBatch
             end,
-        {Loaded, _} = Result = load_file(SessionPid, Path, LiveSources, FileBatch1),
+        {Loaded, _} = Result = load_unedited(SessionPid, Path, Sources, FileBatch1),
         {Result, own_edits(Loaded, Next)}
     end,
     {Done, Missing, _} = each_file(Plan, Refers, Batch, Load, Edits0),
@@ -1329,6 +1350,54 @@ needs_missing_error(Path, Needed) ->
 
 %% Class indexes are built for each file of a session, so that later files can refer to
 %% classes loaded earlier (such as test files to their fixtures).
+%% Somebody can edit a class of the file while the sync compiles or loads others (BT-7305). An edit
+%% from before the sync gives way to a file that changed, and is kept when only another file did.
+%% So does this one, and the answer says which. A load that finds an edit loads nothing, so it is
+%% done again, with the source that counts now.
+-spec load_unedited(pid() | undefined, string(), sources(), project_batch()) ->
+    {{ok, [map()]} | {error, term()}, [binary()]}.
+load_unedited(SessionPid, Path, Sources, Batch) ->
+    #{live := Live, live_first := LiveFirst, tracked := #{Path := Tracked} = AllTracked} = Sources,
+    case load_file(SessionPid, Path, Live, Batch#{tracked_sources => Tracked}) of
+        {{error, edited_meanwhile}, _} ->
+            Definitions = [Definition || {Definition, _} <- Tracked],
+            Now = beamtalk_repl_loader_support:tracked_sources(Definitions),
+            {Live1, Outcome} =
+                case lists:member(Path, LiveFirst) of
+                    true ->
+                        {
+                            maps:merge(maps:remove(Path, Live), unsaved_sources([Path])),
+                            <<"That version was kept">>
+                        };
+                    false ->
+                        {Live, <<
+                            "Its file had changed too, and the version in the file was loaded. "
+                            "`Workspace changes` lists the edits that are not in the file"
+                        >>}
+                end,
+            Warning = iolist_to_binary([
+                lists:join(" and ", [
+                    name_of(D)
+                 || {{D, Before}, {D, After}} <- lists:zip(Tracked, Now), Before =/= After
+                ]),
+                <<" was changed in the workspace while this sync ran. ">>,
+                Outcome
+            ]),
+            {Result, Warnings} = load_unedited(
+                SessionPid,
+                Path,
+                Sources#{live := Live1, tracked := AllTracked#{Path := Now}},
+                Batch
+            ),
+            case Result of
+                {ok, _} -> {Result, lists:usort([Warning | Warnings])};
+                %% The edited version is still the loaded one.
+                {error, _} -> {Result, Warnings}
+            end;
+        Loaded ->
+            Loaded
+    end.
+
 -spec load_file(pid() | undefined, string(), #{string() => string()}, project_batch()) ->
     {{ok, [map()]} | {error, term()}, [binary()]}.
 load_file(undefined, Path, LiveSources, Batch) ->

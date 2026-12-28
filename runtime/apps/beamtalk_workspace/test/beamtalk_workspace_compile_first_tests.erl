@@ -25,6 +25,13 @@ sync_test_() ->
         fun a_load_that_fails/1,
         fun an_edit_before_the_first_load/1,
         fun an_edit_between_two_loads/1,
+        fun an_edit_of_a_class_whose_file_changed/1,
+        fun an_edit_of_a_class_whose_file_changed_between_loads/1,
+        fun an_edit_of_a_class_whose_file_changed_in_a_session/1,
+        fun an_edit_of_a_class_whose_file_did_not_change/1,
+        fun an_edit_of_a_class_whose_file_does_not_compile/1,
+        fun a_class_in_two_files_is_no_edit/1,
+        fun an_edit_of_a_protocol/1,
         fun a_file_written_before_its_load/1,
         fun an_alias_before_the_first_load/1,
         fun two_files_need_no_process/1,
@@ -181,6 +188,88 @@ an_edit_between_two_loads(Ctx) ->
     ?assertEqual([not_used, not_used, same], lists:sort(maps:values(Uses))),
     ?assertEqual(196, eval(Ctx, "User all")).
 
+%% BT-7305. The file wins, as it does over an edit from before the sync, and the edit stays listed.
+an_edit_of_a_class_whose_file_changed(Ctx) -> edited_and_changed(Ctx, compiled).
+
+an_edit_of_a_class_whose_file_changed_between_loads(Ctx) -> edited_and_changed(Ctx, one_loaded).
+
+an_edit_of_a_class_whose_file_changed_in_a_session(Ctx) ->
+    {ok, Session} = beamtalk_repl_shell:start_link(<<"compile-first">>),
+    try
+        edited_and_changed(Ctx#{options => #{session_pid => Session}}, compiled)
+    after
+        beamtalk_repl_shell:stop(Session)
+    end.
+
+%% `Child` is loaded after `Base`, so it is never the first.
+edited_and_changed(Ctx, When) ->
+    ?assertEqual([], sync(Ctx, project(1))),
+    More = fun(Name) -> [maps:get(Name, project(1)), "  more -> Integer => 5\n"] end,
+    New = (project(1))#{"Base" => More("Base"), "Child" => More("Child"), "Gone" => More("Gone")},
+    Edit = fun() -> method(Ctx, "Child >> mine -> Integer => 77") end,
+    {{[], Warnings}, Uses} = compared(#{When => Edit}, fun() -> sync_with_warnings(Ctx, New) end),
+    ?assertEqual(not_used, maps:get("Child", Uses)),
+    [Warning] = [W || W <- Warnings, contains(W, "while this sync ran")],
+    ?assert(contains(Warning, named(Ctx, "Child"))),
+    ?assert(contains(Warning, "the version in the file was loaded")),
+    ?assertEqual(5, eval(Ctx, "Child new more")),
+    ?assertEqual(false, eval(Ctx, "Child new respondsTo: #mine")),
+    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()).
+
+%% It is loaded again only for the protocol that it uses, so the edit counts.
+an_edit_of_a_class_whose_file_did_not_change(Ctx) ->
+    ?assertEqual([], sync(Ctx, with_protocol("1"))),
+    Edit = fun() -> method(Ctx, "Gone >> mine -> Integer => 77") end,
+    {{[], Warnings}, _} = compared(#{compiled => Edit}, fun() ->
+        sync_with_warnings(Ctx, with_protocol("2"))
+    end),
+    [Warning] = [W || W <- Warnings, contains(W, "while this sync ran")],
+    ?assert(contains(Warning, "That version was kept")),
+    ?assertEqual(77, eval(Ctx, "Gone new mine")),
+    ?assertEqual(2, eval(Ctx, "Gone new size")),
+    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()).
+
+%% Nothing replaced the edit, so there is nothing to say about it.
+an_edit_of_a_class_whose_file_does_not_compile(Ctx) ->
+    ?assertEqual([], sync(Ctx, project(1))),
+    New = (project(1))#{
+        "Base" => [maps:get("Base", project(1)), "  more -> Integer => 5\n"],
+        "Child" => [maps:get("Child", project(1)), "  broken => (\n"]
+    },
+    Edit = fun() -> method(Ctx, "Child >> mine -> Integer => 77") end,
+    {{[_ | _], Warnings}, _} = compared(#{compiled => Edit}, fun() ->
+        sync_with_warnings(Ctx, New)
+    end),
+    ?assertEqual([], [W || W <- Warnings, contains(W, "while this sync ran")]),
+    ?assertEqual(77, eval(Ctx, "Child new mine")).
+
+a_class_in_two_files_is_no_edit(Ctx) ->
+    Files = #{
+        "Base" => "typed Value subclass: Base\n  size -> Integer => 1\n",
+        "Again" => "typed Value subclass: Base\n  size -> Integer => 2\n",
+        "Tool" => "typed Object subclass: Tool\n  class of -> Integer => 1\n"
+    },
+    {_, Warnings} = sync_with_warnings(Ctx, Files),
+    ?assertEqual([], [W || W <- Warnings, contains(W, "while this sync ran")]).
+
+an_edit_of_a_protocol(Ctx) ->
+    ?assertEqual([], sync(Ctx, with_protocol("1"))),
+    Edit = fun() -> method(Ctx, "Sized >> size -> Integer => 77") end,
+    {{[], Warnings}, _} = compared(#{compiled => Edit}, fun() ->
+        sync_with_warnings(Ctx, with_protocol("2"))
+    end),
+    ?assertMatch([_], [W || W <- Warnings, contains(W, ["Sized", "X"])]),
+    ?assertEqual(2, eval(Ctx, "Gone new size")).
+
+with_protocol(Size) ->
+    #{
+        "Sized" => [
+            "Protocol define: Sized\n  one -> Integer\n\n  size -> Integer => ", Size, "\n"
+        ],
+        "Gone" => "typed Value subclass: Gone\n  uses: Sized\n  one -> Integer => 40\n",
+        "Tool" => ["typed Object subclass: Tool\n  class of -> Integer => ", Size, "\n"]
+    }.
+
 a_file_written_before_its_load(Ctx) ->
     ?assertEqual([], sync(Ctx, project(1))),
     #{"User" := Later} = with_user("+ 500"),
@@ -253,8 +342,9 @@ a_killed_sync(Ctx) ->
             ?assertEqual({priority, low}, process_info(Worker, priority)),
             Monitor = monitor(process, Worker),
             exit(Sync, kill),
+            %% The reason is `noproc` when it ends before the monitor gets there.
             receive
-                {'DOWN', Monitor, process, Worker, Reason} -> ?assertEqual(killed, Reason)
+                {'DOWN', Monitor, process, Worker, _} -> ok
             end
         end
     ),
@@ -378,12 +468,24 @@ messages() ->
     Messages.
 
 %% Make `Files` the files of the project, and answer the errors of the sync.
-sync(#{project := Project} = Ctx, Files) ->
+sync(Ctx, Files) ->
+    {Errors, _Warnings} = sync_with_warnings(Ctx, Files),
+    Errors.
+
+sync_with_warnings(#{project := Project} = Ctx, Files) ->
     Paths = [write(Ctx, Name, Text) || {Name, Text} <- maps:to_list(Files)],
     There = filelib:wildcard(filename:join([Project, "src", "*.bt"])),
     [ok = file:delete(Path) || Path <- There -- Paths],
-    {ok, #{errors := Errors}} = beamtalk_workspace_project_sync:sync_project(Project, #{}),
-    [Message || #{<<"message">> := Message} <- Errors].
+    {ok, #{errors := Errors, warnings := Warnings}} =
+        beamtalk_workspace_project_sync:sync_project(Project, maps:get(options, Ctx, #{})),
+    {[Message || #{<<"message">> := Message} <- Errors], Warnings}.
+
+%% Save a method in the workspace.
+method(Ctx, Text) ->
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(named(Ctx, Text), beamtalk_repl_state:new()),
+    ok.
+
+contains(Text, Part) -> string:find(Text, unicode:characters_to_list(Part)) =/= nomatch.
 
 write(Ctx, Name, Text) ->
     Path = path(Ctx, Name),

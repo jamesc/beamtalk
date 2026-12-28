@@ -33,6 +33,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     with_load_wait/2,
     take_load_wait/1,
     take_users_later/1,
+    tracked_sources/1,
+    unless_edited/2,
     not_purged_error/3,
     track_protocol_source/3,
     protocol_sources_of/3,
@@ -81,6 +83,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 %% What the loads of one project load share, so that they wait for processes in
 %% old code once and not once per module (BT-6801).
 -opaque load_wait() :: ets:tid().
+-type tracked_sources() :: [{binary() | {protocol, binary()}, term()}].
+-export_type([tracked_sources/0]).
 -export_type([load_wait/0]).
 
 -doc """
@@ -342,6 +346,34 @@ without that: a project load does it once for all of its protocols (BT-6964).
 -spec take_users_later(map()) -> {boolean(), map()}.
 take_users_later(Opts) ->
     {maps:get(users_later, Opts, false), maps:remove(users_later, Opts)}.
+
+-doc """
+The sources that the workspace holds for these classes and protocols, to be compared later
+(`unless_edited/2`).
+""".
+-spec tracked_sources([binary() | {protocol, binary()}]) -> tracked_sources().
+tracked_sources(Definitions) ->
+    [
+        case Definition of
+            {protocol, Name} -> {Definition, beamtalk_workspace_meta:protocol_sources(Name)};
+            Name -> {Definition, beamtalk_workspace_meta:get_class_source(Name)}
+        end
+     || Definition <- Definitions
+    ].
+
+-doc """
+Run `Load`, a load with the options `Opts`, unless somebody edited what the file defines since
+the options' `tracked_sources` were read: then nothing is loaded, and whoever loads decides anew
+(BT-7305). To be called inside the edit that loads the file. `Load` gets the other options.
+""".
+-spec unless_edited(map(), fun((map()) -> Result)) -> Result | edited.
+unless_edited(#{tracked_sources := Tracked} = Opts, Load) ->
+    case tracked_sources([Definition || {Definition, _} <- Tracked]) of
+        Tracked -> Load(maps:remove(tracked_sources, Opts));
+        _ -> edited
+    end;
+unless_edited(Opts, Load) ->
+    Load(Opts).
 
 -spec end_load_wait(load_wait()) -> ok.
 end_load_wait(Wait) ->
