@@ -104,15 +104,15 @@ error_and_would_be_warning_core_erlang_source() ->
     >>.
 
 %%% ---------------------------------------------------------------
-%%% compile_core_file/2 — reads file, compiles, writes .beam
+%%% compile_core_file/2 — reads file, compiles, stages the .beam
 %%% ---------------------------------------------------------------
 
 compile_core_file_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         [
-            {"compiles a valid .core file to .beam", fun() -> compile_core_file_valid(TmpDir) end},
-            {"a reader of the old .beam never sees part of the new one", fun() ->
-                compile_core_file_replaces_whole_file(TmpDir)
+            {"stages the beam of a valid .core file", fun() -> compile_core_file_valid(TmpDir) end},
+            {"leaves the old .beam to the CLI", fun() ->
+                compile_core_file_keeps_the_old_beam(TmpDir)
             end},
             {"returns error for missing .core file", fun() -> compile_core_file_missing(TmpDir) end},
             {"returns error for invalid .core content", fun() ->
@@ -127,28 +127,20 @@ compile_core_file_valid(TmpDir) ->
     ok = filelib:ensure_dir(filename:join(OutDir, "dummy")),
     ok = file:write_file(CoreFile, valid_core_erlang_source()),
     {ok, test_build_worker_mod} = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
-    BeamFile = filename:join(OutDir, "test_build_worker_mod.beam"),
-    ?assert(filelib:is_regular(BeamFile)).
+    Staged = beamtalk_build_worker:staged_beam(OutDir, test_build_worker_mod),
+    ?assertMatch({ok, <<"FOR1", _/binary>>}, file:read_file(Staged)).
 
-%% A reader that opened the file before the rebuild still reads all of the old one: the
-%% rebuild puts a new file in its place instead of truncating the one being read.
-compile_core_file_replaces_whole_file(TmpDir) ->
+%% The worker doesn't touch the beam that a running node may load: on Windows it could not
+%% replace it in one step (BT-7325).
+compile_core_file_keeps_the_old_beam(TmpDir) ->
     CoreFile = filename:join(TmpDir, "test_build_worker_mod.core"),
     OutDir = filename:join(TmpDir, "replace_ebin"),
     ok = filelib:ensure_dir(filename:join(OutDir, "dummy")),
     ok = file:write_file(CoreFile, valid_core_erlang_source()),
     BeamFile = filename:join(OutDir, "test_build_worker_mod.beam"),
-    Old = binary:copy(<<"old">>, 10000),
-    ok = file:write_file(BeamFile, Old),
-    {ok, Reader} = file:open(BeamFile, [read, raw, binary]),
-    {ok, First} = file:read(Reader, 10),
+    ok = file:write_file(BeamFile, <<"old">>),
     {ok, test_build_worker_mod} = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
-    {ok, Rest} = file:read(Reader, byte_size(Old)),
-    ok = file:close(Reader),
-    ?assertEqual(Old, <<First/binary, Rest/binary>>),
-    ?assertMatch({ok, <<"FOR1", _/binary>>}, file:read_file(BeamFile)),
-    %% No temporary file is left behind.
-    ?assertEqual({ok, ["test_build_worker_mod.beam"]}, file:list_dir(OutDir)).
+    ?assertEqual({ok, <<"old">>}, file:read_file(BeamFile)).
 
 compile_core_file_missing(TmpDir) ->
     OutDir = filename:join(TmpDir, "ebin"),
@@ -176,8 +168,7 @@ compile_core_file_compile_error_test_() ->
             ok = file:write_file(CoreFile, unbound_var_core_erlang_source()),
             Result = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
             ?assertEqual(error, Result),
-            BeamFile = filename:join(OutDir, "bt_bw_unbound_var.beam"),
-            ?assertNot(filelib:is_regular(BeamFile))
+            ?assertEqual({ok, []}, file:list_dir(OutDir))
         end
     end}.
 
@@ -245,7 +236,9 @@ compile_modules_mixed(TmpDir) ->
     ok = file:write_file(BadFile, <<"not valid core erlang">>),
     %% Should return error since one file failed
     Result = beamtalk_build_worker:compile_modules(OutDir, [GoodFile, BadFile]),
-    ?assertEqual(error, Result).
+    ?assertEqual(error, Result),
+    %% Nor is the good one's staged beam left behind.
+    ?assertEqual({ok, []}, file:list_dir(OutDir)).
 
 %%% ---------------------------------------------------------------
 %%% Results of compiled code (BT-7052)
@@ -389,7 +382,9 @@ handle_read_specs_mixed_test_() ->
             ok = file:write_file(CoreFile, valid_core_erlang_source()),
             {ok, _} = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
             BeamFile = filename:join(OutDir, "test_build_worker_mod.beam"),
-            ?assert(filelib:is_regular(BeamFile)),
+            ok = file:rename(
+                beamtalk_build_worker:staged_beam(OutDir, test_build_worker_mod), BeamFile
+            ),
             %% A path under TmpDir that we never create exercises the per-module
             %% {error, Reason} branch without hardcoding an absolute path.
             MissingBeam = filename:join(TmpDir, "missing.beam"),

@@ -9,10 +9,10 @@
 //! its writer, so the next holder of the project build lock can tell a leftover
 //! from a file still being written.
 //!
-//! On Windows the compile worker's rename has a temporary file of its own: OTP
-//! moves the old output aside before it moves the new one in ([`otp_swap_writer`]).
-//! A build that finds an output gone, because its writer was killed between the
-//! two moves, compiles it again.
+//! On Windows OTP's rename has a temporary file of its own: it moves the old file
+//! aside before it moves the new one in ([`otp_swap_writer`]). No build output is
+//! replaced that way any more (BT-7325), but older versions left such files, and a
+//! workspace still writes its `beamtalk_classes.hrl` so.
 //!
 //! A native build's staging directory carries no pid and needs none: only the
 //! holder of the lock uses it, and the `erlc` that writes there ends with that
