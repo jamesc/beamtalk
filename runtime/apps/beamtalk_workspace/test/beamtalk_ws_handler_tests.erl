@@ -1760,7 +1760,7 @@ reload_check_completed_pushes_frame_test() ->
         category => <<"Dnu">>,
         message => <<"String does not understand '+'">>,
         note => undefined,
-        sites => [#{method => <<"refresh">>, line => 14}],
+        sites => [#{method => <<"refresh">>, class_side => true, line => 14}],
         start => 0,
         'end' => 5
     },
@@ -1790,6 +1790,7 @@ reload_check_completed_pushes_frame_test() ->
     ?assertEqual(<<"Dashboard">>, maps:get(<<"owner">>, FindingOut)),
     ?assertEqual(null, maps:get(<<"note">>, FindingOut)),
     [SiteOut] = maps:get(<<"sites">>, FindingOut),
+    ?assertEqual(true, maps:get(<<"classSide">>, SiteOut)),
     ?assertEqual(14, maps:get(<<"line">>, SiteOut)).
 
 reload_check_completed_with_cap_note_and_undefined_category_test() ->

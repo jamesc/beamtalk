@@ -513,7 +513,14 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list .item", "Counter")
 
       view |> form("#class-filter", q: "zzz") |> render_change()
-      assert has_element?(view, ".list", "No class matches")
+      assert has_element?(view, ".list", "Nothing matches")
+    end
+
+    test "a protocol names the classes that conform to it", %{observer: conn} do
+      view = open(conn, "/next/code/Printable")
+      view |> element("#page .sec a", "Counter") |> render_click()
+      assert_patch(view, "/next/code/Counter")
+      refute has_element?(view, "h2", "Conforms")
     end
 
     test "a class lists its methods under the headings of its source", %{conn: conn} do
@@ -1196,6 +1203,25 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list .item", "0.902.0")
       refute has_element?(view, ".list .item", "0.901.0")
       refute has_element?(view, ".list", "_error")
+    end
+
+    test "an actor's page says what its process uses, and keeps it current", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}, {"n", 1}])
+      Stub.put_actors([row])
+      refute conn |> open("/next/objects/c") |> render() =~ "of memory"
+
+      Stub.seed_pid_stats("Counter", %{"memory_bytes" => 5632, "reductions" => 1730})
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, ".does", "5.5 KB of memory")
+      assert has_element?(view, ".does", "1,730 reductions")
+
+      Stub.seed_pid_stats("Counter", %{"memory_bytes" => 3 * 1024 * 1024})
+      send(view.pid, :next_object)
+      assert has_element?(view, ".does", "3.0 MB of memory")
+      refute has_element?(view, ".does", "reductions")
+
+      refute conn |> open("/next/objects/n") |> render() =~ "of memory"
     end
 
     test "an object's slots open one by one, each at its own address", %{conn: conn} do
@@ -2228,6 +2254,12 @@ defmodule BtAttachWeb.NextLiveTest do
       refute render(undo) =~ "Ledger"
     end
 
+    test "the page says whether an accepted edit is saved at once", %{observer: conn} do
+      assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is off")
+      Stub.set_autoflush(true)
+      assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is on: an accepted")
+    end
+
     test "the page says why autoflush waits, while it does", %{conn: conn} do
       Stub.seed_change_row(row(author_kind: "agent"))
       refute conn |> open("/next/changes") |> has_element?("p", "Autoflush is on")
@@ -2946,6 +2978,140 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "type aliases and Erlang modules" do
+    test "are folded below the classes, the project's first", %{conn: conn} do
+      Stub.clear_calls()
+      view = open(conn, "/next")
+      assert has_element?(view, ".fold", "Type aliases")
+      refute has_element?(view, ".list .item", "RestartStrategy")
+
+      view |> element(".fold", "Type aliases") |> render_click()
+
+      assert code(view, ".list .item") |> Enum.take(-4) |> Enum.map(&hd(String.split(&1))) ==
+               ["RestartStrategy", "Tree", "JsonValue", "TimeoutMs"]
+
+      view |> element(".fold", "Erlang modules") |> render_click()
+      view |> element(".list .item", "beamtalk_http_client") |> render_click()
+      assert_patch(view, "/next/module/beamtalk_http_client")
+      assert has_element?(view, ".list .item.on", "beamtalk_http_client")
+    end
+
+    test "are found by the class filter and by Go to anything", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> form("#class-filter", q: "restart") |> render_change()
+      assert has_element?(view, ".list .item", "Type alias")
+
+      view |> element("#find-open") |> render_click()
+      view |> form("#find-form", q: "http_cl") |> render_change()
+      view |> element(".hit", "Erlang") |> render_click()
+      assert_patch(view, "/next/module/beamtalk_http_client")
+    end
+
+    test "an alias shows its declaration, and its file where there is one", %{observer: conn} do
+      view = open(conn, "/next/alias/RestartStrategy")
+      assert has_element?(view, "h1", "RestartStrategy")
+      assert has_element?(view, "#page", "Restart strategy for a supervised child.")
+
+      assert hd(code(view, "#page .ln")) ==
+               "type RestartStrategy = #temporary | #transient | #permanent"
+
+      assert has_element?(view, "#page details", "src/restart_strategy.bt")
+
+      view = open(conn, "/next/alias/JsonValue")
+      assert has_element?(view, "#page", "Type alias of json")
+      refute has_element?(view, "#page details")
+      assert hd(code(open(conn, "/next/alias/Tree"), "#page .ln")) =~ "type Tree(T) ="
+
+      view = open(conn, "/next/alias/Nope")
+      assert has_element?(view, "#page [role=alert]", "no type alias with this name")
+      view |> element(".list .item", "Counter") |> render_click()
+      refute has_element?(view, "h1", "Nope")
+    end
+
+    test "a module shows its file and who calls it", %{observer: conn} do
+      view = open(conn, "/next/module/beamtalk_subprocess")
+      assert has_element?(view, "h1", "beamtalk_subprocess")
+      assert has_element?(view, ".erl .ln")
+      view |> element("#page a", "spawn:") |> render_click()
+      assert_patch(view, "/next/code/Subprocess/instance/spawn%3A")
+
+      # The page of the class's file has them too.
+      assert conn |> open("/next/erlang/Subprocess") |> has_element?("#page a", "spawn:")
+
+      view = open(conn, "/next/module/beamtalk_http_stripped")
+      assert has_element?(view, "#page", "came without its source")
+      refute has_element?(view, "h2", "Called from")
+
+      assert conn |> open("/next/module/nope") |> has_element?("#page [role=alert]")
+    end
+  end
+
+  describe "callers that a change left behind" do
+    defp finding(changes \\ %{}) do
+      Map.merge(
+        %{
+          owner: "Ledger",
+          changed_class: "Counter",
+          selector: "increment",
+          classification: "retyped",
+          severity: "warning",
+          category: "Type",
+          message: "`+` on Integer expects a numeric argument, got String",
+          note: nil,
+          sites: [%{method: "total", class_side: false, line: 3}]
+        },
+        changes
+      )
+    end
+
+    test "are listed with the changes, for an Observer too", %{observer: conn} do
+      class_side = %{method: "make", class_side: true, line: 1}
+
+      Stub.put_reload_findings([
+        finding(),
+        finding(),
+        finding(%{sites: [class_side], note: "why"})
+      ])
+
+      view = open(conn, "/next/changes")
+
+      assert length(code(view, "#behind .change")) == 2
+      assert has_element?(view, "#behind a[href='/next/code/Ledger/instance/total']")
+      assert has_element?(view, "#behind a[href='/next/code/Ledger/class/make']")
+      assert has_element?(view, "#behind", "got String (why)")
+    end
+
+    test "the method itself says it, and stops when a check finds it fits", %{conn: conn} do
+      Stub.put_reload_findings([
+        finding(%{
+          owner: "Counter",
+          sites: [
+            %{method: "increment", class_side: false, line: 3}
+          ]
+        })
+      ])
+
+      view = open(conn, @increment)
+      assert has_element?(view, "#open-method .amber", "got String")
+
+      Stub.put_reload_findings([])
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ReloadCheckCompleted, self(), %{}})
+      refute has_element?(view, "#open-method .amber", "got String")
+      refute conn |> open("/next/changes") |> has_element?("#behind")
+    end
+
+    test "a finding without a method leads to its class, and many are cut", %{conn: conn} do
+      Stub.put_reload_findings(
+        for n <- 1..60, do: finding(%{message: "no #{n}", sites: [%{method: nil, line: 0}]})
+      )
+
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "#behind .change a[href='/next/code/Ledger']")
+      assert length(code(view, "#behind .change")) == 50
+      assert has_element?(view, "#behind", "and 10 more")
+    end
+  end
+
   describe "Go to anything" do
     setup do
       Stub.set_symbols([
@@ -2980,7 +3146,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element("#find-open") |> render_click()
       view |> form("#find-form", q: "nothing") |> render_submit()
-      assert has_element?(view, "#find", "No class or method matches")
+      assert has_element?(view, "#find", "Nothing matches")
       view |> form("#find-form", q: "ledger") |> render_submit()
       assert_patch(view, "/next/code/Ledger")
     end

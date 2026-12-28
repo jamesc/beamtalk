@@ -1525,7 +1525,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         "category" => :null,
         "message" => "Counter no longer responds to #foo",
         "note" => "see migration guide",
-        "sites" => [%{"method" => "greet", "line" => 12}],
+        "sites" => [%{"method" => "greet", "classSide" => true, "line" => 12}],
         "start" => 0,
         "end" => 4
       }
@@ -1542,7 +1542,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert normalized.changed_class == "Counter"
       assert normalized.category == nil
       assert normalized.note == "see migration guide"
-      assert normalized.sites == [%{method: "greet", line: 12}]
+      assert normalized.sites == [%{method: "greet", class_side: true, line: 12}]
     end
 
     test "reload_findings/0 surfaces a badrpc as unreachable" do

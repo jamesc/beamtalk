@@ -3,14 +3,15 @@
 
 defmodule BtAttachWeb.Live.Next.Find do
   @moduledoc """
-  "Go to anything" in `/next` (ADR 0169 Decision 1): classes and selectors by
-  name. A selector that many classes implement is one result ("In 52 classes"),
+  "Go to anything" in `/next` (ADR 0169 Decision 1): classes, selectors, type
+  aliases and Erlang modules by name. A selector that many classes implement is one result ("In 52 classes"),
   which opens its page; one that a single class implements opens that method.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
   alias BtAttach.Facade
+  alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.RequestContext
 
@@ -20,13 +21,20 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   @doc "Open the search. The index is read now, so a class made a moment ago is in it."
   def open(socket) do
+    socket = Code.with_others(socket)
+
+    others =
+      for {_kind, rows} <- socket.assigns.others,
+          row <- rows,
+          do: %{label: row.name, note: row.kind, to: row.to}
+
     index =
       case Facade.dispatch(:symbols, %{scope: "all"}, RequestContext.build(socket)) do
         {:value, %{"classes" => classes}} when is_list(classes) -> index(classes)
         _ -> []
       end
 
-    assign(socket, finding: true, find_index: index, find_query: "", hits: [])
+    assign(socket, finding: true, find_index: index ++ others, find_query: "", hits: [])
   end
 
   def close(socket), do: assign(socket, init_assigns())

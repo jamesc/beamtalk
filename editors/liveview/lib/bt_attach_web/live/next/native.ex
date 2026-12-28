@@ -5,7 +5,8 @@ defmodule BtAttachWeb.Live.Next.Native do
   @moduledoc """
   The Erlang behind a `native:` class (ADR 0056, ADR 0101) in `/next`: the function
   that a `self delegate` method runs, shown under the method, and the page of the
-  whole `.erl` file. Both can only be read here.
+  whole `.erl` file, also of a module that is behind no class. Both can only be read
+  here.
 
   The workspace says where the function is; nothing here looks for it. The colours
   come from Erlang's own scanner.
@@ -15,6 +16,8 @@ defmodule BtAttachWeb.Live.Next.Native do
 
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
@@ -25,7 +28,7 @@ defmodule BtAttachWeb.Live.Next.Native do
   is false when the module came without its source.
   """
   def behind(class, side, selector, ctx) do
-    case source(%{class: class, side: side, selector: selector}, ctx) do
+    case source(:browse_native_source, %{class: class, side: side, selector: selector}, ctx) do
       {:ok, source} ->
         {function, lines} = excerpt(source)
 
@@ -62,8 +65,25 @@ defmodule BtAttachWeb.Live.Next.Native do
         {side, selector} -> %{class: class, side: side, selector: selector}
       end
 
+    ctx = RequestContext.build(socket)
+    show(socket, class, nil, source(:browse_native_source, params, ctx), ctx)
+  end
+
+  @doc """
+  Show the Erlang module `module`, whether a class is behind it or not. The list of
+  modules is read first: a workspace that just started finds a module by its name only
+  after that, and a pasted link would say that there is none.
+  """
+  def show_module(socket, module) do
+    socket = Code.with_others(socket)
+    ctx = RequestContext.build(socket)
+    source = source(:browse_native_module_source, %{module: module}, ctx)
+    show(socket, nil, module, source, ctx)
+  end
+
+  defp show(socket, class, module, source, ctx) do
     file =
-      case source(params, RequestContext.build(socket)) do
+      case source do
         {:ok, source} ->
           %{
             class: class,
@@ -71,18 +91,42 @@ defmodule BtAttachWeb.Live.Next.Native do
             path: source.path,
             lines: source.text && lines(source.text),
             marked: source.function && source.function.from..source.function.to,
+            callers: callers(source.module, ctx),
             error: nil
           }
 
         {:error, message} ->
-          %{class: class, module: nil, path: nil, lines: nil, marked: nil, error: message}
+          %{
+            class: class,
+            module: module,
+            path: nil,
+            lines: nil,
+            marked: nil,
+            callers: [],
+            error: message
+          }
       end
 
-    assign(socket, erlang: file, page: nil, method: nil, uses: nil)
+    assign(socket, erlang: file, alias: nil, page: nil, method: nil, uses: nil)
   end
 
-  defp source(params, ctx) do
-    case Facade.dispatch(:browse_native_source, params, ctx) do
+  defp callers(module, ctx),
+    do: Code.sites(Facade.dispatch(:callers_of_native_module, %{module: module}, ctx))
+
+  @doc "The names of the Erlang modules of every loaded package, as `Code.groups/5` lists them."
+  def listed(ctx) do
+    case Facade.dispatch(:browse_native_modules, %{}, ctx) do
+      {:value, rows} when is_list(rows) ->
+        for %{"module" => module} = row when is_binary(module) <- rows,
+            do: Code.other(row, module, Paths.module(module), "Erlang")
+
+      _ ->
+        []
+    end
+  end
+
+  defp source(op, params, ctx) do
+    case Facade.dispatch(op, params, ctx) do
       {:value, %{"backing_module" => module} = reply} when is_binary(module) ->
         text = if is_binary(reply["content"]), do: reply["content"]
 

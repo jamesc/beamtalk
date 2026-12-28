@@ -21,6 +21,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -42,11 +43,16 @@ defmodule BtAttachWeb.Live.Next.Code do
       class_filter: "",
       class_order: "tree",
       open_groups: MapSet.new(["project"]),
+      # The type aliases and the Erlang modules, as `other/4`; nil until one of them
+      # is looked for, because most visits need neither.
+      others: nil,
       recent: [],
       page: nil,
       method: nil,
-      # The page of the Erlang file behind a class (`Native.show_file/3`).
+      # The page of an Erlang file (`Native.show_file/3`, `Native.show_module/2`).
       erlang: nil,
+      # The page of a type alias (`Aliases.show/2`).
+      alias: nil,
       method_filter: "",
       inherited: false,
       uses: nil,
@@ -72,60 +78,99 @@ defmodule BtAttachWeb.Live.Next.Code do
         recent =
           Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
 
-        assign(socket, rows: rows, rows_error: nil, recent: recent)
+        socket = assign(socket, rows: rows, rows_error: nil, recent: recent)
+        if socket.assigns.others, do: load_others(socket), else: socket
 
       other ->
         assign(socket, rows_error: error_text(other))
     end
   end
 
+  @doc "Read the type aliases and the Erlang modules, unless that was done already."
+  def with_others(%{assigns: %{others: nil}} = socket), do: load_others(socket)
+  def with_others(socket), do: socket
+
+  defp load_others(socket) do
+    ctx = RequestContext.build(socket)
+    assign(socket, :others, %{"aliases" => Aliases.listed(ctx), "modules" => Native.listed(ctx)})
+  end
+
+  @doc """
+  A row of a type alias or an Erlang module in the class list: with the name of the
+  package when that is a dependency, and with its `kind` where it stands among classes.
+  """
+  def other(row, name, to, kind) do
+    origin = origin(row)
+    package = if origin == "dependency", do: text(row, "package")
+    %{name: name, depth: 0, to: to, kind: kind, note: package, origin: origin}
+  end
+
   @doc """
   The class list as groups of `%{key, title, open, rows}`; each row is
-  `%{name, depth, context}`. With a filter there is one group, of every class
+  `%{name, depth, to, note}`. With a filter there is one group, of everything
   whose name matches; without one, the project's classes come first and the
-  other groups can be folded.
+  other groups can be folded. The last two are the type aliases and the Erlang
+  modules (`others`), the project's own first.
   """
-  def groups(rows, filter, order, open_groups) do
+  def groups(rows, filter, order, open_groups, others \\ nil) do
+    others = others || %{"aliases" => [], "modules" => []}
+
     case String.trim(filter) do
       "" ->
         by_origin = Enum.group_by(rows, &origin/1)
         only_stdlib? = not Map.has_key?(by_origin, "project")
 
-        for {key, title} <- [
-              {"project", "This project"},
-              {"dependency", "Dependencies"},
-              {"stdlib", "Standard library"}
-            ],
-            members = Map.get(by_origin, key, []),
-            members != [] do
-          open = MapSet.member?(open_groups, key) or (only_stdlib? and key == "stdlib")
+        classes =
+          for {key, title} <- [
+                {"project", "This project"},
+                {"dependency", "Dependencies"},
+                {"stdlib", "Standard library"}
+              ],
+              members = Map.get(by_origin, key, []),
+              members != [] do
+            open = MapSet.member?(open_groups, key) or (only_stdlib? and key == "stdlib")
 
-          %{
-            key: key,
-            title: title,
-            open: open,
-            rows: if(open, do: ordered(members, order), else: [])
-          }
-        end
+            %{
+              key: key,
+              title: title,
+              open: open,
+              rows: if(open, do: ordered(members, order), else: [])
+            }
+          end
+
+        classes ++
+          for {key, title} <- [{"aliases", "Type aliases"}, {"modules", "Erlang modules"}] do
+            open = MapSet.member?(open_groups, key)
+            rows = if open, do: Enum.sort_by(others[key], &{place(&1.origin), &1.name}), else: []
+            %{key: key, title: title, open: open, rows: rows}
+          end
 
       query ->
         q = String.downcase(query)
 
         found =
-          rows
-          |> Enum.filter(&String.contains?(String.downcase(name(&1)), q))
-          |> Enum.sort_by(&{not String.starts_with?(String.downcase(name(&1)), q), name(&1)})
-          |> Enum.map(&%{name: name(&1), depth: 0})
+          for(row <- rows, do: listed(name(row), 0))
+          |> Enum.concat(
+            for row <- others["aliases"] ++ others["modules"], do: %{row | note: row.kind}
+          )
+          |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
+          |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
 
         [%{key: "found", title: "Matches", open: true, rows: found}]
     end
   end
 
   defp ordered(rows, "az"),
-    do: rows |> Enum.sort_by(&name/1) |> Enum.map(&%{name: name(&1), depth: 0})
+    do: rows |> Enum.sort_by(&name/1) |> Enum.map(&listed(name(&1), 0))
 
   defp ordered(rows, _tree),
-    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: %{name: name(row), depth: depth})
+    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(name(row), depth))
+
+  defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
+
+  defp place("project"), do: 0
+  defp place("dependency"), do: 1
+  defp place(_stdlib), do: 2
 
   defp name(row), do: to_string(Map.get(row, "name"))
 
@@ -159,6 +204,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   def toggle_group(socket, key) do
+    socket = if key in ["aliases", "modules"], do: with_others(socket), else: socket
+
     update(socket, :open_groups, fn open ->
       if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
     end)
@@ -174,7 +221,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     case Facade.dispatch(:browse_class_definition, %{class: class}, ctx) do
       {:value, definition} when is_map(definition) ->
         socket
-        |> assign(:page, page(socket.assigns.rows, class, definition, sections(class, ctx)))
+        |> assign(:page, page(socket.assigns.rows, class, definition, sections(class, ctx), ctx))
         |> then(&if(same?, do: &1, else: assign(&1, method_filter: "")))
         |> update(:recent, &Enum.take([class | List.delete(&1, class)], @recent_shown))
         |> assign(uses: nil)
@@ -190,7 +237,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
-  defp page(rows, class, definition, sections) do
+  defp page(rows, class, definition, sections, ctx) do
     row = Enum.find(rows, %{}, &(name(&1) == class))
 
     %{
@@ -209,10 +256,27 @@ defmodule BtAttachWeb.Live.Next.Code do
       erlang: text(definition, "backing_module"),
       origin: origin(row),
       package: text(row, "package"),
+      conforming:
+        if(definition["is_protocol"] == true, do: conforming(rows, class, ctx), else: []),
       protocol?: definition["is_protocol"] == true,
       sections: sections,
       inherited: []
     }
+  end
+
+  # The classes that have every method the protocol asks for, the project's first.
+  defp conforming(rows, protocol, ctx) do
+    case Facade.dispatch(:conforming_classes, %{protocol: protocol}, ctx) do
+      {:value, %{"sites" => sites}} when is_list(sites) ->
+        origins = Map.new(rows, &{name(&1), origin(&1)})
+
+        for(%{"class" => class} when is_binary(class) <- sites, do: class)
+        |> Enum.uniq()
+        |> Enum.sort_by(&{place(origins[&1]), &1})
+
+      _ ->
+        []
+    end
   end
 
   @doc """
@@ -424,7 +488,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
-  defp sites(reply) do
+  @doc "The methods that a reply about senders, implementors or callers names, each once."
+  def sites(reply) do
     case reply do
       {:value, %{"sites" => sites}} when is_list(sites) ->
         sites
@@ -463,14 +528,10 @@ defmodule BtAttachWeb.Live.Next.Code do
     )
   end
 
-  @doc "The senders on a selector page, grouped by class, whose class matches `filter`."
-  def grouped_senders(%{senders: senders}, filter) do
+  @doc "The senders on a selector page whose class matches `filter`."
+  def filtered_senders(%{senders: senders}, filter) do
     q = filter |> String.trim() |> String.downcase()
-
-    senders
-    |> Enum.filter(&String.contains?(String.downcase(&1.class), q))
-    |> Enum.chunk_by(& &1.class)
-    |> Enum.map(fn [%{class: class} | _] = sites -> {class, sites} end)
+    Enum.filter(senders, &String.contains?(String.downcase(&1.class), q))
   end
 
   # ── Editing ─────────────────────────────────────────────────────────────────
