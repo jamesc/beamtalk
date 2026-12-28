@@ -209,10 +209,16 @@ Run on 2026-12-27 on Linux with a release from `just dist-liveview` started as u
 
 The runtime tries to load the class modules when it starts and logs a warning for each. That is to be avoided when this is built. No session with an agent was run in this mode yet.
 
+## 12. The finished panel on a Mac (BT-7277)
+
+On 2026-12-28 the owner tried the panel on their Mac: the nightly IDE `0.12.0-nightly+7f95ed2` with `agents` v0.3.0, their own installed Claude Code (its version was not recorded) and their ordinary sign-in, permission mode `default`, the panel in *Ask*. The agent was asked to read a text file in the home folder, outside the project, with its `Read` tool.
+
+The step said *not allowed*, the content did not come back, and the agent answered that reading is limited to the files of the project. The panel says *not allowed* on such a step only for the front's own refusal; an error of Claude Code, a missing file or a refusal by `agents` says *gave an error*. So Claude Code asked, and the front refused. One run.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on a server from a browser.
-- On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
+- On macOS, everything except what §7 and §12 report. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project over ACP (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
 - Windows, and the desktop app.
-- LiveView itself: no conversation panel was built. §9 ran the runtime beside it.
+- LiveView itself: no conversation panel was built for the trial. §9 ran the runtime beside it; §12 is about the finished panel.
