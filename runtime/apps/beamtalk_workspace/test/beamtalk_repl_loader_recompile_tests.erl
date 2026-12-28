@@ -54,6 +54,7 @@ suite_teardown(_) ->
 %% Names for the classes `A` above `B` above `C`.
 case_setup() ->
     Workspace = beamtalk_test_fs:start_project_workspace("recompile", "bt7128"),
+    ok = beamtalk_test_fs:stop_edits(),
     Id = beamtalk_test_unique:id(),
     Workspace#{a => "Ra" ++ Id, b => "Rb" ++ Id, c => "Rc" ++ Id}.
 

@@ -272,9 +272,8 @@ notify_compiler_server_register(ClassName, Meta) ->
 
 -doc """
 Publish the class's whole metadata row in one `ets:insert` (BT-5908): identity,
-selectors, the facts derived from `Meta` (direct constructors, constants,
-caller-safe primitives, process-bound selectors, the native backing module and its
-reverse index, ADR 0056), field defaults, reflection,
+selectors, the facts derived from `Meta` (constructors, constants,
+caller-safe primitives, the native backing module and its reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
 row). `Mode` is `create` for a definition or a rename and `reload` for a redefinition.
@@ -317,10 +316,8 @@ publish_class(
         is_typed => maps:get(is_typed, View),
         is_internal => maps:get(is_internal, View),
         shape_version => maps:get(shape_version, View),
-        direct_constructors => direct_constructors_fact(Meta),
         defines_user_class_new1 => DefinesNew1,
         defines_user_class_new0 => DefinesNew0,
-        process_bound_selectors => process_bound_selectors_fact(Meta),
         constant_class_methods => constant_class_methods_fact(Meta),
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
         slot_getters => slot_getters_fact(Meta),
@@ -338,16 +335,6 @@ publish_class(
             fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods
         )
     }).
-
-%% The compiled `direct_constructors` eligibility set: only `new`/`new:` are
-%% kept. Meta without the key (dynamic classes, older modules) is `[]`, so a
-%% reload that makes a class ineligible takes effect immediately.
--spec direct_constructors_fact(map()) -> [selector()].
-direct_constructors_fact(Meta) ->
-    case maps:get(direct_constructors, Meta, []) of
-        L when is_list(L) -> [S || S <- L, S =:= new orelse S =:= 'new:'];
-        _ -> []
-    end.
 
 %% The class's own `defines_user_class_new1` (BT-4409) and
 %% `defines_user_class_new0` (BT-4479) facts; Meta without a key is `undefined`
@@ -395,16 +382,6 @@ caller_safe_primitives_fact(Meta) ->
             maps:filter(fun(K, V) -> is_atom(K) andalso is_atom(V) end, M);
         _ ->
             #{}
-    end.
-
-%% The generated process-bound selector list (ADR 0142 §1 rule 3, ADR 0153 §5):
-%% the one input to where a class method runs. `undefined` (unknown) when the
-%% module carries none, never a runtime copy.
--spec process_bound_selectors_fact(map()) -> [selector()] | undefined.
-process_bound_selectors_fact(Meta) ->
-    case maps:get(process_bound_class_selectors, Meta, undefined) of
-        L when is_list(L) -> [S || S <- L, is_atom(S)];
-        _ -> undefined
     end.
 
 -spec is_runtime_fun_info(term()) -> boolean().

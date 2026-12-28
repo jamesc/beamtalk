@@ -505,13 +505,16 @@ impl TypeChecker {
         // (`K` the join of the key types, `V` of the value types; `Object`
         // for both when open). The shape-aware keyed operations (`at:`,
         // `at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`,
-        // `at:put:`) read the per-key types, so they keep the un-viewed
-        // receiver; everything else sees the `Dictionary` view.
-        let shape_receiver_ty =
-            crate::semantic_analysis::type_checker::shape_keyed::KeyedOp::from_selector(
-                &selector.name(),
+        // `at:put:`) and `atPath:ifAbsent:` read the per-key types, so they
+        // keep the un-viewed receiver; everything else sees the `Dictionary`
+        // view.
+        let selector_name = selector.name();
+        let reads_keys = selector_name == "atPath:ifAbsent:"
+            || crate::semantic_analysis::type_checker::shape_keyed::KeyedOp::from_selector(
+                &selector_name,
             )
-            .map(|_| receiver_ty.clone());
+            .is_some();
+        let shape_receiver_ty = reads_keys.then(|| receiver_ty.clone());
         let receiver_ty = receiver_ty.dictionary_view().unwrap_or(receiver_ty);
         (receiver_ty, shape_receiver_ty)
     }
@@ -841,6 +844,18 @@ impl TypeChecker {
                 arguments,
                 arg_types,
                 span,
+                hierarchy,
+            )
+        {
+            return Some(ty);
+        }
+
+        // BT-7323: `atPath:ifAbsent:` with a literal path.
+        if selector_name == "atPath:ifAbsent:"
+            && let Some(ty) = self.infer_path_read_send(
+                shape_receiver_ty.unwrap_or(receiver_ty),
+                arguments,
+                arg_types,
                 hierarchy,
             )
         {

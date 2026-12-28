@@ -127,12 +127,15 @@ pub(super) struct FilePackage {
 
 /// [`request_package`] for a whole file, parsed as `module`. When the request is one of a project
 /// load, the classes and protocols of the load's files are the new ones, not those of the live
-/// image (BT-7240, [`crate::batch`]).
+/// image (BT-7240, [`crate::batch`]). With `batch_ahead` in the request none of them is loaded yet,
+/// and the two indexes become what they will be when the load gets to the file (BT-7297). That is
+/// an error for a load, or a file, that is not known here.
 pub(super) fn request_package_of_file(
     request: &Map,
     scope: &RequestScope,
     module: &Module,
-    class_module_index: &HashMap<String, String>,
+    class_module_index: &mut HashMap<String, String>,
+    class_superclass_index: &mut HashMap<String, String>,
 ) -> Result<FilePackage, Term> {
     let extent = SourceExtent::WholeFile;
     let batch = map_get(request, "project_batch").and_then(term_to_string);
@@ -151,10 +154,26 @@ pub(super) fn request_package_of_file(
     };
     let interfaces = crate::batch::interfaces(&token, failed, &defs).unwrap_or_default();
     let protocols = extract_protocol_registry(request);
+    let mut classes = image_classes(request);
+    if map_get(request, "batch_ahead").and_then(term_to_bool) == Some(true) {
+        let path = map_get(request, "source_path").and_then(term_to_string);
+        let mut image = crate::batch::Image {
+            classes: &mut classes,
+            class_modules: class_module_index,
+            superclasses: class_superclass_index,
+        };
+        // A port that was started again since the load began knows none of its files. The answer
+        // would be for the image of now, and nobody could tell.
+        if !path.is_some_and(|path| interfaces.arrive_before(&path, &mut image)) {
+            return Err(crate::error_response(&[
+                "The file is not one of the load that the compiler knows".to_string(),
+            ]));
+        }
+    }
     let overlaid = crate::batch::overlay(
         &interfaces,
         module,
-        image_classes(request),
+        classes,
         protocols,
         defs,
         sources,

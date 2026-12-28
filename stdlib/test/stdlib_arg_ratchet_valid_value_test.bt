@@ -727,6 +727,18 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Dictionary `atPath:ifAbsent:`, parameter `block` :: `Block(T)`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
+  /// non-block now raises type_error.
+  testDictionaryAtPathIfAbsentP2WithUserObjectImpl =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: #(1)
+    x1 := self id: (ArgRatchetThunk new)
+    call := [recv atPath: x0 ifAbsent: x1]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
   /// Dictionary `at:ifPresent:`, parameter `block` :: `Block(V, R)`, passed a user object
   /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
   /// non-block now raises type_error.
@@ -1365,6 +1377,18 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv withAll: x0]
     out := self describeValue: call
     expected := "ok:Set=Set(1)"
+    self assert: out equals: expected
+
+  /// List `atPath:ifAbsent:`, parameter `block` :: `Block(T)`, passed a user object implementing
+  /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a non-block now raises
+  /// type_error.
+  testListAtPathIfAbsentP2WithUserObjectImpl =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: #(1)
+    x1 := self id: (ArgRatchetThunk new)
+    call := [recv atPath: x0 ifAbsent: x1]
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// List `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object

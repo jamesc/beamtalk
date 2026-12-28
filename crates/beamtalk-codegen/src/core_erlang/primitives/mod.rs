@@ -312,6 +312,20 @@ pub(crate) fn call_self_p0(
     ]
 }
 
+/// The body of `atPath:ifAbsent:`, which `Dictionary` and `List` share: one
+/// walk goes through both, so it is one runtime function (BT-7323).
+pub(crate) fn at_path_if_absent_call(params: &[String]) -> Document<'static> {
+    form::call(
+        "beamtalk_collection",
+        "at_path_if_absent",
+        [
+            leaf::var("Self"),
+            leaf::var(param(params, 0, "_Path").to_string()),
+            leaf::var(param(params, 1, "_Block").to_string()),
+        ],
+    )
+}
+
 /// Returns a call document with one extra parameter first, Self second:
 /// `call 'module':'function'(p0, Self)`
 ///
@@ -1177,6 +1191,20 @@ mod tests {
                 "at:ifPresent:ifAbsent:",
                 &["Key", "Present", "Absent"],
                 "call 'beamtalk_map':'at_if_present_if_absent'(Self, Key, Present, Absent)",
+            ),
+            (
+                "test_dictionary_at_path_if_absent",
+                "Dictionary",
+                "atPath:ifAbsent:",
+                &["Path", "Block"],
+                "call 'beamtalk_collection':'at_path_if_absent'(Self, Path, Block)",
+            ),
+            (
+                "test_list_at_path_if_absent",
+                "List",
+                "atPath:ifAbsent:",
+                &["Path", "Block"],
+                "call 'beamtalk_collection':'at_path_if_absent'(Self, Path, Block)",
             ),
             (
                 "test_dictionary_at_put",

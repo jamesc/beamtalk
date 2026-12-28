@@ -347,7 +347,7 @@ compile_standard_expression_bad_core_test() ->
 %%====================================================================
 
 compile_file_core_bad_core_test() ->
-    Result = beamtalk_repl_compiler:compile_file_core(<<"not core erlang">>, my_mod, [], []),
+    Result = beamtalk_repl_compiler:compile_file_core(<<"not core erlang">>, my_mod, [], [], none),
     ?assertMatch({error, {core_compile_error, _}}, Result).
 
 compile_file_core_class_extraction_test() ->
@@ -356,7 +356,8 @@ compile_file_core_class_extraction_test() ->
         <<"garbage">>,
         my_mod,
         [#{name => <<"Foo">>, superclass => <<"Object">>}],
-        []
+        [],
+        none
     ),
     %% Core erlang compile will fail, but we're just verifying it handles the error
     ?assertMatch({error, _}, Result).
@@ -593,7 +594,8 @@ compile_file_core_ok() ->
         CoreErlang,
         file_core_ok_mod,
         [#{name => <<"Foo">>, superclass => <<"Object">>}],
-        []
+        [],
+        none
     ),
     {ok, Binary, ClassNames, ModuleName} = Result,
     ?assert(is_binary(Binary)),

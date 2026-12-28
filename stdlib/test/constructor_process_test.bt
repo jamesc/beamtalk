@@ -4,7 +4,7 @@
 // ADR 0167 §4: a class-side constructor runs in the caller, like every class
 // method, however it is sent.
 //
-// Fixtures: fixtures/proven_constructor_probe.bt, fixtures/unproven_constructor_probe.bt,
+// Fixtures: fixtures/forwarding_constructor_probe.bt, fixtures/constructor_process_probe.bt,
 // fixtures/long_forward_constructor_probe.bt.
 
 TestCase subclass: ConstructorProcessTest
@@ -12,40 +12,40 @@ TestCase subclass: ConstructorProcessTest
   // Each constructor of the probe answers the pid it ran in.
   testConstructorsRunInTheCaller =>
     me := (Erlang erlang) self
-    cls := UnprovenConstructorProbe
-    self assert: (UnprovenConstructorProbe new: #()) equals: me
+    cls := ConstructorProcessProbe
+    self assert: (ConstructorProcessProbe new: #()) equals: me
     self assert: (cls new: #()) equals: me
     self assert: (cls perform: #new: withArguments: #(#())) equals: me
     self assert: (cls class perform: #new: withArguments: #(#())) equals: me
-    self assert: UnprovenConstructorProbe new equals: me
+    self assert: ConstructorProcessProbe new equals: me
     self assert: cls new equals: me
     self assert: (cls perform: #new withArguments: #()) equals: me
     self assert: (cls class perform: #new withArguments: #()) equals: me
-    self assert: (UnprovenConstructorProbe startLink: #()) equals: me
+    self assert: (ConstructorProcessProbe startLink: #()) equals: me
     self assert: (cls startLink: #()) equals: me
     self assert: (cls perform: #startLink: withArguments: #(#())) equals: me
     self assert: (cls class perform: #startLink: withArguments: #(#())) equals: me
-    self assert: UnprovenConstructorProbe startLink equals: me
+    self assert: ConstructorProcessProbe startLink equals: me
     self assert: cls startLink equals: me
     self assert: (cls perform: #startLink withArguments: #()) equals: me
     self assert: (cls class perform: #startLink withArguments: #()) equals: me
 
   // A constructor may send another one to its own class.
   testAConstructorSendsAnotherToItsClass =>
-    cls := UnprovenConstructorProbe
+    cls := ConstructorProcessProbe
     self assert: (cls new: #((Erlang erlang) self)) equals: (Erlang erlang) self
 
   testConstructorsAnswerWhatTheyMake =>
-    cls := ProvenConstructorProbe
-    self assert: (ProvenConstructorProbe new: #(1, 2)) equals: #(2, 1)
+    cls := ForwardingConstructorProbe
+    self assert: (ForwardingConstructorProbe new: #(1, 2)) equals: #(2, 1)
     self assert: (cls new: #(1, 2)) equals: #(2, 1)
-    self assert: ProvenConstructorProbe startLink class equals: Reference
+    self assert: ForwardingConstructorProbe startLink class equals: Reference
     self assert: cls startLink class equals: Reference
-    self assert: (ProvenConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
+    self assert: (ForwardingConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
     self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
     self assert: (cls class perform: #wrap: withArguments: #(#(1, 2))) equals: #(2, 1)
     self assert: (cls class perform: #new: withArguments: #(#(1, 2))) equals: #(2, 1)
-    self assert: cls class name equals: #'ProvenConstructorProbe class'
+    self assert: cls class name equals: #'ForwardingConstructorProbe class'
 
   testForwardToALongSelector =>
     cls := LongForwardConstructorProbe

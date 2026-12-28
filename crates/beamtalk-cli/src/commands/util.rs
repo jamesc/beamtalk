@@ -1447,7 +1447,6 @@ pub(crate) mod tests {
             auto_ctors: _,
             handle_scope: _,
             surface_incomplete: _,
-            in_caller_constructors: _,
             resource_methods: _,
             slot_getters: _,
             is_module_less: _,
@@ -1485,9 +1484,6 @@ pub(crate) mod tests {
             }),
             ("surface_incomplete", Signature, |c| {
                 c.surface_incomplete = !c.surface_incomplete;
-            }),
-            ("in_caller_constructors", Signature, |c| {
-                c.in_caller_constructors.push("new:".into());
             }),
             ("resource_methods", Signature, |c| {
                 c.resource_methods.push(ResourceMethod {

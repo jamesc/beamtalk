@@ -172,17 +172,23 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Opt
     beamtalk_repl_loader_support:run_edit_of(
         reload_subject(ExpectedClassName, Path),
         fun() ->
-            Load = fun() ->
-                reload_compile_and_load_locked(
-                    Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts, Record
-                )
+            Unedited = fun(LoadOpts) ->
+                Load = fun() ->
+                    reload_compile_and_load_locked(
+                        Source, Path, ModuleNameOverride, ExpectedClassName, LoadOpts, Record
+                    )
+                end,
+                beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                    case beamtalk_repl_loader_support:take_users_later(LoadOpts) of
+                        {true, _} -> Load();
+                        {false, _} -> beamtalk_repl_loader_protocol:reload_users_of_gone(Path, Load)
+                    end
+                end)
             end,
-            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
-                case beamtalk_repl_loader_support:take_users_later(BatchOpts) of
-                    {true, _} -> Load();
-                    {false, _} -> beamtalk_repl_loader_protocol:reload_users_of_gone(Path, Load)
-                end
-            end)
+            case beamtalk_repl_loader_support:unless_edited(BatchOpts, Unedited) of
+                edited -> {error, edited_meanwhile};
+                Result -> Result
+            end
         end,
         fun(Refusal) -> {error, Refusal} end
     ).

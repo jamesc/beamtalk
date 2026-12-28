@@ -26,7 +26,8 @@ hardcoded `/tmp`) and named with `beamtalk_test_unique:id/0`, so separate
     start_changelog_workspace/0,
     stop_changelog_workspace/1,
     start_project_workspace/2,
-    stop_project_workspace/1
+    stop_project_workspace/1,
+    stop_edits/0
 ]).
 
 -doc """
@@ -108,7 +109,8 @@ stop_changelog_workspace(Handle) ->
 
 -doc """
 `start_changelog_workspace/0` with a project of package `Package`, which has a `beamtalk.toml`
-and an empty `src`, and a `beamtalk_workspace_meta` for it. `Label` names its directory.
+and an empty `src`, and a `beamtalk_workspace_meta` for it. `Label` names its directory. Edits run as
+in a workspace, one after another and each in a job.
 """.
 -spec start_project_workspace(string(), string()) ->
     #{handle := tuple(), project := file:filename()}.
@@ -121,6 +123,9 @@ start_project_workspace(Label, Package) ->
         project_path => list_to_binary(Project),
         created_at => erlang:system_time(second)
     }),
+    ok = stop_edits(),
+    {ok, _} = beamtalk_workspace_install_job_sup:start_link(),
+    {ok, _} = beamtalk_workspace_edit_executor:start_link(),
     ok = filelib:ensure_path(filename:join(Project, "src")),
     ok = file:write_file(
         filename:join(Project, "beamtalk.toml"), ["[package]\nname = \"", Package, "\"\n"]
@@ -130,9 +135,19 @@ start_project_workspace(Label, Package) ->
 -doc "Undo `start_project_workspace/2`.".
 -spec stop_project_workspace(#{handle := tuple(), project := file:filename(), _ => _}) -> ok.
 stop_project_workspace(#{handle := Handle, project := Project}) ->
+    ok = stop_edits(),
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok = stop_changelog_workspace(Handle),
     rm_rf(Project).
+
+-doc """
+From now on an edit runs in the process that makes it, as without a workspace: for a test that
+traces that process.
+""".
+-spec stop_edits() -> ok.
+stop_edits() ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup).
 
 -doc "Cross-platform absolute temp directory (never a hardcoded `/tmp`).".
 -spec base_dir() -> file:filename().

@@ -14,7 +14,7 @@ use crate::semantic_analysis::block_facts::{
     LocalThreadingConstruct, LocalThreadingFamily, analyze_block, local_threading_construct,
     outer_local_writes,
 };
-use crate::source_analysis::{Diagnostic, DiagnosticCategory};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, is_fixed_word};
 use ecow::EcoString;
 
 use super::types::MethodContext;
@@ -204,10 +204,7 @@ fn nlr_cause(protected: &Block, sources: &NlrSources) -> Option<String> {
     let blockish = |e: &Expression| -> Option<String> {
         match e.unwrap_parens() {
             Expression::Identifier(id)
-                if !matches!(
-                    id.name.as_str(),
-                    "self" | "super" | "nil" | "true" | "false"
-                ) && !sources.constant_locals.contains(&id.name) =>
+                if !is_fixed_word(&id.name) && !sources.constant_locals.contains(&id.name) =>
             {
                 Some(id.name.to_string())
             }

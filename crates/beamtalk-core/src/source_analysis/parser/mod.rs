@@ -1242,7 +1242,8 @@ pub(crate) const MAX_EXPRESSION_DEPTH: usize = 512;
 const STACK_RED_ZONE: usize = 128 * 1024;
 const STACK_SEGMENT: usize = 1024 * 1024;
 
-/// How far [`Parser::close_bracket_group`] looks for the `]` of a broken group.
+/// How far [`Parser::close_bracket_group`] and [`Parser::balanced_group_len`]
+/// look for the closer of a broken group.
 /// A scan that finds none is made again for the next broken group, so without a
 /// limit a file full of them takes time quadratic in its length.
 const MAX_CLOSER_SCAN_TOKENS: usize = 4096;
@@ -2243,6 +2244,32 @@ impl Parser {
             }
             previous_is_operand = ends_operand(kind);
         }
+    }
+
+    /// The number of tokens of the group that opens at the current token, if
+    /// each closer in it closes the innermost open group. Unlike
+    /// [`Self::scan_group`], which passes over a closer that fits nothing, this
+    /// answers `None` for a group that is not whole.
+    pub(super) fn balanced_group_len(&self) -> Option<usize> {
+        let mut open: Vec<usize> = Vec::new();
+        let mut previous_is_operand = false;
+        for at in 0..MAX_CLOSER_SCAN_TOKENS {
+            let kind = self.peek_at(at)?;
+            if kind.is_opening_bracket() || (*kind == TokenKind::LtLt && !previous_is_operand) {
+                open.push(closer_index(kind));
+            } else if let Some(closer) = CLOSERS.iter().position(|closer| closer == kind) {
+                if open.last() == Some(&closer) {
+                    open.pop();
+                } else if *kind != TokenKind::GtGt {
+                    return None;
+                }
+            }
+            if open.is_empty() {
+                return Some(at + 1);
+            }
+            previous_is_operand = ends_operand(kind);
+        }
+        None
     }
 
     /// Consumes the `]` of the block or `match:` that `opener` opened. When

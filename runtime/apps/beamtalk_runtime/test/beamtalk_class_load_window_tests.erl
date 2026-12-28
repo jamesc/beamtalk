@@ -34,17 +34,36 @@ teardown(Registrar) ->
 load_window_start_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {atom_to_list(Sel) ++ " " ++ Title, fun() -> Test(Sel) end}
-     || Sel <- [new, spawn, foo],
-        {Title, Test} <- [
-            {"sent before the row is published finds no class", fun start_before_row/1},
-            {"sent while the on_load runs on after the start does not stall the load",
-                fun start_during_on_load/1},
-            {"waits for the module an update gave the class meanwhile",
-                fun start_during_load_of_new_module/1},
-            {"sent while a deleted module loads again does not stall the load",
-                fun start_during_load_of_deleted_module/1},
-            {"to a class whose module is not loaded loads it", fun start_loads_module/1}
-        ]
+     || {Sels, Title, Test} <- [
+            {
+                [new, spawn, foo],
+                "sent before the row is published finds no class",
+                fun start_before_row/1
+            },
+            %% A call of a class method waits for the load by itself, so `foo` has no part in
+            %% the next two.
+            {
+                [new, spawn],
+                "sent while the on_load runs on after the start does not stall the load",
+                fun start_during_on_load/1
+            },
+            {
+                [new, spawn],
+                "waits for the module an update gave the class meanwhile",
+                fun start_during_load_of_new_module/1
+            },
+            {
+                [new, spawn, foo],
+                "sent while a deleted module loads again does not stall the load",
+                fun start_during_load_of_deleted_module/1
+            },
+            {
+                [new, spawn, foo],
+                "to a class whose module is not loaded loads it",
+                fun start_loads_module/1
+            }
+        ],
+        Sel <- Sels
     ]}.
 
 load_window_test_() ->
@@ -237,7 +256,7 @@ start_during_load_of_new_module(Sel) ->
     {Name, Module1, Bin1} = instantiable_class(Sel, "BT6804Swap"),
     Module2 = beamtalk_test_unique:atom("bt6804_module"),
     {Module2, Bin2} = beamtalk_test_module:compile(
-        class_source(Module2, Name, superclass(Sel), [foo], published_list(Sel))
+        class_source(Module2, Name, superclass(Sel), [foo])
     ),
     ok = hold_after_start(Name),
     {Loader1, OnLoad1} = load_held(Module1, Bin1),
@@ -397,11 +416,11 @@ reload_adds_override() ->
 %%% ============================================================================
 
 compiled_class(Prefix, Selectors) ->
-    compiled_class(Prefix, none, Selectors, published_list(any)).
+    compiled_class(Prefix, none, Selectors).
 
 %% A class that answers `Sel`: `new`, `spawn` or the class method `foo`.
 instantiable_class(Sel, Prefix) ->
-    compiled_class(Prefix, superclass(Sel), [foo], published_list(Sel)).
+    compiled_class(Prefix, superclass(Sel), [foo]).
 
 superclass(new) -> none;
 superclass(foo) -> none;
@@ -416,18 +435,13 @@ started({value, #beamtalk_object{class_mod = Module, pid = Pid}}) ->
     beamtalk_test_proc:kill_and_wait(Pid),
     Module.
 
-compiled_class(Prefix, Superclass, Selectors, List) ->
+compiled_class(Prefix, Superclass, Selectors) ->
     Name = beamtalk_test_unique:atom(Prefix),
     Module = beamtalk_test_unique:atom("bt6804_module"),
     {Module, Bin} = beamtalk_test_module:compile(
-        class_source(Module, Name, Superclass, Selectors, List)
+        class_source(Module, Name, Superclass, Selectors)
     ),
     {Name, Module, Bin}.
-
-%% The class that `foo` is sent to publishes no list of process-bound selectors, so the send
-%% cannot know that `foo` is not one (BT-6714).
-published_list(foo) -> #{};
-published_list(_) -> #{process_bound_class_selectors => [new, 'new:', spawn, 'spawnWith:']}.
 
 unload(Name, Module) ->
     beamtalk_test_class:stop(Name),
@@ -544,9 +558,6 @@ settled({Pid, _Ref}) ->
 %% A module shaped like a compiled class module: `-on_load` registers the class, and
 %% `class_<sel>/1` answers `{Module, Sel}`. `spawn/0` starts a process that only waits.
 class_source(Module, Name, Superclass, Selectors) ->
-    class_source(Module, Name, Superclass, Selectors, published_list(any)).
-
-class_source(Module, Name, Superclass, Selectors, List) ->
     lists:flatten([
         io_lib:format("-module(~p).\n-on_load(register_class/0).\n", [Module]),
         "-export([new/0, spawn/0, register_class/0, '$handle_undefined_function'/2]).\n",
@@ -565,17 +576,17 @@ class_source(Module, Name, Superclass, Selectors, List) ->
             "register_class() ->\n"
             "    {ok, _} = beamtalk_class_registrar:register(~p, ~p),\n"
             "    ok.\n",
-            [Name, compiled_info(Module, Superclass, Selectors, List)]
+            [Name, compiled_info(Module, Superclass, Selectors)]
         )
     ]).
 
-compiled_info(Module, Superclass, Selectors, List) ->
+compiled_info(Module, Superclass, Selectors) ->
     #{
         superclass => Superclass,
         module => Module,
         instance_methods => #{},
         class_methods => #{},
-        meta => List#{
+        meta => #{
             superclass =>
                 case Superclass of
                     none -> nil;

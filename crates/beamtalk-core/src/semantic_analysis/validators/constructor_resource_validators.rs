@@ -6,9 +6,9 @@
 //!
 //! **DDD Context:** Semantic Analysis
 //!
-//! `new`, `new:`, `startLink` and `startLink:` are going to run in the process
-//! that calls them. What such a constructor creates then ends with that caller,
-//! while a constructor owner keeps it today. So this half looks further than the
+//! `new`, `new:`, `startLink` and `startLink:` run in the process that calls
+//! them, so what such a constructor creates ends with that caller. A constructor
+//! is written to hand out what it creates, so this half looks further than the
 //! one for ordinary class methods: it also reports the `Ets` constructors, and it
 //! follows
 //!
@@ -548,7 +548,7 @@ impl<'a> ConstructorCheck<'a> {
             },
         };
         let method = if class_side {
-            if ClassInfo::is_process_bound_class_selector(&selector) {
+            if ClassInfo::is_constructor_selector(&selector) {
                 return None;
             }
             let found_from = if matches!(receiver, Expression::Super(_)) {
