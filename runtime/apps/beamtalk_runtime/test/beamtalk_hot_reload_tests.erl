@@ -248,6 +248,8 @@ field_migration_test_() ->
                 fun test_field_migration_initialize_class_no_telemetry/0},
             {"logs a warning when init/1 returns an unexpected shape (BT-3532)",
                 fun test_field_migration_unexpected_init_return_logs_warning/0},
+            {"the warning about a raising init/1 has the error (BT-7290)",
+                fun test_field_migration_raising_init_logs_the_error/0},
             {"subclass reload preserves an inherited field's value (BT-3531)",
                 fun test_field_migration_subclass_preserves_inherited_field_value/0},
             {"superclass reload adds a new defaulted field to a live subclass instance (BT-3531)",
@@ -480,6 +482,33 @@ test_field_migration_unexpected_init_return_logs_warning() ->
             receive_bad_init_warning(StubMod, {error, not_a_state_map})
         )
     end).
+
+%% BT-7290: the warning names the error, not only that there was one.
+test_field_migration_raising_init_logs_the_error() ->
+    StubMod = beamtalk_hot_reload_raising_init_stub,
+    ok = beamtalk_test_module:load(
+        StubMod,
+        "-module(beamtalk_hot_reload_raising_init_stub).\n"
+        "-export([init/1]).\n"
+        "init(_) -> error(bad_default).\n"
+    ),
+    try
+        beamtalk_test_log:with_capture(all, fun() ->
+            OldState = #{
+                '$beamtalk_class' => 'Counter', '__class_mod__' => 'bt@counter', value => 3
+            },
+            {ok, _} = beamtalk_hot_reload:code_change(v1, OldState, #{module => StubMod}),
+            {ok, #{meta := #{returned := Returned}}} = beamtalk_test_log:await(
+                fun(#{meta := Meta}) ->
+                    maps:get(module, Meta, none) =:= StubMod andalso is_map_key(returned, Meta)
+                end,
+                1000
+            ),
+            ?assertMatch({init_error, error, bad_default, [{StubMod, init, 1, _} | _]}, Returned)
+        end)
+    after
+        beamtalk_test_module:unload(StubMod)
+    end.
 
 %% Waits for a captured `warning` naming Module and Returned — either
 %% seed_internal_keys/4's or beamtalk_shape_migration:safe_init_defaults/2's

@@ -958,3 +958,42 @@ killed_runner_kills_workers() ->
         unregister(bt_test_runner_hang_probe),
         beamtalk_test_class:stop(Hang)
     end.
+
+%% BT-7290: a `serial` that raises is logged; the class runs as a concurrent one. The
+%% class dispatch logs such a Beamtalk error at debug only, since its caller reports it.
+a_failing_serial_is_logged_test() ->
+    beamtalk_test_boot:boot_real_stdlib('TestCase'),
+    Class = 'BtTestRunnerBadSerialTest',
+    Module = bt_test_runner_bad_serial_mod,
+    ok = beamtalk_test_module:load(
+        Module,
+        "-module(bt_test_runner_bad_serial_mod).\n"
+        "-export([class_serial/1]).\n"
+        "class_serial(_) -> beamtalk_error:raise(\n"
+        "    beamtalk_error:new(runtime_error, 'BtTestRunnerBadSerialTest', serial, <<\"why\">>)).\n"
+    ),
+    try
+        {ok, _} = beamtalk_object_class:start(Class, #{
+            name => Class,
+            module => Module,
+            superclass => 'TestCase',
+            instance_methods => #{},
+            class_methods => #{serial => #{arity => 0}},
+            instance_variables => []
+        }),
+        beamtalk_test_log:with_capture(fun() ->
+            ?assertEqual({[Class], []}, beamtalk_test_runner:partition_classes([Class])),
+            {ok, #{msg := {Format, Args}}} = beamtalk_test_log:await(
+                fun(#{level := Level, meta := Meta}) ->
+                    Level =:= warning andalso is_map_key(error_class, Meta)
+                end,
+                1000
+            ),
+            Text = io_lib:format(Format, Args),
+            ?assertNotEqual(nomatch, string:find(Text, "BtTestRunnerBadSerialTest class>>serial")),
+            ?assertNotEqual(nomatch, string:find(Text, "why"))
+        end)
+    after
+        beamtalk_test_class:stop(Class),
+        beamtalk_test_module:unload(Module)
+    end.
