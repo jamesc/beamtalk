@@ -3002,6 +3002,8 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list .item", "RestartStrategy")
 
       view |> element(".fold", "Type aliases") |> render_click()
+      refute has_element?(view, ".list .item", "TimeoutMs")
+      view |> element(".below .fold", "Standard library") |> render_click()
 
       assert code(view, ".list .item") |> Enum.take(-4) |> Enum.map(&hd(String.split(&1))) ==
                ["RestartStrategy", "Tree", "JsonValue", "TimeoutMs"]

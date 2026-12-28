@@ -219,6 +219,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 
 /* The list on the left */
 .list .group { padding-top: 8px; }
+.list .group.below { padding: 0 0 0 16px; }
 .head { font-size: 12.5px; font-weight: 400; color: var(--mute); padding: 0 10px 2px; }
 .fold { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; }
 .head .fold:hover { color: var(--ink); }
@@ -229,7 +230,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .item:hover { background: var(--pick); }
 .item.on { background: var(--pick); font-weight: 600; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
-.order { margin: 8px 10px 0; display: flex; align-items: center; }
+.order { margin: 8px 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.order .seg button { padding: 0 7px; }
+.order .end > .link + .link { margin-left: 10px; }
 
 /* A page */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
@@ -255,7 +258,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .def { padding-top: 6px; }
 .def summary { cursor: pointer; color: var(--mute); min-height: 24px; width: fit-content; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; }
-.tools .filter { width: 210px; }
+.tools .filter { flex: 1 1 120px; max-width: 210px; }
 .sec { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 2px 16px; align-items: start; border-top: 1px solid var(--line); padding: 4px 0; }
 .sec > h2, .sec > h3 { font-size: 14px; font-weight: 400; color: var(--mute); padding-top: 2px; line-height: 1.4; }
 .sec > h3 { padding-top: 0; }

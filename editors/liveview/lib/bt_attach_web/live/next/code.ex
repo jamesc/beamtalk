@@ -110,7 +110,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   `%{name, depth, to, note}`. With a filter there is one group, of everything
   whose name matches; without one, the project's classes come first and the
   other groups can be folded. The last two are the type aliases and the Erlang
-  modules (`others`), the project's own first.
+  modules (`others`), the project's own first; when one is open, those of the
+  standard library are folded below it.
   """
   def groups(rows, filter, order, open_groups, others \\ nil) do
     others = others || %{"aliases" => [], "modules" => []}
@@ -139,11 +140,13 @@ defmodule BtAttachWeb.Live.Next.Code do
           end
 
         classes ++
-          for {key, title} <- [{"aliases", "Type aliases"}, {"modules", "Erlang modules"}] do
-            open = MapSet.member?(open_groups, key)
-            rows = if open, do: Enum.sort_by(others[key], &{place(&1.origin), &1.name}), else: []
-            %{key: key, title: title, open: open, rows: rows}
-          end
+          Enum.flat_map([{"aliases", "Type aliases"}, {"modules", "Erlang modules"}], fn
+            {key, title} ->
+              {library, own} = Enum.split_with(others[key], &(&1.origin == "stdlib"))
+              group = other_group(key, title, own, open_groups)
+              below = other_group("stdlib-" <> key, "Standard library", library, open_groups)
+              if group.open and library != [], do: [group, below], else: [group]
+          end)
 
       query ->
         q = String.downcase(query)
@@ -158,6 +161,15 @@ defmodule BtAttachWeb.Live.Next.Code do
 
         [%{key: "found", title: "Matches", open: true, rows: found}]
     end
+  end
+
+  @doc "The groups that `groups/5` puts below another one."
+  def runtime_groups, do: ["stdlib-aliases", "stdlib-modules"]
+
+  defp other_group(key, title, rows, open_groups) do
+    open = MapSet.member?(open_groups, key)
+    rows = if open, do: Enum.sort_by(rows, &{place(&1.origin), &1.name}), else: []
+    %{key: key, title: title, open: open, rows: rows}
   end
 
   defp ordered(rows, "az"),

@@ -75,23 +75,25 @@
             {label}
           </button>
         </div>
-        <.link patch={Paths.tests()} class="link end" aria-current={@place == :tests && "page"}>
-          Tests
-        </.link>
+        <span class="end">
+          <button
+            :if={@role == :owner and @attached}
+            type="button"
+            class="link"
+            phx-click="structure"
+            phx-value-what="new-class"
+          >
+            New class
+          </button>
+          <.link patch={Paths.tests()} class="link" aria-current={@place == :tests && "page"}>
+            Tests
+          </.link>
+        </span>
       </div>
-      <button
-        :if={@role == :owner and @attached}
-        type="button"
-        class="link pad"
-        phx-click="structure"
-        phx-value-what="new-class"
-      >
-        New class
-      </button>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
       <div
         :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups, @others)}
-        class="group"
+        class={["group", group.key in Code.runtime_groups() && "below"]}
       >
         <h2 class="head">
           <span :if={group.key == "found"}>{group.title}</span>
