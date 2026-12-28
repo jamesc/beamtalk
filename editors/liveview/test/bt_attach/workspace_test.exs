@@ -257,14 +257,29 @@ defmodule BtAttach.WorkspaceTest do
       assert [%{selector: "increment", agent_seqs: [1, 2]}] = rows
     end
 
-    test "a row knows whether autoflush waits, also for a change that a later try hides" do
-      edit = entry(0, :increment, shadowed: true)
-      try = entry(1, :increment, [])
+    test "every row knows whether autoflush waits" do
+      edit = entry(0, :increment, [])
+      other = entry(1, :reset, [])
+      holds = &Enum.map(Workspace.pending_rows(&1), fn row -> row.holds_autoflush end)
 
-      assert [%{holds_autoflush: false}] = Workspace.pending_rows([edit, try])
+      assert holds.([edit, other]) == [false, false]
+      assert holds.([Map.put(edit, :holdsAutoflush, true), other]) == [true, true]
+    end
 
-      assert [%{holds_autoflush: true}] =
-               Workspace.pending_rows([Map.put(edit, :holdsAutoflush, true), try])
+    test "an edit that autoflush waits for has a row also when a later try hides it" do
+      hidden = Map.put(entry(1, :increment, shadowed: true), :holdsAutoflush, true)
+      before = entry(0, :increment, shadowed: true)
+      others = [entry(2, :reset, clean: true), entry(3, :increment, side: :class, clean: true)]
+      clean = entry(4, :increment, clean: true)
+
+      assert [%{selector: "increment", hidden_with: [1, 4]} = row] =
+               Workspace.pending_rows([before, hidden] ++ others ++ [clean])
+
+      assert Workspace.revert_selector(row) == "increment"
+
+      # A try that is not what the file says has a row too, and is undone first.
+      assert [%{hidden_with: nil, buried: false}, %{hidden_with: [1, 4], buried: true}] =
+               Workspace.pending_rows([before, hidden, entry(4, :increment, [])])
     end
 
     test "a missing shadowed key (older workspace build) is treated as not shadowed" do

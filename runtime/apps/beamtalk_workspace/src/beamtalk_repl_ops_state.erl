@@ -96,7 +96,7 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
     Holding = holding_autoflush(),
     Wire = [
-        (wire(E))#{<<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)}
+        with_holding(wire(E), maps:find(maps:get(seq, E), Holding))
      || E <- Entries
     ],
     {value, #{
@@ -117,17 +117,24 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         <<"project">> => project()
     }}.
 
-%% Nothing waits where autoflush is off.
--spec holding_autoflush() -> [non_neg_integer()].
+%% An entry that autoflush waits for has its diff also when a later try of the same method
+%% shadows it: somebody has to save or undo it, and should see what it is.
+-spec with_holding(map(), {ok, binary() | null} | error) -> map().
+with_holding(Entry, {ok, Diff}) -> Entry#{<<"holdsAutoflush">> => true, <<"diff">> => Diff};
+with_holding(Entry, error) -> Entry#{<<"holdsAutoflush">> => false}.
+
+%% The entries that autoflush waits for, each with its diff. Nothing waits where it is off.
+-spec holding_autoflush() -> #{non_neg_integer() => binary() | null}.
 holding_autoflush() ->
     case autoflush_setting() of
         true ->
-            [
-                beamtalk_workspace_changelog:entry_seq(E)
+            #{
+                beamtalk_workspace_changelog:entry_seq(E) =>
+                    wire(beamtalk_workspace_changelog_views:diff(E))
              || E <- beamtalk_workspace_changelog:waiting_for_save()
-            ];
+            };
         false ->
-            []
+            #{}
     end.
 
 -spec dirty_methods() -> #{binary() => [binary()]}.

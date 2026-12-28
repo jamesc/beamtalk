@@ -2737,9 +2737,8 @@ defmodule BtAttach.Workspace do
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
 
-    # Autoflush is on and waits (ADR 0169 Decision 4). Read from all entries: the one it
-    # waits for may have no row, because a later try of the same method hides it.
-    holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
+    # Autoflush is on and waits (ADR 0169 Decision 4).
+    holds_autoflush = Enum.any?(entries, &holds_autoflush?/1)
 
     entries
     |> Enum.filter(&pending_entry?/1)
@@ -2748,6 +2747,7 @@ defmodule BtAttach.Workspace do
       |> entry_to_row()
       |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
       |> Map.put(:holds_autoflush, holds_autoflush)
+      |> Map.put(:hidden_with, hidden_with(entry, entries))
     end)
     |> Enum.reverse()
     |> mark_buried()
@@ -2773,6 +2773,21 @@ defmodule BtAttach.Workspace do
       (a[:side] == b[:side] or nil in [a[:side], b[:side]])
   end
 
+  defp holds_autoflush?(entry), do: Map.get(entry, :holdsAutoflush, false) == true
+
+  # For an edit that a later try of the same method hides: its `seq` and those of the
+  # tries, which are undone together. Undoing the newest alone would bring the edit back.
+  # `nil` for any other entry.
+  defp hidden_with(%{shadowed: true, seq: seq} = entry, entries) do
+    target = &{&1[:className], &1[:selector], &1[:side]}
+
+    for %{active: true, seq: later} = other <- entries,
+        later == seq or (later > seq and target.(other) == target.(entry)),
+        do: later
+  end
+
+  defp hidden_with(_entry, _entries), do: nil
+
   # What agents changed in each class and is not saved. That includes edits with no
   # row of their own, because a later edit replaced them or the method is back to
   # what the file says: undoing the agent's work undoes those too.
@@ -2792,8 +2807,13 @@ defmodule BtAttach.Workspace do
   # BT-2575). Both mirror `ChangeLog activeEntries`, so the pane stays consistent
   # with `Workspace changes` on every other surface. Older workspace builds may
   # not emit these flags; absence defaults to not-shadowed / not-clean.
-  defp pending_entry?(%{active: true} = entry),
-    do: Map.get(entry, :shadowed, false) != true and Map.get(entry, :clean, false) != true
+  #
+  # An edit that autoflush waits for stays in the view when a later try shadows it: it is
+  # what a save writes, and nothing else is written until it is saved or undone.
+  defp pending_entry?(%{active: true} = entry) do
+    holds_autoflush?(entry) or
+      (Map.get(entry, :shadowed, false) != true and Map.get(entry, :clean, false) != true)
+  end
 
   defp pending_entry?(_), do: false
 

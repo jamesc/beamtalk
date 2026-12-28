@@ -40,6 +40,8 @@ autoflush_hold_test_() ->
                 {"nor turn autoflush on, but off", fun autoflush_on_is_refused/1},
                 {"an edit still holds after a restart of the log", fun survives_a_restart/1},
                 {"changes says which edits hold autoflush", fun changes_says_so/1},
+                {"an edit that a later try hides is shown and undone", fun hidden_by_a_try/1},
+                {"and saved", fun saved_though_hidden_by_a_try/1},
                 {"nothing holds while autoflush is off", fun off_holds_nothing/1}
             ]
         ]
@@ -413,6 +415,34 @@ changes_says_so(#{shell := Shell} = Ctx) ->
         {C, H}
      || #{<<"className">> := C, <<"holdsAutoflush">> := H} <- Entries
     ]).
+
+%% A person tries out what the file says, which hides the edit that still waits.
+hidden_by_a_try(#{shell := Shell} = Ctx) ->
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
+    {ok, _, _, _} = request(?PERSON, Shell, <<"try-method">>, #{
+        class => <<"HoldMine">>, selector => <<"m1">>, source => <<"m1 => 1">>
+    }),
+    {value, #{<<"entries">> := [Edit, Try]}} = request([read], Shell, <<"changes">>, #{}),
+    ?assertMatch(#{<<"shadowed">> := true, <<"holdsAutoflush">> := true}, Edit),
+    ?assertNotEqual(nomatch, binary:match(maps:get(<<"diff">>, Edit), <<"m1 => 10">>)),
+    ?assertMatch(#{<<"clean">> := true, <<"holdsAutoflush">> := false}, Try),
+    %% Undoing both at once takes the edit back; undoing the method alone would bring it back.
+    {value, #{<<"reverted">> := 2, <<"left">> := []}} =
+        request(?PERSON, Shell, <<"revert-entries">>, #{
+            seqs => [maps:get(<<"seq">>, E) || E <- [Edit, Try]]
+        }),
+    ?assertEqual([], waiting()),
+    ?assertMatch({ok, 1, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)),
+    ?assertNot(is_written(Ctx, <<"HoldMine">>, <<"m1 => 10">>)).
+
+saved_though_hidden_by_a_try(#{shell := Shell} = Ctx) ->
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
+    {ok, _, _, _} = request(?PERSON, Shell, <<"try-method">>, #{
+        class => <<"HoldMine">>, selector => <<"m1">>, source => <<"m1 => 1">>
+    }),
+    flush(Ctx),
+    ?assertEqual([], waiting()),
+    ?assert(is_written(Ctx, <<"HoldMine">>, <<"m1 => 10">>)).
 
 off_holds_nothing(#{shell := Shell} = Ctx) ->
     ok = beamtalk_workspace_meta:set_setting(autoflush, false),

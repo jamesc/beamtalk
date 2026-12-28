@@ -69,9 +69,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
     lines = diff_lines(row.diff)
     # What the page calls it: a class that only moved keeps its name.
     shown = if Map.get(row, :moved), do: "move-class", else: row.kind
+    hidden_with = Map.get(row, :hidden_with)
 
     %{
-      key: key(row, method?, side),
+      key: key(row, method?, side) <> if(hidden_with, do: " hidden", else: ""),
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
@@ -88,6 +89,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       side: Map.get(row, :side),
       savable: row.flushable,
       agent_seqs: Map.get(row, :agent_seqs, []),
+      # Set when a later try of the method runs in place of this change.
+      hidden_with: hidden_with,
       holds_autoflush: Map.get(row, :holds_autoflush, false)
     }
   end
@@ -263,6 +266,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
+  # The tries that hide the change go with it.
+  defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name}),
+    do: undo_entries(socket, seqs, "Undone: #{name}.")
+
   defp undo_change(socket, %{class: class, undo: selector, side: side, name: name}) do
     params = %{class: class, selector: selector, side: side}
 
@@ -318,22 +325,26 @@ defmodule BtAttachWeb.Live.Next.Changes do
   """
   def undo_agent(%{assigns: %{changes: changes, changes_cut: cut}} = socket) do
     case agent_seqs(changes, cut) do
-      [] ->
+      [] -> socket
+      seqs -> undo_entries(socket, seqs, "The agent's changes are undone.")
+    end
+  end
+
+  defp undo_entries(socket, seqs, undone) do
+    case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
+      {:ok, reverted, left} ->
         socket
+        |> assign(
+          saved: nil,
+          save_error: nil,
+          undone: if(reverted > 0, do: undone),
+          left: Enum.map(left, &left/1)
+        )
+        |> Code.load_rows()
+        |> load()
 
-      seqs ->
-        case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
-          {:ok, reverted, left} ->
-            undone = if reverted > 0, do: "The agent's changes are undone."
-
-            socket
-            |> assign(saved: nil, save_error: nil, undone: undone, left: Enum.map(left, &left/1))
-            |> Code.load_rows()
-            |> load()
-
-          other ->
-            assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
-        end
+      other ->
+        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
     end
   end
 
