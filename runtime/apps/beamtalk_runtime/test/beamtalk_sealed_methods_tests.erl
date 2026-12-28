@@ -217,8 +217,7 @@ constructor_info(Super, Module, ClassMethods, Facts) ->
         class_method_info => ClassMethods,
         field_info => #{},
         defines_user_class_new0 => false,
-        defines_user_class_new1 => false,
-        direct_constructors => []
+        defines_user_class_new1 => false
     },
     #{superclass => Super, module => Module, meta => maps:merge(Meta, Facts)}.
 

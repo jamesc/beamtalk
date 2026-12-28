@@ -442,7 +442,8 @@ impl CoreErlangGenerator {
         }
     }
 
-    fn hoist_type_subpattern(
+    /// Hoists the type tests out of one sub-pattern, itself included.
+    pub(super) fn hoist_type_subpattern(
         &mut self,
         sub: &mut Pattern,
         hoisted: &mut Vec<(String, Identifier)>,

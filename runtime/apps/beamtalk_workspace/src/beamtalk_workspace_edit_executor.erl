@@ -70,10 +70,13 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, run/2, key/1, queued/0]).
+-export([start_link/0, run/2, key/1, queued/0, edits/0, next_edit/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
--export_type([edit/0, edit_ctx/0, wait/0]).
+-export_type([edit/0, edit_ctx/0, wait/0, edits/0]).
+
+%% How many edits an executor has started; `none` without one.
+-type edits() :: {Executor :: pid(), non_neg_integer()} | none.
 
 -type wait() :: infinity | {deadline, pos_integer()} | no_wait.
 -type edit() :: #{
@@ -111,6 +114,8 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 
 -record(state, {
     queue = queue:new() :: queue:queue(#entry{}),
+    %% The edits started so far.
+    started = 0 :: non_neg_integer(),
     %% The edit running: its wrapper, the wrapper's monitor, and the entry to answer
     %% if the wrapper is killed.
     %% `#lost{}`: the process that recovers.
@@ -187,6 +192,23 @@ queued() ->
     catch
         exit:_ -> []
     end.
+
+-doc """
+The edits that have started. With the same answer twice, asked from inside an edit, no other edit
+ran in between: whoever counts its own knows whether somebody else changed something.
+""".
+-spec edits() -> edits().
+edits() ->
+    try
+        gen_server:call(?MODULE, edits)
+    catch
+        exit:_ -> none
+    end.
+
+-doc "What `edits/0` answers in the next edit.".
+-spec next_edit(edits()) -> edits().
+next_edit(none) -> none;
+next_edit({Executor, Started}) -> {Executor, Started + 1}.
 
 %%% Submitter side
 
@@ -298,6 +320,8 @@ handle_call({submit, Job, #{wait := Wait} = Ctx}, {Submitter, _}, State) ->
     end;
 handle_call(queued, _From, #state{queue = Queue} = State) ->
     {reply, [S || #entry{submitter = S} <- queue:to_list(Queue)], State};
+handle_call(edits, _From, #state{started = Started} = State) ->
+    {reply, {self(), Started}, State};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
@@ -386,7 +410,11 @@ start_next(#state{queue = Queue} = State) ->
                 true ->
                     case start_wrapper(Entry) of
                         {ok, {Wrapper, WMon}} ->
-                            State#state{queue = Rest, running = {Wrapper, WMon, Entry}};
+                            State#state{
+                                queue = Rest,
+                                running = {Wrapper, WMon, Entry},
+                                started = State#state.started + 1
+                            };
                         system_limit ->
                             start_next(State#state{queue = Rest})
                     end

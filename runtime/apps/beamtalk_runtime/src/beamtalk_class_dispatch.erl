@@ -71,7 +71,6 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     raise_undefined_class/1,
     require_class_of_package/3,
     no_class_hint/2,
-    process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
     raised_reply/3,
@@ -117,8 +116,8 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 %% One flat tuple: the memo hit copies it out of ETS on every send.
 -type memo_owner() ::
     {owner, class_name(), atom(), module(), class_name(), module(), atom(), atom()}.
-%% `decline`: a class method defines the selector but it is process-bound (ADR
-%% 0142 §1 rule 3), or the class is unknown or unready: see
+%% `decline`: a `new` or `new:` that no user's method answers or that an abstract class
+%% refuses (`method_verdict/4`), or the class is unknown or unready: see
 %% `class_send_dispatch/5`.
 %% `{test_run, ClassName}`: a run selector `TestCase` defines, answered by
 %% `beamtalk_class_dispatch_caller:run_tests/4` and never by its body.
@@ -218,18 +217,19 @@ supervisor_start_target(ClassName) ->
 class_send_plain(ClassName, 'new', [], Timeout) ->
     %% an eligible Value builds in the caller via a direct
     %% `Module:new()` call — the same call `handle_new_compiled` would make,
-    %% minus the checks. Anything ineligible goes to `instantiate/4`.
+    %% minus the checks. A constructor that a user wrote runs like every other class
+    %% method (`in_caller_or/5`), and anything else goes to `instantiate/4`.
     case lookup_direct_constructor(ClassName, 'new', []) of
-        {ok, Module} -> erlang:apply(Module, new, []);
-        error -> instantiate(ClassName, 'new', [], Timeout)
+        {ok, Module} ->
+            erlang:apply(Module, new, []);
+        error ->
+            in_caller_or(ClassName, 'new', [], Timeout, fun() ->
+                instantiate(ClassName, 'new', [], Timeout)
+            end)
     end;
 class_send_plain(ClassName, 'new:', [Arg], Timeout) ->
     %% same for `new:` with a map argument, via `Module:new/1`. A non-map
     %% argument never builds directly (see `lookup_direct_constructor/3`).
-    %% BT-4475: either way, a class whose own explicit class-side `new:` codegen
-    %% leaves out of its published process-bound selectors runs that class
-    %% method behind the same guard as every other class method.
-    %% Anything else goes to `instantiate/4`.
     case lookup_direct_constructor(ClassName, 'new:', [Arg]) of
         {ok, Module} ->
             erlang:apply(Module, new, [Arg]);
@@ -258,9 +258,8 @@ class_send_plain(ClassName, 'spawnWith:', [Map], Timeout) ->
 %% xref-visible definition of dynamic-dispatch behaviour, not the code path
 %% an external `Counter spawn` actually runs today.
 class_send_plain(ClassName, Selector, Args, Timeout) ->
-    %% ADR 0142 §2 (BT-4300), ADR 0153 §5: a class method sent a selector
-    %% that is not process-bound runs in the caller, an ADR 0084 runtime fun
-    %% included (BT-5161).
+    %% ADR 0142 §2 (BT-4300), ADR 0153 §5: a class method runs in the caller,
+    %% an ADR 0084 runtime fun included (BT-5161).
     in_caller_or(ClassName, Selector, Args, Timeout, dispatch).
 
 %% `new` and `new:` when no direct call answers them.
@@ -360,9 +359,8 @@ ADR 0142 §1-§2 (BT-4300): may the caller run `Selector` sent to the class
 DefiningModule, FunName}` when all of these hold, else `decline` (take
 `class_send_dispatch/5`):
 
-- `class_method_owner/2` (memoised) resolves the defining class: the
-  selector is not process-bound (the generated list, ADR 0153 §5) and a class
-  method answers it;
+- `class_method_owner/2` (memoised) resolves the defining class: a class
+  method answers the selector;
 - the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`);
 - it is not the start of a supervisor, which `class_object_send/4` answers.
 
@@ -420,12 +418,10 @@ the class's methods from its published selector list, which includes ADR 0084
 runtime funs, so a runtime fun at an ancestor counts as that ancestor's method
 (and is applied from the fun store by `apply_class_method_body/7`).
 
-`decline` is memoised too (process-bound selector, no class method in the
-chain or a fact unpublished): the next metadata
-write flushes it. A class with no metadata row is never memoised. Every input is a class-metadata row field whose
-writers invalidate the cache after the write lands: `publish/3` and `publish_update/2` (selectors, superclass,
-module, process-bound selectors).
-
+`decline` is memoised too (a `new` that no user's method answers or that is sent to an
+abstract class, or a fact unpublished): the next metadata write flushes it. A class with no
+metadata row is never memoised. Every input is a class-metadata row field whose writers invalidate the cache after the write lands: `publish/3` and `publish_update/2` (selectors, superclass,
+module, whether it is abstract, what its constructors are).
 """.
 -spec class_method_owner(class_name(), selector()) -> verdict().
 class_method_owner(ClassName, Selector) ->
@@ -447,95 +443,28 @@ raise_class_loading(ClassName, Selector, Timeout) ->
 -spec compute_class_method_owner(class_name(), selector()) ->
     {cache | nocache, verdict()}.
 compute_class_method_owner(ClassName, Selector) ->
-    case process_bound_selectors(ClassName) of
-        {ok, ProcessBound} ->
-            {cache, derive_class_method_owner(ClassName, Selector, ProcessBound)};
-        unknown ->
-            %% No generated list: every selector is process-bound (ADR 0142
-            %% §1 rule 3). Cached only while the class has a row, whose later
-            %% publication of the list flushes it.
-            case beamtalk_class_metadata:lookup_methods(ClassName) of
-                {ok, _, _} -> {cache, derive_class_method_owner(ClassName, Selector, all)};
-                not_found -> {nocache, decline}
-            end
+    %% Remembered only for a class that is there: its row's next write flushes it.
+    case beamtalk_class_metadata:is_published(ClassName) of
+        true -> {cache, derive_class_method_owner(ClassName, Selector)};
+        false -> {nocache, decline}
     end.
 
--doc """
-The process-bound selector list (ADR 0142 §1 rule 3) a class's sends are
-routed by. A compiled class publishes its own generated list. A module-less
-class (`beamtalk_class_metadata:is_module_less/1`: built at run time by
-`ClassBuilder`) has no generated module and so no list of its own: it answers with
-the union of the lists its ancestors published, so its ADR 0084 runtime funs
-run in the caller like any other class method (ADR 0153 §5, BT-5161). The
-union, not the nearest ancestor's list: a list may leave out a selector only
-for its own class (BT-4475's own-class `new:` exemption is not inherited), so
-any ancestor naming a selector keeps it process-bound. `unknown` when no
-ancestor published one. A class with a module that published nothing (one
-compiled before the list existed) stays `unknown`. Reads metadata rows only;
-every row write flushes the memo built from it (`beamtalk_class_derived_cache`
-invalidates globally, so an ancestor's write is seen).
-""".
--spec process_bound_selectors(class_name()) -> {ok, [selector()]} | unknown.
-process_bound_selectors(ClassName) ->
-    case beamtalk_class_metadata:lookup_process_bound_selectors(ClassName) of
-        {ok, _} = Found ->
-            Found;
-        unknown ->
-            case beamtalk_class_metadata:is_module_less(ClassName) of
-                true -> ancestors_process_bound_selectors(ClassName, [ClassName], []);
-                false -> unknown
-            end
-    end.
-
-%% The union of the process-bound lists `ClassName`'s ancestors published
-%% (see `process_bound_selectors/1`), `unknown` when none did. `Seen` guards
-%% the walk against a malformed (cyclic) chain.
--spec ancestors_process_bound_selectors(class_name(), [class_name()], [[selector()]]) ->
-    {ok, [selector()]} | unknown.
-ancestors_process_bound_selectors(ClassName, Seen, Acc) ->
-    case beamtalk_class_metadata:lookup_superclass(ClassName) of
-        {ok, Superclass} when is_atom(Superclass), Superclass =/= none ->
-            case lists:member(Superclass, Seen) of
-                true ->
-                    union_or_unknown(Acc);
-                false ->
-                    Acc1 =
-                        case beamtalk_class_metadata:lookup_process_bound_selectors(Superclass) of
-                            {ok, Selectors} -> [Selectors | Acc];
-                            unknown -> Acc
-                        end,
-                    ancestors_process_bound_selectors(Superclass, [Superclass | Seen], Acc1)
-            end;
-        _ ->
-            union_or_unknown(Acc)
-    end.
-
--spec union_or_unknown([[selector()]]) -> {ok, [selector()]} | unknown.
-union_or_unknown([]) -> unknown;
-union_or_unknown(Lists) -> {ok, lists:usort(lists:append(Lists))}.
-
--spec derive_class_method_owner(class_name(), selector(), [selector()] | all) ->
-    verdict().
-derive_class_method_owner(ClassName, Selector, ProcessBound) ->
+-spec derive_class_method_owner(class_name(), selector()) -> verdict().
+derive_class_method_owner(ClassName, Selector) ->
     %% One walk answers every verdict (BT-6237): who defines the selector,
     %% then whether that definer's method may run in the caller.
     case find_class_side_method_from_class(Selector, ClassName) of
         {method, 'TestCase' = DefiningClass, DefiningModule} ->
             case is_test_execution_selector(Selector) of
-                %% Before the list is asked: a class an older build compiled still
-                %% names the run selectors in its own.
-                true ->
-                    {test_run, ClassName};
-                false ->
-                    method_verdict(
-                        ClassName, Selector, ProcessBound, DefiningClass, DefiningModule
-                    )
+                true -> {test_run, ClassName};
+                false -> method_verdict(ClassName, Selector, DefiningClass, DefiningModule)
             end;
         {method, 'Actor', _} when Selector =:= 'spawnAs:'; Selector =:= 'spawnWith:as:' ->
-            %% Not asked of the list either, for the same reason.
             {named_spawn, ClassName};
         {method, DefiningClass, DefiningModule} ->
-            method_verdict(ClassName, Selector, ProcessBound, DefiningClass, DefiningModule);
+            method_verdict(ClassName, Selector, DefiningClass, DefiningModule);
+        not_found when Selector =:= new; Selector =:= 'new:' ->
+            decline;
         not_found ->
             %% No class in the chain defines it: only the `Class` chain answers
             %% (BT-4073). A class with no metadata row yet is still registering, so
@@ -546,13 +475,22 @@ derive_class_method_owner(ClassName, Selector, ProcessBound) ->
             end
     end.
 
--spec method_verdict(class_name(), selector(), [selector()] | all, class_name(), module()) ->
-    verdict().
-method_verdict(ClassName, Selector, ProcessBound, DefiningClass, DefiningModule) ->
-    case ProcessBound =:= all orelse lists:member(Selector, ProcessBound) of
-        true -> decline;
-        false -> owner_of(ClassName, DefiningClass, DefiningModule, Selector)
-    end.
+%% `new` and `new:` have an answer of their own: an abstract class refuses them, and unless the
+%% look-up ends at a user's method the class's module builds the instance
+%% (`beamtalk_class_constructor:run/3`). Both are declined.
+-spec method_verdict(class_name(), selector(), class_name(), module()) -> verdict().
+method_verdict(ClassName, Selector, DefiningClass, DefiningModule) when
+    Selector =:= new; Selector =:= 'new:'
+->
+    maybe
+        {ok, false} ?= beamtalk_class_metadata:lookup_is_abstract(ClassName),
+        user ?= constructor_answer(ClassName, Selector),
+        owner_of(ClassName, DefiningClass, DefiningModule, Selector)
+    else
+        _ -> decline
+    end;
+method_verdict(ClassName, Selector, DefiningClass, DefiningModule) ->
+    owner_of(ClassName, DefiningClass, DefiningModule, Selector).
 
 -spec owner_of(class_name(), class_name(), module(), selector()) -> verdict().
 owner_of(ClassName, DefiningClass, DefiningModule, Selector) ->
@@ -569,8 +507,7 @@ Resolve a dynamic `new`/`new:` send to a direct module call, if eligible.
 
 ADR 0170 §2: eligible when the class is not abstract and the look-up of the selector
 (`constructor_answer/2`) ends at no user's method, or, for `new`, at the class's own compiled
-`class new` that the compiler proved may run in the caller (the `new` entry of the
-`direct_constructors` that the module publishes). Per send,
+`class new`, which its module's `new/0` calls. Per send,
 `beamtalk_class_shadow_flags:direct_call_ok/2` must hold (the class has no ADR 0084 runtime
 fun; BT-4409) and the module must export `new` at the right arity (`new/0` for `new`, `new/1`
 for `new:` with a map argument). A non-map `new:` argument is never eligible: the constructor
@@ -647,11 +584,7 @@ direct_constructor_owner_of(ClassName, Selector) ->
 
 -spec builds_directly(selector(), class_name()) -> boolean().
 builds_directly(new, ClassName) ->
-    case constructor_answer(ClassName, new) of
-        allocator -> true;
-        own -> beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) =/= error;
-        user -> false
-    end;
+    constructor_answer(ClassName, new) =/= user;
 builds_directly('new:', ClassName) ->
     %% The generated `new/1` merges into what `new/0` answers. For a class with a `class new`
     %% of its own that need not be a map (`Reference`). One that it inherits is not in its `new/0`.
@@ -1029,9 +962,8 @@ class_send_dispatch(ClassName, Selector, Args, Timeout, {named_spawn, _}) ->
 class_send_dispatch(ClassName, Selector, Args, Timeout, _Verdict) ->
     settled_send(ClassName, Selector, Args, Timeout).
 
-%% A send that the memo did not settle: no class has the name, its module is still loading, the
-%% runtime is not up, or the class publishes the selector as process-bound. A class method runs
-%% here once its module's code is loaded.
+%% A send that the memo did not settle: no class has the name, or the runtime is
+%% not up. A class method runs here once its module's code is loaded.
 -spec settled_send(class_name(), selector(), list(), call_timeout()) -> term().
 settled_send(ClassName, Selector, Args, Timeout) ->
     case class_method_owner(ClassName, Selector) of
@@ -1067,8 +999,7 @@ class_chain_send(ClassName, Selector, Args) ->
                 {ok, _Owner, _Module} ->
                     %% BT-5270: the class (or a superclass's class side) defines
                     %% `class doesNotUnderstand:args:`; the unknown message goes
-                    %% there, as an instance-side unknown message does. Not
-                    %% process-bound, so it runs in the caller like any class method.
+                    %% there, as an instance-side unknown message does.
                     class_object_send(
                         ClassName, 'doesNotUnderstand:args:', [Selector, Args], default
                     );

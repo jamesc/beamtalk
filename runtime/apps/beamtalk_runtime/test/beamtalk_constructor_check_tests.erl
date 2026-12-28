@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-The development check of a constructor that runs in the caller (ADR 0167 §4). The classes are
+The development check of a constructor (ADR 0167 §4). The classes are
 compiled by `beamtalk build` without `--optimize`, so these tests cover the generated code too.
 """.
 
@@ -99,7 +99,7 @@ check_test_() ->
                 end)
             )
         end},
-        {"a proven constructor that leaves a table is caught, however it is sent", fun() ->
+        {"a constructor that leaves a table is caught, however it is sent", fun() ->
             Items = send('CheckedItems', new, []),
             [
                 ?assertMatch([{?CLASS, 'new:', [table], _}], warnings(Send))

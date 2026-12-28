@@ -1451,7 +1451,7 @@ bt4808_delete_without_a_row_drops_the_dependents_test() ->
     ?assertNot(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
     ?assertNot(lists:member(Name, beamtalk_class_metadata:match_subclasses('Object'))).
 
-%% A rename copies the process-bound selector list (and the rest) from the old name. A class
+%% A rename copies what the class's `new:` is (and the rest) from the old name. A class
 %% defined under the old name while the rename runs must not supply them. The rename is held
 %% at `publish_class`; the define waits for it.
 bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
@@ -1459,7 +1459,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     New = 'BT4808RenameNew',
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
     Old = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [ping]}),
+    ok = beamtalk_test_class_row:put_facts(Old, #{defines_user_class_new1 => true}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
@@ -1489,10 +1489,10 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
         ?awaitMessage({bt4808_renamed, Result}),
         ?assertEqual({ok, New}, Result),
         ?awaitMessage({bt4808_defined, Old}),
-        ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [make]}),
-        ?assertEqual({ok, [ping]}, beamtalk_class_metadata:lookup_process_bound_selectors(New)),
+        ok = beamtalk_test_class_row:put_facts(Old, #{defines_user_class_new1 => false}),
+        ?assertEqual(true, beamtalk_class_metadata:lookup_defines_user_class_new1(New)),
         %% And the same-name class keeps its own fact.
-        ?assertEqual({ok, [make]}, beamtalk_class_metadata:lookup_process_bound_selectors(Old)),
+        ?assertEqual(false, beamtalk_class_metadata:lookup_defines_user_class_new1(Old)),
         lists:foreach(fun beamtalk_test_class:stop/1, [Old, New])
     after
         meck:unload(beamtalk_class_publish),

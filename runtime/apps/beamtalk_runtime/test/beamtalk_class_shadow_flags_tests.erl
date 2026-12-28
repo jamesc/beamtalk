@@ -185,8 +185,6 @@ shadow_flag_test_() ->
     testNotExported => #{arity => 0}
 }).
 
--define(STATIC_META, #{process_bound_class_selectors => [new, spawn]}).
-
 %% A watched class (the registrar has the class monitor watch its process).
 %% A compiled class's module is loaded before its class exists (it
 %% registers from `on_load`); load the helper the same way, since
@@ -197,7 +195,7 @@ start_static_class(Name, Superclass) ->
         superclass => Superclass,
         module => ?HELPER,
         class_methods => ?STATIC_METHODS,
-        meta => ?STATIC_META
+        meta => #{}
     }).
 
 stop_static_class(Name) ->
@@ -209,7 +207,7 @@ start_class_on(Name, Superclass, Module) ->
         superclass => Superclass,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
-        meta => ?STATIC_META
+        meta => #{}
     }),
     Class.
 
@@ -231,7 +229,7 @@ start_raise_class(Name, Module, CallerSafe) ->
         superclass => none,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
-        meta => maps:put(caller_safe_class_primitives, CallerSafe, ?STATIC_META)
+        meta => #{caller_safe_class_primitives => CallerSafe}
     }),
     Class.
 
@@ -248,7 +246,7 @@ load_constant_module(Module, Constants) ->
     ).
 
 %% The class meta a registration of a constant module publishes (BT-4363).
-constant_meta(Constants) -> maps:put(constant_class_methods, Constants, ?STATIC_META).
+constant_meta(Constants) -> #{constant_class_methods => Constants}.
 
 %% A class on `Module` whose registration publishes `Constants` (BT-4363).
 start_constant_class(Name, Module, Constants) ->
@@ -452,7 +450,7 @@ start_inheriting_class(Name, Superclass) ->
         superclass => Superclass,
         module => ?HELPER,
         class_methods => #{},
-        meta => ?STATIC_META
+        meta => #{}
     }),
     Class.
 
@@ -739,7 +737,7 @@ static_call_target_test_() ->
                             S => #{arity => 0}
                          || S <- [supervise, 'spawnAs:', 'spawnWith:as:', testSelf]
                         },
-                    meta => ?STATIC_META
+                    meta => #{}
                 })
             end,
             Sup = Start('Bt6690Sup', 'Supervisor'),
@@ -841,7 +839,7 @@ static_call_target_test_() ->
                     #{block => fun(_ClassSelf) -> extra end, arity => 1},
                     ?STATIC_METHODS
                 ),
-                meta => ?STATIC_META
+                meta => #{}
             }),
             Leaf = start_inheriting_class('Bt4438FunLeaf', 'Bt4438FunRoot'),
             try
@@ -888,7 +886,7 @@ static_call_target_test_() ->
                     #{block => fun(_ClassSelf) -> from_builder end, arity => 1},
                     ?STATIC_METHODS
                 ),
-                meta => ?STATIC_META
+                meta => #{}
             }),
             try
                 ?assertEqual(
@@ -1106,7 +1104,7 @@ static_call_target_test_() ->
                         " beamtalk_class_shadow_flags:static_call_target(~p, ~p, dropped, 1),"
                         " erlang:function_exported(~p, class_dropped, 1)}),~n"
                         "    ok.~n",
-                        [Name, Module, ?STATIC_META, Probe, Dropped, Dropped, Name, Module]
+                        [Name, Module, #{}, Probe, Dropped, Dropped, Name, Module]
                     )
                 ),
                 ok = load_module_binary(Module, V1),
@@ -1114,7 +1112,7 @@ static_call_target_test_() ->
                     superclass => none,
                     module => Module,
                     class_methods => #{kept => #{arity => 0}, dropped => #{arity => 0}},
-                    meta => ?STATIC_META
+                    meta => #{}
                 }),
                 try
                     ?assertEqual(kept_v1, static_send(Kept, Name, kept)),

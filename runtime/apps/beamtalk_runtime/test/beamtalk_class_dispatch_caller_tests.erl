@@ -64,9 +64,7 @@ caller_selectors_test_() ->
             ?assertMatch(
                 {value, Pid, {all, 2, Pid}}, sender_and_value('TestRunner', 'runAll:', [2])
             )
-        end},
-        {"a class whose published list still names the selectors", fun older_build/0},
-        {"spawnAs: of a class whose published list still names it", fun older_build_named/0}
+        end}
     ]}.
 
 spawns(ClassName, Selector, Args, Value) ->
@@ -88,34 +86,6 @@ assert_summary(Expected, Selector, Args) ->
 
 runs(Selector, Args, Total) ->
     ?assertMatch({value, #{total := Total}}, value_of('TestRunner', Selector, Args)).
-
-%% A class an older build compiled publishes the list it was built with.
-older_build() ->
-    {ok, Current} = beamtalk_class_metadata:lookup_process_bound_selectors('BifFallbackTestCase'),
-    Older =
-        Current ++ [spawn, 'spawnWith:', runAll, 'runAll:', 'run:', 'run:replay:', 'run:method:'],
-    ok = beamtalk_test_class_row:put_facts('BifFallbackTestCase', #{
-        process_bound_selectors => Older
-    }),
-    try
-        assert_summary(<<"1 tests, 1 passed">>, 'run:', [testPasses])
-    after
-        ok = beamtalk_test_class_row:put_facts('BifFallbackTestCase', #{
-            process_bound_selectors => Current
-        })
-    end.
-
-older_build_named() ->
-    {ok, Current} = beamtalk_class_metadata:lookup_process_bound_selectors('Counter'),
-    ok = beamtalk_test_class_row:put_facts('Counter', #{
-        process_bound_selectors => Current ++ ['spawnAs:', 'spawnWith:as:', supervise]
-    }),
-    try
-        spawns_named('spawnAs:', [], [], 0),
-        spawns_named('spawnWith:as:', [#{value => 10}], [], 10)
-    after
-        ok = beamtalk_test_class_row:put_facts('Counter', #{process_bound_selectors => Current})
-    end.
 
 %%% ============================================================================
 %%% native: actors

@@ -222,19 +222,17 @@ class_on_load() ->
 module_load() ->
     %% A class whose module is not loaded: each send waits for the load in a helper.
     Setup = fun() ->
-        class("Bt6884Lazy", #{module => bt6884_no_such_module}, #{
-            foo => #{block => fun(_Self) -> foo end, arity => 0}
-        })
+        class("Bt6884Lazy", #{module => bt6884_no_such_module}, #{})
     end,
     Send = fun({_Name, Class}) ->
-        beamtalk_class_dispatch:class_send(Class, foo, [], 2000)
+        beamtalk_class_dispatch:class_send(Class, new, [], 2000)
     end,
     {{Name, _Class} = Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
     ?assertBtErrorMatch(
         #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
     ),
     ?assert(beamtalk_class_registry:class_exists(Name)),
-    ?assertEqual(foo, Send(Receiver)),
+    ?assertMatch(#{?BT_CLASS_TAG_KEY := Name}, Send(Receiver)),
     ok.
 
 child_start() ->

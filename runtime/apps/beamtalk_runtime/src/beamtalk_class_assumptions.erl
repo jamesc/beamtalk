@@ -69,13 +69,13 @@ worst that changes a guard for a fact that nobody relies on any more.
     | {class_side, Class :: atom(), Selector :: atom(), module(), Fun :: atom()}
     | {getter, Class :: atom(), Selector :: atom()}.
 %% The class side of a class as its row will say. `selectors` has the ones of `funs` too. A class
-%% without a list of the `process_bound` ones (`undefined`) runs none in the caller.
+%% that `is_abstract` refuses `new` and `new:`, whoever defines them.
 -type class_side() :: #{
     module := module() | undefined,
     superclass := atom(),
     selectors := [atom()],
     funs := [atom()],
-    process_bound := [atom()] | undefined
+    is_abstract := boolean() | undefined
 }.
 
 -doc """
@@ -287,12 +287,13 @@ classes below it that inherit the method.
 -spec class_side_changes(atom(), class_side() | gone) -> ok.
 class_side_changes(Class, gone) ->
     walk_class_side(Class, nobody, [], #{});
-class_side_changes(Class, #{superclass := Superclass, process_bound := Bound} = Next) ->
-    %% Of `Class` alone: a class below has its own list.
+class_side_changes(Class, #{superclass := Superclass, is_abstract := IsAbstract} = Next) ->
+    %% Of `Class` alone: a class below may be concrete.
     lists:foreach(
         fun({_, {Selector, Module, Fun}}) ->
-            (Bound =:= undefined orelse lists:member(Selector, Bound)) andalso
-                broken({class_side, Class, Selector, Module, Fun}, process_bound)
+            IsAbstract =/= false andalso
+                (Selector =:= new orelse Selector =:= 'new:') andalso
+                broken({class_side, Class, Selector, Module, Fun}, abstract)
         end,
         rows({class_side, Class})
     ),

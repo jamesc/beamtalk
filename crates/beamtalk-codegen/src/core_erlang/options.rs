@@ -222,7 +222,8 @@ impl CodegenOptions {
     }
 
     /// The classes that this module is compiled against before the runtime has that version of
-    /// them, while the files of a project load are loaded one by one (BT-7240). The module looks
+    /// them, while the files of a project load are loaded one by one (BT-7240). When they are compiled
+    /// before the first is loaded, the ones that come sooner count as loaded (BT-7297). The module looks
     /// facts about them up when it runs: relied on, they would differ from what is loaded, and the
     /// class's guard would change for every caller and for good (BT-7120).
     #[must_use]

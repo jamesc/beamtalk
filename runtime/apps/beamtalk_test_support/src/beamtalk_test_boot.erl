@@ -51,6 +51,7 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     ensure_server/3,
     stop_server/1,
     with_app_env/4,
+    while_not_ready/1,
     skip_if_runtime_supervised/2,
     load_runtime_modules/0,
     workspace/1,
@@ -498,6 +499,21 @@ with_app_env(App, Key, Value, Fun) when is_function(Fun, 0) ->
             {ok, Prev} -> ok = application:set_env(App, Key, Prev);
             undefined -> ok = application:unset_env(App, Key)
         end
+    end.
+
+-doc """
+Run `Fun` as before the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`), then put
+that back. A class send uses no remembered owner of its method then, so it takes the other route
+to it.
+""".
+-spec while_not_ready(fun(() -> T)) -> T.
+while_not_ready(Fun) when is_function(Fun, 0) ->
+    Ready = beamtalk_class_shadow_flags:is_ready(),
+    _ = persistent_term:erase(beamtalk_class_shadow_ready),
+    try
+        Fun()
+    after
+        Ready andalso beamtalk_class_shadow_flags:mark_ready()
     end.
 
 -doc """

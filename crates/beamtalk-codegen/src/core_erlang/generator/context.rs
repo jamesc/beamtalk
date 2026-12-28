@@ -61,16 +61,14 @@ pub(in crate::core_erlang) struct DirectCallClassInfo {
     /// The compiled Erlang module name (e.g., `bt@stdlib@tracing`).
     pub module_name: EcoString,
     /// Set of selector names eligible for direct call (e.g., `{"setContext:", "context", ...}`).
-    /// Excludes `startLink`-family selectors; user methods must be `class
-    /// sealed`. Synthesized keyword constructors join unconditionally:
-    /// their body ignores `ClassSelf`. Never contains `new`/`new:`.
+    /// Synthesized keyword constructors join unconditionally:
+    /// their body ignores `ClassSelf`. Never contains `new`, and `new:` only
+    /// where a user wrote it.
     pub selectors: std::collections::HashSet<String>,
     /// `Class new` builds via a direct `Module:'new'()` call.
     pub direct_new0: bool,
-    /// `Class new: map` builds via a direct `Module:'new'(Map)` call.
-    /// Consulted for `__beamtalk_meta` baking (dynamic sends);
-    /// static sends keep the `class_send` fallback so the chain verdict
-    /// stays single-sourced in the baked metadata.
+    /// `Class new: map` builds via a direct `Module:'new'(Map)` call of the
+    /// generated constructor.
     pub direct_new1: bool,
 }
 
@@ -88,9 +86,6 @@ pub(in crate::core_erlang) struct DirectCallTable {
     entries: std::cell::RefCell<
         std::collections::HashMap<String, Option<std::rc::Rc<DirectCallClassInfo>>>,
     >,
-    /// Classes compiled here whose own explicit class-side `new` builds in the
-    /// caller (BT-4464), applied on top of the computed entry.
-    explicit_new0: std::collections::HashSet<String>,
     /// Whether a miss is computed from `class_hierarchy` (module codegen).
     lazy: bool,
 }
@@ -127,18 +122,8 @@ impl DirectCallTable {
             .insert(class_name, Some(std::rc::Rc::new(info)));
     }
 
-    /// Marks `class_name`'s own explicit class-side `new` as building in the caller.
-    pub(in crate::core_erlang) fn mark_explicit_new0(&mut self, class_name: String) {
-        self.entries.get_mut().remove(&class_name);
-        self.explicit_new0.insert(class_name);
-    }
-
     pub(in crate::core_erlang) fn is_lazy(&self) -> bool {
         self.lazy
-    }
-
-    pub(in crate::core_erlang) fn is_explicit_new0(&self, class_name: &str) -> bool {
-        self.explicit_new0.contains(class_name)
     }
 
     /// `None`: not asked yet. `Some(None)`: asked, and not eligible.

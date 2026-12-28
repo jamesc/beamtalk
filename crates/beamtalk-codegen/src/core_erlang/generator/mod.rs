@@ -436,13 +436,6 @@ pub struct CoreErlangGenerator {
     /// `set_supervisor_classes_from_hierarchy`; module codegen asks
     /// `class_hierarchy` instead.
     pub(in crate::core_erlang) supervisor_classes: std::collections::HashSet<String>,
-    /// the class being compiled's own directly-callable
-    /// constructors (`new` and/or `new:`, in that order) — a view of
-    /// `direct_call_eligible`, baked into `__beamtalk_meta/0` as
-    /// `direct_constructors` for dynamic sends. Keyword constructors are
-    /// ordinary class methods there (the in-caller path of ADR 0142 runs
-    /// them); `new`/`new:` need arity-specific handling, hence the key.
-    pub(in crate::core_erlang) own_direct_constructors: Vec<String>,
     /// BT-3916: the class being compiled's instance-side methods that are
     /// provisions of a *stdlib* protocol (`uses: Enumerable`), sorted, baked
     /// into `__beamtalk_meta/0` as `stdlib_trait_methods`. `uses:` flattens a
@@ -458,11 +451,6 @@ pub struct CoreErlangGenerator {
     /// the stdlib (BT-3951). Baked into `__beamtalk_meta/0` as
     /// `overrides_species_construction`.
     pub(in crate::core_erlang) own_overrides_species_construction: bool,
-    /// The constructors of the class being compiled that run in the caller
-    /// (`ClassHierarchy::in_caller_constructors_of`; BT-4475, ADR 0167 §4),
-    /// baked into `__beamtalk_meta/0` by leaving them out of
-    /// `process_bound_class_selectors`.
-    pub(in crate::core_erlang) own_in_caller_constructors: Vec<ecow::EcoString>,
     /// Whether to emit the check of `constructor_check.rs` (ADR 0167 §4).
     pub(in crate::core_erlang) constructor_check: bool,
     /// REPL-specific codegen state. `Some` when in REPL mode.
@@ -775,11 +763,9 @@ impl CoreErlangGenerator {
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),
             supervisor_classes: std::collections::HashSet::new(),
-            own_direct_constructors: Vec::new(),
             own_stdlib_trait_methods: Vec::new(),
             own_overrides_collection_selector: false,
             own_overrides_species_construction: false,
-            own_in_caller_constructors: Vec::new(),
             constructor_check: false,
             repl_context: Some(ReplContext::new()),
             class_context: Some(ClassContext::new()),
