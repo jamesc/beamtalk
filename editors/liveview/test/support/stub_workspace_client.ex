@@ -606,7 +606,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings, mirroring `change_history/0`'s `{:ok, list}` contract.
-  def reload_findings, do: {:ok, get(:reload_findings) || []}
+  def reload_findings do
+    if get(:fail_lists), do: {:error, :timeout}, else: {:ok, get(:reload_findings) || []}
+  end
 
   @doc """
   Test helper: seed the reload-findings panel with `findings` (already in
@@ -772,7 +774,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: `browse_method_source/3` fails, as when the class does not answer."
   def fail_method_source(fail?), do: update(:fail_method_source, fn _ -> fail? end)
 
-  @doc "Test helper: the type aliases, Erlang modules and conforming classes can't be read."
+  @doc "Test helper: the lists that stand beside the classes and changes can't be read."
   def fail_lists(fail?), do: update(:fail_lists, fn _ -> fail? end)
 
   defp unless_failing(reply), do: if(get(:fail_lists), do: {:badrpc, :timeout}, else: reply)
@@ -1750,7 +1752,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
      }}
   end
 
-  def callers_of_native_module(_module), do: {:value, %{"sites" => []}}
+  def callers_of_native_module(_module), do: unless_failing({:value, %{"sites" => []}})
 
   def symbol_index(_scope), do: {:value, %{"classes" => get(:symbols) || []}}
 

@@ -3030,6 +3030,19 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list .trouble")
       refute has_element?(view, ".list", "None.")
 
+      view |> form("#class-filter", q: "restart") |> render_change()
+      assert has_element?(view, ".list .trouble")
+      refute has_element?(view, ".list", "Nothing matches.")
+      view |> form("#class-filter", q: "") |> render_change()
+      view |> element("#find-open") |> render_click()
+      view |> form("#find-form", q: "restart") |> render_change()
+      assert has_element?(view, "#find .trouble")
+      refute has_element?(view, "#find", "Nothing matches.")
+      assert conn |> open("/next/changes") |> has_element?("#behind .trouble")
+
+      module = open(conn, "/next/module/beamtalk_http_client")
+      assert has_element?(module, ".own .trouble")
+
       Stub.fail_lists(false)
       view |> form("#class-filter", q: "restart") |> render_change()
       assert has_element?(view, ".list .item", "RestartStrategy")

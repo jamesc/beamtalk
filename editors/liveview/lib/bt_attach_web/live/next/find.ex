@@ -17,7 +17,8 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   @shown 12
 
-  def init_assigns, do: %{finding: false, find_index: [], find_query: "", hits: []}
+  def init_assigns,
+    do: %{finding: false, find_index: [], find_query: "", find_error: nil, hits: []}
 
   @doc "Open the search. The index is read now, so a class made a moment ago is in it."
   def open(socket) do
@@ -27,13 +28,19 @@ defmodule BtAttachWeb.Live.Next.Find do
       for row <- Code.other_rows(socket.assigns.others),
           do: %{label: row.name, note: row.kind, to: row.to}
 
-    index =
+    {index, error} =
       case Facade.dispatch(:symbols, %{scope: "all"}, RequestContext.build(socket)) do
-        {:value, %{"classes" => classes}} when is_list(classes) -> index(classes)
-        _ -> []
+        {:value, %{"classes" => classes}} when is_list(classes) -> {index(classes), nil}
+        other -> {[], Code.error_text(other)}
       end
 
-    assign(socket, finding: true, find_index: index ++ others, find_query: "", hits: [])
+    assign(socket,
+      finding: true,
+      find_index: index ++ others,
+      find_query: "",
+      find_error: error || Code.others_error(socket.assigns.others),
+      hits: []
+    )
   end
 
   def close(socket), do: assign(socket, init_assigns())

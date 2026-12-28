@@ -87,13 +87,16 @@ defmodule BtAttachWeb.Live.Next.Native do
     file =
       case source do
         {:ok, source} ->
+          {callers, callers_error} = callers(source.module, ctx)
+
           %{
             class: class,
             module: source.module,
             path: source.path,
             lines: source.text && lines(source.text),
             marked: source.function && source.function.from..source.function.to,
-            callers: callers(source.module, ctx),
+            callers: callers,
+            callers_error: callers_error,
             error: nil
           }
 
@@ -105,6 +108,7 @@ defmodule BtAttachWeb.Live.Next.Native do
             lines: nil,
             marked: nil,
             callers: [],
+            callers_error: nil,
             error: message
           }
       end
@@ -112,8 +116,13 @@ defmodule BtAttachWeb.Live.Next.Native do
     assign(socket, erlang: file, alias: nil, page: nil, method: nil, uses: nil)
   end
 
-  defp callers(module, ctx),
-    do: Code.sites(Facade.dispatch(:callers_of_native_module, %{module: module}, ctx))
+  # `{sites, error}`, so that a module whose callers could not be read is not one without.
+  defp callers(module, ctx) do
+    case Facade.dispatch(:callers_of_native_module, %{module: module}, ctx) do
+      {:value, _sites} = reply -> {Code.sites(reply), nil}
+      other -> {[], Code.error_text(other)}
+    end
+  end
 
   @doc "The names of the Erlang modules of every loaded package, as `Code.groups/5` lists them."
   def listed(ctx) do

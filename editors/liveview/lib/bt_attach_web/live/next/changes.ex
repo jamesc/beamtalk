@@ -38,6 +38,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       changes_error: nil,
       # Callers that a change left behind, as `findings/1`.
       findings: [],
+      findings_error: nil,
       # Whether the workspace writes an accepted edit at once; nil until it was read.
       autoflush: nil,
       closed_changes: MapSet.new(),
@@ -74,8 +75,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
   """
   def load_findings(socket) do
     case Facade.dispatch(:reload_findings, %{}, RequestContext.build(socket)) do
-      {:ok, findings} when is_list(findings) -> assign(socket, :findings, findings(findings))
-      _ -> socket
+      {:ok, findings} when is_list(findings) ->
+        assign(socket, findings: findings(findings), findings_error: nil)
+
+      other ->
+        assign(socket, findings: [], findings_error: Code.error_text(other))
     end
   end
 

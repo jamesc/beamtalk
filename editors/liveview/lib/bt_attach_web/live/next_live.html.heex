@@ -116,7 +116,9 @@
         >
           {row.name} <span :if={row.note} class="note">{row.note}</span>
         </.link>
-        <p :if={group.key == "found" and group.rows == []} class="mute pad">Nothing matches.</p>
+        <p :if={group.key == "found" and group.rows == [] and group.error == nil} class="mute pad">
+          Nothing matches.
+        </p>
         <p
           :if={
             group.key in ["aliases", "modules"] and group.open and group.rows == [] and
@@ -464,8 +466,9 @@
           <h1 :if={@erlang.module} class="mono">{@erlang.module}</h1>
           <p :if={@erlang.path} class="mute small mono path">{@erlang.path}</p>
           <.trouble :if={@erlang.error}>{@erlang.error}</.trouble>
-          <div :if={@erlang.callers != []} class="own">
+          <div :if={@erlang.callers != [] or @erlang.callers_error} class="own">
             <h2 class="part">Called from</h2>
+            <.trouble :if={@erlang.callers_error}>{@erlang.callers_error}</.trouble>
             <.by_class sites={@erlang.callers} />
           </div>
           <p :if={@erlang.lines == nil and @erlang.error == nil} class="mute">
@@ -803,9 +806,10 @@
           </div>
           <Tests.question of={@test_ask && @test_ask.of} state={assigns} />
           <.trouble :if={@tests_error}>{@tests_error}</.trouble>
-          <div :if={@findings != []} id="behind" class="own">
+          <div :if={@findings != [] or @findings_error} id="behind" class="own">
             <h2 class="part">Callers to check</h2>
-            <p class="mute">
+            <.trouble :if={@findings_error}>{@findings_error}</.trouble>
+            <p :if={@findings != []} class="mute">
               What they call has changed since they were written. One that fits again leaves the list.
             </p>
             <div :for={finding <- Enum.take(@findings, 50)} class="change">
@@ -855,7 +859,12 @@
             closed={@closed_changes}
             role={@role}
           />
-          <p :if={said = Changes.autoflush(@autoflush, @changes)} class="mute small">{said}</p>
+          <p
+            :if={said = @changes_error == nil && Changes.autoflush(@autoflush, @changes)}
+            class="mute small"
+          >
+            {said}
+          </p>
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
           <.drafts drafts={Code.open_drafts(@drafts)} />
@@ -1011,7 +1020,7 @@
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="Class or method"
+          placeholder="Class, method, alias or module"
           phx-debounce="60"
         />
         <button type="button" class="btn" phx-click="find_close">Close</button>
@@ -1025,7 +1034,11 @@
           <span class="mono">{hit.label}</span><span class="mute small">{hit.note}</span>
         </.link>
       </div>
-      <p :if={@hits == [] and String.trim(@find_query) != ""} class="mute pad">
+      <.trouble :if={@find_error}>{@find_error}</.trouble>
+      <p
+        :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
+        class="mute pad"
+      >
         Nothing matches.
       </p>
     </.focus_wrap>

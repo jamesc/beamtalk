@@ -114,6 +114,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   @doc "The rows of all type aliases and Erlang modules that could be read."
   def other_rows(others), do: for({_key, {:ok, rows}} <- others || %{}, row <- rows, do: row)
 
+  @doc "Why some of them could not be read, or `nil`."
+  def others_error(others) do
+    Enum.find_value(others || %{}, fn
+      {_key, {:error, message}} -> message
+      _read -> nil
+    end)
+  end
+
   @doc """
   A row of a type alias or an Erlang module in the class list: with the name of the
   package when that is a dependency, and with its `kind` where it stands among classes.
@@ -181,7 +189,8 @@ defmodule BtAttachWeb.Live.Next.Code do
           |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
           |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
 
-        [%{key: "found", title: "Matches", open: true, rows: found}]
+        error = others_error(others)
+        [%{key: "found", title: "Matches", open: true, rows: found, error: error}]
     end
   end
 
