@@ -372,12 +372,27 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       says(server, worker, init)
       assert %{kind: :note, text: text} = last(server)
       assert text =~ "claude mcp login linear"
+
+      assert [%{name: "linear", address: "https://linear.example.com", state: "needs-auth"}] =
+               Conversation.snapshot(server).servers
+
       send(server, {:agent_turn, worker, :ok})
 
       next = ask(server, "And now?")
       assert next != worker
       connected = [%{"name" => "linear", "status" => "connected"}]
       says(server, next, %{init | "mcp_servers" => connected})
+      assert [%{state: "connected"}] = Conversation.snapshot(server).servers
+
+      # Another program begins without a state, and a tool can be used once its server is there.
+      send(server, {:agent_turn, next, :ok})
+      :ok = Conversation.choose(server, %{model: "opus"})
+      third = ask(server, "And with this one?")
+      assert [%{state: "pending"}] = Conversation.snapshot(server).servers
+      assert may(server, third, "1", @get) == :wait
+      assert [%{state: "connected"}] = Conversation.snapshot(server).servers
+      says(server, third, %{init | "mcp_servers" => connected})
+      next = third
       send(server, {:agent_turn, next, :ok})
       assert Conversation.ask(server, "Again") == :ok
       refute_receive {:worker, _}, 50
@@ -583,6 +598,37 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     assert Conversation.clear(server) == :ok
     assert %{mode: :ask, status: :idle, entries: []} = Conversation.snapshot(server)
+  end
+
+  test "a file that Claude Code keeps closed itself is not allowed, in whatever words",
+       %{server: server} do
+    worker = ask(server)
+
+    for tool <- ~w(Read Grep Glob), {why, state} <- [{"rule", :refused}, {"mode", :failed}] do
+      id = "#{tool} #{why}"
+      use = %{"type" => "tool_use", "id" => id, "name" => tool, "input" => %{}}
+      says(server, worker, %{"type" => "assistant", "message" => %{"content" => [use]}})
+
+      says(server, worker, %{
+        "type" => "system",
+        "subtype" => "permission_denied",
+        "tool_name" => tool,
+        "tool_use_id" => id,
+        "decision_reason_type" => why,
+        "message" => "No."
+      })
+
+      result = %{
+        "type" => "tool_result",
+        "tool_use_id" => id,
+        "content" => "Some other words.",
+        "is_error" => true
+      }
+
+      says(server, worker, %{"type" => "user", "message" => %{"content" => [result]}})
+      assert %{state: ^state, result: said} = last(server)
+      assert said =~ if(why == "rule", do: "Files that can hold keys", else: "Some other words")
+    end
   end
 
   test "a refused step is not a failed one, and one without an end was stopped",

@@ -667,10 +667,19 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <p class="mute">
           {if @agent.answered, do: "The last answer came from #{@agent.answered}. "}Counts from your next message on.
         </p>
+        <p :for={server <- @agent.servers} class="mute" title={server.address}>
+          {server.name}: {server_state(server.state)}
+        </p>
       </div>
     </details>
     """
   end
+
+  defp server_state("connected"), do: "connected"
+  defp server_state("needs-auth"), do: "not signed in"
+  defp server_state("failed"), do: "can't be reached"
+  defp server_state("pending"), do: "not connected yet"
+  defp server_state(other), do: other
 
   defp close_choice, do: JS.remove_attribute("open", to: "#agent-choice")
 
@@ -752,14 +761,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp entry(%{entry: %{kind: :step}} = assigns) do
     ~H"""
     <details
-      :if={@entry.result != ""}
+      :if={@entry.result != "" or sent(@entry) != ""}
       id={"step-#{@entry.id}"}
       phx-mounted={JS.ignore_attributes(["open"])}
     >
       <summary><.step entry={@entry} /></summary>
-      <p class="given mono" phx-no-format>{@entry.result}</p>
+      <p :if={sent(@entry) != ""} class="given mono mute" phx-no-format>{sent(@entry)}</p>
+      <p :if={@entry.result != ""} class="given mono" phx-no-format>{@entry.result}</p>
     </details>
-    <p :if={@entry.result == ""}><.step entry={@entry} /></p>
+    <p :if={@entry.result == "" and sent(@entry) == ""}><.step entry={@entry} /></p>
     """
   end
 
@@ -768,6 +778,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
+
+  # All that went to one of the person's servers.
+  defp sent(entry), do: visible(entry[:sent] || "")
 
   attr :entry, :map, required: true
 
@@ -778,7 +791,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         @entry.state
       )}: </span>
       <span>{@entry.label}</span>
-      <span class="mono mute">{@entry.what}</span>
+      <span class="mono mute">{visible(@entry.what)}</span>
       <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
     </span>
     """
@@ -807,7 +820,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
     {parts, hidden} = if assigns.whole, do: {assigns.parts, nil}, else: cut(assigns.parts)
     # Not as `:parts`: showing all of them would then count as no change to the page,
     # which would go on showing the first lines, now with the buttons that allow.
-    assigns = assign(assigns, shown: parts, hidden: hidden)
+    assigns = assign(assigns, shown: parts, hidden: hidden, before: before(assigns))
 
     ~H"""
     <div
@@ -824,9 +837,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
-      <p :if={@used != [] and not server?(@question)} class="mute small">
-        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{if @auto,
-          do: ", so Auto asks"}.
+      <p :if={@before != []} class="mute small">
+        {Enum.join(@before, " and ")} {if length(@before) == 1, do: "was", else: "were"} used here{if @auto and
+                                                                                                        not server?(
+                                                                                                          @question
+                                                                                                        ),
+                                                                                                      do:
+                                                                                                        ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
         <p :if={title} class="mute small">{title}</p>
@@ -879,6 +896,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
       </form>
     </div>
     """
+  end
+
+  # The servers whose texts may be behind a question. Its own is in its heading.
+  defp before(%{used: used, question: question}) do
+    case Servers.tool(question.kind) do
+      {own, _tool} -> used -- [own]
+      nil -> used
+    end
   end
 
   # A tool of one of the person's own servers. Its name stays as it is written.

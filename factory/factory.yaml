@@ -1,7 +1,7 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# With this definition beamtalk-factory works on Beamtalk's own issues. How to start it, what it
+# With this definition beamtalk-willow works on Beamtalk's own issues. How to start it, what it
 # can't do and how to change it: docs/development/factory.md.
 schemaVersion: "0.2.0"
 name: beamtalk-dev

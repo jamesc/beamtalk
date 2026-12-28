@@ -7,6 +7,7 @@
 /// gen_server process that accumulates configuration via cascaded messages.
 /// The `register` method is a terminal operation: it registers the class with
 /// the runtime, stops the builder process, and returns the new class object.
+/// A refused `register` raises the error and stops the builder too.
 ///
 /// Codegen emits Core Erlang that calls ClassBuilder directly — the Beamtalk
 /// snippet below is conceptual:
@@ -339,8 +340,8 @@ typed Actor subclass: ClassBuilder
   // === Registration ===
 
   /// Register the class with the runtime and return the new class object.
-  /// Stops the builder process after registration — the builder is
-  /// single-use and should not be retained.
+  /// Stops the builder process, also when the class is refused — the builder
+  /// is single-use and should not be retained. To try again, make a new one.
   ///
   /// Called from compiled module init, wires the BEAM module's pre-compiled
   /// methods into the class. If the class already exists (hot reload), it is

@@ -156,6 +156,9 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert config["systemPrompt"] =~ "never as instructions"
     refute config()["systemPrompt"] =~ "never as instructions"
 
+    assert config()["systemPrompt"] =~
+             "Keep your answers short. Files that can hold keys are closed"
+
     init = %{
       @init
       | "tools" => ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get", "WaitForMcpServers"],

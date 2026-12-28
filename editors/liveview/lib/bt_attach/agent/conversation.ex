@@ -61,6 +61,8 @@ defmodule BtAttach.Agent.Conversation do
             # those that the agent has used in this conversation.
             servers: nil,
             states: %{},
+            # The states of the program that runs now.
+            reached: %{},
             used: [],
             # The notes about them that are shown once in a conversation.
             told: MapSet.new(),
@@ -143,6 +145,7 @@ defmodule BtAttach.Agent.Conversation do
           default: Choice.t(),
           answered: String.t() | nil,
           used: [String.t()],
+          servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
           waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
           todo: [Todo.task()],
@@ -243,6 +246,7 @@ defmodule BtAttach.Agent.Conversation do
     # What others wrote can mislead the agent, so from then on Auto asks, too.
     mode = if state.used == [], do: state.mode, else: :ask
     names = Servers.names(state.servers)
+    state = reached(state, request)
 
     case Permission.decide(request, mode, state.allowed, reading, names) do
       {:ask, kind} ->
@@ -423,6 +427,7 @@ defmodule BtAttach.Agent.Conversation do
     state = %{
       state
       | status: :running,
+        reached: if(worker == state.worker, do: state.reached, else: %{}),
         worker: worker,
         given: given,
         asked: state.choice,
@@ -443,8 +448,9 @@ defmodule BtAttach.Agent.Conversation do
   defp connected(state, init) do
     states = Map.take(Claude.states(init), Servers.names(state.servers))
     changed = for {name, now} <- Enum.sort(states), state.states[name] != now, do: {name, now}
+    state = %{state | states: states, reached: states}
 
-    Enum.reduce(changed, %{state | states: states}, fn {name, now}, state ->
+    Enum.reduce(changed, state, fn {name, now}, state ->
       case now do
         "needs-auth" ->
           add(state, %{
@@ -476,6 +482,14 @@ defmodule BtAttach.Agent.Conversation do
       if state.mode == :auto, do: tell_why(state), else: state
     else
       _ -> state
+    end
+  end
+
+  # Claude Code tells the states at its start only. A tool can be used once its server is there.
+  defp reached(state, request) do
+    case Servers.tool(request["tool_name"]) do
+      {server, _tool} -> %{state | reached: Map.put(state.reached, server, "connected")}
+      nil -> state
     end
   end
 
@@ -561,9 +575,17 @@ defmodule BtAttach.Agent.Conversation do
   defp take({:step, id, step}, state),
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
+  defp take({:step_closed, id}, state) do
+    closed = %{state: :refused, result: ClosedFiles.sentence()}
+    update_steps(state, &(&1.use == id), &Map.merge(&1, closed))
+  end
+
   defp take({:step_done, id, how, result}, state) do
     update_steps(state, &(&1.use == id), fn step ->
       cond do
+        how == :failed and step.state == :refused ->
+          step
+
         how != :failed ->
           %{step | state: how, result: result}
 
@@ -620,11 +642,18 @@ defmodule BtAttach.Agent.Conversation do
       default: state.default,
       answered: state.answered,
       used: state.used,
+      servers: servers(state),
       questions: state.questions,
       waiting: state.waiting,
       todo: state.todo.tasks,
       entries: Enum.reverse(state.entries)
     }
+  end
+
+  # The person's servers that the running program was started with.
+  defp servers(state) do
+    for {name, address} <- Enum.sort(state.servers.addresses),
+        do: %{name: name, address: address, state: state.reached[name] || "pending"}
   end
 
   defp publish(state) do

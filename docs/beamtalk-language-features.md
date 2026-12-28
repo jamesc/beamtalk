@@ -1858,6 +1858,10 @@ account new balance        // => 0
 Account open               // => 1  (also reachable by name — the name IS the class)
 ```
 
+`register` is the last message to a builder, whether the class is registered or
+refused: the builder is an actor, and it stops. To try again after a refusal,
+make a new one with `classBuilder`.
+
 Each block value is **compiler-lowered** into the same dispatchable fun a
 file-defined method produces, so `super` /
 `self` resolve — it is not a naive runtime closure. Class methods built this way

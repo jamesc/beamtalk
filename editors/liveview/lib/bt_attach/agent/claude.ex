@@ -15,7 +15,7 @@ defmodule BtAttach.Agent.Claude do
   every default of Claude Code is an agent with more.
   """
 
-  alias BtAttach.Agent.{Environment, Installation, Servers, Target, Todo}
+  alias BtAttach.Agent.{ClosedFiles, Environment, Installation, Servers, Target, Todo}
 
   # Newer models have the tools for the list only if they are named.
   @list_tools Todo.tools()
@@ -31,6 +31,9 @@ defmodule BtAttach.Agent.Claude do
                   USERPROFILE APPDATA LOCALAPPDATA TEMP TMP SYSTEMROOT SYSTEMDRIVE COMSPEC PATHEXT)
 
   @start_timeout_ms 30_000
+
+  # The most of a step's line that is kept.
+  @line 160
 
   @instructions """
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
@@ -118,7 +121,7 @@ defmodule BtAttach.Agent.Claude do
       "disallowedTools" => closed,
       "settingSources" => [],
       "strictMcpConfig" => true,
-      "systemPrompt" => @instructions <> if(own == %{}, do: "", else: @about_servers),
+      "systemPrompt" => instructions(closed, own),
       "readTimeoutMs" => @start_timeout_ms,
       "cleanEnv" => true,
       "env" => environment(env),
@@ -127,6 +130,11 @@ defmodule BtAttach.Agent.Claude do
     |> put_unless_nil("resumeSessionId", session)
     |> put_unless_nil("model", given.model)
     |> put_unless_nil("reasoning", given.effort)
+  end
+
+  defp instructions(closed, own) do
+    closed = if closed == [], do: "", else: " " <> ClosedFiles.about(closed)
+    @instructions <> closed <> if(own == %{}, do: "", else: @about_servers)
   end
 
   defp put_unless_nil(map, _key, nil), do: map
@@ -233,6 +241,7 @@ defmodule BtAttach.Agent.Claude do
           {:text, String.t()}
           | {:step, String.t(), map()}
           | {:step_done, String.t(), atom(), String.t()}
+          | {:step_closed, String.t()}
         ]
   def entries(%{"type" => "assistant", "message" => %{"content" => content}} = message)
       when is_list(content) do
@@ -248,6 +257,19 @@ defmodule BtAttach.Agent.Claude do
        plain(result["content"])}
     end
   end
+
+  # A rule refused a step of its own tools, and the only rules are those for closed files.
+  # The result that follows is an error in other words. If something else refused it, the
+  # step stays a failed one: that the person was asked must not be read out of it.
+  def entries(%{
+        "type" => "system",
+        "subtype" => "permission_denied",
+        "decision_reason_type" => "rule",
+        "tool_name" => tool,
+        "tool_use_id" => id
+      })
+      when tool in @own_tools and is_binary(id),
+      do: [{:step_closed, id}]
 
   def entries(_message), do: []
 
@@ -308,16 +330,36 @@ defmodule BtAttach.Agent.Claude do
 
   defp plain(_), do: ""
 
-  @doc "A tool and what it is used on: the name, the same in plain words, and one line."
-  @spec step(String.t(), term()) :: %{tool: String.t(), label: String.t(), what: String.t()}
+  @doc """
+  A tool and what it is used on: the name, the same in plain words, and one line. For a tool
+  of one of the person's servers, `sent` is all that was sent: the panel can cut the line.
+  """
+  @spec step(String.t(), term()) :: %{
+          required(:tool) => String.t(),
+          required(:label) => String.t(),
+          required(:what) => String.t(),
+          optional(:sent) => String.t()
+        }
   def step(name, input) do
     input = if is_map(input), do: input, else: %{}
     tool = String.replace_prefix(name, "mcp__#{@server}__", "")
 
     # The full name stays, so that it can't be taken for a tool of the workspace.
     case Servers.tool(tool) do
-      {server, short} -> %{tool: tool, label: "#{server}: #{label(short, server)}", what: ""}
-      nil -> %{tool: tool, label: label(tool), what: what(tool, input)}
+      {server, short} ->
+        lines =
+          for {name, value} <- Enum.sort(input),
+              do: "#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"
+
+        %{
+          tool: tool,
+          label: "#{server}: #{label(short, server)}",
+          what: lines |> Enum.join(", ") |> String.split("\n") |> hd() |> clip(@line),
+          sent: Enum.join(lines, "\n")
+        }
+
+      nil ->
+        %{tool: tool, label: label(tool), what: what(tool, input)}
     end
   end
 
@@ -384,7 +426,7 @@ defmodule BtAttach.Agent.Claude do
           Enum.map_join(named, ", ", &(&1 |> String.split("\n", trim: true) |> List.first("")))
       end
 
-    line |> String.split("\n", trim: true) |> List.first("") |> clip(160)
+    line |> String.split("\n", trim: true) |> List.first("") |> clip(@line)
   end
 
   @doc "A sentence for a turn that failed: what happened, and what to do."
