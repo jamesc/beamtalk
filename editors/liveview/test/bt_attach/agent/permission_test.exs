@@ -30,6 +30,27 @@ defmodule BtAttach.Agent.PermissionTest do
     end
   end
 
+  test "a tool of a named server is asked in both modes, and only that tool is then allowed" do
+    get = "mcp__linear__get_issue"
+
+    ask = fn tool, mode, allowed ->
+      request = %{"tool_name" => tool, "tool_input" => %{"id" => "1"}}
+      Permission.decide(request, mode, MapSet.new(allowed), @reading, ["linear"])
+    end
+
+    for mode <- [:ask, :auto] do
+      assert ask.(get, mode, []) == {:ask, get}
+      assert ask.(get, mode, [:code, "get_issue"]) == {:ask, get}
+      assert ask.(get, mode, [get]) == :allow
+      assert ask.("mcp__linear__close", mode, [get]) == {:ask, "mcp__linear__close"}
+      assert {:deny, _} = ask.("mcp__linea__get_issue", mode, [])
+      assert {:deny, _} = ask.("mcp__github__get_issue", mode, [])
+    end
+
+    # A name that a tool of the workspace has, too, is still the server's.
+    assert ask.("mcp__linear__read_method", :auto, []) == {:ask, "mcp__linear__read_method"}
+  end
+
   test "allowing a kind allows that kind" do
     assert decide("mcp__beamtalk__save_method", :ask, ["save_method"]) == :allow
     assert decide("mcp__beamtalk__rename_class", :ask, ["save_method"]) == {:ask, "rename_class"}

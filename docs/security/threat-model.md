@@ -160,7 +160,7 @@ of it exists and no code of it is loaded.
 | | |
 |---|---|
 | Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
-| Its settings | None of the person's or the project's: no hooks, no other MCP servers, no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
+| Its settings | None of the person's or the project's: no hooks, no other MCP servers than those the person named (below), no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
 | Its end | A stop, the end of the front or of the runtime in it ends the program, and the workspace interrupts what it was evaluating |
@@ -186,6 +186,26 @@ does. Ask is consent, not a sandbox:
 - **Read-only tools ask nobody.** What the agent reads (source, live values, the
   Transcript) goes to the model's provider. Fields declared secret are redacted, as for
   every client; other secrets in the program's state are not.
+
+**The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).
+Without them the agent reads the project and its own program. With Linear or GitHub it
+reads what others wrote, and a stranger's issue can instruct an agent that can run code.
+So every use of such a server is a question, in *Auto* too, and after the first one the
+agent asks in *Auto* before it runs code or changes anything, until a new conversation
+(`BtAttach.Agent.Permission`, `Conversation`). What that leaves open:
+
+- It is consent, as above. After *allow all code for this turn* nobody looks for the rest
+  of the turn.
+- A server's instructions and the descriptions of its tools reach the model without a
+  question. They are the service's words, not a stranger's.
+- Evaluated code can keep a text in the program, where a new conversation finds it
+  without the mark, and can use the same service with the person's keys.
+
+Only remote servers that the person added themselves count, never the project's
+`.mcp.json` (`BtAttach.Agent.Servers`). A definition can hold a key. The front reads it
+from the person's `.claude.json` and gives it to Claude Code in a private file that
+`agents` deletes. It shows only the scheme and the host, and takes the keys out of what the
+agent and its errors say. Evaluated code can read that file as it can any other.
 
 **The workspace now reaches further into the front.** The two are connected by Erlang
 distribution, so code in the workspace could always run code in the front. The front

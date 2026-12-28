@@ -63,7 +63,7 @@ difference to the method that runs now. You can
 
 If the code is long, you have to open all of it before you can allow it. A question
 waits as long as you like. Switching to Auto also allows what is being asked at that
-moment.
+moment, except for [your own servers](#your-own-servers-linear-and-github).
 
 A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
@@ -96,6 +96,44 @@ effort = "high"
 
 For one start there are `BT_IDE_AGENT_MODEL` and `BT_IDE_AGENT_EFFORT`. The settings you
 made for Claude Code in the terminal don't count here: the IDE doesn't read them.
+
+## Your own servers: Linear and GitHub
+
+If your Claude Code in the terminal can use Linear or GitHub, the agent in the IDE can,
+too. Name the servers in `ide.toml`, as `claude mcp list` shows them, all on one line:
+
+```toml
+[agent]
+provider = "claude"
+mcp = ["linear", "github"]
+```
+
+Then ask "look at BT-1234 and show me where that happens in the running program". If you
+don't have such a server yet, add it in a terminal, for all projects, and sign in:
+
+```bash
+claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
+claude mcp login linear
+```
+
+- **Each use is a question,** in Ask and in Auto, unless you allowed that tool for the turn.
+  It names the server and the tool and shows all that is sent.
+- **After the first use the agent asks in Auto, too,** before it runs code or changes
+  something, until you start a new conversation. Anyone who can write an issue or a comment
+  can put instructions into it, and the agent might follow them. What you allowed for the
+  turn before that is asked again.
+- **You still have to look.** Code can look harmless, and "allow all code for this turn"
+  covers what comes after it. If your server has a mode that only reads, use that. GitHub's
+  has one, and another that leaves out what strangers write.
+- **Only remote servers** (`http` or `sse`, with an `https` address), and only those you added yourself, for this
+  project or for all. One that is a program on your machine, one from a project's
+  `.mcp.json` or from your claude.ai account doesn't count, nor one whose settings have a
+  variable (`${…}`) or a command that makes its key. The panel says why it left one out.
+- **Your keys stay where they are.** The IDE reads the servers you named from Claude Code's
+  settings and gives them to Claude Code only. Code that the agent runs could read that file.
+- `/linear:…` and `@linear:…` are not sent: they would bring in a text without asking you.
+
+A change counts from your next message on.
 
 ## This is no wall
 

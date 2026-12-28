@@ -9,10 +9,11 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.{Conversation, Servers}
 
-  setup do
+  setup context do
     test = self()
+    servers = start_supervised!({Agent, fn -> servers(context[:servers] || []) end})
 
     # The first thing a worker does is to look for `claude`: here it stays, and passes on
     # what it is told.
@@ -21,8 +22,20 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       pass_on(test)
     end
 
-    server = start_supervised!({Conversation, name: __MODULE__, claude: claude})
-    {:ok, server: server}
+    server =
+      start_supervised!(
+        {Conversation,
+         name: __MODULE__, claude: claude, servers: fn -> Agent.get(servers, & &1) end}
+      )
+
+    {:ok, server: server, servers: servers}
+  end
+
+  # The person's own servers, by name.
+  defp servers(names) do
+    all = Map.new(names, &{&1, %{"type" => "http", "url" => "https://#{&1}.example.com/mcp"}})
+    addresses = Map.new(names, &{&1, "https://#{&1}.example.com"})
+    %{Servers.none() | definitions: fn -> all end, addresses: addresses}
   end
 
   defp pass_on(test), do: pass_on(test, Process.monitor(test))
@@ -50,7 +63,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   defp may(server, worker, id, tool, input \\ %{}) do
     request = %{
       "request_id" => id,
-      "tool_name" => "mcp__beamtalk__" <> tool,
+      "tool_name" => if(tool =~ "mcp__", do: tool, else: "mcp__beamtalk__" <> tool),
       "tool_input" => input
     }
 
@@ -76,7 +89,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   end
 
   defp ids(server), do: Enum.map(Conversation.snapshot(server).questions, & &1.id)
-  defp last(server), do: List.last(Conversation.snapshot(server).entries)
+  defp entries(server), do: Conversation.snapshot(server).entries
+  defp last(server), do: List.last(entries(server))
 
   test "a worker without questions may go, but not when one is on its way to it",
        %{server: server} do
@@ -102,6 +116,166 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert Conversation.ask(server, "And?") == {:error, :busy}
     assert Conversation.clear(server) == {:error, :busy}
     assert %{status: :running, entries: [%{text: "Why?"}]} = Conversation.snapshot(server)
+  end
+
+  describe "a server of the person" do
+    @get "mcp__linear__get_issue"
+    @comment "mcp__linear__add_comment"
+    @look "mcp__github__get_issue"
+
+    @tag servers: ["linear"]
+    test "asks in Auto, and once it was used the rest asks, too", %{server: server} do
+      :ok = Conversation.set_mode(server, :auto)
+      assert last(server).text =~ "Only linear still asks."
+      worker = ask(server)
+      assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :allow
+      assert may(server, worker, "2", @get, %{"id" => "7"}) == :wait
+      # Not yet: nothing of it has come in.
+      assert may(server, worker, "3", "evaluate", %{"code" => "1"}) == :allow
+      assert Conversation.snapshot(server).used == []
+
+      assert Conversation.answer(server, "2", :once) == :ok
+      assert_receive {:told, {:answer, "2", :allow}}
+      assert %{used: ["linear"], mode: :auto} = Conversation.snapshot(server)
+      assert %{kind: :note, text: "linear's texts can mislead" <> _} = last(server)
+      assert may(server, worker, "4", "evaluate", %{"code" => "1"}) == :wait
+      assert may(server, worker, "5", "save_method") == :wait
+      assert may(server, worker, "6", "read_method") == :allow
+
+      # For the turn, as in Ask, and then again.
+      assert Conversation.answer(server, "4", :kind) == :ok
+      assert may(server, worker, "7", "evaluate", %{"code" => "2"}) == :allow
+      send(server, {:agent_turn, worker, :ok})
+      assert Conversation.ask(server, "Go on") == :ok
+      assert may(server, worker, "8", "evaluate", %{"code" => "3"}) == :wait
+    end
+
+    @tag servers: ["github", "linear"]
+    test "its first use ends all that was allowed before, in Ask, too", %{server: server} do
+      worker = ask(server)
+      assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :wait
+      assert Conversation.answer(server, "1", :kind) == :ok
+      assert may(server, worker, "2", "evaluate", %{"code" => "1"}) == :allow
+
+      assert may(server, worker, "3", @get) == :wait
+      assert Conversation.answer(server, "3", :kind) == :ok
+      assert may(server, worker, "4", "evaluate", %{"code" => "1"}) == :wait
+      # What was allowed just now stays.
+      assert may(server, worker, "5", @get) == :allow
+      assert Conversation.answer(server, "4", :kind) == :ok
+      assert may(server, worker, "6", @comment) == :wait
+      assert Conversation.answer(server, "6", :kind) == :ok
+
+      # The next server is another stranger.
+      assert may(server, worker, "7", @look) == :wait
+      assert Conversation.answer(server, "7", :once) == :ok
+      assert Conversation.snapshot(server).used == ["linear", "github"]
+      assert may(server, worker, "8", "evaluate", %{"code" => "1"}) == :wait
+      assert may(server, worker, "9", @comment) == :wait
+    end
+
+    @tag servers: ["linear"]
+    test "a no leaves everything as it was", %{server: server} do
+      :ok = Conversation.set_mode(server, :auto)
+      worker = ask(server)
+      assert may(server, worker, "1", @get) == :wait
+      assert Conversation.answer(server, "1", {:no, nil}) == :ok
+      assert Conversation.snapshot(server).used == []
+      assert may(server, worker, "2", "evaluate", %{"code" => "1"}) == :allow
+    end
+
+    @tag servers: ["linear"]
+    test "a change to Auto answers only what Auto would not ask", %{server: server} do
+      worker = ask(server)
+      assert may(server, worker, "1", @get) == :wait
+      assert may(server, worker, "2", "evaluate", %{"code" => "1"}) == :wait
+      assert Conversation.set_mode(server, :auto) == :ok
+      assert_receive {:told, {:answer, "2", :allow}}
+      assert ids(server) == ["1"]
+
+      assert Conversation.answer(server, "1", :once) == :ok
+      assert Conversation.set_mode(server, :ask) == :ok
+      assert may(server, worker, "3", "evaluate", %{"code" => "1"}) == :wait
+      assert Conversation.set_mode(server, :auto) == :ok
+      assert ids(server) == ["3"]
+      assert %{text: "linear's texts can mislead, so Auto asks now."} = last(server)
+
+      # Once in a conversation.
+      assert Conversation.set_mode(server, :ask) == :ok
+      assert Conversation.set_mode(server, :auto) == :ok
+      notes = for %{kind: :note, text: "linear's" <> _} = note <- entries(server), do: note
+      assert length(notes) == 1
+    end
+
+    @tag servers: ["linear"]
+    test "the mark stays without the server, and goes with the conversation", context do
+      %{server: server, servers: servers} = context
+      worker = ask(server)
+      assert may(server, worker, "1", @get) == :wait
+      assert Conversation.answer(server, "1", :once) == :ok
+      send(server, {:agent_turn, worker, :ok})
+
+      # Taken off the list: another program, which doesn't have it.
+      Agent.update(servers, fn _ -> servers([]) end)
+      :ok = Conversation.set_mode(server, :auto)
+      next = ask(server, "And now?")
+      assert next != worker
+      assert {:deny, _} = may(server, next, "2", @get)
+      assert may(server, next, "3", "evaluate", %{"code" => "1"}) == :wait
+      send(server, {:agent_turn, next, :ok})
+
+      assert Conversation.clear(server) == :ok
+      assert Conversation.snapshot(server).used == []
+      :ok = Conversation.set_mode(server, :auto)
+      assert may(server, ask(server), "4", "evaluate", %{"code" => "1"}) == :allow
+    end
+
+    @tag servers: ["linear"]
+    test "none of its texts come in through a question", %{server: server} do
+      assert Conversation.ask(server, " /mcp__linear__triage 7") == {:error, :brings_in}
+      assert %{status: :idle, entries: []} = Conversation.snapshot(server)
+      ask(server, "What does linear say about /next?")
+    end
+
+    @tag servers: ["linear"]
+    test "one that failed at the start is tried again with the next question", context do
+      %{server: server} = context
+      worker = ask(server)
+      failed = [%{"name" => "linear", "status" => "failed"}]
+      says(server, worker, %{"type" => "system", "subtype" => "init", "mcp_servers" => failed})
+      assert last(server).text == "linear (https://linear.example.com) can't be reached now."
+      send(server, {:agent_turn, worker, :ok})
+      assert ask(server, "And now?") != worker
+    end
+
+    @tag servers: ["linear"]
+    test "it says who has to sign in, and tries again with the next question", context do
+      %{server: server} = context
+      worker = ask(server)
+      needs = [%{"name" => "linear", "status" => "needs-auth"}]
+      init = %{"type" => "system", "subtype" => "init", "mcp_servers" => needs}
+      says(server, worker, init)
+      assert %{kind: :note, text: text} = last(server)
+      assert text =~ "claude mcp login linear"
+      send(server, {:agent_turn, worker, :ok})
+
+      next = ask(server, "And now?")
+      assert next != worker
+      connected = [%{"name" => "linear", "status" => "connected"}]
+      says(server, next, %{init | "mcp_servers" => connected})
+      send(server, {:agent_turn, next, :ok})
+      assert Conversation.ask(server, "Again") == :ok
+      refute_receive {:worker, _}, 50
+    end
+
+    test "one that is left out is named once", %{server: server, servers: servers} do
+      Agent.update(servers, &%{&1 | refused: [{"db", "db left out: why."}]})
+      worker = ask(server)
+      assert %{kind: :note, text: "db left out: why."} = last(server)
+      send(server, {:agent_turn, worker, :ok})
+      assert Conversation.ask(server, "Again") == :ok
+      assert %{kind: :question} = last(server)
+    end
   end
 
   describe "the model" do
