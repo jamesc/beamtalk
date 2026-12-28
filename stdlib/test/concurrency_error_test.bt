@@ -22,7 +22,7 @@ TestCase subclass: ConcurrencyErrorTest
   pendingErrorOf: sel to: actor =>
     server := PendingCallServer spawn
     server ask: #it send: sel to: actor
-    Wait until: [server count =/= 0]
+    self waitUntil: [server count =/= 0]
     error := (server answer: #it) error
     server stop
     error
@@ -38,7 +38,7 @@ TestCase subclass: ConcurrencyErrorTest
     worker := PendingCallWorker spawn
     server ask: #it send: #park to: worker
     worker kill
-    Wait until: [server count =/= 0]
+    self waitUntil: [server count =/= 0]
     error := (server answer: #it) error
     self assert: error kind equals: #actor_dead
     self assert: (error isKindOf: ConcurrencyError)
