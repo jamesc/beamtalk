@@ -537,8 +537,7 @@ A Queue, Interval, Set and Bag are walked natively, in the order of their
 `do:`. The rest of this comment is about the general path, `Self do:`.
 
 The accumulator is the *caller's mailbox*, not its process dictionary.
-A `Collection` subclass may implement `do:` by delegating to another process: an
-actor, or a constructor that runs in its class's constructor owner. The iteration
+A `Collection` subclass may implement `do:` by delegating to an actor. The iteration
 block is a plain fun, so it is copied across that boundary and invoked there — a
 `put/2` inside it would land in *that* process's dictionary, and this function
 would read back its own untouched accumulator and answer `#()`. Posting each

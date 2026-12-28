@@ -6,18 +6,14 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-What a class-side constructor send (`new`, `new:`, `startLink`, `startLink:`) runs, and
-whether that needs the class's constructor owner (ADR 0167 §4).
-
-`needs_owner/2` decides the process and `run/3` runs the constructor in the calling process,
-whichever that is: the owner (`beamtalk_constructor_owner`), or the caller for a send that
-runs no unproven user code. The caller side of the send is
-`beamtalk_class_dispatch_caller:construct/4`.
+What a class-side constructor send (`new`, `new:`, `startLink`, `startLink:`) runs. Like every
+class method it runs in the calling process, which owns what it creates (ADR 0167 §4). The
+send reaches it through `beamtalk_class_dispatch_caller:run_method/4`.
 """.
 
 -include("beamtalk.hrl").
 
--export([is_constructor/1, needs_owner/2, run/3]).
+-export([is_constructor/1, run/3]).
 
 -type class_name() :: atom().
 
@@ -30,43 +26,10 @@ is_constructor('startLink:') -> true;
 is_constructor(_Selector) -> false.
 
 -doc """
-Whether the send runs a user-written constructor that is not proven to create nothing tied
-to the process that runs it. A doubt (a fact the class never published) answers `true`,
-which costs a hop and never loses a resource. A class method that is no constructor never
-needs the owner (ADR 0153 §5), nor does the refusal of an abstract class (`run/3`).
-""".
--spec needs_owner(class_name(), atom()) -> boolean().
-needs_owner(ClassName, Selector) when Selector =:= new; Selector =:= 'new:' ->
-    beamtalk_class_metadata:lookup_is_abstract(ClassName) =/= {ok, true} andalso
-        case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
-            allocator -> false;
-            own -> not is_proven(ClassName, new);
-            %% The verdict of `new:` is for the class's own; an inherited `new` has none.
-            user -> Selector =:= new orelse not is_proven(ClassName, 'new:')
-        end;
-needs_owner(ClassName, Selector) ->
-    is_constructor(Selector) andalso
-        case beamtalk_class_dispatch:find_class_side_method_from_class(Selector, ClassName) of
-            not_found -> false;
-            {method, _, _} -> not is_proven(ClassName, Selector)
-        end.
-
-%% The compiler's verdict. `new` is always on the published process-bound list; its verdict
-%% is the `new` entry of `direct_constructors`.
--spec is_proven(class_name(), atom()) -> boolean().
-is_proven(ClassName, new) ->
-    beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) =/= error;
-is_proven(ClassName, Selector) ->
-    case beamtalk_class_dispatch:process_bound_selectors(ClassName) of
-        {ok, ProcessBound} -> not lists:member(Selector, ProcessBound);
-        unknown -> false
-    end.
-
--doc """
 Run the constructor in the calling process and answer `{ok, Result}` or `{error, _}`, which
 `beamtalk_class_dispatch` turns into the send's result. Nothing is raised: a non-local return
 and a script exit are answered as errors, which the caller throws again
-(`beamtalk_class_dispatch:class_reply/1`). The class is read from its row now, so a constructor
+(`beamtalk_class_dispatch:class_reply/1`). The class is read from its row now, so a send
 that waited for a reload runs the new code.
 
 An abstract class refuses `new` and `new:`. Where the look-up of either ends at no method of

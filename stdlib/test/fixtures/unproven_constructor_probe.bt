@@ -1,13 +1,20 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// ADR 0167 §4: the same constructors through an Erlang function that is not on
-// the compiler's list of resource-free ones. Sent `#()`, each answers the pid it
-// ran in. Fixture for constructor_process_test.bt.
+// ADR 0167 §4: every constructor, each through an Erlang function that is not on the
+// compiler's list of resource-free ones. Each answers the pid it ran in; `new:` with an
+// argument sends `new` to its class. Fixture for constructor_process_test.bt.
 
 Object subclass: UnprovenConstructorProbe
 
-  class new: args => (Erlang erlang) apply: #erlang function: #self args: args
+  class new => (Erlang erlang) apply: #erlang function: #self args: #()
+
+  class new: args =>
+    args isEmpty
+      ifTrue: [(Erlang erlang) apply: #erlang function: #self args: args]
+      ifFalse: [self new]
+
+  class startLink => (Erlang erlang) apply: #erlang function: #self args: #()
 
   class startLink: args =>
     (Erlang erlang) apply: #erlang function: #self args: args

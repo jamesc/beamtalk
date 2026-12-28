@@ -31,6 +31,5 @@ Object subclass: ClassFieldReflectionProbe
 
   class fieldAtOf: cls => cls fieldAt: #x
 
-  // `startLink:` is process-bound (ADR 0142 §1 rule 3): it runs in the class's own
-  // process, so a send there to the class reaches it from its own process.
+  // A constructor whose block sends to the class.
   class startLink: aBlock => aBlock value

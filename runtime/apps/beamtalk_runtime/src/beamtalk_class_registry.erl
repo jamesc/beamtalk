@@ -55,7 +55,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     get_method_return_type/2,
     get_class_method_return_type/2,
     await_removal/1,
-    is_deliberate_stop/1,
     ensure_rename_tables/0,
     ensure_pending_errors_table/0,
     forget_renames_to/1,
@@ -117,15 +116,11 @@ class_exists(ClassName) ->
 Wait until no removal of `ClassName` is running: `ok`, or `{error, timeout}` when one still is
 after `class_removal_wait_ms` (`beamtalk_class_removal:await/1`, woken by the removal).
 
-The class's constructor owner does not wait: a removal stops it, and the wait would last to the
-deadline. Nor does the removal's own process.
+The removal's own process does not wait.
 """.
 -spec await_removal(class_name()) -> ok | {error, timeout}.
 await_removal(ClassName) ->
-    case beamtalk_constructor_owner:is_owner_of(ClassName) of
-        true -> ok;
-        false -> beamtalk_class_removal:await(ClassName)
-    end.
+    beamtalk_class_removal:await(ClassName).
 
 %% How long (ms, monotonic) a define waits for a rename of its superclass that is in flight
 %% (BT-6492, BT-6501).
@@ -786,16 +781,6 @@ forget_renames_from(ClassName) ->
     catch
         error:badarg -> ok
     end.
-
--doc """
-Whether the exit `Reason` of a process is a deliberate stop rather than a crash: `normal`,
-`shutdown` or `{shutdown, _}`, what `gen_server:stop/1` and a supervisor's shutdown use.
-""".
--spec is_deliberate_stop(term()) -> boolean().
-is_deliberate_stop(normal) -> true;
-is_deliberate_stop(shutdown) -> true;
-is_deliberate_stop({shutdown, _}) -> true;
-is_deliberate_stop(_) -> false.
 
 -doc """
 A class removed on purpose is gone (BT-6479): the rename records that lead to its name go with

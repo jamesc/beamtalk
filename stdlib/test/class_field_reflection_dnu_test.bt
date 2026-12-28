@@ -69,8 +69,8 @@ TestCase subclass: ClassFieldReflectionDnuTest
     self should: [cls selfHasFieldInBlock] raise: #does_not_understand
     self should: [cls fieldAtOf: cls] raise: #does_not_understand
 
-  // From the class's own process (a process-bound class method).
-  testFieldReflectionFromTheClassProcessIsDoesNotUnderstand =>
+  // From one of the class's constructors.
+  testFieldReflectionFromAConstructorIsDoesNotUnderstand =>
     cls := ClassFieldReflectionProbe
     @expect dnu
     self

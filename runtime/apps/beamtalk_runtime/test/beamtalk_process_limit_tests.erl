@@ -28,7 +28,6 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     caches_resume/0,
     class_on_load/0,
     module_load/0,
-    constructor_owner/0,
     child_start/0,
     named_spawn/0,
     native_observer/0,
@@ -107,7 +106,6 @@ alone() ->
         {"a pause of the caches ends", caches_resume},
         {"a class that is loaded is refused, and can be loaded later", class_on_load},
         {"a send that must load its class's module answers an error, and works later", module_load},
-        {"a constructor whose owner cannot start says that it did not run", constructor_owner},
         {"child_start_failed names the limit in its details", child_start},
         {"a named spawn names the limit in its details", named_spawn},
         {"a native actor that has started stays started", native_observer},
@@ -237,24 +235,6 @@ module_load() ->
     ),
     ?assert(beamtalk_class_registry:class_exists(Name)),
     ?assertEqual(foo, Send(Receiver)),
-    ok.
-
-constructor_owner() ->
-    Setup = fun() ->
-        class("Bt6884Built", #{}, #{
-            'new:' => #{block => fun(_Self, Arg) -> Arg end, arity => 1}
-        })
-    end,
-    Send = fun({_Name, Class}) -> beamtalk_object_class:class_send(Class, 'new:', [built]) end,
-    {Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
-    ?assertBtErrorMatch(
-        #beamtalk_error{
-            kind = class_unavailable,
-            details = #{reason := {constructor_owner_not_started, system_limit}}
-        },
-        Outcome()
-    ),
-    ?assertEqual(built, Send(Receiver)),
     ok.
 
 child_start() ->

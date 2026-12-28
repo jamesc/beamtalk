@@ -10,8 +10,8 @@ What the body of a method throws or exits with is reported as that, whatever the
 never as an answer of the dispatch itself (BT-6959): "no such method", "no such class", a
 timeout or a dead process. A class-side `doesNotUnderstand:args:` is not asked about it either.
 
-Every route a class send can take is checked: in the caller, not yet settled by the memo, a
-constructor in the class's constructor owner, and a metaclass send.
+Every route a class send can take is checked: from the memo, not yet settled by it, a
+constructor, and a metaclass send.
 """.
 
 -include_lib("eunit/include/eunit.hrl").

@@ -1253,13 +1253,12 @@ Safety checks (raises errors for):
 
 Cleanup sequence:
   1. Stop all live actors of this class (found by the process scan)
-  2. Stop the class's constructor owner, with what its constructors made (ADR 0167 §4)
-  3. Drop the class's row (`beamtalk_class_registrar:remove/1`)
-  4. Purge the BEAM module (code:soft_purge + code:delete)
-  5. Purge derived registries — xref, protocol registry,
+  2. Drop the class's row (`beamtalk_class_registrar:remove/1`)
+  3. Purge the BEAM module (code:soft_purge + code:delete)
+  4. Purge derived registries — xref, protocol registry,
      compiler cache, workspace class_sources (via
      beamtalk_class_lifecycle:class_removed/2)
-  6. Notify the workspace layer / REPL sessions (publish_class_removed/2)
+  5. Notify the workspace layer / REPL sessions (publish_class_removed/2)
 """.
 -spec classRemoveFromSystemByName(atom()) -> 'nil'.
 classRemoveFromSystemByName(ClassName) ->
@@ -1284,7 +1283,6 @@ remove_class_unrecorded(ClassName) ->
 -spec remove_class_by_name_recorded(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_class_by_name_recorded(ClassName, Author) ->
-    ok = beamtalk_refactor_support:refuse_in_own_constructor(ClassName, removeFromSystem),
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
@@ -1307,9 +1305,9 @@ remove_from_system_locked(ClassName, Author) ->
     end.
 
 -doc """
-The removal of a class: the safety checks, the stop of its actors and constructor owners, the
-drop of its row, the unload of its BEAM module, and then the purge of the registries, the
-notification of the workspace and the ChangeLog entry (`finish_removal/3`).
+The removal of a class: the safety checks, the stop of its actors, the drop of its row, the
+unload of its BEAM module, and then the purge of the registries, the notification of the
+workspace and the ChangeLog entry (`finish_removal/3`).
 
 A define that brings the class back meanwhile does not win (a define does not take the class
 edit lock): the removal runs again on it (BT-6493), under the removal mark that the first pass
@@ -1338,30 +1336,12 @@ remove_class(ClassName, RunsIn, Author) ->
     ActorPids = class_actor_pids(ClassName),
     ok = refuse_if_supervised(ClassName, Module, ActorPids),
     ok = refuse_if_caller_is_instance(ClassName, ActorPids),
-    %% The constructor owners are stopped below too.
-    lists:foreach(
-        fun(Owner) ->
-            ok = beamtalk_refactor_support:require_class_responsive(
-                Owner, ClassName, removeFromSystem
-            )
-        end,
-        beamtalk_constructor_owner:owners(ClassName)
-    ),
     ok = beamtalk_class_removal:mark(ClassName),
     try
-        %% Nothing brings a stopped actor back, nor what a constructor owner holds, so an
-        %% interrupt is too late from here on. One that comes now is told that the removal
-        %% landed, also if a constructor that started after the check above then outlasts
-        %% `stop_all/1` and the class stays.
+        %% Nothing brings a stopped actor back, so an interrupt is too late from here on.
+        %% One that comes now is told that the removal landed.
         ok = beamtalk_workspace_callback:claim_commit(),
         stop_class_actors(ActorPids),
-        %% Before the code is unloaded: what a constructor linked may run it.
-        case beamtalk_constructor_owner:stop_all(ClassName) of
-            ok ->
-                ok;
-            {error, timeout} ->
-                beamtalk_refactor_support:raise_constructor_running(ClassName, removeFromSystem)
-        end,
         beamtalk_workspace_callback:commit_class_removal(
             ClassName,
             fun() -> drop_class_row(ClassName) end,

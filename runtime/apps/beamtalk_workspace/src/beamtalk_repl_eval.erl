@@ -543,8 +543,8 @@ which case `Argv` (the program arguments as a `List(String)`, i.e. a list of
 UTF-8 binaries) is passed as the single method argument; a unary entry (`run`)
 receives no arguments. `Subscriber` is the streaming output sink (the connecting
 client) — `Console` writes reach it via the captured group leader, mirroring the
-streaming `eval` path. The capture process is also published as the *entry group
-leader*, for the constructors the entry calls; see the inline note below.
+streaming `eval` path. Every class method the entry calls, a constructor too, runs in this
+worker, so its output goes the same way.
 
 Returns the shared `eval_result()` shape (`{ok, …}` / `{error, …}` /
 `{script_exit, …}`) so the shell's existing `eval_result` handling applies
@@ -556,21 +556,9 @@ raised.
     binary(), binary(), [binary()], pid() | undefined, beamtalk_repl_state:state()
 ) -> eval_result().
 do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
-    {CapturePid, _PrevGroupLeader} = CaptureRef = beamtalk_io_capture:start(Subscriber),
-    %% `beamtalk_io_capture:start/1` only redirects *this* worker's IO. The
-    %% entry runs here, but a constructor it calls can run in its class's
-    %% constructor owner, which keeps the node's group leader — so its
-    %% `Console` output would go to the detached node's stdout and the client
-    %% would see nothing. Publishing the capture process as the entry group
-    %% leader makes the owner adopt it for the duration of the call
-    %% (`beamtalk_class_session:seed_session_context_from/1`), giving
-    %% `--connect` the same "the program's output is my output" contract run
-    %% mode gets for free from the node's own stdout. Scoped to this
-    %% `run-entry` path: `do_eval` never seeds the key, so REPL `eval` keeps
-    %% routing output exactly as before.
-    PrevEntryGl = put(beamtalk_entry_group_leader, CapturePid),
+    CaptureRef = beamtalk_io_capture:start(Subscriber),
     EvalResult =
-        try dispatch_sync(ClassNameBin, SelectorBin, Argv) of
+        case dispatch_sync(ClassNameBin, SelectorBin, Argv) of
             {script_exit, Code} ->
                 {script_exit, Code, State};
             {Kind, ValueOrError} ->
@@ -578,16 +566,6 @@ do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
                     ok -> {Kind, ValueOrError, State};
                     {error, TooLarge} -> {error, TooLarge, State}
                 end
-        after
-            %% Unlike the eval path there is no transient eval module to
-            %% purge — the entry runs in already-loaded class code. The
-            %% capture process outlives this call only as a proxy to the
-            %% original group leader, so drop the key before it can name a
-            %% sink that is no longer streaming.
-            case PrevEntryGl of
-                undefined -> erase(beamtalk_entry_group_leader);
-                _ -> put(beamtalk_entry_group_leader, PrevEntryGl)
-            end
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
     inject_output(EvalResult, Output, []).

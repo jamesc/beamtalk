@@ -4,9 +4,8 @@
 // BT-4298: a sealed, stateless class. `triple:` is `class sealed` (ADR 0129
 // Phase 0b: direct-called in the caller today); `double:` is not, so today
 // it runs in the class process (vs-elixir row 3b's shape). `startLink` and
-// `startLink:` are process-bound selectors (ADR 0142 §1, rule 3): never
-// direct-called, even though the class and the methods are sealed, so they
-// answer the pid of the class process, not the caller's.
+// `startLink:` are constructors: never direct-called, even though the class and
+// the methods are sealed, but run in the caller (ADR 0167 §4), whose pid they answer.
 
 sealed Object subclass: GuardedDiffClassSealed
 

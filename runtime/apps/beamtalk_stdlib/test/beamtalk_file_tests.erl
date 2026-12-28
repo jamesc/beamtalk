@@ -2300,12 +2300,10 @@ appendBinary_ensure_dir_failure_test() ->
     end.
 
 %%% ============================================================================
-%%% BT-3635: open:mode: ownership is independent of boot context and dispatch
-%%% path. Each case runs `open:mode:` in a spawned process that stands in for
-%%% one dispatch shape — a direct call runs in the caller itself; the class
-%%% gen_server path runs in a long-lived process with the caller mirrored into
-%%% `beamtalk_dispatch_caller_pid` — and checks both the registered owner and
-%%% that the descriptor lives exactly as long as that owner.
+%%% BT-3635: who owns the handle of open:mode: is independent of the boot context.
+%%% Each case runs `open:mode:` in a spawned process that stands in for a caller,
+%%% and checks both the registered owner and that the descriptor lives exactly as
+%%% long as that owner.
 %%% ============================================================================
 
 -doc "Run `Fun` in a fresh process with `Dict` seeded; return `{Pid, Result}`.".
@@ -2374,8 +2372,7 @@ open_in(Dict, Path) ->
         Fd
     end).
 
-%% Direct call from a plain process — no session, no dispatch mirroring, and
-%% not a Beamtalk actor. It owns the handle (no longer unowned), and the
+%% A call from a plain process: no session, and not a Beamtalk actor. It owns the handle (no longer unowned), and the
 %% descriptor dies with it.
 open_mode_direct_call_plain_process_owns_handle_test() ->
     with_registry(fun() ->
@@ -2387,26 +2384,6 @@ open_mode_direct_call_plain_process_owns_handle_test() ->
             stop_and_wait(Caller),
             beamtalk_test_wait:dead(Fd),
             wait_unlisted(Path)
-        after
-            file:delete(Path)
-        end
-    end).
-
-%% Class gen_server shape: the running process is long-lived and the caller is
-%% mirrored in. Same owner as the direct call for the same caller, and the
-%% descriptor dies with the caller, not with another process.
-open_mode_dispatched_call_caller_owns_handle_test() ->
-    with_registry(fun() ->
-        Path = open_mode_path("dispatched"),
-        Caller = spawn_idle(),
-        try
-            {ClassProc, Fd} = open_in([{beamtalk_dispatch_caller_pid, Caller}], Path),
-            ?assertEqual(Caller, open_mode_owner_of(Path)),
-            stop_and_wait(Caller),
-            beamtalk_test_wait:dead(Fd),
-            wait_unlisted(Path),
-            ?assert(is_process_alive(ClassProc)),
-            stop_and_wait(ClassProc)
         after
             file:delete(Path)
         end
@@ -2425,29 +2402,6 @@ open_mode_direct_call_session_outlives_worker_test() ->
             stop_and_wait(Worker),
             ?assert(is_process_alive(Fd)),
             ?assertEqual(Session, open_mode_owner_of(Path)),
-            stop_and_wait(Session),
-            beamtalk_test_wait:dead(Fd),
-            wait_unlisted(Path)
-        after
-            file:delete(Path)
-        end
-    end).
-
-%% REPL shape through a class send: session and caller both mirrored.
-%% The session wins, exactly as on the direct path.
-open_mode_dispatched_call_session_wins_test() ->
-    with_registry(fun() ->
-        Path = open_mode_path("session_dispatched"),
-        Session = spawn_idle(),
-        Worker = spawn_idle(),
-        try
-            {ClassProc, Fd} = open_in(
-                [{beamtalk_session_pid, Session}, {beamtalk_dispatch_caller_pid, Worker}], Path
-            ),
-            ?assertEqual(Session, open_mode_owner_of(Path)),
-            stop_and_wait(Worker),
-            stop_and_wait(ClassProc),
-            ?assert(is_process_alive(Fd)),
             stop_and_wait(Session),
             beamtalk_test_wait:dead(Fd),
             wait_unlisted(Path)

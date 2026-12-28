@@ -23,11 +23,9 @@ setup() ->
     beamtalk_test_boot:registry(),
     %% BT-3810: classes left by earlier test modules (e.g. the stdlib `Counter` loaded by
     %% the dispatch/actor tests) must not leak into this module.
-    beamtalk_test_class_teardown:remove_classes(),
-    %% Tests here send `new` and `new:` to classes.
-    beamtalk_test_boot:constructor_owners().
+    beamtalk_test_class_teardown:remove_classes().
 
-teardown(StopOwners) ->
+teardown(_) ->
     %% Clean up ETS pending load errors table entries
     try
         ets:delete_all_objects(beamtalk_pending_load_errors)
@@ -49,8 +47,7 @@ teardown(StopOwners) ->
         ets:delete_all_objects(beamtalk_class_warnings)
     catch
         _:_ -> ok
-    end,
-    StopOwners().
+    end.
 
 %%====================================================================
 %% Fixture wrapper
@@ -627,11 +624,10 @@ new_on_primitive_not_double_wrapped_group() ->
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
     {setup,
         fun() ->
-            StopOwners = setup(),
+            ok = setup(),
             %% Need stdlib loaded for primitive class modules
             ok = beamtalk_test_boot:bootstrap(),
-            ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-            StopOwners
+            ok = beamtalk_test_boot:boot_real_stdlib('Integer')
         end,
         fun teardown/1, fun(_) ->
             [
@@ -1542,13 +1538,12 @@ own_class_new_group() ->
 %% test. Mirrors beamtalk_xref_tests:setup/0 — uses the supervised server when
 %% present, else stands one up; clears all rows so each test starts empty.
 xref_setup() ->
-    StopOwners = setup(),
-    ok = beamtalk_test_repl:ensure_xref(),
-    StopOwners.
+    ok = setup(),
+    ok = beamtalk_test_repl:ensure_xref().
 
-xref_teardown(StopOwners) ->
+xref_teardown(_) ->
     beamtalk_test_repl:clear_xref(),
-    teardown(StopOwners).
+    teardown(ok).
 
 %% A class compiled with two instance methods, one class-side method, two sends
 %% across them, and one class reference — the fixture the AC calls for. This is
