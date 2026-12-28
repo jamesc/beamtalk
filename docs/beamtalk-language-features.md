@@ -4887,7 +4887,7 @@ Collection subclass: Batch
 
 Sends to a class from its own methods:
 
-- **Re-entrant class sends.** A block can message the class whose method it was passed to, and a class method, a constructor included, can message its own class: no process waits for itself. A class method or a constructor can also remove its own class. The class is gone then, but unless the removal is the last thing that the method does, `removeFromSystem` raises a `runtime_error`: code that still runs can't be unloaded.
+- **Re-entrant class sends.** A block can message the class whose method it was passed to, and a class method, a constructor included, can message its own class: no process waits for itself. A class method or a constructor can also remove its own class. The class is gone then, but unless the removal is the last thing that the method does, `removeFromSystem` raises a `runtime_error`: code that still runs can't be unloaded. In a constructor of a development build it always raises, because the development check runs after the body.
 - **Naming a class sends to that class.** `Base foo` inside a class method that a subclass `C` inherits runs `Base`'s `foo` with `self` bound to `Base`, not to `C` ([BT-4317](https://linear.app/beamtalk/issue/BT-4317)).
 
 Non-local return (`^`) from such a block unwinds the enclosing method, as anywhere else.

@@ -18,7 +18,13 @@ The code that asks may be a class method or a constructor. Both run in their cal
 
 own_class_test_() ->
     {setup, fun setup/0, fun teardown/1, [
-        {"a constructor removes its class, whose running code stays", fun removes_itself/0}
+        {"a constructor removes its class, whose running code stays", fun() ->
+            ?assertBtError(runtime_error, removes_itself("#((self removeFromSystem), 1)", false))
+        end},
+        {"one that removes it last leaves no running code, without the development check", fun() ->
+            ?assertEqual(nil, removes_itself("self removeFromSystem", false)),
+            ?assertBtError(runtime_error, removes_itself("self removeFromSystem", true))
+        end}
         | [
             {
                 lists:concat([Edit, " from ", Where, ", ", How]),
@@ -33,17 +39,19 @@ own_class_test_() ->
         ]
     ]}.
 
-removes_itself() ->
+%% The constructor's answer, or what it raises. The class is gone either way.
+removes_itself(Body, Checked) ->
     Name = beamtalk_test_unique:atom("Bt7203Own"),
-    {ok, _} = eval([
-        "Value subclass: ",
-        atom_to_list(Name),
-        "\n  class startLink => #((self removeFromSystem), Erlang erlang self)"
-    ]),
-    in_worker(fun() ->
-        ?assertBtError(runtime_error, beamtalk_class_dispatch:class_send(Name, startLink, []))
-    end),
-    ?assertNot(beamtalk_class_registry:class_exists(Name)).
+    {ok, _} = beamtalk_test_boot:with_app_env(
+        beamtalk_compiler, constructor_check, Checked, fun() ->
+            eval(["Value subclass: ", atom_to_list(Name), "\n  class startLink => ", Body])
+        end
+    ),
+    try
+        beamtalk_class_dispatch:class_send(Name, startLink, [])
+    after
+        ?assertNot(beamtalk_class_registry:class_exists(Name))
+    end.
 
 edits_itself(Edit, Selector, How) ->
     Name = beamtalk_test_unique:atom("Bt6714Own"),
