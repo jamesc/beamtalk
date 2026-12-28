@@ -42,7 +42,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     choice: @default,
     default: @default,
     answered: nil,
-    used: []
+    used: [],
+    servers: []
   }
 
   setup %{conn: conn} do
@@ -98,6 +99,19 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     html = publish(view, status: :running, mode: :auto, used: ["linear"], questions: [code("1")])
     assert html =~ "linear was used here, so Auto asks."
     assert html =~ "asks until a new conversation"
+
+    # The question of another server says it, too, but not why Auto asks: it always does.
+    question = %{question | kind: "mcp__github__get_me", label: "github: get me"}
+    used = ["linear", "github"]
+    html = publish(view, status: :running, mode: :auto, used: used, questions: [question])
+    assert html =~ "linear was used here."
+
+    step = %{kind: :step, state: :running, result: "", label: "linear: add comment"}
+    step = Map.merge(step, %{id: 7, what: "body: One", sent: "body: One\nTwo\u202E"})
+    linear = %{name: "linear", address: "https://mcp.linear.app", state: "needs-auth"}
+    publish(view, status: :running, entries: [step], servers: [linear])
+    assert view |> element("#step-7 .given") |> render() =~ "One\nTwo⟨U+202E⟩"
+    assert view |> element("#agent-choice") |> render() =~ "linear: not signed in"
     refute html =~ "changes everything without asking"
 
     publish(view, status: :idle)

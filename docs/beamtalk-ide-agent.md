@@ -117,7 +117,8 @@ claude mcp login linear
 ```
 
 - **Each use is a question,** in Ask and in Auto, unless you allowed that tool for the turn.
-  It names the server and the tool and shows all that is sent.
+  It names the server and the tool and shows all that is sent. Each step shows it, too; open
+  it where it is long.
 - **After the first use the agent asks in Auto, too,** before it runs code or changes
   something, until you start a new conversation. Anyone who can write an issue or a comment
   can put instructions into it, and the agent might follow them. What you allowed for the
@@ -133,7 +134,8 @@ claude mcp login linear
   settings and gives them to Claude Code only. Code that the agent runs could read that file.
 - `/linear:…` and `@linear:…` are not sent: they would bring in a text without asking you.
 
-A change counts from your next message on.
+A change counts from your next message on. The menu below the box, where you choose the model,
+shows whether each server was reached.
 
 ## This is no wall
 

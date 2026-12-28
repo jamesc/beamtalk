@@ -30,6 +30,10 @@ defmodule BtAttach.Agent.Claude do
 
   @start_timeout_ms 30_000
 
+  # The most of a step's line that is kept, and what surely fits into the panel.
+  @line 160
+  @short 24
+
   @instructions """
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
@@ -302,16 +306,40 @@ defmodule BtAttach.Agent.Claude do
 
   defp plain(_), do: ""
 
-  @doc "A tool and what it is used on: the name, the same in plain words, and one line."
-  @spec step(String.t(), term()) :: %{tool: String.t(), label: String.t(), what: String.t()}
+  @doc """
+  A tool and what it is used on: the name, the same in plain words, and one line. For a tool
+  of one of the person's servers, `sent` is all that was sent, unless the line has it all.
+  """
+  @spec step(String.t(), term()) :: %{
+          required(:tool) => String.t(),
+          required(:label) => String.t(),
+          required(:what) => String.t(),
+          optional(:sent) => String.t()
+        }
   def step(name, input) do
     input = if is_map(input), do: input, else: %{}
     tool = String.replace_prefix(name, "mcp__#{@server}__", "")
 
     # The full name stays, so that it can't be taken for a tool of the workspace.
     case Servers.tool(tool) do
-      {server, short} -> %{tool: tool, label: "#{server}: #{label(short, server)}", what: ""}
-      nil -> %{tool: tool, label: label(tool), what: what(tool, input)}
+      {server, short} ->
+        lines =
+          for {name, value} <- Enum.sort(input),
+              do: "#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"
+
+        sent = Enum.join(lines, "\n")
+        line = lines |> Enum.join(", ") |> String.split("\n") |> hd() |> clip(@line)
+        all? = line == Enum.join(lines, ", ") and String.length(line) <= @short
+
+        %{
+          tool: tool,
+          label: "#{server}: #{label(short, server)}",
+          what: line,
+          sent: if(all?, do: "", else: sent)
+        }
+
+      nil ->
+        %{tool: tool, label: label(tool), what: what(tool, input)}
     end
   end
 
@@ -378,7 +406,7 @@ defmodule BtAttach.Agent.Claude do
           Enum.map_join(named, ", ", &(&1 |> String.split("\n", trim: true) |> List.first("")))
       end
 
-    line |> String.split("\n", trim: true) |> List.first("") |> clip(160)
+    line |> String.split("\n", trim: true) |> List.first("") |> clip(@line)
   end
 
   @doc "A sentence for a turn that failed: what happened, and what to do."

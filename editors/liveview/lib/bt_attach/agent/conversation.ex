@@ -121,6 +121,7 @@ defmodule BtAttach.Agent.Conversation do
           default: Choice.t(),
           answered: String.t() | nil,
           used: [String.t()],
+          servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
           entries: [map()]
         }
@@ -540,9 +541,20 @@ defmodule BtAttach.Agent.Conversation do
       default: state.default,
       answered: state.answered,
       used: state.used,
+      servers: servers(state),
       questions: state.questions,
       entries: Enum.reverse(state.entries)
     }
+  end
+
+  # The person's servers that the agent was started with. Claude Code tells their state at
+  # its start only, and one that was used since has been reached.
+  defp servers(state) do
+    for {name, address} <- Enum.sort(state.servers.addresses) do
+      said = state.states[name]
+      now = if said == "pending" and name in state.used, do: "connected", else: said
+      %{name: name, address: address, state: now || "pending"}
+    end
   end
 
   defp publish(state) do

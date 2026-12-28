@@ -257,12 +257,17 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       says(server, worker, init)
       assert %{kind: :note, text: text} = last(server)
       assert text =~ "claude mcp login linear"
+
+      assert [%{name: "linear", address: "https://linear.example.com", state: "needs-auth"}] =
+               Conversation.snapshot(server).servers
+
       send(server, {:agent_turn, worker, :ok})
 
       next = ask(server, "And now?")
       assert next != worker
       connected = [%{"name" => "linear", "status" => "connected"}]
       says(server, next, %{init | "mcp_servers" => connected})
+      assert [%{state: "connected"}] = Conversation.snapshot(server).servers
       send(server, {:agent_turn, next, :ok})
       assert Conversation.ask(server, "Again") == :ok
       refute_receive {:worker, _}, 50
