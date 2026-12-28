@@ -10,7 +10,11 @@
 TestCase subclass: MapValueWordPatternTest
 
   nilOf: d :: Dictionary -> Object =>
-    d match: [#{"h" => nil} -> #nil; #{"h" => _} -> #other; _ -> #absent]
+    d match: [
+      #{"h" => nil} -> #nil;
+      #{"h" => _} -> #other;
+      _ -> #absent
+    ]
 
   testNilMatchesOnlyNil =>
     self assert: (self nilOf: #{"h" => nil}) equals: #nil
@@ -34,7 +38,10 @@ TestCase subclass: MapValueWordPatternTest
     self assert: (self symbolNilOf: #{#h => nil, #n => "2"}) equals: nil
 
   optionalNilOf: d :: Dictionary -> Object =>
-    d match: [#{"h" => nil, ?"n" => n = 0} -> n; _ -> #nomatch]
+    d match: [
+      #{"h" => nil, ?"n" => n = 0} -> n;
+      _ -> #nomatch
+    ]
 
   testNilBesideAnOptionalKey =>
     self assert: (self optionalNilOf: #{"h" => nil}) equals: 0
