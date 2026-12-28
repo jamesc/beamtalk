@@ -242,6 +242,20 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert html =~ "Its header, comment and `@expect` are kept"
       assert String.trim(removed) == "Removed: x := 1."
     end
+
+    # Over a body, a directive belongs to the first statement: the method's own stays.
+    {html, removed} = shown.("@expect type\nx := 1.\nx", nil)
+    assert html =~ "Its header, comment and `@expect` are kept"
+    assert removed == ""
+
+    # The spaces in a string are part of it; those of a further line belong to the layout.
+    Stub.update_compiled_source("Counter", "value", "value =>\n  \"a\n  b\"")
+    {html, _} = shown.("\"a\nb\"", nil)
+    refute html =~ "The same as what runs now"
+
+    Stub.update_compiled_source("Counter", "value", "value =>\n  self a\n    ifTrue: [1]")
+    {html, _} = shown.("self a\n  ifTrue: [1]", nil)
+    assert html =~ "The same as what runs now"
   end
 
   # These tools work on the instance side only, whatever `side` says.

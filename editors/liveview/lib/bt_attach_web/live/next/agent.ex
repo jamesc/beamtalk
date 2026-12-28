@@ -188,7 +188,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     kept =
       for {name, start} <- [{"comment", "///"}, {"`@expect`", "@expect"}],
           body_only? or input["base_version"] == nil,
-          Enum.any?(above, &starts?(&1, start)) and not Enum.any?(own, &starts?(&1, start)),
+          Enum.any?(above, &starts?(&1, start)),
+          # On top of a body alone, a directive belongs to its first statement.
+          (body_only? and start == "@expect") or not Enum.any?(own, &starts?(&1, start)),
           do: {name, start}
 
     above = Enum.reject(above, fn line -> Enum.any?(kept, &starts?(line, elem(&1, 1))) end)
@@ -228,17 +230,19 @@ defmodule BtAttachWeb.Live.Next.Agent do
       text =~ ~r/^\s*((class|sealed|internal)\s+)*#{Regex.escape(selector)}\s*(->[^=]*)?=>/
   end
 
-  # The body, moved to the left edge.
+  # The body, moved to the left edge as far as its first line is indented. A string over
+  # several lines stays as it is: its spaces are part of the value.
   defp without_header(lines) do
     body = lines |> Enum.join("\n") |> String.split("=>", parts: 2) |> List.last()
+    lines = body |> String.split("\n") |> Enum.drop_while(&(String.trim(&1) == ""))
+    indent = lines |> List.first("") |> SourceLines.indent()
+    string? = Enum.any?(lines, &(rem(length(String.split(&1, "\"")), 2) == 0))
 
-    case body |> String.trim() |> String.split("\n") do
-      [line] ->
-        [line]
-
-      [first | rest] ->
-        indents = for line <- rest, String.trim(line) != "", do: SourceLines.indent(line)
-        [first | Enum.map(rest, &String.slice(&1, Enum.min(indents)..-1//1))]
+    if string? do
+      lines
+    else
+      for line <- lines,
+          do: String.slice(line, min(indent, SourceLines.indent(line))..-1//1)
     end
   end
 
