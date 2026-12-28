@@ -582,6 +582,25 @@ purged_before(Kind, Load) ->
         beamtalk_test_module:unload(?RELOADED)
     end.
 
+%% The timer's block is fine, but it calls another one whose code is gone. To set the
+%% timer again would not help.
+a_stale_block_called_by_the_block_is_told_apart_test() ->
+    load_version(1),
+    Handler = ?RELOADED:block(self()),
+    reload_until_purged(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            _ = beamtalk_timer:'after'(1, fun() -> Handler() end),
+            {ok, Event} = await_log("after:do:"),
+            Text = log_text(Event),
+            ?assertNotEqual(nomatch, string:find(Text, "a block that it called")),
+            ?assertNotEqual(nomatch, string:find(Text, "Make that block again")),
+            ?assertEqual(nomatch, string:find(Text, "et the timer again"))
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
 %% The block's own class is current, but it runs a method of one that is loaded again.
 a_block_killed_in_a_method_of_another_class_is_logged_test() ->
     load_version(1),

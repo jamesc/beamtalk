@@ -570,6 +570,7 @@ run_block(#block{function = Function} = Block, Timer, Failures0) ->
                 log ->
                     beamtalk_callback_log:warn(describe(Block), Class, Reason, Stack, #{
                         domain => [beamtalk, stdlib],
+                        callback => Function,
                         advice => advice(Block#block.timer),
                         failures => Count,
                         meta => #{timer_pid => Timer}

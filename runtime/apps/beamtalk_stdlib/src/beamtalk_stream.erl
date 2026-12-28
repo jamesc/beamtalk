@@ -556,7 +556,7 @@ call_finalizer(#{finalizer := Finalizer}) when is_function(Finalizer, 0) ->
     catch
         Class:Reason:Stack ->
             beamtalk_callback_log:warn(<<"The finalizer of a Stream">>, Class, Reason, Stack, #{
-                domain => [beamtalk, stdlib]
+                domain => [beamtalk, stdlib], callback => Finalizer
             })
     end;
 call_finalizer(_) ->

@@ -30,8 +30,9 @@ A process that is *running* the block when its code is purged is killed, which n
 ## Repeated errors
 
 `tally/4` counts the errors of one repeating callback by kind and place, and says
-which to log: the first, then the 2nd, 4th, 8th and so on. A new error is always
-logged at once, also after thousands of another one.
+which to log: the first, then the 2nd, 4th, 8th and so on. A new error is logged at
+once, also after thousands of another one. Only the first 16 different errors are
+told apart; later ones share one count.
 """.
 
 -include("beamtalk.hrl").
@@ -50,19 +51,22 @@ logged at once, also after thousands of another one.
 Log a warning that `What` failed. `Opts`:
 
 - `domain`: the log domain (required)
-- `advice`: what to do when the code of a block is gone, added to the text then
+- `callback`: the block that was run, if it was one. An error about a stale block is
+  then told apart: this one, or another that it called
+- `advice`: what to do when the code of `callback` is gone, added to the text then
 - `failures`: how often this error has happened so far, from `tally/4`
 - `meta`: more metadata
 """.
 -spec warn(unicode:chardata(), error | exit | throw, term(), list(), #{
     domain := [atom()],
+    callback => fun(),
     advice => binary(),
     failures => pos_integer(),
     meta => map()
 }) -> ok.
 warn(What, Class, Reason, Stack, #{domain := Domain} = Opts) ->
     Failures = maps:get(failures, Opts, 1),
-    Text = explain(Class, Reason, Stack, maps:get(advice, Opts, <<>>)),
+    Text = explain(Class, Reason, Stack, Opts),
     Meta = maps:get(meta, Opts, #{}),
     ?LOG_WARNING("~ts failed~ts: ~ts", [What, repeated(Failures), Text], Meta#{
         domain => Domain,
@@ -79,24 +83,34 @@ repeated(1) ->
 repeated(N) ->
     io_lib:format(" (~b times so far, logged again at ~b)", [N, 2 * N]).
 
--spec explain(error | exit | throw, term(), list(), binary()) -> unicode:chardata().
-explain(Class, Reason, Stack, Advice) ->
+-spec explain(error | exit | throw, term(), list(), map()) -> unicode:chardata().
+explain(Class, Reason, Stack, Opts) ->
     case Class =:= error andalso stale_block(Reason, Stack) of
         {ok, Fun} ->
             case beamtalk_exception_handler:expired_block(Fun) of
                 {ok, Message, Hint} -> [Message, ". ", Hint];
-                none -> [stale_text(), sentence(Advice)]
+                none -> stale_text(Fun, Opts)
             end;
         _ ->
             #{error := Error} = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack),
             beamtalk_error:format_safe(Error)
     end.
 
--spec stale_text() -> binary().
-stale_text() ->
+-spec stale_text(fun(), map()) -> iodata().
+stale_text(Fun, #{callback := Fun} = Opts) ->
+    [<<"the code of the block">>, why_stale(), sentence(maps:get(advice, Opts, <<>>))];
+stale_text(_Other, _Opts) ->
+    [
+        <<"the code of a block that it called">>,
+        why_stale(),
+        <<" Make that block again: a new one uses the current code.">>
+    ].
+
+-spec why_stale() -> binary().
+why_stale() ->
     <<
-        "the code of the block is no longer loaded. Since the block was made, its class was "
-        "removed, or loaded again at least twice, and only the last two versions are kept."
+        " is no longer loaded. Since the block was made, its class was removed, or loaded "
+        "again at least twice, and only the last two versions are kept."
     >>.
 
 -spec sentence(binary()) -> iodata().
