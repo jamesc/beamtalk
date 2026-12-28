@@ -260,10 +260,11 @@ method_delta(#entry{kind = Kind, after_rename = Seq} = E) when
         error -> {false, undefined}
     end;
 method_delta(#entry{kind = Kind, source_file = undefined} = E) when
-    Kind =:= instance; Kind =:= class; Kind =:= 'class-def'
+    Kind =:= instance; Kind =:= class
 ->
     %% BT-5166: no file of the project has it: a class of a dependency, or one typed at a
-    %% prompt. The entry itself says what the class had before.
+    %% prompt. The entry itself says what the class had before the first unsaved edit. (A
+    %% `'class-def'` one says only what it had before that definition.)
     HasPrevious = E#entry.prev_absent =:= true orelse E#entry.prev_source_ref =/= undefined,
     case HasPrevious andalso beamtalk_workspace_changelog:edit_bodies(E) of
         {ok, Prev, MemBody} -> body_delta(Prev, MemBody);

@@ -328,6 +328,20 @@ load_changed(ProjectPath, #{dependencies := Dependencies, packages := Names}, Lo
             end
     end.
 
+%% What an install took from a class: `dropped/2`.
+-type dropped() :: #{
+    class := binary(),
+    source := string(),
+    %% Whether it ran with this text, and not with the one of its file.
+    changed := boolean(),
+    entries := [beamtalk_workspace_changelog:entry()]
+}.
+%% New code, what it replaced, and what it took from the classes.
+-type installed() :: {#code{}, #code{} | undefined, [dropped()]}.
+%% After undoing installs: the modules whose previous code did not come back, the changes that
+%% have to be made to the previous code again, and those that cannot be.
+-type undone() :: #{modules := [module()], back := [dropped()], lost := [dropped()]}.
+
 -spec load_changed_code(
     file:filename(),
     [dependency()],
@@ -342,23 +356,20 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
     Pending = project_pending(BuildDir),
     Protocols = registered_protocols(),
     Edits = live_edits(New, Protocols),
-    Sources = stored_sources(New),
-    Changes = [C || {_, #code{} = Previous} <- New, C <- changes_of(Previous)],
     maybe
         {ok, Installed} ?= install_all(New, LoadWait, []),
         %% Before the table or the node has the new code for good: this process can be
         %% stopped at any point, and the project's files must be compiled then too.
         true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
-        ok ?= load_packages(Packages, Prepared, New, LoadWait),
+        ok ?= load_packages(Packages, Prepared, Installed, LoadWait),
         Gone = [
             Row
          || #code{file = File} = Row <- rows(BuildDir),
             not is_map_key(File, Present) andalso stamp(File) =:= undefined
         ],
-        lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, Installed),
-        GoneChanges = [{Row, changes_of(Row)} || Row <- Gone],
-        {Removed, Warnings} = remove_all(Gone),
-        Replaced = Changes ++ [C || {Row, Cs} <- GoneChanges, lists:member(Row, Removed), C <- Cs],
+        lists:foreach(fun({Code, _Previous, _Dropped}) -> loaded(Code) end, Installed),
+        {Removed, Warnings, DroppedWithThem} = remove_all(Gone),
+        Replaced = [D || {_, _, Ds} <- Installed, D <- Ds] ++ DroppedWithThem,
         %% A sync that was stopped may have loaded classes without getting here.
         _ = [ok = built_for_each_other(BuildDir) || Installed =/= [] orelse Pending],
         ok = bring_back(still_tracked(Protocols)),
@@ -381,27 +392,40 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
             reloaded => Reloaded,
             recompile => project_pending(BuildDir),
             errors => Errors,
-            warnings => retire(Edits) ++ retire_changes(Replaced) ++ Warnings
+            warnings => retire(Edits) ++ retire_changes(changed(Replaced)) ++ Warnings
         }}
     else
-        {error, _} = Error ->
+        {error, Error, Undone} ->
             Pending orelse project_loaded(BuildDir),
             ok = bring_back(lists:usort(Edits ++ still_tracked(Protocols))),
-            bring_back_changes(Changes, Sources, Error)
+            {error, bring_back_changes(Undone, Error)}
     end.
 
-%% The text that this workspace has of each class of these files: of those that somebody
-%% changed here. An install drops it.
--spec stored_sources([{#code{}, #code{} | undefined}]) -> [{binary(), string()}].
-stored_sources(New) ->
+%% What an install takes from the classes it replaces: the text that this workspace has of each,
+%% and the ChangeLog entries it had then. To be asked in the edit that installs or removes, so
+%% that no change is made between the answer and that. `Running` is the code that is replaced.
+-spec dropped([map()], #code{} | undefined) -> [dropped()].
+dropped(Classes, Running) ->
+    Changed =
+        case Running of
+            undefined -> [];
+            #code{} -> [Class || {Class, _} <- changes_of(Running)]
+        end,
     [
-        {Class, Source}
-     || {#code{kind = class, binary = Binary}, _} <- New,
-        #{name := Name} <- classes_of(Binary),
-        Class <- [unicode:characters_to_binary(Name)],
+        #{
+            class => Class,
+            source => Source,
+            changed => lists:member(Class, Changed),
+            entries => entries_of(Class)
+        }
+     || Class <- lists:usort(beamtalk_repl_loader_support:class_keys(Classes) ++ Changed),
         Source <- [beamtalk_workspace_meta:get_class_source(Class)],
         Source =/= undefined
     ].
+
+-spec changed([dropped()]) -> [dropped()].
+changed(Dropped) ->
+    [D || #{changed := true} = D <- Dropped].
 
 %% The classes that were changed in the dependency's own module (BT-5166): those that run with
 %% another text than it was built from, each with that text. `live_edits/2` has those that got a
@@ -426,48 +450,44 @@ changes_of(#code{}) ->
     [].
 
 %% The changes a new version replaced are pending no more.
--spec retire_changes([{binary(), string()}]) -> [binary()].
+-spec retire_changes([dropped()]) -> [binary()].
 retire_changes(Changes) ->
-    [retire_class(Class) || {Class, _} <- lists:usort(Changes)].
+    [retire_class(Class, Entries) || #{class := Class, entries := Entries} <- lists:usort(Changes)].
 
 %% After a sync that failed: the previous code is that of the files, and the changes made to it
-%% have to go on too. The answer says so if one does not.
--spec bring_back_changes(
-    [{binary(), string()}], [{binary(), string()}], {error, #beamtalk_error{}}
-) -> {error, #beamtalk_error{}}.
-bring_back_changes(Changes, Sources, {error, #beamtalk_error{message = Message} = Error}) ->
-    lists:foreach(
-        fun({Class, Source}) ->
-            case beamtalk_workspace_meta:get_class_source(Class) of
-                undefined -> beamtalk_repl_loader_support:store_class_source(Class, Source);
-                _ -> ok
-            end
-        end,
-        Sources -- Changes
-    ),
-    Lost = [Class || {Class, Source} <- Changes, not bring_back_change(Class, Source)],
-    case Lost of
+%% have to go on too. The error says so if one does not.
+-spec bring_back_changes(undone(), #beamtalk_error{}) -> #beamtalk_error{}.
+bring_back_changes(#{back := Back, lost := Lost}, #beamtalk_error{message = Message} = Error) ->
+    case Lost ++ [D || #{class := Class} = D <- Back, not bring_back_change(Class)] of
         [] ->
-            {error, Error};
-        _ ->
-            Warnings = lists:join(". ", [retire_class(Class) || Class <- Lost]),
-            {error,
-                beamtalk_error:with_message(
-                    Error,
-                    iolist_to_binary([
-                        beamtalk_error:render_text(Message),
-                        ". The changes you made in this workspace did not come back. ",
-                        Warnings
-                    ])
-                )}
+            Error;
+        AllLost ->
+            beamtalk_error:with_message(
+                Error,
+                iolist_to_binary([
+                    beamtalk_error:render_text(Message),
+                    ". The changes you made in this workspace did not come back. ",
+                    lists:join(". ", retire_changes(AllLost))
+                ])
+            )
     end.
 
--spec bring_back_change(binary(), string()) -> boolean().
-bring_back_change(Class, Source) ->
-    case beamtalk_workspace_meta:get_class_source(Class) of
-        undefined ->
-            Text = beamtalk_repl_loader_support:encode_source(Source),
-            Choose = fun() -> {ok, Text, {undefined, undefined}, ok} end,
+%% `restore/4` has given the class its changed text again: compile that, with what was changed
+%% since. One that does not compile is dropped, since the code of the file runs.
+-spec bring_back_change(binary()) -> boolean().
+bring_back_change(Class) ->
+    Choose = fun() ->
+        case beamtalk_workspace_meta:get_class_source(Class) of
+            undefined ->
+                {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+            Source ->
+                Text = beamtalk_repl_loader_support:encode_source(Source),
+                {ok, Text, {undefined, undefined}, ok}
+        end
+    end,
+    beamtalk_repl_loader_support:edit_module_classes(
+        [Class],
+        fun() ->
             case beamtalk_repl_loader_methods:restore_class_source(Class, Choose) of
                 {ok, ok} ->
                     true;
@@ -475,12 +495,12 @@ bring_back_change(Class, Source) ->
                     ?LOG_ERROR("Live change of ~ts not restored: ~tp", [Class, Reason], #{
                         domain => [beamtalk, runtime]
                     }),
+                    ok = forget_sources([Class]),
                     false
-            end;
-        _ ->
-            %% Its module was not replaced, or it came back with another class of it.
-            true
-    end.
+            end
+        end,
+        fun(_Refusal) -> false end
+    ).
 
 %% The live edits of these files' classes and protocols: which other module than one of
 %% a dependency defines each name. An edit of a dependency's protocol, or a definition
@@ -559,15 +579,22 @@ bring_back(Edits) ->
 %% for each class or protocol, with the files that hold the text of its edits.
 -spec retire([{atom(), module()}]) -> [binary()].
 retire(Edits) ->
-    [retire_class(atom_to_binary(Name)) || {Name, _Module} <- replaced(Edits)].
+    [
+        retire_class(Class, entries_of(Class))
+     || {Name, _Module} <- replaced(Edits), Class <- [atom_to_binary(Name)]
+    ].
 
--spec retire_class(binary()) -> binary().
-retire_class(Class) ->
-    Entries = [
+%% The pending entries of a class.
+-spec entries_of(binary()) -> [beamtalk_workspace_changelog:entry()].
+entries_of(Class) ->
+    [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
         beamtalk_workspace_changelog:is_of_class(E, Class)
-    ],
+    ].
+
+-spec retire_class(binary(), [beamtalk_workspace_changelog:entry()]) -> binary().
+retire_class(Class, Entries) ->
     Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Entries],
     case beamtalk_workspace_changelog:retire_entries(Seqs) of
         ok ->
@@ -758,22 +785,31 @@ changed_file(Previous, #code{module = Module, file = File} = Code) ->
 -spec install_all(
     [{#code{}, #code{} | undefined}],
     beamtalk_repl_loader_support:load_wait(),
-    [{#code{}, #code{} | undefined}]
-) -> {ok, [{#code{}, #code{} | undefined}]} | {error, #beamtalk_error{}}.
+    [installed()]
+) -> {ok, [installed()]} | {error, #beamtalk_error{}, undone()}.
 install_all([], _LoadWait, Installed) ->
     {ok, lists:reverse(Installed)};
-install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
-    case install(Code, LoadWait) of
-        ok ->
+install_all([{Code, Previous} | Rest], LoadWait, Installed) ->
+    case install(Code, Previous, [], LoadWait) of
+        {ok, Dropped} ->
             %% Before the next package can register a protocol of the same name.
             Protocols = beamtalk_repl_loader_support:module_protocols(Code#code.module),
             Kinds = beamtalk_class_heritage:own_field_kinds(Code#code.module),
-            New = {Code#code{protocols = Protocols, field_kinds = Kinds}, Previous},
+            New = {Code#code{protocols = Protocols, field_kinds = Kinds}, Previous, Dropped},
             install_all(Rest, LoadWait, [New | Installed]);
-        {error, Reason} ->
+        {{error, Reason}, Dropped} ->
             %% The failed module too: it can fail after it was loaded.
-            Lost = restore_all([Entry | Installed], LoadWait),
-            {error, load_error(Code, Reason, Lost)}
+            Failed =
+                case loaded_md5(Code#code.module) =:= Code#code.md5 of
+                    true ->
+                        [{Code, Previous, Dropped}];
+                    false ->
+                        %% It failed before it replaced anything.
+                        ok = keep_sources(Dropped),
+                        []
+                end,
+            Undone = restore_all(Failed ++ Installed, LoadWait),
+            {error, load_error(Code, Reason, maps:get(modules, Undone)), Undone}
     end.
 
 %% The build has compiled its classes for each other, whatever became of that here: `ClassBuilder`
@@ -799,24 +835,41 @@ built_for_each_other(BuildDir) ->
         #{Class => {Kinds, Super} || {Class, Super, #code{field_kinds = Kinds}} <- Classes}
     ).
 
-%% Undo these installs, the last one first. Answers the modules whose previous code
-%% did not come back.
--spec restore_all(
-    [{#code{}, #code{} | undefined}], beamtalk_repl_loader_support:load_wait()
-) -> [module()].
+%% Undo these installs, the last one first.
+-spec restore_all([installed()], beamtalk_repl_loader_support:load_wait()) -> undone().
 restore_all(Installed, LoadWait) ->
-    lists:flatmap(fun({New, Previous}) -> restore(New, Previous, LoadWait) end, Installed).
+    lists:foldl(
+        fun(Entry, #{modules := Modules, back := Back, lost := Lost}) ->
+            Undone = restore(Entry, LoadWait),
+            #{
+                modules => Modules ++ maps:get(modules, Undone),
+                back => Back ++ maps:get(back, Undone),
+                lost => Lost ++ maps:get(lost, Undone)
+            }
+        end,
+        #{modules => [], back => [], lost => []},
+        Installed
+    ).
 
--spec install(#code{}, beamtalk_repl_loader_support:load_wait()) -> ok | {error, term()}.
-install(#code{kind = native, module = Module, file = File, binary = Binary}, LoadWait) ->
+%% Load `Code` in place of `Running`. Answers also what that took from its classes. They get the
+%% texts of `Keep` instead, but for a class that was changed in `Running`.
+-spec install(
+    #code{}, #code{} | undefined, [dropped()], beamtalk_repl_loader_support:load_wait()
+) -> {ok | {error, term()}, [dropped()]}.
+install(
+    #code{kind = native, module = Module, file = File, binary = Binary}, _Running, _Keep, LoadWait
+) ->
     beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
         case beamtalk_repl_loader_support:load_module_binary(Module, File, Binary) of
-            {module, Module} -> ok;
-            {error, Reason} -> {error, {load_error, Reason}}
+            {module, Module} -> {ok, []};
+            {error, Reason} -> {{error, {load_error, Reason}}, []}
         end
     end);
 install(
-    #code{kind = class, module = Module, file = File, source = Source, binary = Binary}, LoadWait
+    #code{kind = class, module = Module, file = File, source = Source, binary = Binary},
+    Running,
+    Keep,
+    LoadWait
 ) ->
     Classes = classes_of(Binary),
     Step = #{
@@ -832,27 +885,49 @@ install(
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(Classes),
         fun() ->
+            Dropped = dropped(Classes, Running),
             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
                 beamtalk_repl_loader_recheck:prime_shape_capture(Classes),
                 case beamtalk_repl_loader_support:install_step(Step, Opts) of
-                    {ok, _Warnings} -> forget_sources(Classes);
-                    {error, _} = Error -> Error
+                    {ok, _Warnings} ->
+                        ok = forget_sources(beamtalk_repl_loader_support:class_keys(Classes)),
+                        Anew = [Class || #{class := Class} <- changed(Dropped)],
+                        ok = keep_sources([
+                            D
+                         || #{class := Class} = D <- Keep, not lists:member(Class, Anew)
+                        ]),
+                        {ok, Dropped};
+                    {error, _} = Error ->
+                        {Error, Dropped}
                 end
             end)
         end,
-        fun(Refusal) -> {error, Refusal} end
+        fun(Refusal) -> {{error, Refusal}, []} end
     ).
 
 %% The next change of these classes starts from the text of the code that runs now. In the
 %% edit that loads it, so that none starts from the old text. The call waits for the casts.
--spec forget_sources([map()]) -> ok.
+-spec forget_sources([binary()]) -> ok.
 forget_sources(Classes) ->
     lists:foreach(
         fun(Class) ->
             ok = beamtalk_workspace_meta:remove_class_source(Class),
             _ = beamtalk_workspace_meta:get_class_source(Class)
         end,
-        beamtalk_repl_loader_support:class_keys(Classes)
+        Classes
+    ).
+
+%% Give classes that have no text now the one that an install dropped.
+-spec keep_sources([dropped()]) -> ok.
+keep_sources(Dropped) ->
+    lists:foreach(
+        fun(#{class := Class, source := Source}) ->
+            case beamtalk_workspace_meta:get_class_source(Class) of
+                undefined -> beamtalk_repl_loader_support:store_class_source(Class, Source);
+                _ -> ok
+            end
+        end,
+        Dropped
     ).
 
 %% A module without a class defines a protocol or a type alias.
@@ -860,32 +935,39 @@ forget_sources(Classes) ->
 load_kind([]) -> scoped;
 load_kind([_ | _]) -> class.
 
-%% Undo one install. Answers the module if its previous code did not come back.
--spec restore(#code{}, #code{} | undefined, beamtalk_repl_loader_support:load_wait()) ->
-    [module()].
-restore(#code{module = Module, md5 = New} = Code, Previous, LoadWait) ->
-    case {loaded_md5(Module), Previous} of
-        {Live, _} when Live =/= New ->
-            %% The load failed before it replaced anything.
-            [];
-        {_, #code{binary = Binary} = Row} when is_binary(Binary) ->
-            case install(Row, LoadWait) of
-                ok ->
-                    [];
-                {error, Reason} ->
-                    ?LOG_ERROR(
-                        "Previous code of dependency module ~p not restored: ~tp",
-                        [Module, Reason],
-                        #{domain => [beamtalk, runtime]}
-                    ),
-                    [Module]
-            end;
-        {_, undefined} ->
-            {Removed, _Warnings} = remove_all([Code]),
-            [Module || Removed =:= []];
-        _ ->
-            [Module]
-    end.
+%% Undo one install. `modules` has the module if its previous code did not come back. A class that
+%% was changed since the install was changed in the new version: that is lost with it, and so is an
+%% earlier change of the class, whose entries cannot be told from it.
+-spec restore(installed(), beamtalk_repl_loader_support:load_wait()) -> undone().
+restore({#code{} = New, #code{binary = Binary} = Previous, Dropped}, LoadWait) when
+    is_binary(Binary)
+->
+    {Result, Late} = install(Previous, New, Dropped, LoadWait),
+    Lost = changed(Late),
+    Anew = [Class || #{class := Class} <- Lost],
+    Modules =
+        case Result of
+            ok ->
+                [];
+            {error, Reason} ->
+                ?LOG_ERROR(
+                    "Previous code of dependency module ~p not restored: ~tp",
+                    [New#code.module, Reason],
+                    #{domain => [beamtalk, runtime]}
+                ),
+                [New#code.module]
+        end,
+    #{
+        modules => Modules,
+        back => [D || #{class := Class} = D <- changed(Dropped), not lists:member(Class, Anew)],
+        lost => Lost
+    };
+restore({#code{module = Module} = New, undefined, Dropped}, _LoadWait) ->
+    {Removed, _Warnings, Late} = remove_all([New]),
+    ok = keep_sources(Dropped),
+    #{modules => [Module || Removed =:= []], back => [], lost => changed(Late)};
+restore({#code{module = Module}, _Previous, Dropped}, _LoadWait) ->
+    #{modules => [Module], back => [], lost => changed(Dropped)}.
 
 -spec load_error(#code{}, term(), [module()]) -> #beamtalk_error{}.
 load_error(#code{module = Module, dependency = Name}, Reason, Lost) ->
@@ -929,20 +1011,40 @@ not_restored(Lost) ->
 
 %% Remove modules no dependency has any more, as for a deleted file of the project
 %% itself. Answers those removed and a warning for each class that refused, which the
-%% next sync tries again.
--spec remove_all([#code{}]) -> {[#code{}], [binary()]}.
+%% next sync tries again, and what was dropped with those removed.
+-spec remove_all([#code{}]) -> {[#code{}], [binary()], [dropped()]}.
 remove_all([]) ->
-    {[], []};
+    {[], [], []};
 remove_all(Gone) ->
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
-    Results = [{Row, remove(Row, ModToClass)} || Row <- Gone],
+    Results = [
+        {Row, Result, Dropped}
+     || Row <- Gone, {Result, Dropped} <- [remove_dropping(Row, ModToClass)]
+    ],
     {
-        [Row || {Row, ok} <- Results],
+        [Row || {Row, ok, _} <- Results],
         [
             refusal_warning(Class, Name, Reason)
-         || {#code{dependency = Name}, {refused, Class, Reason}} <- Results
-        ]
+         || {#code{dependency = Name}, {refused, Class, Reason}, _} <- Results
+        ],
+        [D || {_, ok, Dropped} <- Results, D <- Dropped]
     }.
+
+%% `remove/2`, with what it takes from the module's classes.
+-spec remove_dropping(#code{}, #{atom() => binary()}) ->
+    {ok | {refused, binary(), #beamtalk_error{}}, [dropped()]}.
+remove_dropping(#code{kind = class, binary = Binary} = Row, ModToClass) when is_binary(Binary) ->
+    Classes = classes_of(Binary),
+    beamtalk_repl_loader_support:run_edit(
+        beamtalk_repl_loader_support:class_keys(Classes),
+        fun() ->
+            Dropped = dropped(Classes, Row),
+            {remove(Row, ModToClass), Dropped}
+        end,
+        fun beamtalk_error:raise/1
+    );
+remove_dropping(Row, ModToClass) ->
+    {remove(Row, ModToClass), []}.
 
 -spec remove(#code{}, #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
 remove(#code{module = Module, kind = Kind, source = Source}, ModToClass) ->
@@ -1113,9 +1215,9 @@ start_packages([App | Rest], Started) ->
 -spec load_packages(
     [#code{}],
     prepared(),
-    [{#code{}, #code{} | undefined}],
+    [installed()],
     beamtalk_repl_loader_support:load_wait()
-) -> ok | {error, #beamtalk_error{}}.
+) -> ok | {error, #beamtalk_error{}, undone()}.
 load_packages([], none, _Installed, _LoadWait) ->
     ok;
 load_packages(Packages, Prepared, Installed, LoadWait) ->
@@ -1135,9 +1237,10 @@ load_packages(Packages, Prepared, Installed, LoadWait) ->
                 )
             end);
         {error, Reasons} ->
-            Lost = restore_all(lists:reverse(Installed), LoadWait),
+            Undone = restore_all(lists:reverse(Installed), LoadWait),
             Refused = [{M, reason_text(R)} || {M, R} <- Reasons],
-            {error, package_error(Packages, Refused, Lost, ?RESTART_HINT)}
+            {error, package_error(Packages, Refused, maps:get(modules, Undone), ?RESTART_HINT),
+                Undone}
     end.
 
 -spec reason_text(term()) -> binary().

@@ -1007,7 +1007,7 @@ Reloaded 3 of 3 files; dependencies reloaded: json
 warning: A new version of a dependency replaced your edits of Parser in this workspace. ...
 ```
 
-- If that sync fails, the old code goes on, with your change.
+- If that sync fails, the old code goes on, with your change. Only a change made while it was loading can be lost; the error then names it.
 - The change is made to the source that the running code was built from, which the build keeps inside the compiled file. A dependency that was compiled without it, by an older `beamtalk`, answers "Class source not available"; the next build compiles it again.
 - Classes of the dependency that inherit from the changed class, or use a changed protocol, are not compiled again. See [Known Limitations](known-limitations.md#a-live-change-of-a-dependencys-class-does-not-reach-its-other-classes).
 - In a release it needs `include-compiler`, and there `Workspace changes revert:` is refused. See [Deploying](development/deploying.md#include-compiler-trade-offs).

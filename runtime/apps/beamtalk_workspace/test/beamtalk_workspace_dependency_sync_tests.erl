@@ -51,6 +51,10 @@ dependency_sync_test_() ->
             with(fun edits_survive_a_failed_load/1),
             with(fun a_changed_method_survives_a_failed_load/1),
             with(fun a_change_that_does_not_come_back_is_named/1),
+            with(fun a_change_during_a_sync_is_replaced_with_a_warning/1),
+            with(fun a_change_during_a_sync_survives_its_failure/1),
+            with(fun a_change_of_the_new_version_during_a_sync_stays/1),
+            with(fun a_change_of_a_new_version_that_goes_back_is_named/1),
             with(fun a_method_is_changed_in_the_source_that_runs/1),
             with(fun a_change_without_a_source_file_is_never_saved/1),
             with(fun a_registered_protocol_survives_a_failed_load/1),
@@ -597,6 +601,71 @@ a_change_that_does_not_come_back_is_named(Dir) ->
     assert_says("did not come back", Error),
     assert_says("Bt6888Base", Error),
     ?assertEqual(1, base_answer()).
+
+%% Another client saves a method while the sync loads the modules before the class.
+a_change_during_a_sync_is_replaced_with_a_warning(Dir) ->
+    with_changes_during_sync(Dir, ?NATIVE, "2", fun() ->
+        {ok, #{warnings := Warnings}} = sync(Dir),
+        ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+        ?assertEqual(3, base_answer()),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end).
+
+a_change_during_a_sync_survives_its_failure(Dir) ->
+    with_changes_during_sync(Dir, ?NATIVE, "2", fun() ->
+        ok = break_child(Dir),
+        {error, Error} = sync(Dir),
+        ?assertEqual(nomatch, string:find(message(Error), "did not come back")),
+        ?assertEqual(2, base_answer()),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% The save comes when the sync has loaded the class already, so it is a change of that.
+a_change_of_the_new_version_during_a_sync_stays(Dir) ->
+    with_changes_during_sync(Dir, ?BASE, "4", fun() ->
+        {ok, #{warnings := Warnings}} = sync(Dir),
+        ?assertEqual([], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+        ?assertEqual(4, base_answer()),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end).
+
+a_change_of_a_new_version_that_goes_back_is_named(Dir) ->
+    with_changes_during_sync(Dir, ?BASE, "4", fun() ->
+        ok = break_child(Dir),
+        {error, Error} = sync(Dir),
+        assert_says("did not come back", Error),
+        assert_says("your edits of Bt6888Base", Error),
+        ?assertEqual(1, base_answer()),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% `Test` runs with a new version of the native module and the base class to be synced, and
+%% somebody makes the base class answer `Answer` just after the sync has loaded `Module`.
+with_changes_during_sync(Dir, Module, Answer, Test) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    write_native(Dir, 2),
+    ok = write_base(Dir, "3"),
+    ChangeLog = beamtalk_test_fs:start_changelog_workspace(),
+    Made = atomics:new(1, []),
+    meck:new(beamtalk_class_heritage, [passthrough]),
+    meck:expect(beamtalk_class_heritage, own_field_kinds, fun(M) ->
+        Kinds = meck:passthrough([M]),
+        M =:= Module andalso atomics:exchange(Made, 1, 1) =:= 0 andalso change_base(Answer),
+        Kinds
+    end),
+    try
+        Test(),
+        ?assertEqual(1, atomics:get(Made, 1))
+    after
+        beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
+    end.
+
+break_child(Dir) ->
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ).
 
 %% BT-5166: a file that a build has replaced is not what runs, and nothing is read from it.
 a_method_is_changed_in_the_source_that_runs(Dir) ->

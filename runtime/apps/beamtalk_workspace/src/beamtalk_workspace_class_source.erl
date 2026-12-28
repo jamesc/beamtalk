@@ -39,24 +39,35 @@ built_from(ClassNameBin) ->
         {ok, Module} ?= beamtalk_repl_loader_changelog_entries:class_module(ClassNameBin),
         true ?= is_atom(Module) andalso Module =/= undefined,
         false ?= beamtalk_class_registry:is_builtin_module(Module),
-        {ok, Beam} ?= beam(Module),
-        {ok, {Module, Md5}} ?= beam_lib:md5(Beam),
-        true ?= erlang:get_module_info(Module, md5) =:= Md5,
+        {ok, Beam} ?= running(Module, erlang:get_module_info(Module, md5)),
         {ok, Source} ?= beamtalk_source_chunk:read(Beam),
         beamtalk_repl_loader_support:source_text(Source)
     else
         _ -> undefined
     end.
 
-%% A build replaces the files of the dependencies while their code runs.
--spec beam(module()) -> {ok, binary()} | {error, term()}.
-beam(Module) ->
+%% The `.beam` with the code that runs. A build replaces the files of the dependencies while
+%% their code runs, so a sync keeps what it loaded, until it has loaded the new version.
+-spec running(module(), binary()) -> {ok, binary()} | error.
+running(Module, Md5) ->
     case beamtalk_workspace_dependency_sync:loaded_binary(Module) of
-        {ok, _} = Kept ->
-            Kept;
-        error ->
-            case code:which(Module) of
-                [_ | _] = File -> file:read_file(File);
-                _ -> {error, no_file}
-            end
+        {ok, Kept} -> with_code(Kept, Module, Md5, fun() -> on_disk(Module, Md5) end);
+        error -> on_disk(Module, Md5)
+    end.
+
+-spec on_disk(module(), binary()) -> {ok, binary()} | error.
+on_disk(Module, Md5) ->
+    maybe
+        [_ | _] = File ?= code:which(Module),
+        {ok, Beam} ?= file:read_file(File),
+        with_code(Beam, Module, Md5, fun() -> error end)
+    else
+        _ -> error
+    end.
+
+-spec with_code(binary(), module(), binary(), fun(() -> Other)) -> {ok, binary()} | Other.
+with_code(Beam, Module, Md5, Else) ->
+    case beam_lib:md5(Beam) of
+        {ok, {Module, Md5}} -> {ok, Beam};
+        _ -> Else()
     end.

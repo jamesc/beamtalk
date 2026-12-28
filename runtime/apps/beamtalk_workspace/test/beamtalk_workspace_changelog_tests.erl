@@ -1181,8 +1181,22 @@ change_entries_of_a_class_without_a_file(_Ctx) ->
     Edit(<<"used">>, #{prev_source => <<"  used => 1\n">>}, <<"used => 1">>),
     Edit(<<"more">>, #{prev_absent => true}, <<"more => 1">>),
     Edit(<<"unknown">>, #{}, <<"unknown => 1">>),
-    [Free, Used, More, Unknown] = beamtalk_workspace_changelog_views:change_entries(),
+    %% The same whole definition twice: the class still differs from what it was before both.
+    Definition = <<"Object subclass: Shelf\n">>,
+    {ok, _} = beamtalk_workspace_changelog:append(#{
+        class => <<"Shelf">>,
+        kind => 'class-def',
+        source => Definition,
+        prev_source => Definition,
+        intent => durable,
+        flushable => false,
+        not_flushable_reason => <<"dynamic">>,
+        author => <<"sess-1">>,
+        author_kind => human
+    }),
+    [Free, Used, More, Unknown, Def] = beamtalk_workspace_changelog_views:change_entries(),
     [
+        ?_assertEqual(false, maps:get(clean, Def)),
         ?_assertEqual(
             [false, true, false, false], [maps:get(clean, E) || E <- [Free, Used, More, Unknown]]
         ),
