@@ -3791,7 +3791,12 @@ fn e2e_changes_a_class_of_a_git_dependency() {
         .expect("change it again");
     assert_eq!(client.eval("Shop free").unwrap(), "48");
     pin(2);
-    let warnings = sync_warnings(&mut client, &app);
+    // As the IDE syncs. The reply of the `load-project` op has the warning too: the test above.
+    let synced = client
+        .send_op(&RequestBuilder::eval("Workspace sync"))
+        .expect("sync");
+    assert!(!synced.is_error(), "{synced:?}");
+    let warnings = format!("{:?}", synced.warnings);
     assert!(
         warnings.contains("your edits of Shelf in this workspace"),
         "{warnings}"

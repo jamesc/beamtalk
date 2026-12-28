@@ -652,7 +652,9 @@ that source is left out of the release. The warning names three things you've op
 
 It does **not** re-enable workspace operations (`Workspace flush`,
 `removeFromSystem`, …) — those stay refused with `release_mode_no_workspace`
-regardless: a release has no working tree to flush to.
+regardless: a release has no working tree to flush to. `Workspace changes revert:` is
+refused too: to undo a live change, change the method back, or restart the node, which
+loads the code of the release again.
 
 `strip-beams = true` (drops `debug_info` chunks from staged beams, shrinking
 the artifact) is refused in combination with `include-compiler = true`:

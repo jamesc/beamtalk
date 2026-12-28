@@ -85,6 +85,10 @@ A class is compiled as a value or as an actor, and its superclass decides which.
 
 A release that loads a new superclass without a workspace compiles nothing. It logs which subclasses to compile and load again. The same goes for a superclass that `ClassBuilder` makes. So does a class of `ClassBuilder` that is renamed to the name of a missing superclass. In a workspace, the next `:sync` compiles them, or the next load of the superclass or of a class below it. Classes of a dependency are compiled by the dependency's own build: when one was built for another superclass than the one that is loaded, `:sync` warns once for each build of it.
 
+### A Live Change of a Dependency's Class Does Not Reach Its Other Classes
+
+A class of a dependency can be [changed in a running workspace](beamtalk-packages.md#changing-a-class-of-a-dependency). Its subclasses and the users of its protocols are compiled again only in your project. Those inside the dependency go on as its build made them: a changed method is found by them as always, but a changed class header or protocol method is not compiled into them. Make such a change in the dependency itself, then `:sync`.
+
 ## Concurrency
 
 ### Supervision Trees Are Declared by Subclassing
