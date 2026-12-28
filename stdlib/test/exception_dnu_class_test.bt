@@ -7,10 +7,12 @@
 TestCase subclass: ExceptionDnuClassTest
 
   testDnuOnErrorIsRuntimeError =>
+    @expect dnu
     r := [[Error signal: "x"] on: Error do: [:e | e perform: #foo]] on: RuntimeError do: [:e | "rt"]
     self assert: r equals: "rt"
 
   testDnuOnNonExceptionUnchanged =>
+    @expect dnu
     r := [3 perform: #foo] on: RuntimeError do: [:e | "rt"]
     self assert: r equals: "rt"
 

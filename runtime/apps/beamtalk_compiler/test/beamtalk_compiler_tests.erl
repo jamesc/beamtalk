@@ -631,7 +631,7 @@ assert_command_recognized(<<"find_selector_send_spans">>) ->
     %% actual resolver, not just an empty-because-unrecognized fallback.
     ?assertMatch(
         {ok, [[_ | _] | _]},
-        beamtalk_compiler:find_selector_send_spans(<<"self basicNew">>, basicNew, newBasic)
+        beamtalk_compiler:find_selector_send_spans(<<"self basicNew">>, basicNew, newBasic, false)
     );
 assert_command_recognized(<<"find_uses_outside_classes">>) ->
     ?assertEqual(

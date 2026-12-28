@@ -358,6 +358,52 @@ fn a_test_that_runs_tests_is_one_test() {
     );
 }
 
+/// A cast that no actor understands fails the test during which it was logged, and
+/// only that one, although both run at the same time (ADR 0172 §5).
+#[test]
+fn a_cast_that_nobody_understands_fails_its_test() {
+    let class = |name: &str, body: &str| {
+        format!(
+            "TestCase subclass: {name}
+  testCast =>
+    worker := CastWorker spawn
+    {body}
+    self assert: worker count equals: 0
+"
+        )
+    };
+    let project = project(&[
+        (
+            "CarelessTest.bt",
+            &class("CarelessTest", "worker perform: #nobodyKnowsThis!"),
+        ),
+        (
+            "CarefulTest.bt",
+            &class(
+                "CarefulTest",
+                "self allowUnknownCast: #nobodyKnowsThis\n    worker perform: #nobodyKnowsThis!",
+            ),
+        ),
+        ("QuietTest.bt", &class("QuietTest", "worker count!")),
+    ]);
+    std::fs::write(
+        project.path().join("src/CastWorker.bt"),
+        "Actor subclass: CastWorker\n  state: count = 0\n  count => self.count\n",
+    )
+    .expect("write the actor");
+    let ran = run(project.path(), &["--jobs", "3"]);
+    assert_eq!(ran.code, Some(1), "{}{}", ran.stdout, ran.stderr);
+    let failure = section(&ran.stderr, "FAIL CarelessTest testCast");
+    for expected in [
+        "does not understand 'nobodyKnowsThis'",
+        "allowUnknownCast: #nobodyKnowsThis",
+        "[error]",
+    ] {
+        assert!(failure.contains(expected), "{expected}\n{failure}");
+    }
+    assert_eq!(ran.stderr.matches("FAIL ").count(), 1, "{}", ran.stderr);
+}
+
 /// Native `EUnit` modules: the log of a module that fails is shown, that of one
 /// that passes is not, and what a test prints cannot end its module.
 #[test]

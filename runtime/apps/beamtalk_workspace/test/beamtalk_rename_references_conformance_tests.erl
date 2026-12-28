@@ -73,14 +73,17 @@ run_case(#{
     {ok, Spans} = beamtalk_compiler:find_class_reference_spans(Method, Old),
     Edits = [{S, E, New} || #{start := S, 'end' := E} <- Spans],
     ?assertEqual(Expected, splice(Method, Edits));
-run_case(#{
-    <<"kind">> := <<"selector">>,
-    <<"old">> := Old,
-    <<"new">> := New,
-    <<"method">> := Method,
-    <<"expected">> := Expected
-}) ->
-    {ok, Occurrences} = beamtalk_compiler:find_selector_send_spans(Method, Old, New),
+run_case(
+    #{
+        <<"kind">> := <<"selector">>,
+        <<"old">> := Old,
+        <<"new">> := New,
+        <<"method">> := Method,
+        <<"expected">> := Expected
+    } = Case
+) ->
+    InActor = maps:get(<<"superclass">>, Case, <<"Object">>) =:= <<"Actor">>,
+    {ok, Occurrences} = beamtalk_compiler:find_selector_send_spans(Method, Old, New, InActor),
     Edits = [
         {S, E, Text}
      || Spans <- Occurrences, #{start := S, 'end' := E, new_text := Text} <- Spans

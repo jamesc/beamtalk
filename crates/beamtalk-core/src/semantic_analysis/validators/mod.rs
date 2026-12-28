@@ -25,6 +25,8 @@
 //! - `operator_validators` — non-dispatchable operator declaration checks
 //! - `package_validators` — package qualifiers name a known package
 //!   (ADR 0070)
+//! - `later_send_validators` — `(self after: ms) look` without a message, with
+//!   `!`, or with a message that can't be sent later (ADR 0172)
 //! - `pending_call_validators` — a pending call in an actor that never sees its
 //!   answer (ADR 0168 § 5)
 //! - `reserved_name_validators` — reserved internal-namespace name checks
@@ -43,6 +45,7 @@ mod class_validators;
 mod constructor_resource_validators;
 mod handleinfo_catch_all_validators;
 mod late_slot_validators;
+mod later_send_validators;
 mod lint_validators;
 mod local_threading;
 mod match_arm_block_validators;
@@ -80,6 +83,7 @@ pub(crate) use local_threading::PLAIN_ARM_SELECTORS;
 pub(crate) use local_threading::check_local_threading;
 // Sole owner of the effect-free-statement lint (BT-5905): `analyse_full` runs
 // it; `beamtalk-lint` has no pass for it, so it is reported once.
+pub(crate) use later_send_validators::check_later_sends;
 pub(crate) use lint_validators::check_effect_free_statements;
 pub(crate) use lint_validators::{
     check_empty_method_bodies, check_literal_boolean_condition,

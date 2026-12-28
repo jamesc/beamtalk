@@ -33,6 +33,13 @@ What a class runs outside its tests (`setUpOnce`, `tearDownOnce`) has a relay of
 the class. An event of a process that no test started belongs to no test and
 goes to stderr like the log of any other program.
 
+## A cast that nobody understands
+
+It is an error in the log, and the actor that got it carries on (ADR 0172 §5). So
+that no test passes over one, the relay keeps those of its test
+(`beamtalk_unknown_cast:report_to/1`), and `judge/2` fails a test that would have
+passed. A test that means it names the selector with `allowUnknownCast:`.
+
 Tests that a test runs (`TestRunner run:`) are part of that test and are not
 reported on their own.
 
@@ -44,13 +51,18 @@ nothing and the group leaders stay as they are.
 
 -export([start/2, result/1]).
 %% Around what runs.
--export([in_class/2, in_native_module/2, start_test/2, enter_test/1, end_test/2]).
-%% Called by name: the log's diversion and the relay's loop.
--export([keep/2, relay/0]).
+-export([in_class/2, in_native_module/2, start_test/2, enter_test/1, judge/2, end_test/2]).
+%% From inside a test.
+-export([allow_unknown_cast/1]).
+%% Called by name: the log's diversion, the report of a cast, and the relay's loop.
+-export([keep/2, unknown_cast/1, relay/0]).
 
 -define(MARK_KEY, {?MODULE, mark}).
 %% In a relay's process dictionary: what it is the relay of.
 -define(SCOPE_KEY, '$beamtalk_test_scope').
+%% ... the casts that nobody understood, newest first, and the selectors allowed.
+-define(UNKNOWN_CASTS_KEY, '$beamtalk_test_unknown_casts').
+-define(ALLOWED_CASTS_KEY, '$beamtalk_test_allowed_casts').
 %% A test's capture in a property's mark in a capture ... is not deeper.
 -define(MAX_CHAIN, 16).
 
@@ -65,6 +77,7 @@ goes to the command as records; with `live` it goes to stderr as it is written.
 -spec start(binary(), keep | live) -> ok.
 start(Mark, Log) when is_binary(Mark) ->
     persistent_term:put(?MARK_KEY, Mark),
+    ok = beamtalk_unknown_cast:report_to(fun ?MODULE:unknown_cast/1),
     case Log of
         keep -> beamtalk_stderr_handler:divert(fun ?MODULE:keep/2);
         live -> ok
@@ -139,6 +152,30 @@ enter_test(Relay) ->
     ok.
 
 -doc """
+The outcome of the test of `Relay`: a failure if it would have passed although a
+cast that nobody understood was logged in it. What an actor logs after the test
+has ended is too late.
+""".
+-spec judge(relay(), beamtalk_test_case:test_outcome()) -> beamtalk_test_case:test_outcome().
+judge(Relay, {pass, Selector} = Passed) when is_pid(Relay) ->
+    case ask(Relay, unknown_casts) of
+        [] -> Passed;
+        Casts -> {fail, Selector, unknown_casts_text(Casts)}
+    end;
+judge(_Relay, Outcome) ->
+    Outcome.
+
+-doc "Casts of `Selector` that nobody understands don't fail the calling test.".
+-spec allow_unknown_cast(atom()) -> ok.
+allow_unknown_cast(Selector) ->
+    with_relay(group_leader(), {allow, Selector}).
+
+-doc "Keep a cast that nobody understood, for the test in which it was logged.".
+-spec unknown_cast(beamtalk_unknown_cast:report()) -> ok.
+unknown_cast(#{class := Class, selector := Selector}) ->
+    with_relay(group_leader(), {unknown_cast, Class, Selector}).
+
+-doc """
 Report the outcome of the test of `Relay`: with the reason of a failure, so that a
 run which ends early can still show it.
 """.
@@ -179,8 +216,12 @@ and survives a reload of this module.
 -spec relay() -> no_return().
 relay() ->
     receive
-        {io_request, _, _, _} = Request -> group_leader() ! Request;
-        _ -> ok
+        {io_request, _, _, _} = Request ->
+            group_leader() ! Request;
+        {?MODULE, From, Ref, Request} ->
+            From ! {Ref, answer(Request)};
+        _ ->
+            ok
     end,
     erlang:hibernate(?MODULE, relay, []).
 
@@ -214,21 +255,78 @@ opens({class, _}, none) -> true;
 opens({test, ClassName, _}, {class, ClassName}) -> true;
 opens(_, _) -> false.
 
-%% The scope that a group leader stands for, itself or through the ones that
-%% it forwards to.
+%% The scope that a group leader stands for.
 -spec scope(pid() | undefined) -> scope() | none.
 scope(GroupLeader) ->
-    scope(GroupLeader, ?MAX_CHAIN).
+    case find_relay(GroupLeader, ?MAX_CHAIN) of
+        {_Relay, Scope} -> Scope;
+        none -> none
+    end.
 
-scope(Pid, Left) when is_pid(Pid), node(Pid) =:= node(), Left > 0 ->
+%% The relay that a group leader is, itself or through the ones that it forwards
+%% to, and its scope.
+-spec find_relay(pid() | undefined, non_neg_integer()) -> {pid(), scope()} | none.
+find_relay(Pid, Left) when is_pid(Pid), node(Pid) =:= node(), Left > 0 ->
     case erlang:process_info(Pid, [{dictionary, ?SCOPE_KEY}, group_leader]) of
         [{_, undefined}, {group_leader, Pid}] -> none;
-        [{_, undefined}, {group_leader, Next}] -> scope(Next, Left - 1);
-        [{_, Scope}, _] -> Scope;
+        [{_, undefined}, {group_leader, Next}] -> find_relay(Next, Left - 1);
+        [{_, Scope}, _] -> {Pid, Scope};
         undefined -> none
     end;
-scope(_, _) ->
+find_relay(_, _) ->
     none.
+
+%% Tell the relay of `GroupLeader`, if there is one, and wait until it knows: the
+%% test may ask for the casts as soon as the caller goes on.
+-spec with_relay(pid(), term()) -> ok.
+with_relay(GroupLeader, Request) ->
+    case find_relay(GroupLeader, ?MAX_CHAIN) of
+        {Relay, _Scope} -> ask(Relay, Request);
+        none -> ok
+    end.
+
+%% Ask a relay, which lives as long as the node.
+ask(Relay, Request) ->
+    Ref = make_ref(),
+    Relay ! {?MODULE, self(), Ref, Request},
+    receive
+        {Ref, Answer} -> Answer
+    end.
+
+%% In the relay.
+answer({unknown_cast, Class, Selector}) ->
+    _ = put(?UNKNOWN_CASTS_KEY, [{Class, Selector} | own(?UNKNOWN_CASTS_KEY)]),
+    ok;
+answer({allow, Selector}) ->
+    _ = put(?ALLOWED_CASTS_KEY, [Selector | own(?ALLOWED_CASTS_KEY)]),
+    ok;
+answer(unknown_casts) ->
+    Allowed = own(?ALLOWED_CASTS_KEY),
+    lists:usort([
+        Cast
+     || {_, Selector} = Cast <- own(?UNKNOWN_CASTS_KEY), not lists:member(Selector, Allowed)
+    ]).
+
+own(Key) ->
+    case get(Key) of
+        undefined -> [];
+        List -> List
+    end.
+
+-spec unknown_casts_text([{atom(), atom()}, ...]) -> binary().
+unknown_casts_text([{_, First} | _] = Casts) ->
+    Each = lists:join(", ", [
+        io_lib:format("~ts does not understand '~ts'", [Class, Selector])
+     || {Class, Selector} <- Casts
+    ]),
+    beamtalk_error:chars_to_binary([
+        "a message sent with ! or by a timer had no effect: ",
+        Each,
+        io_lib:format(
+            ". A test that means it says self allowUnknownCast: ~ts",
+            [beamtalk_primitive:print_string(First)]
+        )
+    ]).
 
 scope_json({class, ClassName}) -> #{class => ClassName};
 scope_json({test, ClassName, Selector}) -> #{class => ClassName, test => Selector}.

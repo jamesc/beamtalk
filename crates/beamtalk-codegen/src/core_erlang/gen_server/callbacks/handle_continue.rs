@@ -12,6 +12,7 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::Module;
 
+use super::messages::UnknownMessage;
 use super::{arm, arm_inline, bind, case_block, clean_state_let, noreply};
 
 impl CoreErlangGenerator {
@@ -102,7 +103,12 @@ impl CoreErlangGenerator {
                             "seed_pending_continuations",
                             [leaf::var("ContRest")],
                         ),
-                        Self::cast_dispatch_case(&module_name, state_keys),
+                        Self::cast_dispatch_case(
+                            // A step of the actor's own work is missing.
+                            UnknownMessage::Crash,
+                            &module_name,
+                            state_keys,
+                        ),
                     ),
                 ),
                 arm_inline([leaf::var("_")], noreply(leaf::var("State"))),

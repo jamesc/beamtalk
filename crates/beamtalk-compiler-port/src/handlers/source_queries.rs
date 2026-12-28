@@ -27,7 +27,7 @@ use crate::respond::error_response;
 /// - `source` (binary): the method source text as returned by `CompiledMethod source`
 ///
 /// Response: `#{status => ok, sends => [#{selector => <binary>, line => <int>,
-/// recv => self|super|erlang_ffi|other, target_module => <binary>}, ...]}`.
+/// recv => self|super|self_after|erlang_ffi|other, target_module => <binary>}, ...]}`.
 /// `target_module` is the native (Erlang) module an `erlang_ffi` send targets
 /// it is the empty binary (`<<>>`) for non-FFI sends and for FFI
 /// chains whose module receiver is not a static `Erlang <module>` form. It is
@@ -48,6 +48,9 @@ pub(crate) fn handle_find_all_sends_in_source(request: &Map) -> Term {
                 beamtalk_language_service::queries::all_sends_query::ReceiverKind::SelfReceiver => atom("self"),
                 beamtalk_language_service::queries::all_sends_query::ReceiverKind::SuperReceiver => {
                     atom("super")
+                }
+                beamtalk_language_service::queries::all_sends_query::ReceiverKind::SelfAfterReceiver => {
+                    atom("self_after")
                 }
                 beamtalk_language_service::queries::all_sends_query::ReceiverKind::ErlangFfi => {
                     atom("erlang_ffi")

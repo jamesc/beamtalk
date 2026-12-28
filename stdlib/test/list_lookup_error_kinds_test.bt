@@ -46,10 +46,10 @@ TestCase subclass: ListLookupErrorKindsTest
 
   // The point of the fix: `e kind` now tells a no-match apart from a genuine
   // misspelled selector, which both reported as #does_not_understand before.
-  // The typo goes via `perform:`, since a literal `detekt:` on a typed List is
-  // rejected at compile time and never reaches the runtime.
+  // The compiler reports the typo too, hence `@expect dnu`.
   testDetectKindDiscriminatesFromATypo =>
     noMatch := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e kind]
+    @expect dnu
     typo := [#(1, 2, 3) perform: #detekt: withArguments: #(1)] on: RuntimeError do: [:e | e kind]
     self assert: noMatch equals: #not_found
     self assert: typo equals: #does_not_understand

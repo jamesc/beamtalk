@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 3 of later_reload_watch.bt: a migration to a new shape. See
+// cases/later_send_reload.btscript.
+
+typed Actor subclass: LaterReloadWatch
+  shapeVersion: 2
+  state: seen :: List = #()
+  state: migrated :: Boolean = false
+
+  class migrateFromV1: old :: Dictionary -> Dictionary =>
+    old at: #migrated put: true
+
+  seen -> List => self.seen
+
+  version -> Integer => 3
+
+  start: ms :: Integer -> Nil =>
+    (self after: ms) look: "set by version {self version}"
+    nil
+
+  look: note :: String -> Nil =>
+    self.seen := self.seen add: {3, self.migrated, note}
+    nil

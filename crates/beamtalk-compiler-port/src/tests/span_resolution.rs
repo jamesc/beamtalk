@@ -102,6 +102,7 @@ fn resolve_method_span_class_not_found_is_structured_error() {
 fn find_selector_send_spans_finds_unary_self_send() {
     let request = Map::from([
         (atom("command"), atom("find_selector_send_spans")),
+        (atom("in_actor"), atom("false")),
         (atom("method_source"), binary("self basicNew")),
         (atom("old_selector"), binary("basicNew")),
         (atom("new_selector"), binary("newBasic")),
@@ -136,6 +137,7 @@ fn find_selector_send_spans_finds_unary_self_send() {
 fn find_selector_send_spans_no_match_is_empty_not_error() {
     let request = Map::from([
         (atom("command"), atom("find_selector_send_spans")),
+        (atom("in_actor"), atom("false")),
         (atom("method_source"), binary("anObject increment")),
         (atom("old_selector"), binary("increment")),
         (atom("new_selector"), binary("bump")),
@@ -155,6 +157,7 @@ fn find_selector_send_spans_no_match_is_empty_not_error() {
 fn find_selector_send_spans_keyword_selector_produces_one_span_per_part() {
     let request = Map::from([
         (atom("command"), atom("find_selector_send_spans")),
+        (atom("in_actor"), atom("false")),
         (atom("method_source"), binary("self at: k put: v")),
         (atom("old_selector"), binary("at:put:")),
         (atom("new_selector"), binary("setAt:to:")),
@@ -277,6 +280,7 @@ fn find_definition_selector_spans_refuses_an_injected_new_selector() {
 fn find_selector_send_spans_refuses_an_injected_new_selector() {
     let request = Map::from([
         (atom("command"), atom("find_selector_send_spans")),
+        (atom("in_actor"), atom("false")),
         (atom("method_source"), binary("bump\n  ^self increment")),
         (atom("old_selector"), binary("increment")),
         (atom("new_selector"), binary("x. evil")),

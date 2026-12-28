@@ -84,7 +84,7 @@ handle_continue(
 ) ->
     ok = beamtalk_actor:clear_pending_actions(),
     ok = beamtalk_actor:seed_pending_continuations(Rest),
-    beamtalk_actor:apply_pending_actions(run_cast(Selector, Args, State));
+    beamtalk_actor:apply_pending_actions(run_no_reply(Selector, Args, State, crash));
 handle_continue(_Continue, State) ->
     {noreply, State}.
 
@@ -171,13 +171,26 @@ wire_cast(Msg, State) ->
         noreply -> {noreply, State}
     end.
 
-%% Fire-and-forget: an error has no caller, so it crashes the actor (ADR 0134).
 run_cast(Selector, Args, State) ->
+    run_no_reply(Selector, Args, State, log_unknown).
+
+%% Fire-and-forget: an error has no caller, so it crashes the actor (ADR 0134),
+%% except a cast that it doesn't know (ADR 0172 §5).
+run_no_reply(Selector, Args, State, Unknown) ->
     in_dispatch(State, fun() ->
         case with_state(dispatch(Selector, Args, State)) of
-            {reply, _Result, NewState} -> {noreply, NewState};
-            {noreply, NewState} -> {noreply, NewState};
-            {error, Reason, _} -> beamtalk_exception_handler:reraise(Reason)
+            {reply, _Result, NewState} ->
+                {noreply, NewState};
+            {noreply, NewState} ->
+                {noreply, NewState};
+            {error, Reason, _} ->
+                case
+                    Unknown =:= log_unknown andalso
+                        beamtalk_unknown_cast:handled(Selector, Reason, State)
+                of
+                    true -> {noreply, State};
+                    false -> beamtalk_exception_handler:reraise(Reason)
+                end
         end
     end).
 

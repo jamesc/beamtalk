@@ -87,6 +87,7 @@ TestCase subclass: Ch13Assertions
 | `self should: [block] raise: #symbol` | Exception raised |
 | `self assertOk: result` | Result is ok |
 | `self assertError: result equals: reason` | Result is error with reason |
+| `self allowUnknownCast: #selector` | Nothing: a cast of it that no actor understands doesn't fail the test |
 | `self assert: (obj isKindOf: Class)` | Type check (boolean expression) |
 | `self waitUntil: [block]` | Block answers `true` within 20 seconds |
 | `self waitUntil: [block] timeout: ms` | Block answers `true` within the limit |

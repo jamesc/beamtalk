@@ -3,7 +3,7 @@
 ## Status
 Implemented (2026-10-21). Accepted 2026-10-19. Amends ADR 0065 § "Error contract" for `handleInfo:`; decides cast error semantics, which ADR 0054 left undecided.
 
-> **To be amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, not built yet), a cast that the actor doesn't know.** It will be logged as an error, and the actor carries on. An error raised inside a method that a cast reached still crashes the actor, as decided here.
+> **Amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, built with BT-7317), a cast that the actor doesn't know.** It is logged as an error, and the actor carries on. An error raised inside a method that a cast reached still crashes the actor, as decided here.
 
 ## Context
 
@@ -263,6 +263,10 @@ Affected components: codegen, semantic analysis (lint), stdlib tests, docs. No p
 ### Amendment (BT-4057): `exit: #normal` / `#shutdown` stop the actor normally
 
 The "always an `error`-class raise" rule above has one exception. In the compiled triple-format arm, an `exit` whose reason is exactly `normal` or `shutdown` is a control signal, not a crash, so it is re-raised as `exit` with the original raw reason. `terminate:` and `onExit:` then see `#normal` / `#shutdown` instead of `{Exception, Stacktrace}`, the actor stops normally, and a `transient` child is not restarted. This applies to every such exit raised in a cast, `handleInfo:` or `continueWith:` step, including one raised deep in FFI or library code, not only one re-raised with `Exception>>pass`. Every other failure, including every `throw`, every abnormal `exit` and `{shutdown, Term}` (deliberately excluded), keeps the behaviour above. Runtime-path (hand-written Erlang) actors still normalise through `beamtalk_exception_handler:reraise/1`. See the CHANGELOG entry "`Exception>>pass` re-raises a caught exception unchanged (BT-4057)".
+
+### Amendment (BT-7317, ADR 0172 §5): a cast that the actor doesn't know
+
+A cast for which the actor has no method, and no `doesNotUnderstand:args:` of its own, no longer crashes it. None of its code ran, so its state is as good as before, and the mistake is the sender's. `beamtalk_unknown_cast:handled/3` logs an error with the class and the selector, and the actor carries on. It is asked in the plain arm of `handle_cast/2` only (`UnknownMessage::LogAndCarryOn` in `noreply_error_arms`), so a successful cast pays nothing. An error raised inside a method, an unknown message sent there included, still crashes the actor, and so does an unknown `continueWith:` step. `beamtalk test` fails a test during which such a cast was logged, unless it says `allowUnknownCast:`.
 
 ## References
 - Related issues: BT-3953 (implementation epic), BT-3954 (`Exception>>reason`, found in the same investigation), BT-1457 (`handleInfo:` codegen), BT-3596 (`trap_exit` on `terminate:`), BT-3943 (`match:` raises `#pattern_mismatch`)

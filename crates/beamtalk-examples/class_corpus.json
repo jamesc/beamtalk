@@ -9,6 +9,7 @@
       "registeredName",
       "isRegistered",
       "withTimeout:",
+      "after:",
       "initialize",
       "terminate:",
       "delegate",
@@ -80,6 +81,11 @@
         "selector": "withTimeout:",
         "signature": "withTimeout: ms",
         "doc": "Wrap this actor with a custom message timeout.\n\nReturns a TimeoutProxy that forwards all messages to this actor using\nthe given timeout (milliseconds, a Duration, or `#infinity`) for\n`gen_server:call`. The default OTP timeout is 5000ms.\n\nThe proxy is a separate actor process — call `stop` on it when done.\n\n## Examples\n```beamtalk\nslowDb := db withTimeout: 30000\nslowDb query: sql              // forwarded with 30s timeout\nslowDb stop                    // stop the proxy when done\npatient := db withTimeout: (Duration seconds: 30)\npatient stop\n```"
+      },
+      {
+        "selector": "after:",
+        "signature": "after: ms",
+        "doc": "Send a message to this actor itself after `ms` (Integer milliseconds or a\nDuration): `(self after: 500) look`. The message follows as an ordinary\nsend, and is checked like one. It answers a `Timer`, to `cancel` it.\n\nThe method runs as for a cast: it waits its turn, its answer is dropped\nand an error in it crashes the actor. The delay and the arguments are\nevaluated now. The message names a selector and holds no code, so after a\nhot reload the newest method runs.\n\nOnly for the literal `self`, in an instance method of an actor. The two\nsends are compiled as one, so `self after: 500` alone is a compile error,\nand sent to another actor this method raises.\n\n## Examples\n```beamtalk\n(self after: 500) look                     // => Timer(active)\n(self after: (Duration seconds: 5)) look: 1 at: 2\nself.next := (self after: 500) look\nself.next cancel                           // => true if it had not come yet\n```"
       },
       {
         "selector": "initialize",
@@ -8476,7 +8482,7 @@
       {
         "selector": "status",
         "signature": "status",
-        "doc": "Lazily fetch this node's live OTP status (ADR 0092 §5).\n\nIssues a timeout-guarded `sys:get_status` against the node's pid *at call\ntime* (never at snapshot time). Returns a `Dictionary` for an alive,\n`sys`-compliant process; returns `nil` — not an error — for a process that\nhas since died, timed out, or is not `sys`-compliant. This is the liveness\ncheck: a snapshot is a *past* truth, `status` is the *now*.\n\n## Examples\n```beamtalk\nnode status   // => #{#module => ..., #sysState => #running} | nil\n```\n\nStays inline FFI (not `self delegate`): the backing `status/1` takes the\nnode's *pid*, not the node map, so the call threads `self pid` rather than\n`self` and cannot use the first-keyword + self-threading delegation form\n(ADR 0101 / BT-2731)."
+        "doc": "Lazily fetch this node's live OTP status (ADR 0092 §5).\n\nIssues a timeout-guarded `sys:get_status` against the node's pid *at call\ntime* (never at snapshot time). Returns a `Dictionary` for an alive,\n`sys`-compliant process; returns `nil` — not an error — for a process that\nhas since died, timed out, or is not `sys`-compliant. This is the liveness\ncheck: a snapshot is a *past* truth, `status` is the *now*.\n\nFor an actor that sent itself messages with `(self after: ms) look`, and\nwaits for them, `#waitsFor` lists their selectors.\n\n## Examples\n```beamtalk\nnode status   // => #{#module => ..., #sysState => #running} | nil\n```\n\nStays inline FFI (not `self delegate`): the backing `status/1` takes the\nnode's *pid*, not the node map, so the call threads `self pid` rather than\n`self` and cannot use the first-keyword + self-threading delegation form\n(ADR 0101 / BT-2731)."
       },
       {
         "selector": "printString",
@@ -9313,6 +9319,7 @@
       "deny:",
       "assert:equals:",
       "should:raise:",
+      "allowUnknownCast:",
       "waitUntil:",
       "waitUntil:timeout:",
       "fail:",
@@ -9377,6 +9384,11 @@
         "selector": "should:raise:",
         "signature": "should: block raise: errorKind",
         "doc": "Assert that evaluating `block` raises an error of kind `errorKind`.\n\n## Examples\n```beamtalk\nself should: [1 / 0] raise: #zero_division\n```"
+      },
+      {
+        "selector": "allowUnknownCast:",
+        "signature": "allowUnknownCast: selector",
+        "doc": "Allow casts of `selector` that no actor understands during this test.\n\n`worker foo!` to an actor without a method `foo` is an error in the log, and\nthe actor carries on. `beamtalk test` fails a test during which that\nhappens, because nothing else would show it. A test that does it on purpose\nsays so here, before the cast. It doesn't check that the cast was sent.\n\nSend the actor an ordinary message after the cast: its answer shows that\nthe cast has arrived.\n\n## Examples\nIn a test the receiver is `self`: `self allowUnknownCast: #foo`.\n```beamtalk\nTestCase new allowUnknownCast: #foo   // => nil\n```"
       },
       {
         "selector": "waitUntil:",
@@ -9708,7 +9720,7 @@
   {
     "name": "Timer",
     "superclass": "Object",
-    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:` — the shape for periodic work.\n\nAn error in the block of a block timer has no caller to go to, so it is\nlogged as a warning, with the error and its stack trace. `every:do:` goes\non; if its block keeps failing, the 1st, 2nd, 4th, 8th time and so on is\nlogged, with the count.\n\nA block belongs to the version of the class that made it, and the last two\nversions of a class are kept. After its class was loaded again twice, or\nremoved, the block can't run any more: the timer logs that instead. If the\nblock is running at that moment, its process is killed, and with it the\ntimer and the process that set it. The same happens if the block is inside\na method of another class whose version is dropped. Set the timer again\nafter a reload, or use a message timer, which holds no block.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"hello\"]  // fire once after 10s\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
+    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:`. An actor that sends itself a message\nlater writes `(self after: 500) look`, which arrives at the method `look` and\nanswers a Timer too (`Actor>>after:`).\n\nAn error in the block of a block timer has no caller to go to, so it is\nlogged as a warning, with the error and its stack trace. `every:do:` goes\non; if its block keeps failing, the 1st, 2nd, 4th, 8th time and so on is\nlogged, with the count.\n\nA block belongs to the version of the class that made it, and the last two\nversions of a class are kept. After its class was loaded again twice, or\nremoved, the block can't run any more: the timer logs that instead. If the\nblock is running at that moment, its process is killed, and with it the\ntimer and the process that set it. The same happens if the block is inside\na method of another class whose version is dropped. Set the timer again\nafter a reload, or use a message timer, which holds no block.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"hello\"]  // fire once after 10s\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
     "methods": [
       "cancel",
       "isActive",

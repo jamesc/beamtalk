@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 2 of later_reload_watch.bt. See cases/later_send_reload.btscript.
+
+typed Actor subclass: LaterReloadWatch
+  state: seen :: List = #()
+
+  seen -> List => self.seen
+
+  version -> Integer => 2
+
+  start: ms :: Integer -> Nil =>
+    (self after: ms) look: "set by version {self version}"
+    nil
+
+  look: note :: String -> Nil =>
+    self.seen := self.seen add: {2, note}
+    nil

@@ -91,7 +91,9 @@ TestCase subclass: ConcurrencyErrorTest
   // === What it lets through ===
   testMisspeltMessage =>
     worker := PendingCallWorker spawn
+    @expect dnu
     self assert: (self handlerFor: [worker perform: #valeu]) equals: #error
+    @expect dnu
     self
       should: [[worker perform: #valeu] on: ConcurrencyError do: [:_ | nil]]
       raise: #does_not_understand

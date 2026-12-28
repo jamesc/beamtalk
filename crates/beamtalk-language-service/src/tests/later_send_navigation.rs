@@ -1,0 +1,189 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! Completion, senders, definition and rename on the message in
+//! `(self after: ms) look: x` (ADR 0172 §2).
+//!
+//! The form is two ordinary sends in the tree, and `Actor >> after:` answers
+//! `Self`. So these features see the message as a send to the actor and need no
+//! code of their own, except rename: it confirms only sends to `self`, so it asks
+//! the shared recognizer (`beamtalk_core::actor_send_forms`).
+
+use super::common::*;
+
+const WATCH: &str = "Actor subclass: Watch\n  \
+    /// Look at it.\n  \
+    look: x :: Integer -> Integer => x\n  \
+    glance -> Nil => nil\n  \
+    start => (self after: 500) look: 1\n  \
+    piped => self after: 500 |> look: 2\n  \
+    blocks => [(self after: 500) glance] value\n";
+
+fn service() -> (SimpleLanguageService, Utf8PathBuf) {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("watch.bt");
+    service.update_file(file.clone(), WATCH.to_string());
+    (service, file)
+}
+
+/// The position of the `nth` occurrence of `needle` in `source`, plus one.
+fn inside(source: &str, needle: &str, nth: usize) -> Position {
+    let at = source.match_indices(needle).nth(nth).expect(needle).0 + 1;
+    let line = source[..at].matches('\n').count();
+    let column = at - source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    Position::new(u32::try_from(line).unwrap(), u32::try_from(column).unwrap())
+}
+
+#[test]
+fn completion_offers_what_the_actor_understands() {
+    for written in [
+        "(self after: 500) ",
+        "(self after: 500) lo",
+        "self after: 500 |> ",
+    ] {
+        let source = format!(
+            "Actor subclass: Watch\n  look: x :: Integer -> Integer => x\n  start => {written}"
+        );
+        let mut service = SimpleLanguageService::new();
+        let file = Utf8PathBuf::from("watch.bt");
+        service.update_file(file.clone(), source.clone());
+        let column = source.lines().last().unwrap().len();
+        let labels: Vec<_> = service
+            .completions(&file, Position::new(2, u32::try_from(column).unwrap()))
+            .into_iter()
+            .map(|completion| completion.label)
+            .collect();
+        assert!(
+            labels.iter().any(|label| label == "look:"),
+            "after `{written}`: {labels:?}"
+        );
+    }
+}
+
+#[test]
+fn senders_and_references_find_the_message() {
+    let (service, file) = service();
+    assert_eq!(
+        service.find_selector_send_sites_across_files("look:").len(),
+        2
+    );
+    assert_eq!(
+        service
+            .find_selector_send_sites_across_files("glance")
+            .len(),
+        1
+    );
+    // From the message in the form: both sends and the definition.
+    let refs = service.find_references(&file, inside(WATCH, "look:", 1));
+    assert_eq!(refs.len(), 3, "{refs:?}");
+}
+
+#[test]
+fn definition_and_signature_help_work_on_the_message() {
+    let (service, file) = service();
+    let definition = service
+        .goto_definition(&file, inside(WATCH, "look:", 1))
+        .expect("definition of the message");
+    assert!(WATCH[definition.span.start() as usize..].contains("look: x"));
+    let argument = Position::new(
+        4,
+        u32::try_from("  start => (self after: 500) look: ".len()).unwrap(),
+    );
+    let help = service
+        .signature_help(&file, argument)
+        .expect("signature help");
+    assert!(help.signatures[0].label.starts_with("look:"));
+}
+
+/// Every send in the form is renamed with the method, from either end.
+#[test]
+fn rename_takes_the_message_along() {
+    let (service, file) = service();
+    for from in 0..3 {
+        let plan = service
+            .plan_rename(&file, inside(WATCH, "look:", from), "peek:")
+            .expect("plan");
+        assert!(plan.candidates.is_empty(), "{:?}", plan.candidates);
+        assert_eq!(plan.confirmed.len(), 3, "from {from}");
+    }
+}
+
+/// Several classes define `look`, one of them no actor but with an `after:` of
+/// its own.
+const SEVERAL: &str = "Actor subclass: Watch\n  \
+    look => 1\n  \
+    start: other :: Clock => (self after: 5) look. (other after: 5) look. other look\n\n\
+    Watch subclass: NightWatch\n  \
+    begin => (self after: 5) look\n\n\
+    Object subclass: Clock\n  \
+    after: ms => Watch spawn\n  \
+    look => 2\n  \
+    start => (self after: 5) look\n";
+
+#[test]
+fn rename_among_several_classes_that_define_it() {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("several.bt");
+    service.update_file(file.clone(), SEVERAL.to_string());
+    // `look` in the text: 0 Watch's own, 1 the form, 2 and 3 sends to a Clock,
+    // 4 the form in a subclass, 5 Clock's own, 6 a send to a Watch.
+    let nth = |span: beamtalk_core::source_analysis::Span| {
+        SEVERAL
+            .match_indices("look")
+            .position(|(at, _)| at == span.start() as usize)
+            .expect("an edit of `look`")
+    };
+    let renamed = |from: usize| {
+        let plan = service
+            .plan_rename(&file, inside(SEVERAL, "look", from), "peek")
+            .unwrap_or_else(|refusal| panic!("from {from}: {}", refusal.message));
+        let confirmed: Vec<_> = plan.confirmed.iter().map(|edit| nth(edit.span)).collect();
+        let candidates: Vec<_> = plan.candidates.iter().map(|c| nth(c[0].span)).collect();
+        (plan.target, confirmed, candidates)
+    };
+    let watch = ("#look on Watch".to_string(), vec![0, 1, 4], vec![2, 3, 6]);
+    for from in [0, 1, 4] {
+        assert_eq!(renamed(from), watch, "from {from}");
+    }
+    // The other way: Clock's method leaves every send of the form alone.
+    assert_eq!(
+        renamed(5),
+        ("#look on Clock".to_string(), vec![5], vec![1, 2, 3, 4, 6])
+    );
+    // A send to another receiver can't tell which class is meant.
+    for from in [2, 6] {
+        let refusal = service
+            .plan_rename(&file, inside(SEVERAL, "look", from), "peek")
+            .expect_err("several classes define it");
+        assert!(
+            refusal.message.contains("several classes"),
+            "{}",
+            refusal.message
+        );
+    }
+}
+
+#[test]
+fn a_cast_of_the_form_offers_to_remove_the_bang() {
+    let source = "Actor subclass: Watch\n  look => 1\n  \
+        start => [(self after: 5) look!. (self after: 5) look. self look!]\n";
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("bang.bt");
+    service.update_file(file.clone(), source.to_string());
+    let errors: Vec<_> = service
+        .diagnostics(&file)
+        .into_iter()
+        .filter(|d| d.message.contains("takes no `!`"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let actions: Vec<_> = service
+        .code_actions(&file, errors[0].span.start(), errors[0].span.start())
+        .into_iter()
+        .filter(|action| action.title.contains("Remove the `!`"))
+        .collect();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edit = &actions[0].edits[0];
+    let mut fixed = source.to_string();
+    fixed.replace_range(edit.span.as_range(), &edit.new_text);
+    assert_eq!(fixed, source.replacen("look!", "look", 1));
+}

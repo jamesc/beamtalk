@@ -77,7 +77,7 @@ to avoid temp files on disk.
     reindent_method_source/3,
     reshape_method_source/3,
     complete_method_source/3,
-    find_selector_send_spans/3,
+    find_selector_send_spans/4,
     find_class_reference_spans/2,
     find_declaration_uses/4,
     find_uses_outside_classes/2,
@@ -123,7 +123,7 @@ to avoid temp files on disk.
     {resolve_class_span, 3},
     {is_method_of_source, 6},
     {class_definition_source, 3},
-    {find_selector_send_spans, 4},
+    {find_selector_send_spans, 5},
     {find_class_reference_spans, 3},
     {find_declaration_uses, 5},
     {find_uses_outside_classes, 3},
@@ -527,7 +527,7 @@ Find every message send in a single method's source.
 
 Backs `SelectorAudit unimplementedSelectors' — parses the method source and
 returns every send as a map `#{selector := binary(), line := pos_integer(),
-recv := self | super | erlang_ffi | other}'. Returns `{ok, []}' if the source has no sends;
+recv := self | self_after | super | erlang_ffi | other}'. Returns `{ok, []}' if the source has no sends;
 returns `{error, Diagnostics}' if the compiler port is unavailable.
 """.
 -spec find_all_sends_in_source(binary()) ->
@@ -735,19 +735,19 @@ find_uses_outside_classes(Source, Name) ->
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of
 `OldSelector' within `MethodSource' (ADR 0114) — see
-`beamtalk_compiler_port:find_selector_send_spans/4' for the full wire shape
+`beamtalk_compiler_port:find_selector_send_spans/5' for the full wire shape
 and "why not regex" rationale. Backs `Behaviour>>renameSelector:to:''s
 reference-site rewrite. Returns `{ok, Occurrences}' (a list of lists — one
 inner list per matched self/super send; empty when nothing matches or a
 match's keyword arity mismatched); transport failures return
 `{error, port_error | noproc | timeout, Message}'.
 """.
--spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary()) ->
+-spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary(), boolean()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
     | {error, atom(), binary()}.
-find_selector_send_spans(MethodSource, OldSelector, NewSelector) ->
+find_selector_send_spans(MethodSource, OldSelector, NewSelector, InActor) ->
     safe_call(
-        {port_call, find_selector_send_spans, [MethodSource, OldSelector, NewSelector]},
+        {port_call, find_selector_send_spans, [MethodSource, OldSelector, NewSelector, InActor]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

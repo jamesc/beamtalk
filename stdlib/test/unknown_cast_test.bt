@@ -1,0 +1,69 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A cast that the actor has no method for is an error in the log, and the actor
+/// carries on with its state (ADR 0172 §5). An error inside a method that a cast
+/// reached still ends it (ADR 0134).
+TestCase subclass: UnknownCastTest
+  field: worker = nil
+
+  setUp => self.worker := UnknownCastWorker spawn
+
+  tearDown =>
+    self.worker isAlive ifTrue: [self.worker stop]
+    nil
+
+  testAnUnknownCastLeavesTheActorAsItWas =>
+    self allowUnknownCast: #nobodyKnowsThis
+    self.worker add: 3
+    self.worker perform: #nobodyKnowsThis!
+    self assert: self.worker count equals: 3
+
+  testAnUnknownKeywordCastToo =>
+    self allowUnknownCast: #nobody:knows:
+    self.worker perform: #nobody:knows: withArguments: #(1, 2)!
+    self assert: self.worker count equals: 0
+
+  testAKnownCastByNameRuns =>
+    self.worker perform: #add: withArguments: #(4)!
+    self assert: self.worker count equals: 4
+
+  testAnUnknownMessageInsideAMethodEndsTheActor =>
+    self.worker failInside!
+    self assertStopped
+
+  testAMethodReachedByNameThatFailsInsideEndsTheActor =>
+    self.worker perform: #failInside!
+    self assertStopped
+
+  /// The `^` ends this method, not the actor's. The actor ends, because the
+  /// method that sent the block is gone when the cast runs.
+  testABlockThatLeavesThroughItsMethodIsNoUnknownMessage =>
+    self sendBlockThatReturns
+    self assertStopped
+
+  sendBlockThatReturns => self.worker leaveThrough: [^nil]!
+
+  testAnUnknownStepOfItsOwnEndsTheActor =>
+    self.worker continueWithUnknown!
+    self assertStopped
+
+  testAnActorThatTakesEveryMessageGetsIt =>
+    catcher := UnknownCastCatcher spawn
+    catcher nobodyKnowsThis!
+    self assert: catcher caught equals: #(#nobodyKnowsThis)
+    catcher stop
+
+  testAnActorThatTakesEveryMessageGetsOneByName =>
+    catcher := UnknownCastCatcher spawn
+    catcher perform: #nobodyKnowsThis!
+    self assert: catcher caught equals: #(#nobodyKnowsThis)
+    catcher stop
+
+  testACastToAPidHasNoEffect =>
+    self allowUnknownCast: #add:
+    pid := self.worker pid
+    pid perform: #add: withArguments: #(1)!
+    self assert: self.worker count equals: 0
+
+  assertStopped => self waitUntil: [self.worker isAlive not]

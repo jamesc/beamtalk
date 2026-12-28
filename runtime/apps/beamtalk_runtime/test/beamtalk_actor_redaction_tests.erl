@@ -337,6 +337,19 @@ crash_filter_redacts_pending_continuations_test() ->
         proplists:get_value(dictionary, Info)
     ).
 
+%% ADR 0172: redacted per entry, and the message in the mailbox names a selector only.
+crash_filter_redacts_messages_to_come_test() ->
+    [Secret, Plain] = [make_ref(), make_ref()],
+    Waits = {?BT_WAITS_KEY, #{Secret => {'login:', [pw]}, Plain => {'look:', [1]}}},
+    Arrived = {?BT_LATER_TAG, Secret, 'login:'},
+    Event = crash_event({?MODULE, init, ['Argument__1']}, [Arrived], [Waits]),
+    Info = crash_info(beamtalk_actor_redaction:crash_report_filter(Event, [])),
+    ?assertEqual(
+        [{?BT_WAITS_KEY, #{Secret => {'login:', ?R}, Plain => {'look:', [1]}}}],
+        proplists:get_value(dictionary, Info)
+    ),
+    ?assertEqual([Arrived], proplists:get_value(messages, Info)).
+
 crash_filter_ignores_non_actor_processes_test() ->
     Event = crash_event({some_server, init, ['Argument__1']}, [{'login:', [pw], #{}}], []),
     ?assertEqual(ignore, beamtalk_actor_redaction:crash_report_filter(Event, [])).

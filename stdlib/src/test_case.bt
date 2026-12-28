@@ -287,6 +287,24 @@ Value subclass: TestCase
   should: block :: Block raise: errorKind :: Symbol -> Nil =>
     (Erlang beamtalk_test_case) should: block raise: errorKind
 
+  /// Allow casts of `selector` that no actor understands during this test.
+  ///
+  /// `worker foo!` to an actor without a method `foo` is an error in the log, and
+  /// the actor carries on. `beamtalk test` fails a test during which that
+  /// happens, because nothing else would show it. A test that does it on purpose
+  /// says so here, before the cast. It doesn't check that the cast was sent.
+  ///
+  /// Send the actor an ordinary message after the cast: its answer shows that
+  /// the cast has arrived.
+  ///
+  /// ## Examples
+  /// In a test the receiver is `self`: `self allowUnknownCast: #foo`.
+  /// ```beamtalk
+  /// TestCase new allowUnknownCast: #foo   // => nil
+  /// ```
+  allowUnknownCast: selector :: Symbol -> Nil =>
+    (Erlang beamtalk_test_case) allowUnknownCast: selector
+
   // === Waiting ===
 
   /// Wait until `condition` answers `true`, for up to 20 seconds.

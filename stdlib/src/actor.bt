@@ -699,6 +699,32 @@ Object subclass: Actor
     proxy setTimeoutMs: ms
     proxy
 
+  // === Messages to itself, later ===
+
+  /// Send a message to this actor itself after `ms` (Integer milliseconds or a
+  /// Duration): `(self after: 500) look`. The message follows as an ordinary
+  /// send, and is checked like one. It answers a `Timer`, to `cancel` it.
+  ///
+  /// The method runs as for a cast: it waits its turn, its answer is dropped
+  /// and an error in it crashes the actor. The delay and the arguments are
+  /// evaluated now. The message names a selector and holds no code, so after a
+  /// hot reload the newest method runs.
+  ///
+  /// Only for the literal `self`, in an instance method of an actor. The two
+  /// sends are compiled as one, so `self after: 500` alone is a compile error,
+  /// and sent to another actor this method raises.
+  ///
+  /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
+  /// ```beamtalk
+  /// (self after: 500) look                     // => Timer(active)
+  /// (self after: (Duration seconds: 5)) look: 1 at: 2
+  /// self.next := (self after: 500) look
+  /// self.next cancel                           // => true if it had not come yet
+  /// ```
+  sealed after: ms :: Integer | Duration -> Self =>
+    (Erlang beamtalk_timer) afterOnlyForSelf: ms
+
   // === Lifecycle hooks ===
 
   /// Optional lifecycle hook called automatically after spawn.

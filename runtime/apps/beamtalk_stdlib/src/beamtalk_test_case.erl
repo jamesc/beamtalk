@@ -123,6 +123,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 -export([
     should/2,
     skipTest/1,
+    allowUnknownCast/1,
     suiteFixture/1,
     propertyCheck/4,
     propertyCheck2/4,
@@ -1170,7 +1171,7 @@ run_test_method_limited(
         property => undefined,
         last => undefined
     },
-    Outcome = await_test(ClassName, MethodName, Wait),
+    Outcome = beamtalk_test_report:judge(Relay, await_test(ClassName, MethodName, Wait)),
     ok = beamtalk_test_report:end_test(Relay, Outcome),
     Outcome.
 
@@ -2245,6 +2246,16 @@ ffi_string(Bin) when is_binary(Bin) -> {beamtalk_string, Bin}.
 skipTest(Reason) ->
     Error0 = beamtalk_error:new(bunit_skip, 'TestCase'),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, reason_text(Reason))).
+
+%% allowUnknownCast: → allowUnknownCast/1
+-spec allowUnknownCast(term()) -> nil.
+allowUnknownCast(Selector) when is_atom(Selector) ->
+    ok = beamtalk_test_report:allow_unknown_cast(Selector),
+    nil;
+allowUnknownCast(_Selector) ->
+    beamtalk_error:raise_type_error(
+        'TestCase', 'allowUnknownCast:', <<"The selector must be a Symbol">>
+    ).
 
 %% suiteFixture: → suiteFixture/1
 %%

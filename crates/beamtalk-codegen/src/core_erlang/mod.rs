@@ -153,6 +153,7 @@ mod in_place_read;
 pub mod inlined_methods;
 mod intrinsics;
 mod late_assigned;
+mod later_sends;
 mod method_frame;
 pub mod module_shell;
 mod nlr;

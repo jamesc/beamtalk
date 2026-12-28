@@ -207,6 +207,14 @@
 %% crash report's process dictionary (BT-4666).
 -define(PENDING_CONTINUE_KEY, '$bt_pending_continue').
 
+%% @doc ADR 0172 §7: process-dictionary key of the table of what an actor waits
+%% for, `Ref => {Selector, Args}` (`beamtalk_actor_waits`), and the tag of the
+%% message `{?BT_LATER_TAG, Ref, Selector}` of `(self after: ms) selector`.
+%% Shared with `beamtalk_actor_redaction`, which redacts the arguments of a
+%% secret selector's entry in a crash report.
+-define(BT_WAITS_KEY, '$bt_waits').
+-define(BT_LATER_TAG, '$bt_later').
+
 %% @doc What a view, a log or a printed text shows in place of a secret
 %% (`beamtalk_actor_redaction`, `beamtalk_value_redaction`).
 -define(BT_REDACTED, <<"[redacted]">>).

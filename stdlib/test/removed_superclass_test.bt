@@ -15,5 +15,6 @@ TestCase subclass: RemovedSuperclassTest
       register
     (Beamtalk classNamed: #RemovedSuperTop) removeFromSystem
     self assert: (Beamtalk classNamed: #RemovedSuperTop) isNil
+    @expect dnu
     self assert: (RemovedSuperLow spawn perform: #answer) equals: 2
     self assert: (Beamtalk classNamed: #RemovedSuperTop) isNil

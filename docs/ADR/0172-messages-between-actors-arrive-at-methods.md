@@ -1,7 +1,7 @@
 # ADR 0172: Every Message Between Actors Arrives at a Method
 
 ## Status
-Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Nothing is built yet.
+Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317, except for step 2's lints (§6) and its warning at a reload (§5); steps 3 and 4 are not.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
@@ -569,6 +569,8 @@ Small steps, each useful alone. **1 and 2 ship in one release**, since each rais
    - the form needs a rule of its own anywhere but in the checker and in code generation, such as in the parser or the formatter;
    - completion, rename or "senders of" doesn't find the message in it without special code;
    - a wrong name, count or type in it gives another diagnostic than the same send without the form.
+
+   **Checked (BT-7317): the form stays.** The parser and the formatter are unchanged, a wrong send gets the diagnostic of the plain send, and completion, "senders of", references and "go to definition" find the message without special code. Rename is the exception: it listed the send only as a candidate, because the receiver isn't written `self`. So rename now asks the recognizer that the checker and code generation share (`actor_send_forms.rs`), in the editor and in a running system, and takes the message along in both directions. `ask:then:` goes to another receiver, so that rule isn't for it.
 
    Covers the 31 timers. Until step 2 is in, a removed method crashes as any unknown cast does.
 2. **Casts are checked (BT-7289), and an unknown one is logged.** Never apart. With them the cast to a `Pid`, the lint for `anActor pid send:`, the warning at a reload, and the failing test. Then `Run`, `RunAttempt`, `Task` and `Missions` can use casts.

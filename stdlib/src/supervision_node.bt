@@ -156,6 +156,9 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// has since died, timed out, or is not `sys`-compliant. This is the liveness
   /// check: a snapshot is a *past* truth, `status` is the *now*.
   ///
+  /// For an actor that sent itself messages with `(self after: ms) look`, and
+  /// waits for them, `#waitsFor` lists their selectors.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk

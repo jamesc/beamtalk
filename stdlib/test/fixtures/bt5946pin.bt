@@ -19,6 +19,7 @@ Actor subclass: Bt5946Pin
 
   writeThenRaiseInSend =>
     self.x := 9
+    @expect dnu
     #(1) do: [:v | v perform: #foo]
 
   bumpX =>

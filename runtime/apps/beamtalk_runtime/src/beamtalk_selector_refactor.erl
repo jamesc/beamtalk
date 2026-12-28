@@ -795,10 +795,8 @@ family_owners_already_defining(HierarchySet, ClassName, NewSelector, IsClassSide
     ]).
 
 -spec is_self_or_super_site(map()) -> boolean().
-is_self_or_super_site(#{recv_kind := RecvKind}) ->
-    RecvKind =:= self_recv orelse RecvKind =:= super_recv;
-is_self_or_super_site(_) ->
-    false.
+is_self_or_super_site(Site) ->
+    lists:member(beamtalk_xref:recv_kind_in_class(Site), [self_recv, super_recv]).
 
 %% Review finding on PR #3529 (round 3): a `super OldSelector` send sited
 %% INSIDE the class being renamed itself can never dispatch to that
@@ -1130,6 +1128,8 @@ owner_method_rewrite_sites(
         Source ->
             OwnerSide = class_side_atom(IsClassSide),
             MethodBin = atom_to_binary(Method, utf8),
+            InActor =
+                not IsClassSide andalso beamtalk_class_registry:inherits_from(Owner, 'Actor'),
             %% The method's span is resolved through `compiler_call/2`, not
             %% `beamtalk_class_refactor:method_token_span/4`, which reads every
             %% compiler failure as "not found": a missing compiler is then the
@@ -1141,7 +1141,7 @@ owner_method_rewrite_sites(
                     Occurrences =
                         case
                             compiler_call(find_selector_send_spans, [
-                                MethodText, OldSelectorBin, NewSelectorBin
+                                MethodText, OldSelectorBin, NewSelectorBin, InActor
                             ])
                         of
                             {ok, [_ | _] = Found} ->

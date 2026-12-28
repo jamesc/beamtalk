@@ -1,0 +1,37 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a Server that uses `self after:` beside its own monitor, its
+// own raw timer and its own pending call. Used by later_send_test.bt.
+
+Server subclass: LaterServer
+  state: seen :: List = #()
+  state: call :: PendingCall | Nil = nil
+  state: watched :: Reference | Nil = nil
+
+  seen -> List => self.seen
+
+  look: x -> Nil =>
+    self.seen := self.seen add: {#look, x}
+    nil
+
+  start: worker :: Actor watch: other :: Actor -> Nil =>
+    self.watched := other monitor
+    self.call := PendingCall send: #value to: worker
+    Timer send: #tick to: self after: 0
+    (self after: 0) look: 1
+    nil
+
+  handleInfo: msg -> Nil =>
+    answer := self.call isNil ifTrue: [nil] ifFalse: [self.call answerIn: msg]
+    answer notNil
+      ifTrue: [self.seen := self.seen add: {#answer, answer unwrap}]
+      ifFalse: [
+        watched := self.watched
+        msg match: [
+          #tick -> self.seen := self.seen add: #tick;
+          {#DOWN, ref, _, _, _} when: [ref =:= watched] -> self.seen := self.seen add: #down;
+          _ -> self.seen := self.seen add: #other
+        ]
+      ]
+    nil

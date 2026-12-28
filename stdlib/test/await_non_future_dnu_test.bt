@@ -7,9 +7,11 @@
 TestCase subclass: AwaitNonFutureDnuTest
 
   testAwaitOnIntegerIsDoesNotUnderstand =>
+    @expect dnu
     self should: [3 perform: #await] raise: #does_not_understand
 
   testAwaitForeverOnStringIsDoesNotUnderstand =>
+    @expect dnu
     self should: ["s" perform: #awaitForever] raise: #does_not_understand
 
   testObjectDoesNotRespondToAwait =>
