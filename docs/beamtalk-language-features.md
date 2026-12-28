@@ -6481,8 +6481,9 @@ pull atPath: #("labels", 2) ifAbsent: [""]
 - **Type:** along a path written as a list literal, the checker follows the
   receiver's type (a [shape](ADR/0147-map-shape-types.md), `Dictionary(K, V)`,
   `List(E)`, `JsonValue`) and adds the type of the block. Any other path, or a
-  receiver whose type doesn't say what it holds, answers `Dynamic`. A key that a
-  closed shape doesn't have draws the same warning as in `at:ifAbsent:`. A receiver
+  receiver whose type doesn't say what it holds, answers `Dynamic`. A Symbol key
+  that a closed shape doesn't have draws the same warning as in `at:ifAbsent:`; a
+  key of another kind, such as a String, is absent without a warning. A receiver
   that is itself a union (`Dictionary(K, V) | Nil`) isn't followed and answers
   `Dynamic`: test it for `nil` first. A union further down the path is followed.
 
