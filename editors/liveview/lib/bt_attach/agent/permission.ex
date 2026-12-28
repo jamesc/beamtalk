@@ -79,7 +79,10 @@ defmodule BtAttach.Agent.Permission do
 
   @no "The person said no to this. Don't try the same in another way."
 
-  @doc "Whether a step failed because the person said no, or the front did."
+  @doc """
+  Whether a step failed because the person said no, or the front did. A call with a wrong
+  input is not among them: that is the agent's mistake, which it can put right.
+  """
   @spec refused?(String.t()) :: boolean()
   def refused?(result), do: String.starts_with?(result, [@no, @outside, @not_offered])
 
