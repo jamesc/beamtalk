@@ -1513,6 +1513,7 @@ mod tests {
     /// an earlier build left there must not type its calls, or a clean build
     /// and a rebuild would compile the same source differently.
     #[test]
+    #[serial_test::parallel(cwd)]
     fn dependency_type_registry_ignores_stale_build_contents() {
         let temp = TempDir::new().unwrap();
         let project_root = Utf8PathBuf::from_path_buf(temp.path().join("app")).unwrap();

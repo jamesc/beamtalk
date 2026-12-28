@@ -207,6 +207,7 @@ fn test_no_collision_single_package_no_native() {
 }
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_no_collision_single_package_with_native() {
     let env = &beamtalk_cli::env::Env::from_process();
     // A single package with native modules should not trigger collision.
@@ -229,6 +230,7 @@ fn test_no_collision_single_package_with_native() {
 }
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_collision_between_root_and_dependency() {
     let env = &beamtalk_cli::env::Env::from_process();
     // Root package and a dependency both define the same native module name.
@@ -292,6 +294,7 @@ fn test_collision_between_root_and_dependency() {
 }
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_collision_between_two_dependencies() {
     let env = &beamtalk_cli::env::Env::from_process();
     // Two dependencies define the same native module name (root has none).
@@ -374,6 +377,7 @@ fn test_collision_between_two_dependencies() {
 }
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_no_collision_different_native_modules() {
     let env = &beamtalk_cli::env::Env::from_process();
     // Root and dependency have native modules with different names — no collision.
@@ -428,6 +432,7 @@ fn test_no_collision_different_native_modules() {
 // ---- BT-5076: native module names vs OTP and the runtime namespace ----
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_native_module_named_like_otp_module_is_rejected() {
     let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
@@ -452,6 +457,7 @@ fn test_native_module_named_like_otp_module_is_rejected() {
 }
 
 #[test]
+#[serial_test::parallel(cwd)]
 fn test_native_module_in_runtime_namespace_is_rejected() {
     let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();

@@ -687,6 +687,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel(cwd)]
     fn test_compile_source_valid() {
         let temp = TempDir::new().unwrap();
         let temp_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
