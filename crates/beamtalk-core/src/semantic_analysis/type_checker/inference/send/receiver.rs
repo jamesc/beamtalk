@@ -1124,6 +1124,7 @@ impl TypeChecker {
             &[],
         );
         self.check_spawn_with_map_keys(class_name, selector_name, arguments, hierarchy);
+        self.check_new_map_values(class_name, selector_name, arguments, hierarchy, env);
         self.check_value_construction_definite_assignment(
             class_name,
             selector_name,
@@ -2476,6 +2477,7 @@ impl TypeChecker {
             // they already do for a bare (non-union) receiver.
             if !receiver_knowledge::classify_receiver(resolve_name, hierarchy, false)
                 .is_closed_complete()
+                || Self::constructs_through_some_class(resolve_name, selector)
             {
                 uncertain_member_count += 1;
                 return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));

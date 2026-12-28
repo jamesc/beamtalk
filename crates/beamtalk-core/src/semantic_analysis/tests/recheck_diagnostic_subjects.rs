@@ -17,6 +17,7 @@
 //! |----------------------------------------------|---------------------------------|-------------------------------------|
 //! | `Dnu` (no receiver understands a selector)   | `UnknownSelector`               | `relevant_diagnostic/4`, `_shape/3` |
 //! | `spawnWith:` unknown key / value mismatch    | `StateKey`                      | `relevant_diagnostic_shape/3`       |
+//! | `new:` unknown key / value mismatch          | `StateKey`                      | `relevant_diagnostic_shape/3`       |
 //! | match exhaustiveness over a scrutinee type   | `MatchScrutinee`                | `relevant_diagnostic_leaf_change/2` |
 
 use super::*;
@@ -122,6 +123,24 @@ fn spawn_with_union_value_mismatch_carries_class_and_key() {
         "{COUNTER}\nObject subclass: D\n  m: v :: String | Symbol => Counter spawnWith: #{{#count => v}}\n"
     ));
     assert_eq!(state_keys(&diags), [("Counter", "count")], "{diags:?}");
+}
+
+#[test]
+fn new_value_mismatch_carries_class_and_key() {
+    let diags = diagnostics_for(
+        "Value subclass: Mouse\n  field: name :: String\n\n\
+         Object subclass: D\n  m => Mouse new: #{#name => 5}\n",
+    );
+    assert_eq!(state_keys(&diags), [("Mouse", "name")], "{diags:?}");
+}
+
+#[test]
+fn new_unknown_key_carries_class_and_key() {
+    let diags = diagnostics_for(
+        "Value subclass: Mouse\n  field: name :: String = \"\"\n\n\
+         Object subclass: D\n  m => Mouse new: #{#nam => \"x\"}\n",
+    );
+    assert_eq!(state_keys(&diags), [("Mouse", "nam")], "{diags:?}");
 }
 
 // --- exhaustiveness -> MatchScrutinee --------------------------------------
