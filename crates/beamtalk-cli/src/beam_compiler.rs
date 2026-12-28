@@ -159,6 +159,8 @@ impl BeamCompiler {
             .wrap_err_with(|| format!("Failed to create output directory '{}'", self.output_dir))?;
         // A killed build leaves the beams it had staged, and not every output
         // directory is a project's `_build/`, which has a sweep of its own.
+        // Another build may be writing here (only `_build/` has a lock): its
+        // worker lives until its beams are in place.
         crate::commands::dead_temps::sweep_dir(&self.output_dir);
 
         info!("Compiling Core Erlang → BEAM via beamtalk_build_worker");
@@ -210,7 +212,9 @@ impl BeamCompiler {
     /// moves them into place once all have compiled.
     ///
     /// stdin stays open until the result line: a worker whose stdin closes
-    /// before that takes its parent for dead and halts (BT-7019).
+    /// before that takes its parent for dead and halts (BT-7019). It also stays
+    /// open until the beams are in place: a staged beam whose worker is gone
+    /// counts as left over, and another build in this directory removes it.
     fn drive_compilation_protocol(
         &self,
         child: &mut std::process::Child,
@@ -250,8 +254,7 @@ impl BeamCompiler {
         });
 
         // Read stdout for compilation results
-        let (staged, compilation_ok) =
-            self.read_compilation_output(BufReader::new(stdout), stdin)?;
+        let published = self.read_compilation_output(BufReader::new(stdout), stdin)?;
 
         // Wait for stderr thread to complete and collect error messages
         let error_messages = stderr_rx.recv().unwrap_or_else(|_| Vec::new());
@@ -264,7 +267,7 @@ impl BeamCompiler {
             .wrap_err("Failed to wait for compiler process")?;
 
         // Check results
-        if !status.success() || !compilation_ok {
+        let Some(published) = published.filter(|_| status.success()) else {
             let error_msg = if error_messages.is_empty() {
                 "Compilation failed".to_string()
             } else {
@@ -272,8 +275,8 @@ impl BeamCompiler {
             };
             debug!("Compilation failed with status: {:?}", status);
             miette::bail!("{}", error_msg);
-        }
-        let compiled_modules = Self::publish(staged)?;
+        };
+        let compiled_modules = published?;
 
         debug!(
             beam_count = compiled_modules.len(),
@@ -302,14 +305,17 @@ impl BeamCompiler {
     ///
     /// Parses `beamtalk-compile-module:<name>:<pid>` lines to collect the staged
     /// beams and the final `beamtalk-compile-result-ok` / `beamtalk-compile-result-error`
-    /// status line, on which it closes the compiler's `stdin` so that it exits.
+    /// status line. On `ok` it publishes the beams. Then it closes the compiler's
+    /// `stdin` so that it exits.
+    ///
+    /// Answers what publishing gave, or `None` if the compiler reported no success.
     fn read_compilation_output(
         &self,
         reader: BufReader<std::process::ChildStdout>,
         stdin: std::process::ChildStdin,
-    ) -> Result<(Vec<StagedBeam>, bool)> {
+    ) -> Result<Option<Result<Vec<Utf8PathBuf>>>> {
         let mut staged = Vec::new();
-        let mut compilation_ok = false;
+        let mut published = None;
         let mut stdin = Some(stdin);
 
         for line in reader.lines() {
@@ -337,15 +343,15 @@ impl BeamCompiler {
                     to: self.output_dir.join(format!("{module_name}.beam")),
                 });
             } else if line == "beamtalk-compile-result-ok" {
-                compilation_ok = true;
+                published = Some(Self::publish(std::mem::take(&mut staged)));
                 drop(stdin.take());
             } else if line == "beamtalk-compile-result-error" {
-                compilation_ok = false;
+                published = None;
                 drop(stdin.take());
             }
         }
 
-        Ok((staged, compilation_ok))
+        Ok(published)
     }
 }
 
@@ -714,6 +720,34 @@ mod tests {
         assert_ne!(fs::read(&beam).unwrap(), first);
         // Nothing else is left.
         assert_eq!(fs::read_dir(&ebin).unwrap().count(), 1);
+    }
+
+    /// The worker lives until its beams are in place. Otherwise another build in
+    /// the same directory would take them for leftovers and remove them.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_outlives_the_move_of_its_beams() {
+        use std::process::{Command, Stdio};
+        let temp = TempDir::new().unwrap();
+        let ebin = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        // Stands in for the worker: once its stdin closes, it fails unless the
+        // beam is there.
+        let mut worker = Command::new("sh")
+            .arg("-c")
+            .arg(
+                "echo beam > m.beam.tmp-$$; echo beamtalk-compile-module:m:$$; \
+                 echo beamtalk-compile-result-ok; cat > /dev/null; test -e m.beam",
+            )
+            .current_dir(&ebin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let beams = BeamCompiler::new(ebin.clone())
+            .drive_compilation_protocol(&mut worker, &[])
+            .unwrap();
+        assert_eq!(beams, [ebin.join("m.beam")]);
     }
 
     /// A batch that fails leaves the old beams, and nothing beside them.
