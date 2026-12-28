@@ -306,11 +306,7 @@ impl CoreErlangGenerator {
                     // rather than the compiler's implicit raw `case_clause`
                     // (`internal_error`). Skipped when an unguarded wildcard/variable
                     // arm already makes the `case` exhaustive (the clause would be dead).
-                    let exhaustive = arms.iter().any(|arm| {
-                        arm.guard.is_none()
-                            && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-                    });
-                    if !exhaustive {
+                    if !arms.iter().any(MatchArm::matches_every_value) {
                         let no_match_var = this.fresh_temp_var("NoMatch");
                         let raise = Self::pattern_mismatch_raise_doc(&match_var, "match:");
                         parts.push(docvec![
@@ -891,6 +887,11 @@ impl CoreErlangGenerator {
     /// `erlc` itself may swap two clauses that match the same bytes, so such arms
     /// do not share a `case` ([`may_tie_with_earlier`]).
     ///
+    /// A run ends with an arm that matches every value
+    /// ([`MatchArm::matches_every_value`]). The `case` then has no `_NoMatch`
+    /// clause, which nothing could reach, and `erlc` would warn about it where it
+    /// knows the value. No code is generated for arms after such an arm.
+    ///
     /// When the match is the method's answer, binary arms that bind the rest of
     /// the bytes match the value first and unwrap a `String` only after that
     /// ([`StringRetry`]).
@@ -911,7 +912,10 @@ impl CoreErlangGenerator {
             })
             .count()
             .max(1);
-        let (run, rest) = arms.split_at(run_len);
+        let catch_all = arms[..run_len]
+            .iter()
+            .position(MatchArm::matches_every_value);
+        let (run, rest) = arms.split_at(catch_all.map_or(run_len, |i| i + 1));
 
         let retries = threading.is_none()
             && self.answer_match_arms.contains(&arms[0].span)
@@ -921,7 +925,6 @@ impl CoreErlangGenerator {
             value: self.fresh_temp_var("BinMatch"),
             string: self.fresh_temp_var("BinString"),
         });
-        let fallthrough_var = self.fresh_temp_var("NoMatch");
         let mut scrutinee_doc = None;
         let mut clauses = Vec::with_capacity(run.len() + 2);
         // In source order: a body's codegen must not see state advanced by
@@ -961,15 +964,25 @@ impl CoreErlangGenerator {
             scrutinee_doc.unwrap_or_else(|| (Document::Nil, match_var.to_string()));
 
         // Rest is generated AFTER the run to prevent state leakage.
-        let rest_doc = match &retry {
-            None => self.generate_match_chain(match_var, rest, threading)?,
-            Some(retry) => {
-                let original = self.fresh_temp_var("Match");
-                let rest = self.generate_match_chain(&original, rest, threading)?;
-                clauses.push(docvec![retry.string_clause(self), " "]);
-                retry.restore_original(self, &original, rest)
-            }
-        };
+        if catch_all.is_none() {
+            let fallthrough_var = self.fresh_temp_var("NoMatch");
+            let rest_doc = match &retry {
+                None => self.generate_match_chain(match_var, rest, threading)?,
+                Some(retry) => {
+                    let original = self.fresh_temp_var("Match");
+                    let rest = self.generate_match_chain(&original, rest, threading)?;
+                    clauses.push(docvec![retry.string_clause(self), " "]);
+                    retry.restore_original(self, &original, rest)
+                }
+            };
+            clauses.push(docvec![
+                "<",
+                leaf::var(fallthrough_var),
+                "> when 'true' -> ",
+                rest_doc,
+                " "
+            ]);
+        }
 
         let case = docvec![
             scrutinee_prefix,
@@ -977,11 +990,7 @@ impl CoreErlangGenerator {
             leaf::var(scrutinee_var),
             " of ",
             Document::Vec(clauses),
-            "<",
-            leaf::var(fallthrough_var),
-            "> when 'true' -> ",
-            rest_doc,
-            " end"
+            "end"
         ];
         Ok(match retry {
             Some(retry) => retry.bind_around(match_var, case),

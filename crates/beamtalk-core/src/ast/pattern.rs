@@ -53,6 +53,14 @@ impl MatchArm {
             span,
         }
     }
+
+    /// Whether the arm matches every value: `_` or a variable, without a guard.
+    /// A type pattern never counts, not even one that covers the value's static
+    /// type: that a class covers a value can change while the code is loaded.
+    #[must_use]
+    pub fn matches_every_value(&self) -> bool {
+        self.guard.is_none() && matches!(self.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
+    }
 }
 
 /// A pattern for pattern matching.
