@@ -410,17 +410,12 @@ impl TypeChecker {
         // below fixes the actual root cause (singleton-narrowed substitution
         // targets) for every position uniformly, so no name-based exclusion
         // is needed at all.
-        let class_subst: HashMap<EcoString, InferredType> =
-            super::super::TypeChecker::build_inherited_substitution_map(
-                &self.resolution_context(hierarchy),
-                hierarchy,
-                class_name,
-                receiver_type_args,
-                &method.defined_in,
-            )
-            .into_iter()
-            .map(|(param, ty)| (param, Self::widen_singleton_type_arg(&ty)))
-            .collect();
+        let class_subst = self.declaring_class_substitution(
+            class_name,
+            receiver_type_args,
+            &method.defined_in,
+            hierarchy,
+        );
 
         self.check_args_against_param_types(
             class_name,
@@ -433,6 +428,28 @@ impl TypeChecker {
             arg_exprs,
             env,
         );
+    }
+
+    /// What the type parameters of `declared_in` stand for in `class_name` with
+    /// `type_args`, for judging a value against a type written in `declared_in`.
+    /// Singleton types are widened ([`Self::widen_singleton_type_arg`]).
+    pub(in super::super) fn declaring_class_substitution(
+        &self,
+        class_name: &str,
+        type_args: &[InferredType],
+        declared_in: &str,
+        hierarchy: &ClassHierarchy,
+    ) -> HashMap<EcoString, InferredType> {
+        Self::build_inherited_substitution_map(
+            &self.resolution_context(hierarchy),
+            hierarchy,
+            class_name,
+            type_args,
+            declared_in,
+        )
+        .into_iter()
+        .map(|(param, ty)| (param, Self::widen_singleton_type_arg(&ty)))
+        .collect()
     }
 
     /// The per-argument half of [`Self::check_argument_types`]: checks each
@@ -503,7 +520,14 @@ impl TypeChecker {
             env: Some(env),
             elementwise: false,
         };
-        self.check_arg_against_param_type(site, &value_ty, declared, &HashMap::new(), hierarchy);
+        // An inherited field's type is written in the parameters of its class.
+        let declared_in = hierarchy
+            .ancestors(class_name)
+            .find(|info| info.state.contains(field))
+            .map_or(class_name, |info| &info.name);
+        let class_subst =
+            self.declaring_class_substitution(class_name, &[], declared_in, hierarchy);
+        self.check_arg_against_param_type(site, &value_ty, declared, &class_subst, hierarchy);
         // For an argument, the conformance pass judges the protocols a parameter
         // declares; it walks sends and does not see a value inside a map.
         if let Some(registry) = self.protocol_registry.clone() {

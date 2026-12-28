@@ -156,6 +156,30 @@ fn a_type_parameter_accepts_any_value() {
 }
 
 #[test]
+fn a_type_parameter_a_superclass_argument_fixes_is_checked() {
+    let boxes = "typed Value subclass: Zzbox(T)\n  field: item :: T\n\n\
+                 Zzbox(String) subclass: Zznamebox\n\n\
+                 Zzbox(Symbol) subclass: Zztagbox\n\n\
+                 Zznamebox subclass: Zzlongnamebox\n\n";
+    for (construct, wrong) in [
+        ("Zznamebox new: #{#item => 5}", true),
+        ("Zznamebox item: 5", true),
+        ("Zzlongnamebox new: #{#item => 5}", true),
+        ("Zznamebox new: #{#item => \"n\"}", false),
+        ("Zztagbox new: #{#item => #a}", false),
+    ] {
+        let found = type_messages(&format!(
+            "{boxes}Object subclass: Zzuser\n  run => {construct}\n"
+        ));
+        assert_eq!(found.len(), usize::from(wrong), "{construct}: {found:?}");
+        assert!(
+            found.iter().all(|m| m.ends_with("expects String, got Integer")),
+            "{construct}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn a_map_that_is_not_a_literal_is_not_checked() {
     let found = type_messages(&format!(
         "{MOUSE}\nObject subclass: Zzuser\n  run =>\n    m := #{{#name => 5}}\n    Zzmouse new: m\n"

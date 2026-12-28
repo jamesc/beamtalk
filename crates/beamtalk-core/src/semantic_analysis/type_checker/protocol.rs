@@ -895,17 +895,12 @@ impl TypeChecker {
                 // its narrow substituted type arg invariantly
                 // against a different literal's singleton and
                 // flag entirely correct code as a mismatch.
-                let class_subst: HashMap<EcoString, InferredType> =
-                    TypeChecker::build_inherited_substitution_map(
-                        &self.resolution_context(hierarchy),
-                        hierarchy,
-                        &class_name,
-                        receiver_type_args,
-                        &method.defined_in,
-                    )
-                    .into_iter()
-                    .map(|(param, ty)| (param, TypeChecker::widen_singleton_type_arg(&ty)))
-                    .collect();
+                let class_subst = self.declaring_class_substitution(
+                    &class_name,
+                    receiver_type_args,
+                    &method.defined_in,
+                    hierarchy,
+                );
                 for (i, arg) in arguments.iter().enumerate() {
                     if let Some(Some(expected_declared)) = method.param_types.get(i) {
                         // BT-4385: a list literal judged element

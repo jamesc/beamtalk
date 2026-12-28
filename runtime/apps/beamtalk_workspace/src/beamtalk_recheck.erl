@@ -331,8 +331,8 @@ classification.
 
 Generalises `trigger/4`'s mechanism (ADR 0105 §Mechanism steps 2-3) to a
 class-shape change rather than a single selector: the dependent-lookup
-selector set is not one selector but `spawnWith:` (every field change,
-`added` included — a `spawnWith:` call site's key/value validity depends on
+selector set is not one selector but `spawnWith:` and `new:` (every field
+change, `added` included — such a call site's key/value validity depends on
 the class's *whole* current slot set) unioned with the removed/retyped
 slots' own compiler-generated accessor selectors
 (`shape_dependent_selectors/1` — `removed`/`retyped` only; nothing
@@ -945,8 +945,8 @@ do_trigger(ClassNameBin, SelectorBin, Side, Classification, ClassHierarchy) ->
 ADR 0115 Phase 4: each shape-dependent selector is filtered through
 `beamtalk_xref:senders_of/2` against `ClassNameBin`, individually tagged by
 its own side — `shape_dependent_selectors/1`'s selector set mixes
-`spawnWith:` (a **class-side** message, sent to the class object itself:
-`Counter spawnWith: #{...}`, per the "class-side" constructor table in
+`spawnWith:` and `new:` (**class-side** messages, sent to the class object
+itself: `Counter spawnWith: #{...}`, per the "class-side" constructor table in
 `docs/beamtalk-language-features.md`) with the field getter / `with*:`
 copy-setter selectors (**instance-side**, sent to an already-spawned
 instance). Using one `Side` for the whole `flatmap` would be wrong for
@@ -1083,7 +1083,8 @@ Which side (`instance | class`) a shape-dependent selector
 (`shape_dependent_selectors/1`) is sent on — `do_trigger_shape/2`'s per-
 selector input to `changed_class_tag/2`. `spawnWith:` is sent to the class
 object itself (`Counter spawnWith: #{...}`, the "class-side" row of
-`docs/beamtalk-language-features.md`'s constructor table); every other
+`docs/beamtalk-language-features.md`'s constructor table), and so is a value
+class's `new:` (`Mouse new: #{...}`); every other
 shape-dependent selector (a field's getter or `with*:` copy-setter) is sent
 to an already-spawned instance. Getting this wrong in either direction would
 make `senders_of/2` wrongly *exclude* real dependents of that selector
@@ -1093,13 +1094,16 @@ merely under-narrow the pool, so this is not a soft default.
 -spec selector_side(atom()) -> instance | class.
 selector_side('spawnWith:') ->
     class;
+selector_side('new:') ->
+    class;
 selector_side(_Selector) ->
     instance.
 
 -doc """
 The selector set whose senders are candidate dependents of a shape change:
-`spawnWith:` (always — every field change, `added` included, can flip a call
-site's key/value validity), plus the getter and `with*:` setter selectors of
+`spawnWith:` and `new:`, the constructors that take a map of slots (always —
+every field change, `added` included, can flip a call site's key/value
+validity), plus the getter and `with*:` setter selectors of
 every `removed`/`retyped` slot (never `added` — nothing could have
 referenced a slot that did not exist in the previous generation).
 Deduplicated (`lists:usort/1`) since `senders_of/1` is otherwise cheap to
@@ -1108,7 +1112,7 @@ run twice but there is no reason to.
 -spec shape_dependent_selectors([shape_field_change()]) -> [atom()].
 shape_dependent_selectors(FieldChanges) ->
     AccessorSelectors = lists:flatmap(fun accessor_selectors/1, FieldChanges),
-    lists:usort(['spawnWith:' | AccessorSelectors]).
+    lists:usort(['new:', 'spawnWith:' | AccessorSelectors]).
 
 -spec accessor_selectors(shape_field_change()) -> [atom()].
 accessor_selectors({added, _Name}) ->
@@ -1121,8 +1125,8 @@ accessor_selectors({kind_changed, _Name, _OldKind, _NewKind}) ->
     %% ADR 0124 §9/B9: an eager<->late flip alone changes nothing about the
     %% field's declared type, so the getter/`with*:` setter's own return/
     %% param type is unaffected — nothing for a caller of those selectors
-    %% to have gotten wrong. `spawnWith:` (unconditionally included by
-    %% shape_dependent_selectors/1 for every field change) already covers
+    %% to have gotten wrong. The constructors (unconditionally included by
+    %% shape_dependent_selectors/1 for every field change) already cover
     %% the one thing a kind flip *does* change: whether a constructor call
     %% needs to supply this key.
     [].
@@ -1135,7 +1139,7 @@ classes get these auto-generated (`value_type_codegen.rs`'s
 `synthetic_selectors.rs`'s moduledoc), so for a `removed`/`retyped` slot on
 an `Actor`/`Object` class neither selector atom was ever interned and both
 lookups fall through the `badarg` clause below, contributing nothing to
-`shape_dependent_selectors/1` beyond the unconditional `spawnWith:` — correct,
+`shape_dependent_selectors/1` beyond the unconditional constructors — correct,
 not a gap: those classes have no synthesized accessor for anything external
 to call in the first place, so there is no sender to find. For a `Value`
 class slot, `code:load_binary` interned both accessor selectors the first

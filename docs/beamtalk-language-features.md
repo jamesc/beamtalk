@@ -7261,7 +7261,7 @@ at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 ```
 
 A `state:`/`field:` slot added, removed, or retyped re-checks `spawnWith:`
-call sites and the changed slots' generated accessors the same way, under a
+and `new:` call sites and the changed slots' generated accessors the same way, under a
 `shape_change` classification.
 
 **Advisory, never blocking.** The reload already happened — a finding informs,
