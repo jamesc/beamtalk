@@ -319,7 +319,7 @@ pub fn pin_exec_helper(cmd: &mut Command, env: &Env) {
 
 /// The `beamtalk-exec` of this install, by the rule of [`pin_exec_helper`].
 #[must_use]
-pub fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
+pub(crate) fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
     exec_helper_for(env, std::env::current_exe().ok().as_deref())
 }
 
@@ -328,7 +328,20 @@ fn exec_helper_for(env: &Env, current_exe: Option<&Path>) -> Option<std::path::P
     if let Some(over) = env.var_os(EXEC_PORT_BIN_ENV).filter(|v| !v.is_empty()) {
         return Some(over.into());
     }
-    beamtalk_env::binary_in(current_exe?.parent()?, "beamtalk-exec")
+    exec_helper_beside(current_exe?)
+}
+
+/// The `beamtalk-exec` beside the running executable, whatever
+/// [`EXEC_PORT_BIN_ENV`] says. For `beamtalk release`: every node the CLI
+/// starts has the variable set, so a release built from such a node by another
+/// installation would else pack a helper that is not its own (BT-7278).
+#[must_use]
+pub fn own_exec_helper() -> Option<std::path::PathBuf> {
+    exec_helper_beside(&std::env::current_exe().ok()?)
+}
+
+fn exec_helper_beside(exe: &Path) -> Option<std::path::PathBuf> {
+    beamtalk_env::binary_in(exe.parent()?, "beamtalk-exec")
 }
 
 /// Hand a node the `~/.beamtalk` root the CLI resolved, as `BEAMTALK_HOME`

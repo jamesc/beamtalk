@@ -1199,18 +1199,13 @@ pub fn stage_compiler_port_binary(env: &Env, release_dir: &Utf8Path) -> Result<U
 ///
 /// Returns an error if this install has no `beamtalk-exec`, or if it cannot be
 /// copied.
-pub fn stage_exec_helper(
-    env: &Env,
-    release_dir: &Utf8Path,
-    closure: &AppClosure,
-) -> Result<Utf8PathBuf> {
-    let Some(src) = beamtalk_process::erl::exec_helper(env) else {
+pub fn stage_exec_helper(release_dir: &Utf8Path, closure: &AppClosure) -> Result<Utf8PathBuf> {
+    // Not `BEAMTALK_EXEC_PORT_BIN`, which may name another installation's.
+    let Some(src) = beamtalk_process::erl::own_exec_helper() else {
         miette::bail!(
             "no beamtalk-exec was found beside the beamtalk executable. The release needs it \
              to start programs.\n\n\
-             \x20 Install Beamtalk again, build it (cargo build --bin beamtalk-exec), or set \
-             {} to its path.",
-            beamtalk_process::erl::EXEC_PORT_BIN_ENV
+             \x20 Install Beamtalk again, or build it (cargo build --bin beamtalk-exec)."
         );
     };
     stage_exec_helper_from(&src, release_dir, closure)
@@ -1247,6 +1242,40 @@ fn stage_exec_helper_from(
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to stage '{}' to '{dest}'", src.display()))?;
     Ok(rel)
+}
+
+/// What to warn of when the building Erlang would not start the release's own
+/// `beamtalk-exec`, as it is for another platform than `beamtalk` (an Intel
+/// Erlang beside an ARM `beamtalk` on a Mac). `None` when it would.
+///
+/// Asks the staged runtime itself (`beamtalk_exec_port:other_platform/0`), so
+/// the answer is the one a started release comes to. `ebins` are the staged
+/// `ebin` directories, with those of `beamtalk_stdlib` and `beamtalk_runtime`.
+///
+/// # Errors
+///
+/// Returns an error if `erl` cannot be spawned or the runtime cannot answer.
+pub fn exec_helper_mismatch(env: &Env, ebins: &[Utf8PathBuf]) -> Result<Option<String>> {
+    let output = run_erl_eval_with_pa(
+        env,
+        ebins.iter().map(|d| d.as_std_path()),
+        "case beamtalk_exec_port:other_platform() of \
+             none -> ok; \
+             Reason -> io:format(\"~ts\", [Reason]) \
+         end, \
+         halt(0).",
+        "check the release's beamtalk-exec",
+    )?;
+    let reason = String::from_utf8_lossy(&output.stdout);
+    let reason = reason.trim();
+    Ok((!reason.is_empty()).then(|| {
+        format!(
+            "beamtalk and Erlang on this machine are for different platforms: {reason}. \
+             With such an Erlang the release does not use its own beamtalk-exec, and can start \
+             programs only where Beamtalk is installed. Build it with an Erlang for the \
+             platform of beamtalk."
+        )
+    }))
 }
 
 /// Write `releases/<vsn>/shapes.json` (ADR 0125 §2.2/§3.4) via
@@ -1731,6 +1760,50 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111, "{mode:o}");
         }
+    }
+
+    /// BT-7278: the staged runtime says whether its Erlang can use the helper.
+    #[test]
+    fn exec_helper_mismatch_names_both_platforms() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let (runtime, layout) = beamtalk_cli::repl_startup::find_runtime_dir_with_layout().unwrap();
+        let paths = beamtalk_cli::repl_startup::beam_paths_for_layout(&runtime, layout);
+        let stdlib = root.join("lib/beamtalk_stdlib-0.4.0");
+        let ebin = stdlib.join("ebin");
+        fs::create_dir_all(ebin.as_std_path()).unwrap();
+        fs::copy(
+            paths.stdlib_erlang_ebin.join("beamtalk_exec_port.beam"),
+            ebin.join("beamtalk_exec_port.beam").as_std_path(),
+        )
+        .unwrap();
+        let ebins = [
+            ebin,
+            Utf8PathBuf::from_path_buf(paths.runtime_ebin.clone()).unwrap(),
+        ];
+        let exec = stdlib.join("priv/exec");
+        let helper = |platform: &str| {
+            let dir = exec.join(platform);
+            fs::create_dir_all(dir.as_std_path()).unwrap();
+            let file = dir.join(beamtalk_env::binary_file_name("beamtalk-exec"));
+            fs::write(file.as_std_path(), b"").unwrap();
+        };
+        let env = Env::from_process();
+
+        helper("plan9-mips");
+        let warning = exec_helper_mismatch(&env, &ebins).unwrap().unwrap();
+        assert!(
+            warning.contains("for plan9-mips, and this machine is ")
+                && warning.contains(std::env::consts::OS)
+                && warning.contains("only where Beamtalk is installed"),
+            "{warning}"
+        );
+
+        helper(&platform_dir(
+            &current_platform(),
+            cfg!(target_env = "musl"),
+        ));
+        assert_eq!(exec_helper_mismatch(&env, &ebins).unwrap(), None);
     }
 
     /// The exact shape a project's own build produces: `layout.ebin_dir()`

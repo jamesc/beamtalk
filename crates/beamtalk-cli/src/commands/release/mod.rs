@@ -254,7 +254,7 @@ fn assemble_release(
     );
     let staged_ebins = assembly::stage_apps(&release_dir, &app_closure)?;
 
-    let exec_helper = assembly::stage_exec_helper(env, &release_dir, &app_closure)?;
+    let exec_helper = assembly::stage_exec_helper(&release_dir, &app_closure)?;
 
     // Every staged app's own lib dir — the shape extractor needs the whole
     // closure *loaded* for ancestor resolution, but only classifies the
@@ -268,6 +268,10 @@ fn assemble_release(
         } else {
             emit_dirs.push(ebin.clone());
         }
+    }
+
+    if let Some(mismatch) = assembly::exec_helper_mismatch(env, &runtime_dirs)? {
+        errln!("warning: {mismatch}");
     }
 
     errln!("Discovering ERTS...");

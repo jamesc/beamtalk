@@ -525,7 +525,8 @@ runs on, which is a fact about the bytecode, not a policy choice.
 helper of the platform it was built on, in
 `lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/`, so the target machine needs
 no Beamtalk. It comes before `BEAMTALK_EXEC_PORT_BIN` and `PATH`.
-`exec_helper` in `beamtalk-provenance.json` names the file.
+`exec_helper` in `beamtalk-provenance.json` names the file. `beamtalk release`
+takes the one beside its own executable, whatever `BEAMTALK_EXEC_PORT_BIN` says.
 
 **A release that starts programs runs only on the platform it was built on, also
 with `--no-include-erts`.** The rest of such a release can run elsewhere, but
@@ -539,10 +540,11 @@ Build the release on the target platform, or install Beamtalk there and put its
 `bin` directory on `PATH`. Alpine is a platform of its own (`linux-x86_64-musl`),
 because its C library is another one.
 
-The same error on the build machine itself means that `beamtalk` and Erlang are
-for different platforms there: a `beamtalk` for ARM beside an Erlang for Intel on
-a Mac, or one built for musl beside an Erlang for glibc. `beamtalk release` does
-not notice that. Build with an Erlang of `beamtalk`'s own platform.
+`beamtalk release` warns when `beamtalk` and Erlang on the build machine are for
+different platforms: a `beamtalk` for ARM beside an Erlang for Intel on a Mac, or
+one built for musl beside an Erlang for glibc. With such an Erlang the release
+does not use its own helper, so it starts programs only where Beamtalk is
+installed. Build with an Erlang for `beamtalk`'s own platform.
 
 A Linux system whose glibc is older than the build machine's has the same
 platform name, but cannot run the helper: the error there is `beamtalk-exec
