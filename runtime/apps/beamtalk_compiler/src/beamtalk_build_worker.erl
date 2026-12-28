@@ -20,7 +20,9 @@ Protocol:
     {OutputDir, [CoreFile1, CoreFile2, ...]}  — compile Core Erlang
     {read_specs, [BeamFile1, BeamFile2, ...]} — read specs from .beam files
   OUTPUT (compile):
-    "beamtalk-compile-module:<module_name>" for each compiled module
+    "beamtalk-compile-module:<module_name>:<pid>" for each compiled module. Its
+      beam is in OutputDir as `<module_name>.beam.tmp-<pid>': the parent moves
+      it into place, once the whole batch has compiled (`stage_beam/2')
     "beamtalk-compile-result-ok" on success
     "beamtalk-compile-result-error" on failure
     Compilation errors/warnings printed to stderr
@@ -42,6 +44,7 @@ Protocol:
     compile_core_file/2,
     compile_modules/2,
     handle_read_specs/1,
+    staged_beam/2,
     temp_file/2
 ]).
 -endif.
@@ -130,9 +133,11 @@ handle_compile(OutDir, CoreFiles) ->
         {ok, ModuleNames} ->
             lists:foreach(
                 fun(ModuleName) ->
-                    io:put_chars("beamtalk-compile-module:" ++ atom_to_list(ModuleName) ++ "\n")
+                    io:put_chars([
+                        "beamtalk-compile-module:", atom_to_list(ModuleName), ":", os:getpid(), "\n"
+                    ])
                 end,
-                ModuleNames
+                lists:usort(ModuleNames)
             ),
             "beamtalk-compile-result-ok\n";
         error ->
@@ -190,7 +195,17 @@ compile_modules(OutDir, CoreFiles) ->
         ok ->
             Workers = start_compiler_workers(OutDir),
             ok = producer_loop(CoreFiles, Workers),
-            collect_results(length(CoreFiles), {true, []});
+            case collect_results(length(CoreFiles), {true, []}) of
+                {ok, ModuleNames} ->
+                    {ok, ModuleNames};
+                {error, ModuleNames} ->
+                    %% Nobody moves these into place.
+                    lists:foreach(
+                        fun(ModuleName) -> file:delete(staged_beam(OutDir, ModuleName)) end,
+                        ModuleNames
+                    ),
+                    error
+            end;
         {error, Reason} ->
             beamtalk_compile_diagnostics:write_stderr("Error creating output directory: ~p~n", [
                 Reason
@@ -201,7 +216,7 @@ compile_modules(OutDir, CoreFiles) ->
 collect_results(0, {Result, Modules}) ->
     case Result of
         true -> {ok, Modules};
-        false -> error
+        false -> {error, Modules}
     end;
 collect_results(ExpectedCount, {Result, Modules}) when ExpectedCount > 0 ->
     receive
@@ -249,23 +264,20 @@ worker_loop(Parent, OutDir) ->
 
 %% Compile a single .core file using in-memory compilation.
 %% Reads the file, compiles via beamtalk_core_text:parse/1 and compile:forms,
-%% and writes the resulting .beam file to OutDir.
+%% and stages the resulting .beam file in OutDir.
 compile_core_file(CoreFile, OutDir) ->
     case file:read_file(CoreFile) of
         {ok, CoreErlangBin} ->
             case compile_core_erlang(CoreErlangBin) of
                 {ok, ModuleName, BeamBinary} ->
-                    BeamFile = filename:join(
-                        OutDir,
-                        atom_to_list(ModuleName) ++ ".beam"
-                    ),
-                    case write_beam(BeamFile, BeamBinary) of
+                    Staged = staged_beam(OutDir, ModuleName),
+                    case stage_beam(Staged, BeamBinary) of
                         ok ->
                             {ok, ModuleName};
                         {error, WriteReason} ->
                             beamtalk_compile_diagnostics:write_stderr(
                                 "Error writing ~ts: ~p~n",
-                                [BeamFile, WriteReason]
+                                [Staged, WriteReason]
                             ),
                             error
                     end;
@@ -284,20 +296,20 @@ compile_core_file(CoreFile, OutDir) ->
             error
     end.
 
-%% Replace `BeamFile` in one step, so another process that loads from the same directory
-%% (a running `beamtalk test`) reads the old file or the new one, never part of one. On
-%% Windows OTP's rename moves the old file away first, so a reader can find none for a
-%% moment. The temporary name does not end in `.beam`, so nothing takes it for a module.
--spec write_beam(file:filename(), binary()) -> ok | {error, term()}.
-write_beam(BeamFile, BeamBinary) ->
-    Tmp = temp_file(BeamFile, os:getpid()),
-    Written =
-        case file:write_file(Tmp, BeamBinary) of
-            ok -> file:rename(Tmp, BeamFile);
-            {error, _} = Error -> Error
-        end,
-    _ = Written =:= ok orelse file:delete(Tmp),
+%% Only the CLI moves the file over the old beam (`BeamCompiler::publish'), so that a node
+%% that loads from the same directory finds the old one or the new one at every moment. It
+%% can do that in one step on Windows too. `file:rename/2' cannot: OTP moves the old file
+%% away first there, and a call of a module that loads just then ends in `undef' (BT-7325).
+-spec stage_beam(file:filename(), binary()) -> ok | {error, term()}.
+stage_beam(Staged, BeamBinary) ->
+    Written = file:write_file(Staged, BeamBinary),
+    _ = Written =:= ok orelse file:delete(Staged),
     Written.
+
+%% The temporary name does not end in `.beam', so nothing takes it for a module.
+-spec staged_beam(file:filename(), module()) -> file:filename().
+staged_beam(OutDir, ModuleName) ->
+    temp_file(filename:join(OutDir, atom_to_list(ModuleName) ++ ".beam"), os:getpid()).
 
 %% The pid tells the CLI whose file this is, so that it can remove the one a killed worker
 %% left. Pinned to `tests/conformance/beam_temp_name_conformance.json'.

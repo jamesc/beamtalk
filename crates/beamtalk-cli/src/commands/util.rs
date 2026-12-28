@@ -196,6 +196,55 @@ pub(crate) fn beam_file_is_well_formed(path: &Utf8Path) -> bool {
     fs::read(path).is_ok_and(|bytes| beam_is_well_formed(&bytes))
 }
 
+/// Read the beam at `path` over and over while `builds` runs, and fail with what
+/// a read found instead of a whole beam (BT-7325).
+#[cfg(test)]
+pub(crate) fn assert_always_a_whole_beam(path: &Utf8Path, builds: impl FnOnce()) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SetOnDrop<'a>(&'a AtomicBool);
+
+    impl Drop for SetOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let read = || match fs::read(path) {
+        Err(e) => Err(format!("{e:?}")),
+        Ok(bytes) if beam_is_well_formed(&bytes) => Ok(()),
+        Ok(bytes) => Err(format!(
+            "{} bytes that are no whole beam and start with {:?}",
+            bytes.len(),
+            &bytes[..bytes.len().min(12)]
+        )),
+    };
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let mut reads = 0;
+            while !done.load(Ordering::Relaxed) {
+                if let Err(found) = read() {
+                    // Whether it is over at once tells a moment from a lost file.
+                    return Err(format!(
+                        "read {reads}: {found}; the next read: {:?}",
+                        read()
+                    ));
+                }
+                reads += 1;
+            }
+            Ok(reads)
+        });
+        // Stops the reader also when an assertion in `builds` fails: the scope
+        // joins it before the failure can be reported.
+        let stop = SetOnDrop(&done);
+        builds();
+        drop(stop);
+        let reads = reader.join().unwrap();
+        assert!(reads.expect("a read found no whole beam") > 0);
+    });
+}
+
 // `beamtalk_package::content_hash::sha256_hex` is the shared leaf
 // [`content_hash_of`] and [`protocol_content_hash`] both hash through (the FFI
 // stub-tier fingerprint in `beamtalk_package::ffi_type_registry` uses it too).
