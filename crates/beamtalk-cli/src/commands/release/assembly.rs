@@ -1158,11 +1158,8 @@ fn write_tarball_with_appended(
 ///
 /// Takes the file next to this process's own executable, else the one that
 /// `BEAMTALK_COMPILER_PORT_BIN` names (a Nix/Homebrew wrapper's override); see
-/// `release_compiler_port_binary`. `<release_dir>/bin/` is deliberately the same directory a future
-/// launcher (`bin/<name>`, BT-3573) will occupy: `startup_command.rs`'s own
-/// discovery convention (`bin_dir.join(compiler_name)`, `bin_dir` = the
-/// running executable's parent) finds it there for free once that launcher
-/// exists, with no new discovery code needed.
+/// `release_compiler_port_binary`. The node finds it by the place of its own
+/// `beamtalk_compiler` application (`beamtalk_compiler_port:release_bin_dirs/0`).
 ///
 /// Returns `Ok(None)` (not an error) if no compiler port binary can be
 /// found — the message names exactly what `startup_command.rs`'s own

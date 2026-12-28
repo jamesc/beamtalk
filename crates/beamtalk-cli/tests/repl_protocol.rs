@@ -843,6 +843,23 @@ impl ProcessManager {
         // already does above.
         let sname = format!("beamtalk_e2e_release_smoke_{}", std::process::id());
 
+        // A release with a compiler has to use its own: this one, first on `PATH`, is none.
+        let decoy = project_dir.join("decoy");
+        std::fs::create_dir_all(&decoy).expect("mkdir decoy");
+        let program = decoy.join(beamtalk_cli::compiler_port::compiler_port_file_name());
+        std::fs::write(&program, "not a compiler").expect("write the decoy");
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make the decoy executable");
+        let path = env::join_paths(
+            std::iter::once(decoy)
+                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        )
+        .expect("PATH with the decoy");
+
         let mut beam_child =
             beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
                 .arg("-noshell")
@@ -871,6 +888,8 @@ impl ProcessManager {
                  io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
                  receive stop -> ok end.",
                 )
+                .env_remove(beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV)
+                .env("PATH", path)
                 .env("BEAMTALK_NO_FILE_LOG", "1")
                 .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
                 .stdout(Stdio::piped())

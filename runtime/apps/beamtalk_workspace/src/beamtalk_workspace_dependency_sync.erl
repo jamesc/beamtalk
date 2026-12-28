@@ -392,7 +392,7 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
             reloaded => Reloaded,
             recompile => project_pending(BuildDir),
             errors => Errors,
-            warnings => retire(Edits) ++ retire_changes(changed(Replaced)) ++ Warnings
+            warnings => retire(Edits, Replaced) ++ retire_changes(changed(Replaced)) ++ Warnings
         }}
     else
         {error, Error, Undone} ->
@@ -577,10 +577,22 @@ bring_back(Edits) ->
 
 %% The edits a new version replaced are no pending changes any more. Answers a warning
 %% for each class or protocol, with the files that hold the text of its edits.
--spec retire([{atom(), module()}]) -> [binary()].
-retire(Edits) ->
+%% For a class only the entries it had when it was replaced: a later one is of the new version.
+-spec retire([{atom(), module()}], [dropped()]) -> [binary()].
+retire(Edits, Dropped) ->
+    %% The first record of a class is the one of its install.
+    Entries = maps:from_list(
+        lists:reverse([{Class, Es} || #{class := Class, entries := Es} <- Dropped])
+    ),
     [
-        retire_class(Class, entries_of(Class))
+        retire_class(
+            Class,
+            case Entries of
+                #{Class := Known} -> Known;
+                %% A protocol.
+                #{} -> entries_of(Class)
+            end
+        )
      || {Name, _Module} <- replaced(Edits), Class <- [atom_to_binary(Name)]
     ].
 
@@ -843,7 +855,9 @@ restore_all(Installed, LoadWait) ->
             Undone = restore(Entry, LoadWait),
             #{
                 modules => Modules ++ maps:get(modules, Undone),
-                back => Back ++ maps:get(back, Undone),
+                %% In the order of the installs: a changed class can need the change of its
+                %% superclass to compile.
+                back => maps:get(back, Undone) ++ Back,
                 lost => Lost ++ maps:get(lost, Undone)
             }
         end,
@@ -1033,7 +1047,9 @@ remove_all(Gone) ->
 %% `remove/2`, with what it takes from the module's classes.
 -spec remove_dropping(#code{}, #{atom() => binary()}) ->
     {ok | {refused, binary(), #beamtalk_error{}}, [dropped()]}.
-remove_dropping(#code{kind = class, binary = Binary} = Row, ModToClass) when is_binary(Binary) ->
+remove_dropping(#code{module = Module, kind = class, binary = Binary} = Row, ModToClass) when
+    is_binary(Binary)
+->
     Classes = classes_of(Binary),
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(Classes),
@@ -1041,7 +1057,14 @@ remove_dropping(#code{kind = class, binary = Binary} = Row, ModToClass) when is_
             Dropped = dropped(Classes, Row),
             {remove(Row, ModToClass), Dropped}
         end,
-        fun beamtalk_error:raise/1
+        fun(Refusal) ->
+            Class =
+                case beamtalk_repl_loader_support:class_keys(Classes) of
+                    [Key | _] -> Key;
+                    [] -> atom_to_binary(Module)
+                end,
+            {{refused, Class, Refusal}, []}
+        end
     );
 remove_dropping(Row, ModToClass) ->
     {remove(Row, ModToClass), []}.

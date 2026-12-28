@@ -634,7 +634,7 @@ release_mode_no_compiler: Counter >> increment cannot be compiled.
 
 `[release] include-compiler = true` is the opt-in, Pharo-style escape hatch
 for teams that deliberately want a live, patchable image in production. It
-bundles the compiler port and re-enables the compiler-dependent ops, and
+bundles the compiler port in `bin/`, where the node finds it, and re-enables the compiler-dependent ops, and
 logs a warning at boot. Each class, a dependency's too, then keeps its source inside its
 `.beam` file, so that its methods can be changed in the running node; without the option
 that source is left out of the release. The warning names three things you've opted into:
