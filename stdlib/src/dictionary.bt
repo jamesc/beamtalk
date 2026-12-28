@@ -106,6 +106,33 @@ sealed typed Collection(V) subclass: Dictionary(K, V)
   /// ```
   at: key :: K ifAbsent: block :: Block(T) -> V | T => @primitive
 
+  /// Return the value at `path`, one key after the other through nested
+  /// dictionaries and lists, or evaluate `block` if it is absent.
+  ///
+  /// A key is looked up in a `Dictionary`; in a `List` an Integer is an index
+  /// from 1, as for `List>>at:`. The value is absent when a key or an index
+  /// isn't there, and when a value on the way is neither a `Dictionary` nor a
+  /// `List`, `nil` included. So a `null` in JSON where an object was expected
+  /// is absent, not an error. The last value is answered as it is, also when
+  /// it is `nil`, as `at:ifAbsent:` does.
+  ///
+  /// An empty `path` answers the receiver. For the value or `nil`, use
+  /// `ifAbsent: [nil]`.
+  ///
+  /// When `path` is a list literal, the type of the answer follows the
+  /// receiver's type along it; otherwise it is `Dynamic`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// pull := #{"head" => #{"sha" => "4a81", "repo" => nil}, "labels" => #("bug", "ui")}
+  /// pull atPath: #("head", "sha") ifAbsent: [""]                 // => "4a81"
+  /// pull atPath: #("base", "sha") ifAbsent: [""]                 // => ""
+  /// pull atPath: #("head", "repo", "full_name") ifAbsent: [""]   // => ""
+  /// pull atPath: #("head", "repo") ifAbsent: [""]                // => nil
+  /// pull atPath: #("labels", 2) ifAbsent: [""]                   // => "ui"
+  /// ```
+  atPath: path :: List ifAbsent: block :: Block(T) -> Dynamic => @primitive
+
   /// Evaluate `block` with the value for `key` and answer its result, or
   /// answer `nil` if `key` is absent.
   ///

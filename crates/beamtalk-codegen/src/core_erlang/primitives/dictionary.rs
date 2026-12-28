@@ -7,7 +7,7 @@
 //!
 //! Dictionaries are Erlang maps — immutable key-value collections.
 
-use super::{call_p0_self, call_self_p0, param, wrap_string_result};
+use super::{at_path_if_absent_call, call_p0_self, call_self_p0, param, wrap_string_result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -58,6 +58,7 @@ pub(crate) fn generate_dictionary_bif(
                 ")",
             ])
         }
+        "atPath:ifAbsent:" => Some(at_path_if_absent_call(params)),
         "at:put:" => {
             let p0 = param(params, 0, "_Key");
             let p1 = param(params, 1, "_Value");

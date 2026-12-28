@@ -31,6 +31,52 @@ TestCase subclass: DictionaryTest
     self assert: (#{#name => "Alice", #age => 30} at: #name) equals: "Alice"
     self assert: (#{#x => 42} at: #x) equals: 42
 
+  // === atPath:ifAbsent: (BT-7323) ===
+  testAtPathReadsThroughDictionariesAndLists =>
+    pull := #{"head" => #{"sha" => "4a81"}, "labels" => #(#{"name" => "bug"}, "ui")}
+    self assert: (pull atPath: #("head", "sha") ifAbsent: [""]) equals: "4a81"
+    self assert: (pull atPath: #("labels", 1, "name") ifAbsent: [""]) equals: "bug"
+    self assert: (pull atPath: #("labels", 2) ifAbsent: [""]) equals: "ui"
+    self assert: (pull atPath: #("head") ifAbsent: [""]) equals: #{"sha" => "4a81"}
+    self assert: (#(#(1, 2), #{#a => 3}) atPath: #(1, 2) ifAbsent: [0]) equals: 2
+    self assert: (#(#(1, 2), #{#a => 3}) atPath: #(2, #a) ifAbsent: [0]) equals: 3
+
+  testAtPathMissingKeyIsAbsent =>
+    pull := #{"head" => #{"sha" => "4a81"}}
+    self assert: (pull atPath: #("base", "sha") ifAbsent: ["none"]) equals: "none"
+    self assert: (pull atPath: #("head", "ref") ifAbsent: ["none"]) equals: "none"
+    // A key is compared as `at:` compares it: a Symbol is no String.
+    self assert: (pull atPath: #(#head) ifAbsent: ["none"]) equals: "none"
+
+  testAtPathValueWithoutKeysOnTheWayIsAbsent =>
+    #(nil, 5, "text", #sym, true, {1, 2}, #[1, 2], Set withAll: #(1)) do: [:value |
+      self assert: (#{#a => value} atPath: #(#a, 1) ifAbsent: [#none]) equals: #none
+      self assert: (#{#a => value} atPath: #(#a, #size, #b) ifAbsent: [#none]) equals: #none
+    ]
+
+  testAtPathAnswersTheLastValueAsItIs =>
+    self assert: (#{#a => #{#b => nil}} atPath: #(#a, #b) ifAbsent: [#none]) equals: nil
+    self assert: (#(nil) atPath: #(1) ifAbsent: [#none]) equals: nil
+    self assert: (#{#a => false} atPath: #(#a) ifAbsent: [#none]) equals: false
+    self assert: (#{#a => #[1, 2]} atPath: #(#a) ifAbsent: [#none]) equals: #[1, 2]
+
+  testAtPathListIndexOutsideTheListIsAbsent =>
+    #(0, -1, 3, 1.0, "1", #first, nil)
+      do: [:index | self assert: (#(10, 20) atPath: #(index) ifAbsent: [#none]) equals: #none]
+    self assert: (#() atPath: #(1) ifAbsent: [#none]) equals: #none
+
+  testAtPathEmptyPathAnswersTheReceiver =>
+    self assert: (#{#a => 1} atPath: #() ifAbsent: [#none]) equals: #{#a => 1}
+    self assert: (#(1, 2) atPath: #() ifAbsent: [#none]) equals: #(1, 2)
+
+  testAtPathRunsTheBlockOnlyWhenAbsent =>
+    self assert: (#{#a => 1} atPath: #(#a) ifAbsent: [self error: "absent ran"]) equals: 1
+    self assert: (self atPathOrReturn: #{#a => 1}) equals: #returned
+
+  atPathOrReturn: d :: Dictionary =>
+    d atPath: #(#b, #c) ifAbsent: [^#returned]
+    #notReturned
+
   testAtPutInsertUpdateReturnsNewDictionary =>
     d := #{#x => 1}
     self assert: d equals: #{#x => 1}

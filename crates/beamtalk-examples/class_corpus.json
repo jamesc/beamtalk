@@ -3041,6 +3041,7 @@
       "values",
       "at:",
       "at:ifAbsent:",
+      "atPath:ifAbsent:",
       "at:ifPresent:",
       "at:ifPresent:ifAbsent:",
       "at:put:",
@@ -3084,6 +3085,11 @@
         "selector": "at:ifAbsent:",
         "signature": "at: key ifAbsent: block",
         "doc": "Return the value for `key`, or evaluate `block` if absent.\n\n`block`'s return type need not match `V` — e.g. `dict at: k ifAbsent:\n[nil]` type-checks as `V | Nil` even when `V` doesn't itself include\n`Nil`, the same way `Behaviour>>removeSelector:ifAbsent:` widens\nthrough its own absent-block.\n\n## Examples\n```beamtalk\n#{#a => 1} at: #b ifAbsent: [0]            // => 0\n```"
+      },
+      {
+        "selector": "atPath:ifAbsent:",
+        "signature": "atPath: path ifAbsent: block",
+        "doc": "Return the value at `path`, one key after the other through nested\ndictionaries and lists, or evaluate `block` if it is absent.\n\nA key is looked up in a `Dictionary`; in a `List` an Integer is an index\nfrom 1, as for `List>>at:`. The value is absent when a key or an index\nisn't there, and when a value on the way is neither a `Dictionary` nor a\n`List`, `nil` included. So a `null` in JSON where an object was expected\nis absent, not an error. The last value is answered as it is, also when\nit is `nil`, as `at:ifAbsent:` does.\n\nAn empty `path` answers the receiver. For the value or `nil`, use\n`ifAbsent: [nil]`.\n\nWhen `path` is a list literal, the type of the answer follows the\nreceiver's type along it; otherwise it is `Dynamic`.\n\n## Examples\n```beamtalk\npull := #{\"head\" => #{\"sha\" => \"4a81\", \"repo\" => nil}, \"labels\" => #(\"bug\", \"ui\")}\npull atPath: #(\"head\", \"sha\") ifAbsent: [\"\"]                 // => \"4a81\"\npull atPath: #(\"base\", \"sha\") ifAbsent: [\"\"]                 // => \"\"\npull atPath: #(\"head\", \"repo\", \"full_name\") ifAbsent: [\"\"]   // => \"\"\npull atPath: #(\"head\", \"repo\") ifAbsent: [\"\"]                // => nil\npull atPath: #(\"labels\", 2) ifAbsent: [\"\"]                   // => \"ui\"\n```"
       },
       {
         "selector": "at:ifPresent:",
@@ -5317,6 +5323,7 @@
       "rest",
       "last",
       "at:",
+      "atPath:ifAbsent:",
       "includes:",
       "sort",
       "sort:",
@@ -5387,6 +5394,11 @@
         "selector": "at:",
         "signature": "at: index",
         "doc": "Return the element at the given 1-based index.\n\n**O(n)** — `List` is a cons list. For frequent random access by position,\nuse `Array` (`aList asArray`), whose `at:` is O(log n).\n\nRaises `empty_collection` if the list is empty, `index_out_of_bounds` if\n`index` is outside `1..self size`, and `type_error` if `index` is not an\nInteger.\n\n## Examples\n```beamtalk\n#(10, 20, 30) at: 2      // => 20\n```"
+      },
+      {
+        "selector": "atPath:ifAbsent:",
+        "signature": "atPath: path ifAbsent: block",
+        "doc": "Return the value at `path`, one key after the other through nested\ndictionaries and lists, or evaluate `block` if it is absent.\n\nA key is looked up in a `Dictionary`; in a `List` an Integer is an index\nfrom 1, as for `List>>at:`. The value is absent when a key or an index\nisn't there, and when a value on the way is neither a `Dictionary` nor a\n`List`, `nil` included. So a `null` in JSON where an object was expected\nis absent, not an error. The last value is answered as it is, also when\nit is `nil`, as `at:ifAbsent:` does.\n\nAn empty `path` answers the receiver. For the value or `nil`, use\n`ifAbsent: [nil]`.\n\nWhen `path` is a list literal, the type of the answer follows the\nreceiver's type along it; otherwise it is `Dynamic`.\n\n## Examples\n```beamtalk\nruns := #(#{\"app\" => #{\"slug\" => \"ci\"}}, #{\"app\" => nil})\nruns atPath: #(1, \"app\", \"slug\") ifAbsent: [\"\"]   // => \"ci\"\nruns atPath: #(2, \"app\", \"slug\") ifAbsent: [\"\"]   // => \"\"\nruns atPath: #(3, \"app\", \"slug\") ifAbsent: [\"\"]   // => \"\"\n```"
       },
       {
         "selector": "includes:",
