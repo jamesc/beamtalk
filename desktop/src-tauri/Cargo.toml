@@ -68,6 +68,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 # Remembers each window's size and place (BT-7338).
 tauri-plugin-window-state = "2"
+# The question before a window with a working agent closes (BT-7338). Used from
+# Rust only: `capabilities/` grants it to no page.
+tauri-plugin-dialog = "2"
+dirs = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"

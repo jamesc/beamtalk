@@ -66,7 +66,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     test "the panel defaults to Classes mode; native module rows are not in the tree", %{
       conn: conn
     } do
-      {:ok, _view, html} = live(owner_conn(conn), "/")
+      {:ok, _view, html} = live(owner_conn(conn), "/classic")
 
       # BT-2656: the `Classes | Native` mode toggle replaces the retired collapsible
       # in-tree section. On open the panel is in Classes mode, so no native rows show.
@@ -78,7 +78,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "switching to Native mode lists modules with package/origin badges", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html = render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -97,7 +97,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
 
     test "switching to Native hides the Beamtalk method browser; Classes restores it (BT-2733)",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Select a Beamtalk class so the lower method browser shows its protocol/method
       # list (the `sb-classdef` "class definition" + owner-only "Add a method…" rows).
@@ -122,7 +122,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     test "the native origin filter defaults to All when no module is project-origin", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-2661: the Native browser defaults its origin filter to Project, falling
       # back to All when (as in the stub) no native module is project-origin. With
@@ -134,7 +134,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "the native origin filter narrows the list (deps vs stdlib)", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -152,7 +152,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
 
     test "clicking a native module opens its .erl read-only as an editor tab (BT-2667)",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -193,7 +193,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
 
     test "a native module tab coexists with a class tab; it does not replace the class (BT-2667)",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open a Beamtalk class definition tab first.
       html = render_click(view, "browser_open_definition", %{"class" => "Counter"})
@@ -218,7 +218,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "a module with no shipped source shows the graceful empty state", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -232,7 +232,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "an observer can browse native modules (the op is :read)", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -251,7 +251,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
   # Senders/Implementors popover; clicking a caller opens that Beamtalk method.
   describe "native-module Callers (BT-2669)" do
     test "the Callers button lists the calling Beamtalk methods and opens one", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -287,7 +287,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "a native module with no Beamtalk callers shows the empty state", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -301,7 +301,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "an observer can use the Callers view (the op is :read)", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
       render_click(view, "browser_open_native_module", %{"module" => "beamtalk_subprocess"})
@@ -319,7 +319,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     # Beamtalk method.
     test "Callers lists an actor class's self delegate methods for its backing module",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -355,7 +355,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
   # confirmation and clears the tab's dirty state.
   describe "editable project native (BT-2670)" do
     test "a project-owned native opens editable for the owner", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -372,7 +372,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "a deps/stdlib native stays read-only even for the owner", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -387,7 +387,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
 
     test "a project native is read-only for an observer (editing is Owner-gated)",
          %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
 
@@ -401,7 +401,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "saving a project native compiles + reloads and confirms", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_mode", %{"mode" => "native"})
       render_click(view, "browser_open_native_module", %{"module" => "beamtalk_project_native"})
@@ -421,7 +421,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "a compile error surfaces inline structured diagnostics, not a crash", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Force the next save to report a structured compile error (the load-path
       # error-map shape).
@@ -455,7 +455,7 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
 
     test "a server-side read-only rejection surfaces the error, not a save", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Model the workspace rejecting the write (server-side ownership guard).
       BtAttachWeb.StubWorkspaceClient.set_native_save(

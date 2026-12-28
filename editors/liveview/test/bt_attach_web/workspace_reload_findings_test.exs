@@ -101,7 +101,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
 
   describe "subscribe_reload_check wired at mount" do
     test "the cockpit subscribes to the reload-check push stream on connect", %{conn: conn} do
-      {:ok, _view, _html} = live(owner_conn(conn), "/")
+      {:ok, _view, _html} = live(owner_conn(conn), "/classic")
 
       assert eventually(fn ->
                Enum.any?(StubWorkspaceClient.calls(), &(elem(&1, 0) == :subscribe_reload_check))
@@ -125,14 +125,14 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
         }
       ])
 
-      {:ok, _view, html} = live(owner_conn(conn), "/")
+      {:ok, _view, html} = live(owner_conn(conn), "/classic")
 
       assert html =~ "Dashboard"
       assert html =~ "String does not understand"
     end
 
     test "the panel shows the empty state when there are no findings", %{conn: conn} do
-      {:ok, _view, html} = live(owner_conn(conn), "/")
+      {:ok, _view, html} = live(owner_conn(conn), "/classic")
 
       assert html =~ "No reload-induced findings"
     end
@@ -140,7 +140,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
 
   describe "clearing-by-replacement (ADR 0105 Mechanism step 4)" do
     test "a ReloadCheckCompleted push adds a new stale finding", %{conn: conn} do
-      {:ok, view, html} = live(owner_conn(conn), "/")
+      {:ok, view, html} = live(owner_conn(conn), "/classic")
       refute html =~ "Dashboard"
 
       event =
@@ -171,7 +171,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
         }
       ])
 
-      {:ok, view, html} = live(owner_conn(conn), "/")
+      {:ok, view, html} = live(owner_conn(conn), "/classic")
       assert html =~ "Dashboard"
 
       # Reload B re-checks Dashboard against Counter's restored signature and
@@ -187,7 +187,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
 
     test "supersession replaces generation-A findings with generation-B rather than accumulating",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       event_a =
         reload_check_event(
@@ -224,7 +224,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       # per (owner, changed_class) — not per owner alone — or fixing the
       # Counter-caused finding would silently discard the still-valid
       # Widget-caused one (the CRITICAL data-loss case).
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       counter_finding =
         finding("Dashboard", changed_class: "Counter", message: "counter finding")
@@ -279,7 +279,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
     end
 
     test "an untouched owner's findings survive an unrelated reload's push", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       event =
         reload_check_event(
@@ -317,7 +317,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       # must clear in full, unlike the scoped per-origin clear a
       # *dependent* re-check applies. This is the `owner == changed_class`
       # branch of the clearing rule.
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       counter_finding =
         finding("Dashboard", changed_class: "Counter", message: "counter finding")
@@ -372,7 +372,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
 
   describe "resilience" do
     test "an unexpected push shape does not crash the LiveView", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       send(view.pid, {:beamtalk_announcement, make_ref(), :ReloadCheckCompleted, :handler, %{}})
 

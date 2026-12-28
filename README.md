@@ -257,7 +257,9 @@ workspace** over Erlang distribution (the *Attach* topology) — Phoenix runs as
 its own BEAM node and calls the same workspace functions the REPL uses, so what
 you see in the browser is the live system, not a snapshot (pictured at the top).
 
-What's in the cockpit:
+It opens with a page for browsing, trying things out and reviewing changes; see
+[what it can do](docs/deployment/remote-liveview-ide.md#the-screens). The cockpit in the
+picture is at `/classic` (*Old screen* at the top). What's in it:
 
 - **System Browser** — a four-pane Smalltalk navigator (classes → protocols →
   methods → source) over the live image, including stdlib and runtime classes.

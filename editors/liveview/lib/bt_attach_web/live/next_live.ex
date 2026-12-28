@@ -3,9 +3,9 @@
 
 defmodule BtAttachWeb.NextLive do
   @moduledoc """
-  The new cockpit screen, at `/next` (ADR 0169, Phase 1): three views (Code,
-  Objects and Changes) that work like pages in a browser. The cockpit at `/`
-  stays as it is until ADR 0169 Decision 8 holds.
+  The IDE's screens, at `/next` (ADR 0169), which `/` leads to: three views (Code,
+  Objects and Changes) that work like pages in a browser. The cockpit they replace
+  is at `/classic` until it is deleted (Decision 8).
 
   Every place has an address (`BtAttachWeb.Live.Next.Paths`) and
   `handle_params/3` is the one thing that decides what is on the page, so back,

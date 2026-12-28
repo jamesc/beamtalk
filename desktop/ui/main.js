@@ -13,6 +13,7 @@
 const { invoke, listen } = window.pickerIpc;
 
 const statusEl = document.getElementById("status");
+const missingEl = document.getElementById("missing");
 const emptyStateEl = document.getElementById("empty-state");
 const emptyStateMessageEl = document.getElementById("empty-state-message");
 const cliFoundEl = document.getElementById("empty-state-cli-found");
@@ -45,6 +46,11 @@ const attachProgress = new Map();
 // workspaceId -> a short human-readable disconnected/unreachable label, for
 // attached workspaces the post-attach monitor has flagged as unhealthy.
 const connectionBadges = new Map();
+
+// workspaceId -> why the last attach failed, shown in its row until the next
+// attempt. The list is fetched every few seconds, so a message above it would
+// be gone at once.
+const attachErrors = new Map();
 
 // "all" | "running" | "stopped" (BT-3230) — defaults to "running" (BT-3246)
 // since attaching to an already-running workspace is the common case on
@@ -196,7 +202,12 @@ async function runRefresh() {
 function render(view) {
   lastWorkspaces = view.workspaces;
   const hasWorkspaces = view.workspaces.length > 0;
-  statusEl.hidden = true;
+  // An error stays until the next attempt; the loading text is done.
+  if (!statusEl.classList.contains("error")) {
+    statusEl.hidden = true;
+  }
+  missingEl.hidden = !view.missing;
+  missingEl.textContent = view.missing ?? "";
   emptyStateEl.hidden = hasWorkspaces;
   // Filter buttons are meaningless with nothing to filter — hide them along
   // with the (unrelated) "create a workspace" empty state.
@@ -357,7 +368,17 @@ function renderWorkspaceRow(workspace) {
   path.className = "workspace-path";
   info.appendChild(path);
 
-  li.appendChild(info);
+  const main = document.createElement("div");
+  main.className = "workspace-main";
+  main.appendChild(info);
+
+  // What to know about this workspace: why it could not be opened, or that
+  // the app's IDE is of another version.
+  const note = document.createElement("div");
+  note.className = "workspace-note";
+  main.appendChild(note);
+
+  li.appendChild(main);
 
   const button = document.createElement("button");
   button.className = "workspace-action-button";
@@ -376,9 +397,8 @@ function updateWorkspaceRow(li, workspace) {
   // (`WorkspaceSummary::name`, also the window's title).
   li.querySelector(".workspace-name").textContent = workspace.name;
 
-  // Next to a folder's name, as two projects can have folders of one name.
   const id = li.querySelector(".workspace-id");
-  id.hidden = workspace.name === workspace.id;
+  id.hidden = !workspace.shows_id;
   id.textContent = workspace.id;
 
   const liveBadge = li.querySelector(".workspace-live-badge");
@@ -395,6 +415,12 @@ function updateWorkspaceRow(li, workspace) {
   const path = li.querySelector(".workspace-path");
   path.hidden = !workspace.project_path;
   path.textContent = workspace.project_path ?? "";
+
+  const note = li.querySelector(".workspace-note");
+  const error = attachErrors.get(workspace.id);
+  note.hidden = !error && !workspace.note;
+  note.classList.toggle("error", Boolean(error));
+  note.textContent = error ?? workspace.note ?? "";
 
   updateActionButton(li.querySelector(".workspace-action-button"), workspace);
 }
@@ -416,11 +442,11 @@ function updateActionButton(button, workspace) {
 async function attach(workspaceId, button) {
   button.disabled = true;
   button.textContent = "Attaching…";
+  attachErrors.delete(workspaceId);
   try {
     await invoke("attach", { workspaceId });
   } catch (err) {
-    statusEl.hidden = false;
-    statusEl.textContent = `Could not attach to '${workspaceId}': ${err}`;
+    attachErrors.set(workspaceId, String(err));
   } finally {
     attachProgress.delete(workspaceId);
     // A direct response to this user action, not the flapping-event case
@@ -447,11 +473,13 @@ createWorkspaceButton.addEventListener("click", async () => {
     return;
   }
   createWorkspaceButton.disabled = true;
+  statusEl.classList.remove("error");
   try {
     await invoke("create_workspace", { workspaceId });
     newWorkspaceNameEl.value = "";
   } catch (err) {
     statusEl.hidden = false;
+    statusEl.classList.add("error");
     statusEl.textContent = `Could not create workspace '${workspaceId}': ${err}`;
   } finally {
     createWorkspaceButton.disabled = false;

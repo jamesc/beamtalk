@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_desktop_broker::ide_release::{embedded_version, same_build, version_file};
 use beamtalk_desktop_broker::reap;
 use beamtalk_desktop_broker::spawn::LAUNCHER_IN_RELEASE;
 use beamtalk_process::errln;
@@ -88,26 +89,6 @@ impl Ide {
             )
         })
     }
-}
-
-/// Whether an IDE of `ide_version` can be a local build of the same sources as
-/// a command of `cli_version`. A local build of the IDE carries the bare
-/// version (`0.12.0`), where the command adds the commit (`0.12.0-dev+abc1234`).
-pub(super) fn same_build(ide_version: &str, cli_version: &str) -> bool {
-    ide_version == cli_version
-        || cli_version
-            .split_once("-dev")
-            .is_some_and(|(base, _)| base == ide_version)
-}
-
-/// The release's own record of what it is: `<erts version> <version>`.
-fn version_file(root: &Path) -> PathBuf {
-    root.join("releases").join("start_erl.data")
-}
-
-fn embedded_version(root: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(version_file(root)).ok()?;
-    content.split_whitespace().nth(1).map(str::to_string)
 }
 
 /// Whether a file the IDE is built from changed after the build in `root`.

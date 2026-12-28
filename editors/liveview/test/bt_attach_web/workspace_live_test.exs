@@ -55,13 +55,13 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     end
 
     test "the owner UI (eval form) is hidden for an Observer", %{conn: conn} do
-      {:ok, _view, html} = live(observer_conn(conn), "/")
+      {:ok, _view, html} = live(observer_conn(conn), "/classic")
       assert html =~ "read-only (Observer)"
       refute html =~ ~s(phx-submit="eval")
     end
 
     test "a crafted eval event from an Observer is refused, not crashed", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       # The form is gated away, but a crafted client event must still be refused
       # by the facade/RBAC (BT-2421) and rendered, not crash the LiveView on an
@@ -75,7 +75,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       # Browse ops are :read capability (ADR 0091 Decision 4), so an Observer who
       # cannot eval can still drive the System Browser: the pane renders and a
       # crafted browse event is authorized (NOT refused like the eval above).
-      {:ok, view, html} = live(observer_conn(conn), "/")
+      {:ok, view, html} = live(observer_conn(conn), "/classic")
       assert html =~ "read-only (Observer)"
       assert html =~ ~s(id="system-browser")
       # The class tree now loads asynchronously (BT-2591) — await it before
@@ -94,7 +94,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       # `new_class` is a :change op, so the System Browser's "New Class"
       # affordance is owner-gated in the template (same as the eval form) — an
       # Observer must see neither the ＋ toggle nor the modal it opens.
-      {:ok, _view, html} = live(observer_conn(conn), "/")
+      {:ok, _view, html} = live(observer_conn(conn), "/classic")
       assert html =~ "read-only (Observer)"
       refute html =~ ~s(phx-click="toggle_new_class")
       refute html =~ ~s(id="new-class-modal")
@@ -103,7 +103,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     test "the Tests pane is read-only for an Observer: catalogue listed, Run hidden, run refused (BT-2557)",
          %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       # Discovery (`list_tests`) is :read — opening the Tests tab lists the
       # catalogue without an authorization refusal. BT-2599: discovery now runs
@@ -128,7 +128,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   describe "Test-runner pane (BT-2557)" do
     test "discovers a defined TestCase, runs it, and shows per-case pass/fail", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
+      {:ok, view, _html} = live(conn, "/classic")
 
       # Define a TestCase subclass in the live image with one passing + one
       # failing test, through the same eval path the Workspace uses.
@@ -156,7 +156,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     end
 
     test "run-selection runs a single class", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
+      {:ok, view, _html} = live(conn, "/classic")
 
       submit_and_settle(view, "#eval-form", %{
         expr:
@@ -176,7 +176,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "eval round-trip renders the workspace result term", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     submit_and_settle(view, "#eval-form", %{expr: "3 + 4"})
     # Scope the assertion to the transient eval-status value element (BT-2542),
     # NOT the whole page: the connected shell renders a session id
@@ -190,7 +190,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "Print it pushes the result for inline insertion into the buffer (BT-2542)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # Print it (the default action) inserts its result inline in the Workspace
     # editor. The insert is a client-side CodeMirror edit driven by a server
     # push, so a server-side render can't observe the buffer — assert the push
@@ -201,7 +201,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "Print it echoes the selection anchor for inline placement (BT-2542)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # Track a Workspace selection, then Print it: the inline-result push echoes
     # the selection's end offset so the client anchors the widget after the
     # evaluated region even if the cursor moves during the eval round-trip
@@ -214,7 +214,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "Do it shows a terse status, no result value (BT-2542)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # Do it evaluates for side effects only: a subtle `✓ evaluated` status, no
     # result term (ambient output streams to the Transcript instead) and no
     # inline buffer insert.
@@ -225,7 +225,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "eval state persists across evals within a session", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     # Bind a variable, then read it back in a later eval on the same session.
     submit_and_settle(view, "#eval-form", %{expr: "x := 21 * 2"})
@@ -236,7 +236,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "Transcript output streams live into the LiveView", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     marker = "hello-#{System.unique_integer([:positive])}"
     submit_and_settle(view, "#eval-form", %{expr: ~s|Transcript show: "#{marker}"|})
 
@@ -245,7 +245,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "bindings pane reflects an eval that defines a binding (BT-2408)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = "bt2408_#{System.unique_integer([:positive])}"
 
     # Defining a binding fires the BT-2399 `bindings` push; the pane re-reads the
@@ -259,7 +259,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "inspecting an object binding renders its live fields (BT-2408)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "Counter#{suffix}"
     name = "counter_#{suffix}"
@@ -293,7 +293,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the Inspector × closes only the Inspector, leaving Bindings + column (BT-2611)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "Counter#{suffix}"
     name = "counter_#{suffix}"
@@ -335,7 +335,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "method editor: save a method, then an eval observes the new behaviour (BT-2409)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "EditCounter#{suffix}"
 
@@ -394,7 +394,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   # timing or a real browser.
   test "a save's own coalesced class-reload refresh does not clear its just-shown banner (BT-2588)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RaceCounter#{suffix}"
 
@@ -411,7 +411,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # editor" above) — the race only reproduces with an OPEN, now-clean active
     # tab: `resync_active_tab/2` only re-syncs (and, pre-fix, wiped the banner
     # for) a tab it finds via `@active_tab`, and only when that tab is clean.
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
     view |> element(~s(div[phx-value-selector="value"])) |> render_click()
@@ -454,7 +454,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   # WRONG banner sitting over changed content, not just a lingering one.
   test "a genuine out-of-band change clears a stale banner instead of leaving it stuck (BT-2588)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "ExternalRaceCounter#{suffix}"
 
@@ -467,7 +467,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
     view |> element(~s(div[phx-value-selector="value"])) |> render_click()
@@ -538,7 +538,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "method editor: an invalid edit renders a structured error (BT-2409)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "BadEdit#{suffix}"
 
@@ -571,7 +571,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "method editor validates an empty class before any save (BT-2409)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     html =
       view
@@ -586,7 +586,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the ChangeLog viewer's revert button round-trips through the workspace (BT-2293)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RevertMe#{suffix}"
 
@@ -637,7 +637,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "method editor: Remove Method removes the method from the class (ADR 0112, BT-3189)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RemoveMe#{suffix}"
 
@@ -654,7 +654,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: class_src})
     submit_and_settle(view, "#eval-form", %{expr: "#{class} >> triple => self.value * 3"})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -713,7 +713,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "class-definition editor: Remove Class removes the class from the system (ADR 0113, BT-3210)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
     suffix = System.unique_integer([:positive])
     class = "RemoveClassMe#{suffix}"
@@ -767,7 +767,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "the ChangeLog viewer flags a remove-class entry as destructive and its scoped 'delete file' round-trips (ADR 0113, BT-3210)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "DestructiveBadge#{suffix}"
 
@@ -834,7 +834,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "class-definition editor: Rename Class renames the class in the system (ADR 0114, BT-3277)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
     suffix = System.unique_integer([:positive])
     class = "RenameMe#{suffix}"
@@ -903,7 +903,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "method editor: Rename Method renames the selector (ADR 0114, BT-3277)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RenameMethodMe#{suffix}"
 
@@ -917,7 +917,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: class_src})
     submit_and_settle(view, "#eval-form", %{expr: "#{class} >> triple => self.value * 3"})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -987,7 +987,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # DIFFERENT, unrelated class (B) is selected in the tree when class A is
     # renamed from its own `:def` tab — which none of the tests above cover:
     # they all rename the class that is also the active tab/tree selection.
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class_a = "RenameUnrelatedA#{suffix}"
     class_b = "RenameUnrelatedB#{suffix}"
@@ -1007,7 +1007,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: class_b_src})
 
     # browse-classes is a mount snapshot — remount so the tree includes both.
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class_a and render(view) =~ class_b end)
 
     # Select B in the tree first: `selected_class`, `browser_protocols`, and
@@ -1073,7 +1073,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "the ChangeLog viewer flags a rename-class entry as destructive and its scoped 'apply rename' round-trips (ADR 0114, BT-3277)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RenameDestructiveBadge#{suffix}"
     new_name = "RenameDestructiveBadgeNew#{suffix}"
@@ -1140,7 +1140,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "the ChangeLog viewer's revert button appears and round-trips for a removed method (ADR 0112, BT-3194)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RevertRemoveMe#{suffix}"
 
@@ -1218,7 +1218,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "the New Class toggle opens a modal with name + superclass fields (BT-2645)", %{conn: conn} do
-    {:ok, view, html} = live(conn, "/")
+    {:ok, view, html} = live(conn, "/classic")
 
     # The System Browser's "New Class" affordance is closed by default (it must
     # not crowd the class tree): only the ＋ toggle shows on the connected render.
@@ -1241,7 +1241,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "New Class validates an empty name inside the modal (BT-2645)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
 
     html =
@@ -1259,7 +1259,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "New Class rejects a lowercase (non-PascalCase) name inside the modal (BT-2645)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
 
     html =
@@ -1273,7 +1273,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "New Class rejects a duplicate class name inside the modal (BT-2645)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # The duplicate check reads the browse list, which now loads asynchronously
     # (BT-2591) — await it so `Object` is present before submitting.
     render_async(view)
@@ -1293,7 +1293,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "New Class creates a class with default Object superclass and opens it (BT-2645)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
     suffix = System.unique_integer([:positive])
     class = "Greeter#{suffix}"
@@ -1326,7 +1326,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "New Class with an explicit superclass opens the NEW class, not the superclass (BT-2645)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     view |> element(~s(button[phx-click="toggle_new_class"])) |> render_click()
     suffix = System.unique_integer([:positive])
     class = "Bar#{suffix}"
@@ -1370,7 +1370,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the Workspace editor renders the CmEditor hook over a hidden expr field (BT-2538)", %{
     conn: conn
   } do
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, _view, html} = live(conn, "/classic")
 
     # The Workspace editor is CodeMirror (the CmEditor hook), mounted into an
     # ignored host over a hidden `<textarea name="expr">` that stays the posted
@@ -1454,7 +1454,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   # ── Phase 2 tabbed method editor (BT-2494) ──────────────────────────────────
 
   test "the method editor renders a tab strip + breadcrumb (BT-2494)", %{conn: conn} do
-    {:ok, _view, mount_html} = live(conn, "/")
+    {:ok, _view, mount_html} = live(conn, "/classic")
 
     # The cockpit opens with an EMPTY strip (no starter tab): the tab strip and
     # the hidden save_method form are present, but the breadcrumb and "+ def"
@@ -1507,7 +1507,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "the tab edit-source handler ignores a malformed payload (BT-2494)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     # A crafted edit_source event with no/non-binary source must not crash the
     # LiveView — the defensive clause keeps it rendering.
@@ -1519,7 +1519,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the Tweaks panel and its controls render on the connected shell (BT-2487)", %{
     conn: conn
   } do
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, _view, html} = live(conn, "/classic")
 
     # The panel is hooked client-side (TweaksPanel) and carries the first-run
     # defaults the hook restores before a localStorage choice exists.
@@ -1552,7 +1552,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the System Browser renders the class tree with view + side toggles (BT-2491)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # Mount-time browse-classes now loads asynchronously (BT-2591); await it so
     # the class tree is populated before asserting on it.
     html = render_async(view)
@@ -1577,7 +1577,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "selecting a class loads its protocols and methods (BT-2491)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "BrowseCounter#{suffix}"
 
@@ -1596,7 +1596,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     # browse-classes is a live snapshot; re-render the LiveView so the new class
     # appears in the tree, then click it to drive browse-protocols.
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
 
     html =
@@ -1628,7 +1628,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "the instance/class side toggle re-populates the method list (BT-2491)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "SideCounter#{suffix}"
 
@@ -1645,7 +1645,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: class_src})
     submit_and_settle(view, "#eval-form", %{expr: "#{class} class >> classOnly => 42"})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
 
     # Instance side shows the instance method.
@@ -1661,7 +1661,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the protocol filter narrows the method list; 'all' shows everything (BT-2491)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "FilterCounter#{suffix}"
 
@@ -1676,7 +1676,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -1692,7 +1692,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "selecting a method opens it in the editor with a breadcrumb (BT-2491)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "SourceCounter#{suffix}"
 
@@ -1705,7 +1705,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -1740,7 +1740,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # suppresses the misleading `unflushed` badge and the breadcrumb carries the ⚡
     # runtime badge instead. (The `unflushed`-on-compile path for a *disk-backed*
     # method is covered by `workspace_flush_badge_test.exs`.)
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "FlushCounter#{suffix}"
 
@@ -1753,7 +1753,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -1792,7 +1792,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # `%{} = existing` branch of `open_method_tab/4`, which re-fetches the live image.
     # The refreshed buffer must still hold the method source — a re-browse must never
     # blank a tab the user is looking at.
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     class = "RebrowseCounter#{suffix}"
 
@@ -1805,7 +1805,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
 
@@ -1860,7 +1860,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "inspecting an actor renders pid-stats chips from the pid_stats op (BT-2492)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {_name, _class} = inspect_live_counter(view)
 
     # The Inspector head carries the live process-health chips read via pid_stats:
@@ -1885,7 +1885,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "a committed state write flashes the changed field and bumps flash-gen (BT-2492)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {name, _class} = inspect_live_counter(view)
 
     gen_before = flash_gen(view)
@@ -1904,7 +1904,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "the freeze toggle stops live tracking and resumes on unfreeze (BT-2492)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {name, _class} = inspect_live_counter(view)
 
     # Freeze: the head button flips to "frozen" and the change subscription is
@@ -1928,7 +1928,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "owner poke sends a message to the inspected actor (BT-2492)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {_name, _class} = inspect_live_counter(view)
 
     # The owner-only poke bar sends a Beamtalk message to the actor by eval'ing
@@ -1942,7 +1942,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "poke validates an empty message and a non-bound target (BT-2492)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {_name, _class} = inspect_live_counter(view)
 
     # An empty message is a local validation error (no eval round-trip).
@@ -1959,7 +1959,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "a change push for an unwatched pid is ignored (no spurious refresh) (BT-2492)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {_name, _class} = inspect_live_counter(view)
 
     # Drive the {:object_changed, …} clause directly with a pid that is NOT the
@@ -1975,7 +1975,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "a frozen pane drops a change push for the watched pid (BT-2492)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     {name, _class} = inspect_live_counter(view)
 
     # Freeze, then a real write to the watched actor. The frozen guard in the
@@ -2040,7 +2040,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "the Dock/Float toggle flips inspector mode and is reflected in the render (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     # Docked is the default — the top-bar toggle is present and no floating overlay
     # exists yet.
@@ -2062,7 +2062,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "in Float mode an inspect click opens a floating window on the binding (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
 
     render_hook(view, "set_inspector_mode", %{"mode" => "float"})
@@ -2082,7 +2082,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
   test "multiple windows target objects independently, each with its own breadcrumb (BT-2493)",
        %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     a = spawn_counter(view)
     b = spawn_counter(view)
 
@@ -2101,7 +2101,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "drilling a floating window extends only that window's breadcrumb (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     suffix = System.unique_integer([:positive])
     leaf = "WLeaf#{suffix}"
     boxx = "WBoxx#{suffix}"
@@ -2136,7 +2136,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "closing a floating window removes it from the overlay (BT-2493)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
 
     id = open_float_window(view, name)
@@ -2156,7 +2156,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "clicking a window brings it to the front (z-order follows focus) (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     a = spawn_counter(view)
     b = spawn_counter(view)
 
@@ -2179,7 +2179,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "a drag-drop persists a window's position and it survives re-render (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
     id = open_float_window(view, name)
 
@@ -2205,7 +2205,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "windows persist when toggling back to Docked mode (BT-2493)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
     id = open_float_window(view, name)
     assert render(view) =~ ~s(id="inspector-window-#{id}")
@@ -2218,7 +2218,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "a per-window freeze toggle holds that window's snapshot (BT-2493)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
     id = open_float_window(view, name)
 
@@ -2237,7 +2237,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "crafted window events with bad ids/indexes are ignored, not crashes (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     # No windows open: every window event is a safe no-op (no overlay, no crash).
     render_hook(view, "window_drill", %{"id" => "win-x", "index" => "0"})
@@ -2256,7 +2256,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   test "two windows on the same actor are independent; closing one keeps the other (BT-2493)", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
 
     # Open TWO floating windows on the SAME binding. The workspace keys per-object
@@ -2296,7 +2296,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # (BT-2527 #3). Same token across two mounts simulates the drop + reconnect.
     conn = with_token(conn, "win-resume-#{System.unique_integer([:positive])}")
 
-    {:ok, view1, _} = live(conn, "/")
+    {:ok, view1, _} = live(conn, "/classic")
     name = spawn_counter(view1)
     id = open_float_window(view1, name)
     assert render(view1) =~ ~s(id="inspector-window-#{id}")
@@ -2306,7 +2306,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     # Reconnect inside the grace window: the desk is rebuilt from its root binding,
     # back in Float mode, re-reading the live field — not a blank cockpit.
-    {:ok, view2, _} = live(conn, "/")
+    {:ok, view2, _} = live(conn, "/classic")
     assert eventually(fn -> render(view2) =~ ~s(id="inspector-overlay") end)
     html = render(view2)
     # Window ids are re-minted from 1 on the fresh mount, so the lone restored
@@ -2328,7 +2328,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # any docced method is open, so the resume is asserted at the assign level.
     conn = with_token(conn, "doc-resume-#{System.unique_integer([:positive])}")
 
-    {:ok, view1, _} = live(conn, "/")
+    {:ok, view1, _} = live(conn, "/classic")
     assert :sys.get_state(view1.pid).socket.assigns.doc_expanded == false
 
     # Expand the doc block on the first mount.
@@ -2341,12 +2341,12 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # Reconnect inside the grace window with the SAME token: the session resumes and
     # the stashed expand state is restored — the new mount comes up expanded even
     # though its fresh assigns started from the collapsed default.
-    {:ok, view2, _} = live(conn, "/")
+    {:ok, view2, _} = live(conn, "/classic")
     assert eventually(fn -> :sys.get_state(view2.pid).socket.assigns.doc_expanded == true end)
   end
 
   test "Tidy windows re-cascades every window back on-screen (BT-2527)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     name = spawn_counter(view)
     id = open_float_window(view, name)
 
@@ -2423,8 +2423,8 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     tab1 = with_token(conn, "tab1-#{System.unique_integer([:positive])}")
     tab2 = with_token(conn, "tab2-#{System.unique_integer([:positive])}")
 
-    {:ok, view1, _} = live(tab1, "/")
-    {:ok, view2, _} = live(tab2, "/")
+    {:ok, view1, _} = live(tab1, "/classic")
+    {:ok, view2, _} = live(tab2, "/classic")
 
     submit_and_settle(view1, "#eval-form", %{expr: "x := 100"})
     submit_and_settle(view2, "#eval-form", %{expr: "x := 999"})
@@ -2440,7 +2440,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # must re-bind to the SAME workspace session and see its accumulated bindings.
     conn = with_token(conn, "resume-#{System.unique_integer([:positive])}")
 
-    {:ok, view1, _} = live(conn, "/")
+    {:ok, view1, _} = live(conn, "/classic")
     submit_and_settle(view1, "#eval-form", %{expr: "y := 7"})
     assert submit_and_settle(view1, "#eval-form", %{expr: "y"}) =~ "7"
 
@@ -2449,7 +2449,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # below lands inside that window.
     GenServer.stop(view1.pid)
 
-    {:ok, view2, _} = live(conn, "/")
+    {:ok, view2, _} = live(conn, "/classic")
     # Resumed onto the same session: the earlier binding is still there, with no
     # re-eval — state survived the reconnect.
     assert submit_and_settle(view2, "#eval-form", %{expr: "y"}) =~ "7"
@@ -2470,7 +2470,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # `== before` assertion can never hold.
     conn = with_token(conn, "teardown-#{System.unique_integer([:positive])}")
 
-    {:ok, view, _} = live(conn, "/")
+    {:ok, view, _} = live(conn, "/classic")
     submit_and_settle(view, "#eval-form", %{expr: "z := 1"})
 
     session_pid = :sys.get_state(view.pid).socket.assigns.session_pid
@@ -2495,7 +2495,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   # composer) lives in workspace_browser_test.exs.
 
   test "the REPL tab is present in the dock alongside the other surfaces", %{conn: conn} do
-    {:ok, view, html} = live(conn, "/")
+    {:ok, view, html} = live(conn, "/classic")
     # The new tab and its bottom-input form are in the connected render.
     assert html =~ ~s(phx-value-tab="repl")
     assert has_element?(view, ~s(button[phx-value-tab="repl"]), "REPL")
@@ -2507,7 +2507,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "switching to the REPL tab preserves the Workspace surface state", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # All dock panes stay in the DOM (toggled with `hidden`), so switching tabs is
     # pure view state and never tears a surface down — the eval form survives.
     render_hook(view, "dock_tab", %{"tab" => "repl"})
@@ -2516,7 +2516,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "submitting appends a › request / → response pair to the scrollback", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     submit_and_settle(view, "#repl-form", %{expr: "3 + 4"})
     # One entry, carrying both the echoed request and the computed response.
     assert view |> element(".repl-entry .repl-expr") |> render() =~ "3 + 4"
@@ -2525,7 +2525,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "the scrollback accumulates one entry per submit (request→response history)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     submit_and_settle(view, "#repl-form", %{expr: "1 + 1"})
     submit_and_settle(view, "#repl-form", %{expr: "2 + 2"})
     html = render(view)
@@ -2534,20 +2534,20 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "submitting clears the REPL input (terminal convention)", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     submit_and_settle(view, "#repl-form", %{expr: "3 + 4"})
     # The input is hook-owned (phx-update=ignore), so the clear is a server push.
     assert_push_event(view, "repl_set_input", %{text: ""})
   end
 
   test "a bare/blank submit is a no-op — no entry, no clear push", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     submit_and_settle(view, "#repl-form", %{expr: "   "})
     refute has_element?(view, ".repl-entry")
   end
 
   test "↑/↓ walk the history ring and push the recalled text", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
 
     submit_and_settle(view, "#repl-form", %{expr: "11 * 2"})
     assert_push_event(view, "repl_set_input", %{text: ""})
@@ -2567,7 +2567,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "an eval error appends an error entry, it does not crash the REPL", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     # A malformed expression: the workspace returns an error, which lands as an
     # `err` scrollback entry rather than crashing the LiveView.
     submit_and_settle(view, "#repl-form", %{expr: "1 +"})
@@ -2576,7 +2576,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "a REPL result stays a live object — Inspect opens it in the Inspector", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     class = "ReplBox#{System.unique_integer([:positive])}"
 
     class_src =
@@ -2603,7 +2603,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   # input gets a friendly note rather than a parse error.
 
   test ":help with no argument prints an info entry, not an eval error", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     html = submit_and_settle(view, "#repl-form", %{expr: ":help"})
     # Routed by the IDE: a muted `:info` entry, NOT an `err` entry, and never
     # round-tripped through eval (which would reject `:help` as a parse error).
@@ -2613,7 +2613,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test ":help <Class> focuses the System Browser on that class", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     class = "ReplHelp#{System.unique_integer([:positive])}"
     # Define the class in the image so it is in the live symbol index.
     submit_and_settle(view, "#repl-form", %{expr: "Object subclass: #{class}\n  greet => 1"})
@@ -2628,13 +2628,13 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test ":help <Unknown> reports no such class instead of opening the browser", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     html = submit_and_settle(view, "#repl-form", %{expr: ":help NoSuchClassHere"})
     assert html =~ "No class named NoSuchClassHere"
   end
 
   test ":bindings points at the Bindings pane rather than evaluating", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     html = submit_and_settle(view, "#repl-form", %{expr: ":bindings"})
     assert has_element?(view, ".repl-entry.meta")
     refute has_element?(view, ".repl-entry.err")
@@ -2642,7 +2642,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "an unrecognised :command gets a friendly note, never a parse error", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     html = submit_and_settle(view, "#repl-form", %{expr: ":wat"})
     assert has_element?(view, ".repl-entry.meta")
     refute has_element?(view, ".repl-entry.err")
@@ -2650,7 +2650,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   end
 
   test "`Beamtalk help: Class` evaluates AND focuses the System Browser", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     class = "ReplHelpSend#{System.unique_integer([:positive])}"
 
     submit_and_settle(view, "#repl-form", %{expr: "Object subclass: #{class}\n  greet => 1"})
@@ -2691,13 +2691,13 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     end
 
     test "the REPL input is hidden for an Observer", %{conn: conn} do
-      {:ok, _view, html} = live(conn, "/")
+      {:ok, _view, html} = live(conn, "/classic")
       assert html =~ "read-only (Observer)"
       refute html =~ ~s(phx-submit="repl_eval")
     end
 
     test "a crafted repl_eval from an Observer is refused, not crashed", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
+      {:ok, view, _html} = live(conn, "/classic")
       # The input is gated away, but a crafted client event must still be refused by
       # the facade/RBAC and surfaced as an error entry, not crash the LiveView.
       html = hook_and_settle(view, "repl_eval", %{"expr" => "3 + 4"})
@@ -2707,7 +2707,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     test "an Observer can run :help <Class> — meta routing performs no privileged op",
          %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
+      {:ok, view, _html} = live(conn, "/classic")
       # `:help` is a client-side meta-command: it routes through `handle_repl_meta`
       # (driving the System Browser via the `:read` `:symbols` op), never the `:eval`
       # op. So an Observer who cannot eval can still navigate with it — no 403, no
@@ -2752,14 +2752,14 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     suffix = System.unique_integer([:positive])
     class = "TabHost#{suffix}"
 
-    {:ok, view, _} = live(conn, "/")
+    {:ok, view, _} = live(conn, "/classic")
 
     submit_and_settle(view, "#eval-form", %{
       expr: "Actor subclass: #{class}\n  state: value = 0\n\n  value => self.value"
     })
 
     # browse-classes is a mount snapshot — remount so the tree includes the class.
-    {:ok, view, _} = live(conn, "/")
+    {:ok, view, _} = live(conn, "/classic")
     assert eventually(fn -> render(view) =~ class end)
 
     view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()

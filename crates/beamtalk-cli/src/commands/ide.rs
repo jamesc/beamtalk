@@ -24,6 +24,7 @@ use beamtalk_core::ffi_type_specs::RuntimeLayout;
 use beamtalk_desktop_broker::browser::open_browser;
 use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
+use beamtalk_desktop_broker::ide_release::same_build;
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
 };
@@ -299,7 +300,7 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
         ));
     }
     if let Some(owner) = &front.owner
-        && !source::same_build(&owner.ide_version, beamtalk_version())
+        && !same_build(&owner.ide_version, beamtalk_version())
     {
         errln!(
             "⚠️  That IDE is version {}, but this command is {}.",

@@ -11,7 +11,8 @@ defmodule BtAttachWeb.OidcController do
       and 302 the browser to the IdP. No token is ever placed in a URL we mint.
     * `GET /oidc/callback` — exchange the returned `code` for verified claims
       (Assent validates `state`, the PKCE verifier, the nonce and the ID-token
-      signature), then mint the server-side session and redirect into the IDE.
+      signature), then mint the server-side session and go on to the page that
+      the person asked for.
 
   A misconfigured front (OIDC disabled but these routes hit) responds 404-ish
   via a redirect home rather than leaking a stack trace.
@@ -79,7 +80,8 @@ defmodule BtAttachWeb.OidcController do
           domain: [:beamtalk, :liveview]
         )
 
-        Auth.log_in(conn, claims)
+        {return_to, conn} = OidcHandshake.take_return_to(conn)
+        Auth.log_in(conn, claims, return_to)
 
       {:error, reason} ->
         Logger.warning("OIDC callback rejected: #{inspect(reason)}",
