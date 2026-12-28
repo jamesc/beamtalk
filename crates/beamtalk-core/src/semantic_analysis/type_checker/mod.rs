@@ -75,6 +75,7 @@ pub(crate) mod known_remote;
 mod narrowing;
 pub mod native_type_registry;
 pub mod native_types;
+mod path_read;
 mod protocol;
 #[cfg(test)]
 pub(crate) mod recursive_alias_probe;
