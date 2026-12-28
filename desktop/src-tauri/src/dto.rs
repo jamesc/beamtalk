@@ -88,6 +88,13 @@ pub enum Help {
     Log,
 }
 
+/// What the list asks before a project stops.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StopQuestion {
+    pub title: String,
+    pub message: String,
+}
+
 /// What failed in a row: a sentence, and what may help.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Failure {

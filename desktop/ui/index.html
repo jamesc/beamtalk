@@ -43,6 +43,14 @@
         </p>
       </div>
     </main>
+    <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+      <h1 id="ask-title"></h1>
+      <p id="ask-text"></p>
+      <form class="acts" method="dialog">
+        <button class="btn" id="ask-no" type="submit">Cancel</button>
+        <button class="btn" type="submit" value="yes">Stop anyway</button>
+      </form>
+    </dialog>
     <script src="tauri-bridge.js"></script>
     <script type="module" src="main.js"></script>
   </body>

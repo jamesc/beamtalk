@@ -1032,7 +1032,10 @@ mod tests {
         .unwrap();
 
         let decline: fn(&str) -> bool = |notice| {
-            assert!(notice.contains("1 unsaved edit:"), "{notice}");
+            assert!(
+                notice.contains("1 change isn't in your files yet:"),
+                "{notice}"
+            );
             assert!(notice.contains("Cart >> total"), "{notice}");
             false
         };

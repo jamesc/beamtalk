@@ -253,6 +253,28 @@ test("a failure stands in its row with what may help", () => {
   assert.deepEqual(page.asked, ["restart a"]);
 });
 
+test("a click on what failed takes neither the keys nor the menu with Copy", () => {
+  const failure = { message: "Did not open.", helps: [] };
+  const page = shown([running("a", { failure }), running("b")]);
+  assert.ok(!page.box.querySelector(".bad").fire("contextmenu"));
+  document.body.focus();
+  assert.ok(!page.key("c", { ctrlKey: true }));
+  assert.equal(page.focused(), document.body);
+  page.key("ArrowDown");
+  assert.equal(page.focused(), page.field);
+  assert.equal(page.picked(), "b");
+});
+
+test("the list has no keys while a question is open", () => {
+  const page = shown([running("a")]);
+  const question = document.createElement("dialog");
+  question.dataset.open = "";
+  document.body.append(question);
+  document.body.focus();
+  page.key("Enter");
+  assert.deepEqual(page.asked, []);
+});
+
 test("a row stays the same element while nothing about it changes", () => {
   const page = shown(some());
   page.key("ArrowDown");

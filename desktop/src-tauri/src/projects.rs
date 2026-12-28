@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 use beamtalk_desktop_broker::cli_ops::{self, BrowserIde, Cli};
 use beamtalk_desktop_broker::discovery::{self, WorkspaceSummary, default_node_name};
@@ -24,8 +24,8 @@ use beamtalk_desktop_broker::{browser, readiness};
 use beamtalk_process::erl::Env;
 use beamtalk_workspace::unsaved_edits::unsaved_edits_notice;
 
-use crate::commands::{Question, ask, detach_internal, emit_progress, locked};
-use crate::dto::{Failure, Help};
+use crate::commands::{detach_internal, emit_progress, locked};
+use crate::dto::{Failure, Help, StopQuestion};
 use crate::ide;
 use crate::state::AppState;
 
@@ -208,21 +208,24 @@ pub fn has_ide_command(state: &AppState) -> bool {
     with_cli(state, |cli| Ok(cli.has_ide())).unwrap_or(false)
 }
 
-/// Stop the workspace and close its window. `false` when it goes on: the person
-/// was asked and said no.
+/// Stop the workspace and close its window. If that loses edits or the coding
+/// agent is in the middle of a turn, nothing stops unless the person is `sure`:
+/// the answer is what to ask them.
 #[tauri::command(async)]
 pub fn stop(
     workspace_id: String,
+    sure: bool,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<bool, Failure> {
-    if !locked(&state.closing).insert(workspace_id.clone()) {
-        return Ok(false);
-    }
-    let may = may_stop(&app, &state, &workspace_id);
-    locked(&state.closing).remove(&workspace_id);
-    if !may {
-        return Ok(false);
+) -> Result<Option<StopQuestion>, Failure> {
+    if !sure {
+        let edits = beamtalk_workspace::workspace_dir(&workspace_id)
+            .ok()
+            .and_then(|dir| unsaved_edits_notice(&dir));
+        if let Some(message) = stop_question(edits, agent_works_in(&state, &workspace_id)) {
+            let title = format!("Stop {}?", discovery::workspace_name(&workspace_id));
+            return Ok(Some(StopQuestion { title, message }));
+        }
     }
     tracing::info!(workspace_id, "stopping the workspace");
     emit_progress(&app, &workspace_id, "stopping");
@@ -231,29 +234,7 @@ pub fn stop(
     locked(&state.versions).remove(&workspace_id);
     stop_browser_ide(&state, &workspace_id);
     let _ = detach_internal(&app, &state, &workspace_id);
-    Ok(true)
-}
-
-/// Whether the workspace may stop: asks if that loses edits or the coding agent
-/// is in the middle of a turn.
-fn may_stop(app: &AppHandle, state: &AppState, id: &str) -> bool {
-    let edits = beamtalk_workspace::workspace_dir(id)
-        .ok()
-        .and_then(|dir| unsaved_edits_notice(&dir));
-    let Some(message) = stop_question(edits, agent_works_in(state, id)) else {
-        return true;
-    };
-    ask(
-        app,
-        &Question {
-            window: "picker",
-            title: &format!("Stop {}?", discovery::workspace_name(id)),
-            message: &message,
-            verb: "Stop",
-            no: "Cancel",
-            kind: MessageDialogKind::Warning,
-        },
-    )
+    Ok(None)
 }
 
 /// What to say before a workspace stops; `None` if nothing is lost.

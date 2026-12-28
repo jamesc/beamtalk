@@ -109,6 +109,7 @@ what else you can do with the picked one, and **←** hides it:
 
 - **Stop**. If there are edits that are not in your files yet, or the [coding
   agent](../beamtalk-ide-agent.md) is at work, the app says so and asks first.
+  *Cancel* has the focus, so Enter and Escape leave the project running.
 - **Start without opening**.
 - **Show the folder**.
 - **Remove from the list**. This only hides it: the project, its edits and its
