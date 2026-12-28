@@ -10,7 +10,14 @@
 TestCase subclass: LastStatementLineTest
 
   testTheFailureNamesTheLine =>
-    #{#testAssertion => 11, #testBranch => 13, #testHelper => 15, #testWait => 17, #testError => 21}
+    #{
+      #testAssertion => 11,
+      #testBranch => 13,
+      #testHelper => 15,
+      #testWait => 17,
+      #testError => 21,
+      #testReturn => 25
+    }
       keysAndValuesDo: [:selector :line |
         result := TestRunner run: LastStatementFixture method: selector
         message := result failures first at: #error
@@ -18,7 +25,7 @@ TestCase subclass: LastStatementLineTest
         self assert: (message includesSubstring: "last_statement_fixture.bt:" ++ line printString)
       ]
 
-  testAnAnswerOtherCodeMayUseIsKept =>
+  testATestMethodKeepsItsAnswer =>
     fixture := LastStatementFixture new
-    self assert: fixture testDeclared equals: 8080
-    self assert: fixture testLiteral equals: 8080
+    self assert: fixture testCount equals: 7
+    self assert: fixture testPorts equals: #(8080, 8081)

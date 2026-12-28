@@ -11255,7 +11255,6 @@ TestCase subclass: IntegrationTest
 **Key points:**
 - Declare test instance variables with `field:` (not `state:`) since TestCase is a Value subclass
 - `self.field := value` in the LAST statement of `setUp` returns the updated self — this is a special case for value-type field assignment (BT-833/BT-900), not the general rule that an assignment evaluates to the assigned value.
-- A `test…` method answers `nil`, so that a failed last statement is reported at its line. One that declares another return type (`testPort -> Integer`), ends in a literal or returns with `^` keeps its answer; give a helper a name that doesn't start with `test`
 - Each test method receives the setUp'd value as `self` — mutations to actor references work normally, but `self` itself is immutable
 
 **Any statement after the last `self.field := value` silently drops that field** (BT-3391) — `setUp`'s return value is always its last expression's value, and only a trailing field assignment (or bare `self`) evaluates to the updated self. Adding one more line after your last assignment — a `super setUp` call, a log line, an unrelated local — makes `setUp` return THAT statement's value instead, and every field set above it reads back as its default in every test method, with no compile or runtime error:

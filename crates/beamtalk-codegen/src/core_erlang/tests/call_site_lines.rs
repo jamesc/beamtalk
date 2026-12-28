@@ -625,11 +625,11 @@ fn a_destructuring_with_an_assignment_in_its_value_annotates_its_element_reads()
     }
 }
 
-/// BT-7326: a test method answers `nil` after its last statement, so the last
-/// send is no tail call and its frame has a line for the failure report. Every
-/// other method keeps its tail call.
+/// BT-7326: the body of a test method is in a `try`, so its last send is no tail
+/// call and its frame has a line for the failure report. Every other method
+/// keeps its tail call.
 #[test]
-fn only_a_test_method_answers_nil_after_its_last_statement() {
+fn only_a_test_method_keeps_its_frame_for_its_last_statement() {
     // The code of the method `head` alone.
     let method = |class: &str, head: &str| {
         let src =
@@ -642,10 +642,9 @@ fn only_a_test_method_answers_nil_after_its_last_statement() {
         let rest = &code[start + 1..];
         rest[..rest.find("\n'").unwrap_or(rest.len())].to_string()
     };
-    for (class, head, answers_nil) in [
+    for (class, head, keeps_frame) in [
         ("TestCase", "testIt", true),
-        ("TestCase", "testIt -> Nil", true),
-        ("TestCase", "testPort -> Integer", false),
+        ("TestCase", "testPort -> Integer", true),
         ("TestCase", "setUp", false),
         ("TestCase", "helper", false),
         ("TestCase", "test: v", false),
@@ -654,8 +653,8 @@ fn only_a_test_method_answers_nil_after_its_last_statement() {
     ] {
         let body = method(class, head);
         assert_eq!(
-            body.contains("'nil'"),
-            answers_nil,
+            body.contains("primop 'raw_raise'"),
+            keeps_frame,
             "{class} {head}:\n{body}"
         );
     }

@@ -11,6 +11,7 @@ use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
+use super::super::exception_forms::{CatchVars, try_catch_doc};
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::selector_mangler::method_fn_name;
 use super::super::threaded_ir::{
@@ -18,14 +19,13 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form::Layout;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
-    Block, ClassDefinition, Expression, Identifier, MessageSelector, MethodDefinition,
-    TypeAnnotation, WellKnownSelector,
+    Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
 };
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
-use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
     // ──────────────────────────────────────────────────────────────────────────
@@ -911,37 +911,37 @@ impl CoreErlangGenerator {
         super::super::threaded_ir::render(&stmts, &mut ctx)
     }
 
-    /// The `nil` a test method answers after its last statement (BT-7326).
-    ///
-    /// A failed assertion is reported at the line its frame holds, and a last
-    /// send in tail position leaves none. The runner ignores the answer of a
-    /// test method. One that declares an answer (`testPort -> Integer`) or ends
-    /// in a literal keeps it: other code may ask for it. Any other method, a
-    /// helper included, keeps its tail call.
-    fn test_method_answer(
-        &self,
-        class_def: &ClassDefinition,
-        method: &MethodDefinition,
-        body: &[&Expression],
-    ) -> Option<Expression> {
-        let last = body.last()?;
-        let is_test = matches!(&method.selector, MessageSelector::Unary(name) if name.starts_with("test"))
-            && !matches!(last, Expression::Return { .. } | Expression::Literal(..))
-            && match &method.return_type {
-                None => true,
-                Some(TypeAnnotation::Simple(name)) if name.name == "Nil" => true,
-                // Filled in by inference, not declared.
-                Some(_) => self.method_return_types_written_back.contains_key(&(
-                    class_def.name.name.clone(),
-                    method.selector.name(),
-                    false,
-                )),
-            }
+    /// Whether `method` is a test the runner calls: a unary `test...` method of
+    /// a `TestCase` subclass.
+    fn is_test_method(&self, class_def: &ClassDefinition, method: &MethodDefinition) -> bool {
+        matches!(&method.selector, MessageSelector::Unary(name) if name.starts_with("test"))
             && self
                 .pattern_class_hierarchy()
-                .is_some_and(|h| h.is_testcase_subclass(&class_def.name.name));
-        let end = last.span().end();
-        is_test.then(|| Expression::Identifier(Identifier::new("nil", Span::new(end, end))))
+                .is_some_and(|h| h.is_testcase_subclass(&class_def.name.name))
+    }
+
+    /// `body` in a `try` that re-raises everything unchanged (BT-7326).
+    ///
+    /// A failed assertion is reported at the line its frame holds, and a last
+    /// send in tail position leaves no frame. Inside a `try` no call is a tail
+    /// call. For test methods only; what they answer stays the same.
+    fn keep_frame_doc(&mut self, body: Document<'static>) -> Document<'static> {
+        let result = self.fresh_temp_var("Answer");
+        let class = self.fresh_temp_var("Class");
+        let reason = self.fresh_temp_var("Reason");
+        let stack = self.fresh_temp_var("Stack");
+        let raise = Self::emit_raw_raise(class.clone(), reason.clone(), stack.clone());
+        try_catch_doc(
+            body,
+            leaf::var(result),
+            CatchVars {
+                class: leaf::var(class),
+                reason: leaf::var(reason),
+                stack: leaf::var(stack),
+            },
+            raise,
+            Layout::Block,
+        )
     }
 
     pub(in crate::core_erlang) fn generate_value_type_method(
@@ -1012,9 +1012,7 @@ impl CoreErlangGenerator {
         // maps:put (see generate_field_assignment); field reads use
         // current_self_var() to reference the latest snapshot. Filter out
         // @expect directives — they are compile-time only and generate no code.
-        let mut body = super::super::util::collect_body_exprs(&method.body);
-        let test_answer = frame.test_method_answer(class_def, method, &body);
-        body.extend(&test_answer);
+        let body = super::super::util::collect_body_exprs(&method.body);
 
         // If filtering leaves no executable expressions, emit a safe fallback to
         // avoid generating an empty Core Erlang function body which would be
@@ -1061,6 +1059,11 @@ impl CoreErlangGenerator {
             nlr_token_var.as_deref(),
             method.span,
         );
+        let body_doc = if self.is_test_method(class_def, method) {
+            self.keep_frame_doc(body_doc)
+        } else {
+            body_doc
+        };
         // ADR 0160: the prologue sits ahead of the NLR boundary.
         let body_doc = match &guards {
             Some(g) => g.wrap(body_doc),

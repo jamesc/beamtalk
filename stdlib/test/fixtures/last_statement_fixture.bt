@@ -22,6 +22,8 @@ TestCase subclass: LastStatementFixture
 
   check: v => self assert: v equals: 6
 
-  testDeclared -> Integer => 8000 + 80
+  testReturn => ^self check: 5
 
-  testLiteral => 8080
+  testCount => 3 + 4
+
+  testPorts => #(8080, 8081)
