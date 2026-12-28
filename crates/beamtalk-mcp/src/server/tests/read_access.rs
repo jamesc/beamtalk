@@ -114,31 +114,37 @@ fn the_printed_list_leaves_out_a_tool_that_changes_something() {
     }
 }
 
-/// The IDE's agent panel shows a person every input of a call before it is allowed and
-/// refuses one that the tool doesn't have (`BtAttach.Agent.Tools`). Its list is compared
-/// with the same file by `editors/liveview/test/bt_attach/agent/tools_test.exs`.
+/// The IDE's agent panel shows a person every input of a call that does more than read,
+/// and refuses one that the tool doesn't have (`BtAttach.Agent.Tools`). Its lists are
+/// compared with the same file by `editors/liveview/test/bt_attach/agent/tools_test.exs`.
 #[test]
-fn the_ide_knows_every_input_of_a_tool_that_does_more_than_read() {
+fn the_ide_knows_every_input_of_every_tool() {
+    type Tools =
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>;
     let reading = read_only_tools();
-    let declared: std::collections::BTreeMap<String, Vec<String>> = BeamtalkMcp::tool_router()
-        .list_all()
-        .iter()
-        .filter(|tool| !reading.contains(&tool.name.to_string()))
-        .map(|tool| {
-            let mut inputs: Vec<String> = tool
-                .input_schema
-                .get("properties")
-                .and_then(serde_json::Value::as_object)
-                .map(|properties| properties.keys().cloned().collect())
-                .unwrap_or_default();
-            inputs.sort();
-            (tool.name.to_string(), inputs)
-        })
-        .collect();
+    let mut declared = Tools::new();
+    for tool in BeamtalkMcp::tool_router().list_all() {
+        let mut inputs: Vec<String> = tool
+            .input_schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .map(|properties| properties.keys().cloned().collect())
+            .unwrap_or_default();
+        inputs.sort();
+        let name = tool.name.to_string();
+        let access = if reading.contains(&name) {
+            "read"
+        } else {
+            "more"
+        };
+        declared
+            .entry(access.to_string())
+            .or_default()
+            .insert(name, inputs);
+    }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../editors/liveview/test/fixtures/agent_tools.json");
-    let known: std::collections::BTreeMap<String, Vec<String>> =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let known: Tools = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         known,
         declared,

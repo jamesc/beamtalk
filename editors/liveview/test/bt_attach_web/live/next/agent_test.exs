@@ -253,7 +253,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     view = open(conn)
     tools = "test/fixtures/agent_tools.json" |> File.read!() |> Jason.decode!()
 
-    for {tool, inputs} <- tools do
+    for {tool, inputs} <- tools["more"] do
       # A value of its own for each, so that each has to be there.
       input = Map.new(["surprise" | inputs], &{&1, "value-of-#{&1}"})
       publish(view, status: :running, questions: [asks(tool, input)])

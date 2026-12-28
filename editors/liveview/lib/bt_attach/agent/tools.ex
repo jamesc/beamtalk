@@ -11,7 +11,7 @@ defmodule BtAttach.Agent.Tools do
   others are shown (`BtAttachWeb.Live.Next.Agent`; `base_version` in words). What the person allows is the very
   input that was shown.
 
-  `test/fixtures/agent_tools.json` holds the tools and inputs as `beamtalk-mcp` declares
+  `test/fixtures/agent_tools.json` holds all tools and inputs as `beamtalk-mcp` declares
   them. A test there and one here compare it with their side.
   """
 

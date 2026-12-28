@@ -9,16 +9,17 @@ defmodule BtAttach.Agent.ToolsTest do
   alias BtAttach.Agent.Tools
 
   # Written by hand from what `beamtalk-mcp` declares; its own test compares the two
-  # (`the_ide_knows_every_input_of_a_tool_that_does_more_than_read`).
+  # (`the_ide_knows_every_input_of_every_tool`).
   @declared "test/fixtures/agent_tools.json" |> File.read!() |> Jason.decode!()
+  @more @declared["more"]
 
   test "every tool that does more than read is listed with all its inputs" do
     listed = Map.new(Tools.inputs(), fn {tool, inputs} -> {tool, Enum.sort(inputs)} end)
-    assert listed == @declared
+    assert listed == @more
   end
 
   test "a call with an input that its tool doesn't have is refused, in both modes" do
-    for {tool, inputs} <- @declared, mode <- [:ask, :auto] do
+    for {tool, inputs} <- @more, mode <- [:ask, :auto] do
       input = Map.new(["surprise" | inputs], &{&1, "x"})
       request = %{"tool_name" => "mcp__beamtalk__" <> tool, "tool_input" => input}
       allowed = MapSet.new([:code, tool])
@@ -37,6 +38,7 @@ defmodule BtAttach.Agent.ToolsTest do
   end
 
   test "a step names only inputs that its tool has" do
-    for {tool, inputs} <- @declared, do: assert(Claude.subject(tool) -- inputs == [])
+    for {tool, inputs} <- Map.merge(@more, @declared["read"]),
+        do: assert(Claude.subject(tool) -- inputs == [], tool)
   end
 end
