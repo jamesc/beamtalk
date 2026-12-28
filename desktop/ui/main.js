@@ -5,7 +5,7 @@
 // commands. It talks to the Rust side only through `pickerIpc`
 // (`tauri-bridge.js`, loaded first).
 
-import { projectList } from "./list.js";
+import { projectList, stillHolds } from "./list.js";
 
 const { invoke, listen } = window.pickerIpc;
 
@@ -91,9 +91,7 @@ function show(view, before) {
     if (!one.open) lost.delete(one.id);
     const failed = failures.get(one.id);
     if (!before.has(failed)) continue;
-    // One that has started or stopped since then failed at something else.
-    failed.running ??= one.running;
-    if (failed.running !== one.running || one.open) failures.delete(one.id);
+    if (!stillHolds(failed, one)) failures.delete(one.id);
   }
   missing.textContent = view.missing ?? "";
   missing.hidden = !view.missing;

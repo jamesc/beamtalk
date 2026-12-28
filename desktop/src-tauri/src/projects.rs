@@ -17,7 +17,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
-use beamtalk_desktop_broker::cli_ops::{self, Cli};
+use beamtalk_desktop_broker::cli_ops::{self, BrowserIde, Cli};
 use beamtalk_desktop_broker::discovery::{self, WorkspaceSummary, default_node_name};
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::{browser, readiness};
@@ -91,6 +91,8 @@ pub fn new_project(app: AppHandle, state: State<'_, AppState>) -> Result<Option<
     .map_err(|e| format!("No project was made: {}", reason(&e)))?;
     let id = workspace_of(&folder, &[])?;
     locked(&state.chosen).insert(id.clone(), folder);
+    // One that was here before may have been taken off the list.
+    remember(&state, |projects| projects.opened(&id));
     Ok(Some(id))
 }
 
@@ -239,30 +241,51 @@ fn stop_question(edits: Option<String>, agent_works: bool) -> Option<String> {
 /// started for the workspace: its window, or the page in the browser.
 pub fn agent_works_in(state: &AppState, id: &str) -> bool {
     let window = locked(&state.attach).get(id).map(|front| front.port);
-    let page = locked(&state.browser_ides).get(id).map(|ide| ide.port);
-    window.into_iter().chain(page).any(readiness::agent_working)
+    let pages: Vec<u16> = locked(&state.browser_ides)
+        .get(id)
+        .map(|ides| ides.iter().map(|ide| ide.port).collect())
+        .unwrap_or_default();
+    window
+        .into_iter()
+        .chain(pages)
+        .any(readiness::agent_working)
 }
 
 /// Open the workspace in the browser, with the IDE of the installed Beamtalk.
 #[tauri::command(async)]
-pub fn open_in_browser(workspace_id: String, state: State<'_, AppState>) -> Result<(), Failure> {
+pub fn open_in_browser(
+    workspace_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), Failure> {
+    // Not left to `beamtalk ide`: on Windows what that starts ends with it.
+    ensure_running(&app, &state, &workspace_id)?;
     let ide = with_cli(&state, |cli| cli.open_ide(&workspace_id)).map_err(|e| {
         Failure::new(
             format!("Did not open in the browser: {}", reason(&e)),
             &[Help::Restart, Help::Log],
         )
     })?;
-    // The one before, if any, has ended: the CLI uses an IDE that runs.
-    if let Some(mut before) = locked(&state.browser_ides).insert(workspace_id.clone(), ide) {
-        before.stop(Duration::ZERO);
-    }
+    keep(
+        locked(&state.browser_ides)
+            .entry(workspace_id.clone())
+            .or_default(),
+        ide,
+    );
     remember(&state, |projects| projects.opened(&workspace_id));
     Ok(())
 }
 
+/// Keep `ide` beside those that still run: if one does, the CLI has only opened
+/// its page again.
+fn keep(ides: &mut Vec<BrowserIde>, ide: BrowserIde) {
+    ides.retain_mut(BrowserIde::is_running);
+    ides.push(ide);
+}
+
 fn stop_browser_ide(state: &AppState, id: &str) {
-    let ide = locked(&state.browser_ides).remove(id);
-    if let Some(mut ide) = ide {
+    let ides = locked(&state.browser_ides).remove(id);
+    for mut ide in ides.into_iter().flatten() {
         ide.stop(BROWSER_IDE_GRACE);
     }
 }
@@ -407,6 +430,38 @@ mod tests {
         assert!(stop_question(None, true).unwrap().contains("The agent"));
         let both = stop_question(edits(), true).unwrap();
         assert!(both.starts_with("1 unsaved edit\n\nThe agent"), "{both}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_the_browser_again_leaves_the_running_ide_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().unwrap();
+        let program = dir.path().join("beamtalk");
+        // Like `beamtalk ide`: the first runs the IDE, the next finds it.
+        let script = "#!/bin/sh\ncd \"$(dirname \"$0\")\"\n\
+                      echo http://localhost:4000/next\n\
+                      mkdir ran 2>/dev/null && exec sleep 60\n";
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let cli = Cli {
+            program: &program,
+            path: &path,
+        };
+        let mut ides = Vec::new();
+        keep(&mut ides, cli.open_ide("w").unwrap());
+        // The second must find that the first one ran.
+        while !dir.path().join("ran").exists() {
+            std::thread::yield_now();
+        }
+        keep(&mut ides, cli.open_ide("w").unwrap());
+        keep(&mut ides, cli.open_ide("w").unwrap());
+        assert!(ides[0].is_running(), "the first one was stopped");
+        for ide in &mut ides {
+            ide.stop(Duration::ZERO);
+            assert!(!ide.is_running());
+        }
     }
 
     #[test]

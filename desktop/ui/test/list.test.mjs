@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acts, helps, projectList, sections, side, when } from "../list.js";
+import { acts, helps, projectList, sections, side, stillHolds, when } from "../list.js";
 import { page } from "./dom.mjs";
 
 const NOW = new Date(2026, 11, 28, 9, 0); // a Monday
@@ -89,6 +89,16 @@ test("what one can do depends on whether it runs", () => {
   const failure = { message: "", helps: ["browser", "restart", "log"] };
   assert.deepEqual(helps(running("a", { failure })), failure.helps);
   assert.deepEqual(helps(stopped("a", 1, { failure })), ["browser", "log"]);
+});
+
+test("a failure goes when its project starts, stops, opens or closes", () => {
+  for (const open of [false, true]) {
+    const failed = {};
+    const now = { running: true, open };
+    assert.ok(stillHolds(failed, now) && stillHolds(failed, now));
+    assert.ok(!stillHolds(failed, { ...now, open: !open }));
+    assert.ok(!stillHolds(failed, { ...now, running: false }));
+  }
 });
 
 // The list on a page, with the ways to use it.
@@ -236,6 +246,9 @@ test("a failure stands in its row with what may help", () => {
   const page = shown([running("a", { failure })]);
   assert.deepEqual(page.texts(".bad"), ["Did not open."]);
   assert.equal(page.box.querySelectorAll(".dot.wrong").length, 1);
+  // Its text can be selected; a click elsewhere leaves the focus in the field.
+  assert.ok(!page.box.querySelector(".bad").fire("mousedown"));
+  assert.ok(page.box.querySelector(".main").fire("mousedown"));
   page.click("Stop and start again");
   assert.deepEqual(page.asked, ["restart a"]);
 });

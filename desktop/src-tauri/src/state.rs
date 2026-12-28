@@ -47,8 +47,9 @@ pub struct AppState {
     pub versions: Mutex<HashMap<String, String>>,
     /// Folders of projects chosen here whose workspace was not created yet.
     pub chosen: Mutex<HashMap<String, PathBuf>>,
-    /// The IDEs this app started for the browser, by workspace id.
-    pub browser_ides: Mutex<HashMap<String, BrowserIde>>,
+    /// The runs of `beamtalk ide` this app started, by workspace id: several if
+    /// one was opened again, of which all but the first have ended.
+    pub browser_ides: Mutex<HashMap<String, Vec<BrowserIde>>>,
     /// When projects were last open and which are off the list.
     pub projects: Mutex<Projects>,
     /// Where `projects` is written down.

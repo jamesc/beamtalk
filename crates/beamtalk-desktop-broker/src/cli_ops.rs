@@ -240,6 +240,12 @@ pub struct BrowserIde {
 }
 
 impl BrowserIde {
+    /// Whether the CLI still runs, and the IDE with it. It ends at once if it
+    /// found one that ran already, and only opened its page.
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.process.try_wait(), Ok(None))
+    }
+
     /// End it. One that somebody else started goes on: the CLI only opened its
     /// page, and has ended.
     pub fn stop(&mut self, grace: Duration) {

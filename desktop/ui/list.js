@@ -70,6 +70,14 @@ export function helps(project) {
   );
 }
 
+// Whether a failure still says something about its project: not once that has
+// started, stopped, opened or closed since. The first look notes how it is.
+export function stillHolds(failed, { running, open }) {
+  failed.running ??= running;
+  failed.open ??= open;
+  return failed.running === running && failed.open === open;
+}
+
 // The projects that fit `query`: those that run, and the others, the one that
 // was open last first. `more` counts the ones left out while the list is folded.
 export function sections(projects, query, folded) {
@@ -299,8 +307,11 @@ export function projectList({ field, box, act }) {
   });
   field.addEventListener("keydown", onKey);
   box.addEventListener("keydown", onKey);
-  // A click leaves the focus where it is, in the field.
-  box.addEventListener("mousedown", (event) => event.preventDefault());
+  // A click leaves the focus where it is, in the field, but what failed can be
+  // selected and copied.
+  box.addEventListener("mousedown", (event) => {
+    if (!event.target.closest(".bad")) event.preventDefault();
+  });
   box.addEventListener("contextmenu", (event) => {
     const id = event.target.closest(".row")?.dataset.id;
     event.preventDefault();
