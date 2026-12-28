@@ -39,7 +39,9 @@ impl TypeChecker {
         else {
             return None;
         };
-        // Any other receiver answers a method of its own, or none.
+        // Any other receiver answers a method of its own, or none. A union
+        // with `Nil` takes the ordinary route too: `nil` doesn't understand
+        // the send, so the path is followed once the `nil` is ruled out.
         if !matches!(receiver_ty, InferredType::Shape { .. })
             && !receiver_ty
                 .as_known()

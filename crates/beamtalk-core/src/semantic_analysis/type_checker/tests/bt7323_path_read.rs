@@ -147,6 +147,20 @@ fn a_key_that_no_closed_shape_has_warns() {
 }
 
 #[test]
+fn a_nullable_receiver_is_followed_once_nil_is_ruled_out() {
+    let o = "o :: #{#head => String} | Nil";
+    silent(&format!(
+        "  m: {o} -> Integer => self takeInteger: (o atPath: #(#head) ifAbsent: [0])"
+    ));
+    expects(
+        &format!(
+            "  m: {o} -> Integer =>\n    o isNil ifTrue: [^0]\n    self takeInteger: (o atPath: #(#head) ifAbsent: [0])"
+        ),
+        "String",
+    );
+}
+
+#[test]
 fn an_empty_path_has_the_type_of_the_receiver() {
     expects(
         "  m: l :: List(Integer) -> Integer => self takeInteger: (l atPath: #() ifAbsent: [0])",

@@ -6482,7 +6482,9 @@ pull atPath: #("labels", 2) ifAbsent: [""]
   receiver's type (a [shape](ADR/0147-map-shape-types.md), `Dictionary(K, V)`,
   `List(E)`, `JsonValue`) and adds the type of the block. Any other path, or a
   receiver whose type doesn't say what it holds, answers `Dynamic`. A key that a
-  closed shape doesn't have draws the same warning as in `at:ifAbsent:`.
+  closed shape doesn't have draws the same warning as in `at:ifAbsent:`. A receiver
+  that is itself a union (`Dictionary(K, V) | Nil`) isn't followed and answers
+  `Dynamic`: test it for `nil` first. A union further down the path is followed.
 
 Use a path for one value. Use a map pattern for parts that belong together, or when
 what is inside chooses the arm.
