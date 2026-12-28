@@ -155,12 +155,14 @@ clean_up(_Class, _Instance) ->
     ok.
 
 %% The process that a `startLink` answered would outlive the sweep, and a registered one would be in
-%% the way of the next constructor. One that answers its caller must not stop this process.
+%% the way of the next constructor. One without a link to this fresh process was not started here: it
+%% is this process itself, or one that ran before.
 -spec stop([{link, pid()}]) -> ok.
 stop(Linked) ->
+    {links, Links} = process_info(self(), links),
     lists:foreach(
-        fun({link, Pid}) -> beamtalk_test_proc:kill_and_wait(Pid) end,
-        Linked -- [{link, self()}]
+        fun beamtalk_test_proc:kill_and_wait/1,
+        [Pid || {link, Pid} <- Linked, lists:member(Pid, Links)]
     ).
 
 %% A fresh process owns nothing, so all it has now is the constructor's.
