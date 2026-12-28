@@ -92,8 +92,11 @@ explain(Class, Reason, Stack, Opts) ->
                 none -> stale_text(Fun, Opts)
             end;
         _ ->
-            #{error := Error} = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack),
-            beamtalk_error:format_safe(Error)
+            case beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack) of
+                #{error := #beamtalk_error{} = Error} -> beamtalk_error:format_safe(Error);
+                %% A value that was thrown: a tagged map, but no exception.
+                _ -> beamtalk_error:term_text(Reason)
+            end
     end.
 
 -spec stale_text(fun(), map()) -> iodata().

@@ -582,6 +582,21 @@ purged_before(Kind, Load) ->
         beamtalk_test_module:unload(?RELOADED)
     end.
 
+%% A native function can throw or exit with a value, which is a tagged map as an exception is.
+every_do_goes_on_after_a_thrown_value_test_() ->
+    [
+        {atom_to_list(Class), fun() ->
+            Test = self(),
+            T = beamtalk_timer:every(1, fun() ->
+                Test ! {tick_of, Class},
+                erlang:raise(Class, beamtalk_duration:milliseconds(5), [])
+            end),
+            [?awaitMessage({tick_of, Class}, 1000) || _ <- lists:seq(1, 5)],
+            ?assert(beamtalk_timer:cancel(T))
+        end}
+     || Class <- [throw, exit, error]
+    ].
+
 %% The timer's block is fine, but it calls another one whose code is gone. To set the
 %% timer again would not help.
 a_stale_block_called_by_the_block_is_told_apart_test() ->

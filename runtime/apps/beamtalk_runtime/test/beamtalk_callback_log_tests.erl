@@ -59,6 +59,58 @@ tally_is_bounded_test() ->
     Errors = [{error, badarg, [{m, f, 1, [{line, N}]}]} || N <- lists:seq(1, 1000)],
     ?assert(length(logged(Errors)) < 30).
 
+%% The callers are in a `catch`: an error of the helper would do the harm that it reports.
+nothing_that_is_raised_breaks_the_helper_test() ->
+    Reasons = [
+        value(#{}),
+        value(#{error => not_an_error}),
+        value(#{error => value(#{})}),
+        value(#{raw_stacktrace => not_a_stack}),
+        #{?BT_CLASS_TAG_KEY => "no class"},
+        #{error => value(#{})},
+        beamtalk_error:new(type_error, 'Counter', 'add:'),
+        #beamtalk_error{kind = "bad", message = {not_a, text}, details = none},
+        {beamtalk_error, too_short},
+        {badfun, value(#{})},
+        {value(#{}), []},
+        {},
+        [improper | list],
+        <<255>>,
+        self(),
+        fun erlang:self/0,
+        undef,
+        killed
+    ],
+    Stacks = [[], ?STACK, [{fun erlang:self/0, [], []}], [{no_such_module, f, [value(#{})], []}]],
+    [
+        begin
+            {log, 1, _} = beamtalk_callback_log:tally(Class, Reason, Stack, #{}),
+            ?assertEqual(
+                ok,
+                beamtalk_callback_log:warn(<<"A callback">>, Class, Reason, Stack, #{
+                    domain => [beamtalk, runtime]
+                })
+            )
+        end
+     || Class <- [error, exit, throw], Reason <- Reasons, Stack <- Stacks
+    ].
+
+a_thrown_value_is_in_the_text_test() ->
+    beamtalk_test_log:with_capture(fun() ->
+        ok = beamtalk_callback_log:warn(
+            <<"A callback">>, throw, value(#{millis => 5}), ?STACK, #{
+                domain => [beamtalk, runtime]
+            }
+        ),
+        {ok, #{msg := {Format, Args}}} = beamtalk_test_log:await(
+            fun(#{level := Level}) -> Level =:= warning end, 1000
+        ),
+        ?assertNotEqual(nomatch, string:find(io_lib:format(Format, Args), "Duration"))
+    end).
+
+value(Slots) ->
+    Slots#{?BT_CLASS_TAG_KEY => 'Duration'}.
+
 stale_block_ignores_other_errors_test() ->
     ?assertEqual(none, beamtalk_callback_log:stale_block({badfun, not_a_block}, [])),
     ?assertEqual(none, beamtalk_callback_log:stale_block(undef, [{m, f, [], []}])),
