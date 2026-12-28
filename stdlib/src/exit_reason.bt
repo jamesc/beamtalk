@@ -1,0 +1,58 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// ExitReason — Why an actor has ended (ADR 0172).
+///
+/// The second argument of the method that `self watch: actor then: selector`
+/// names. `kind` says in one of six symbols what happened:
+///
+/// | `kind` | When |
+/// |---|---|
+/// | `#normal` | it stopped by itself, or by `stop` |
+/// | `#shutdown` | its supervisor stopped it, or `stopWith: #shutdown` or `stopWith: {#shutdown, x}` |
+/// | `#crashed` | an error, or any other `stopWith:` |
+/// | `#killed` | `kill`, or a supervisor that lost patience |
+/// | `#gone` | it had ended before the watch began |
+/// | `#disconnected` | its node can't be reached; it may still run |
+///
+/// An actor that ends itself with `stopWith: #killed` or `stopWith: #noproc`
+/// looks killed or gone: Erlang can't tell them apart.
+///
+/// A test can call the method itself, with an ExitReason of its own.
+///
+/// ## Examples
+/// ```beamtalk
+/// reason := ExitReason new: #{#kind => #killed, #raw => #killed}
+/// reason kind    // => #killed
+/// reason error   // => nil
+/// ```
+sealed typed Value subclass: ExitReason
+  field: kind :: #normal | #shutdown | #crashed | #killed | #gone | #disconnected = #normal
+  field: error :: Exception | Nil = nil
+  field: raw :: Object = #normal
+
+  /// What happened: `#normal`, `#shutdown`, `#crashed`, `#killed`, `#gone` or
+  /// `#disconnected`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ExitReason new kind   // => #normal
+  /// ```
+  kind -> #normal | #shutdown | #crashed | #killed | #gone | #disconnected =>
+    self.kind
+
+  /// The Exception that crashed the actor, or `nil` for every other `kind`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ExitReason new error   // => nil
+  /// ```
+  error -> Exception | Nil => self.error
+
+  /// The reason as Erlang gives it, such as the `x` of `stopWith: x`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ExitReason new raw   // => #normal
+  /// ```
+  raw -> Object => self.raw

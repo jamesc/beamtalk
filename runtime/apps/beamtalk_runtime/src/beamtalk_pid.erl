@@ -28,6 +28,7 @@ here, and every `is_process_alive/1` guard in `beamtalk_actor.erl` calls
     stack_trace/1,
     probe_alive/1,
     monitor_established/1,
+    monitor_established/2,
     ask_alive/3,
     unexpected_answer_error/4,
     qualify_registered_ref/1
@@ -211,8 +212,18 @@ travels the same connection as anything this process sends next.
 """.
 -spec monitor_established(pid()) -> reference().
 monitor_established(Pid) ->
-    Ref = erlang:monitor(process, Pid),
-    _ = node(Pid) =:= node() andalso erlang:process_info(Pid, links),
+    monitor_established(Pid, []).
+
+-doc """
+As monitor_established/1, with the options of `erlang:monitor/3`. `Process` can
+be a name on another node.
+""".
+-spec monitor_established(pid() | {atom(), node()}, [erlang:monitor_option()]) -> reference().
+monitor_established(Process, Options) ->
+    Ref = erlang:monitor(process, Process, Options),
+    _ =
+        is_pid(Process) andalso node(Process) =:= node() andalso
+            erlang:process_info(Process, links),
     Ref.
 
 -doc "The `runtime_error` for a liveness probe that failed for any reason but an unreachable node or a timeout.".

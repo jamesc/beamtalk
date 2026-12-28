@@ -1298,6 +1298,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "Duration",
     "Erlang",
     "Ets",
+    "ExitReason",
     "File",
     "FileHandle",
     "FileInfo",

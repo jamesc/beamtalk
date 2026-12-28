@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Completion, senders, definition and rename on the message in
-//! `(self after: ms) look: x` (ADR 0172 §2).
+//! `(self after: ms) look: x` (ADR 0172 §2), and on the method named in
+//! `self watch: job then: #ended:reason:` (§3).
 //!
-//! The form is two ordinary sends in the tree, and `Actor >> after:` answers
+//! The first form is two ordinary sends in the tree, and `Actor >> after:` answers
 //! `Self`. So these features see the message as a send to the actor and need no
 //! code of their own, except rename: it confirms only sends to `self`, so it asks
-//! the shared recognizer (`beamtalk_core::actor_send_forms`).
+//! the shared recognizer (`beamtalk_core::actor_send_forms`). In the second one
+//! the symbol stands for a send to `self`, which the same recognizer finds.
 
 use super::common::*;
 
@@ -186,4 +188,129 @@ fn a_cast_of_the_form_offers_to_remove_the_bang() {
     let mut fixed = source.to_string();
     fixed.replace_range(edit.span.as_range(), &edit.new_text);
     assert_eq!(fixed, source.replacen("look!", "look", 1));
+}
+
+const WATCHER: &str = "Actor subclass: Watch\n  \
+    /// Note the end.\n  \
+    ended: job reason: reason => reason\n  \
+    look: x => x\n  \
+    start: job => self watch: job then: #ended:reason:\n  \
+    again: job => self look: 1; watch: job then: #ended:reason:\n  \
+    direct => self ended: self reason: nil\n\n\
+    Object subclass: Zoo\n  \
+    watch: x then: y => {x, y}\n  \
+    start: job => self watch: job then: #ended:reason:\n";
+
+fn watcher() -> (SimpleLanguageService, Utf8PathBuf) {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("watcher.bt");
+    service.update_file(file.clone(), WATCHER.to_string());
+    (service, file)
+}
+
+#[test]
+fn the_method_named_in_a_watch_is_found() {
+    let (service, file) = watcher();
+    for nth in 0..2 {
+        let at = inside(WATCHER, "#ended:reason:", nth);
+        let definition = service.goto_definition(&file, at).expect("definition");
+        assert!(WATCHER[definition.span.start() as usize..].starts_with("ended: job"));
+        let hover = service.hover(&file, at).expect("hover");
+        assert!(hover.contents.contains("ended:"), "{hover:?}");
+        assert_eq!(hover.class_name.as_deref(), Some("Watch"), "{hover:?}");
+    }
+    // Two symbols and the plain send, and the symbol in the other class.
+    let senders = service.find_selector_send_sites_across_files("ended:reason:");
+    assert_eq!(senders.len(), 4, "{senders:?}");
+}
+
+/// From the method, the symbol of either watch, or the plain send: each site is
+/// edited once, and the symbol in a class that is no actor is only a candidate.
+#[test]
+fn rename_takes_the_method_named_in_a_watch_along() {
+    let (service, file) = watcher();
+    for from in [
+        inside(WATCHER, "ended: job", 0),
+        inside(WATCHER, "#ended:reason:", 0),
+        inside(WATCHER, "#ended:reason:", 1),
+        inside(WATCHER, "ended: self", 0),
+    ] {
+        let plan = service
+            .plan_rename(&file, from, "done:why:")
+            .unwrap_or_else(|refusal| panic!("{}", refusal.message));
+        let mut symbols: Vec<_> = plan
+            .confirmed
+            .iter()
+            .filter(|edit| edit.new_text == "#done:why:")
+            .map(|edit| edit.span.start())
+            .collect();
+        symbols.sort_unstable();
+        symbols.dedup();
+        assert_eq!(symbols.len(), 2, "{:?}", plan.confirmed);
+        // Two keywords each of the definition and the plain send.
+        assert_eq!(plan.confirmed.len(), 6, "{:?}", plan.confirmed);
+        assert_eq!(plan.candidates.len(), 1, "{:?}", plan.candidates);
+        let zoo = u32::try_from(WATCHER.find("Zoo").unwrap()).unwrap();
+        assert!(plan.candidates[0][0].span.start() > zoo);
+    }
+}
+
+#[test]
+fn completion_after_a_watch_offers_the_methods_that_fit() {
+    let offered = |class: &str, written: &str| {
+        let source = format!(
+            "{class}\n  ended: job reason: reason => reason\n  look: x => x\n  \
+             start: job => {written}"
+        );
+        let mut service = SimpleLanguageService::new();
+        let file = Utf8PathBuf::from("typing.bt");
+        service.update_file(file.clone(), source.clone());
+        let column = source.lines().last().unwrap().len();
+        service
+            .completions(&file, Position::new(3, u32::try_from(column).unwrap()))
+            .into_iter()
+            .map(|completion| completion.label.to_string())
+            .collect::<Vec<_>>()
+    };
+    for written in [
+        "self watch: job then: #",
+        "self watch: job then: #en",
+        "self watch: (self at: 1) then: #",
+        "self look: 1; watch: job then: #",
+    ] {
+        assert_eq!(
+            offered("Actor subclass: Watch", written),
+            ["ended:reason:"],
+            "{written}"
+        );
+    }
+    for (class, written) in [
+        ("Object subclass: Zoo", "self watch: job then: #"),
+        ("Actor subclass: Watch", "job watch: job then: #"),
+        ("Actor subclass: Watch", "self other: job then: #"),
+    ] {
+        assert_ne!(offered(class, written), ["ended:reason:"], "{written}");
+    }
+}
+
+#[test]
+fn a_cast_of_a_watch_offers_to_remove_the_bang() {
+    let source = "Actor subclass: Watch\n  ended: job reason: reason => reason\n  \
+        start: job => self watch: job then: #ended:reason:!\n";
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("bang.bt");
+    service.update_file(file.clone(), source.to_string());
+    let at = u32::try_from(source.find("watch:").unwrap()).unwrap();
+    let actions: Vec<_> = service
+        .code_actions(&file, at, at)
+        .into_iter()
+        .filter(|action| action.title.contains("Remove the `!`"))
+        .collect();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let mut fixed = source.to_string();
+    fixed.replace_range(
+        actions[0].edits[0].span.as_range(),
+        &actions[0].edits[0].new_text,
+    );
+    assert_eq!(fixed, source.replace('!', ""));
 }

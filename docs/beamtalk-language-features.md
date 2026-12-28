@@ -254,7 +254,7 @@ Actor subclass: Counter
 `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. That holds for a `native:` actor too. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
 
 - **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
-- **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
+- **To be told when it stops**, write `self watch: job then: #ended:reason:` in an actor (see [When Another Actor Ends](#when-another-actor-ends)). A `Server` that wants the raw message uses `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
 
 ### When the Other Actor Is Gone (`ConcurrencyError`)
 
@@ -392,7 +392,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `sys:get_status` logged events and a crash report's log (with `sys:log` on) | incoming secret sends, the reply to a secret call, and the state in each entry, as above |
 | the same logged events, last message and mailbox, when `secretSelectors` lists `#handleInfo:` | every plain message (see below) |
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
-| the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and in the messages that the actor sent itself later (`(self after: ms) look`), and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
+| the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and in the messages that the actor sent itself later (`(self after: ms) look`), the reason of a watched actor's end for a secret selector (`watch:then:`), and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
 | the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
@@ -400,7 +400,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 - **Another node gets the redacted report (BT-6958).** OTP also sends a log event to the node that started the process: a release's `remote_console`, any `erl -remsh`, an attached IDE. The runtime redacts the event before it leaves this node, so that node needs neither the classes nor any filter. If it cannot do that (an OTP release that changed its logger), it logs a warning at start and sends such events to no other node; this node's log has them, redacted. For a moment while the runtime starts, and after OTP stopped its forwarding process for overload (off by default), events meant for another node can be lost. They are never sent unredacted, and this node's log has them.
 - Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
-- **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
+- **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, `Timer send:to:after:` or `monitor` has no selector to list. (`self watch:then:` has: list the method that it names.) List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
 - The crash **reason** and its stacktrace are not redacted by these declarations in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
 - Native actors (`native:`, ADR 0056) are not covered: their backing gen_server is hand-written, so declaring either method on one is a warning. Implement `format_status/1` in the backing module instead. To redact its state in the Inspector and the `inspect` views, and its start arguments in a supervisor's reports, export `'__beamtalk_secrets'/0` from the backing module. Only values under a listed key of a Dictionary are found, so a state kept in an Erlang record is shown as it is; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
@@ -5018,7 +5018,7 @@ Object
 
 ### Defining a Server
 
-Use `Server subclass:` when you need to receive raw Erlang messages (timer events, monitor DOWN tuples, system messages). All existing Actor methods continue to work — Server inherits everything from Actor.
+Use `Server subclass:` when you need to receive raw Erlang messages (from ports, sockets and libraries, or about a process that is no actor). For a message later, or about the end of another actor, a plain `Actor` is enough: see [Messages to Itself, Later](#messages-to-itself-later) and [When Another Actor Ends](#when-another-actor-ends). All existing Actor methods continue to work — Server inherits everything from Actor.
 
 ```beamtalk
 Server subclass: PeriodicWorker
@@ -5139,6 +5139,53 @@ The two sends are compiled as one, so there is nothing that `self after: ms` alo
 | `(worker after: 500) look` | raises: only for `self` |
 
 It is for the literal `self` in an instance method of an `Actor` subclass, or a block in one. On the class side, in a script and in the REPL there is no actor to send it to: use `Timer after:do:`.
+
+### When Another Actor Ends
+
+An actor is told that another one has ended with `self watch: job then: #ended:reason:` (ADR 0172). The message arrives at the method that you name, so a plain `Actor` is enough: no `Server`, no `handleInfo:`, no `#DOWN` tuple.
+
+```beamtalk
+Actor subclass: Crew
+  state: jobs = #()
+
+  start: job =>
+    self.jobs := self.jobs add: job
+    self watch: job then: #ended:reason:      // answers a Reference
+
+  ended: job reason: reason =>
+    self.jobs := self.jobs reject: [:each | each =:= job]
+    reason kind =:= #crashed ifTrue: [Transcript showCr: "{job} crashed: {reason error message}"]
+
+  jobs => self.jobs
+```
+
+The method gets the actor, the same reference that you gave to `watch:`, and an `ExitReason`:
+
+| `reason kind` | The actor |
+|---|---|
+| `#normal` | stopped by itself or by `stop` |
+| `#shutdown` | was stopped by its supervisor, or with `stopWith: #shutdown` or `stopWith: {#shutdown, why}` |
+| `#crashed` | ended with an error, or with any other reason. `reason error` is the exception |
+| `#killed` | was stopped by `kill`, or because it didn't end in time |
+| `#gone` | had ended before the watch started. Nobody knows why any more |
+| `#disconnected` | is on another node, and the connection to it is lost. It may still run |
+
+`reason error` is `nil` unless the actor crashed. `reason raw` is the reason as Erlang gave it.
+
+- The compiler checks the method that `then:` names: that the actor has it, that it takes two arguments, and their types. Completion, "senders of", go to definition, hover and rename know the name. A computed selector is checked for its form when the watch starts.
+- The message always comes, once per watch: also for an actor that has ended already (`#gone`). An actor watched twice gives two messages.
+- What the other actor sent before its end comes first.
+- The method runs as for a cast (`!`): its answer is dropped, `self deferReply` isn't possible, and an error in it crashes the actor.
+- `aReference demonitor` ends the watch, and is final: the message doesn't come, even when it was in the mailbox already. Only the actor itself can do it.
+- The watch holds a selector and no code. It goes on through any number of hot reloads and a state migration, and the message arrives at the newest method. If a reload removed the method, the message is logged as one that the actor doesn't know, and the actor carries on.
+- It is about the process, not the name. When a supervisor restarts the actor, watch the new one.
+- `SupervisionNode>>status` lists the selectors an actor waits for, as `#waitsFor`.
+- For a selector in `secretSelectors`, the reason is redacted in crash reports.
+- An actor can't watch itself: clean up in `terminate:`.
+
+It is for `self` in an instance method of an `Actor` subclass. Sent to another actor (`worker watch: job then: …`), or from a process that isn't the actor, it raises `unsupported_operation`. Outside an actor use `job onExit: [:reason | …]`.
+
+To hear of it **and** end together, link the actors instead (`spawnLinked`). A `Server` that watches many processes that aren't actors keeps using `monitor` and `handleInfo:`.
 
 ### Timer Lifecycle
 
@@ -5322,6 +5369,7 @@ typed Server subclass: Asker
 | `handleInfo: msg` | `handle_info(Msg, State)` callback |
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
 | `(self after: ms) look` | `erlang:send_after/3`, and a table of what is to come in the actor |
+| `self watch: job then: #ended:reason:` | `erlang:monitor/3` with a tag, and the same table |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |
 | Timer `spawn_link` | Timer process linked to calling process |
 
@@ -6035,7 +6083,7 @@ engine runWorkflow: w2    // re-resolves #workflowEngine, sends to the NEW pid
 
 A few caveats the proxy intentionally does *not* paper over:
 
-- **`monitor:` and `onExit:` are pid-level** — they watch the *current* pid, not the name. A monitor does not re-arm when the supervisor restarts the process under the same name. A future "watch a name" API can be added separately; for now, prefer `isAlive` polling via the proxy when you need restart-aware liveness.
+- **`watch:then:`, `monitor` and `onExit:` are pid-level** — they watch the *current* pid, not the name. A monitor does not re-arm when the supervisor restarts the process under the same name. A future "watch a name" API can be added separately; for now, prefer `isAlive` polling via the proxy when you need restart-aware liveness.
 - **Equality is identity-shape-based.** Two proxies with the same name are equal. A proxy and a direct-pid reference are **not equal**, even if they currently resolve to the same pid — the whole point of a name proxy is to be a *different kind of reference*.
 - **`unregister` makes the proxy dead.** After unregistering, further sends through a proxy raise `#no_such_process` even if the underlying actor is still running. Re-register under a new name if you want to keep routing messages through a name-resolving proxy.
 

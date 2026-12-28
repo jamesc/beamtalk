@@ -84,8 +84,11 @@ pub(crate) fn pid_extra(selector: &str, params: &[String]) -> Option<Document<'s
 
 pub(crate) fn reference_extra(selector: &str, _params: &[String]) -> Option<Document<'static>> {
     match selector {
-        // demonitor cancels a monitor created by Actor>>monitor
-        "demonitor" => Some(Document::Str("call 'erlang':'demonitor'(Self)")),
+        // Ends a monitor of Actor>>monitor, or a watch of Actor>>watch:then:
+        // (ADR 0172), whose entry in the actor's table goes with it.
+        "demonitor" => Some(Document::Str(
+            "call 'beamtalk_actor_waits':'demonitor'(Self)",
+        )),
         _ => None,
     }
 }
@@ -132,7 +135,7 @@ mod tests {
         );
         assert_eq!(
             doc_to_string(generate_reference_bif("demonitor", &[])),
-            Some("call 'erlang':'demonitor'(Self)".to_string())
+            Some("call 'beamtalk_actor_waits':'demonitor'(Self)".to_string())
         );
     }
 
@@ -148,7 +151,10 @@ mod tests {
     #[test]
     fn test_reference_demonitor() {
         let result = doc_to_string(reference_extra("demonitor", &[]));
-        assert_eq!(result, Some("call 'erlang':'demonitor'(Self)".to_string()));
+        assert_eq!(
+            result,
+            Some("call 'beamtalk_actor_waits':'demonitor'(Self)".to_string())
+        );
     }
 
     #[test]
