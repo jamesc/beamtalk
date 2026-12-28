@@ -14,6 +14,7 @@ defmodule BtAttach.Agent.Worker do
     * `{:agent_turn, pid, :ok | {:error, sentence}}`: a question is answered, and it
       takes the next one;
     * `{:agent_forgot, pid}`: Claude Code no longer has the session;
+    * `{:agent_refused_model, pid}`: the turn that ends next failed because of the model;
     * `{:agent_ended, pid, sentence}`: it could not go on, and takes no other;
     * and it exits when the agent is gone.
 
@@ -27,7 +28,7 @@ defmodule BtAttach.Agent.Worker do
   If the whole front is killed, the watchdog of `beamtalk-exec` ends it.
   """
 
-  alias BtAttach.Agent.{Backend, Claude, ClosedFiles, Installation, Runtime, Target}
+  alias BtAttach.Agent.{Backend, Choice, Claude, ClosedFiles, Installation, Runtime, Target}
 
   # A process that waits for the next question holds a few hundred MB. The session is
   # not lost with it: the next question resumes it.
@@ -46,7 +47,10 @@ defmodule BtAttach.Agent.Worker do
     said: nil
   ]
 
-  @doc "Start one that answers `prompt`. `session` is the one to go on with, or nil."
+  @doc """
+  Start one that answers `prompt`. `session` is the one to go on with, or nil, and
+  `opts[:given]` the model and the effort, which stay the same as long as it runs.
+  """
   def start(prompt, session, opts \\ []) do
     conversation = self()
     guard = spawn(fn -> guard_start(conversation) end)
@@ -114,13 +118,14 @@ defmodule BtAttach.Agent.Worker do
 
   defp start_agent(state, session, opts) do
     runtime = Keyword.get(opts, :runtime, Runtime)
+    given = Keyword.get(opts, :given, Choice.none())
 
     with {:ok, claude} <- Keyword.get(opts, :claude, &Claude.find/0).(),
          {:ok, target} <- Keyword.get(opts, :target, &Target.find/0).(),
          {:ok, %Installation{} = installation} <- Runtime.ensure_started(runtime),
          {:ok, reading} <- Installation.reading_tools(installation),
          {:ok, [_ | _] = closed} <- closed(opts),
-         config = Claude.config(claude, installation, target, session, closed),
+         config = Claude.config(claude, installation, target, session, closed, given),
          nil <- Claude.problem_in_settings(Backend.settings(config), config) do
       worker = self()
       backend = Backend.new(target.project, config, &send(worker, {:said, &1}))
@@ -144,6 +149,9 @@ defmodule BtAttach.Agent.Worker do
       end
     else
       {:error, {_reason, sentence}} ->
+        {:error, sentence}
+
+      {:error, sentence} when is_binary(sentence) ->
         {:error, sentence}
 
       {:ok, []} ->
@@ -219,6 +227,7 @@ defmodule BtAttach.Agent.Worker do
   # Without this every later question would ask for the lost session again.
   defp explain(state, error, said) do
     if error.kind == "unknown_session", do: send(state.conversation, {:agent_forgot, self()})
+    if Claude.model_refused?(said), do: send(state.conversation, {:agent_refused_model, self()})
     Claude.sentence(error, said)
   end
 

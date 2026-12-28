@@ -19,7 +19,7 @@ defmodule BtAttach.Agent.ClosedFiles do
   # Names match in every folder of the project. `!` makes an exception from what is before
   # it, so the order counts.
   @patterns ~w(
-    .env .env.* !.env.example !.env.sample !.env.template
+    .env .env.* *.env *.env.* .envrc !*.env.example !*.env.sample !*.env.template
     *.pem *.key *.p12 *.pfx
     id_rsa id_dsa id_ecdsa id_ecdsa_sk id_ed25519 id_ed25519_sk
     .netrc .npmrc .pypirc .git-credentials
@@ -35,7 +35,7 @@ defmodule BtAttach.Agent.ClosedFiles do
       wrong = Enum.find(more || [], &(not usable?(&1))) ->
         {:error,
          "The agent's deny_read can't have #{inspect(wrong)}: a pattern is a text without " <>
-           "commas and parentheses, and can't begin with `!`."}
+           "commas and parentheses, and can't begin with a space, `!` or `#`."}
 
       true ->
         {:ok, Enum.map(@patterns ++ (more || []), &"Read(#{&1})")}
@@ -45,9 +45,7 @@ defmodule BtAttach.Agent.ClosedFiles do
   # The rules go to Claude Code as one text, separated by commas. And a pattern of the
   # person may only close more.
   defp usable?(pattern),
-    do:
-      is_binary(pattern) and pattern =~ ~r/\A[^,()\x00-\x1f]*[^,()\s]\z/ and
-        not (String.trim_leading(pattern) =~ ~r/\A!/)
+    do: is_binary(pattern) and pattern =~ ~r/\A[^,()\s!#]([^,()\x00-\x1f]*[^,()\s])?\z/
 
   @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused

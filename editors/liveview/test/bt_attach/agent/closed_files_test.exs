@@ -20,14 +20,16 @@ defmodule BtAttach.Agent.ClosedFilesTest do
       status == 0
     end
 
-    for name <- ~w(.env .env.local .env.production server.pem server.key a.p12 a.pfx id_rsa
+    for name <-
+          ~w(.env .env.local .env.production prod.env prod.env.local .envrc server.pem server.key a.p12 a.pfx id_rsa
                    id_ed25519 .netrc .npmrc .pypirc .git-credentials),
         path <- [name, "deep/down/" <> name],
         do: assert(closed?.(path), path)
 
     assert closed?.("secrets/a/b.txt")
 
-    for path <- ~w(.env.example deep/.env.sample .env.template id_rsa.pub src/env.bt
+    for path <-
+          ~w(.env.example deep/.env.sample .env.template prod.env.example id_rsa.pub src/env.bt
                    src/key.bt beamtalk.toml),
         do: refute(closed?.(path), path)
   end
@@ -35,12 +37,12 @@ defmodule BtAttach.Agent.ClosedFilesTest do
   test "a person can close more, and nothing else" do
     {:ok, always} = ClosedFiles.rules(nil)
     assert ClosedFiles.rules([]) == {:ok, always}
-    assert {:ok, rules} = ClosedFiles.rules(["my keys/*"])
-    assert rules == always ++ ["Read(my keys/*)"]
+    assert {:ok, rules} = ClosedFiles.rules(["my keys/*", "x"])
+    assert rules == always ++ ["Read(my keys/*)", "Read(x)"]
 
     assert {:error, "The agent's deny_read has to be a list" <> _} = ClosedFiles.rules("*.db")
 
-    for bad <- ["", " ", "a,b", "a)", "(a", "a\nb", "!.env", " !.env", "a ", 1],
+    for bad <- ["", " ", "a,b", "a)", "(a", "a\nb", "!.env", " !.env", " a", "#a", "a ", 1],
         do: assert({:error, "The agent's deny_read can't have" <> _} = ClosedFiles.rules([bad]))
   end
 

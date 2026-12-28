@@ -67,11 +67,18 @@ defmodule BtAttach.Application do
   # The agent's two processes, and only while the agent is switched on (BT-7277).
   defp agent_children({:on, _provider}) do
     with {:ok, ms} <- BtAttach.Agent.turn_ms(),
-         {:ok, closed} <- BtAttach.Agent.ClosedFiles.rules() do
-      opts = [turn_ms: ms, closed: closed]
+         {:ok, closed} <- BtAttach.Agent.ClosedFiles.rules(),
+         {:ok, default} <- BtAttach.Agent.Choice.default() do
+      opts = [
+        turn_ms: ms,
+        closed: closed,
+        default: default,
+        choice_file: BtAttach.Agent.Choice.path()
+      ]
+
       [BtAttach.Agent.Runtime, {BtAttach.Agent.Conversation, opts}]
     else
-      # Not with another limit or other rules than those someone asked for.
+      # Not with another limit, other rules or another model than someone asked for.
       {:error, sentence} -> raise sentence
     end
   end

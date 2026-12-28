@@ -135,6 +135,8 @@ Read by `config/runtime.exs` and the `bt_attach` application.
 | `BT_IDE_DEV_AUTH` | `1`, `true` or `yes` enables development authentication. |
 | `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`), read by the front and the desktop broker. |
 | `BT_IDE_AGENT` | `claude` switches the coding agent on, `off` switches it off; wins over `provider` in the `[agent]` table of `ide.toml`. Unset and with no such table, it is off. It stays off with OIDC and on a non-loopback bind (`BtAttach.Agent`). |
+| `BT_IDE_AGENT_EFFORT` | How hard the coding agent thinks when its panel is set to *Default*: `low`, `medium`, `high`, `xhigh` or `max`. Wins over `effort` in the `[agent]` table of `ide.toml`; unset, the model's own default. With another value and the agent on, the front does not start. |
+| `BT_IDE_AGENT_MODEL` | Model of the coding agent when its panel is set to *Default*: a short or a full name of Claude Code. Wins over `model` in the `[agent]` table of `ide.toml`; unset, the account's default. With a value that cannot be a name and the agent on, the front does not start. |
 | `BT_IDE_AGENT_TURN_MINUTES` | Longest time one turn of the coding agent may work, 1 to 1440 minutes; waiting for an answer does not count. Wins over `turn_minutes` in the `[agent]` table of `ide.toml`; default 30. With another value and the agent on, the front does not start. |
 | `BT_WORKSPACE_NODE` | Workspace node to attach to; default `beamtalk_workspace_spike@localhost`. |
 | `BT_WORKSPACE_COOKIE_FILE` | LiveView front: path of a file holding the workspace node's cookie (normally `~/.beamtalk/workspaces/<id>/cookie`, or a mounted secret). Preferred over `BT_WORKSPACE_COOKIE`. |
