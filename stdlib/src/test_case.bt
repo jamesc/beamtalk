@@ -303,8 +303,11 @@ Value subclass: TestCase
   /// failure names the wait.
   ///
   /// ## Examples
+  /// In a test the receiver is `self`: `self waitUntil: [store isLoaded]`.
   /// ```beamtalk
-  /// self waitUntil: [store isLoaded]
+  /// fired := AtomicCounter new: #waitUntilExample
+  /// Timer after: 10 do: [fired increment]
+  /// TestCase new waitUntil: [fired value =:= 1]   // => nil
   /// ```
   waitUntil: condition :: Block(Boolean) -> Nil =>
     self waitUntil: condition timeout: 20000
@@ -316,8 +319,8 @@ Value subclass: TestCase
   ///
   /// ## Examples
   /// ```beamtalk
-  /// self waitUntil: [store isLoaded] timeout: 500
-  /// // fails: "Gave up waiting after 503 ms (limit 500 ms): the condition did not become true"
+  /// TestCase new waitUntil: [3 > 2] timeout: 500   // => nil
+  /// TestCase new waitUntil: [2 > 3] timeout: 20    // => ERROR: Gave up waiting after
   /// ```
   waitUntil: condition :: Block(Boolean) timeout: ms :: Integer | Duration -> Nil =>
     limit :: Integer := (Erlang beamtalk_duration) to_timeout: ms
