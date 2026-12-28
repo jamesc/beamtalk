@@ -99,7 +99,15 @@ any dist call, keyed to the OIDC identity and audited.
 
 `change` and `save` are the two halves of what was `execute` (ADR 0169 Decision 3).
 A connection may hold `change` without `save`, but that is no containment: evaluated
-code can write files itself.
+code can write files itself. Two things follow the missing `save`, and both prevent
+accidents only (ADR 0169 Decision 4, BT-7274):
+
+- Autoflush waits while an edit made on such a connection is pending. Evaluated code
+  gets round that when it makes the edit in a process it starts with Erlang's `spawn`
+  or has a supervisor start, when it leaves a method or handler behind that somebody else sets off,
+  or when it erases the record with `Workspace changes clear`.
+- `Workspace flush` and `Workspace autoflush: true` in evaluated code are refused. `File
+  writeAll:contents:` and calls into Erlang are not.
 
 `kill` is the only `:admin` op in the facade catalog today. Cookie rotation is future CLI work (see [Cookie rotation](../deployment/remote-liveview-ide.md#cookie-rotation)), not a facade op, so it has no role.
 

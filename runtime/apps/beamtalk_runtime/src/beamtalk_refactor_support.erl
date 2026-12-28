@@ -43,7 +43,12 @@ verbatim.
 
 %% Who a session acts for: a person's name, or an agent's (ADR 0169). It travels
 %% with a message, a `fork' and a spawn, where a bare name has always meant a person.
--type session_author() :: binary() | {agent, binary()}.
+-type person_or_agent() :: binary() | {agent, binary()}.
+
+%% The same, for a request of a connection whose access grant has no `save' (ADR 0169
+%% Decision 4). The mark is part of who the work is for, so it goes wherever the author goes.
+%% It says that no file may be written for it; it does not stop evaluated code from doing so.
+-type session_author() :: person_or_agent() | {no_save, person_or_agent() | undefined}.
 
 %% The session author an actor message or `fork` carried in (BT-5842).
 -define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
@@ -80,6 +85,9 @@ verbatim.
     set_propagated_author/1,
     propagated_author/0,
     with_session_author/1,
+    without_save/1,
+    keep_save_mark/1,
+    may_save/0,
     %% The one bound on a client-named audit author (BT-5728, BT-5842).
     bound_author/1,
     note_changelog_result/1,
@@ -564,7 +572,7 @@ current_author_context() ->
         agent ->
             {stamped_author(<<"agent">>), agent};
         _ ->
-            case session_author() of
+            case without_mark(session_author()) of
                 {agent, Name} -> {stamped_author(Name), agent};
                 undefined -> {stamped_author(<<"repl">>), human};
                 Name -> {stamped_author(Name), human}
@@ -583,19 +591,64 @@ stamped_author(Default) ->
 %% explicit `'$beamtalk_author'' stamp is per op, not per session, and is not
 %% propagated. `{agent, Name}' is an agent's session (ADR 0169), a bare name a
 %% person's.
+%%
+%% The mark of a request without `save' (`without_save/1') is held with the
+%% propagated author, and counts next to an author that the session metadata names.
 -spec session_author() -> session_author() | undefined.
 session_author() ->
-    case erlang:get(beamtalk_session_meta) of
-        #{kind := <<"mcp">>, author := A} when is_binary(A) ->
-            {agent, A};
-        #{kind := <<"mcp">>} ->
-            {agent, <<"mcp">>};
-        #{author := {agent, A} = Agent} when is_binary(A) ->
-            Agent;
-        #{author := A} when is_binary(A) ->
-            A;
-        _ ->
-            propagated_author()
+    Held = propagated_author(),
+    Meta = erlang:get(beamtalk_session_meta),
+    Author =
+        case meta_author(Meta) of
+            undefined -> without_mark(Held);
+            Named -> Named
+        end,
+    case {Held, Meta} of
+        {{no_save, _}, _} -> {no_save, Author};
+        {_, #{may_save := false}} -> {no_save, Author};
+        _ -> Author
+    end.
+
+-spec meta_author(term()) -> person_or_agent() | undefined.
+meta_author(#{kind := <<"mcp">>, author := A}) when is_binary(A) -> {agent, A};
+meta_author(#{kind := <<"mcp">>}) -> {agent, <<"mcp">>};
+meta_author(#{author := {agent, A} = Agent}) when is_binary(A) -> Agent;
+meta_author(#{author := A}) when is_binary(A) -> A;
+meta_author(_) -> undefined.
+
+-spec without_mark(session_author() | undefined) -> person_or_agent() | undefined.
+without_mark({no_save, Author}) -> Author;
+without_mark(Author) -> Author.
+
+%% Whether the work this process does now is for a connection that may save (ADR 0169
+%% Decision 4). `true' for everything that did not come in over a connection.
+-spec may_save() -> boolean().
+may_save() ->
+    case session_author() of
+        {no_save, _} -> false;
+        _ -> true
+    end.
+
+%% `Fun()', for a request of a connection that may not save: the ChangeLog entries it makes are
+%% marked, and so is all the work it hands on together with the session author.
+-spec without_save(fun(() -> T)) -> T when T :: term().
+without_save(Fun) when is_function(Fun, 0) ->
+    Prior = propagated_author(),
+    ok = set_propagated_author({no_save, without_mark(Prior)}),
+    try
+        Fun()
+    after
+        ok = set_propagated_author(Prior)
+    end.
+
+%% `Fun', wrapped to run in another process with the `without_save/1' mark that this process
+%% has, if any, and nothing else: for a process that is not to inherit the author, such as an
+%% edit's job, which gets it as an argument (ADR 0157).
+-spec keep_save_mark(fun(() -> T)) -> fun(() -> T) when T :: term().
+keep_save_mark(Fun) when is_function(Fun, 0) ->
+    case may_save() of
+        true -> Fun;
+        false -> fun() -> without_save(Fun) end
     end.
 
 %% The raw propagated author (BT-5863), for save/restore around a scoped set.
@@ -604,17 +657,22 @@ propagated_author() ->
     case erlang:get(?PROPAGATED_AUTHOR_KEY) of
         A when is_binary(A) -> A;
         {agent, A} = Agent when is_binary(A) -> Agent;
+        {no_save, _} = Marked -> Marked;
         _ -> undefined
     end.
 
 %% Hold the session author a message or `fork' carried in (BT-5842), or clear
 %% the one a previous message left. The author may come from another node, so
 %% it gets the same bound as an op's `author' param; anything that is not a
-%% non-empty UTF-8 String, alone or as `{agent, String}', clears it. Every
+%% non-empty UTF-8 String, alone, as `{agent, String}' or marked `no_save', clears it. Every
 %% generated callback a new message starts clears it first
 %% (`beamtalk_actor:clear_propagated_author/0'), so a `handleInfo:',
 %% `terminate:' or later message never runs under it.
 -spec set_propagated_author(term()) -> ok.
+set_propagated_author({no_save, Author}) ->
+    %% Whatever the name is, the mark stays.
+    ok = set_propagated_author(Author),
+    hold_propagated_author({no_save, without_mark(propagated_author())});
 set_propagated_author({agent, Name}) when is_binary(Name), Name =/= <<>> ->
     case bound_author(Name) of
         {ok, Bounded} -> hold_propagated_author({agent, Bounded});

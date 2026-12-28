@@ -115,6 +115,8 @@ dist-attached clients consume the live terms directly without any JSON step.
     request/3,
     request/4,
     check_access/2,
+    with_grant/2,
+    require_save/2,
     parse_grant/1,
     full_grant/0,
     render/2,
@@ -204,12 +206,15 @@ checks the role itself, before any dist call, and calls `request/3`.)
 request(Op, Params, SessionPid, Grant) when
     is_binary(Op), is_map(Params), is_pid(SessionPid), is_list(Grant)
 ->
-    with_formatted_text(
-        case check_access(Op, Grant) of
-            ok -> request_granted(Op, Params, SessionPid);
-            {error, _} = Refusal -> Refusal
-        end
-    ).
+    %% The error's text included: it shows values, which can run a user class's `printString`.
+    with_grant(Grant, fun() ->
+        with_formatted_text(
+            case check_access(Op, Grant) of
+                ok -> request_granted(Op, Params, SessionPid);
+                {error, _} = Refusal -> Refusal
+            end
+        )
+    end).
 
 %% Put the fully formatted text of an error reply in its `details`, under
 %% `formatted` (BT-5801).
@@ -599,23 +604,53 @@ check_access(Op, Grant) ->
                 true ->
                     ok;
                 false ->
-                    {error,
-                        beamtalk_error:with_hint(
-                            beamtalk_error:with_message(
-                                beamtalk_error:new(permission_denied, 'REPL'),
-                                iolist_to_binary([
-                                    <<"Operation ">>,
-                                    Op,
-                                    <<" needs ">>,
-                                    atom_to_binary(Class),
-                                    <<" access, which this connection does not hold">>
-                                ])
-                            ),
-                            <<"Reconnect with an access grant that includes it.">>
-                        )}
+                    {error, no_access_error('REPL', [<<"Operation ">>, Op], Class)}
             end;
         error ->
             unknown_op(Op)
+    end.
+
+-spec no_access_error(atom(), iodata(), beamtalk_repl_op_table:access_class()) ->
+    #beamtalk_error{}.
+no_access_error(ErrorClass, What, Access) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(permission_denied, ErrorClass),
+            iolist_to_binary([
+                What,
+                <<" needs ">>,
+                atom_to_binary(Access),
+                <<" access, which this connection does not hold">>
+            ])
+        ),
+        <<"Reconnect with an access grant that includes it.">>
+    ).
+
+-doc """
+Run a request that `check_access/2` let through. When its connection holds no `save`, the
+request and all it starts are marked (`beamtalk_refactor_support:without_save/1`): the edits it
+makes hold autoflush back, and `require_save/2` refuses it (ADR 0169 Decision 4).
+""".
+-spec with_grant([beamtalk_repl_op_table:access_class()], fun(() -> T)) -> T.
+with_grant(Grant, Fun) ->
+    case lists:member(save, Grant) of
+        true -> Fun();
+        false -> beamtalk_refactor_support:without_save(Fun)
+    end.
+
+-doc """
+Raise `permission_denied` when evaluated code asks for `Selector` (shown as `What`), which
+writes files, on a connection without `save` access. It keeps an agent from saving by mistake.
+It is no wall: evaluated code can still write a file itself.
+""".
+-spec require_save(atom(), binary()) -> ok.
+require_save(Selector, What) ->
+    case beamtalk_refactor_support:may_save() of
+        true ->
+            ok;
+        false ->
+            Error = no_access_error('Workspace', What, save),
+            beamtalk_error:raise(Error#beamtalk_error{selector = Selector})
     end.
 
 -doc """

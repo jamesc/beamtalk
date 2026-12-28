@@ -211,7 +211,8 @@ subject(#{keys := Keys}) -> Keys.
 
 -spec submit(pid(), edit_ctx(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 submit(Executor, Ctx, Fun) ->
-    Job = beamtalk_workspace_install_job:new_job(subject(Ctx), Fun),
+    Work = beamtalk_refactor_support:keep_save_mark(Fun),
+    Job = beamtalk_workspace_install_job:new_job(subject(Ctx), Work),
     %% Before the executor hears of it, so an interrupt that arrives while the
     %% edit waits already finds it and cancels it.
     ok = beamtalk_workspace_install_job:track_caller(self()),

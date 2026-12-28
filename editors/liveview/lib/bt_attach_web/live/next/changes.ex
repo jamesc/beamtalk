@@ -87,7 +87,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
-      agent_seqs: Map.get(row, :agent_seqs, [])
+      agent_seqs: Map.get(row, :agent_seqs, []),
+      holds_autoflush: Map.get(row, :holds_autoflush, false)
     }
   end
 
