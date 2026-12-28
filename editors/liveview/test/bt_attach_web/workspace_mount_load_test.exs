@@ -137,6 +137,18 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
     end
   end
 
+  describe "an autoflush setting that can't be read (BT-7339)" do
+    test "counts as off", %{conn: conn} do
+      StubWorkspaceClient.set_autoflush(true)
+      StubWorkspaceClient.fail_lists(true)
+      on_exit(fn -> StubWorkspaceClient.fail_lists(false) end)
+
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      render_async(view, 5_000)
+      assert :sys.get_state(view.pid).socket.assigns.autoflush == false
+    end
+  end
+
   describe "BT-2619 post-load stability (BT-2591)" do
     test "a bindings push that populated the pane is not blanked by a re-fold", %{conn: conn} do
       # NOTE: this is the *post-load* stability scenario — `render_async` resolves

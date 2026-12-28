@@ -485,7 +485,7 @@
         <%!-- ── Code: everything with one name ───────────────────────── --%>
         <section :if={@view == :code and @uses}>
           <h1 class="mono">{@uses.selector}</h1>
-          <p class="mute">
+          <p :if={@uses.implementors_error == nil and @uses.senders_error == nil} class="mute">
             {Changes.count(length(@uses.implementors), "method")} with this name, sent from {Changes.count(
               length(@uses.senders),
               "method"
@@ -499,7 +499,8 @@
               class="sel mono"
             >{site.class}{if site.side == "class", do: " class"}</.link>
           </div>
-          <p :if={@uses.implementors == []} class="mute">
+          <.trouble :if={@uses.implementors_error}>{@uses.implementors_error}</.trouble>
+          <p :if={@uses.implementors == [] and @uses.implementors_error == nil} class="mute">
             Nothing here has a method with this name.
           </p>
           <div class="part-row">
@@ -515,7 +516,8 @@
           </div>
           <% senders = Code.filtered_senders(@uses, @uses_filter) %>
           <.by_class sites={senders} />
-          <p :if={senders == []} class="mute">
+          <.trouble :if={@uses.senders_error}>{@uses.senders_error}</.trouble>
+          <p :if={senders == [] and @uses.senders_error == nil} class="mute">
             {if @uses.senders == [], do: "Nothing sends it by name.", else: "No class matches."}
           </p>
         </section>

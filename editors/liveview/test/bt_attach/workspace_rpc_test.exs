@@ -1837,13 +1837,13 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.autoflush() == false
     end
 
-    test "a non-boolean setting, an error or an unreachable workspace defaults autoflush to false" do
+    test "a non-boolean setting is off, and one that can't be read is an error" do
       odd = put_in(@info, ["settings", "autoflush"], "yes")
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, odd}))
       assert Workspace.autoflush() == false
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
-      assert Workspace.autoflush() == false
+      assert Workspace.autoflush() == {:error, {:unreachable, :mock_scripted}}
     end
   end
 
