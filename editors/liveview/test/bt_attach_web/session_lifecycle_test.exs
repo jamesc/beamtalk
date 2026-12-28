@@ -255,6 +255,9 @@ defmodule BtAttachWeb.SessionLifecycleTest do
       assert redirected_to(get(conn, "/?a=1&b=c%2Fd"), 302) == "/next?a=1&b=c%2Fd"
       # Characters that a redirect refuses to hold as they are.
       assert redirected_to(get(conn, "/?a=b\\c"), 302) == "/next?a=b%5Cc"
+      # A query that can be read, and not written again from what was read.
+      assert redirected_to(get(conn, "/?a[][b]=1&a[][c]=2"), 302) ==
+               "/next?a%5B%5D%5Bb%5D=1&a%5B%5D%5Bc%5D=2"
     end
 
     test "GET /logout is not a route (logout needs the CSRF-protected DELETE)", %{conn: conn} do

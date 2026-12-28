@@ -166,6 +166,8 @@ defmodule BtAttachWeb.OidcFlowTest do
             {"/classic", "/classic"},
             {"/next/code/Collection/instance/inject%3Ainto%3A?a=1&b=%22%3E",
              "/next/code/Collection/instance/inject%3Ainto%3A?a=1&amp;b=%22%3E"},
+            {"/next?a[][b]=1&a[][c]=/%09x\\",
+             "/next?a%5B%5D%5Bb%5D=1&amp;a%5B%5D%5Bc%5D=%2F%09x%5C"},
             # No other host, and no cookie that a browser would drop.
             {"//next", "/"},
             {"/next?q=" <> String.duplicate("x", 3000), "/"}
@@ -177,6 +179,13 @@ defmodule BtAttachWeb.OidcFlowTest do
         assert goes_on_to(conn) == reached
         refute Map.has_key?(Plug.Conn.fetch_cookies(recycle(conn)).req_cookies, "_bt_oidc_return")
       end
+    end
+
+    test "an address that cannot be kept leaves no earlier one behind", %{conn: conn} do
+      conn = conn |> get(~p"/classic") |> get("/next?q=" <> String.duplicate("x", 3000))
+      conn = conn |> from_idp() |> get(~p"/oidc/auth")
+      conn = conn |> from_idp() |> get(~p"/oidc/callback?code=good")
+      assert goes_on_to(conn) == "/"
     end
   end
 

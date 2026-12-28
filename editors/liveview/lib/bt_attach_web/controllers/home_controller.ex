@@ -10,5 +10,7 @@ defmodule BtAttachWeb.HomeController do
   """
   use BtAttachWeb, :controller
 
-  def show(conn, _params), do: redirect(conn, to: ~p"/next?#{conn.query_params}")
+  alias BtAttachWeb.LocalAddress
+
+  def show(conn, _params), do: redirect(conn, to: LocalAddress.with_query(~p"/next", conn))
 end

@@ -10,8 +10,7 @@ defmodule BtAttachWeb.OidcHandshake do
   the IdP makes back to `/oidc/callback`, so the `state` / PKCE verifier / nonce
   (the CSRF + replay guard) cannot live there. They live here instead: a
   short-lived, **encrypted** (opaque, tamper-proof), `SameSite=Lax`,
-  `HttpOnly`, `path=/oidc` cookie — the only Lax cookie in the app, scoped to the
-  OIDC handler. Lax permits it on the top-level GET redirect; the path scope keeps
+  `HttpOnly`, `path=/oidc` cookie, scoped to the OIDC handler. Lax permits it on the top-level GET redirect; the path scope keeps
   it off every other route.
 
   The page that the person asked for is kept the same way, in a cookie of its own
@@ -19,6 +18,8 @@ defmodule BtAttachWeb.OidcHandshake do
   """
 
   import Plug.Conn
+
+  alias BtAttachWeb.LocalAddress
 
   @cookie "_bt_oidc_handshake"
   @salt "oidc handshake"
@@ -49,16 +50,15 @@ defmodule BtAttachWeb.OidcHandshake do
   @doc """
   Remember the page asked for, with its query, until the callback. Only a `GET` of
   one of our own pages: `//host` would lead to another one. An address that is too
-  long for a cookie is left out, and signing in then ends at the start page.
+  long for a cookie is left out, with any asked for before it, and signing in then
+  ends at the start page.
   """
   @spec put_return_to(Plug.Conn.t()) :: Plug.Conn.t()
   def put_return_to(%{method: "GET", request_path: "/" <> rest = path} = conn) do
-    # Written anew, so that nothing of the query is kept as the client spelled it.
-    query = conn |> fetch_query_params() |> Map.fetch!(:query_params) |> Plug.Conn.Query.encode()
-    address = if query == "", do: path, else: path <> "?" <> query
+    address = LocalAddress.with_query(path, conn)
 
     if String.starts_with?(rest, ["/", "\\"]) or byte_size(address) > @max_return_bytes,
-      do: conn,
+      do: forget_return_to(conn),
       else:
         put_lax_cookie(conn, @return_cookie, Phoenix.Token.encrypt(conn, @return_salt, address))
   end
@@ -73,11 +73,13 @@ defmodule BtAttachWeb.OidcHandshake do
     with token when is_binary(token) <- conn.cookies[@return_cookie],
          {:ok, address} <-
            Phoenix.Token.decrypt(conn, @return_salt, token, max_age: @max_age_secs) do
-      {address, delete_resp_cookie(conn, @return_cookie, path: "/oidc")}
+      {address, forget_return_to(conn)}
     else
       _ -> {"/", conn}
     end
   end
+
+  defp forget_return_to(conn), do: delete_resp_cookie(conn, @return_cookie, path: "/oidc")
 
   @doc """
   Read and consume the handshake cookie: returns `{:ok, params, conn}` with the
