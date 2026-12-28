@@ -44,6 +44,8 @@
 %%            `beamtalk_*` server, or classes with no runtime app, behind
 %%            (the things that make a later module's runtime start fail).
 %%   reverse  every suite, in one node per group, in reverse module order.
+%%            A module that leaves actors running fails (`LEAK after M: ...`), here
+%%            and in random, forward and groups.
 %%   random   as reverse, in a shuffled order; the seed is printed, and
 %%            `--seed S` reproduces it.
 %%   forward  as reverse, in sorted order (a control for the other two).
@@ -467,8 +469,7 @@ run_group(I, N, Mods, Paths, Cover) ->
                     ])),
                 Rs0
         end,
-    leak_report(report_dir(Tag), Mods),
-    [R#{group => I, groups => N} || R <- Rs].
+    [R#{group => I, groups => N} || R <- leaks_fail(report_dir(Tag), Rs)].
 
 progress_group(I, N, Rs) ->
     Failed = [M || #{module := M, failures := F} <- Rs, F > 0],
@@ -683,32 +684,43 @@ status_word(_) -> "FAILED".
 run_ordered(Mods, Paths, Group, ModuleLimit) ->
     io:format("Group ~s: ~b modules in one node~n", [Group, length(Mods)]),
     Rs = run_node(Mods, Paths, atom_to_list(Group), #{module_limit => ModuleLimit}),
-    leak_report(report_dir(atom_to_list(Group)), Mods),
-    [R || R <- Rs].
+    leaks_fail(report_dir(atom_to_list(Group)), Rs).
 
-%% Informational: after each module of an ordered run, which actor instances
-%% (by class) were alive that were not alive after the previous module. A module
-%% that leaves actors running makes later "no actors" assertions (the tracing
-%% scans) order-dependent; this names the module. Does not affect the exit code.
-leak_report(Dir, Mods) ->
-    leak_report(Dir, Mods, []).
-
-leak_report(_Dir, [], _Prev) ->
-    ok;
-leak_report(Dir, [Mod | Rest], Prev) ->
-    Live =
-        case file:consult(filename:join(Dir, Mod ++ ".leaks")) of
-            {ok, [L]} when is_list(L) -> L;
-            _ -> Prev
+%% After each module of a node that runs several, which actor instances (by class) are alive that
+%% were not after the previous module. The module fails (BT-7331): what it leaves running
+%% breaks later modules that expect no actors (the actor lists, the tracing scans), and
+%% those would be named instead.
+leaks_fail(Dir, Rs) ->
+    {Checked, _} = lists:mapfoldl(
+        fun(R = #{module := Mod}, Prev) ->
+            Live =
+                case file:consult(filename:join(Dir, Mod ++ ".leaks")) of
+                    {ok, [L]} when is_list(L) -> L;
+                    _ -> Prev
+                end,
+            {leak_fails(Mod, Live -- Prev, R), Live}
         end,
-    case Live -- Prev of
-        [] ->
-            ok;
-        New ->
-            Counts = [{C, length([X || X <- New, X =:= C])} || C <- lists:usort(New)],
-            io:format("  LEAK after ~s: ~w~n", [Mod, Counts])
-    end,
-    leak_report(Dir, Rest, Live).
+        [],
+        Rs
+    ),
+    Checked.
+
+leak_fails(_Mod, [], R) ->
+    R;
+leak_fails(Mod, New, R = #{failures := F, detail := Detail}) ->
+    Counts = [{C, length([X || X <- New, X =:= C])} || C <- lists:usort(New)],
+    io:format("  LEAK after ~s: ~w~n", [Mod, Counts]),
+    R#{
+        failures := F + 1,
+        detail := iolist_to_binary([
+            Detail,
+            io_lib:format(
+                "\n--- leak report ---\n~s left actors running, by class: ~w~n"
+                "Seen in one module as well: just test-isolation forward --only ~s~n",
+                [Mod, Counts, Mod]
+            )
+        ])
+    }.
 
 %% Runs Mods in order inside a single fresh node. The node loops over the
 %% modules and writes one surefire XML report per module, so the table has
@@ -764,7 +776,16 @@ run_node(Mods, Paths, Tag, Opts) ->
         end,
     Eval = lists:flatten(
         io_lib:format(
-            "Dir = ~p, Mods = ~p, ~s, ~s"
+            "Dir = ~p, Mods = ~p, ~s, "
+            "Scan = fun() -> lists:sort([C || {P, C, _} <- beamtalk_actor_scan:scan_actors_by_pid(), "
+            "                                 (catch beamtalk_workspace_actors:is_system(P)) =/= true]) end, "
+            %% An actor that is stopping as the module ends gets a second for it.
+            "put(live, []), "
+            "Settled = fun Again(Now, N) -> "
+            "  case Now -- get(live) of "
+            "    [_ | _] when N > 0 -> timer:sleep(50), Again(Scan(), N - 1); "
+            "    _ -> Now "
+            "  end end, ~s"
             "lists:foreach(fun(M) -> "
             "  io:format(user, \"~~n===== ~~s =====~~n\", [M]), "
             "  T0 = erlang:monotonic_time(millisecond), "
@@ -772,8 +793,8 @@ run_node(Mods, Paths, Tag, Opts) ->
             "  T1 = erlang:monotonic_time(millisecond), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".dirty\"), "
             "         io_lib:format(\"~~p.~~n\", [(catch Probe())])), "
-            "  Live = (catch lists:sort([C || {P, C, _} <- beamtalk_actor_scan:scan_actors_by_pid(), "
-            "                                (catch beamtalk_workspace_actors:is_system(P)) =/= true])), "
+            "  Live = (catch Settled(Scan(), 20)), "
+            "  is_list(Live) andalso put(live, Live), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".leaks\"), "
             "         io_lib:format(\"~~p.~~n\", [Live])), "
             %% Last: with it the module has finished, scans included.

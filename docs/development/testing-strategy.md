@@ -763,6 +763,9 @@ and is triaged like any other main-red. `random` uses a new seed every night. It
 became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
 `eunit-one-node` is blocking too. None of the four gates `publish-nightly`.
 `alone` also fails a module that leaves a bare-started `beamtalk_*` server behind.
+`reverse`, `random`, `forward` and `groups` fail a module that leaves actors running, and print
+`LEAK after M:` with their classes (BT-7331): stop them in the test's teardown, with
+`beamtalk_test_proc:stop/1`. `just test-isolation forward --only M` shows it for one module.
 Reproduce a failing seed with `just test-isolation random --seed S`, list its
 order with `--print-order`, and shrink it with `forward --order <modules>`
 (`--order` runs exactly those modules, in that order, in one node) or
