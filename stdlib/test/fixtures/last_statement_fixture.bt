@@ -21,3 +21,7 @@ TestCase subclass: LastStatementFixture
     x / 0
 
   check: v => self assert: v equals: 6
+
+  testDeclared -> Integer => 8000 + 80
+
+  testLiteral => 8080

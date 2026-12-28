@@ -17,3 +17,8 @@ TestCase subclass: LastStatementLineTest
         self assert: result failed equals: 1
         self assert: (message includesSubstring: "last_statement_fixture.bt:" ++ line printString)
       ]
+
+  testAnAnswerOtherCodeMayUseIsKept =>
+    fixture := LastStatementFixture new
+    self assert: fixture testDeclared equals: 8080
+    self assert: fixture testLiteral equals: 8080

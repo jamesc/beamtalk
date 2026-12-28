@@ -644,6 +644,8 @@ fn only_a_test_method_answers_nil_after_its_last_statement() {
     };
     for (class, head, answers_nil) in [
         ("TestCase", "testIt", true),
+        ("TestCase", "testIt -> Nil", true),
+        ("TestCase", "testPort -> Integer", false),
         ("TestCase", "setUp", false),
         ("TestCase", "helper", false),
         ("TestCase", "test: v", false),

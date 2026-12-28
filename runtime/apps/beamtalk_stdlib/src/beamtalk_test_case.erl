@@ -767,7 +767,8 @@ build_trace(Module, MethodName, Stacktrace) ->
 
 -doc """
 `build_trace/3` plus the number of stack frames the default output left out
-(hidden by visibility or dropped by the 3-frame cap), counted from the same
+(hidden by visibility or dropped by the 3-frame cap, which the test's own frame
+does not count toward), counted from the same
 single wrap and selection so the note cannot disagree with the lines.
 """.
 -spec build_trace_counted(atom(), atom(), list()) ->
@@ -775,22 +776,33 @@ single wrap and selection so the note cannot disagree with the lines.
 build_trace_counted(Module, MethodName, Stacktrace) ->
     Wrapped = beamtalk_stack_frame:wrap(Stacktrace),
     Cwd = beamtalk_stack_frame:render_cwd(),
-    Relevant = select_frames(shown_of(Wrapped)),
+    IsTestFrame = fun(W) ->
+        maps:get(module, W, undefined) =:= Module andalso
+            beamtalk_stack_frame:method_selector(maps:get(function, W, undefined)) =:=
+                MethodName
+    end,
+    %% The test's own frame, the outermost one, does not count toward the cap:
+    %% it would push out a frame of the code under test (BT-7326).
+    {Callees, TestFrame} = split_outermost(IsTestFrame, shown_of(Wrapped)),
+    Relevant = select_frames(Callees) ++ TestFrame,
     NotShown = length(Wrapped) - length(Relevant),
-    HasTestFrame = lists:any(
-        fun(W) ->
-            maps:get(module, W, undefined) =:= Module andalso
-                beamtalk_stack_frame:method_selector(maps:get(function, W, undefined)) =:=
-                    MethodName
-        end,
-        Relevant
-    ),
+    HasTestFrame = lists:any(IsTestFrame, Relevant),
     Synthetic =
         case HasTestFrame of
             true -> [];
             false -> [frame_entry({Module, MethodName, 0, []}, Cwd)]
         end,
     {collapse_repeats([wrapped_entry(W, Cwd) || W <- Relevant]), Synthetic, NotShown}.
+
+%% The outermost frame apart from the others when `Pred` holds for it.
+-spec split_outermost(fun((map()) -> boolean()), [map()]) -> {[map()], [map()]}.
+split_outermost(_Pred, []) ->
+    {[], []};
+split_outermost(Pred, Frames) ->
+    case Pred(lists:last(Frames)) of
+        true -> lists:split(length(Frames) - 1, Frames);
+        false -> {Frames, []}
+    end.
 
 -spec entry_line(trace_entry()) -> binary().
 entry_line({Line, _Parts, 1, _Src, _Std}) ->

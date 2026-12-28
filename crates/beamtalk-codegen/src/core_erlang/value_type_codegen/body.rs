@@ -21,7 +21,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, Identifier, MessageSelector, MethodDefinition,
-    WellKnownSelector,
+    TypeAnnotation, WellKnownSelector,
 };
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
@@ -915,7 +915,9 @@ impl CoreErlangGenerator {
     ///
     /// A failed assertion is reported at the line its frame holds, and a last
     /// send in tail position leaves none. The runner ignores the answer of a
-    /// test method. Any other method, a helper included, keeps its tail call.
+    /// test method. One that declares an answer (`testPort -> Integer`) or ends
+    /// in a literal keeps it: other code may ask for it. Any other method, a
+    /// helper included, keeps its tail call.
     fn test_method_answer(
         &self,
         class_def: &ClassDefinition,
@@ -924,7 +926,17 @@ impl CoreErlangGenerator {
     ) -> Option<Expression> {
         let last = body.last()?;
         let is_test = matches!(&method.selector, MessageSelector::Unary(name) if name.starts_with("test"))
-            && !matches!(last, Expression::Return { .. })
+            && !matches!(last, Expression::Return { .. } | Expression::Literal(..))
+            && match &method.return_type {
+                None => true,
+                Some(TypeAnnotation::Simple(name)) if name.name == "Nil" => true,
+                // Filled in by inference, not declared.
+                Some(_) => self.method_return_types_written_back.contains_key(&(
+                    class_def.name.name.clone(),
+                    method.selector.name(),
+                    false,
+                )),
+            }
             && self
                 .pattern_class_hierarchy()
                 .is_some_and(|h| h.is_testcase_subclass(&class_def.name.name));
