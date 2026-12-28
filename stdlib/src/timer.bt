@@ -11,6 +11,18 @@
 /// (`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,
 /// which a Server receives in `handleInfo:` — the shape for periodic work.
 ///
+/// An error in the block of a block timer has no caller to go to, so it is
+/// logged as a warning, with the error and its stack trace. `every:do:` goes
+/// on; if its block keeps failing, the 1st, 2nd, 4th, 8th time and so on is
+/// logged, with the count.
+///
+/// A block belongs to the version of the class that made it, and the last two
+/// versions of a class are kept. After its class was loaded again twice, or
+/// removed, the block can't run any more: the timer logs that instead. If the
+/// block is running at that moment, its process is killed, and with it the
+/// timer and the process that set it. Set the timer again after a reload, or
+/// use a message timer, which holds no block.
+///
 /// Delays and intervals are Integer milliseconds or a Duration, at most
 /// 4294967295 ms (about 49.7 days); a longer one raises a `type_error`.
 ///
@@ -36,7 +48,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
 
   /// Evaluate `block` once after `ms` (Integer milliseconds or a Duration).
   /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
-  /// delay raises a `type_error`.
+  /// delay raises a `type_error`. An error in `block` is logged as a warning.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -50,7 +62,8 @@ sealed typed Object subclass: Timer native: beamtalk_timer
 
   /// Evaluate `block` every `ms` (Integer milliseconds or a Duration).
   /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
-  /// interval raises a `type_error`.
+  /// interval raises a `type_error`. An error in `block` is logged as a
+  /// warning, and the timer goes on.
   ///
   /// ## Examples
   /// ```beamtalk

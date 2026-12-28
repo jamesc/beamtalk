@@ -405,7 +405,7 @@ seed_internal_keys(ClassName, Module, InternalKeys, FallbackKeys) ->
         try
             Module:init(#{?BT_SKIP_INITIALIZE_KEY => true})
         catch
-            _:_ -> init_error
+            InitClass:InitReason:Stack -> {init_error, InitClass, InitReason, Stack}
         end
     of
         {ok, NewDefaults} when is_map(NewDefaults) ->

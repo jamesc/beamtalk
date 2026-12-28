@@ -545,17 +545,20 @@ with_finalizer(Stream, Fun) ->
     end.
 
 -doc """
-Safely invoke a stream's finalizer if present.
-Uses catch to handle double-close and missing finalizer gracefully.
+Invoke a stream's finalizer if present. An error in it does not replace the result
+of the stream's operation, or the error that ended it; it is logged (BT-7290).
 """.
 -spec call_finalizer(t()) -> ok.
 call_finalizer(#{finalizer := Finalizer}) when is_function(Finalizer, 0) ->
     try
-        Finalizer()
+        _ = Finalizer(),
+        ok
     catch
-        _:_ -> ok
-    end,
-    ok;
+        Class:Reason:Stack ->
+            beamtalk_callback_log:warn(<<"The finalizer of a Stream">>, Class, Reason, Stack, #{
+                domain => [beamtalk, stdlib]
+            })
+    end;
 call_finalizer(_) ->
     ok.
 

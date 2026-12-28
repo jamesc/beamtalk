@@ -870,3 +870,29 @@ structure_timed_results_adds_a_duration_in_seconds_to_each_test_test() ->
         },
         Structured
     ).
+
+%%% ============================================================================
+%%% BT-7290: an error in tearDown or tearDownOnce is logged, and changes no result
+%%% ============================================================================
+
+a_failing_teardown_is_logged_test_() ->
+    {setup, fun() -> beamtalk_test_boot:boot_real_stdlib('TestCase') end, fun(_) -> ok end, [
+        {atom_to_list(Selector), fun() ->
+            FlatMethods = #{testPass => {'FakeTest', {}}, Selector => {'FakeTest', {}}},
+            beamtalk_test_log:with_capture(fun() ->
+                Result = beamtalk_test_case:execute_tests(
+                    runAll, [], 'FakeTest', tc_teardown_fail_helper, FlatMethods
+                ),
+                ?assertNotEqual(nomatch, binary:match(Result, <<"1 passed">>)),
+                {ok, #{level := warning, msg := {Format, Args}, meta := Meta}} =
+                    beamtalk_test_log:await(
+                        fun(#{meta := M}) -> maps:get(error, M, none) =:= {failed_in, Selector} end,
+                        1000
+                    ),
+                ?assertMatch(#{error_class := error, stacktrace := [_ | _]}, Meta),
+                Text = io_lib:format(Format, Args),
+                ?assertNotEqual(nomatch, string:find(Text, ">>" ++ atom_to_list(Selector)))
+            end)
+        end}
+     || Selector <- [tearDown, tearDownOnce]
+    ]}.
