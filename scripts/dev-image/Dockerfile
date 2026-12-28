@@ -54,15 +54,19 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
     rm -rf /var/lib/apt/lists/* /opt/cargo/registry /opt/cargo/git /opt/cargo/binstall.toml /root/.cache /root/.config /root/.local /root/.npm /tmp/*
 
 # The downloads that every clone needs, laid out as in a home: `cp -r /opt/cache/. ~`. The whole
-# repository is only mounted, and what is written to it is thrown away.
+# repository is only mounted, and what is written to it is thrown away. Mix has no cache for
+# dependencies from git: their checkouts go to /opt/clone, laid out as in a clone.
+# `cp -r /opt/clone/. .` there, and Mix asks the network only for another version (BT-7329).
 RUN --mount=type=bind,target=/repo,rw \
     set -eu; export HOME=/opt/cache; mkdir -p "$HOME"; \
     cd /repo; cargo fetch --locked; cargo fetch --locked --manifest-path fuzz/Cargo.toml; \
     for dir in vscode github-chrome; do (cd "editors/$dir" && npm ci --ignore-scripts --no-audit --no-fund); done; \
     (cd editors/liveview && ELIXIR_ERL_OPTIONS=+fnu mix deps.get); \
+    mkdir -p /opt/clone; \
+    for git in editors/liveview/deps/*/.git; do [ ! -e "$git" ] || cp -r --parents "${git%/.git}" /opt/clone; done; \
     (cd runtime && rebar3 as test get-deps); \
     rm -rf "$HOME/.cargo/registry/src" "$HOME/.npm/_logs" "$HOME/.local" "$HOME/.cache/mise" /tmp/*; \
-    chmod -R a+rX "$HOME"
+    chmod -R a+rX "$HOME" /opt/clone
 
 # Last, as the build needs mise online: a user behind a firewall would wait for 12 seconds each
 # time that one of its programs starts.

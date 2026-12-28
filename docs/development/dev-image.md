@@ -18,6 +18,7 @@ Then, in the container:
 
 ```bash
 mkdir -p ~ && cp -r /opt/cache/. ~     # optional: the downloads, so that the first build needs no network
+cp -r /opt/clone/. .                   # optional, in a fresh clone: the same for `just lint`
 just build
 just ci-changed
 ```
@@ -40,6 +41,9 @@ docker run --rm -it --init --read-only --tmpfs /tmp:exec --cap-drop=all --securi
   Python with PyYAML and a C compiler.
 - `/opt/cache`: the downloads of cargo, npm, Hex and rebar3 that `just build`, `just lint` and the editors' tests need at the
   commit, laid out as in a home directory. A newer clone downloads only what has changed since.
+- `/opt/clone`: the dependencies that Mix gets with git, as they lie in a clone (`editors/liveview/deps/<name>`). Mix keeps no
+  cache of these. It leaves a checkout alone that is at the commit of `mix.lock`, and fetches from the dependency's own address
+  if the lock file names another.
 - No sources of Beamtalk, no keys, and no Claude Code, Codex or anything else that is special to one user. To add something, build
   your own layer on top (`USER root` first). The image has no `ENTRYPOINT`.
 
