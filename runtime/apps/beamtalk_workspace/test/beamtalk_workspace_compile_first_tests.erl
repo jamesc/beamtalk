@@ -22,6 +22,7 @@ sync_test_() ->
         fun as_at_its_turn/1,
         fun classes_that_need_each_other/1,
         fun a_class_with_a_new_name_in_its_file/1,
+        fun two_classes_that_change_places/1,
         fun a_protocol_that_goes/1,
         fun a_file_that_does_not_compile/1,
         fun a_load_that_fails/1,
@@ -165,13 +166,47 @@ a_class_with_a_new_name_in_its_file(Ctx) ->
             ]
         }
     end,
-    %% The second time the class has its module already, and it is still not that of the file.
+    %% The old class keeps the module of the file. The new one gets another, and has that the second
+    %% time. No file is compiled again for it, neither then nor now (BT-7340).
     [
         begin
-            {Errors, Uses} = compared(fun() -> sync(Ctx, New(integer_to_list(N))) end),
+            Files = New(integer_to_list(N)),
+            {Errors, Uses} = compared(fun() -> sync(Ctx, Files) end),
+            ?assertEqual([], Errors),
+            ?assertEqual(all_used(Files), Uses),
+            ?assertEqual(4 * N, eval(Ctx, "User all"))
+        end
+     || N <- [10, 20, 30]
+    ].
+
+%% Each of two files has the class of the other now. The first load frees the module of the second
+%% file, which was not so when the files were compiled: those after it are compiled again.
+two_classes_that_change_places(Ctx) ->
+    Files = fun(InBase, InChild, N) ->
+        Class = fun(Name) ->
+            Field = [string:lowercase(Name), "N"],
+            ["typed Value subclass: ", Name, "\n  field: ", Field, " :: Integer = ", N, "\n"]
+        end,
+        #{
+            "Base" => Class(InBase),
+            "Child" => Class(InChild),
+            "User" => [
+                "typed Object subclass: User\n",
+                "  class all -> Integer => Base new baseN + Child new childN + ",
+                N,
+                "\n"
+            ]
+        }
+    end,
+    ?assertEqual([], sync(Ctx, Files("Base", "Child", "1"))),
+    [
+        begin
+            {Errors, Uses} = compared(fun() ->
+                sync(Ctx, Files("Child", "Base", integer_to_list(N)))
+            end),
             ?assertEqual([], Errors),
             ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]),
-            ?assertEqual(4 * N, eval(Ctx, "User all"))
+            ?assertEqual(3 * N, eval(Ctx, "User all"))
         end
      || N <- [10, 20]
     ].

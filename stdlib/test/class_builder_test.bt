@@ -62,13 +62,16 @@ TestCase subclass: ClassBuilderTest
     self assert: self.cls name equals: #BTBuilderStops
     self should: [builder name: #BTBuilderStopsAgain] raise: #actor_dead
 
-  // BT-7331: a refused one leaves the builder as it is, for another attempt.
-  testRefusedRegisterKeepsTheBuilder =>
-    builder := Object classBuilder
-    self should: [builder register] raise: #missing_parameter
-    builder name: #BTBuilderSecondTry
-    self.cls := builder register
-    self assert: self.cls name equals: #BTBuilderSecondTry
+  // BT-7340: a refused one too, or each refusal leaves a process behind.
+  testRefusedRegisterStopsTheBuilder =>
+    nameless := Object classBuilder
+    self should: [nameless register] raise: #missing_parameter
+    self should: [nameless name: #BTBuilderSecondTry] raise: #actor_dead
+    onSealed := Object classBuilder
+    onSealed name: #BTBuilderOnSealed
+    onSealed superclass: Float
+    self should: [onSealed register] raise: #instantiation_error
+    self should: [onSealed name: #BTBuilderSecondTry] raise: #actor_dead
 
   // BT-3895: removeFromSystem on the object register answers, inline in the
   // method that built it, removes the class.

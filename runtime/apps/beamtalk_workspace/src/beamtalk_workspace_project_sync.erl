@@ -713,10 +713,15 @@ with_needs_here(Infos) ->
     ],
     {Sortable, Here}.
 
-%% One step of a load: a file, the classes and protocols in it that are not loaded yet, whether it
-%% replaces what is loaded, and the names that it needs. Code names a protocol as it does a class.
+%% One step of a load: a file, the classes in it (its protocols when it has none) as it names them,
+%% the classes and protocols in it that are not loaded yet, whether it replaces what is loaded, and
+%% the names that it needs. Code names a protocol as it does a class.
 -type load_step() :: #{
-    path := string(), new := [binary()], replaces := boolean(), refers := [binary()]
+    path := string(),
+    defined := [binary()],
+    new := [binary()],
+    replaces := boolean(),
+    refers := [binary()]
 }.
 
 %% The order in which the files are loaded. Between two loads the actors run, those of a changed
@@ -728,6 +733,7 @@ with_needs_here(Infos) ->
 -spec load_plan([string()], [bt_file_info()]) -> [load_step()].
 load_plan(Sorted, Infos) ->
     {Files, _Here} = with_needs_here(Infos),
+    InFile = #{Path => names_in_file(Defined) || #{path := Path, defined := Defined} <- Infos},
     FileOf = #{D => Path || #{path := Path, defined := Defined} <- Files, D <- Defined},
     NeededBy =
         #{
@@ -738,6 +744,7 @@ load_plan(Sorted, Infos) ->
         #{
             Path => #{
                 path => Path,
+                defined => maps:get(Path, InFile),
                 new => lists:map(fun name_of/1, New),
                 replaces => New =:= [] orelse New =/= Defined,
                 refers => lists:usort(Refers ++ lists:map(fun name_of/1, Needs))
@@ -775,6 +782,13 @@ load_plan(Sorted, Infos) ->
         [Path || {_, Path} <- ByNeeds]
     ),
     [maps:get(Path, Steps) || Path <- Ordered ++ (Sorted -- Ordered)].
+
+-spec names_in_file([definition()]) -> [binary()].
+names_in_file(Defined) ->
+    case [Class || Class <- Defined, is_binary(Class)] of
+        [] -> lists:map(fun name_of/1, Defined);
+        Classes -> Classes
+    end.
 
 %% Adds a file to a set of files, with all that it needs.
 -spec add_needed(#{string() => [string()]}) -> fun((string(), Set) -> Set) when
@@ -1155,9 +1169,12 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file
     %% or per fan-out recompile (BT-4394).
-    Batch = new_project_batch([Path || #{path := Path} <- Plan], LiveSources, LoadWait),
+    Modules = #{Path => own_module(Step, LiveSources) || #{path := Path} = Step <- Plan},
+    Batch = new_project_batch(
+        [Path || #{path := Path} <- Plan], Modules, LiveSources, LoadWait
+    ),
     Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
-    {Compiled, Edits0} = compile_first(Plan, Refers, LiveSources, Batch),
+    {Compiled, Edits0} = compile_first(Plan, Refers, Modules, LiveSources, Batch),
     Protocols = loaded_protocols(),
     Load = fun(Path, FileBatch, Edits) ->
         Next = beamtalk_workspace_edit_executor:next_edit(Edits),
@@ -1167,7 +1184,7 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
                 #{} -> FileBatch
             end,
         {Loaded, _} = Result = load_unedited(SessionPid, Path, Sources, FileBatch1),
-        %% The files were compiled ahead for the module that the path of each file gives, and with all
+        %% The files were compiled ahead for the module of each file (`own_module/2`), and with all
         %% protocols that were there. When a load uses another module, or takes a protocol away, as
         %% its file declares it no more, those after it are compiled again.
         AsPredicted =
@@ -1250,15 +1267,15 @@ each_file(Plan, Refers, Batch0, Do, State0) ->
 %% Compile all files before the first is loaded, so that nothing but the loads lies between two of
 %% them. Answers the results, and the edits of the workspace that had started before.
 -spec compile_first(
-    [load_step()], #{binary() => [binary()]}, #{string() => string()}, project_batch()
+    [load_step()], #{binary() => [binary()]}, modules(), #{string() => string()}, project_batch()
 ) ->
     {
         #{string() => beamtalk_workspace_compile_first:compiled()},
         beamtalk_workspace_edit_executor:edits()
     }.
-compile_first(Plan, _Refers, _LiveSources, _Batch) when length(Plan) < 2 ->
+compile_first(Plan, _Refers, _Modules, _LiveSources, _Batch) when length(Plan) < 2 ->
     {#{}, none};
-compile_first(Plan, Refers, LiveSources, Batch) ->
+compile_first(Plan, Refers, Modules, LiveSources, Batch) ->
     %% In an edit, so that all that started before are over.
     case
         beamtalk_repl_loader_support:run_edit(
@@ -1267,15 +1284,18 @@ compile_first(Plan, Refers, LiveSources, Batch) ->
     of
         %% Nobody counts the edits, so no result could be used.
         none -> {#{}, none};
-        Edits -> {compile_files_first(Plan, Refers, LiveSources, Batch), Edits}
+        Edits -> {compile_files_first(Plan, Refers, Modules, LiveSources, Batch), Edits}
     end.
 
 -spec compile_files_first(
-    [load_step()], #{binary() => [binary()]}, #{string() => string()}, project_batch()
+    [load_step()], #{binary() => [binary()]}, modules(), #{string() => string()}, project_batch()
 ) -> #{string() => beamtalk_workspace_compile_first:compiled()}.
-compile_files_first(Plan, Refers, LiveSources, Batch) ->
+compile_files_first(Plan, Refers, Modules, LiveSources, Batch) ->
     Compile = fun(Path, FileBatch, Pool) ->
-        Ask = fun() -> ask_for_file(Path, LiveSources, FileBatch#{batch_ahead => true}) end,
+        #{Path := Module} = Modules,
+        Ask = fun() ->
+            ask_for_file(Path, Module, LiveSources, FileBatch#{batch_ahead => true})
+        end,
         {Result, Pool1} = beamtalk_workspace_compile_first:compile(Path, Ask, Pool),
         case Result of
             ok -> {{{ok, []}, []}, Pool1};
@@ -1288,16 +1308,16 @@ compile_files_first(Plan, Refers, LiveSources, Batch) ->
     {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0),
     beamtalk_workspace_compile_first:finish(Pool).
 
--spec ask_for_file(string(), #{string() => string()}, map()) ->
+-spec ask_for_file(string(), file_module(), #{string() => string()}, map()) ->
     {ok, binary(), map(), term()} | {error, term()}.
-ask_for_file(Path, LiveSources, Batch) ->
+ask_for_file(Path, FileModule, LiveSources, Batch) ->
     maybe
+        {_, Module} ?= FileModule,
         {ok, Source} ?=
             case LiveSources of
                 #{Path := Live} -> {ok, Live};
                 #{} -> read_source(Path)
             end,
-        {ok, Module} ?= beamtalk_repl_loader_reload:compute_package_module_name(Path),
         Options = maps:merge(
             beamtalk_repl_compiler:build_class_indexes(),
             maps:with([project_batch, batch_failed, batch_ahead], Batch)
@@ -1502,11 +1522,11 @@ tracked_sources(Path, ProtocolsOf) ->
 %% that each is compiled against the new version of the others, also of those that are
 %% loaded after it (BT-7240).
 -spec new_project_batch(
-    [string()], #{string() => string()}, beamtalk_repl_loader_support:load_wait()
+    [string()], modules(), #{string() => string()}, beamtalk_repl_loader_support:load_wait()
 ) -> project_batch().
-new_project_batch(Files, LiveSources, LoadWait) ->
+new_project_batch(Files, Modules, LiveSources, LoadWait) ->
     Token = integer_to_binary(erlang:unique_integer([positive])),
-    ok = send_interfaces(Token, Files, LiveSources),
+    ok = send_interfaces(Token, Files, Modules, LiveSources),
     #{
         project_batch => Token,
         batch_failed => [],
@@ -1517,11 +1537,12 @@ new_project_batch(Files, LiveSources, LoadWait) ->
     }.
 
 %% Without them each file is compiled against what is loaded, which is right for one alone.
--spec send_interfaces(binary(), [string()], #{string() => string()}) -> ok.
-send_interfaces(_Token, Files, _LiveSources) when length(Files) < 2 ->
+-spec send_interfaces(binary(), [string()], modules(), #{string() => string()}) -> ok.
+send_interfaces(_Token, Files, _Modules, _LiveSources) when length(Files) < 2 ->
     ok;
-send_interfaces(Token, Files, LiveSources) ->
-    case beamtalk_compiler:batch_interfaces(Token, [batch_file(P, LiveSources) || P <- Files]) of
+send_interfaces(Token, Files, Modules, LiveSources) ->
+    BatchFiles = [batch_file(P, maps:get(P, Modules), LiveSources) || P <- Files],
+    case beamtalk_compiler:batch_interfaces(Token, BatchFiles) of
         ok ->
             ok;
         {error, Reason, Message} ->
@@ -1533,8 +1554,9 @@ send_interfaces(Token, Files, LiveSources) ->
             )
     end.
 
--spec batch_file(string(), #{string() => string()}) -> beamtalk_compiler:batch_file().
-batch_file(Path, LiveSources) ->
+-spec batch_file(string(), file_module(), #{string() => string()}) ->
+    beamtalk_compiler:batch_file().
+batch_file(Path, Module, LiveSources) ->
     File0 = #{path => beamtalk_native_text:from_native(Path)},
     File =
         case LiveSources of
@@ -1543,10 +1565,40 @@ batch_file(Path, LiveSources) ->
             #{} ->
                 File0
         end,
-    case beamtalk_repl_loader_reload:compute_package_module_name(Path) of
-        {ok, Module} when is_binary(Module) -> File#{module_name => Module};
+    case Module of
+        {usual, Name} when is_binary(Name) -> File#{module_name => Name};
+        {other, Name} -> File#{module_name => Name, other_module => true};
         %% The load of the file gives the error.
         _ -> File
+    end.
+
+%% The module that the load of a file compiles it into: the usual one, which the path of the file
+%% gives (`undefined` for a file outside the project), or another one. A class with a new name in its
+%% file gets another one, as the old class stays in the usual one (`beamtalk_repl_module_owner`), and
+%% keeps it until the workspace starts again.
+-type file_module() :: {usual, binary() | undefined} | {other, binary()} | {error, term()}.
+-type modules() :: #{string() => file_module()}.
+
+%% It is asked before the first load, and an earlier load can change it, such as when two classes
+%% change places. `beamtalk_workspace_compile_first:arrived/1` tells.
+-spec own_module(load_step(), #{string() => string()}) -> file_module().
+own_module(#{path := Path, defined := InFile}, LiveSources) ->
+    Defined =
+        case LiveSources of
+            %% An unsaved source has the names that its classes have now.
+            #{Path := _} -> lists:map(fun now_named/1, InFile);
+            #{} -> InFile
+        end,
+    case beamtalk_repl_loader_reload:compute_package_module_name(Path) of
+        {ok, Usual} when is_binary(Usual), Defined =/= [] ->
+            case beamtalk_repl_module_owner:module_for(Usual, Defined, [], Path) of
+                Usual -> {usual, Usual};
+                Module -> {other, Module}
+            end;
+        {ok, Usual} ->
+            {usual, Usual};
+        {error, _} = Error ->
+            Error
     end.
 
 %% The rest of the batch is compiled with the file at `Path` as it was where code depends on
