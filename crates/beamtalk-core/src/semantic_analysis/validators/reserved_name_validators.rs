@@ -85,10 +85,11 @@ pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut V
                 check_declared_name(&param.name, "parameter", diagnostics);
             }
         }
-        for method in &protocol.provided_methods {
-            for param in &method.parameters {
-                check_declared_name(&param.name, "parameter", diagnostics);
-            }
+    }
+    // A provided method that a class here uses is checked above, in its copy.
+    for method in module.unused_protocol_provided_methods() {
+        for param in &method.parameters {
+            check_declared_name(&param.name, "parameter", diagnostics);
         }
     }
 
@@ -346,6 +347,10 @@ mod tests {
                 "Protocol define: P\n  m => 1\n  n: false => 1\n",
                 "`false` cannot be the name of a parameter",
             ),
+            (
+                "Protocol define: P\n  m => 1\n  n: false => 1\n\nObject subclass: K\n  uses: P\n",
+                "`false` cannot be the name of a parameter",
+            ),
         ] {
             let module = parse_bt(source);
             let messages: Vec<String> = crate::semantic_analysis::analyse(&module)
@@ -353,6 +358,8 @@ mod tests {
                 .diagnostics
                 .iter()
                 .map(|d| d.message.to_string())
+                // The last case needs both in one source to be checked at once.
+                .filter(|m| !m.starts_with("A class and a protocol cannot be in the same file"))
                 .collect();
             assert_eq!(messages, [message], "{source}");
         }
