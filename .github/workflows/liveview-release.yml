@@ -118,6 +118,11 @@ on:
         required: false
         type: string
         default: ''
+      agent_files:
+        description: 'Artifact of this run with the output of `just liveview-agent-files`, for the agent. Empty: built without one'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   # Keyed by tag/commit too: two release.yml runs from one branch must not
@@ -226,12 +231,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-
 
+      # What the IDE runs an agent with (ADR 0169, BT-7277). Without it, e.g. in a run by
+      # hand, the IDE is built without an agent and says so.
+      - name: Download the agent files
+        if: inputs.agent_files != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.agent_files }}
+          path: agent-files
+
       # Same recipe devs run locally (BT-2513) — single definition of the
       # release build. Produces dist-liveview/ at the repo root.
       - name: Build release
         env:
           # mix.exs embeds `<VERSION>-<channel>+<sha>` when set (BT-5767).
           BEAMTALK_BUILD_CHANNEL: ${{ inputs.channel }}
+          BEAMTALK_AGENT_FILES: ${{ inputs.agent_files && format('{0}/agent-files', github.workspace) || '' }}
         run: just dist-liveview
 
       # Boot the ERTS-embedded release without binding a socket — proves the
@@ -261,6 +276,9 @@ jobs:
             echo "::error::the release embeds version '${vsn}', expected '${want}'"
             exit 1
           fi
+
+      - name: Smoke test (serves, and starts the agent's runtime)
+        run: scripts/ci/liveview-server-smoke.sh dist-liveview
 
       - name: Package archive
         id: package

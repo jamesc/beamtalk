@@ -258,27 +258,37 @@ jobs:
           gh release upload "${TAG}" dist-installer/install.sh dist-installer/install.sh.sha256 --clobber
 
   # ─── Full distribution (Linux x86_64, macOS x86_64, macOS ARM64) ───────
-  # One matrix job for the three Unix targets (BT-6343). They differ only in the
-  # fields of the `include` rows; Windows stays separate (different shell, cache
-  # paths and packaging). Checksum, package and upload run once per target.
-  unix:
-    name: unix (${{ matrix.target }})
+  # The steps are in release-unix.yml, once for all three (BT-6343). Linux is a job of
+  # its own because the IDE archives and the desktop app wait for it: it also builds the
+  # files with which the IDE runs an agent (BT-7277), and those two runners have no
+  # Rust. Windows stays separate (different shell, cache paths and packaging).
+  linux:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # gh release upload
-    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout }}
+    uses: ./.github/workflows/release-unix.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      version: ${{ needs.prepare.outputs.version }}
+      target: linux-x86_64
+      runner: ubuntu-24.04
+      timeout: 30
+      cache_arch: ''
+      build: just dist
+      agent_files: liveview-agent-files
+
+  macos:
+    name: macos (${{ matrix.target }})
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    permissions:
+      contents: write # gh release upload
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: linux-x86_64
-            runner: ubuntu-24.04
-            timeout: 30
-            cache_arch: ''
-            build: just dist
           - target: macos-x86_64
             runner: macos-15-intel
             # The Intel runner is the slowest, and a release build always misses the
@@ -291,73 +301,20 @@ jobs:
             # 24-54 min).
             timeout: 80
             cache_arch: 'x86_64-'
-            build: just install dist
           - target: macos-arm64
             runner: macos-15
             timeout: 30
             cache_arch: 'arm64-'
-            build: just install dist
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Set up Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache: 'false'
-
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-${{ matrix.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          # Restores edge.yml's entry. A tag's cache is readable by no other tag, so
-          # this never saves.
-          shared-key: dist
-          save-if: 'false'
-
-      - name: Build distribution
-        run: ${{ matrix.build }}
-
-      # `--no-deps`: `test-install` lists build-release, build-stdlib and build-corpus as
-      # dependencies, so a plain `just test-install` ran the whole build a second time
-      # after the step above (5.5 + 2.8 min of cargo and a stdlib build on the cold macOS
-      # Intel run, BT-6353). The step above already built exactly those; this installs
-      # that build into a temp prefix and runs every smoke check on it.
-      - name: Smoke test
-        run: just --no-deps test-install
-
-      - name: Package tarball
-        id: package
-        run: scripts/ci/package-release.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.target }}"
-
-      - name: Upload release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
-        run: gh release upload "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" --clobber
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: beamtalk-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
-          path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
-          retention-days: 7
+    uses: ./.github/workflows/release-unix.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      version: ${{ needs.prepare.outputs.version }}
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
+      timeout: ${{ matrix.timeout }}
+      cache_arch: ${{ matrix.cache_arch }}
+      build: just install dist
 
   # ─── Full distribution (Windows x86_64) ────────────────────────────────
   windows-x86_64:
@@ -463,8 +420,8 @@ jobs:
   # archives. Independent of the core bundle above; the Elixir/Phoenix
   # toolchain is never added to it.
   liveview-ide:
-    needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    needs: [prepare, linux]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.linux.result == 'success' }}
     permissions:
       contents: write # attach the archives
     uses: ./.github/workflows/liveview-release.yml
@@ -472,6 +429,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       attach: true
       tag: ${{ needs.prepare.outputs.tag }}
+      agent_files: liveview-agent-files
 
   # ─── LiveView IDE image: push rc-<sha> (liveview-docker.yml) ────────────
   # Its `image` output (pinned by digest) is the payload's `ide_image`.
@@ -493,8 +451,8 @@ jobs:
   # optional: without them the macOS legs build unsigned, un-notarized
   # installers instead of failing.
   desktop-app:
-    needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    needs: [prepare, linux]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.linux.result == 'success' }}
     permissions:
       contents: write # attach the installers
     uses: ./.github/workflows/desktop-release.yml
@@ -502,6 +460,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       attach: true
       tag: ${{ needs.prepare.outputs.tag }}
+      agent_files: liveview-agent-files
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -521,10 +480,10 @@ jobs:
   # accepts `beamtalk-artifact` (BT-5303), and ADR 0154 § 3 drops the old type
   # with this switch.
   notify-uat:
-    needs: [prepare, installer, unix, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
+    needs: [prepare, installer, linux, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' && needs.installer.result == 'success'
-      && needs.unix.result == 'success' && needs.windows-x86_64.result == 'success' }}
+      && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows-x86_64.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -577,7 +536,7 @@ jobs:
   # unless every job of a release succeeded. `otp-window` is not in the list: it is
   # skipped when the window is green already, and `prepare` does not run when it failed.
   release-complete:
-    needs: [prepare, installer, unix, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
+    needs: [prepare, installer, linux, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
