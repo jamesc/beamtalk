@@ -829,6 +829,13 @@ multi_site_same_owner_collapses_to_one_check_test_() ->
                 ?assertEqual(
                     [<<"refresh:">>, <<"refreshTwice:">>],
                     lists:usort(SiteMethods)
+                ),
+                ?assertEqual(
+                    [false],
+                    lists:usort([
+                        maps:get(class_side, S)
+                     || F <- Findings, S <- maps:get(sites, F)
+                    ])
                 )
             end)
         ]}}.

@@ -50,6 +50,7 @@ impl TypeChecker {
             env,
         );
         self.mark_run_once_blocks(Some(receiver), selector, arguments);
+        self.note_loop_condition(receiver, selector, arguments);
         let receiver_ty = self.infer_send_receiver(receiver, hierarchy, env, in_abstract_method);
         let ty = self.infer_message_send_with_receiver_ty(
             receiver,
@@ -119,14 +120,15 @@ impl TypeChecker {
             .is_some_and(|class| class == WellKnownClass::Pid.as_str());
         if to_a_pid {
             // What `Pid` understands doesn't matter here, also not by name.
-            let name = arguments.first().map(Expression::span);
+            let name = crate::actor_send_forms::message_name_argument(&selector.name())
+                .and_then(|index| arguments.get(index))
+                .map(Expression::span);
             let mut index = 0;
             self.diagnostics.retain(|diagnostic| {
                 index += 1;
                 let about_the_message = diagnostic.span == span
                     || (diagnostic.category == Some(DiagnosticCategory::Dnu)
-                        && Some(diagnostic.span) == name
-                        && crate::actor_send_forms::takes_a_message_name(&selector.name()));
+                        && Some(diagnostic.span) == name);
                 index <= checked_before || !about_the_message
             });
             self.diagnostics.push(
@@ -146,7 +148,8 @@ impl TypeChecker {
     /// doesn't know it (ADR 0172 §2).
     ///
     /// Only the name is checked, not the number of arguments, and not whether
-    /// the method is internal to another package.
+    /// the method is internal to another package. The arguments of the method in
+    /// `watch:then:` are known, so [`Self::check_watch_method`] checks them.
     pub(in crate::semantic_analysis::type_checker) fn check_named_message(
         &mut self,
         receiver: &Expression,
@@ -156,12 +159,13 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         env: &TypeEnv,
     ) {
-        if !crate::actor_send_forms::takes_a_message_name(&selector.name())
-            || Self::is_class_method_self_or_super(receiver, env)
-        {
+        let Some(index) = crate::actor_send_forms::message_name_argument(&selector.name()) else {
+            return;
+        };
+        if Self::is_class_method_self_or_super(receiver, env) {
             return;
         }
-        let Some(Expression::Literal(Literal::Symbol(name), span)) = arguments.first() else {
+        let Some(Expression::Literal(Literal::Symbol(name), span)) = arguments.get(index) else {
             return;
         };
         // A value typed `Class` or `Metaclass` stands for some class, whose own
@@ -172,6 +176,76 @@ impl TypeChecker {
         {
             self.check_instance_selector(receiver_ty, class, name, *span, hierarchy);
         }
+    }
+
+    /// The method that `self watch: job then: #ended:reason:` names gets the
+    /// actor and an `ExitReason` (ADR 0172 §3), so its parameters are checked as
+    /// for a send of `self ended: job reason: anExitReason`.
+    ///
+    /// Runs after the arguments are inferred. An unknown name has its hint from
+    /// [`Self::check_named_message`].
+    pub(in crate::semantic_analysis::type_checker) fn check_watch_method(
+        &mut self,
+        receiver: &Expression,
+        receiver_ty: &InferredType,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) {
+        let (Some((name, span)), Some(class), false) = (
+            crate::actor_send_forms::message_named_to_self(receiver, selector, arguments),
+            receiver_ty.as_known(),
+            env.in_class_method,
+        ) else {
+            return;
+        };
+        if !hierarchy.is_actor_subclass(class) || !hierarchy.resolves_selector(class, name) {
+            return;
+        }
+        let takes = name.matches(':').count();
+        if takes != 2 {
+            self.diagnostics.push(
+                Diagnostic::warning(
+                    format!(
+                        "`{name}` takes {takes} argument{}, but the message comes with 2: the \
+                         actor that ended and an ExitReason",
+                        if takes == 1 { "" } else { "s" }
+                    ),
+                    span,
+                )
+                .with_category(DiagnosticCategory::Type)
+                .with_hint("Name a method that takes both, such as `#ended:reason:`"),
+            );
+            return;
+        }
+        // What isn't an actor, `nil` too, has its hint from the parameter of
+        // `watch:then:`.
+        let watched = arguments
+            .first()
+            .and_then(|actor| self.type_map.get(actor.span()))
+            .map(|ty| Self::non_nil_type(ty, &self.cx(hierarchy)))
+            .filter(|ty| {
+                ty.as_known()
+                    .is_none_or(|class| hierarchy.is_actor_subclass(class))
+            })
+            .unwrap_or(InferredType::Dynamic(super::super::DynamicReason::Unknown));
+        self.check_argument_types_with_known_remote(
+            class,
+            name,
+            &[
+                watched,
+                InferredType::known(WellKnownClass::ExitReason.as_str()),
+            ],
+            span,
+            hierarchy,
+            false,
+            None,
+            None,
+            &[],
+            None,
+            true,
+        );
     }
 
     /// Whether a send to `receiver` is a message sent later (ADR 0172 §2): the

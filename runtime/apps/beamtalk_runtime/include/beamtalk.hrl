@@ -210,10 +210,13 @@
 %% @doc ADR 0172 §7: process-dictionary key of the table of what an actor waits
 %% for, `Ref => {Selector, Args}` (`beamtalk_actor_waits`), and the tag of the
 %% message `{?BT_LATER_TAG, Ref, Selector}` of `(self after: ms) selector`.
+%% `{?BT_ENDED_TAG, Selector}` stands in place of `'DOWN'` in the notice of
+%% `self watch: actor then: selector`, by the `tag` option of `erlang:monitor/3`.
 %% Shared with `beamtalk_actor_redaction`, which redacts the arguments of a
 %% secret selector's entry in a crash report.
 -define(BT_WAITS_KEY, '$bt_waits').
 -define(BT_LATER_TAG, '$bt_later').
+-define(BT_ENDED_TAG, '$bt_ended').
 
 %% @doc What a view, a log or a printed text shows in place of a secret
 %% (`beamtalk_actor_redaction`, `beamtalk_value_redaction`).

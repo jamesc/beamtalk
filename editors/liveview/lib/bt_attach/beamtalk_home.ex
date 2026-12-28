@@ -59,6 +59,19 @@ defmodule BtAttach.BeamtalkHome do
     end
   end
 
+  @doc "The id and the directory of the workspace `node` runs, when it is on this machine."
+  @spec dir_of(node(), String.t() | nil) :: {:ok, String.t(), String.t()} | :error
+  def dir_of(node, workspaces \\ workspaces_dir()) do
+    with "beamtalk_workspace_" <> id <- node |> Atom.to_string() |> String.split("@") |> hd(),
+         true <- is_binary(workspaces),
+         dir = Path.join(workspaces, id),
+         true <- File.regular?(Path.join(dir, "metadata.json")) do
+      {:ok, id, dir}
+    else
+      _ -> :error
+    end
+  end
+
   @doc """
   Resolve the attach settings for workspace `id`: `{:ok, node_name,
   cookie_file}`, or `{:error, message}` when the workspace is not there /

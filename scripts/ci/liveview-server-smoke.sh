@@ -86,7 +86,8 @@ if [ ! -s "$port_file" ]; then
 fi
 
 port=$(tr -d '[:space:]' <"$port_file")
-status=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/")
+# -L: `/` only leads to `/next` (BT-7339), and that page is what has to answer.
+status=$(curl -sL -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/")
 
 grep -q "LiveView IDE → beamtalk_workspace_${ws_id}@localhost" "$log" || {
     echo "❌ bin/server did not resolve the workspace node:" >&2
@@ -100,7 +101,7 @@ grep -q "generated an ephemeral one" "$log" || {
 }
 
 case "$status" in
-2?? | 3??)
+2??)
     echo "✅ bin/server ${ws_id} served HTTP ${status} on port ${port}"
     ;;
 *)
@@ -125,7 +126,7 @@ if [ "$said" != "$expected" ]; then
     exit 1
 fi
 echo "✅ The agent is off by default; asked for, its runtime in the front: $said"
-curl -sf -o /dev/null "http://127.0.0.1:${port}/" || {
+curl -sfL -o /dev/null "http://127.0.0.1:${port}/" || {
     echo "❌ The front no longer answers after that" >&2
     exit 1
 }

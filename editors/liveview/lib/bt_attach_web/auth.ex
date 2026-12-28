@@ -21,7 +21,7 @@ defmodule BtAttachWeb.Auth do
       re-validates on **every (re)connect**, and (when connected) schedules a
       **re-validation timer** that tears the socket down once the session passes
       its TTL — a mounted LiveView must not outlive its authorization.
-    * `log_in/2` / `log_out/1` — mint / clear the session.
+    * `log_in/3` / `log_out/1` — mint / clear the session.
 
   ## Session lifecycle (ADR 0091 Decision 1)
 
@@ -56,7 +56,9 @@ defmodule BtAttachWeb.Auth do
   require Logger
 
   import Plug.Conn
-  import Phoenix.Controller, only: [redirect: 2]
+  import Phoenix.Controller, only: [html: 2, redirect: 2]
+
+  alias BtAttachWeb.OidcHandshake
 
   @session_key "bt_user"
   @logged_in_at_key "bt_logged_in_at"
@@ -135,7 +137,7 @@ defmodule BtAttachWeb.Auth do
 
       oidc_enabled?() ->
         conn
-        |> maybe_store_return_to()
+        |> OidcHandshake.put_return_to()
         |> redirect(to: ~p"/oidc/auth")
         |> halt()
 
@@ -189,12 +191,6 @@ defmodule BtAttachWeb.Auth do
       {:ok, :owner}
     end
   end
-
-  defp maybe_store_return_to(%{method: "GET", request_path: path} = conn) do
-    put_session(conn, :user_return_to, path)
-  end
-
-  defp maybe_store_return_to(conn), do: conn
 
   # ── LiveView on_mount ─────────────────────────────────────────────────────────
 
@@ -315,9 +311,15 @@ defmodule BtAttachWeb.Auth do
   fixation, then writes the claims + a login timestamp (for TTL). The claims map
   is the verified OIDC identity (`"sub"`, `"email"`, the groups claim, …) —
   consumed by RBAC (BT-2421). No URL token is ever minted.
+
+  Answers with a page that goes on to `return_to`, not with a redirect (BT-7339).
+  The browser came from the identity provider, another site, and to it every
+  redirect from here still belongs to that visit: it would leave out the `Strict`
+  session cookie set here, so the IDE would send the person to sign in again, and
+  round and round. A page of our own starts a visit of our own.
   """
-  def log_in(conn, claims) when is_map(claims) do
-    return_to = get_session(conn, :user_return_to)
+  def log_in(conn, claims, return_to) when is_map(claims) do
+    target = Plug.HTML.html_escape(return_to)
 
     conn
     |> renew_session()
@@ -325,7 +327,17 @@ defmodule BtAttachWeb.Auth do
     |> put_session(@logged_in_at_key, now())
     |> put_live_socket_id()
     |> assign(:current_user, claims)
-    |> redirect(to: return_to || ~p"/")
+    |> html("""
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="refresh" content="0;url=#{target}" />
+        <title>Beamtalk</title>
+      </head>
+      <body><a href="#{target}">Go on to the IDE</a></body>
+    </html>
+    """)
   end
 
   @doc """

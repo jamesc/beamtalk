@@ -6,10 +6,11 @@
 //! [`TypeChecker::condition_facts`] is the one recursive function behind every
 //! consumer of control-flow narrowing: the arms of `ifTrue:` / `ifFalse:` /
 //! `ifTrue:ifFalse:`, the lazy block of `and:` / `or:`, the body of
-//! `[cond] whileTrue:` / `whileFalse:` ([`TypeChecker::loop_body_facts`],
-//! BT-4713), and post-guard (early-return) narrowing. For a condition it
-//! answers a [`CondFacts`]: the [`Facts`] (variable → narrowed type) that
-//! hold when the condition is true, and those that hold when it is false.
+//! `[cond] whileTrue:` / `whileFalse:` and the statement after such a loop
+//! ([`TypeChecker::loop_condition_facts`], BT-4713, BT-7336), and post-guard
+//! (early-return) narrowing. For a condition it answers a [`CondFacts`]: the
+//! [`Facts`] (variable → narrowed type) that hold when the condition is true,
+//! and those that hold when it is false.
 //!
 //! * A single test (`isNil`, `notNil`, `isKindOf:`, …) is one entry of the
 //!   [`super::rules::RULES`] table, refined against the live type.
@@ -26,10 +27,10 @@
 //!   condition's facts until it, or a variable in them, is written (BT-4714).
 //!
 //! New connectives extend `condition_facts` with one more case
-//! that builds a [`CondFacts`]; a new consumer calls it as `loop_body_facts`
-//! does.
+//! that builds a [`CondFacts`]; a new consumer calls it as
+//! `loop_condition_facts` does.
 
-use crate::ast::{Expression, sole_body_expr};
+use crate::ast::{Block, Expression, MessageSelector, WellKnownSelector, sole_body_expr};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::Span;
 
@@ -96,6 +97,21 @@ impl Facts {
             Writes::Keys(keys) => self.0.retain(|(key, _)| !keys.contains(key)),
             Writes::Unknown => self.0.clear(),
         }
+    }
+
+    /// Narrow `env` by every fact. How long the narrowing lasts is the
+    /// caller's choice of environment (see [`RefinementLayer`]).
+    pub(crate) fn push_onto(&self, env: &mut TypeEnv) {
+        for (key, ty) in self.iter() {
+            env.push_refinement(RefinementLayer::new(key.clone(), ty.clone()));
+        }
+    }
+
+    /// Forget the facts about locals that `env` does not know: they are
+    /// local to the condition block that was read.
+    pub(crate) fn drop_unbound_locals(&mut self, env: &TypeEnv) {
+        self.0
+            .retain(|(key, _)| !matches!(key, EnvKey::Local(_)) || env.get(key).is_some());
     }
 
     /// Whether `key` is one of the narrowed variables.
@@ -214,6 +230,15 @@ impl FactsCtx {
     pub(crate) fn post_guard() -> Self {
         Self {
             post_guard: true,
+            hint_span: None,
+        }
+    }
+
+    /// Facts for the body of a loop. A `whileTrue:` condition has never
+    /// reported the "can never be true" hint.
+    pub(crate) fn loop_body() -> Self {
+        Self {
+            post_guard: false,
             hint_span: None,
         }
     }
@@ -369,9 +394,7 @@ impl TypeChecker {
         let mut right = match single_expression_block_body(rhs) {
             Some(body) => {
                 let mut rhs_env = env.child();
-                for (key, ty) in assumed.iter() {
-                    rhs_env.push_refinement(RefinementLayer::new(key.clone(), ty.clone()));
-                }
+                assumed.push_onto(&mut rhs_env);
                 self.condition_facts(body, &rhs_env, hierarchy, ctx.nested())
             }
             None => CondFacts::default(),
@@ -410,50 +433,72 @@ impl TypeChecker {
         }
     }
 
-    /// BT-4713: the facts the body of `[cond] whileTrue: [body]` (or
-    /// `whileFalse:`) may assume on entry — `cond`'s last expression's true
-    /// (false) facts. `None` when the send is not such a loop or nothing is
-    /// proved.
+    /// What the condition of a loop proves when it `answered` true or false
+    /// (BT-4713, BT-7336): the body starts with one answer, the statement
+    /// after the loop with the other. `env` must hold the types the condition
+    /// was evaluated with; for the body that is the loop-head join, which is
+    /// why a variable the loop writes may be narrowed too.
     ///
-    /// The condition is re-evaluated before every iteration, so the facts hold
-    /// at the start of each pass; they are kept only for bindings the body
-    /// never assigns. `self.<field>` facts are not applied (see below).
-    pub(in crate::semantic_analysis::type_checker) fn loop_body_facts(
+    /// `self.<field>` facts are kept (BT-4788): the condition's last
+    /// expression ran immediately before, and `condition_facts` drops them
+    /// itself when that expression may write a field after the test.
+    pub(in crate::semantic_analysis::type_checker) fn loop_condition_facts(
         &mut self,
-        receiver: &Expression,
-        selector: &crate::ast::MessageSelector,
-        arguments: &[Expression],
+        condition: &Expression,
+        answered: bool,
+        ctx: FactsCtx,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        span: Span,
-    ) -> Option<Facts> {
-        use crate::ast::WellKnownSelector;
-        let on_true = match selector.well_known() {
+    ) -> Facts {
+        let facts = self.condition_facts(condition, env, hierarchy, ctx);
+        if answered {
+            facts.when_true
+        } else {
+            facts.when_false
+        }
+    }
+}
+
+/// The condition of `[…. condition] whileTrue: [body]` / `whileFalse:`, and
+/// the answer under which the body runs (BT-7336).
+///
+/// The condition block's last expression is evaluated right before every run
+/// of the body, and right before the statement after the loop: nothing but a
+/// `^` or an error ends a loop otherwise, and neither reaches that statement.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LoopCondition<'a> {
+    /// The condition block's last expression.
+    pub(crate) expression: &'a Expression,
+    /// The loop's body.
+    pub(crate) body: &'a Block,
+    /// The answer the body runs under: `true` for `whileTrue:`.
+    pub(crate) runs_on: bool,
+}
+
+impl<'a> LoopCondition<'a> {
+    /// The condition of the send, when it is such a loop over two block
+    /// literals; anything else is not read.
+    pub(crate) fn of(
+        receiver: &'a Expression,
+        selector: &MessageSelector,
+        arguments: &'a [Expression],
+    ) -> Option<Self> {
+        let runs_on = match selector.well_known() {
             Some(WellKnownSelector::WhileTrue) => true,
             Some(WellKnownSelector::WhileFalse) => false,
             _ => return None,
         };
-        let [body] = arguments else {
+        let (Expression::Block(condition), [Expression::Block(body)]) = (receiver, arguments)
+        else {
             return None;
         };
-        let Expression::Block(cond_block) = receiver else {
-            return None;
-        };
-        if !cond_block.parameters.is_empty() {
+        if !condition.parameters.is_empty() {
             return None;
         }
-        let last = statement_expression(&cond_block.body.last()?.expression);
-        let facts = self.condition_facts(last, env, hierarchy, FactsCtx::arm(span).nested());
-        let mut facts = if on_true {
-            facts.when_true
-        } else {
-            facts.when_false
-        };
-        facts.forget_written(&expr_writes(body));
-        // `self.<field>` facts are kept (BT-4788): the condition's last
-        // expression ran immediately before the body, so they hold at its
-        // first statement, and a write to the field inside the body drops
-        // them for the statements after it, as in any branch arm.
-        (!facts.is_empty()).then_some(facts)
+        Some(Self {
+            expression: statement_expression(&condition.body.last()?.expression),
+            body,
+            runs_on,
+        })
     }
 }

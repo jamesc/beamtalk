@@ -1031,7 +1031,7 @@ Actor(InlineCounter, 0.520.0)
 10
 ```
 
-This is a live edit, not a way to extend a class from another file. A stdlib class is read-only in the workspace, and a class with no stored source (a dependency class, or one made with `ClassBuilder`) fails with "Class source not available". In a `.bt` file, `Foo >> sel => ...` is valid only in the file that defines `Foo`, where it is folded into the class. In any other file it is a compile error, reported by `build`, `check`, `lint`, MCP `lint`, the LSP and `Workspace load:` (ADR 0152).
+This is a live edit, not a way to extend a class from another file. It works for a class of your project and for a class of a [dependency](beamtalk-packages.md#changing-a-class-of-a-dependency), whose change is never written to a file. A stdlib class is read-only in the workspace, and a class whose source is not known (one made with `ClassBuilder`) fails with "Class source not available". In a `.bt` file, `Foo >> sel => ...` is valid only in the file that defines `Foo`, where it is folded into the class. In any other file it is a compile error, reported by `build`, `check`, `lint`, MCP `lint`, the LSP and `Workspace load:` (ADR 0152).
 
 ### Hot Reload
 
@@ -1480,7 +1480,9 @@ If there is none, a release or a nightly asks once and downloads the archive of 
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 
-**Current capabilities (Cockpit UI):**
+The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* at the top goes there. It gets bug fixes only and is to be removed later.
+
+**Capabilities of the cockpit at `/classic`:**
 
 - **Tabbed IDE shell** — Cockpit layout with Workspace/Transcript/Changes dock, docked Inspector, method editor, and tweaks panel. CSS-variable theming (theme/accent/syntax-highlight/density/fonts). All panel dividers are draggable (vertical and horizontal) with min-size clamps and `localStorage` persistence
 - **Workspace pane** — expression evaluation (doIt/printIt/inspectIt) with display-formatted results, same surface-shared rules as CLI / REPL / MCP
@@ -1494,6 +1496,7 @@ If there is none, a release or a nightly asks once and downloads the archive of 
 - **Git panel** — post-flush VCS surface (ADR 0082 Amendment 1): working-tree status (branch/upstream/ahead/behind + per-file state), per-file unified diff, commit log, stage/unstage, commit, and revert file. Shell-out to system `git` (not a libgit2 NIF) so hooks/signing/credentials/config apply. Read ops are Observer-visible; mutating ops are Owner-gated via Facade RBAC. Status and log loads run off-socket via `start_async` so the panel never blocks other socket events while git runs; with autoflush off, saves skip the git refresh since the working tree is unchanged. Cockpit surface-specific — CLI/terminal users use `git` directly
 - **System Browser backend** — browse ops (`browse-classes`, `browse-protocols`, `browse-method-source`, `browse-class-definition`, `browse-native-source`, `browse-native-modules`, `browse-type-aliases`, `browse-alias-source`, `browse-categories`) through `beamtalk_repl_ops` — pure reflection, Observer-grantable `:read` capability (ADR 0096)
 - **Per-tab session isolation** — each browser tab gets its own workspace-supervised session via a per-tab `sessionStorage` token; bindings and loaded classes persist across evals
+- **Kept drafts** — what you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page
 - **Session resume** — reconnecting tabs (LiveView reconnect, page reload) resume their existing session within a grace window instead of starting fresh
 - **Logout and session revocation** — when an auth gate (OIDC / dev-auth) is active the top bar shows a "Log out" button. Logging out revokes the session server-side, so a copied cookie stops working immediately (revocations are ETS-tracked and swept after the session TTL)
 - **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error

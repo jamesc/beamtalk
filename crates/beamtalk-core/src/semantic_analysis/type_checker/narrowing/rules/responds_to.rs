@@ -10,7 +10,7 @@
 use crate::ast::{Expression, Literal, WellKnownSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType};
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::NarrowingInfo;
 use super::NarrowingRule;
 
@@ -29,7 +29,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     if selector.well_known() != Some(WellKnownSelector::RespondsTo) {
         return None;
     }
-    let var_name = extract_variable_name(inner_recv)?;
+    let var_name = tested_variable(inner_recv)?;
     // Extract the selector name from a symbol literal argument (#selector)
     let Some(Expression::Literal(Literal::Symbol(sel_name), _)) = arguments.first() else {
         return None;

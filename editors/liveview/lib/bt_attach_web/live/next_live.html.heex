@@ -18,7 +18,7 @@
       {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
-    <a class="link old" href={~p"/"}>Old screen</a>
+    <a class="link old" href={~p"/classic"}>Old screen</a>
     <.logout current_user={assigns[:current_user]} class="link" />
     <button
       type="button"
@@ -75,23 +75,25 @@
             {label}
           </button>
         </div>
-        <.link patch={Paths.tests()} class="link end" aria-current={@place == :tests && "page"}>
-          Tests
-        </.link>
+        <span class="end">
+          <button
+            :if={@role == :owner and @attached}
+            type="button"
+            class="link"
+            phx-click="structure"
+            phx-value-what="new-class"
+          >
+            New class
+          </button>
+          <.link patch={Paths.tests()} class="link" aria-current={@place == :tests && "page"}>
+            Tests
+          </.link>
+        </span>
       </div>
-      <button
-        :if={@role == :owner and @attached}
-        type="button"
-        class="link pad"
-        phx-click="structure"
-        phx-value-what="new-class"
-      >
-        New class
-      </button>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
       <div
-        :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups)}
-        class="group"
+        :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups, @others)}
+        class={["group", group.key in Code.runtime_groups() && "below"]}
       >
         <h2 class="head">
           <span :if={group.key == "found"}>{group.title}</span>
@@ -108,13 +110,25 @@
         </h2>
         <.link
           :for={row <- group.rows}
-          patch={Paths.class(row.name)}
-          class={["item", row.name == shown_class(assigns) && "on"]}
+          patch={row.to}
+          class={["item", row.to == shown_row(assigns) && "on"]}
           style={"--d:#{row.depth}"}
         >
-          {row.name}
+          {row.name} <span :if={row.note} class="note">{row.note}</span>
         </.link>
-        <p :if={group.key == "found" and group.rows == []} class="mute pad">No class matches.</p>
+        <p :if={group.key == "found" and group.rows == [] and group.error == nil} class="mute pad">
+          Nothing matches.
+        </p>
+        <p
+          :if={
+            group.key in ["aliases", "modules"] and group.open and group.rows == [] and
+              group.error == nil
+          }
+          class="mute pad"
+        >
+          None.
+        </p>
+        <p :if={group.open and group[:error]} class="trouble" role="alert">{group.error}</p>
       </div>
     </nav>
 
@@ -170,7 +184,7 @@
         <section
           :if={
             @view == :code and @place != :tests and @page == nil and @uses == nil and
-              @erlang == nil and @attached
+              @erlang == nil and @alias == nil and @attached
           }
           class="empty"
         >
@@ -317,6 +331,34 @@
             </div>
           </div>
 
+          <div :if={@page.protocol?} class="sec">
+            <h2>Conforming classes</h2>
+            <p :if={match?({:error, _}, @page.conforming)} class="trouble" role="alert">
+              {elem(@page.conforming, 1)}
+            </p>
+            <div :if={match?({:ok, _}, @page.conforming)}>
+              <% {first, more} = Enum.split(elem(@page.conforming, 1), 30) %>
+              <div class="flow">
+                <.link :for={class <- first} patch={Paths.class(class)} class="sel mono">
+                  {class}
+                </.link>
+                <span :if={first == []} class="sel mute">No class does.</span>
+              </div>
+              <details
+                :if={more != []}
+                id="conforming"
+                phx-mounted={JS.ignore_attributes(["open"])}
+              >
+                <summary>{length(more)} more</summary>
+                <div class="flow">
+                  <.link :for={class <- more} patch={Paths.class(class)} class="sel mono">
+                    {class}
+                  </.link>
+                </div>
+              </details>
+            </div>
+          </div>
+
           <.trouble :if={@method && not Code.listed?(@page, @method)}>
             {@page.name} has no method {@method.selector}. It may have been removed or renamed.
           </.trouble>
@@ -367,6 +409,7 @@
                 note={Code.note(@edit_note, @method)}
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
+                behind={Changes.about(@findings, @method)}
                 owner={@role == :owner}
                 try={work?(@attached, @role)}
                 rows={@rows}
@@ -385,15 +428,49 @@
 
         <Tests.page :if={@place == :tests and @attached} state={assigns} />
 
-        <%!-- ── Code: the Erlang file behind a class ─────────────────── --%>
+        <%!-- ── Code: a type alias ───────────────────────────────────── --%>
+        <section :if={@view == :code and @alias}>
+          <h1 class="mono">{@alias.name}</h1>
+          <.trouble :if={@alias.error}>{@alias.error}</.trouble>
+          <div :for={a <- @alias.declared}>
+            <p class="mute">
+              Type alias{case a.origin do
+                "project" -> nil
+                "dependency" -> " of #{a.package || "a dependency"}"
+                _ -> " of the standard library"
+              end}
+            </p>
+            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} />
+            <div class="open">
+              <.code lines={a.lines} label={"Definition of #{@alias.name}"} />
+            </div>
+            <details
+              :if={a.file}
+              id={"alias-file-#{@alias.name}-#{a.package}"}
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="def"
+            >
+              <summary>Its file, <span class="mono">{a.path}</span></summary>
+              <.code lines={a.file} label={"Source of #{a.path}"} />
+            </details>
+            <p :if={a.file == nil and a.path} class="mute small mono path">{a.path}</p>
+          </div>
+        </section>
+
+        <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>
         <section :if={@view == :code and @erlang}>
-          <nav class="crumbs" aria-label="The class">
+          <nav :if={@erlang.class} class="crumbs" aria-label="The class">
             <.link patch={Paths.class(@erlang.class)} class="link mono">{@erlang.class}</.link>
             <span class="mute" aria-hidden="true">/</span>
           </nav>
           <h1 :if={@erlang.module} class="mono">{@erlang.module}</h1>
           <p :if={@erlang.path} class="mute small mono path">{@erlang.path}</p>
           <.trouble :if={@erlang.error}>{@erlang.error}</.trouble>
+          <div :if={@erlang.callers != [] or @erlang.callers_error} class="own">
+            <h2 class="part">Called from</h2>
+            <.trouble :if={@erlang.callers_error}>{@erlang.callers_error}</.trouble>
+            <.by_class sites={@erlang.callers} />
+          </div>
           <p :if={@erlang.lines == nil and @erlang.error == nil} class="mute">
             This module came without its source.
           </p>
@@ -408,7 +485,7 @@
         <%!-- ── Code: everything with one name ───────────────────────── --%>
         <section :if={@view == :code and @uses}>
           <h1 class="mono">{@uses.selector}</h1>
-          <p class="mute">
+          <p :if={@uses.implementors_error == nil and @uses.senders_error == nil} class="mute">
             {Changes.count(length(@uses.implementors), "method")} with this name, sent from {Changes.count(
               length(@uses.senders),
               "method"
@@ -422,7 +499,8 @@
               class="sel mono"
             >{site.class}{if site.side == "class", do: " class"}</.link>
           </div>
-          <p :if={@uses.implementors == []} class="mute">
+          <.trouble :if={@uses.implementors_error}>{@uses.implementors_error}</.trouble>
+          <p :if={@uses.implementors == [] and @uses.implementors_error == nil} class="mute">
             Nothing here has a method with this name.
           </p>
           <div class="part-row">
@@ -436,17 +514,10 @@
               event="filter_uses"
             />
           </div>
-          <div :for={{class, sites} <- Code.grouped_senders(@uses, @uses_filter)} class="sec">
-            <h3><.link patch={Paths.class(class)} class="link mono">{class}</.link></h3>
-            <div class="flow">
-              <.link
-                :for={site <- sites}
-                patch={Paths.method(site.class, site.side, site.selector)}
-                class="sel mono"
-              >{if site.side == "class", do: "class "}{site.selector}</.link>
-            </div>
-          </div>
-          <p :if={Code.grouped_senders(@uses, @uses_filter) == []} class="mute">
+          <% senders = Code.filtered_senders(@uses, @uses_filter) %>
+          <.by_class sites={senders} />
+          <.trouble :if={@uses.senders_error}>{@uses.senders_error}</.trouble>
+          <p :if={senders == [] and @uses.senders_error == nil} class="mute">
             {if @uses.senders == [], do: "Nothing sends it by name.", else: "No class matches."}
           </p>
         </section>
@@ -538,10 +609,16 @@
             <p>{@stopping}</p>
           </.ask>
           <div :if={@object.about.doc} class="doc mute">{@object.about.doc}</div>
-          <p :if={actor = Objects.running(@actors, @object.term)} class="does">
-            <.actor_state actor={actor} />
-            <span :if={actor.doing} class="mute">in <span class="mono">{actor.doing}</span></span>
-            <span :if={@object.about.supervisor} class="mute">{@object.about.supervisor}</span>
+          <% actor = Objects.running(@actors, @object.term) %>
+          <p :if={actor || @object.numbers != []} class="does">
+            <.actor_state :if={actor} actor={actor} />
+            <span :if={actor && actor.doing} class="mute">
+              in <span class="mono">{actor.doing}</span>
+            </span>
+            <span :if={actor && @object.about.supervisor} class="mute">
+              {@object.about.supervisor}
+            </span>
+            <span :for={number <- @object.numbers} class="mute">{number}</span>
           </p>
           <p :if={@object.busy && @object.rows != []} class="mute small">
             {Objects.from_before(@object)}
@@ -731,6 +808,27 @@
           </div>
           <Tests.question of={@test_ask && @test_ask.of} state={assigns} />
           <.trouble :if={@tests_error}>{@tests_error}</.trouble>
+          <div :if={@findings != [] or @findings_error} id="behind" class="own">
+            <h2 class="part">Callers to check</h2>
+            <.trouble :if={@findings_error}>{@findings_error}</.trouble>
+            <p :if={@findings != []} class="mute">
+              What they call has changed since they were written. One that fits again leaves the list.
+            </p>
+            <div :for={finding <- Enum.take(@findings, 50)} class="change">
+              <.link
+                :if={finding.sites == []}
+                patch={Paths.class(finding.class)}
+                class="link mono"
+              >
+                {finding.class}
+              </.link>
+              <span class="places"><.site_links sites={finding.sites} /></span>
+              <p class="small lines">{Changes.said(finding)}</p>
+            </div>
+            <p :if={length(@findings) > 50} class="mute small">
+              and {length(@findings) - 50} more
+            </p>
+          </div>
           <p :if={@changes != []} class="mute about">
             <span>{Review.total(@changes)} running, not on disk yet.</span>
             <Review.fold_all changes={@changes} rows={@rows} closed={@closed_changes} />
@@ -763,8 +861,11 @@
             closed={@closed_changes}
             role={@role}
           />
-          <p :if={Enum.any?(@changes, & &1.holds_autoflush)} class="mute">
-            Autoflush is on, but writes nothing until the agent's changes are saved or undone.
+          <p
+            :if={said = @changes_error == nil && Changes.autoflush(@autoflush, @changes)}
+            class="mute small"
+          >
+            {said}
           </p>
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
@@ -913,7 +1014,7 @@
         phx-submit="find_go"
         phx-hook="NextFind"
       >
-        <label class="sr" for="find-in">Class or method</label>
+        <label class="sr" for="find-in">Class, method, type alias or Erlang module</label>
         <input
           id="find-in"
           name="q"
@@ -921,7 +1022,7 @@
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="Class or method"
+          placeholder="Class, method, alias or module"
           phx-debounce="60"
         />
         <button type="button" class="btn" phx-click="find_close">Close</button>
@@ -935,8 +1036,12 @@
           <span class="mono">{hit.label}</span><span class="mute small">{hit.note}</span>
         </.link>
       </div>
-      <p :if={@hits == [] and String.trim(@find_query) != ""} class="mute pad">
-        No class or method matches.
+      <.trouble :if={@find_error}>{@find_error}</.trouble>
+      <p
+        :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
+        class="mute pad"
+      >
+        Nothing matches.
       </p>
     </.focus_wrap>
   </div>

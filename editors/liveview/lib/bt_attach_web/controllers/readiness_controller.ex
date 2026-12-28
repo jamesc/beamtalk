@@ -25,10 +25,18 @@ defmodule BtAttachWeb.ReadinessController do
       (`BtAttach.Workspace.readiness/0`'s taxonomy) so the broker can show a
       precise error instead of a generic "connection failed". A too-old workspace
       also carries a `message` saying what to do (BT-5206).
+
+  `GET /readiness?only=agent` says instead, with `agent_working`, whether the coding agent
+  is in the middle of a turn, which ends when the front does: the desktop app asks before it
+  closes the window (BT-7338). It does not wait for the workspace, which may hang.
   """
   use BtAttachWeb, :controller
 
+  alias BtAttach.Agent.Conversation
+
   @doc "Force a connect + cheap RPC and report workspace reachability."
+  def show(conn, %{"only" => "agent"}), do: json(conn, %{agent_working: Conversation.working?()})
+
   def show(conn, _params) do
     case workspace_client().readiness() do
       {:ok, version_report} ->

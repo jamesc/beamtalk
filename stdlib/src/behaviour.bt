@@ -540,19 +540,17 @@ abstract Object subclass: Behaviour
   /// A `///` doc comment or an `@expect` that the method has now stays when
   /// `aSource` has none; one in `aSource` replaces it.
   ///
-  /// The patch recompiles this class from the source the workspace holds for
-  /// it, so it needs a class with stored source. A stdlib class is refused
-  /// ("built-in methods are read-only in the workspace"), and a class with no
-  /// stored source (a dependency class, or a dynamic class made with
-  /// ClassBuilder) fails with "Class source not available"; in both cases
-  /// nothing is installed. Otherwise the patch installs in memory immediately.
-  /// If the class is backed by an in-project `.bt` source file, the ChangeLog
-  /// entry is intended `flushable` and a later `Workspace flush` can splice the
-  /// body back to disk; if its file is missing or outside the project the entry
-  /// is intended `flushable: false` and flush skips it (the patch is still live
-  /// in memory). ChangeLog append is best-effort and does not block or undo
-  /// the successful in-memory install — the install still succeeds even if
-  /// logging fails. Returns the receiver class.
+  /// The patch recompiles this class from the source its running code was built from: the
+  /// workspace's own copy, or the one that the build keeps in the compiled file (a class of a
+  /// dependency or of a release). A stdlib class is refused ("built-in methods are read-only in the
+  /// workspace"), and a class whose source is not known (a dynamic class made with ClassBuilder)
+  /// fails with "Class source not available"; in both cases nothing is installed. Otherwise the
+  /// patch installs in memory immediately. If the class is backed by an in-project `.bt` source
+  /// file, the ChangeLog entry is intended `flushable` and a later `Workspace flush` can splice the
+  /// body back to disk; if its file is missing or outside the project (as for a dependency) the
+  /// entry is intended `flushable: false` and flush skips it (the patch is still live in memory).
+  /// ChangeLog append is best-effort and does not block or undo the successful in-memory install —
+  /// the install still succeeds even if logging fails. Returns the receiver class.
   ///
   /// Side follows the receiver, like `removeSelector:`: sent to a class
   /// (`Counter compile: #sel source: "..."`) it installs an instance-side

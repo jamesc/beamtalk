@@ -24,7 +24,8 @@
     "monitor",
     "onExit:",
     "pid",
-    "registeredName"
+    "registeredName",
+    "watch:then:"
   ],
   "allowed": [
     "look",

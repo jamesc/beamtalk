@@ -59,7 +59,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
 
   describe "every io-block notice renders a dismiss control" do
     test "an error notice (err) renders a keyboard-accessible × with an aria-label", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # An empty class name on save is a local validation error → `save_error`
       # (the `io-block err` banner under the editor).
@@ -83,7 +83,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
 
   describe "dismissing clears the backing assign (err / ok / warn)" do
     test "err: dismissing save_error clears it", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       shown =
         view
@@ -107,7 +107,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
     end
 
     test "ok: dismissing save_result clears it", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time class-tree load before selecting a row —
       # otherwise this races start_async(:mount_load, …) under scheduler load.
@@ -137,7 +137,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
     end
 
     test "warn: dismissing flush_result clears it", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Create a flushable class, then save a divergent body so a flush has work
       # to report (the warn `flush_result` banner: "Flushed …").
@@ -155,7 +155,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
 
       submit_and_settle(view, "#eval-form", %{expr: class_src})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       render_async(view, 2_000)
       view |> element(~s(div[phx-value-class="#{class}"])) |> render_click()
       view |> element(~s(div[phx-value-selector="increment"])) |> render_click()
@@ -187,7 +187,7 @@ defmodule BtAttachWeb.WorkspaceDismissNoticeTest do
 
   describe "security: dismiss keys are whitelisted, never atomized" do
     test "an unknown dismiss key is a no-op and creates no atom", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       shown =
         view

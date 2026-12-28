@@ -9,7 +9,7 @@ defmodule BtAttach.Agent.ConversationTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Agent.{Conversation, Runtime}
+  alias BtAttach.Agent.{ClosedFiles, Conversation, Runtime}
   alias BtAttach.Workspace
 
   @stand_in Path.expand("../../support/agent/claude", __DIR__)
@@ -17,6 +17,9 @@ defmodule BtAttach.Agent.ConversationTest do
   @moduletag :workspace
   @moduletag :tmp_dir
   @moduletag timeout: 120_000
+
+  # What a person could add in `ide.toml`.
+  @more ["secrets/**", "//srv/my keys/*.txt"]
 
   setup_all do: BtAttach.AgentSetup.files!()
 
@@ -26,7 +29,9 @@ defmodule BtAttach.Agent.ConversationTest do
     File.cp!(@stand_in, claude)
 
     start_supervised!({Runtime, name: __MODULE__.Runtime, find: &BtAttach.AgentSetup.find/0})
+    {:ok, closed} = ClosedFiles.rules(@more)
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
+    opts = opts ++ [closed: closed]
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms]))
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
@@ -153,6 +158,7 @@ defmodule BtAttach.Agent.ConversationTest do
       # It waits: no answer comes from anywhere else.
       Process.sleep(1_500)
       assert %{status: :running, questions: [^first]} = Conversation.snapshot(server)
+      assert Conversation.working?(server)
 
       assert :ok = Conversation.answer(server, first.id, :once)
       assert Conversation.answer(server, first.id, :once) == {:error, :gone}
@@ -175,6 +181,7 @@ defmodule BtAttach.Agent.ConversationTest do
       assert [_] = asked()
       :ok = Conversation.stop(server)
       assert until(&(&1.status == :idle)).questions == []
+      refute Conversation.working?(server)
     end
 
     test "reading needs no question, and Auto answers the one that is open", %{server: server} do
@@ -211,6 +218,85 @@ defmodule BtAttach.Agent.ConversationTest do
       entries = answer(server, "tool #{tool} {}").entries
       assert %{state: :refused} = entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
     end
+  end
+
+  # The page says "not allowed" for `:refused`. That is the proof that Claude Code asked
+  # before it read outside the project, so nothing else may look the same.
+  test "a read that fails without a question is not a refused one", %{server: server} do
+    for text <- [
+          "File does not exist.",
+          "Permission to use Read has been denied.",
+          "Denied by policy.",
+          "EACCES: permission denied, open 'x'"
+        ] do
+      entries = answer(server, "fails Read #{text}").entries
+
+      assert %{state: :failed, label: "read", result: ^text} =
+               entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+    end
+  end
+
+  test "the rules for files with keys arrive whole, and a refusal by them says why",
+       %{server: server, tmp_dir: dir} do
+    denied = "File is in a directory that is denied by your permission settings."
+    entries = answer(server, "fails Read #{denied}").entries
+    assert %{state: :refused, result: said} = Enum.find(entries, &(&1.kind == :step))
+    assert said == ClosedFiles.sentence()
+
+    {:ok, rules} = ClosedFiles.rules(@more)
+    args = started(dir)["argv"]
+    given = Enum.at(args, Enum.find_index(args, &(&1 == "--disallowedTools")) + 1)
+    assert given == Enum.join(rules, ",")
+    assert String.ends_with?(given, ",Read(secrets/**),Read(//srv/my keys/*.txt)")
+    assert Enum.count(args, &(&1 =~ "Read(")) == 1
+  end
+
+  test "without the rules the agent is not started", %{tmp_dir: dir} do
+    stop_supervised!(Conversation)
+    claude = Path.join(dir, "claude")
+    opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
+    server = start_supervised!({Conversation, opts ++ [closed: []]})
+    :ok = Conversation.ask(server, "one")
+    snapshot = until(&(&1.status == :idle and length(&1.entries) == 2))
+    assert last(snapshot).text =~ "the rules for files with keys are missing"
+    refute File.exists?(Path.join(dir, "started.json"))
+  end
+
+  test "another model goes on with the conversation, and a refused one gives way",
+       %{server: server, tmp_dir: dir} do
+    named = fn ->
+      args = started(dir)["argv"]
+
+      for flag <- ~w(--resume --model --effort),
+          i = Enum.find_index(args, &(&1 == flag)),
+          into: %{},
+          do: {flag, Enum.at(args, i + 1)}
+    end
+
+    assert answer(server, "Hello").answered == "claude-default-9-20990101"
+    assert named.() == %{"--model" => "default"}
+
+    :ok = Conversation.choose(server, %{model: "opus", effort: "high"})
+    first = started(dir)["pid"]
+    assert answer(server, "Go on").answered == "claude-opus-9-20990101"
+    assert named.() == %{"--resume" => "session-1", "--model" => "opus", "--effort" => "high"}
+    refute alive?(first)
+
+    File.write!(Path.join(dir, "refused"), "haiku")
+    :ok = Conversation.choose(server, %{model: "haiku", effort: "high"})
+    snapshot = answer(server, "And now?")
+    assert snapshot.choice == %{model: "opus", effort: "high"}
+
+    assert [%{kind: :question}, %{kind: :error, text: error}, %{kind: :note}] =
+             Enum.take(snapshot.entries, -3)
+
+    assert error =~ "can't use it"
+    assert answer(server, "Again").answered == "claude-opus-9-20990101"
+
+    # A resumed session would keep the model, so Default is said, too.
+    :ok = Conversation.choose(server, %{model: nil, effort: nil})
+    assert answer(server, "Last").answered == "claude-default-9-20990101"
+    assert named.() == %{"--resume" => "session-1", "--model" => "default"}
   end
 
   test "a turn has a longest time, and waiting for the person is not part of it",
@@ -265,7 +351,7 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert %{entries: entries} = answer(server, "still there?")
     assert %{kind: :step, state: :stopped} = Enum.find(entries, &(&1.kind == :step))
-    assert ["--resume", "session-1"] = started(dir)["argv"] |> Enum.drop(10) |> Enum.take(2)
+    assert ["--resume", "session-1"] = started(dir)["argv"] |> Enum.drop(12) |> Enum.take(2)
   end
 
   test "a session that Claude Code lost is not asked for again", %{server: server, tmp_dir: dir} do

@@ -2380,8 +2380,8 @@ find_binary(EnvVar, Name) ->
 -doc "Where `find_binary/2' looks before PATH.".
 -spec candidates(string(), string()) -> [file:filename()].
 candidates(EnvVar, Name) ->
-    %% The environment (set by the CLI for installed mode), then the cargo target
-    %% directory (development mode), then PATH.
+    %% The environment (set by the CLI for installed mode), then the release this node
+    %% runs, then the cargo target directory (development mode), then PATH.
     ExeName =
         case os:type() of
             {win32, _} -> Name ++ ".exe";
@@ -2389,10 +2389,26 @@ candidates(EnvVar, Name) ->
         end,
     Target = filename:join(find_project_root(), "target"),
     [Path || Path <- [os:getenv(EnvVar, "")], Path =/= ""] ++
+        [filename:join(Dir, ExeName) || Name =:= ?COMPILER_BIN, Dir <- release_bin_dirs()] ++
         [
             filename:join([Target, "debug", ExeName]),
             filename:join([Target, "release", ExeName])
         ].
+
+-doc """
+The `bin` directory of the release that this application is in, where `beamtalk release`
+puts the compiler (BT-5166). Nothing else tells a node of a release where it is.
+""".
+-spec release_bin_dirs() -> [file:filename()].
+release_bin_dirs() ->
+    case code:lib_dir(beamtalk_compiler) of
+        {error, bad_name} ->
+            [];
+        %% <release>/lib/beamtalk_compiler-<version>
+        LibDir ->
+            Root = filename:dirname(filename:dirname(LibDir)),
+            [filename:join(Root, "bin")]
+    end.
 
 -doc "Find the project root by looking for Cargo.toml.".
 find_project_root() ->

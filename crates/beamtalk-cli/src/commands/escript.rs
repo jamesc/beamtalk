@@ -829,8 +829,8 @@ spec(File) ->
         Other -> fail("cannot read ~ts: ~tp", [File, Other])
     end.
 
-%% Without a module's debug information and documentation: they are more than half of the
-%% archive, and only a program that reads its own abstract code would miss them.
+%% Without a module's debug information, documentation and source: they are more than half of
+%% the archive, and only a program that reads its own abstract code would miss them.
 readf(F) ->
     case {file:read_file(F), filename:extension(F)} of
         {{ok, Bin}, ".beam"} -> without_debug_information(F, Bin);
@@ -842,7 +842,7 @@ without_debug_information(F, Bin) ->
     case beam_lib:all_chunks(Bin) of
         {ok, _, Chunks} ->
             {ok, Small} = beam_lib:build_module(
-                [C || {Id, _} = C <- Chunks, not lists:member(Id, ["Dbgi", "Abst", "Docs"])]),
+                [C || {Id, _} = C <- Chunks, not lists:member(Id, ["Dbgi", "Abst", "Docs", "BtSr"])]),
             Small;
         {error, beam_lib, Reason} -> fail("cannot read ~ts: ~tp", [F, Reason])
     end.
@@ -855,6 +855,13 @@ fail(Format, Args) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The archive leaves out what `beam_compiler/source_chunk.rs` names.
+    #[test]
+    fn the_builder_drops_the_source_chunk() {
+        let chunk = format!("\"{}\"", crate::beam_compiler::SOURCE_CHUNK);
+        assert!(ESCRIPT_BUILDER.contains(&chunk));
+    }
 
     #[test]
     fn run_command_keeps_a_path_as_given() {

@@ -10,24 +10,35 @@ defmodule BtAttachWeb.OidcHandshake do
   the IdP makes back to `/oidc/callback`, so the `state` / PKCE verifier / nonce
   (the CSRF + replay guard) cannot live there. They live here instead: a
   short-lived, **encrypted** (opaque, tamper-proof), `SameSite=Lax`,
-  `HttpOnly`, `path=/oidc` cookie — the only Lax cookie in the app, scoped to the
-  OIDC handler. Lax permits it on the top-level GET redirect; the path scope keeps
+  `HttpOnly`, `path=/oidc` cookie, scoped to the OIDC handler. Lax permits it on the top-level GET redirect; the path scope keeps
   it off every other route.
+
+  The page that the person asked for is kept the same way, in a cookie of its own
+  (BT-7339): the session cookie would not be sent back here either.
   """
 
   import Plug.Conn
+
+  alias BtAttachWeb.LocalAddress
 
   @cookie "_bt_oidc_handshake"
   @salt "oidc handshake"
   # The handshake is seconds-to-minutes; cap it tightly to bound replay.
   @max_age_secs 600
 
+  @return_cookie "_bt_oidc_return"
+  @return_salt "oidc return"
+  # Browsers drop a cookie above 4 KB; encrypting makes this about a third longer.
+  @max_return_bytes 2048
+
   @doc "Encrypt `session_params` into the Lax, path-scoped handshake cookie."
   @spec put(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def put(conn, session_params) do
-    token = Phoenix.Token.encrypt(conn, @salt, session_params)
+    put_lax_cookie(conn, @cookie, Phoenix.Token.encrypt(conn, @salt, session_params))
+  end
 
-    put_resp_cookie(conn, @cookie, token,
+  defp put_lax_cookie(conn, name, token) do
+    put_resp_cookie(conn, name, token,
       http_only: true,
       same_site: "Lax",
       secure: Application.get_env(:bt_attach, :secure_session, false),
@@ -35,6 +46,40 @@ defmodule BtAttachWeb.OidcHandshake do
       max_age: @max_age_secs
     )
   end
+
+  @doc """
+  Remember the page asked for, with its query, until the callback. Only a `GET` of
+  one of our own pages: `//host` would lead to another one. An address that is too
+  long for a cookie is left out, with any asked for before it, and signing in then
+  ends at the start page.
+  """
+  @spec put_return_to(Plug.Conn.t()) :: Plug.Conn.t()
+  def put_return_to(%{method: "GET", request_path: "/" <> rest = path} = conn) do
+    address = LocalAddress.with_query(path, conn)
+
+    if String.starts_with?(rest, ["/", "\\"]) or byte_size(address) > @max_return_bytes,
+      do: forget_return_to(conn),
+      else:
+        put_lax_cookie(conn, @return_cookie, Phoenix.Token.encrypt(conn, @return_salt, address))
+  end
+
+  def put_return_to(conn), do: conn
+
+  @doc "The page to go on to after signing in, `/` when none is known, and forget it."
+  @spec take_return_to(Plug.Conn.t()) :: {String.t(), Plug.Conn.t()}
+  def take_return_to(conn) do
+    conn = fetch_cookies(conn)
+
+    with token when is_binary(token) <- conn.cookies[@return_cookie],
+         {:ok, address} <-
+           Phoenix.Token.decrypt(conn, @return_salt, token, max_age: @max_age_secs) do
+      {address, forget_return_to(conn)}
+    else
+      _ -> {"/", conn}
+    end
+  end
+
+  defp forget_return_to(conn), do: delete_resp_cookie(conn, @return_cookie, path: "/oidc")
 
   @doc """
   Read and consume the handshake cookie: returns `{:ok, params, conn}` with the

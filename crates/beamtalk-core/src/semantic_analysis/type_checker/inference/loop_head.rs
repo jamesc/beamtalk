@@ -29,13 +29,20 @@
 //! **DDD Context:** Semantic Analysis
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use ecow::EcoString;
 
-use crate::ast::{Expression, MessageSelector};
+use crate::ast::{Expression, MessageSelector, WellKnownSelector};
+use crate::semantic_analysis::block_facts::{
+    OuterLocalWrite, lasting_state_writes, outer_state_writes,
+};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::known_remote::KnownRemote;
-use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
+use crate::semantic_analysis::type_checker::narrowing::facts::{FactsCtx, LoopCondition};
+use crate::semantic_analysis::type_checker::narrowing::visitors::{
+    block_has_return, expr_contains_returning_self_send,
+};
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
 };
@@ -66,7 +73,7 @@ pub(in crate::semantic_analysis::type_checker) struct LoopHeadWidening {
 struct SpeculationSnapshot {
     diagnostics: usize,
     collected_returns: usize,
-    deferred_block_widenings: Vec<super::block_outer_writes::BlockWriteWidening>,
+    deferred_block_widenings: Vec<super::block_outer_writes::DeferredBlockWrite>,
     defer_block_widening: bool,
     self_send_epoch: u64,
     known_remote_spans: HashMap<Span, KnownRemote>,
@@ -108,6 +115,8 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn clear_loop_head_tables(&mut self) {
         self.run_once_blocks.clear();
         self.loop_siblings.clear();
+        self.loop_conditions.clear();
+        self.protected_blocks.clear();
         self.resolved_block_params.clear();
     }
 
@@ -136,6 +145,13 @@ impl TypeChecker {
                 repeatable.push(block);
             }
         }
+        if let (Some(protected @ Expression::Block(_)), [Expression::Block(cleanup)]) =
+            (receiver, arguments)
+            && selector.well_known() == Some(WellKnownSelector::Ensure)
+        {
+            self.protected_blocks
+                .insert(cleanup.span, protected.clone());
+        }
         let args_once = args_run_at_most_once(selector);
         for arg in arguments {
             if let Expression::Block(block) = arg {
@@ -162,6 +178,90 @@ impl TypeChecker {
         }
     }
 
+    /// BT-7336: remember what the body of `[cond] whileTrue: [body]` (or
+    /// `whileFalse:`) runs under, for [`Self::apply_loop_condition`]. Called
+    /// before the send's receiver is inferred, since the condition block's
+    /// own loop head runs the body speculatively, and before its arguments,
+    /// for a cascade, which infers its receiver by itself.
+    pub(in crate::semantic_analysis::type_checker) fn note_loop_condition(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) {
+        if let Some(condition) = LoopCondition::of(receiver, selector, arguments) {
+            self.loop_conditions
+                .entry(condition.body.span)
+                .or_insert_with(|| Rc::new((condition.expression.clone(), condition.runs_on)));
+        }
+    }
+
+    /// BT-7336: narrow the entry environment of `block`, when it is the body
+    /// of a noted loop, by what the condition proved right before this run.
+    /// `block_env` already holds the loop-head join, so the facts are about
+    /// the value of any run, and a write in the body ends them like any
+    /// other narrowing.
+    pub(in crate::semantic_analysis::type_checker) fn apply_loop_condition(
+        &mut self,
+        block: &crate::ast::Block,
+        block_env: &mut TypeEnv,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(condition) = self.loop_conditions.get(&block.span).cloned() else {
+            return;
+        };
+        let (expression, runs_on) = condition.as_ref();
+        self.loop_condition_facts(
+            expression,
+            *runs_on,
+            FactsCtx::loop_body(),
+            block_env,
+            hierarchy,
+        )
+        .push_onto(block_env);
+    }
+
+    /// BT-7336: `env` without the narrowings of the `self.<field>`s that may
+    /// be assigned between it and a run of `block`.
+    ///
+    /// * When `block` may run more than once, those that it, or a block that
+    ///   runs in turn with it, assigns: a later run starts with what an
+    ///   earlier one assigned. (A field that a *send* reassigns there is the
+    ///   known gap of BT-4788.)
+    /// * When it is the cleanup of an `ensure:`, those that the protected
+    ///   block, or a method it calls on `self`, assigns, also right before a
+    ///   `^`: the cleanup runs while the `^` leaves the method.
+    pub(in crate::semantic_analysis::type_checker) fn without_fields_written_before(
+        &self,
+        block: &crate::ast::Block,
+        env: &TypeEnv,
+    ) -> TypeEnv {
+        let mut stripped = env.child();
+        let mut written: Vec<OuterLocalWrite> = Vec::new();
+        if let Some(protected) = self.protected_blocks.get(&block.span) {
+            if let Expression::Block(protected) = protected {
+                written.extend(outer_state_writes(protected));
+            }
+            if !self.in_value_type_body
+                && expr_contains_returning_self_send(protected, &self.type_map)
+            {
+                stripped.clear_self_field_narrowings();
+            }
+        }
+        if !self.run_once_blocks.contains(&block.span) && !block_has_return(block) {
+            let siblings = self.loop_siblings.get(&block.span);
+            written.extend(
+                std::iter::once(block)
+                    .chain(siblings.into_iter().flatten())
+                    .flat_map(lasting_state_writes),
+            );
+        }
+        for write in written {
+            stripped.remove(&EnvKey::self_field(write.name));
+        }
+        stripped
+    }
+
     /// BT-5298: the entry types of the outer locals `block` and its
     /// interleaved sibling blocks ([`Self::mark_run_once_blocks`]) write, for
     /// a block that may run more than once: each local's type before the
@@ -186,7 +286,7 @@ impl TypeChecker {
         &mut self,
         block: &crate::ast::Block,
         env: &TypeEnv,
-        build_env: &dyn Fn(&[LoopHeadWidening]) -> TypeEnv,
+        build_env: &dyn Fn(&mut Self, &[LoopHeadWidening]) -> TypeEnv,
         hierarchy: &ClassHierarchy,
         in_abstract_method: bool,
     ) -> Vec<LoopHeadWidening> {
@@ -216,7 +316,7 @@ impl TypeChecker {
         block: &crate::ast::Block,
         siblings: &[crate::ast::Block],
         env: &TypeEnv,
-        build_env: &dyn Fn(&[LoopHeadWidening]) -> TypeEnv,
+        build_env: &dyn Fn(&mut Self, &[LoopHeadWidening]) -> TypeEnv,
         hierarchy: &ClassHierarchy,
         in_abstract_method: bool,
     ) -> Vec<LoopHeadWidening> {
@@ -229,11 +329,12 @@ impl TypeChecker {
         // their type before the block.
         let mut widenings: Vec<LoopHeadWidening> = Vec::new();
         for pass in 1..=MAX_LOOP_HEAD_PASSES {
+            let entry = build_env(self, &widenings);
             let exits = self.speculate_loop_exits(
                 block,
                 siblings,
                 env,
-                build_env(&widenings),
+                entry,
                 &widenings,
                 hierarchy,
                 in_abstract_method,
@@ -348,6 +449,7 @@ impl TypeChecker {
         for sibling in siblings {
             let mut sibling_env = Self::block_child_env(sibling, env);
             Self::apply_loop_head_widenings(widenings, &mut sibling_env);
+            self.apply_loop_condition(sibling, &mut sibling_env, hierarchy);
             let params = self.resolved_block_params.get(&sibling.span);
             for (i, param) in sibling.parameters.iter().enumerate() {
                 let ty = params

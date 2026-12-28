@@ -166,7 +166,10 @@ GET https://ide.example.com/
 → 302 to https://idp.example.com/authorize?... (OIDC)
 → user authenticates with the org IdP
 → 302 back to /oidc/callback?code=...
-→ Phoenix mints session cookie; LiveView mounts with %{user: alice, roles: [...]}
+→ Phoenix mints session cookie and answers with a page that goes on to the one asked for
+  (a redirect would still count as coming from the IdP, and the browser would leave the
+  Strict cookie out; BT-7339)
+→ LiveView mounts with %{user: alice, roles: [...]}
 ```
 
 **Browser-edge hardening** (standard Phoenix, called out so it is not skipped):

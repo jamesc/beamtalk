@@ -28,6 +28,7 @@ mod app_commands;
 mod commands;
 mod dto;
 mod launcher;
+mod links;
 mod logging;
 // The menu is only installed on macOS (see the `cfg(target_os = "macos")`
 // block below), so on other targets its items are unused outside tests.
@@ -55,7 +56,6 @@ fn main() {
     // comment for why).
     let (logging_guard, log_rx) = logging::init_logging();
 
-    #[allow(unused_mut)] // `mut` is only exercised by the macOS-only block below
     let mut builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // Second launch: focus the existing picker rather than starting
@@ -66,6 +66,20 @@ fn main() {
                 let _ = window.unminimize();
             }
         }));
+
+    builder = builder
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(commands::REMEMBERED)
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Mutex::new(menu::CloseKey::default()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                menu::focus_changed(window.app_handle(), window.label(), *focused);
+            }
+        });
 
     // BT-3244: a custom app-wide menu, replacing Tauri's own auto-generated
     // default — see `menu::build`'s doc comment. Must be set via this
@@ -93,7 +107,13 @@ fn main() {
     {
         builder = builder
             .menu(menu::build)
-            .on_menu_event(|app_handle, event| menu::handle_event(app_handle, &event));
+            .on_menu_event(|app_handle, event| {
+                if event.id() == menu::QUIT_ITEM_ID {
+                    commands::ask_and_quit(app_handle);
+                } else {
+                    menu::handle_event(app_handle, &event);
+                }
+            });
     }
 
     let app = builder
@@ -122,6 +142,12 @@ fn main() {
             let launcher = launcher::resolve_launcher_path(app.handle());
             tracing::info!(launcher = %launcher.display(), "resolved bt_attach launcher path");
             app.manage(AppState::new(launcher));
+            // Asks the login shell: ready before the first attach, usually.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<AppState>();
+                state.search_path();
+            });
             app.manage(Mutex::new(logging_guard));
 
             // BT-3252: the picker (`tauri.conf.json`'s static `"picker"`
@@ -144,9 +170,9 @@ fn main() {
             if let Some(picker) = app.get_webview_window("picker") {
                 let app_handle_for_close = app.handle().clone();
                 picker.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { .. } = event {
-                        let state = app_handle_for_close.state::<AppState>();
-                        commands::quit_app(&app_handle_for_close, &state);
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        commands::ask_and_quit(&app_handle_for_close);
                     }
                 });
             } else {
@@ -184,7 +210,11 @@ fn main() {
         // attached front running as an orphan until the next broker
         // restart's sweep found it, instead of terminating it immediately
         // (ADR 0097 Broker §4 — "Detach/quit terminates the front process").
-        if let tauri::RunEvent::ExitRequested { .. } = event {
+        //
+        // `Exit` too: when macOS itself ends the app (the Dock's Quit, logging
+        // out), that is all it delivers. The second time finds nothing to do.
+        if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+            commands::remember_windows(app_handle);
             let state = app_handle.state::<AppState>();
             commands::detach_all(app_handle, &state);
             // Best-effort and idempotent (`LoggingGuard::flush` is a

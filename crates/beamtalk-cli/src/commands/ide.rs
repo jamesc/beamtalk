@@ -15,20 +15,21 @@ mod source;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_core::ffi_type_specs::RuntimeLayout;
+use beamtalk_desktop_broker::browser::open_browser;
 use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
+use beamtalk_desktop_broker::ide_release::same_build;
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
 };
 use beamtalk_desktop_broker::reap::{self, FrontOwner, FrontRecord};
-use beamtalk_desktop_broker::spawn::{LaunchConfig, SpawnedFront, launch_front};
+use beamtalk_desktop_broker::spawn::{LaunchConfig, SpawnedFront, launch_front, page_url};
 use beamtalk_desktop_broker::{oidc_guard, sname};
 use beamtalk_process::{errln, outln};
 use beamtalk_repl_protocol::handshake::beamtalk_version;
@@ -162,11 +163,11 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
                 front.port
             );
         }
-        let address = address(front.port);
+        let address = page_url(front.port);
         outln!("Beamtalk IDE: {address}");
         outln!("Press Ctrl+C to stop the IDE. The workspace goes on.");
         if !args.no_browser {
-            open_browser(env, &address);
+            show(env, &address);
         }
         front.watch(paths, &interrupted)?;
     }
@@ -176,12 +177,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         target.workspace_id
     );
     Ok(())
-}
-
-/// The page to open. `localhost`, not `127.0.0.1`: the IDE accepts its page's
-/// connection only from the host name it is set up with.
-fn address(port: u16) -> String {
-    format!("http://localhost:{port}/next")
 }
 
 fn resolve_target(paths: &BeamtalkPaths, name: Option<&str>) -> Result<Target> {
@@ -305,7 +300,7 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
         ));
     }
     if let Some(owner) = &front.owner
-        && !source::same_build(&owner.ide_version, beamtalk_version())
+        && !same_build(&owner.ide_version, beamtalk_version())
     {
         errln!(
             "⚠️  That IDE is version {}, but this command is {}.",
@@ -313,7 +308,7 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
             beamtalk_version()
         );
     }
-    let address = address(front.port);
+    let address = page_url(front.port);
     outln!("The IDE for this workspace runs already: {address}");
     let unused = unused_options(env, args, front.port);
     if !unused.is_empty() {
@@ -323,7 +318,7 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
         );
     }
     if !args.no_browser {
-        open_browser(env, &address);
+        show(env, &address);
     }
     Ok(())
 }
@@ -528,56 +523,17 @@ fn interrupt_flag() -> Arc<AtomicBool> {
     flag
 }
 
-/// The program that opens an address in the browser of `os`, with the
-/// arguments before the address; `None` where there is no screen to open it on.
-fn browser_command(os: &str, env: &Env) -> Option<(&'static str, &'static [&'static str])> {
-    let set = |name| env.var_os(name).is_some_and(|value| !value.is_empty());
-    match os {
-        "macos" => Some(("open", &[])),
-        "windows" => Some(("rundll32", &["url.dll,FileProtocolHandler"])),
-        _ => (set("DISPLAY") || set("WAYLAND_DISPLAY")).then_some(("xdg-open", &[])),
-    }
-}
-
 /// Open `address` in the browser. If that doesn't work, the printed address
 /// has to do.
-fn open_browser(env: &Env, address: &str) {
-    let Some((program, args)) = browser_command(std::env::consts::OS, env) else {
-        return;
-    };
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .arg(address)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // A browser started here must not end with this command's Ctrl+C.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    match command.spawn() {
-        Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
-        }
-        Err(e) => errln!("Can't open the browser ({program}: {e}); open the address yourself."),
+fn show(env: &Env, address: &str) {
+    if let Err(e) = open_browser(env, address) {
+        errln!("Can't open the browser ({e}); open the address yourself.");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_browser_is_opened_only_where_there_is_a_screen() {
-        let none = Env::default();
-        let x11 = Env::from_pairs([("DISPLAY", ":0")]);
-        let wayland = Env::from_pairs([("WAYLAND_DISPLAY", "wayland-0")]);
-        assert_eq!(browser_command("linux", &none), None);
-        assert_eq!(browser_command("linux", &x11).unwrap().0, "xdg-open");
-        assert_eq!(browser_command("linux", &wayland).unwrap().0, "xdg-open");
-        assert_eq!(browser_command("macos", &none).unwrap().0, "open");
-        assert_eq!(browser_command("windows", &none).unwrap().0, "rundll32");
-    }
 
     #[test]
     fn a_port_with_a_listener_is_not_free() {

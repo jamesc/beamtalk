@@ -10,6 +10,7 @@
       "isRegistered",
       "withTimeout:",
       "after:",
+      "watch:then:",
       "initialize",
       "terminate:",
       "delegate",
@@ -86,6 +87,11 @@
         "selector": "after:",
         "signature": "after: ms",
         "doc": "Send a message to this actor itself after `ms` (Integer milliseconds or a\nDuration): `(self after: 500) look`. The message follows as an ordinary\nsend, and is checked like one. It answers a `Timer`, to `cancel` it.\n\nThe method runs as for a cast: it waits its turn, its answer is dropped\nand an error in it crashes the actor. The delay and the arguments are\nevaluated now. The message names a selector and holds no code, so after a\nhot reload the newest method runs.\n\nOnly for the literal `self`, in an instance method of an actor. The two\nsends are compiled as one, so `self after: 500` alone is a compile error,\nand sent to another actor this method raises.\n\n## Examples\n```beamtalk\n(self after: 500) look                     // => Timer(active)\n(self after: (Duration seconds: 5)) look: 1 at: 2\nself.next := (self after: 500) look\nself.next cancel                           // => true if it had not come yet\n```"
+      },
+      {
+        "selector": "watch:then:",
+        "signature": "watch: actor then: selector",
+        "doc": "Send `selector` to this actor when `actor` has ended:\n`self watch: job then: #ended:reason:`. The method gets the actor, the same\nreference that was given here, and an `ExitReason`.\n\nThe method runs as for a cast: it waits its turn, its answer is dropped\nand an error in it crashes this actor. What `actor` sent to this actor\ncomes before it. The message names a selector and holds no code, so after\na hot reload the newest method runs.\n\nThe watch is on the process: if a named actor is started again, watch the\nnew one. An actor that had ended before gives the message at once, with\nthe kind `#gone`. Watching twice gives two messages. The Reference is only\nneeded to stop watching, with `demonitor`, which is final.\n\nOnly for `self`, in the actor's own process. Sent to another actor, or\nfrom a block that runs elsewhere, it raises.\n\n## Examples\n```beamtalk\njob := Job spawn\nself watch: job then: #ended:reason:\njob run!                  // watched before it works: its reason is sure to come\n\nended: job :: Job reason: reason :: ExitReason =>\n  reason kind             // => #normal\n```"
       },
       {
         "selector": "initialize",
@@ -1336,7 +1342,7 @@
       {
         "selector": "compile:source:",
         "signature": "compile: aSelector source: aSource",
-        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nA `///` doc comment or an `@expect` that the method has now stays when\n`aSource` has none; one in `aSource` replaces it.\n\nThe patch recompiles this class from the source the workspace holds for\nit, so it needs a class with stored source. A stdlib class is refused\n(\"built-in methods are read-only in the workspace\"), and a class with no\nstored source (a dependency class, or a dynamic class made with\nClassBuilder) fails with \"Class source not available\"; in both cases\nnothing is installed. Otherwise the patch installs in memory immediately.\nIf the class is backed by an in-project `.bt` source file, the ChangeLog\nentry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project the entry\nis intended `flushable: false` and flush skips it (the patch is still live\nin memory). ChangeLog append is best-effort and does not block or undo\nthe successful in-memory install — the install still succeeds even if\nlogging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.count := self.count + 1\"\n// => Counter\n```"
+        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nA `///` doc comment or an `@expect` that the method has now stays when\n`aSource` has none; one in `aSource` replaces it.\n\nThe patch recompiles this class from the source its running code was built from: the\nworkspace's own copy, or the one that the build keeps in the compiled file (a class of a\ndependency or of a release). A stdlib class is refused (\"built-in methods are read-only in the\nworkspace\"), and a class whose source is not known (a dynamic class made with ClassBuilder)\nfails with \"Class source not available\"; in both cases nothing is installed. Otherwise the\npatch installs in memory immediately. If the class is backed by an in-project `.bt` source\nfile, the ChangeLog entry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project (as for a dependency) the\nentry is intended `flushable: false` and flush skips it (the patch is still live in memory).\nChangeLog append is best-effort and does not block or undo the successful in-memory install —\nthe install still succeeds even if logging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.count := self.count + 1\"\n// => Counter\n```"
       },
       {
         "selector": "tryCompile:source:",
@@ -3921,6 +3927,35 @@
     "doc": "ExitError — BEAM process exit signal.\n\nRaised when an Erlang function exits via `exit(Reason)`.\nThe original exit reason is available via `reason`.\n\nSee: ADR 0028 §1 (Exception mapping)\n\n## Examples\n```beamtalk\n[Erlang erlang exit: #killed] on: ExitError do: [:e | e message]\n```",
     "methods": [],
     "is_sealed": false,
+    "is_abstract": false
+  },
+  {
+    "name": "ExitReason",
+    "superclass": "Value",
+    "doc": "ExitReason — Why an actor has ended (ADR 0172).\n\nThe second argument of the method that `self watch: actor then: selector`\nnames. `kind` says in one of six symbols what happened:\n\n| `kind` | When |\n|---|---|\n| `#normal` | it stopped by itself, or by `stop` |\n| `#shutdown` | its supervisor stopped it, or `stopWith: #shutdown` or `stopWith: {#shutdown, x}` |\n| `#crashed` | an error, or any other `stopWith:` |\n| `#killed` | `kill`, or a supervisor that lost patience |\n| `#gone` | it had ended before the watch began |\n| `#disconnected` | its node can't be reached; it may still run |\n\nAn actor that ends itself with `stopWith: #killed` or `stopWith: #noproc`\nlooks killed or gone: Erlang can't tell them apart.\n\nA test can call the method itself, with an ExitReason of its own.\n\n## Examples\n```beamtalk\nreason := ExitReason new: #{#kind => #killed, #raw => #killed}\nreason kind    // => #killed\nreason error   // => nil\n```",
+    "methods": [
+      "kind",
+      "error",
+      "raw"
+    ],
+    "method_details": [
+      {
+        "selector": "kind",
+        "signature": "kind",
+        "doc": "What happened: `#normal`, `#shutdown`, `#crashed`, `#killed`, `#gone` or\n`#disconnected`.\n\n## Examples\n```beamtalk\nExitReason new kind   // => #normal\n```"
+      },
+      {
+        "selector": "error",
+        "signature": "error",
+        "doc": "The Exception that crashed the actor, or `nil` for every other `kind`.\n\n## Examples\n```beamtalk\nExitReason new error   // => nil\n```"
+      },
+      {
+        "selector": "raw",
+        "signature": "raw",
+        "doc": "The reason as Erlang gives it, such as the `x` of `stopWith: x`.\n\n## Examples\n```beamtalk\nExitReason new raw   // => #normal\n```"
+      }
+    ],
+    "is_sealed": true,
     "is_abstract": false
   },
   {
@@ -7148,7 +7183,7 @@
       {
         "selector": "demonitor",
         "signature": "demonitor",
-        "doc": "Cancel a monitor associated with this reference.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
+        "doc": "Stop watching the actor that this reference is about.\n\nFor a reference from `Actor>>watch:then:` this is final: the message does\nnot come any more, also if the actor has ended already.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\nOnly the process that watches can stop it; in any other one this raises.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
       },
       {
         "selector": "new",

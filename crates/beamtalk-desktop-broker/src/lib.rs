@@ -47,11 +47,14 @@
 //! **DDD Context:** Desktop Shell
 
 /// Create/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
+pub mod browser;
 pub mod cli_ops;
 /// Workspace discovery: enumerate `metadata.json`, check epmd liveness.
 pub mod discovery;
 /// Broker error type.
 pub mod error;
+/// Which version a built IDE is, and whether it fits a workspace.
+pub mod ide_release;
 /// Post-attach connection monitoring: periodic `/readiness` re-poll.
 pub mod monitor;
 /// Refuse-to-spawn guard for OIDC configuration.
@@ -62,6 +65,8 @@ pub mod port;
 pub mod readiness;
 /// Orphan reaping: PID-file sweep hardened against PID reuse.
 pub mod reap;
+/// The `PATH` on which a desktop app finds the person's programs.
+pub mod search_path;
 /// Distribution sname prediction (`BT_ATTACH_NODE_SUFFIX` contract).
 pub mod sname;
 /// Spawn a per-workspace front with the required env/posture.

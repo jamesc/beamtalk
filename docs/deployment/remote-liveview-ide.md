@@ -61,22 +61,26 @@ All three run the same release and read the same configuration (below). The rest
 of this guide configures the IDE for **non-localhost** access; it applies
 identically however you installed it.
 
-## The new screen at `/next` (preview)
+<a id="the-new-screen-at-next-preview"></a>
 
-The IDE has a second screen. It is a preview: the screen at `/` stays the default,
-and both work on the same workspace.
+## The screens
 
-**Open it** with `beamtalk ide`, which goes straight to it, with *New screen* in the top bar of `/`, or by adding `/next` to the address
-of your IDE, for example `http://localhost:4000/next`. Sign-in and roles are the same as
-for `/`. *Old screen* at the top goes back.
+The IDE opens at `/next`: the start page, for example `http://localhost:4000`, leads
+there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is at
+`/classic`. *Old screen* at the top goes there, and *New screen* comes back.
+Both work on the same workspace, with the same sign-in and roles. The old one gets bug
+fixes only and is to be removed later.
 
-**What you can do there:**
+**What you can do at `/next`:**
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods; view the Erlang source behind a `native:` class. *Go to anything* (Ctrl-K or ⌘K) finds a class or a method.
+  classes and methods; see which classes conform to a protocol. The type aliases and the
+  Erlang modules of the loaded packages are below the classes, folded; an Erlang module
+  shows its source and the methods that call it. *Go to anything* (Ctrl-K or ⌘K) finds a
+  class, a method, a type alias or an Erlang module.
 - **Inspector:** see which actors are running, whether each is busy and how many messages
-  wait; look inside actors and named objects, see which messages they understand and send
+  wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
   in each file and commit it. The changes are sorted for reading: class by class, with
@@ -86,6 +90,8 @@ for `/`. *Old screen* at the top goes back.
   When a rename that waits writes to one of their files, that is said instead, because
   the rename can have changed the methods too.
   *Fold all* leaves a line for each class and each such edit.
+  *Callers to check* lists the methods that no longer fit what they call, because that
+  changed since; the method itself says so too. The page also says whether autoflush is on.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.
@@ -101,14 +107,13 @@ for `/`. *Old screen* at the top goes back.
 
 Every page has its own address, so back, reload and a copied link work.
 
-**What only the screen at `/` has:**
+**What only `/classic` has:**
 
-- editing native Erlang source, the list of all native modules, and the list of type
-  aliases;
+- editing native Erlang source;
 - editing a class's definition (its header and fields) in place: `/next` shows it, and
   you can evaluate a changed one in the Workspace panel;
 - adding and renaming the sections of a class;
-- the Reload Checks, the processes of connected nodes, and the appearance settings.
+- the processes of connected nodes, and the appearance settings.
 
 **Tell us what you think:** open an issue at
 [github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say

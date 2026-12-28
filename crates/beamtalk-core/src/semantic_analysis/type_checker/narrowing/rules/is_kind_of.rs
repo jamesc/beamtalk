@@ -6,7 +6,7 @@
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType};
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::{ClassTestInfo, ClassTestKind, NarrowingInfo};
 use super::NarrowingRule;
 
@@ -25,7 +25,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     if selector.well_known() != Some(WellKnownSelector::IsKindOf) {
         return None;
     }
-    let var_name = extract_variable_name(inner_recv)?;
+    let var_name = tested_variable(inner_recv)?;
     let Some(Expression::ClassReference { name, package, .. }) = arguments.first() else {
         return None;
     };

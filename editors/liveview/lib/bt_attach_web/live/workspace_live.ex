@@ -1236,9 +1236,9 @@ defmodule BtAttachWeb.WorkspaceLive do
   end
 
   # BT-2590 (S2): read the workspace `autoflush` flag once at mount via the read
-  # facade (so RBAC/audit apply uniformly). The client defaults a degraded read to
-  # `false`, and an off-vocabulary/denied dispatch (`{:error, _}`) also falls back
-  # to `false` — never crash the mount on the settings probe.
+  # facade (so RBAC/audit apply uniformly). A degraded read and an
+  # off-vocabulary/denied dispatch (`{:error, _}`) fall back to `false` — never
+  # crash the mount on the settings probe.
   #
   # BT-2591: the read now runs in the off-socket `:mount_load` task; this pure
   # fold applies its result (and any future sync caller's).

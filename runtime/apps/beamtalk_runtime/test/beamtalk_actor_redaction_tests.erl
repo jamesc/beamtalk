@@ -121,6 +121,7 @@ state_secret_slots_redacted_test() ->
 
 message_shapes_test_() ->
     Ctx = #{},
+    Ref = make_ref(),
     Cases = [
         {{'login:', [pw], Ctx}, {'login:', ?R, Ctx}},
         {{'login:', [pw]}, {'login:', ?R}},
@@ -143,6 +144,15 @@ message_shapes_test_() ->
         {
             {'perform:withArguments:', ['perform:withArguments:', ['login:', [pw]]], Ctx},
             {'perform:withArguments:', ?R, Ctx}
+        },
+        %% ADR 0172: the reason of a watched actor's end is an argument of the selector
+        {
+            {{?BT_ENDED_TAG, 'login:'}, Ref, process, self(), {bad, pw}},
+            {{?BT_ENDED_TAG, 'login:'}, Ref, process, self(), ?R}
+        },
+        {
+            {{?BT_ENDED_TAG, count}, Ref, process, self(), {bad, pw}},
+            {{?BT_ENDED_TAG, count}, Ref, process, self(), {bad, pw}}
         },
         %% non-secret sends and foreign messages pass through
         {{count, [], Ctx}, {count, [], Ctx}},

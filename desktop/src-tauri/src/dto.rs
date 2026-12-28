@@ -7,32 +7,74 @@
 //! to know about JSON wire shapes for a UI it doesn't build) — this module
 //! is the one place that translation happens.
 
+use std::ffi::OsStr;
+use std::path::Path;
+
 use serde::Serialize;
 
 use beamtalk_desktop_broker::discovery::WorkspaceSummary;
 use beamtalk_desktop_broker::monitor::ConnectionState;
 use beamtalk_desktop_broker::readiness::FailureReason;
+use beamtalk_desktop_broker::search_path;
 use beamtalk_desktop_shell::empty_state::PickerEmptyState;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceView {
     pub id: String,
+    pub name: String,
     pub project_path: Option<String>,
     pub alive: bool,
     pub attached: bool,
+    /// Whether the id tells a person something the name doesn't.
+    pub shows_id: bool,
+    pub note: Option<String>,
 }
 
-impl WorkspaceView {
-    pub fn from_summary(summary: &WorkspaceSummary, attached: bool) -> Self {
-        Self {
-            id: summary.id.clone(),
-            project_path: summary
-                .project_path
-                .as_ref()
-                .map(|p| p.display().to_string()),
-            alive: summary.alive,
-            attached,
-        }
+/// The rows of the list, by name.
+pub fn workspace_views(
+    summaries: &[WorkspaceSummary],
+    home: Option<&Path>,
+    attached: impl Fn(&str) -> bool,
+    note: impl Fn(&str) -> Option<String>,
+) -> Vec<WorkspaceView> {
+    let mut views: Vec<_> = summaries
+        .iter()
+        .map(|summary| {
+            let name = summary.name();
+            let same_name = summaries
+                .iter()
+                .filter(|other| other.name() == name)
+                .count()
+                > 1;
+            WorkspaceView {
+                shows_id: name != summary.id && (same_name || !is_generated_id(&summary.id)),
+                project_path: summary
+                    .project_path
+                    .as_deref()
+                    .map(|path| short(path, home)),
+                alive: summary.alive,
+                attached: attached(&summary.id),
+                note: note(&summary.id),
+                id: summary.id.clone(),
+                name,
+            }
+        })
+        .collect();
+    views.sort_by_cached_key(|view| (view.name.to_lowercase(), view.id.clone()));
+    views
+}
+
+/// Whether `id` looks like one that Beamtalk made up from the project's path
+/// (`beamtalk_workspace::generate_workspace_id`), not a person.
+fn is_generated_id(id: &str) -> bool {
+    id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `path` with `~` for the person's home.
+fn short(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(below) => Path::new("~").join(below).display().to_string(),
+        None => path.display().to_string(),
     }
 }
 
@@ -60,6 +102,23 @@ impl From<&PickerEmptyState> for EmptyStateView {
 pub struct PickerView {
     pub workspaces: Vec<WorkspaceView>,
     pub empty_state: EmptyStateView,
+    /// What to tell about programs that were not found.
+    pub missing: Option<String>,
+}
+
+/// The sentence about programs that are not on `path`. The coding agent is not
+/// among them: it is optional, and its panel says where it looked for it.
+pub fn missing_programs(path: &OsStr, beamtalk_found: bool) -> Option<String> {
+    let beamtalk = (!beamtalk_found).then_some("`beamtalk`");
+    let erl = (!search_path::has_program(path, "erl")).then_some("`erl`");
+    let names: Vec<_> = beamtalk.into_iter().chain(erl).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} not found: new workspaces and the coding agent need it. The app looks on your \
+             login shell's PATH and in the usual places, once when it starts.",
+            names.join(" and ")
+        )
+    })
 }
 
 /// JSON-friendly failure taxonomy, mirroring
@@ -149,5 +208,72 @@ mod failure_reason_tests {
             failure_reason_str(&FailureReason::LongNameTarget),
             "long_name_target"
         );
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn rows(workspaces: &[(&str, &str)]) -> Vec<(String, bool, String)> {
+        let summaries: Vec<_> = workspaces
+            .iter()
+            .map(|(id, path)| WorkspaceSummary {
+                id: (*id).to_string(),
+                project_path: Some(PathBuf::from(path)),
+                node_name: String::new(),
+                alive: true,
+            })
+            .collect();
+        let home = Path::new("/Users/ada");
+        workspace_views(&summaries, Some(home), |_| false, |_| None)
+            .into_iter()
+            .map(|view| (view.name, view.shows_id, view.project_path.unwrap()))
+            .collect()
+    }
+
+    fn row(name: &str, shows_id: bool, path: &str) -> (String, bool, String) {
+        (name.to_string(), shows_id, path.to_string())
+    }
+
+    #[test]
+    fn an_id_is_shown_only_when_it_tells_something() {
+        assert_eq!(
+            rows(&[
+                ("22df94a2ed03", "/Users/ada/src/shop"),
+                ("staging", "/Users/ada/src/factory"),
+                ("api", "/srv/api"),
+            ]),
+            [
+                row("api", false, "/srv/api"),
+                row("factory", true, "~/src/factory"),
+                row("shop", false, "~/src/shop"),
+            ]
+        );
+        assert_eq!(
+            rows(&[("22df94a2ed03", "/a/shop"), ("b700c9da4da8", "/b/shop")]),
+            [row("shop", true, "/a/shop"), row("shop", true, "/b/shop")]
+        );
+    }
+
+    #[test]
+    fn an_id_made_from_a_path_is_recognised() {
+        let id = beamtalk_workspace::generate_workspace_id(&std::env::temp_dir()).unwrap();
+        assert!(is_generated_id(&id), "{id}");
+        assert!(!is_generated_id("staging"));
+    }
+
+    #[test]
+    fn missing_programs_are_named() {
+        let empty = tempfile::TempDir::new().unwrap();
+        let path = empty.path().as_os_str();
+        let both = missing_programs(path, false).unwrap();
+        assert!(both.starts_with("`beamtalk` and `erl` not found"), "{both}");
+        let erl = empty
+            .path()
+            .join(format!("erl{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(erl, "").unwrap();
+        assert_eq!(missing_programs(path, true), None);
     }
 }

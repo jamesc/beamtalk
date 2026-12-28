@@ -13,6 +13,7 @@
 const { invoke, listen } = window.pickerIpc;
 
 const statusEl = document.getElementById("status");
+const missingEl = document.getElementById("missing");
 const emptyStateEl = document.getElementById("empty-state");
 const emptyStateMessageEl = document.getElementById("empty-state-message");
 const cliFoundEl = document.getElementById("empty-state-cli-found");
@@ -46,6 +47,11 @@ const attachProgress = new Map();
 // attached workspaces the post-attach monitor has flagged as unhealthy.
 const connectionBadges = new Map();
 
+// workspaceId -> why the last attach failed, shown in its row until the next
+// attempt. The list is fetched every few seconds, so a message above it would
+// be gone at once.
+const attachErrors = new Map();
+
 // "all" | "running" | "stopped" (BT-3230) — defaults to "running" (BT-3246)
 // since attaching to an already-running workspace is the common case on
 // app open; persists across refreshes (a periodic `runRefresh()` re-applies
@@ -57,20 +63,6 @@ let currentFilter = "running";
 // `list_workspaces`, so switching filters is instant and never races a
 // concurrent backend refresh.
 let lastWorkspaces = [];
-
-// The last non-empty path segment, e.g. "/Users/james/source/beamtalk" ->
-// "beamtalk". Splits on both "/" and "\\" since `project_path` comes from
-// the picker's own host OS and this app targets Windows too (BT-2988);
-// `null` for a missing path or one with no segments (e.g. "/" or "\\"),
-// letting the caller fall back to something else rather than showing
-// nothing.
-function leafDirName(projectPath) {
-  if (!projectPath) {
-    return null;
-  }
-  const segments = projectPath.split(/[/\\]/).filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : null;
-}
 
 function matchesFilter(workspace) {
   if (currentFilter === "running") {
@@ -197,6 +189,7 @@ async function runRefresh() {
     render(view);
   } catch (err) {
     statusEl.hidden = false;
+    statusEl.classList.remove("error");
     statusEl.textContent = `Failed to list workspaces: ${err}`;
   } finally {
     refreshInFlight = false;
@@ -210,7 +203,13 @@ async function runRefresh() {
 function render(view) {
   lastWorkspaces = view.workspaces;
   const hasWorkspaces = view.workspaces.length > 0;
-  statusEl.hidden = true;
+  // That a workspace could not be created stays until the next attempt, or until
+  // there is one. The loading text and a failed listing are done.
+  if (hasWorkspaces || !statusEl.classList.contains("error")) {
+    statusEl.hidden = true;
+  }
+  missingEl.hidden = !view.missing;
+  missingEl.textContent = view.missing ?? "";
   emptyStateEl.hidden = hasWorkspaces;
   // Filter buttons are meaningless with nothing to filter — hide them along
   // with the (unrelated) "create a workspace" empty state.
@@ -371,7 +370,17 @@ function renderWorkspaceRow(workspace) {
   path.className = "workspace-path";
   info.appendChild(path);
 
-  li.appendChild(info);
+  const main = document.createElement("div");
+  main.className = "workspace-main";
+  main.appendChild(info);
+
+  // What to know about this workspace: why it could not be opened, or that
+  // the app's IDE is of another version.
+  const note = document.createElement("div");
+  note.className = "workspace-note";
+  main.appendChild(note);
+
+  li.appendChild(main);
 
   const button = document.createElement("button");
   button.className = "workspace-action-button";
@@ -386,22 +395,13 @@ function renderWorkspaceRow(workspace) {
 // showing (e.g.) an open dropdown or mid-click button is left otherwise
 // undisturbed by an unrelated refresh.
 function updateWorkspaceRow(li, workspace) {
-  // BT-3230: the leaf directory name (e.g. ".../source/beamtalk" ->
-  // "beamtalk") is the one thing a human actually recognizes at a glance —
-  // promote it to the row's primary label, in place of the opaque id.
-  // Falls back to the id when there's no project_path to take a leaf from
-  // (a hand-edited/corrupted metadata.json — rare).
-  const leaf = leafDirName(workspace.project_path);
-  const name = li.querySelector(".workspace-name");
-  name.textContent = leaf ?? workspace.id;
+  // The project's folder, which people recognise; the id if there is none
+  // (`WorkspaceSummary::name`, also the window's title).
+  li.querySelector(".workspace-name").textContent = workspace.name;
 
   const id = li.querySelector(".workspace-id");
-  // Only shown alongside a promoted leaf name — when there's no path, the
-  // primary label above already *is* the id, so repeating it here would be
-  // redundant clutter instead of the disambiguation aid it's meant to be
-  // (two different projects can share a leaf directory name).
-  id.hidden = !leaf;
-  id.textContent = leaf ? workspace.id : "";
+  id.hidden = !workspace.shows_id;
+  id.textContent = workspace.id;
 
   const liveBadge = li.querySelector(".workspace-live-badge");
   liveBadge.className = workspace.alive
@@ -417,6 +417,12 @@ function updateWorkspaceRow(li, workspace) {
   const path = li.querySelector(".workspace-path");
   path.hidden = !workspace.project_path;
   path.textContent = workspace.project_path ?? "";
+
+  const note = li.querySelector(".workspace-note");
+  const error = attachErrors.get(workspace.id);
+  note.hidden = !error && !workspace.note;
+  note.classList.toggle("error", Boolean(error));
+  note.textContent = error ?? workspace.note ?? "";
 
   updateActionButton(li.querySelector(".workspace-action-button"), workspace);
 }
@@ -438,11 +444,11 @@ function updateActionButton(button, workspace) {
 async function attach(workspaceId, button) {
   button.disabled = true;
   button.textContent = "Attaching…";
+  attachErrors.delete(workspaceId);
   try {
     await invoke("attach", { workspaceId });
   } catch (err) {
-    statusEl.hidden = false;
-    statusEl.textContent = `Could not attach to '${workspaceId}': ${err}`;
+    attachErrors.set(workspaceId, String(err));
   } finally {
     attachProgress.delete(workspaceId);
     // A direct response to this user action, not the flapping-event case
@@ -456,9 +462,10 @@ async function attach(workspaceId, button) {
 async function detach(workspaceId, button) {
   button.disabled = true;
   try {
-    await invoke("detach", { workspaceId });
+    if (await invoke("detach", { workspaceId })) {
+      connectionBadges.delete(workspaceId);
+    }
   } finally {
-    connectionBadges.delete(workspaceId);
     await runRefresh();
   }
 }
@@ -469,11 +476,13 @@ createWorkspaceButton.addEventListener("click", async () => {
     return;
   }
   createWorkspaceButton.disabled = true;
+  statusEl.classList.remove("error");
   try {
     await invoke("create_workspace", { workspaceId });
     newWorkspaceNameEl.value = "";
   } catch (err) {
     statusEl.hidden = false;
+    statusEl.classList.add("error");
     statusEl.textContent = `Could not create workspace '${workspaceId}': ${err}`;
   } finally {
     createWorkspaceButton.disabled = false;

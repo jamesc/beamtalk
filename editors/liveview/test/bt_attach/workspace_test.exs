@@ -484,11 +484,10 @@ defmodule BtAttach.WorkspaceTest do
       assert_raise FunctionClauseError, fn -> apply(Workspace, :git_stage, [42]) end
     end
 
-    # BT-2590: the autoflush read defaults to `false` (the safe no-extra-shell-out
-    # choice) when the workspace is unreachable — a `{:badrpc, :nodedown}` is not a
-    # boolean, so the wrapper falls through to `false` rather than crashing.
-    test "autoflush against an unreachable workspace defaults to false" do
-      assert Workspace.autoflush() == false
+    # BT-7339: an unreachable workspace is not one with autoflush off. The old
+    # screens take an error as off (BT-2590, `workspace_mount_load_test.exs`).
+    test "autoflush against an unreachable workspace is an error" do
+      assert {:error, {:unreachable, _reason}} = Workspace.autoflush()
     end
   end
 

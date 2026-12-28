@@ -15,6 +15,10 @@ defmodule BtAttach.Agent.Conversation do
     * `:status`: `:idle`, `:running` or `:stopping`;
     * `:mode`: `:ask` or `:auto` (`BtAttach.Agent.Permission`); a new conversation
       starts in `:ask`;
+    * `:choice`: the model and the effort for the next question (`BtAttach.Agent.Choice`),
+      and `:default` what *Default* stands for in it;
+    * `:answered`: the last model that answered with this choice, as Claude Code reports it,
+      or nil;
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
@@ -25,7 +29,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Claude, Permission, Worker}
+  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Worker}
 
   require Logger
 
@@ -43,6 +47,14 @@ defmodule BtAttach.Agent.Conversation do
             questions: [],
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
+            choice: Choice.none(),
+            default: Choice.none(),
+            answered: nil,
+            # What the worker was started with, and the last choice of a model that answered.
+            given: nil,
+            asked: Choice.none(),
+            worked: nil,
+            refused?: false,
             opts: []
 
   def start_link(opts) do
@@ -74,6 +86,16 @@ defmodule BtAttach.Agent.Conversation do
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
     do: GenServer.call(server, {:set_mode, mode})
 
+  @doc """
+  Choose the model and the effort from the next question on, also while the agent works.
+  The conversation goes on with it. What `change` doesn't name stays as it is.
+  """
+  @spec choose(GenServer.server(), %{
+          optional(:model) => String.t() | nil,
+          optional(:effort) => String.t() | nil
+        }) :: :ok | {:error, :not_offered}
+  def choose(server \\ __MODULE__, change), do: GenServer.call(server, {:choose, change})
+
   @doc "Forget the conversation; the next question starts another one."
   @spec clear(GenServer.server()) :: :ok | {:error, :busy}
   def clear(server \\ __MODULE__), do: GenServer.call(server, :clear)
@@ -81,10 +103,21 @@ defmodule BtAttach.Agent.Conversation do
   @spec snapshot(GenServer.server()) :: %{
           status: atom(),
           mode: Permission.mode(),
+          choice: Choice.t(),
+          default: Choice.t(),
+          answered: String.t() | nil,
           questions: [map()],
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
+
+  @doc "Whether the agent is in the middle of a turn; `false` where there is no agent."
+  @spec working?(GenServer.server()) :: boolean()
+  def working?(server \\ __MODULE__) do
+    GenServer.call(server, :working?, 1_000)
+  catch
+    :exit, _ -> false
+  end
 
   def subscribe, do: Phoenix.PubSub.subscribe(BtAttach.PubSub, @topic)
 
@@ -93,11 +126,13 @@ defmodule BtAttach.Agent.Conversation do
     # So that `terminate/2` runs when the front stops.
     Process.flag(:trap_exit, true)
     # After a crash, the pages that show the lost conversation show the new one.
-    {:ok, publish(%__MODULE__{opts: opts})}
+    {:ok, publish(new(opts))}
   end
 
   @impl true
   def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
+
+  def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
   def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
 
@@ -106,18 +141,23 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call({:ask, prompt}, _from, %{status: :idle} = state) do
     state = add(state, %{kind: :question, text: prompt})
+    given = Choice.given(state.choice, state.default)
+
+    # A running Claude Code keeps its model. Another one resumes the same conversation.
+    if given != state.given, do: end_worker(state.worker)
 
     worker =
-      case state.worker do
+      case if(given == state.given, do: state.worker) do
         nil ->
-          Worker.start(prompt, state.session, state.opts)
+          Worker.start(prompt, state.session, [given: given] ++ state.opts)
 
         {pid, _ref, _guard} = worker ->
           Worker.ask(pid, prompt)
           worker
       end
 
-    {:reply, :ok, publish(%{state | status: :running, worker: worker, allowed: MapSet.new()})}
+    state = %{state | status: :running, worker: worker, given: given, asked: state.choice}
+    {:reply, :ok, publish(%{state | allowed: MapSet.new(), refused?: false})}
   end
 
   def handle_call({:ask, _prompt}, _from, state), do: {:reply, {:error, :busy}, state}
@@ -131,7 +171,8 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    {:reply, :ok, publish(%__MODULE__{opts: state.opts, next: state.next})}
+    kept = Map.take(state, [:next, :choice, :worked])
+    {:reply, :ok, publish(struct!(new(state.opts), kept))}
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
@@ -183,6 +224,14 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
+  def handle_call({:choose, change}, _from, state) do
+    choice = Map.merge(state.choice, change)
+
+    if Choice.offered?(choice),
+      do: {:reply, :ok, publish(choose_now(state, choice))},
+      else: {:reply, {:error, :not_offered}, state}
+  end
+
   def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
 
   def handle_call({:set_mode, :ask}, _from, state),
@@ -196,12 +245,11 @@ defmodule BtAttach.Agent.Conversation do
 
   @impl true
   def handle_info({:agent_message, pid, message}, %{worker: {pid, _, _}} = state) do
+    before = state
     state = if id = message["session_id"], do: %{state | session: id}, else: state
-
-    case Claude.entries(message) do
-      [] -> {:noreply, state}
-      entries -> {:noreply, entries |> Enum.reduce(state, &take/2) |> publish()}
-    end
+    state = if model = Claude.answered_by(message), do: answered(state, model), else: state
+    state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
+    {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
 
   def handle_info({:agent_withdrew, pid, id}, %{worker: {pid, _, _}} = state),
@@ -210,13 +258,16 @@ defmodule BtAttach.Agent.Conversation do
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | session: nil}}
 
+  def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, %{state | refused?: true}}
+
   def handle_info({:agent_turn, pid, how}, %{worker: {pid, _, _}, status: :running} = state) do
     state = finish_steps(state)
 
     state =
       case how do
         :ok -> state
-        {:error, sentence} -> add(state, %{kind: :error, text: sentence})
+        {:error, sentence} -> state |> add(%{kind: :error, text: sentence}) |> back()
       end
 
     {:noreply, publish(%{state | status: :idle})}
@@ -224,7 +275,8 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
     Process.demonitor(ref, [:flush])
-    state = add(finish_steps(%{s | worker: nil}), %{kind: :error, text: sentence})
+    state = finish_steps(%{s | worker: nil})
+    state = state |> add(%{kind: :error, text: sentence}) |> back()
     {:noreply, publish(%{state | status: :idle})}
   end
 
@@ -259,6 +311,40 @@ defmodule BtAttach.Agent.Conversation do
   @impl true
   def terminate(_reason, state), do: end_worker(state.worker)
 
+  defp new(opts) do
+    %__MODULE__{
+      opts: opts,
+      default: Keyword.get(opts, :default, Choice.none()),
+      choice: Choice.read(opts[:choice_file])
+    }
+  end
+
+  defp choose_now(state, choice) do
+    Choice.write(state.opts[:choice_file], choice)
+    # Who answered belongs to the model that was chosen then.
+    answered = if choice.model == state.asked.model, do: state.answered
+    %{state | choice: choice, answered: answered}
+  end
+
+  defp answered(state, model) do
+    # The person may have chosen another one in the meantime.
+    now = if state.choice.model == state.asked.model, do: model
+    %{state | answered: now, worked: state.asked.model}
+  end
+
+  # After a model was refused, the one before it is chosen again.
+  defp back(%{refused?: true, choice: %{model: model}, asked: %{model: model}} = state)
+       when model != nil do
+    # A refused one is never the last that answered, unless the account has changed.
+    before = if state.worked != model, do: state.worked
+    state = choose_now(state, %{state.choice | model: before})
+    name = if before, do: String.capitalize(before), else: "Default"
+
+    add(state, %{kind: :note, text: "The model is #{name} again. Your question was not answered."})
+  end
+
+  defp back(state), do: state
+
   # Wait for the guard: it is done when the agent's process group is gone.
   defp end_worker(nil), do: :ok
 
@@ -280,8 +366,22 @@ defmodule BtAttach.Agent.Conversation do
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
   defp take({:step_done, id, how, result}, state) do
-    how = if how == :failed and Permission.refused?(result), do: :refused, else: how
-    update_steps(state, &(&1.use == id), &%{&1 | state: how, result: result})
+    update_steps(state, &(&1.use == id), fn step ->
+      cond do
+        how != :failed ->
+          %{step | state: how, result: result}
+
+        Permission.refused?(result) ->
+          %{step | state: :refused, result: result}
+
+        # Claude Code refused it by our rules, and says so in words about settings.
+        Claude.own_tool?(step.tool) and ClosedFiles.refused?(result) ->
+          %{step | state: :refused, result: ClosedFiles.sentence()}
+
+        true ->
+          %{step | state: how, result: result}
+      end
+    end)
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its
@@ -320,6 +420,9 @@ defmodule BtAttach.Agent.Conversation do
     %{
       status: state.status,
       mode: state.mode,
+      choice: state.choice,
+      default: state.default,
+      answered: state.answered,
       questions: state.questions,
       entries: Enum.reverse(state.entries)
     }

@@ -52,8 +52,9 @@ and terminates it at Phoenix:
   token (avoids the Jupyter/Livebook URL-leakage class: history, Referer,
   screen-share).
 - **Server-side session.** Verified claims live in a signed, `HttpOnly`,
-  `Secure`, `SameSite=Strict` cookie. The only Lax cookie is the short-lived,
-  encrypted, `path=/oidc` handshake cookie used solely for the IdP redirect.
+  `Secure`, `SameSite=Strict` cookie. The only Lax cookies are two short-lived,
+  encrypted, `path=/oidc` ones used solely for the IdP redirect: the handshake, and the
+  page to go on to afterwards.
 - **Lifecycle.** A maximum session TTL (default ≤ 4h) plus re-validation on a
   timer (default ≤ 60s) and on every reconnect; an expired/revoked session
   tears down the live socket. **Enforcement lag:** server-side sessions do not
@@ -158,7 +159,7 @@ of it exists and no code of it is loaded.
 
 | | |
 |---|---|
-| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. A read that Claude Code allows without asking never reaches the front. In a trial it held such reads for something that needs permission ([evidence](../ADR/0169-agent-trial-evidence.md) §8), but in another permission mode than the front uses |
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
 | Its settings | None of the person's or the project's: no hooks, no other MCP servers, no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
@@ -175,6 +176,13 @@ does. Ask is consent, not a sandbox:
   text on the Transcript can instruct the model, and the code it then proposes can look
   harmless. The question shows all the code before it can be allowed, and spells out
   characters that do not show or that turn text around. It can't judge the code.
+- **Files with keys are closed by name only.** Claude Code reads files of the project
+  without asking the front. So the front starts it with deny rules for `.env` files,
+  private keys and files with sign-ins, and with the person's own (`deny_read`), and
+  doesn't start it if they did not arrive (`BtAttach.Agent.ClosedFiles`). Claude Code
+  enforces them, for `Grep` and `Glob` as a best effort in its own words. That it does was
+  not tried with a real account. A project can't loosen them. Evaluated code, a copy under
+  another name and a key in a source file get past them.
 - **Read-only tools ask nobody.** What the agent reads (source, live values, the
   Transcript) goes to the model's provider. Fields declared secret are redacted, as for
   every client; other secrets in the program's state are not.

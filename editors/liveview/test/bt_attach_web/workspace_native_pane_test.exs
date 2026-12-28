@@ -64,7 +64,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
   describe "native backing-source pane (BT-2578)" do
     test "navigating the tree to a native: class reaches its read-only Erlang pane",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time class-tree load before selecting a row —
       # otherwise this races start_async(:mount_load, …) under scheduler load.
@@ -95,7 +95,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "a native: class badges its backing module and toggles its source", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open Subprocess's class definition — the stub marks it native:, backed by
       # beamtalk_subprocess.
@@ -127,7 +127,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
 
     test "BT-2659: the native class def links to its backing module's full source tab",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Subprocess"})
 
@@ -151,7 +151,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "a backing module without shipped source shows a clear empty state", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_click(view, "browser_open_definition", %{"class" => "Headless"})
       html = render_click(view, "browser_open_native", %{"class" => "Headless"})
@@ -163,7 +163,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "an ordinary class shows no Erlang-backend badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Counter is not native: — opening its definition surfaces the doc block but
       # no native pane.
@@ -174,7 +174,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "a self delegate method jumps to its highlighted handle_call clause", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open a `self delegate` method on the native: class — the stub marks
       # Subprocess methods as native delegates.
@@ -204,7 +204,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "a delegate with no matching clause explains where it completes", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # writeLine has no clause in the stub's clause map → the pane says so rather
       # than highlighting nothing.
@@ -226,7 +226,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "a class method's delegate names the function it runs", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html =
         render_click(view, "browser_jump_native", %{
@@ -240,7 +240,7 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
     end
 
     test "an observer sees the read-only native pane", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/")
+      {:ok, view, _html} = live(observer_conn(conn), "/classic")
 
       # The pane rides the `:read`-capability browse-native-source op, so it
       # renders for an observer even though the editable source form does not.

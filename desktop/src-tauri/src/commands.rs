@@ -34,19 +34,26 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 use beamtalk_desktop_broker::monitor::{self, Monitor};
 use beamtalk_desktop_broker::readiness::{self, ProbeTimeouts, ReadinessState};
-use beamtalk_desktop_broker::spawn::LaunchConfig;
-use beamtalk_desktop_broker::{cli_ops, discovery, reap};
+use beamtalk_desktop_broker::spawn::{LaunchConfig, page_url};
+use beamtalk_desktop_broker::{cli_ops, discovery, ide_release, reap};
 use beamtalk_desktop_shell::attach::{AttachDecision, AttachedFront, window_label};
 
 use crate::dto::{
     AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, EmptyStateView, PickerView,
-    WorkspaceView,
+    missing_programs, workspace_views,
 };
 use crate::state::{AppState, StopsInFlight};
+use crate::{links, menu};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -94,17 +101,26 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String> {
     let summaries = discovery::discover_workspaces().map_err(|e| e.to_string())?;
     let attach = locked(&state.attach);
-    let workspaces: Vec<WorkspaceView> = summaries
-        .iter()
-        .map(|s| WorkspaceView::from_summary(s, attach.is_attached(&s.id)))
-        .collect();
-    let empty_state = beamtalk_desktop_shell::empty_state::classify_empty_state(
-        workspaces.len(),
-        cli_ops::resolve_cli_path,
+    let notes = locked(&state.notes);
+    let workspaces = workspace_views(
+        &summaries,
+        dirs::home_dir().as_deref(),
+        |id| attach.is_attached(id),
+        |id| notes.get(id).cloned(),
     );
+    drop((attach, notes));
+    let empty_state =
+        beamtalk_desktop_shell::empty_state::classify_empty_state(workspaces.len(), || {
+            cli_ops::resolve_cli_path(state.search_path())
+        });
+    // Not waited for: a list that is there must not take as long as the shell.
+    let missing = state
+        .known_search_path()
+        .and_then(|path| missing_programs(path, cli_ops::resolve_cli_path(path).is_ok()));
     Ok(PickerView {
         workspaces,
         empty_state: EmptyStateView::from(&empty_state),
+        missing,
     })
 }
 
@@ -168,7 +184,11 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, "spawning front");
 
     let launcher = state.launcher.clone();
-    let launch_config = LaunchConfig::new(launcher, workspace_id.to_string());
+    let mut launch_config = LaunchConfig::new(launcher.clone(), workspace_id.to_string());
+    let search_path = state.search_path();
+    launch_config.path = search_path.to_str().map(str::to_string);
+    launch_config.cli_path = cli_ops::resolve_cli_path(search_path).ok();
+    locked(&state.notes).remove(workspace_id);
     let (child, port) = match beamtalk_desktop_broker::spawn::launch_front(&launch_config) {
         Ok(result) => result,
         Err(err) => {
@@ -219,7 +239,12 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, ?final_state, "readiness wait finished");
 
     match final_state {
-        ReadinessState::Ready(_version) => {
+        ReadinessState::Ready(version) => {
+            if let Some(note) =
+                ide_release::mismatch_note(&launcher, &version.runtime_version, workspace_id)
+            {
+                locked(&state.notes).insert(workspace_id.to_string(), note);
+            }
             // BT-3045: the front has now actually distributed
             // (`ensure_distributed/0` runs lazily on the first `/readiness`
             // call, which just resolved above), so a real epmd-resolved
@@ -259,21 +284,20 @@ fn attach_and_open_window(
             tracing::error!(workspace_id, ?reason, "readiness failed");
             kill_and_untrack(state, workspace_id, port);
             return Err(match &reason {
-                readiness::FailureReason::ProtocolMismatch { .. } => format!(
-                    "workspace '{workspace_id}' was refused: {}",
-                    reason.describe()
+                readiness::FailureReason::ProtocolMismatch { .. }
+                | readiness::FailureReason::WorkspaceTooOld => format!(
+                    "Refused: {}. Or use {}.",
+                    reason.describe(),
+                    ide_release::own_ide(workspace_id)
                 ),
-                _ => format!(
-                    "workspace '{workspace_id}' is unreachable: {}",
-                    reason.describe()
-                ),
+                _ => format!("Unreachable: {}", reason.describe()),
             });
         }
         ReadinessState::TimedOut(timed_out_stage) => {
             tracing::error!(workspace_id, ?timed_out_stage, "readiness timed out");
             kill_and_untrack(state, workspace_id, port);
             return Err(format!(
-                "timed out waiting for workspace '{workspace_id}' ({timed_out_stage:?})"
+                "Timed out waiting for the workspace ({timed_out_stage:?})"
             ));
         }
         // `wait_ready` only ever returns one of the three arms above — but
@@ -296,36 +320,7 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, port, "opening workspace window");
 
     let label = window_label(workspace_id);
-    // `localhost`, not `127.0.0.1`: the front's zero-config endpoint config
-    // (`editors/liveview/config/runtime.exs`, the `PHX_HOST` unset case)
-    // advertises `url: [host: "localhost", ...]` and — since it never sets
-    // `check_origin` itself, Phoenix's own default (`true`, checked against
-    // that configured host) applies — rejects any WebSocket/LiveView
-    // upgrade whose `Origin` header doesn't match it. Opening the window at
-    // `127.0.0.1` sent an `Origin: http://127.0.0.1:<port>` that endpoint
-    // always rejected ("Could not check origin for Phoenix.Socket
-    // transport"), leaving the LiveView page stuck on its own pre-connected
-    // render ("Connecting to workspace…") forever — the readiness probe
-    // above only checks a plain HTTP GET, which carries no `Origin` header
-    // and was never affected. `localhost` resolves to the same loopback
-    // address this window was always restricted to (`BT_ATTACH_BIND_IP`
-    // above), so this changes nothing about which interfaces are reachable.
-    let url = format!("http://localhost:{port}/")
-        .parse::<tauri::Url>()
-        .map_err(|e| format!("invalid front URL: {e}"))?;
-    let window = match WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(url))
-        .title(format!("Beamtalk — {workspace_id}"))
-        // The workspace window is a full IDE (editor, REPL, transcript,
-        // inspector panes) — Tauri's own unset-size default (a plain
-        // 800x600) is cramped for that on anything but a small laptop
-        // display. 1400x900 is a roomy-but-not-presumptuous starting size;
-        // `resizable` isn't set `false` anywhere, so this is just the
-        // initial size, not a cap.
-        .inner_size(1400.0, 900.0)
-        .min_inner_size(720.0, 480.0)
-        .center()
-        .build()
-    {
+    let window = match open_window(app, &label, workspace_id, port) {
         Ok(window) => window,
         Err(err) => {
             tracing::error!(workspace_id, %err, "failed to open workspace window");
@@ -333,7 +328,7 @@ fn attach_and_open_window(
             // it — kill it rather than leaking a live, untracked, cookie-
             // bearing process for the rest of this session.
             kill_and_untrack(state, workspace_id, port);
-            return Err(err.to_string());
+            return Err(err);
         }
     };
 
@@ -341,9 +336,16 @@ fn attach_and_open_window(
         let app_for_close = app.clone();
         let workspace_id_for_close = workspace_id.to_string();
         window.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                let state = app_for_close.state::<AppState>();
-                let _ = detach_internal(&app_for_close, &state, &workspace_id_for_close);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let app = app_for_close.clone();
+                let id = workspace_id_for_close.clone();
+                std::thread::spawn(move || {
+                    let state = app.state::<AppState>();
+                    if may_close(&app, &state, &id, std::slice::from_ref(&id)) {
+                        let _ = detach_internal(&app, &state, &id);
+                    }
+                });
             }
         });
     }
@@ -390,6 +392,47 @@ fn attach_and_open_window(
     spawn_monitor(app.clone(), workspace_id.to_string(), port, generation);
 
     Ok(AttachOutcome::Opened)
+}
+
+/// Open the window `label` on the page of the front at `port`.
+///
+/// It is as large and where it was when it was last open
+/// (`tauri_plugin_window_state`, by label); the size here is for the first
+/// time. The page stays in the window, every other address opens in the
+/// person's browser ([`crate::links`]).
+fn open_window(
+    app: &AppHandle,
+    label: &str,
+    workspace_id: &str,
+    port: u16,
+) -> Result<WebviewWindow, String> {
+    let page: tauri::Url = page_url(port)
+        .parse()
+        .map_err(|e| format!("invalid front URL: {e}"))?;
+    let home = page.clone();
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
+        .title(window_title(&discovery::workspace_name(workspace_id)))
+        // Roomy for an IDE, where Tauri's own default is 800x600.
+        .inner_size(1400.0, 900.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .initialization_script(include_str!("workspace_window.js"))
+        .on_navigation(move |to| links::stays_or_opens_outside(&home, to))
+        .on_new_window(|to, _| {
+            links::open_outside(&to);
+            NewWindowResponse::Deny
+        })
+        .on_page_load(|window, load| {
+            menu::page_shown(window.app_handle(), window.label(), load.url().path());
+        })
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The title of a workspace's window. The project comes first: it is what tells
+/// two windows apart in the Dock's menu, the Window menu or a task bar.
+fn window_title(name: &str) -> String {
+    format!("{name} — Beamtalk")
 }
 
 /// How long a front gets to shut down after `SIGTERM` before it is force-killed
@@ -447,14 +490,93 @@ fn untrack_then<T>(
 
 /// Detach `workspace_id`: kill its front process, clear bookkeeping, close
 /// its window (ADR 0097 Broker §4 — "Detach/quit terminates the front
-/// process").
+/// process"). `false` when it stays attached: the person was asked and said no.
 #[tauri::command(async)]
 pub fn detach(
     workspace_id: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
-    detach_internal(&app, &state, &workspace_id)
+) -> Result<bool, String> {
+    if !may_close(
+        &app,
+        &state,
+        &workspace_id,
+        std::slice::from_ref(&workspace_id),
+    ) {
+        return Ok(false);
+    }
+    detach_internal(&app, &state, &workspace_id).map(|()| true)
+}
+
+/// Stands for the whole app where a workspace's id stands for its window; no
+/// id has a space.
+pub const QUIT: &str = "the app";
+
+/// Whether what `what` stands for (a workspace's window, or [`QUIT`]) may
+/// close, which ends the fronts of `workspace_ids`: asks the person if the
+/// coding agent is in the middle of a turn in one of them.
+///
+/// Waits for the answer, so never call it on the main thread, which shows the
+/// question. `false` also while the same question is already on the screen.
+fn may_close(app: &AppHandle, state: &AppState, what: &str, workspace_ids: &[String]) -> bool {
+    if !locked(&state.closing).insert(what.to_string()) {
+        return false;
+    }
+    let working: Vec<String> = workspace_ids
+        .iter()
+        .filter(|id| {
+            let port = locked(&state.attach).get(id).map(|front| front.port);
+            port.is_some_and(readiness::agent_working)
+        })
+        .map(|id| discovery::workspace_name(id))
+        .collect();
+    let may = working.is_empty() || ask_to_close(app, what, workspace_ids, &working);
+    locked(&state.closing).remove(what);
+    may
+}
+
+fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: &[String]) -> bool {
+    let (verb, window) = match workspace_ids {
+        [id] if what != QUIT => ("Close", app.get_webview_window(&window_label(id))),
+        _ => ("Quit", app.get_webview_window("picker")),
+    };
+    let mut question = app
+        .dialog()
+        .message(format!(
+            "The agent is still working in {}. Closing stops it; what it changed so far stays.",
+            working.join(" and ")
+        ))
+        .title("Stop the agent?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            verb.to_string(),
+            "Cancel".to_string(),
+        ));
+    if let Some(window) = window {
+        question = question.parent(&window);
+    }
+    question.blocking_show()
+}
+
+/// Quit, after asking if an agent is at work ([`may_close`]). Returns at once:
+/// for the main thread.
+pub fn ask_and_quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        quit_if_allowed(&app, &state);
+    });
+}
+
+fn quit_if_allowed(app: &AppHandle, state: &AppState) {
+    let ids: Vec<String> = locked(&state.attach)
+        .attached_ids()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if may_close(app, state, QUIT, &ids) {
+        quit_app(app, state);
+    }
 }
 
 /// Shared by the `detach` command, "quit" (detach-all), and a workspace
@@ -487,6 +609,9 @@ pub fn detach_internal<R: tauri::Runtime>(
 ) -> Result<(), String> {
     tracing::info!(workspace_id, "detaching");
     let removed = locked(&state.attach).remove(workspace_id);
+    // The note is about the front that ends here; the workspace may be another
+    // version's by the next attach.
+    locked(&state.notes).remove(workspace_id);
 
     untrack_then(
         &state.children,
@@ -528,10 +653,11 @@ pub fn detach_internal<R: tauri::Runtime>(
 /// reaches a CLI subprocess invocation without having passed through
 /// `list_workspaces` first.
 #[tauri::command(async)]
-pub fn create_workspace(workspace_id: String) -> Result<(), String> {
+pub fn create_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
     beamtalk_desktop_shell::empty_state::validate_new_workspace_id(&workspace_id)?;
-    let cli_path = cli_ops::resolve_cli_path().map_err(|e| e.to_string())?;
-    cli_ops::create_workspace(&cli_path, &workspace_id).map_err(|e| e.to_string())
+    let path = state.search_path();
+    let cli_path = cli_ops::resolve_cli_path(path).map_err(|e| e.to_string())?;
+    cli_ops::create_workspace(&cli_path, &workspace_id, path).map_err(|e| e.to_string())
 }
 
 /// Tail of the launcher's rotating log under `~/.beamtalk/` (BT-3229), for
@@ -543,29 +669,45 @@ pub fn get_launcher_logs(limit: Option<usize>) -> Result<Vec<String>, String> {
     Ok(crate::logging::read_recent_logs(limit.unwrap_or(500)))
 }
 
-/// Quit: detach every tracked workspace (kills every front process, not
-/// just the picker), then exit the app. Thin wrapper around [`quit_app`] —
-/// see its doc comment for why the two are split.
+/// Quit: ask if an agent is at work, then [`quit_app`].
 #[tauri::command(async)]
 pub fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    quit_app(&app, &state);
+    quit_if_allowed(&app, &state);
     Ok(())
 }
 
 /// Shared body of "quit the app": detach every tracked workspace (killing
 /// every front process, not just the picker), flush logs, then exit.
 ///
-/// Split out from the `quit` command (rather than left inline there) so
-/// [`quit`] and the picker window's own `CloseRequested` handler
-/// (`main.rs`, BT-3252 — closing the picker is treated as equivalent to
-/// quitting the whole app, since it's the app's only always-present window
-/// and there is no tray icon or other affordance to bring it back once
-/// closed) can both run the exact same path without going through Tauri's
-/// IPC command dispatch, which `#[tauri::command]`-wrapped `quit` is not
-/// otherwise callable outside of.
+/// The Quit button, the menu's Quit and closing the picker all end here
+/// ([`quit_if_allowed`]). Closing the picker (BT-3252) counts as quitting,
+/// since it's the app's only always-present window and there is no tray icon or
+/// other affordance to bring it back once closed.
 pub fn quit_app<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+    remember_windows(app);
     quit_cleanup(app, state);
     app.exit(0);
+}
+
+/// Every window opens as large and where it was when it was last open. Not
+/// whether it was visible: a window must never come back hidden.
+pub const REMEMBERED: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
+
+/// Write down the size and place of the windows. Before they are closed: the
+/// plugin does it when the app exits, but asks each window once more and
+/// writes nothing if one that is gone doesn't answer.
+///
+/// On the main thread, where the plugin handles a window that is moved: both
+/// hold its lock, and from another thread each could wait for the other.
+pub fn remember_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = handle.save_window_state(REMEMBERED) {
+            tracing::debug!(error = %e, "the size and place of the windows were not saved");
+        }
+    });
 }
 
 /// The testable part of [`quit_app`]: everything up to, but not including,
@@ -839,7 +981,7 @@ fn reflect_connection_state(
     tracing::info!(workspace_id, ?connection_state, "connection state changed");
     let label = window_label(workspace_id);
     if let Some(window) = app.get_webview_window(&label) {
-        let base_title = format!("Beamtalk — {workspace_id}");
+        let base_title = window_title(&discovery::workspace_name(workspace_id));
         let title = match connection_state {
             monitor::ConnectionState::Connected(_) => base_title,
             monitor::ConnectionState::Disconnected(_) => {

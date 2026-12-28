@@ -66,8 +66,9 @@ defmodule BtAttachWeb.AuthBoundaryTest do
   end
 
   test "an unauthenticated request is rejected (redirect) with no eval", %{conn: conn} do
-    conn = get(conn, ~p"/")
-    assert redirected_to(conn) == ~p"/oidc/auth"
+    for path <- [~p"/", ~p"/classic", ~p"/next"],
+        do: assert(redirected_to(get(conn, path)) == ~p"/oidc/auth")
+
     # Nothing reached the workspace.
     assert RecordingClient.calls() == []
   end
@@ -112,8 +113,11 @@ defmodule BtAttachWeb.AuthBoundaryTest do
   end
 
   test "an authenticated user mapping to no role is refused at the HTTP edge (403)", %{conn: conn} do
-    conn = conn |> session(["random-group"]) |> get(~p"/")
-    assert response(conn, 403) =~ "maps to no IDE role"
+    for path <- [~p"/", ~p"/classic", ~p"/next"] do
+      conn = conn |> session(["random-group"]) |> get(path)
+      assert response(conn, 403) =~ "maps to no IDE role"
+    end
+
     assert RecordingClient.calls() == []
   end
 

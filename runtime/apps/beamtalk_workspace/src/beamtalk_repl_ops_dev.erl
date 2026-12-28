@@ -806,7 +806,7 @@ compile_class_source(ClassBin, ClassAtom) ->
             true -> beamtalk_native_text:to_native(beamtalk_native_text:shown_path(SourcePath))
         end,
     SourceResult =
-        case beamtalk_workspace_meta:get_class_source(ClassBin) of
+        case beamtalk_workspace_class_source:find(ClassBin) of
             undefined when SourcePath =:= "unknown" ->
                 {error, no_source};
             undefined ->

@@ -73,12 +73,19 @@ defmodule BtAttachWeb.Router do
   scope "/", BtAttachWeb do
     pipe_through [:browser, :require_auth]
 
-    live_session :require_authenticated,
+    #
+    # `/` leads to `/next`, which is the address that stays in the browser's bar
+    # (BT-7339, ADR 0169 Decision 8). It is behind the gate too, as an account
+    # without a role is sent to `/` to be refused (`Auth.on_mount/4`).
+    get "/", HomeController, :show
+
+    # The old screens, which get bug fixes only until they are deleted.
+    live_session :classic,
       on_mount: [{BtAttachWeb.Auth, :require_authenticated}] do
-      live "/", WorkspaceLive
+      live "/classic", WorkspaceLive
     end
 
-    # The new screen (ADR 0169): same gate, its own page shell and stylesheet.
+    # The screens of ADR 0169: same gate, their own page shell and stylesheet.
     # One route per place, so every place has an address of its own.
     live_session :next,
       on_mount: [{BtAttachWeb.Auth, :require_authenticated}],
@@ -89,6 +96,8 @@ defmodule BtAttachWeb.Router do
       live "/next/code/:class/:side/:selector", NextLive, :method
       live "/next/erlang/:class", NextLive, :erlang
       live "/next/erlang/:class/:side/:selector", NextLive, :erlang
+      live "/next/module/:module", NextLive, :module
+      live "/next/alias/:name", NextLive, :alias
       live "/next/uses/:selector", NextLive, :uses
       live "/next/objects", NextLive, :objects
       live "/next/objects/*path", NextLive, :object

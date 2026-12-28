@@ -26,6 +26,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # remove one that a page shows (`remove_method/2`).
               removed_methods: MapSet.new(),
               fail_method_source: false,
+              fail_lists: false,
+              shadowed_alias: false,
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -604,7 +606,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings, mirroring `change_history/0`'s `{:ok, list}` contract.
-  def reload_findings, do: {:ok, get(:reload_findings) || []}
+  def reload_findings do
+    if get(:fail_lists), do: {:error, :timeout}, else: {:ok, get(:reload_findings) || []}
+  end
 
   @doc """
   Test helper: seed the reload-findings panel with `findings` (already in
@@ -618,7 +622,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # (matching the production default), so a per-method save in a test patches the
   # image only and the post-save git refresh is skipped — unless a test flips it
   # via `set_autoflush/1`.
-  def autoflush, do: get(:autoflush) || false
+  def autoflush, do: if(get(:fail_lists), do: {:error, :timeout}, else: get(:autoflush) || false)
 
   # BT-5204: the `info` operation's reply, in `BtAttach.Workspace.info/0`'s shape.
   def info do
@@ -769,6 +773,25 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: `browse_method_source/3` fails, as when the class does not answer."
   def fail_method_source(fail?), do: update(:fail_method_source, fn _ -> fail? end)
+
+  @doc "Test helper: the lists and the setting that stand beside the classes and changes can't be read."
+  def fail_lists(fail?), do: update(:fail_lists, fn _ -> fail? end)
+
+  defp unless_failing(reply), do: if(get(:fail_lists), do: {:badrpc, :timeout}, else: reply)
+
+  @doc "Test helper: the standard library has an alias `Tree` too, and it comes first."
+  def shadow_alias(shadow?), do: update(:shadowed_alias, fn _ -> shadow? end)
+
+  defp shadowed({:value, rows}) do
+    tree = %{
+      "name" => "Tree",
+      "expansion" => "Integer",
+      "package" => "stdlib",
+      "source_origin" => "stdlib"
+    }
+
+    {:value, if(get(:shadowed_alias), do: [tree | rows], else: rows)}
+  end
 
   # `src/git_gate3.bt` -> "GitGate3": strip dir + extension, then CamelCase from the
   # snake_case basename the LiveView derives a path from (`Macro.underscore`).
@@ -1348,6 +1371,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        # directly by module via `browser_open_native_module` in the BT-2670 tests,
        # which only reads `browse_native_module_source/1`, not this enumeration.
      ]}
+    |> unless_failing()
   end
 
   # BT-2903 (ADR 0108 Phase 8): every loaded package's declared `type`
@@ -1398,6 +1422,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          "source_origin" => "project"
        }
      ]}
+    |> shadowed()
+    |> unless_failing()
   end
 
   # BT-3314: the read-only source view for a declared type alias, keyed by
@@ -1595,7 +1621,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # ── Navigation ops ───────────────────────────────────────────────────────
 
   def senders_of(selector),
-    do: {:value, %{"sites" => Map.get(get(:senders) || %{}, selector, [])}}
+    do: unless_failing({:value, %{"sites" => Map.get(get(:senders) || %{}, selector, [])}})
 
   @doc "Test helper: seed the `senders_of/1` rows for a selector, shaped as `set_implementors/2`'s."
   def set_senders(selector, rows) when is_binary(selector) and is_list(rows) do
@@ -1609,7 +1635,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def implementors_of(selector) do
     record({:implementors, selector})
     rows = Map.get(get(:implementors) || %{}, selector, [])
-    {:value, %{"sites" => rows}}
+    unless_failing({:value, %{"sites" => rows}})
   end
 
   # BT-4455: go-to-definition's keyword-selector resolver. The stub joins the
@@ -1671,6 +1697,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          }
        ]
      }}
+    |> unless_failing()
   end
 
   def conforming_classes_of(_protocol), do: {:value, %{"sites" => []}}
@@ -1725,7 +1752,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
      }}
   end
 
-  def callers_of_native_module(_module), do: {:value, %{"sites" => []}}
+  def callers_of_native_module(_module), do: unless_failing({:value, %{"sites" => []}})
 
   def symbol_index(_scope), do: {:value, %{"classes" => get(:symbols) || []}}
 

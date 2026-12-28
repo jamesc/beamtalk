@@ -48,6 +48,7 @@
             #{name => 'EtsTid', module => 'bt@stdlib@ets_tid', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'Exception', module => 'bt@stdlib@exception', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'ExitError', module => 'bt@stdlib@exit_error', parent => 'BEAMError', package => 'stdlib', kind => object, type_params => []},
+            #{name => 'ExitReason', module => 'bt@stdlib@exit_reason', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'False', module => 'bt@stdlib@false', parent => 'Boolean', package => 'stdlib', kind => object, type_params => []},
             #{name => 'File', module => 'bt@stdlib@file', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'FileHandle', module => 'bt@stdlib@file_handle', parent => 'Object', package => 'stdlib', kind => object, type_params => []},

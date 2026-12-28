@@ -101,6 +101,12 @@ sender can't tell which selectors of the receiver are secret, so the reply is
 class declares no secrets. A death notice (`'DOWN'`) can't be told from an ordinary
 monitor's, so it is a plain message.
 
+## The end of a watched actor (ADR 0172)
+
+The notice of `self watch: actor then: selector` names the selector and holds the
+exit reason, which is `<<"[redacted]">>` if the selector is secret. It is no plain
+message: `#handleInfo:` says nothing about it.
+
 ## Start arguments (BT-6768)
 
 A child's start arguments (`supervisionSpec withArgs:`, `startChild:`) are a
@@ -737,6 +743,12 @@ redact_msg(Msg, []) ->
 %% ADR 0172: names a selector, holds no arguments.
 redact_msg({?BT_LATER_TAG, Ref, Sel} = Msg, _Selectors) when is_reference(Ref), is_atom(Sel) ->
     Msg;
+%% The end of a watched actor. The reason can hold values, and becomes an argument
+%% of the selector.
+redact_msg({{?BT_ENDED_TAG, Sel} = Tag, Ref, process, Who, Reason}, Selectors) when
+    is_reference(Ref), is_atom(Sel)
+->
+    {Tag, Ref, process, Who, redact_args(Sel, Reason, Selectors)};
 redact_msg({'$gen_call', From, Call}, Selectors) ->
     {'$gen_call', From, redact_request(Call, Selectors)};
 redact_msg({'$gen_cast', Cast}, Selectors) ->

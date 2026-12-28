@@ -620,6 +620,11 @@ pub(crate) fn compile_source_with_bindings(
     )
     .wrap_err_with(|| format!("Failed to generate Core Erlang for '{source_path}'"))?;
 
+    // The standard library is never changed in a workspace.
+    if !options.stdlib_mode {
+        super::source_chunk::write_source(core_output, &source)?;
+    }
+
     // ADR 0111 amendment (BT-3724): `internal:` verifier findings are
     // warnings raised after the error gate above, so they never fail a build
     // (not even under `--warnings-as-errors`); they are printed and returned

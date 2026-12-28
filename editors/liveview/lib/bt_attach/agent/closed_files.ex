@@ -1,0 +1,60 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.ClosedFiles do
+  @moduledoc """
+  The files of a project that the agent may not read, because they hold keys (BT-7344).
+
+  Claude Code reads files of the project without asking, so the front never hears of such
+  a read and can't refuse it. It gives Claude Code these rules at the start instead. They
+  bind Claude Code's `Read`; to `Grep` and `Glob` it applies them as well as it can. Code
+  that the agent runs in the program is not bound by them.
+
+  The person can add patterns in `ide.toml`, in the form of a `.gitignore` line:
+
+      [agent]
+      deny_read = ["secrets/**", "*.sqlite"]
+  """
+
+  # Names match in every folder of the project. `!` makes an exception from what is before
+  # it, so the order counts.
+  @patterns ~w(
+    .env .env.* *.env *.env.* .envrc !*.env.example !*.env.sample !*.env.template
+    *.pem *.key *.p12 *.pfx
+    id_rsa id_dsa id_ecdsa id_ecdsa_sk id_ed25519 id_ed25519_sk
+    .netrc .npmrc .pypirc .git-credentials
+  )
+
+  @doc "The rules for Claude Code, or a sentence for a setting that can't be meant."
+  @spec rules(term()) :: {:ok, [String.t()]} | {:error, String.t()}
+  def rules(more \\ Application.get_env(:bt_attach, :agent_deny_read)) do
+    cond do
+      not (is_nil(more) or is_list(more)) ->
+        {:error, "The agent's deny_read has to be a list of patterns."}
+
+      wrong = Enum.find(more || [], &(not usable?(&1))) ->
+        {:error,
+         "The agent's deny_read can't have #{inspect(wrong)}: a pattern is a text without " <>
+           "commas and parentheses, and can't begin with a space, `!` or `#`."}
+
+      true ->
+        {:ok, Enum.map(@patterns ++ (more || []), &"Read(#{&1})")}
+    end
+  end
+
+  # The rules go to Claude Code as one text, separated by commas. And a pattern of the
+  # person may only close more.
+  defp usable?(pattern),
+    do: is_binary(pattern) and pattern =~ ~r/\A[^,()\s!#]([^,()\x00-\x1f]*[^,()\s])?\z/
+
+  @doc """
+  Whether an error of one of Claude Code's own tools says that a rule for a file refused
+  it. Should it ever say that in other words, the panel shows those.
+  """
+  @spec refused?(String.t()) :: boolean()
+  def refused?(result),
+    do: result =~ ~r/\bden(y|ied)\b.*\bpermission settings\b/i
+
+  @doc "What the panel says instead."
+  def sentence, do: "Files that can hold keys are closed to the agent."
+end

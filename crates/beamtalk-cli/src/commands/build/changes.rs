@@ -597,8 +597,9 @@ fn prune_build_dir(
                     }
                 }
             }
-            Some("core") => {
-                // Stale .core files whose .beam was already removed (or never produced).
+            Some("core" | crate::beam_compiler::SOURCE_EXTENSION) => {
+                // Stale .core files whose .beam was already removed (or never produced),
+                // and the source text of a build that was stopped.
                 // Tolerates NotFound because the .beam branch may have already removed
                 // the companion .core in the same cleanup pass.
                 let beam_path = path.with_extension("beam");
@@ -606,7 +607,7 @@ fn prune_build_dir(
                     let utf8 = Utf8PathBuf::from_path_buf(path.clone())
                         .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
                     match fs::remove_file(&utf8) {
-                        Ok(()) => debug!(file = %utf8, "Removing orphaned .core artifact"),
+                        Ok(()) => debug!(file = %utf8, "Removing orphaned build artifact"),
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                         Err(e) => return Err(e).into_diagnostic(),
                     }

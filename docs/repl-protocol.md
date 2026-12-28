@@ -1427,7 +1427,7 @@ Clients subscribe automatically on connection.
         "category": "Dnu",
         "message": "String does not understand '+'",
         "note": null,
-        "sites": [{"method": "refresh", "line": 14}],
+        "sites": [{"method": "refresh", "classSide": false, "line": 14}],
         "start": 0,
         "end": 5
       }
@@ -1444,7 +1444,7 @@ Clients subscribe automatically on connection.
 | `data.capNote` | string \| null | `"N more not checked"` note when the cap was exceeded |
 | `data.checkedOwners` | string[] | **Clearing-by-replacement signal**: every caller class this event's `findings` are authoritative for — a client must replace whatever it is showing for each listed owner with `findings` filtered to that owner (possibly none) |
 | `data.findings[]` | object[] | The stale findings themselves; empty entries for a checked-but-clean owner are implicit (absent from this list, not present with an empty array) |
-| `data.findings[].sites[]` | object[] | Call sites (`method`, 1-based `line`) xref recorded for this finding |
+| `data.findings[].sites[]` | object[] | Call sites (`method`, `classSide`, 1-based `line`) xref recorded for this finding |
 
 ## Legacy Format (Removed)
 

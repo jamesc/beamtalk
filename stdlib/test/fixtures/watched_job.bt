@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: an actor that ends in each of the ways an ExitReason tells
+// apart. Used by watch_test.bt.
+
+Actor subclass: WatchedJob
+
+  fail -> Nil => self error: "no luck"
+
+  divide: n :: Integer -> Number => 1 / n
+
+  endWith: reason :: Object -> Symbol => self stopWith: reason
+
+  // Says something to `who` and ends in the same method.
+  tell: who :: WatchActor -> Nil =>
+    who note: #lastWord!
+    self stop
+    nil

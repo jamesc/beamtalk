@@ -1124,6 +1124,9 @@ fn message_send_hover(
     if let Some(hover) = hover_in_expr(receiver, offset, env) {
         return Some(hover);
     }
+    if let Some(hover) = named_message_hover(receiver, selector, arguments, offset, env) {
+        return Some(hover);
+    }
     // ADR 0147: the key of a shape-aware keyed read (`o at: #port`)
     // shows that key's value type.
     if let (Some(key_arg), Some(receiver_ty)) =
@@ -1180,6 +1183,31 @@ fn message_send_hover(
     Some(selector_hover_info(selector, selector_span))
 }
 
+/// Hover on the symbol of `self watch: job then: #ended:reason:` (ADR 0172 §3):
+/// the method that it names, as on a send of it to `self`.
+fn named_message_hover(
+    receiver: &Expression,
+    selector: &MessageSelector,
+    arguments: &[Expression],
+    offset: u32,
+    env: &HoverEnv<'_>,
+) -> Option<HoverInfo> {
+    let (name, span) =
+        beamtalk_core::actor_send_forms::message_named_to_self(receiver, selector, arguments)?;
+    if !CursorBound::Within.contains(span, offset) {
+        return None;
+    }
+    resolved_selector_hover_info(
+        receiver,
+        &MessageSelector::from_symbol(name)?,
+        span,
+        env.context,
+        env.hierarchy,
+        env.type_map,
+        env.native_types,
+    )
+}
+
 /// Hover inside a cascade: the receiver, then each later message's arguments
 /// and selector.
 fn cascade_hover(
@@ -1192,6 +1220,11 @@ fn cascade_hover(
         return Some(hover);
     }
     for msg in messages {
+        let shared = beamtalk_core::ast_walker::cascade_shared_receiver(receiver);
+        if let Some(hover) = named_message_hover(shared, &msg.selector, &msg.arguments, offset, env)
+        {
+            return Some(hover);
+        }
         if let Some(hover) = msg
             .arguments
             .iter()

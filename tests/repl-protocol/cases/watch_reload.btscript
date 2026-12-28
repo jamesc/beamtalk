@@ -1,0 +1,74 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 § 7: a watch (`self watch: job then: #ended:reason:`) waits through any
+// number of reloads and a state migration, and the message about the end arrives at
+// the newest method. The monitor's mark holds a selector and no code.
+
+:load tests/repl-protocol/fixtures/watch_reload.bt
+// => Loaded: WatchReload
+
+wrWatch := WatchReload spawn
+// => Actor(WatchReload, _)
+
+wrPid := wrWatch pid
+// => _
+
+wrJobs := #(WatchReload spawn, WatchReload spawn)
+// => _
+
+// ---------------------------------------------------------------------------
+// Two reloads and a migration while it watches.
+// ---------------------------------------------------------------------------
+
+wrWatch start: wrJobs
+// => nil
+
+:load tests/repl-protocol/fixtures/watch_reload_v2.bt
+// => Loaded: WatchReload
+
+wrWatch version
+// => 2
+
+:load tests/repl-protocol/fixtures/watch_reload.bt
+// => Loaded: WatchReload
+
+wrWatch version
+// => 1
+
+:load tests/repl-protocol/fixtures/watch_reload_v3.bt
+// => Loaded: WatchReload
+
+wrWatch version
+// => 3
+
+wrWatch seen isEmpty
+// => true
+
+(wrJobs at: 1) stop
+// => _
+
+[wrWatch seen isEmpty] whileTrue: [Timer sleep: 5]
+// => nil
+
+wrWatch seen first
+// => {3, true, #normal}
+
+// ---------------------------------------------------------------------------
+// A reload that removes the method: the end is logged and has no effect.
+// ---------------------------------------------------------------------------
+
+:load tests/repl-protocol/fixtures/watch_reload_v4.bt
+// => Loaded: WatchReload
+
+(wrJobs at: 2) stop
+// => _
+
+wrWatch version
+// => 4
+
+wrWatch seen size
+// => 1
+
+wrWatch pid =:= wrPid
+// => true

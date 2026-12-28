@@ -11,14 +11,17 @@
 //! resolves *where* that binary is: GUI apps launched from a dock/Finder do
 //! not inherit the user's shell `PATH` (ADR 0097 Broker §1a), so `PATH`
 //! alone is not a reliable resolution strategy — an explicit override env
-//! var and a short list of common install locations back it up.
+//! var, the login shell's `PATH` ([`crate::search_path`]) and a short list of
+//! common install locations back it up.
 //!
 //! **DDD Context:** Desktop Shell
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::error::{BrokerError, Result};
+use crate::search_path::usual_dirs;
 
 /// Env var that overrides CLI path resolution entirely, for configurations
 /// where neither `PATH` nor the standard install locations apply (ADR 0097
@@ -47,7 +50,7 @@ pub fn exe_name() -> &'static str {
 /// paths to `exe_name` — one per directory, in order. Pure (no filesystem
 /// access) so it's testable with a synthetic `PATH` string.
 #[must_use]
-pub fn search_path_var(path_var: &str, exe_name: &str) -> Vec<PathBuf> {
+fn search_path_var(path_var: &OsStr, exe_name: &str) -> Vec<PathBuf> {
     if path_var.is_empty() {
         // `std::env::split_paths("")` yields a single empty-string component
         // (there is one substring between zero separators), which would
@@ -59,113 +62,47 @@ pub fn search_path_var(path_var: &str, exe_name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// System-wide directories [`candidate_paths`] checks after the home-relative
-/// ones: the common Unix install location, then Homebrew on Apple Silicon.
-pub const SYSTEM_BIN_DIRS: &[&str] = &["/usr/local/bin", "/opt/homebrew/bin"];
-
-/// Standard install locations to check after `PATH`, given a home directory
-/// (injectable for tests; [`resolve_cli_path`] passes the real one). Order
-/// matters: more specific / more likely locations first.
-#[must_use]
-pub fn candidate_paths(home: Option<&Path>) -> Vec<PathBuf> {
-    candidate_paths_in(home, &system_bin_dirs())
-}
-
-/// [`SYSTEM_BIN_DIRS`] as paths — the real system directories
-/// [`resolve_cli_path`] and [`candidate_paths`] search.
-fn system_bin_dirs() -> Vec<PathBuf> {
-    SYSTEM_BIN_DIRS.iter().map(PathBuf::from).collect()
-}
-
-/// [`candidate_paths`] with the system-wide directories injected rather than
-/// fixed to [`SYSTEM_BIN_DIRS`], so tests control every location searched
-/// and don't depend on what happens to be installed on the test machine.
-fn candidate_paths_in(home: Option<&Path>, system_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let name = exe_name();
-    let mut candidates = Vec::new();
-    if let Some(home) = home {
-        // `cargo install`/`rustup`-managed toolchains.
-        candidates.push(home.join(".cargo").join("bin").join(name));
-        // A user-local install some packaging paths might use.
-        candidates.push(home.join(".local").join("bin").join(name));
-    }
-    candidates.extend(system_dirs.iter().map(|dir| dir.join(name)));
-    candidates
-}
-
 /// Resolve the installed `beamtalk` CLI's path.
 ///
 /// Resolution order: [`CLI_PATH_OVERRIDE_ENV`] (if set, used as-is — an
 /// explicit override is trusted without an existence check, so a
 /// misconfigured override fails loudly at the point of use rather than
-/// silently falling through) → `PATH` → [`candidate_paths`]. Returns
-/// [`BrokerError::CliNotFound`] if nothing is found.
+/// silently falling through) → `path` → the usual install locations
+/// ([`usual_dirs`]).
 ///
-/// A thin wrapper reading the real process environment and handing it to
-/// [`resolve_cli_path_with`] — see that function's doc comment for why the
-/// actual resolution logic lives there instead, injectable rather than
-/// reading `std::env` directly.
+/// `path` is the `PATH` to look on: [`crate::search_path::resolve`]'s in an
+/// app, whose own is short when it is started from the Dock.
 ///
 /// # Errors
 ///
 /// Returns [`BrokerError::CliNotFound`] if the CLI can't be located by any
 /// of the resolution steps above.
-pub fn resolve_cli_path() -> Result<PathBuf> {
+pub fn resolve_cli_path(path: &OsStr) -> Result<PathBuf> {
     resolve_cli_path_with(
         std::env::var(CLI_PATH_OVERRIDE_ENV).ok(),
-        std::env::var("PATH").ok(),
-        dirs::home_dir().as_deref(),
-        &system_bin_dirs(),
+        path,
+        &usual_dirs(dirs::home_dir().as_deref()),
     )
 }
 
-/// Core resolution logic behind [`resolve_cli_path`], with every environment
-/// input ([`CLI_PATH_OVERRIDE_ENV`], `PATH`, the home directory, and the
-/// system-wide directories — [`SYSTEM_BIN_DIRS`] in production) taken as a
-/// parameter instead of read from the real process environment or fixed
-/// filesystem locations.
-///
-/// This is what makes `resolve_cli_path`'s edge-case tests (an executable
-/// found via a synthetic `PATH`, and none found at all) possible without
-/// mutating process-global `std::env::set_var("PATH", ...)` — the two tests
-/// that used to do that were already RAII-guarded against leaking a clobbered
-/// `PATH` past themselves (a `PathRestoreGuard`), but a shared
-/// `ENV_LOCK`-guarded mutation of real global state is still strictly more
-/// fragile than never touching it: any *future* test in this crate that
-/// spawns a process by bare executable name (matching it through shell/`PATH`
-/// resolution — e.g. a Windows `.bat` launcher's `cmd.exe` looking up `ping`)
-/// without also taking `ENV_LOCK` would silently race a real `PATH` mutation
-/// again. Injecting the search inputs here instead removes that risk
-/// entirely for this function's own tests, matching what
-/// [`search_path_var`]/[`candidate_paths`] (this function's own helpers)
-/// already did.
+/// [`resolve_cli_path`] with every environment input taken as a parameter, so
+/// that no test changes the process environment (or depends on what is
+/// installed on the computer it runs on).
 fn resolve_cli_path_with(
     override_path: Option<String>,
-    path_var: Option<String>,
-    home: Option<&Path>,
-    system_dirs: &[PathBuf],
+    path: &OsStr,
+    usual_dirs: &[PathBuf],
 ) -> Result<PathBuf> {
     if let Some(override_path) = override_path
         && !override_path.is_empty()
     {
         return Ok(PathBuf::from(override_path));
     }
-
-    if let Some(path_var) = path_var {
-        for candidate in search_path_var(&path_var, exe_name()) {
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-
-    for candidate in candidate_paths_in(home, system_dirs) {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    Err(BrokerError::CliNotFound)
+    search_path_var(path, exe_name())
+        .into_iter()
+        .chain(usual_dirs.iter().map(|dir| dir.join(exe_name())))
+        .find(|candidate| candidate.is_file())
+        .ok_or(BrokerError::CliNotFound)
 }
 
 /// Args for `beamtalk workspace create <id> --background --persistent`
@@ -191,8 +128,11 @@ pub fn create_workspace_args(workspace_id: &str) -> Vec<String> {
 /// exits), so waiting for completion is correct
 /// here, unlike `spawn_front` in [`crate::spawn`], which intentionally does
 /// not wait.
-fn run_cli(cli_path: &Path, args: &[String]) -> Result<()> {
-    let output = Command::new(cli_path).args(args).output()?;
+fn run_cli(cli_path: &Path, args: &[String], path: &OsStr) -> Result<()> {
+    let output = Command::new(cli_path)
+        .args(args)
+        .env("PATH", path)
+        .output()?;
     if output.status.success() {
         return Ok(());
     }
@@ -209,14 +149,15 @@ fn run_cli(cli_path: &Path, args: &[String]) -> Result<()> {
     ))
 }
 
-/// `beamtalk workspace create <id> --background --persistent`.
+/// `beamtalk workspace create <id> --background --persistent`, with `path` as
+/// its `PATH`: it needs `erl`, which the app's own may lack.
 ///
 /// # Errors
 ///
 /// Returns [`BrokerError::CliFailed`] if the CLI exits non-zero, or
 /// [`BrokerError::Io`] if it can't be spawned at all.
-pub fn create_workspace(cli_path: &Path, workspace_id: &str) -> Result<()> {
-    run_cli(cli_path, &create_workspace_args(workspace_id))
+pub fn create_workspace(cli_path: &Path, workspace_id: &str, path: &OsStr) -> Result<()> {
+    run_cli(cli_path, &create_workspace_args(workspace_id), path)
 }
 
 #[cfg(test)]
@@ -241,7 +182,7 @@ mod tests {
     fn search_path_var_expands_each_directory() {
         let sep = if cfg!(windows) { ";" } else { ":" };
         let path_var = format!("/usr/bin{sep}/usr/local/bin{sep}/opt/bin");
-        let candidates = search_path_var(&path_var, "beamtalk");
+        let candidates = search_path_var(path_var.as_ref(), "beamtalk");
         assert_eq!(
             candidates,
             vec![
@@ -254,21 +195,10 @@ mod tests {
 
     #[test]
     fn search_path_var_handles_empty_path() {
-        assert_eq!(search_path_var("", "beamtalk"), Vec::<PathBuf>::new());
-    }
-
-    #[test]
-    fn candidate_paths_includes_cargo_bin_under_home() {
-        let home = PathBuf::from("/home/testuser");
-        let candidates = candidate_paths(Some(&home));
-        assert!(candidates.contains(&home.join(".cargo").join("bin").join(exe_name())));
-    }
-
-    #[test]
-    fn candidate_paths_includes_system_locations_without_home() {
-        let candidates = candidate_paths(None);
-        assert!(candidates.contains(&PathBuf::from("/usr/local/bin").join(exe_name())));
-        assert!(candidates.contains(&PathBuf::from("/opt/homebrew/bin").join(exe_name())));
+        assert_eq!(
+            search_path_var("".as_ref(), "beamtalk"),
+            Vec::<PathBuf>::new()
+        );
     }
 
     #[test]
@@ -286,8 +216,7 @@ mod tests {
         // directly into resolve_cli_path_with.
         let result = resolve_cli_path_with(
             Some("/custom/path/to/beamtalk".to_string()),
-            None,
-            None,
+            "".as_ref(),
             &[],
         );
 
@@ -303,7 +232,7 @@ mod tests {
         // The synthetic PATH is injected, not written to the real
         // process environment — no ENV_LOCK, no restore-on-drop guard, no
         // risk of leaking a clobbered PATH to any other test in this binary.
-        let result = resolve_cli_path_with(None, Some(tmp.path().display().to_string()), None, &[]);
+        let result = resolve_cli_path_with(None, tmp.path().as_os_str(), &[]);
 
         assert_eq!(result.unwrap(), fake_cli);
     }
@@ -316,8 +245,7 @@ mod tests {
         let system_dir = tempfile::TempDir::new().unwrap(); // empty directory
         let result = resolve_cli_path_with(
             None,
-            Some(tmp.path().display().to_string()),
-            None,
+            tmp.path().as_os_str(),
             &[system_dir.path().to_path_buf()],
         );
 
@@ -333,8 +261,7 @@ mod tests {
 
         let result = resolve_cli_path_with(
             None,
-            Some(path_dir.path().display().to_string()),
-            None,
+            path_dir.path().as_os_str(),
             &[system_dir.path().to_path_buf()],
         );
 
@@ -354,7 +281,7 @@ mod tests {
     /// machine's real environment happens to be.
     #[test]
     fn resolve_cli_path_wrapper_does_not_panic_and_threads_real_env() {
-        let result = resolve_cli_path();
+        let result = resolve_cli_path(&std::env::var_os("PATH").unwrap_or_default());
         assert!(
             result.is_ok() || matches!(result, Err(BrokerError::CliNotFound)),
             "resolve_cli_path() should either resolve a path or report CliNotFound, got {result:?}"
@@ -369,7 +296,7 @@ mod tests {
         // is a much smaller BSD set there); Linux has both (/bin is usually
         // a symlink into /usr/bin on merged-usr distros).
         if cfg!(unix) {
-            let result = run_cli(Path::new("/usr/bin/false"), &[]);
+            let result = run_cli(Path::new("/usr/bin/false"), &[], "/usr/bin".as_ref());
             assert!(matches!(result, Err(BrokerError::CliFailed(_, code, _)) if code != 0));
         }
     }
@@ -377,7 +304,7 @@ mod tests {
     #[test]
     fn run_cli_succeeds_on_zero_exit() {
         if cfg!(unix) {
-            let result = run_cli(Path::new("/usr/bin/true"), &[]);
+            let result = run_cli(Path::new("/usr/bin/true"), &[], "/usr/bin".as_ref());
             assert!(result.is_ok());
         }
     }

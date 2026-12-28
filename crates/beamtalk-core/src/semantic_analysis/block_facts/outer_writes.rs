@@ -9,7 +9,7 @@
 //! [`OuterWriteWalker`]; the scope-tracking walk behind [`outer_local_writes`].
 
 use super::{LocalThreadingConstruct, local_threading_construct};
-use crate::ast::{Block, Expression};
+use crate::ast::{Block, Expression, MatchArm};
 use crate::ast_walker::for_each_child;
 use crate::source_analysis::Span;
 use std::collections::HashSet;
@@ -85,6 +85,60 @@ pub fn outer_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
     walker.state_writes
 }
 
+/// Those of [`outer_state_writes`] that code running after `block` can see:
+/// not the ones of a block, `block` itself or one nested in it, that has a
+/// top-level `^` and so leaves the method. When it raises before the `^`, the
+/// `on:do:` that catches it restores the fields (BT-7336). The cleanup of an
+/// `ensure:` runs before the method is left, so it sees all of them.
+pub fn lasting_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
+    if block_has_return(block) {
+        return Vec::new();
+    }
+    let mut walker = OuterWriteWalker {
+        bound_outside: &|_| false,
+        frames: Vec::new(),
+        writes: Vec::new(),
+        state_writes: Vec::new(),
+        blocks_entered: 0,
+        nested: NestedBlocks::Returning,
+    };
+    walker.block(block);
+    walker.state_writes
+}
+
+/// Does `block`'s body contain a top-level `^` return statement?
+///
+/// Only inspects direct children: it does **not** recurse into
+/// sub-expressions or nested blocks.
+pub fn block_has_return(block: &Block) -> bool {
+    block
+        .body
+        .iter()
+        .any(|stmt| matches!(stmt.expression, Expression::Return { .. }))
+}
+
+/// What one `match:` arm (its guard and body, nested blocks included) writes
+/// outside itself for the code after it to see, as in
+/// [`lasting_state_writes`]: the locals `bound_outside` names, then the fields
+/// of `self`. A variable of the arm's pattern is the arm's own (BT-7336).
+pub fn arm_outer_writes(
+    arm: &MatchArm,
+    bound_outside: &dyn Fn(&str) -> bool,
+) -> Vec<OuterLocalWrite> {
+    let mut walker = OuterWriteWalker {
+        bound_outside,
+        frames: Vec::new(),
+        writes: Vec::new(),
+        state_writes: Vec::new(),
+        blocks_entered: 1,
+        nested: NestedBlocks::Returning,
+    };
+    walker.arm(arm);
+    let mut writes = walker.writes;
+    writes.append(&mut walker.state_writes);
+    writes
+}
+
 /// The names `stmt` itself binds by assignment or destructuring: those not
 /// inside a block nested in it, and not a match-arm binding. A nested block's
 /// own first assignment binds the name in that block
@@ -131,6 +185,9 @@ pub(super) enum NestedBlocks {
     None,
     /// Every block ([`outer_local_writes`]).
     All,
+    /// Every block that can return to the code after it: one with a top-level
+    /// `^` cannot ([`lasting_state_writes`]).
+    Returning,
     /// Only the blocks of nested local-threading constructs
     /// ([`construct_outer_local_writes`](super::construct_outer_local_writes)).
     Producers,
@@ -215,12 +272,24 @@ impl OuterWriteWalker<'_> {
         self.frames.pop();
     }
 
+    /// A `match:` arm: its pattern's variables are its own.
+    fn arm(&mut self, arm: &MatchArm) {
+        let (ids, _) = crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
+        self.frames
+            .push(ids.into_iter().map(|id| id.name).collect());
+        if let Some(guard) = &arm.guard {
+            self.expr(guard);
+        }
+        self.expr(&arm.body);
+        self.frames.pop();
+    }
+
     /// A message send. Unless every block is walked, only the blocks of a
     /// nested construct are (its writes are the enclosing construct's too);
     /// any other block operand is a closure.
     fn send(&mut self, send: &Expression, receiver: &Expression, arguments: &[Expression]) {
         let nested: Vec<&Block> = match self.nested {
-            NestedBlocks::None | NestedBlocks::All => Vec::new(),
+            NestedBlocks::None | NestedBlocks::All | NestedBlocks::Returning => Vec::new(),
             NestedBlocks::Producers => local_threading_construct(send)
                 .map(|c| c.blocks)
                 .unwrap_or_default(),
@@ -262,22 +331,16 @@ impl OuterWriteWalker<'_> {
                 }
             }
             Expression::Block(block) => {
-                if self.nested == NestedBlocks::All {
+                if self.nested == NestedBlocks::All
+                    || (self.nested == NestedBlocks::Returning && !block_has_return(block))
+                {
                     self.block(block);
                 }
             }
             Expression::Match { value, arms, .. } => {
                 self.expr(value);
                 for arm in arms {
-                    let (ids, _) =
-                        crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
-                    self.frames
-                        .push(ids.into_iter().map(|id| id.name).collect());
-                    if let Some(guard) = &arm.guard {
-                        self.expr(guard);
-                    }
-                    self.expr(&arm.body);
-                    self.frames.pop();
+                    self.arm(arm);
                 }
             }
             Expression::MessageSend {

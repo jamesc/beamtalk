@@ -69,9 +69,21 @@ defmodule BtAttach.Agent.Claude do
 
   def start_timeout_ms, do: @start_timeout_ms
 
-  @doc "The config for `ClaudeBackend`. `session` is the one to go on with, or nil."
-  @spec config(String.t(), Installation.t(), Target.t(), String.t() | nil, map()) :: map()
-  def config(claude, installation, target, session, env \\ System.get_env()) do
+  @doc """
+  The config for `ClaudeBackend`. `session` is the one to go on with, or nil, `closed` the
+  rules for files that stay closed (`BtAttach.Agent.ClosedFiles`), and `given` the model
+  and the effort (`BtAttach.Agent.Choice.given/2`).
+  """
+  @spec config(
+          String.t(),
+          Installation.t(),
+          Target.t(),
+          String.t() | nil,
+          [String.t()],
+          map(),
+          map()
+        ) :: map()
+  def config(claude, installation, target, session, closed, given, env \\ System.get_env()) do
     %{
       "command" => claude,
       # Nothing is allowed in advance: reading in the project needs no permission, and
@@ -79,6 +91,7 @@ defmodule BtAttach.Agent.Claude do
       "permissionMode" => @mode,
       "askPermission" => true,
       "tools" => @own_tools,
+      "disallowedTools" => closed,
       "settingSources" => [],
       "strictMcpConfig" => true,
       "systemPrompt" => @instructions,
@@ -88,10 +101,15 @@ defmodule BtAttach.Agent.Claude do
       "mcpServers" => %{@server => server(installation, target, env)}
     }
     |> put_unless_nil("resumeSessionId", session)
+    |> put_unless_nil("model", given.model)
+    |> put_unless_nil("reasoning", given.effort)
   end
 
   defp put_unless_nil(map, _key, nil), do: map
   defp put_unless_nil(map, key, value), do: Map.put(map, key, value)
+
+  @doc "Whether this is one of Claude Code's own tools."
+  def own_tool?(name), do: name in @own_tools
 
   @doc "The whole environment of the agent."
   @spec environment(map()) :: %{String.t() => String.t()}
@@ -174,8 +192,24 @@ defmodule BtAttach.Agent.Claude do
           | {:step, String.t(), map()}
           | {:step_done, String.t(), atom(), String.t()}
         ]
-  def entries(%{"type" => "assistant", "message" => %{"content" => content}})
+  def entries(%{"type" => "assistant", "message" => %{"content" => content}} = message)
       when is_list(content) do
+    # The turn fails with the same words, and the panel says them once.
+    if answered_by(message) == nil and model_refused?(texts(content)),
+      do: [],
+      else: said_or_done(content)
+  end
+
+  def entries(%{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
+    for %{"type" => "tool_result", "tool_use_id" => id} = result <- content do
+      {:step_done, id, if(result["is_error"] == true, do: :failed, else: :ok),
+       plain(result["content"])}
+    end
+  end
+
+  def entries(_message), do: []
+
+  defp said_or_done(content) do
     Enum.flat_map(content, fn
       %{"type" => "text", "text" => text} when is_binary(text) ->
         if String.trim(text) == "", do: [], else: [{:text, text}]
@@ -188,14 +222,31 @@ defmodule BtAttach.Agent.Claude do
     end)
   end
 
-  def entries(%{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
-    for %{"type" => "tool_result", "tool_use_id" => id} = result <- content do
-      {:step_done, id, if(result["is_error"] == true, do: :failed, else: :ok),
-       plain(result["content"])}
-    end
-  end
+  defp texts(content),
+    do: for(%{"type" => "text", "text" => text} when is_binary(text) <- content, do: text)
 
-  def entries(_message), do: []
+  @doc """
+  The model that wrote a message of the agent, or nil. Claude Code marks what it wrote
+  itself, such as an error, as `<synthetic>`.
+  """
+  @spec answered_by(map()) :: String.t() | nil
+  def answered_by(%{"type" => "assistant", "message" => %{"model" => "<" <> _}}), do: nil
+
+  def answered_by(%{"type" => "assistant", "message" => %{"model" => model}})
+      when is_binary(model) and model != "",
+      do: model
+
+  def answered_by(_message), do: nil
+
+  @doc "Whether Claude Code says that there is no such model, or not for this account."
+  @spec model_refused?(String.t() | [String.t()] | nil) :: boolean()
+  def model_refused?(said) do
+    said
+    |> List.wrap()
+    |> Enum.any?(
+      &(&1 =~ ~r/issue with the selected model|model_not_found|does not support this model/i)
+    )
+  end
 
   defp plain(text) when is_binary(text), do: clip(text, 4_000)
 
@@ -302,6 +353,13 @@ defmodule BtAttach.Agent.Claude do
       said && said =~ ~r/\b(hit your|usage|session|weekly|daily|hour|rate)( \w+)? limit\b/i ->
         "Your Claude account's limit is used up. Ask again when it is reset. " <>
           "Claude Code says: #{clip(String.trim(said), 300)}"
+
+      model_refused?(said) ->
+        # What it advises is for a terminal.
+        reason = String.replace(said, ~r/ *\bRun \S*model\b.*/s, "")
+
+        "There is no such model, or your account can't use it. " <>
+          "Claude Code says: #{clip(String.trim(reason), 300)}"
 
       kind == "unknown_session" ->
         "Claude Code no longer has this conversation. Your next question starts a new one."

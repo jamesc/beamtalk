@@ -17,14 +17,14 @@ This is the productionised successor to the BT-2394 spike
   workspace's own formatter so display matches the Phase-1 browser; Transcript
   is subscribed through the `beamtalk_repl_subscriptions` facade (no direct
   `{subscribe, self()}` cast at gen_servers).
-- `lib/bt_attach_web/live/workspace_live.ex` — the two-pane LiveView (Workspace +
-  live Transcript). Each mount gets its own workspace-supervised session;
+- `lib/bt_attach_web/live/workspace_live.ex` — the old screens, at `/classic` (bug fixes
+  only, until they are deleted). Each mount gets its own workspace-supervised session;
   eval state persists across evals within the session.
   Its template is `workspace_live.html.heex`; the session lifecycle is in
   `session_lifecycle.ex`, and the Tweaks and System Browser function components
   are in `shell_components.ex` and `browser_components.ex`.
-- `lib/bt_attach_web/live/next_live.ex` — the new screen at `/next` (ADR 0169),
-  built beside the one above, which stays at `/` until `/next` can replace it.
+- `lib/bt_attach_web/live/next_live.ex` — the IDE's screens at `/next` (ADR 0169).
+  `/` leads there (`home_controller.ex`), and `/next` is the address that stays.
   Its parts are under `lib/bt_attach_web/live/next/` and its stylesheet is
   `assets/css/next.css`; it shares the connection and session code
   (`workspace_session.ex`), the sign-in and the facade.
