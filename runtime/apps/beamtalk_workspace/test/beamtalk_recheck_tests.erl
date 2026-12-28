@@ -932,6 +932,9 @@ changed_class_tag_class_side_uses_class_object_tag_test() ->
 selector_side_spawn_with_is_class_side_test() ->
     ?assertEqual(class, beamtalk_recheck:selector_side('spawnWith:')).
 
+selector_side_new_is_class_side_test() ->
+    ?assertEqual(class, beamtalk_recheck:selector_side('new:')).
+
 selector_side_accessor_is_instance_side_test() ->
     ?assertEqual(instance, beamtalk_recheck:selector_side(count)),
     ?assertEqual(instance, beamtalk_recheck:selector_side('withCount:')).
@@ -1076,9 +1079,9 @@ receiver_type_filter_narrows_pool_before_cap_test_() ->
 
 %% Pure helper — shape_dependent_selectors/1.
 
-shape_dependent_selectors_always_includes_spawn_with_test() ->
+shape_dependent_selectors_always_includes_constructors_test() ->
     Selectors = beamtalk_recheck:shape_dependent_selectors([{added, <<"count">>}]),
-    ?assertEqual(['spawnWith:'], Selectors).
+    ?assertEqual(['new:', 'spawnWith:'], Selectors).
 
 %% Referencing 'count' and 'withCount:' literally interns them as atoms for
 %% this test run, satisfying the `binary_to_existing_atom/2` inside
@@ -1107,14 +1110,14 @@ shape_dependent_selectors_dedupes_test() ->
     ?assertEqual(lists:usort(Selectors), Selectors).
 
 %% ADR 0124 §9/B9: a kind_changed entry contributes nothing beyond the
-%% unconditional `spawnWith:` — an eager<->late flip alone changes no
+%% unconditional constructors — an eager<->late flip alone changes no
 %% accessor's declared type, so there is no getter/`with*:` setter selector
 %% to add.
 shape_dependent_selectors_kind_changed_field_adds_no_accessor_test() ->
     Selectors = beamtalk_recheck:shape_dependent_selectors([
         {kind_changed, <<"proc">>, <<"eager">>, <<"late">>}
     ]),
-    ?assertEqual(['spawnWith:'], Selectors).
+    ?assertEqual(['new:', 'spawnWith:'], Selectors).
 
 %% Pure helper — with_star_selector/1 (mirrors the Rust naming authority).
 
@@ -1456,6 +1459,53 @@ removed_field_flags_spawn_with_site_test_() ->
                 )
             end)
         ]}}.
+
+%% BT-7306: a caller that only sends `new:` is a candidate too: a wrong value in
+%% its map is a finding of the retyped field, a key of its map one of the
+%% removed field.
+changed_field_flags_new_map_site_test_() ->
+    Trigger = fun(FieldTypes, Change) ->
+        beamtalk_compiler_server:register_class(
+            'ReCheckCounter', #{
+                superclass => 'Value',
+                fields => maps:keys(FieldTypes),
+                field_types => FieldTypes
+            }
+        ),
+        [BuildXref] = dashboard_spawn_with_xref(),
+        ok = beamtalk_xref:register_class('ReCheckDashboard', [
+            BuildXref#{sends := [#{selector => 'new:', line => 2, recv_kind => other}]}
+        ]),
+        ok = beamtalk_workspace_meta:set_class_source(
+            <<"ReCheckDashboard">>,
+            <<
+                "Object subclass: ReCheckDashboard\n"
+                "  build => ReCheckCounter new: #{#name => \"x\"}\n"
+            >>
+        ),
+        #{findings := Findings, checked := Checked} =
+            beamtalk_recheck:trigger_shape(<<"ReCheckCounter">>, [Change]),
+        ?assertEqual(1, Checked),
+        ?assertMatch(
+            [
+                #{
+                    owner := <<"ReCheckDashboard">>,
+                    classification := shape_change,
+                    selector := <<"name">>,
+                    category := <<"Type">>
+                }
+            ],
+            Findings
+        )
+    end,
+    {foreach, fun recheck_setup/0, fun recheck_teardown/1, [
+        ?_test(
+            Trigger(
+                #{name => 'Integer'}, {retyped, <<"name">>, <<"String">>, <<"Integer">>}
+            )
+        ),
+        ?_test(Trigger(#{count => 'Integer'}, {removed, <<"name">>}))
+    ]}.
 
 %% Added field clears a previously-invalid spawnWith: key — the same class
 %% hierarchy as above but with `name` back in the ambient shape, exercising

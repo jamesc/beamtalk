@@ -1305,6 +1305,28 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Dictionary `atPath:ifAbsent:`, parameter `path` :: `List`, passed Integer 42.
+  testDictionaryAtPathIfAbsentP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    x1 := self id: [1]
+    call := [recv atPath: x0 ifAbsent: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `atPath:ifAbsent:`, parameter `block` :: `Block(T)`, passed Integer 42.
+  testDictionaryAtPathIfAbsentP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: #(1)
+    x1 := self id: 42
+    call := [recv atPath: x0 ifAbsent: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Dictionary `at:ifPresent:`, parameter `block` :: `Block(V, R)`, passed Integer 42.
   testDictionaryAtIfPresentP2 =>
     recv := self id: #{#a => 1, #b => 2}
@@ -2058,6 +2080,28 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: #(1, 2, 3)
     x0 := self id: "bad"
     call := [recv at: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `atPath:ifAbsent:`, parameter `path` :: `List`, passed Integer 42.
+  testListAtPathIfAbsentP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    x1 := self id: [1]
+    call := [recv atPath: x0 ifAbsent: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `atPath:ifAbsent:`, parameter `block` :: `Block(T)`, passed Integer 42.
+  testListAtPathIfAbsentP2 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: #(1)
+    x1 := self id: 42
+    call := [recv atPath: x0 ifAbsent: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call

@@ -254,7 +254,7 @@ also be collected into Lists:
 - `allSatisfy:`, `anySatisfy:`
 
 **Dictionary:** `#{#k => v}`
-- `at:`, `at:ifAbsent:`, `at:put:`, `includesKey:`, `keys`, `values`, `size`
+- `at:`, `at:ifAbsent:`, `atPath:ifAbsent:`, `at:put:`, `includesKey:`, `keys`, `values`, `size`
 - `keysAndValuesDo:`
 
 **Bag:** `Bag withAll: #(...)`

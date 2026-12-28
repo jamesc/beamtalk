@@ -31,6 +31,7 @@ same rule as `max`/`min`.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([
+    at_path_if_absent/3,
     average/1,
     block_of_arity/2,
     from_list_like/2,
@@ -86,6 +87,44 @@ listNew(Elements) ->
         List when is_list(List) -> List;
         Collection -> beamtalk_primitive:send(Collection, 'asList', [])
     end.
+
+-doc """
+`atPath:ifAbsent:` of `Dictionary` and `List`: the value below `Root` at
+`Path`, one key after the other, or the answer of `Block` when a step finds
+nothing.
+
+A step into a `Dictionary` (an untagged map) looks the key up; a step into a
+`List` takes an Integer as an index from 1. Every other step is absent: a key
+or index that isn't there, and any value that is neither, `nil` and a tagged
+map (an `Array`, a value object) included. The last value is answered as it is,
+also `nil`. An empty `Path` answers `Root`.
+""".
+-spec at_path_if_absent(term(), [term()], fun(() -> term())) -> term().
+at_path_if_absent(Here, [], _Block) ->
+    Here;
+at_path_if_absent(Here, [Key | Rest], Block) ->
+    case path_step(Here, Key) of
+        {ok, Next} -> at_path_if_absent(Next, Rest, Block);
+        error -> Block()
+    end.
+
+-spec path_step(term(), term()) -> {ok, term()} | error.
+path_step(Here, Key) when is_map(Here) ->
+    case beamtalk_primitive:is_object(Here) of
+        false -> maps:find(Key, Here);
+        true -> error
+    end;
+path_step([Element | _], 1) ->
+    {ok, Element};
+path_step([_ | Rest], Index) when is_integer(Index), Index > 1 ->
+    path_step_in_rest(Rest, Index - 1);
+path_step(_Here, _Key) ->
+    error.
+
+%% The tail of an improper list is no list: only a cons cell is stepped into.
+-spec path_step_in_rest(term(), pos_integer()) -> {ok, term()} | error.
+path_step_in_rest([_ | _] = Rest, Index) -> path_step(Rest, Index);
+path_step_in_rest(_Rest, _Index) -> error.
 
 -doc """
 Fold a block over the collection with an accumulator.

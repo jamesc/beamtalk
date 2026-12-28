@@ -29,7 +29,7 @@ static ALIAS_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedAliases>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The alias rows for `files` of the project at `root`, re-derived with
-/// `scan` only when the file set or any file's `(mtime, length)` differs from
+/// `scan` only when the file set or any file's stamp differs from
 /// the last answer for `root`. A `:help` miss asks on every call, and the scan
 /// reads and parses every project file, so an unchanged project must not pay
 /// it twice. The cost that remains is one `stat` per file (BT-6625).

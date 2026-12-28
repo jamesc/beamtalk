@@ -9,7 +9,8 @@
 //! Timer blocks execute in a separate process. A synchronous `self method`
 //! inside such a block is served by the actor that scheduled the timer
 //! remotely (a `gen_server:call` back to it) rather than inline, and can
-//! deadlock if that actor is waiting on the timer (ADR 0137).
+//! deadlock if that actor is waiting on the timer (ADR 0137). Class methods and
+//! classes that are not actors have no such process and are not checked.
 //!
 //! ```text
 //! // Risky — sync send to self from the timer process
@@ -29,8 +30,29 @@ use beamtalk_core::source_analysis::{Diagnostic, Span};
 pub(crate) struct SyncSendInTimerBlockPass;
 
 impl LintPass for SyncSendInTimerBlockPass {
-    fn check(&self, module: &Module, _ctx: &LintContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
-        for method in module.all_methods() {
+    fn check(&self, module: &Module, ctx: &LintContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
+        // Only an actor instance is served by a process of its own. A send to
+        // any other object, and to a class, runs in the timer's process.
+        let may_be_actor = |class: &str| {
+            ctx.hierarchy.is_actor_subclass(class)
+                || !ctx.hierarchy.has_class(class)
+                || ctx.hierarchy.has_cross_file_parent(class)
+        };
+        let methods = module
+            .classes
+            .iter()
+            .filter(|class| may_be_actor(&class.name.name))
+            .flat_map(|class| &class.methods)
+            .chain(
+                module
+                    .method_definitions
+                    .iter()
+                    .filter(|standalone| {
+                        !standalone.is_class_method && may_be_actor(&standalone.class_name.name)
+                    })
+                    .map(|standalone| &standalone.method),
+            );
+        for method in methods {
             for stmt in &method.body {
                 walk_for_timer_sends(&stmt.expression, false, diagnostics);
             }
@@ -228,6 +250,34 @@ mod tests {
             );
             assert_eq!(timer_lints(&source).len(), expected, "{timer}");
         }
+    }
+
+    #[test]
+    fn only_a_send_to_an_actor_instance_is_flagged() {
+        // BT-7307: `self waitUntil:` in a Timer block of a test.
+        for (superclass, expected) in [
+            ("TestCase", 0),
+            ("Value", 0),
+            ("Object", 0),
+            ("Actor", 1),
+            // The parent is in another file, and may be an actor.
+            ("Elsewhere", 1),
+        ] {
+            for (side, expected) in [("", expected), ("class ", 0)] {
+                let source = format!(
+                    "{superclass} subclass: Foo\n  {side}start =>\n    \
+                     Timer after: 5 do: [self refresh]\n\n\
+                     Foo {side}>> again =>\n  Timer after: 5 do: [self refresh]\n"
+                );
+                assert_eq!(timer_lints(&source).len(), 2 * expected, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_method_added_to_an_unknown_class_is_flagged() {
+        let diags = timer_lints("Foo >> again =>\n  Timer after: 5 do: [self refresh]\n");
+        assert_eq!(diags.len(), 1, "{diags:?}");
     }
 
     #[test]

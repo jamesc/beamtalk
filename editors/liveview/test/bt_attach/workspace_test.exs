@@ -257,6 +257,22 @@ defmodule BtAttach.WorkspaceTest do
       assert [%{selector: "increment", agent_seqs: [1, 2]}] = rows
     end
 
+    test "a try that says what the file says is undone with the agent's edit it hides" do
+      hidden =
+        1
+        |> entry(:increment, shadowed: true)
+        |> Map.merge(%{authorKind: "agent", hiddenByTries: [2, 3]})
+
+      earlier = entry(2, :increment, shadowed: true)
+
+      seqs =
+        &(Workspace.pending_rows([hidden, earlier, &1]) |> Enum.map(fn r -> r.agent_seqs end))
+
+      assert seqs.(entry(3, :increment, clean: true)) == [[1, 2, 3]]
+      # One that says something else is somebody's work, and has a row of its own.
+      assert seqs.(entry(3, :increment, [])) == [[1], [1]]
+    end
+
     test "every row knows whether autoflush waits" do
       edit = entry(0, :increment, [])
       other = entry(1, :reset, [])

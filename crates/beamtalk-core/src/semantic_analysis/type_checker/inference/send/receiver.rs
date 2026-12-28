@@ -505,13 +505,16 @@ impl TypeChecker {
         // (`K` the join of the key types, `V` of the value types; `Object`
         // for both when open). The shape-aware keyed operations (`at:`,
         // `at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`,
-        // `at:put:`) read the per-key types, so they keep the un-viewed
-        // receiver; everything else sees the `Dictionary` view.
-        let shape_receiver_ty =
-            crate::semantic_analysis::type_checker::shape_keyed::KeyedOp::from_selector(
-                &selector.name(),
+        // `at:put:`) and `atPath:ifAbsent:` read the per-key types, so they
+        // keep the un-viewed receiver; everything else sees the `Dictionary`
+        // view.
+        let selector_name = selector.name();
+        let reads_keys = selector_name == "atPath:ifAbsent:"
+            || crate::semantic_analysis::type_checker::shape_keyed::KeyedOp::from_selector(
+                &selector_name,
             )
-            .map(|_| receiver_ty.clone());
+            .is_some();
+        let shape_receiver_ty = reads_keys.then(|| receiver_ty.clone());
         let receiver_ty = receiver_ty.dictionary_view().unwrap_or(receiver_ty);
         (receiver_ty, shape_receiver_ty)
     }
@@ -847,6 +850,18 @@ impl TypeChecker {
             return Some(ty);
         }
 
+        // BT-7323: `atPath:ifAbsent:` with a literal path.
+        if selector_name == "atPath:ifAbsent:"
+            && let Some(ty) = self.infer_path_read_send(
+                shape_receiver_ty.unwrap_or(receiver_ty),
+                arguments,
+                arg_types,
+                hierarchy,
+            )
+        {
+            return Some(ty);
+        }
+
         // Handle asType: compile-time type assertion (ADR 0025 Phase 2b)
         // `expr asType: SomeClass` asserts expr is SomeClass, returns Known(SomeClass)
         //
@@ -1109,6 +1124,7 @@ impl TypeChecker {
             &[],
         );
         self.check_spawn_with_map_keys(class_name, selector_name, arguments, hierarchy);
+        self.check_new_map_values(class_name, selector_name, arguments, hierarchy, env);
         self.check_value_construction_definite_assignment(
             class_name,
             selector_name,
@@ -2461,6 +2477,7 @@ impl TypeChecker {
             // they already do for a bare (non-union) receiver.
             if !receiver_knowledge::classify_receiver(resolve_name, hierarchy, false)
                 .is_closed_complete()
+                || Self::constructs_through_some_class(resolve_name, selector)
             {
                 uncertain_member_count += 1;
                 return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));

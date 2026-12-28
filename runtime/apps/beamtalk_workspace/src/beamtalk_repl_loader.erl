@@ -56,7 +56,7 @@ is free between files, and an edit queued behind the load runs there.
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load(Path, State, Indexes) ->
     {LoadWait, Opts} = beamtalk_repl_loader_support:take_load_wait(Indexes),
-    {UsersLater, PrebuiltIndexes} = beamtalk_repl_loader_support:take_users_later(Opts),
+    {UsersLater, LoadOpts} = beamtalk_repl_loader_support:take_users_later(Opts),
     case filelib:is_file(Path) of
         false ->
             {error, {file_not_found, Path}, State};
@@ -67,27 +67,31 @@ handle_load(Path, State, Indexes) ->
                 {ok, Source} ->
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
                     Author = beamtalk_refactor_support:current_author_context(),
+                    Load = fun(PrebuiltIndexes) ->
+                        Compiled = compile_file_named(Source, Path, StdlibMode, PrebuiltIndexes),
+                        Install = fun() ->
+                            ?ENTRIES:loading_from_file(Path, Author, fun() ->
+                                install_compiled(Compiled, Source, Path, UsersLater, State)
+                            end)
+                        end,
+                        beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                            case UsersLater of
+                                true ->
+                                    Install();
+                                false ->
+                                    beamtalk_repl_loader_protocol:reload_users_of_gone(
+                                        Path, Install
+                                    )
+                            end
+                        end)
+                    end,
                     beamtalk_repl_loader_support:run_edit_of(
                         unicode:characters_to_binary(Path),
                         fun() ->
-                            Compiled = compile_file_named(
-                                Source, Path, StdlibMode, PrebuiltIndexes
-                            ),
-                            Install = fun() ->
-                                ?ENTRIES:loading_from_file(Path, Author, fun() ->
-                                    install_compiled(Compiled, Source, Path, UsersLater, State)
-                                end)
-                            end,
-                            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
-                                case UsersLater of
-                                    true ->
-                                        Install();
-                                    false ->
-                                        beamtalk_repl_loader_protocol:reload_users_of_gone(
-                                            Path, Install
-                                        )
-                                end
-                            end)
+                            case beamtalk_repl_loader_support:unless_edited(LoadOpts, Load) of
+                                edited -> {error, edited_meanwhile, State};
+                                Result -> Result
+                            end
                         end,
                         fun(Refusal) -> {error, Refusal, State} end
                     )
@@ -287,7 +291,7 @@ reload_class_method_definition(
     ExistingSource = beamtalk_workspace_meta:get_class_source(ClassNameBin),
     case ExistingSource of
         undefined ->
-            {error, beamtalk_repl_errors:class_source_not_available(ClassNameBin), <<>>, Warnings,
+            {error, beamtalk_repl_loader_methods:no_source_error(ClassNameBin), <<>>, Warnings,
                 State};
         ClassSource ->
             %% BT-4721: a typed `Class >> sel => ...` is an explicit

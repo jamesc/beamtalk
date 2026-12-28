@@ -677,3 +677,21 @@ block_of_arity_applies_a_block_of_another_arity_test_() ->
         end)
      || Arity <- [0, 1, 2, 3]
     ].
+
+%%% ============================================================================
+%%% at_path_if_absent/3
+%%% ============================================================================
+
+at_path_goes_through_maps_and_lists_test() ->
+    Data = #{<<"a">> => [#{b => 1}, nil]},
+    None = fun() -> none end,
+    ?assertEqual(1, beamtalk_collection:at_path_if_absent(Data, [<<"a">>, 1, b], None)),
+    ?assertEqual(nil, beamtalk_collection:at_path_if_absent(Data, [<<"a">>, 2], None)),
+    ?assertEqual(none, beamtalk_collection:at_path_if_absent(Data, [<<"a">>, 2, b], None)),
+    ?assertEqual(none, beamtalk_collection:at_path_if_absent(Data, [<<"a">>, 3], None)),
+    ?assertEqual(Data, beamtalk_collection:at_path_if_absent(Data, [], None)).
+
+at_path_stops_at_the_tail_of_an_improper_list_test() ->
+    None = fun() -> none end,
+    ?assertEqual(1, beamtalk_collection:at_path_if_absent([1 | #{1 => x}], [1], None)),
+    ?assertEqual(none, beamtalk_collection:at_path_if_absent([1 | #{1 => x}], [2], None)).

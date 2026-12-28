@@ -65,6 +65,19 @@ fn compile_sees_the_files_of_its_own_load() {
         // A request of another load, or of one that ended, has only the image, which is empty here.
         assert_eq!(warnings("other", &mistake), Vec::<String>::new());
     }
+    // Ahead of the first load, only what is known of the load tells what will be there.
+    for (token, path, status) in [
+        ("this", "walk.bt", "ok"),
+        ("other", "walk.bt", "error"),
+        ("this", "else.bt", "error"),
+    ] {
+        let mut request = compile_request(WALK);
+        request.map.insert(atom("project_batch"), binary(token));
+        request.map.insert(atom("source_path"), binary(path));
+        request.map.insert(atom("batch_ahead"), atom("true"));
+        let answer = response_status(&handle_compile(&request));
+        assert_eq!(answer.as_deref(), Some(status), "{token} {path}");
+    }
 }
 
 #[test]

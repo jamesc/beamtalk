@@ -139,7 +139,11 @@ kind_to_class(class_already_exists) -> 'RuntimeError';
 kind_to_class(selector_not_found) -> 'RuntimeError';
 kind_to_class(dispatch_error) -> 'RuntimeError';
 kind_to_class(callback_failed) -> 'RuntimeError';
-kind_to_class(actor_dead) -> 'RuntimeError';
+%% The other actor, or its node, is gone (BT-7308). A `timeout` belongs here only when
+%% nobody answered, which the kind does not say: `exception_class/1` decides it.
+kind_to_class(actor_dead) -> 'ConcurrencyError';
+kind_to_class(no_such_process) -> 'ConcurrencyError';
+kind_to_class(name_not_registered) -> 'ConcurrencyError';
 %% BT-3968: `continueWith:` outside the actor's own dispatching callback.
 kind_to_class(invalid_continuation) -> 'RuntimeError';
 kind_to_class(invalid_defer) -> 'RuntimeError';
@@ -171,9 +175,9 @@ kind_to_class(signal) -> 'Error';
 %% ADR 0126 §7.1 (distribution and location-transparent actors, Phase 0):
 %% every kind the ADR's error-mapping table adds or newly routes.
 %% `invalid_node_name` is a caller mistake (a malformed `name@host`), so it
-%% classifies like `type_error`; every other new kind is `RuntimeError`,
-%% exactly as the ADR specifies.
-kind_to_class(node_down) -> 'RuntimeError';
+%% classifies like `type_error`; `node_down` is a `ConcurrencyError` (BT-7308), a
+%% subclass of the `RuntimeError` that the ADR specifies for the rest.
+kind_to_class(node_down) -> 'ConcurrencyError';
 kind_to_class(remote_code_mismatch) -> 'RuntimeError';
 kind_to_class(not_serialisable) -> 'RuntimeError';
 kind_to_class(shape_version_ahead) -> 'RuntimeError';
@@ -314,6 +318,13 @@ wrap(Other) ->
 -spec exception_class(#beamtalk_error{}) -> atom().
 exception_class(#beamtalk_error{kind = signal, class = ErrorClass}) ->
     signal_exception_class(ErrorClass);
+exception_class(#beamtalk_error{kind = timeout} = Error) ->
+    %% Many things run out of time; only an unanswered question is about
+    %% another actor (BT-7308).
+    case beamtalk_error:is_unanswered(Error) of
+        true -> 'ConcurrencyError';
+        false -> kind_to_class(timeout)
+    end;
 exception_class(#beamtalk_error{kind = Kind, class = ErrorClass, details = Details}) ->
     %% `signal_message/3` and `signal_from_class/1` mark the errors they build
     %% (`signalled_class`): only then is `class` the signalled class rather than
@@ -1186,7 +1197,13 @@ dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
     maps:map(
         fun(_Key, Value) -> wrap_detail(Value) end,
         maps:without(
-            [signal_reason, signalled_class, ?BT_START_CAUSE_KEY, ?BT_CONFIG_REJECTION_KEY],
+            [
+                signal_reason,
+                signalled_class,
+                ?BT_START_CAUSE_KEY,
+                ?BT_CONFIG_REJECTION_KEY,
+                ?BT_UNANSWERED_KEY
+            ],
             Details
         )
     );

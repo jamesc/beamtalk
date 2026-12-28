@@ -88,6 +88,27 @@ TestCase subclass: Ch13Assertions
 | `self assertOk: result` | Result is ok |
 | `self assertError: result equals: reason` | Result is error with reason |
 | `self assert: (obj isKindOf: Class)` | Type check (boolean expression) |
+| `self waitUntil: [block]` | Block answers `true` within 20 seconds |
+| `self waitUntil: [block] timeout: ms` | Block answers `true` within the limit |
+
+## Waiting for something
+
+A test sometimes has to wait for work that another process does in its own time.
+`waitUntil:` runs its block again and again until it answers `true`. The test
+fails when the limit is reached, and an error in the block fails it at once.
+
+Where there is a reply or an exit to wait for, wait for that instead: a normal
+send to an actor already returns when the work is done.
+
+```beamtalk
+TestCase subclass: Ch13Waiting
+
+  testTimerFires =>
+    counter := Counter spawn
+    Timer after: 10 do: [counter increment]
+    self waitUntil: [counter getValue =:= 1]
+    self assert: counter getValue equals: 1
+```
 
 ## setUp and tearDown
 
@@ -293,6 +314,7 @@ self should: [block] raise: #symbol
 self assertOk: result
 self assertError: result equals: reason
 self assert: (obj isKindOf: Class)
+self waitUntil: [block]
 ```
 
 Run tests:

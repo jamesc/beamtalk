@@ -61,7 +61,7 @@ TestCase subclass: NativeActorSupervisedTest
 
   // Wait until `sup` runs a live Bt4577NativeCounter other than `before`.
   restartedChildOf: sup replacing: before =>
-    Wait until: [
+    self waitUntil: [
       c := (sup which: Bt4577NativeCounter) unwrap
       c notNil and: [c =/= before and: [c isAlive]]
     ]

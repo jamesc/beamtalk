@@ -57,7 +57,7 @@ index alone would mean scanning every alias's dependent set on every reload.
 
 This whole-set-replace contract only holds when a call site has the
 *complete* picture of aliases a class references — true for a real file
-compile (`compile_file_core/4`), which sees every `type Name = ...` the file
+compile (`compile_file_core/5`), which sees every `type Name = ...` the file
 itself declares, but not for a REPL-inline class/protocol redefinition
 (`beamtalk_repl_compiler:compile_class_definition_result/2`,
 `compile_protocol_definition_result/2`): those only ever see aliases
@@ -140,7 +140,7 @@ anywhere.
 Fire-and-forget cast, mirroring `beamtalk_compiler_server:register_class/2`:
 silently dropped if this gen_server is not running — this module is only
 started in REPL mode (see `beamtalk_workspace_sup`'s `repl_child_specs/6`),
-so every `compile_file_core/4` call in run mode (`mode => run`) would
+so every `compile_file_core/5` call in run mode (`mode => run`) would
 otherwise crash the compile on `noproc`.
 """.
 -spec register_class(binary(), [binary()]) -> ok.
@@ -176,7 +176,7 @@ tolerance (an edge that lingers after a class genuinely stops referencing an
 alias just means one extra, harmless re-check candidate; a lost edge means a
 live alias redefinition silently skips checking a real dependent).
 
-`compile_file_core/4` (the file-compile path, which always has the complete
+`compile_file_core/5` (the file-compile path, which always has the complete
 picture for its own file) keeps calling `register_class/2` — it remains the
 sole authority that can ever retire a stale edge.
 """.

@@ -265,6 +265,17 @@ impl TypeChecker {
         }
     }
 
+    /// Whether the send makes an instance through a value typed `Class` or
+    /// `Behaviour` (the answer of `Beamtalk classNamed:`). That value is a class
+    /// object, and which class is not known, so neither is whether it can.
+    pub(in super::super) fn constructs_through_some_class(
+        receiver_class: &str,
+        selector: &str,
+    ) -> bool {
+        matches!(receiver_class, "Class" | "Behaviour")
+            && ConstructorSelectors::Instantiation.contains(selector)
+    }
+
     /// Whether a class object answers `selector` without a class method of its
     /// own: through the `Class → Behaviour → Object → ProtoObject`
     /// instance-method chain, an implicit constructor, or an actor factory.
@@ -673,6 +684,7 @@ impl TypeChecker {
         // the instance-side DNU override and cross-file-parent checks).
         if !receiver_knowledge::classify_receiver(effective_class, hierarchy, false)
             .is_closed_complete()
+            || Self::constructs_through_some_class(effective_class, selector)
         {
             return;
         }

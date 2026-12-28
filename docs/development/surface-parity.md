@@ -56,7 +56,7 @@ not change op output:
   (`surface-specific`). See [`docs/security/threat-model.md`](../security/threat-model.md).
 
 The app has two screens over that one facade: the original at `/`, and `/next`
-(Phase 1 of ADR 0169: Code, Inspector and Changes, no agent), which is to replace
+(Phase 1 of ADR 0169: Code, Inspector and Changes), which is to replace
 it. `/next` adds no op and no access rule; it dispatches a subset of the same
 `@ops`, so nothing below differs between the two. What only `/` offers so far
 includes editing native Erlang source and type aliases; the full list
@@ -77,6 +77,12 @@ and hold every class), and an op of another class is then refused with
 server still evaluates when it ends (BT-7277; `surface-specific`: it is for an
 agent that another program starts and stops). `--print-read-only-tools` lists the
 tools that need no more than `read`, for the same program (`surface-specific`).
+
+`/next` can host a **coding agent** beside its Workspace (ADR 0169 Phase 3a, BT-7277;
+off by default, [guide](../beamtalk-ide-agent.md); `surface-specific`: elsewhere the
+agent is the program in front of the user and connects through `beamtalk-mcp`
+itself). It adds no operation: the agent works through `beamtalk-mcp --access
+read,change`, and asking, answering and stopping it stay inside the front.
 
 The IDE's **REPL tab** (BT-2543) also carries a client-side meta-command layer,
 the GUI analogue of the CLI's `handle_repl_command()` (BT-2543 follow-up): a
@@ -184,9 +190,9 @@ flush implementation: MCP's `flush` tool and LiveView's "Save All to Disk" and
 per-row "Delete file" actions all dispatch it, and the destructive tier is
 applied only for a boolean `true` (anything else is refused, never read as
 false or true). A `class` that is neither loaded nor in the ChangeLog is refused
-as `class_not_found`, as `Workspace flush: aClass` refuses it (BT-6713); a
-Symbol, `Workspace flush: #Foo`, and a `selector` scope are filters and match
-nothing. `changes` lists the ChangeLog entries as wire-shaped maps for the
+as `class_not_found`, also with a `selector`, as `Workspace flush: aClass`
+refuses it (BT-6713, BT-7298); a Symbol, `Workspace flush: #Foo`, and a
+`selector` without a class are filters and match nothing. `changes` lists the ChangeLog entries as wire-shaped maps for the
 Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728); the pane says the list is incomplete when the cut kept only pending entries, i.e. pending ones were lost (BT-5791). An entry's `holdsAutoflush` says that autoflush waits because of it, and `hiddenByTries` which later tries of the method shadow it although a flush writes it: `/next` and `/` list such an edit and undo it with them, `Workspace changes` and `list_changes` do not (BT-7274). `info` answers version, node, workspace id and the `autoflush`
 setting; LiveView's readiness probe and its autoflush read both use it, so
 `beamtalk_version:get` and `get_setting` are no longer called. The findings

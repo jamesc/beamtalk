@@ -649,12 +649,15 @@ Classes: Counter, Demo
 Reloaded 0 of 2 files (2 unchanged)
 ```
 
-The files are loaded one by one, but each is checked against the new version of all the others, as `beamtalk build` checks them. So the warnings of a sync are those of the build. When a file does not compile, its old version stays loaded while the other files are checked against the new one; the error says so when another file that was loaded uses it. Fix the file and sync again.
+A sync first compiles all the files, and then loads them one after another. Each is checked against the new version of all the others, as `beamtalk build` checks them. So the warnings of a sync are those of the build. When a file does not compile, its old version stays loaded while the other files are checked against the new one; the error says so when another file that was loaded uses it. Fix the file and sync again.
 
-Actors go on running during a sync, those of a changed class with its new code as soon as that is loaded. So files with new classes are loaded first: when the new code of a running actor needs a new class, it is there. A new class or protocol that does not compile keeps out the changed files whose code refers to it, directly or through other new ones. Their old versions stay loaded, and an error for each names what to fix. Two cases are not covered:
+Actors go on running during a sync, those of a changed class with its new code as soon as that is loaded. So files with new classes are loaded first: when the new code of a running actor needs a new class, it is there. A new class or protocol that does not compile keeps out the changed files whose code refers to it, directly or through other new ones. Their old versions stay loaded, and an error for each names what to fix. Some cases are not covered:
 
-- A changed class can run before another changed class whose new method it calls. The call raises `does_not_understand` until that one is loaded too, which can end an actor.
+- A changed class can run before another changed class whose new method it calls. The call raises `does_not_understand` until that one is loaded too, which can end an actor. That takes a few hundredths of a second per file that is loaded in between: about 0.1 seconds in all for a sync of 3 files, 0.3 for 10 and 8 for 329. The Erlang VM can't load modules like these all at once.
+- When a changed file is kept out or does not compile, another changed file that calls a new method of its class is loaded all the same. The call raises `does_not_understand` until you have fixed the error and synced again.
 - A new class whose superclass changed is loaded after that superclass. If the superclass refers to the new class, its code runs without it for a moment. If the new class does not compile, the error says that the superclass is loaded and needs it.
+
+The Erlang compiler, which takes most of the time, works on several files at once: on half of the cores, at least one and at most four, at low priority so that the actors go first. If somebody changes a class while a sync runs, the files that are still to be loaded are compiled again, each right before its load. That takes longer, and longer between two loads. It is the same after a class got a new name in its file: the old class stays loaded, and until the workspace starts again, each sync that loads this file compiles the files after it one by one. If somebody changes a class whose own file is still to be loaded, the sync warns: when the file had changed too, the version in the file is loaded, and `Workspace changes` still lists the edit; otherwise the edit is kept.
 
 A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
@@ -1528,6 +1531,7 @@ Each test method gets a fresh instance with `setUp` → test → `tearDown` life
 | `assert:equals:` | Assert two values are equal | `self assert: result equals: 42` |
 | `deny:` | Assert condition is false | `self deny: list isEmpty` |
 | `should:raise:` | Assert block raises error | `self should: [1 / 0] raise: #badarith` |
+| `waitUntil:`, `waitUntil:timeout:` | Wait until block answers `true` | `self waitUntil: [store isLoaded] timeout: 500` |
 | `fail:` | Unconditional failure | `self fail: "not implemented"` |
 
 ### Running Tests

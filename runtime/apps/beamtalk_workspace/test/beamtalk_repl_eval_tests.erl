@@ -599,18 +599,18 @@ handle_class_definition_empty_classes_test() ->
 %% ===================================================================
 
 handle_method_definition_no_source_test() ->
-    %% Test the 'undefined' branch when class has no stored source (line 237-240)
+    %% A class that does not exist is answered as unknown, not as one without source
     MethodInfo = #{class_name => <<"NonexistentClass">>, selector => <<"foo">>},
     State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:handle_method_definition(MethodInfo, [], "foo [] := 42", State),
-    ?assertMatch({error, {compile_error, _}, <<>>, [], _}, Result).
+    ?assertMatch({error, #beamtalk_error{kind = class_not_found}, <<>>, [], _}, Result).
 
 handle_method_definition_no_source_with_warnings_test() ->
     %% Same but with warnings to verify they pass through
     MethodInfo = #{class_name => <<"Missing">>, selector => <<"bar">>},
     State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:handle_method_definition(MethodInfo, [<<"w1">>], "bar", State),
-    ?assertMatch({error, {compile_error, _}, <<>>, [<<"w1">>], _}, Result).
+    ?assertMatch({error, #beamtalk_error{kind = class_not_found}, <<>>, [<<"w1">>], _}, Result).
 
 handle_method_definition_with_source_compile_fail_test() ->
     %% Test the path where class source exists but recompilation fails.

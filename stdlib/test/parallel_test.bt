@@ -100,13 +100,13 @@ TestCase subclass: ParallelTest
           #slow
         ],
         [
-          Wait until: [(cache at: #loserPid) notNil]
+          self waitUntil: [(cache at: #loserPid) notNil]
           #fast
         ]
       )
       self assert: result value equals: #fast
       loserPid :: Dynamic := cache at: #loserPid
-      Wait until: [((Erlang erlang) is_process_alive: loserPid) not]
+      self waitUntil: [((Erlang erlang) is_process_alive: loserPid) not]
       self assert: ((Erlang erlang) is_process_alive: loserPid) not
     ] ensure: [cache delete]
 

@@ -542,6 +542,9 @@ fn map_pattern_long_in_match_arm_and_nested_round_trips() {
             "Object subclass: Probe\n\n  a: m => m match: [{long} when: [true] -> 1; _ -> 2]\n"
         ),
         format!("Object subclass: Probe\n\n  a: r =>\n    {{#ok, {long}}} := r\n"),
+        format!(
+            "Object subclass: Probe\n\n  a: m => m match: [#{{\"h\" => {long}}} -> 1; _ -> 2]\n"
+        ),
     ] {
         let once = format_source(&source).expect("source must parse");
         let twice = format_source(&once).expect("formatted output must re-parse");

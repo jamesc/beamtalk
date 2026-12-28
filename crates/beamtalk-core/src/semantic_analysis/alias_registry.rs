@@ -1007,7 +1007,17 @@ impl AliasRegistry {
         package: Option<&str>,
         file: Option<&str>,
     ) -> Vec<AliasInfo> {
-        let mut infos = Self::extract_alias_infos(module);
+        Self::in_package(Self::extract_alias_infos(module), package, file)
+    }
+
+    /// The stamping step of [`Self::extract_package_alias_infos`], for the infos of a file that was
+    /// parsed before.
+    #[must_use]
+    pub fn in_package(
+        mut infos: Vec<AliasInfo>,
+        package: Option<&str>,
+        file: Option<&str>,
+    ) -> Vec<AliasInfo> {
         for info in &mut infos {
             if let Some(package) = package {
                 info.package = Some(package.into());

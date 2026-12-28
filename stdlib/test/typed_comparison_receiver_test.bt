@@ -16,8 +16,8 @@ TestCase subclass: TypedComparisonReceiverTest
 
   setUp => self.probe := TypedComparisonProbe new
 
-  /// A `Dynamic` value reaching a typed parameter, as an argument.
-  wrong => #{#v => nil} at: #v
+  /// A `Dynamic` value reaching a typed parameter or field.
+  wrong -> Dynamic => #{#v => nil} at: #v
 
   testWrongKindInIntegerParamRaisesForEveryOperator =>
     self should: [self.probe intLt: self wrong] raise: #does_not_understand

@@ -231,7 +231,9 @@ stop_timeout_error(ClassName, Ms) ->
         "Supervisor did not stop within ~tp ms; it keeps shutting down in the background",
         [Ms]
     ),
-    beamtalk_error:with_details(Error0, #{timeout_ms => Ms}).
+    beamtalk_error:as_unanswered(
+        beamtalk_error:with_details(Error0, #{timeout_ms => Ms})
+    ).
 
 -doc """
 The `{error, #beamtalk_error{}}` for a supervisor the handle `Self` could not
