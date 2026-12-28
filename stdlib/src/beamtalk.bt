@@ -113,7 +113,8 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   /// Beamtalk help: Counter selector: #increment
   /// Beamtalk help: #Counter selector: #increment
   /// ```
-  class help: aClass :: Class | Symbol | String selector: aSelector :: Symbol -> String => self delegate
+  class help: aClass :: Class | Symbol | String selector: aSelector :: Symbol -> String =>
+    self delegate
 
   /// Show documentation for an Erlang module: type signatures and EEP-48 docs.
   ///
