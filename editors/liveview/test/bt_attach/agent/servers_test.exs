@@ -197,6 +197,19 @@ defmodule BtAttach.Agent.ServersTest do
 
     said = "pull_requests as application/json with "
     assert Servers.hide(servers, said <> @key) == said <> "[hidden]"
+
+    for url <- [
+          "https://api.githubcopilot.com/mcp/x/pull_requests",
+          "https://api.githubcopilot.com/mcp/?toolsets=pull_requests"
+        ] do
+      servers = read(["github"], dir, %{"mcpServers" => %{"github" => http(%{"url" => url})}})
+      assert Servers.hide(servers, "pull_requests") == "pull_requests"
+    end
+
+    # Of another service nothing is known.
+    url = "https://mcp.example.com/mcp?tools=#{@key}"
+    servers = read(["other"], dir, %{"mcpServers" => %{"other" => http(%{"url" => url})}})
+    assert Servers.hide(servers, @key) == "[hidden]"
   end
 
   test "the keys go out of a text, and nothing else", %{tmp_dir: dir} do
