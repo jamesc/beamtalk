@@ -518,7 +518,7 @@ ensure_structured_error_eval_error_wrapping_loader_class_not_found_test() ->
     ?assertMatch(#beamtalk_error{kind = class_not_found}, Result).
 
 ensure_structured_error_core_compile_error_map_test() ->
-    %% beamtalk_repl_compiler:compile_file_core/4's shape (compiler server map).
+    %% beamtalk_repl_compiler:compile_file_core/5's shape (compiler server map).
     Result = beamtalk_repl_errors:ensure_structured_error(
         {core_compile_error, #{message => <<"bad core">>, raw => []}}
     ),

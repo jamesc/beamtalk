@@ -233,7 +233,7 @@ function's answer, per the ADR's own steer:
 Known, accepted limitation this protocol does NOT close: `compile_file/4`
 itself has a side effect independent of installation — it registers each
 compiled class's `referenced_aliases` into `beamtalk_alias_xref`
-(`compile_file_core/4`'s own doc) as part of merely COMPILING, not installing.
+(`compile_file_core/5`'s own doc) as part of merely COMPILING, not installing.
 A class-group that validates but is never installed (because an earlier or
 later group in the same batch failed validation) can therefore still leave a
 stale alias-xref registration behind. This is not a regression this protocol

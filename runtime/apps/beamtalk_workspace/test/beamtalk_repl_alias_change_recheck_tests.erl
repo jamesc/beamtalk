@@ -324,7 +324,7 @@ live_alias_redefinition_back_to_sound_expansion_announces_clearing_test_() ->
 %% — only `handle_load/3`'s path (a full file compile) was covered above;
 %% a class whose alias-typed method arrives via a *patch* instead is a
 %% materially different code path (`compile_method_reload/3` ->
-%% `register_alias_xref_for_classes/2`, not `compile_file_core/4`) that
+%% `register_alias_xref_for_classes/2`, not `compile_file_core/5`) that
 %% needs its own proof it wires the index the same way.
 %%====================================================================
 
@@ -726,7 +726,7 @@ protocol_definition_repl_inline_recompile_preserves_alias_dependency_test_() ->
 %% class and protocol definitions, `beamtalk_compiler_port:handle_response/1`
 %% forwards the field, and `beamtalk_repl_compiler:compile_class_definition_result/2`
 %% calls `register_alias_xref_for_classes/2` the same as the file-compile
-%% path (`compile_file_core/4`) does.
+%% path (`compile_file_core/5`) does.
 %% These two tests are the class/protocol siblings of
 %% `protocol_definition_registers_alias_dependency_test_` above, which
 %% proves the identical thing through the file-compile (`:load`) path.

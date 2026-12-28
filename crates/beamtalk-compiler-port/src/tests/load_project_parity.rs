@@ -462,7 +462,7 @@ fn assert_sees_narrowed_alias(second: &Term) {
 }
 
 /// Editing a project alias file re-resolves on the next compile: the memo
-/// is keyed by an exact path→(mtime, length) fingerprint, so the second
+/// is keyed by an exact path→stamp fingerprint, so the second
 /// compile sees the new expansion rather than a stale cached one.
 #[test]
 fn edited_alias_file_resolves_on_next_compile() {
