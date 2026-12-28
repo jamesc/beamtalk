@@ -1,7 +1,7 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 proposed 2026-12-28 (the person's own MCP servers)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
@@ -92,7 +92,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
   | `--tools=Read,Grep,Glob` | `--allowedTools` only names what needs no permission: `Bash`, `Write`, `EnterWorktree` and some twenty others stay available (§8 there) |
   | Deny rules for files that hold keys (`--disallowedTools`, BT-7344) | Reading in the project needs no question, so the front never hears of it, and a `.env` there would go to the model's provider. The rules go by name, Claude Code enforces them, and evaluated code is not bound by them |
   | No settings files (`settingSources` empty) | Hooks of the project and the person run, whatever tools are allowed (§1). An agent that may change code can write them for its next session |
-  | Only our MCP servers (`strictMcpConfig`) | The project's `.mcp.json`, which `beamtalk new` writes, adds a second `beamtalk-mcp` with every access class (§4), and the person's account adds its connectors, some of which send mail (§7) |
+  | Only our MCP servers (`strictMcpConfig`), and those the person names (Amendment 1, proposed) | The project's `.mcp.json`, which `beamtalk new` writes, adds a second `beamtalk-mcp` with every access class (§4), and the person's account adds its connectors, some of which send mail (§7) |
   | Permission mode `default`, nothing approved in advance, and the front answers every question (Decision 3) | In `dontAsk` nobody could be asked. In both modes the front refuses the agent's own tools whatever they ask for: reading in the project needs no question, so a question means a file outside it, the workspace's cookie included. That was tried in `dontAsk` for `Read` and `Grep` (§8), and in `default`, with the finished panel and a real account, for one `Read` (§12). `Glob` was not tried |
   | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | Claude Code's memory of the project, written by other sessions, is read without a word about it |
 
@@ -132,6 +132,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 | Everything of class `change`: editing, evaluating, running tests, loading, undoing | A question first | No question |
 | A tool the front does not know | A question first | No question |
 | `save`, `admin` | Refused | Refused |
+| A tool of a server that the person named ([Amendment 1](#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343), proposed) | A question first | A question first, unless it only reads |
 | A file outside the project, with the agent's own tools | Refused | Refused |
 | A file in the project that holds keys, with the agent's own tools (added on 2026-12-28, BT-7344) | Refused | Refused |
 
@@ -414,6 +415,91 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 - **People using the IDE:** since the switch the IDE opens with the new screens, and every address under `/next` stays as it was. A bookmark of `/` leads to them too; the old screens are at `/classic`. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
 - **Protocol clients:** a grant of `execute` keeps its meaning. A client that reads access classes from the operation table must accept `change` and `save`; the protocol documentation and its generated table change in the same commit.
 - **ChangeLogs on disk:** entries without a turn or person stay valid and show as "unknown".
+
+## Amendment 1: The person's own MCP servers (2026-12-28, BT-7343)
+
+**Status:** Proposed. The owner decided the three rules in "What is decided" on 2026-12-28; the rest is how they are carried out.
+
+### Why
+
+Decision 2 gives the agent `beamtalk-mcp` and nothing else. So "look at BT-1234 and show me where that happens in the running system" cannot be asked in the IDE: the person has to open the issue elsewhere and paste it. Their own Claude Code in the terminal can already read it, through an MCP server they set up and signed in to.
+
+### What is decided
+
+1. **The person names each server**, by the name it has in their own Claude Code:
+
+   ```toml
+   [agent]
+   provider = "claude"
+   mcp = ["linear", "github"]
+   ```
+
+   Nothing is on by default, and nothing is taken from files of the project.
+2. **Reading and writing are apart.** In Ask, both are a question. In Auto, a tool that only reads runs without one, and a tool that writes still asks. That is stricter than for the workspace's own tools: what the agent changes there can be undone, and an issue that was closed or a comment that was sent cannot. Whether a tool only reads is the server's own word (`readOnlyHint`); a tool that doesn't say so counts as writing.
+3. **It is visible.** Each step names the server and shows what was sent and what came back. The panel says which servers are connected, and which are not and why.
+
+### How
+
+- **Remote servers only, at first** (`http` and `sse` in Claude Code's words). Linear and GitHub both offer one. A server that is a program on the machine would start in the project's directory, where a relative path or `npx` can pick up code of the project; it could read files with keys past the rules of BT-7344; it would miss the variables of the person's shell; and it could be `beamtalk-mcp` under another name, with `save`. Each needs an answer of its own, so such a server is refused with a sentence. No files of the project come in through a remote one.
+- **The front reads the definition itself, and hands over only that one.** Claude Code has no switch for "these servers of mine and no others": `--strict-mcp-config` leaves out all that are set up, and without it all of them come, the project's and the account's included (§1, §4 and §7 of the [evidence](0169-agent-trial-evidence.md)). So strict stays on, and the front adds the named definitions to `--mcp-config`. It looks where `claude mcp add` writes, in `.claude.json` in the person's home (or `CLAUDE_CONFIG_DIR`): first what they added for exactly this project directory, then what they added for all. It never reads `.mcp.json`, so a project's server of the same name counts in the terminal and not here. That a server is switched off for the terminal doesn't matter either: naming it here is the choice. Because one name can stand for different definitions, the panel shows each server's address.
+- **The name** has letters, digits, `-` and single `_`, with no `_` at either end, and is neither `beamtalk` nor one that Claude Code keeps for itself. A tool is called `mcp__<server>__<tool>`, so a server `beamtalk__x` would otherwise count as ours.
+- **What else is refused, with a sentence in the panel:** a server that isn't in that file, a definition with `${` (Claude Code would fill it in from an environment that the front keeps short on purpose), and one with `headersHelper`, a command that fetches a key. The connectors of a claude.ai account are in no file; the server can be added with `claude mcp add` instead. A refused server doesn't stop the agent.
+- **Sign-in stays with Claude Code.** Its documentation says to sign in on the same machine before a run like ours (`claude mcp login <name>`), and that sign-ins are kept for each endpoint. So one from the terminal should hold here. *To be seen with a real account.*
+- **Connected or not.** At its start Claude Code gives each server's name and state. The panel shows *connected*, *not signed in* with that command, *still connecting* or *failed*. Only a failed `beamtalk` ends the agent; today any failed server does. Any server or tool that is neither ours nor of a named server still ends it.
+- **Keys.** A key can be in a definition's `headers` or in its address. The front sends neither to the page, the log or the workspace: the panel shows the scheme and host of the address, and a failure by its kind, not in the server's words. The file holds more than the servers, so an error in reading it is never shown with its content. `beamtalk-agents` writes the definitions to a private file, deletes it afterwards, and leaves them out of its status and crash reports. It removes values of `headers` from error texts, but not keys in an address, so the front does that. A test looks for a made-up key in all of these places, also after a forced crash. Evaluated code can still read all of it, from the person's file or from the front, as Decision 3 says of every secret of this account.
+- **Which tools only read** is not in the question that Claude Code asks the front, nor in what it says at the start. It lists each server's tools with that mark on request (`mcpServerStatus()` in its SDK). `beamtalk-agents` can't make that request yet. So there are two steps:
+  1. Without it, every tool of a named server asks, in Auto too. That needs no new version of `agents` and is stricter than decided, never looser.
+  2. With a new version of `agents`, a tool marked as reading runs freely in Auto. `agents` passes on names, states and marks only, as the answer also holds the definitions. A tool without a mark, or one that appears later, counts as writing.
+- **A question about such a tool** shows the server, the tool and all of its input. *Allow for this turn* covers that one tool of that one server. **Switching to Auto answers only the open questions that Auto would not ask**; a call that writes stays open. Today the switch answers all of them.
+- **A change of the list or of a definition counts from the next question on.** Both are read before each question, and if they differ, the idle program ends and the conversation goes on in a new one, as with another model (BT-7341). What a server said before stays in the conversation.
+- **Only tools.** What Claude Code offers for a server's resources and skills is not in `--tools`, so the agent has none of it, and a server that asks the person something in the middle of a call is declined. A result of more than 50,000 characters goes to a file outside the project, which the agent then can't read; it has to ask for less.
+
+### What this does to the argument of Decision 3
+
+Until now what the agent read came from the project and its own program. **With such a server it reads what others wrote:** anyone who can write an issue, a comment or a review can put instructions in front of an agent that can run code. The server itself speaks too: its instructions and the names and descriptions of its tools reach the model without any question, in Ask as well.
+
+- **In Ask** a person sees every change and all code first, and every call to the server. They can still be misled, as before.
+- **In Auto nobody does.** A text in an issue can get code to run as the person, with everything that means (Decision 3). This is the largest risk of this amendment, and no rule about the server's tools takes it away, because the code goes through `beamtalk`. That code can also write to the same service with the person's keys, so "writing asks" holds for the server's tools and not for the service. A public GitHub repository is the plainest case.
+- **Reading can also send.** `readOnlyHint` says that a tool changes nothing, not that nothing leaves the machine. A search term can carry source or live values, and in Auto nobody sees it first.
+
+So the panel says it when it counts: "Texts from linear can mislead the agent, and it can run any command as you." The line appears on switching to Auto in a conversation that has or had a named server, and when one is added while Auto is on. The guide and the threat model say the same, and the guide recommends GitHub's own read-only mode and its lockdown mode, which leaves out public content by people without push access as well as it can. A new conversation still starts in Ask.
+
+### Alternatives
+
+**A. Auto falls back to Ask for code once a server's text has come in.** After the first result from a named server, evaluating and changing ask again until the conversation is cleared.
+- *For:* it closes the hole at the point where it opens. Every other rule here watches the wrong door. Someone who writes an issue on a public repository is a stranger, and this is the version in which a stranger's text gets least far. It costs little: one answer a turn, as *allow all code for this turn* exists.
+- *Why not:* the case this is for is "look at the issue, then find it in the running system". Auto would stop being Auto at its first step, and the owner decided that Auto stays the person's own choice. After *allow all code for this turn* nobody looks either. It can be added later without changing anything else, and it is the first thing to add if this goes wrong.
+
+**B. No servers, but a box to paste an issue into.**
+- *For:* no new program, no keys, no text from strangers that a person hasn't looked at first.
+- *Why not:* it is what people have today and asked to be rid of. And pasted text can mislead as well.
+
+**C. Load the person's settings and block what isn't named.** Leave strict off and deny the rest by rule.
+- *For:* Claude Code reads its own file, whose form can change. The connectors of the account would work.
+- *Why not:* every server set up anywhere, the project's included, would be started before a rule could refuse its tools. The rules would have to be right each time; now a mistake leaves out a server.
+
+**D. Our own servers for Linear and GitHub.**
+- *For:* we would know which tools write.
+- *Why not:* a sign-in and an interface to keep up for each service, for something that exists.
+
+### Consequences
+
+- The front depends on where Claude Code keeps its definitions. That is documented for people, not promised to programs. If it changes, the panel says that the server isn't found; nothing else breaks.
+- *Only reads* rests on the word of the server. The guide says so.
+- A server costs start time, as Claude Code waits up to 30 seconds for one that doesn't answer. Its tools can also take room in the agent's memory.
+- What the server returned is kept in Claude Code's transcript, as every result is.
+- A person whose sign-ins are all connectors has to add the server once more in the terminal.
+
+### Build
+
+| Step | What | Size |
+|---|---|---|
+| 1a | `mcp` in `ide.toml`, reading and refusing definitions, the check at the start, no key anywhere, every tool asks; a stand-in with a made-up server; guide and threat model | M |
+| 1b | In the panel: servers and their states, steps with the server's name, what was sent and what came back, the line at Auto | M |
+| 2 | `beamtalk-agents`: ask for the servers' tools and pass the marks on (own repository, own release, the owner's yes) | S |
+| 3 | Reading runs freely in Auto | S |
+
+A short check with a real account by the owner belongs to steps 1b and 3: does the sign-in hold, and do Linear and GitHub mark their tools.
 
 ## References
 

@@ -78,8 +78,9 @@ on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.js
 - **Before the first answer the box names what you chose, afterwards the model that
   answered**, as Claude Code reports it. The names follow Claude Code: *Opus* is the newest
   Opus that your Claude Code knows, so keep it up to date.
-- **If your account can't use a model**, the panel says so and goes back to the one before.
-  That question was not answered: send it again.
+- **If your account can't use a model**, the panel says so and goes back to the last
+  one that answered since the IDE started, else to *Default*. That question was not
+  answered: send it again.
 - **An effort that a model doesn't have** becomes the next lower one it has. Claude Code
   doesn't report that, so the box still names what you chose.
 
