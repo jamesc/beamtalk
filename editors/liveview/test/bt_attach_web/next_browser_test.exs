@@ -181,4 +181,31 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> press("#find-in", "Enter")
     |> assert_has("h1", text: "Collection")
   end
+
+  test "a test class runs by keyboard, and a double click does not stop it", %{conn: conn} do
+    # `TestCase` itself is not run, so the test makes a class of its own.
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "TestCase subclass: NextKeysTest")
+    |> press("#work-cm .cm-content", "Shift+Enter")
+    |> type("#work-cm .cm-content", "  testSlow => Timer sleep: 300")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value")
+    |> visit("/next/code/NextKeysTest")
+    |> assert_has(".phx-connected #run-class")
+    |> press("#run-class", "Enter")
+    |> assert_has("#run-class[aria-label='Stop the tests']")
+    |> assert_has(".title .good", text: "1 test passed.")
+    # The one button changed twice, and still has the focus.
+    |> evaluate("document.activeElement.id", fn id -> assert id == "run-class" end)
+    |> evaluate("""
+    const run = document.getElementById("run-class")
+    run.click()
+    setTimeout(() => run.click(), 100)
+    """)
+    |> assert_has("#run-class[aria-label='Stop the tests']")
+    |> assert_has(".title .good", text: "1 test passed.")
+    |> refute_has(".trouble")
+  end
 end

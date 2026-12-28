@@ -2,11 +2,11 @@
 
 This file holds the Phase 0 results behind [ADR 0169](0169-agent-centred-ide.md) (BT-6876). It is a snapshot. It is not kept up to date.
 
-The trial drove one agent (Claude Code) over the Agent Client Protocol against copies of `examples/bank`, on Linux. The code was a throwaway and is not in the repository. It covers one agent and few runs, so it shows what can happen, not how often.
+The trial drove one agent (Claude Code) over the Agent Client Protocol against copies of `examples/bank`, on Linux. The code was a throwaway and is not in the repository. It covers one agent and few runs, so it shows what can happen, not how often. A second, smaller run on a Mac with an ordinary sign-in is in [§7](#7-on-a-mac-with-an-ordinary-sign-in) (BT-6903); it corrects two points below.
 
 ## Summary
 
-Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Four results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, and the project's hooks run whatever tools are allowed.
+Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Five results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, the project's hooks run whatever tools are allowed, and the connectors of the person's account come along unless `strictMcpConfig: true` is set as well (§7).
 
 The two halves have not been run together. The allow-list goes in `_meta`, which `ex_mcp` 1.8.2 does not pass in `new_session`, so every limited run used the small client below. A front on `ex_mcp` as it is would get the agent's default tools. It needs a change in `ex_mcp`, or has to build `session/new` itself.
 
@@ -17,7 +17,8 @@ The two halves have not been run together. The allow-list goes in `_meta`, which
 | 3. Can it be signed in on a server from a browser? | Only through a terminal: its sign-in methods are commands to run | Open, needs a person |
 | 4. Does it accept `beamtalk-mcp` from the host? | Yes, in `session/new`, also through `ex_mcp`. It also starts the servers in the project's `.mcp.json`, unless told not to | Answered for one agent |
 | 5. How are names like `alice` shared? | `Workspace bind:as:` makes a name visible to every connection. An ID alone is a poor substitute | Answered |
-| Does a child process escape the watchdog? | Yes: a background shell command runs in its own session | Answered |
+| Does a child process escape the watchdog? | Yes: a background shell command runs in its own session. The same happens on macOS | Answered |
+| Does an agent signed in earlier start with only `HOME` and `PATH`? | Not on macOS: it also needs `USER` (§7) | Answered for one agent |
 
 ## Setup
 
@@ -54,7 +55,7 @@ One run each. The same was tried with the person's own configuration, in an empt
 | And `settingSources: []` | Did not run | Not started |
 | And both | Did not run | Not started |
 
-One run each. So for this agent `settingSources: []` is the setting that matters, and `strictMcpConfig: true` beside it costs nothing. Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
+One run each. So for hooks, `settingSources: []` is the setting that matters. `strictMcpConfig: true` is needed as well: without it the agent gets the connectors of the person's account, which this container did not have (§7). Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
 
 **What it can still read.** In both of 2 runs with the allow-list it read a file outside the project and asked nothing. Its `Read` tool refused `/proc/<pid>/environ`; `Grep` was not tried on it.
 
@@ -101,9 +102,117 @@ So the front can bind the object a turn refers to, and give the agent that name.
 
 The agent, its CLI, the relay and `beamtalk-mcp` share one process group, so killing the group ends them. A background shell command does not: it runs in a session of its own and was still running after the group was killed, in 3 of 3 tries. With the allow-list above the agent has no shell, so the case does not arise. For an agent that keeps its shell, the watchdog is not enough. The workspace also keeps running, as intended.
 
+## 7. On a Mac with an ordinary sign-in
+
+Run on 2026-12-27: macOS 26.7.3 on arm64, `claude-agent-acp` 0.120.1, Claude Code 2.1.353, Beamtalk 0.11.0-dev (`8ae26762b`). The person had signed in to Claude Code earlier, in the usual way. One run of each case.
+
+**It needs `USER` too.** With only `HOME` and `PATH`, `session/new` succeeded and the first prompt failed with "Authentication required". `claude auth status` shows the cause:
+
+| Environment | Signed in |
+|---|---|
+| `HOME`, `PATH` | No |
+| `HOME`, `PATH`, `LOGNAME` | No |
+| `HOME`, `PATH`, `USER` | Yes |
+| The person's full environment | Yes |
+
+There was no `~/.claude/.credentials.json`, so the sign-in is probably in the macOS Keychain, looked up by user name. That was not checked. The error comes late and reads as if the person had never signed in, so a front that forgets `USER` would send them to sign in again for nothing. The runs below had `USER`.
+
+**The person's account brings tools of its own.** With the allow-list `Read`, `Grep`, `Glob`, the agent also had the connectors of the person's claude.ai account: over 250 tools, some of which send mail or change issues and calendars. The allow-list covers built-in tools only. Asked for its tools under four settings, it listed:
+
+| Started with | Built-in | `beamtalk-mcp` | The account's connectors |
+|---|---|---|---|
+| The allow-list only | 3 | 42 | Yes |
+| And `strictMcpConfig: true` | 3 | 42 | None |
+| And `settingSources: []` | 3 | 42 | Yes |
+| And both | 3 | 42 | None |
+
+This is the agent's own account of its tools; no connector was called. So both settings are needed: `settingSources: []` against hooks (§1, tried on Linux only), `strictMcpConfig: true` against connectors.
+
+**The allow-list held.** The agent made the overdraft change in the running system, checked it on a live account and ran the tests. It said that it could not create a file, and nothing changed on disk. Its first `save_method` call, with the method's header, went through.
+
+**A background command outlives the agent here too.** After the agent's process group was killed, `sleep 2741` and the shell that started it were still running, in a process group of their own and with `launchd` as parent.
+
+## 8. The command line that `beamtalk-agents` uses
+
+Run on 2026-12-27 on Linux with Claude Code 2.1.358 and `beamtalk-mcp` 0.12.0-edge (`c9dc637`), for the revision of Decision 2. A small stand-in answered in place of the model and asked for one tool per run. `HOME` was empty and no account was involved. So this shows what the program allows, not what a model would do. One run of each case, all with `--permission-prompt-tool stdio --permission-mode dontAsk --setting-sources= --strict-mcp-config`.
+
+**Which tools of its own it has**
+
+| Also started with | Built-in tools |
+|---|---|
+| `--allowedTools Read,Grep,Glob` | 27, among them `Bash`, `Write`, `Edit`, `EnterWorktree`, `WebFetch` and `CronCreate` |
+| `--tools=Read,Grep,Glob` | `Read`, `Grep`, `Glob` |
+
+`--allowedTools` says what needs no permission. `beamtalk-agents` 0.2.0 has a setting for that one and none for `--tools`.
+
+**What it can read**
+
+| Also started with | A file in the project | A file outside it |
+|---|---|---|
+| `--tools=…` and `--allowedTools Read,Grep,Glob` | not tried | Read |
+| `--tools=…` only | Read | Refused, by `Read`, by `Grep`, and by `Read` through a symbolic link in the project |
+| `--tools=…`, `--allowedTools …` and `--restricted` | not tried | Refused |
+
+In §1 the agent did read outside the project. Those runs went through ACP, in another permission mode and with a client that could allow a question; which of the two made the difference was not looked into.
+
+**The access of `beamtalk-mcp --access read,change`**, with `--tools=…` and `--allowedTools mcp__beamtalk`, against a copy of `examples/bank`:
+
+| Call | Answer |
+|---|---|
+| `evaluate` with `6 * 7` | `42` |
+| `flush` | "Operation flush needs save access, which this connection does not hold" |
+| `evaluate` with `Workspace flush`, called without the agent | Went through. BT-7274 is to refuse it |
+
+Without `--allowedTools mcp__beamtalk`, `evaluate` was refused by Claude Code itself. A `SessionStart` hook in the project's settings did not run, and no `beamtalk-mcp` was left after the program ended.
+
+**A stopped agent leaves its evaluation running.** `evaluate` ran a loop that writes a counter to a file four times a second, and the process group of `beamtalk-mcp` was ended after two seconds, as stopping the agent would. Once each with `TERM` and `KILL`, the counter stood at 10 shortly afterwards and at 19 and 20 two and a half seconds later. The workspace keeps the session of a lost connection for a client that comes back, and never ends one that is evaluating.
+
+## 9. The Beamtalk runtime inside a built front
+
+Run on 2026-12-27 on Linux with a release from `just dist-liveview`, attached to a running workspace, the runtime of an installed Beamtalk 0.12.0-edge (`c9dc637`), and `beamtalk-agents` 0.2.0 driving a stand-in for `claude`. The code was a throwaway. One or two runs of each case.
+
+| Question | Result |
+|---|---|
+| Can the runtime be started later in a release? | Only with `RELEASE_MODE=interactive`. In the default, embedded mode it fails, or starts without most of its classes |
+| How long does the installed `beamtalk build` take for `agents`? | 3.1 s for its 17 files, once |
+| What does it cost? | 0.65 s to start, 0.12 s to load `agents`; memory 40 to 64 MB, processes 462 to 483, atoms 18,700 to 26,600. `/next` still answered |
+| Does it join the workspace's runtime? | No. The front stayed a hidden node, the workspace saw no node, and the workspace's classes were not in the front |
+| Does a whole session work? | Start, turn, three events, end |
+| What environment does the child get? | `HOME`, `PATH`, `USER`, and `PWD` |
+| Is anything left when the front stops? | No, neither after an ordinary stop nor after `kill -9` |
+| Is the agent ended when only the runtime stops? | **No.** It went on running. Its owner has to end it |
+| What is left in the front when the runtime stops? | Its log filters and handler, until the front restarts |
+
+**A setting that is not recognised is dropped without a word.** In the first run the keys were plain binaries, while `agents` now expects tagged strings. It fell back to its defaults and started the container's own, signed-in Claude Code, with every tool and the front's environment. It answered one "hi" and used no tool. A front must check what it is about to start.
+
+Not tried here: macOS, Windows, and code loading in the workspace while the front's runtime runs.
+
+## 10. A second review of the decision
+
+Run on 2026-12-27 on Linux by a second reviewer, for the owner. One run of each.
+
+| Question | Result |
+|---|---|
+| Does an evaluation end with `beamtalk-mcp --access read,change`? | No. `Timer sleep: 9000` followed by a write went on and wrote its file after the process group was killed at 4 s, as in §8 |
+| Can code in the workspace reach a front? | Yes. A hidden node connected with the workspace's cookie, as a front does. An `erpc` call evaluated in the workspace then read a value from that node's application environment |
+| What would a child program cost? | About 25 lines around `ClaudeBackend`, built with `beamtalk build --escript`: 3.7 MB, 1.06 s to start, 119 MB resident. Nothing was left after `kill -9` |
+
+## 11. The runtime in a release that stays in embedded mode
+
+Run on 2026-12-27 on Linux with a release from `just dist-liveview` started as usual, the compiled runtime of a source checkout (0.12.0-dev) and `agents` compiled beforehand. One run of each case.
+
+| Question | Result |
+|---|---|
+| Does it start without `RELEASE_MODE=interactive`? | Not by itself: class modules fail to load with `embedded`, as in §9 |
+| And if the front loads the modules itself? | Yes: first the runtime's 213 modules, then, with the runtime up, the class modules one at a time. Every module of the standard library was loaded, and a `ClaudeBackend` could be made |
+| What does it cost? | 1.5 s with much logging about the failed first attempts; about 26 MB. `/next` still answered |
+
+The runtime tries to load the class modules when it starts and logs a warning for each. That is to be avoided when this is built. No session with an agent was run in this mode yet.
+
 ## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
-- Signing in on an ordinary machine, and on a server from a browser.
-- macOS and Windows, and the desktop app.
-- LiveView itself: no conversation panel was built.
+- Signing in on a server from a browser.
+- On macOS, everything except what §7 reports. Hooks (§1), the project's `.mcp.json` (§4), reading outside the project (§1), the refusal (§2), sharing names (§5) and the agent's default tools were tried on Linux only.
+- Windows, and the desktop app.
+- LiveView itself: no conversation panel was built. §9 ran the runtime beside it.

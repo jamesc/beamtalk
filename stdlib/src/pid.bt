@@ -89,6 +89,73 @@ sealed typed Object subclass: Pid
   send: msg :: Object -> Nil =>
     (Erlang beamtalk_process_ops) send: self msg: msg
 
+  // === Looking at a Process ===
+  //
+  // All three answer `nil` for a process that has ended and ask the node of a pid
+  // of another node.
+
+  /// How many messages wait in the process's mailbox, or `nil` if the process
+  /// has ended.
+  ///
+  /// The number is a snapshot: it can have changed by the time you read it. Use
+  /// it to watch for a process that falls behind, not to decide whether a
+  /// message is there. The message that the process is handling is not counted.
+  ///
+  /// For an actor, ask its pid: `actor pid mailboxSize`. The actor doesn't take
+  /// part, so a busy one answers too. `Tracing healthFor:` answers this and more
+  /// about an actor at once. For a pid of another node, that node is
+  /// asked, as by `isAlive`: it raises `node_down` if the node cannot be
+  /// reached, and `timeout` if the node does not answer within 5 seconds.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// counter := Counter spawn
+  /// counter increment
+  /// counter pid mailboxSize    // => 0
+  /// pid := counter pid
+  /// counter stop
+  /// pid mailboxSize            // => nil
+  /// ```
+  mailboxSize -> Integer | Nil =>
+    (Erlang beamtalk_process_ops) mailboxSize: self
+
+  /// How many bytes the process uses, or `nil` if the process has ended.
+  ///
+  /// This is its state, its stack and its mailbox, with room to grow. A large
+  /// Binary or String (above 64 bytes) can be shared between processes, so it
+  /// isn't counted. A snapshot; a pid of another node is asked for as in
+  /// `mailboxSize`. `System memory` is the total of the node.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Pid current memory > 0     // => true
+  /// ```
+  memory -> Integer | Nil => (Erlang beamtalk_process_ops) memory: self
+
+  /// Where the process is now, innermost frame first, or `nil` if the process
+  /// has ended.
+  ///
+  /// The frames are the ones `Exception>>stackTrace` lists: Beamtalk's methods
+  /// and blocks, a package's own Erlang, and the innermost frame whatever it is.
+  /// So an actor that waits for a message answers one frame,
+  /// `gen_server:loop/5` or the like, and one that hangs shows the method it
+  /// hangs in. Erlang keeps only the innermost frames (8 unless the node is told
+  /// otherwise), and a method that ended in another send is not among them.
+  ///
+  /// A snapshot; a pid of another node is asked for as in `mailboxSize`, and its
+  /// frames have the names of the classes that this node knows.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// counter := Counter spawn
+  /// counter pid stackTrace size    // => 1
+  /// pid := counter pid
+  /// counter stop
+  /// pid stackTrace                 // => nil
+  /// ```
+  stackTrace -> List(StackFrame) | Nil =>
+    (Erlang beamtalk_process_ops) stackTrace: self
+
   // === Monitoring ===
 
   /// Monitor this process (`erlang:monitor(process, Pid)`).

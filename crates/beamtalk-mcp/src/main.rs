@@ -106,6 +106,11 @@ struct Args {
     /// it does not contain it, as code it runs can write files itself.
     #[arg(long, value_name = "CLASSES", value_delimiter = ',', value_enum)]
     access: Vec<AccessClass>,
+
+    /// Stop what this server is still evaluating when it ends, even when it is
+    /// killed. Without the option the workspace goes on with the evaluation.
+    #[arg(long)]
+    interrupt_on_disconnect: bool,
 }
 
 /// An access class of the REPL protocol (ADR 0169 Decision 3).
@@ -187,6 +192,9 @@ fn remote_passthrough_args(args: &Args) -> Vec<String> {
     if let Some(names) = requested_access(&args.access) {
         out.extend(["--access".to_string(), names.join(",")]);
     }
+    if args.interrupt_on_disconnect {
+        out.push("--interrupt-on-disconnect".to_string());
+    }
     out
 }
 
@@ -261,7 +269,10 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         &cookie,
         None,
         workspace_id,
-        requested_access(&args.access),
+        client::ConnectionTerms {
+            access: requested_access(&args.access),
+            interrupt_on_disconnect: args.interrupt_on_disconnect,
+        },
     )
     .await
     .map_err(|e| {
@@ -968,6 +979,7 @@ mod tests {
             start: false,
             allow_outside_project: false,
             access: Vec::new(),
+            interrupt_on_disconnect: false,
         };
         let result = resolve_port_and_cookie(&args).await;
         match std::env::var("BEAMTALK_COOKIE") {
@@ -1003,6 +1015,7 @@ mod tests {
             "w1",
             "--access",
             "change",
+            "--interrupt-on-disconnect",
         ]);
         assert_eq!(
             remote_passthrough_args(&args),
@@ -1013,7 +1026,8 @@ mod tests {
                 "--start",
                 "--allow-outside-project",
                 "--access",
-                "read,change"
+                "read,change",
+                "--interrupt-on-disconnect"
             ]
         );
     }

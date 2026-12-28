@@ -125,6 +125,8 @@ write the method. To undo it again finishes the job.
     %% The process that recovers the entry if the job dies: the job's wrapper, or the one
     %% that took its place (`adopt/0`).
     wrapper => pid(),
+    %% Whether the job was for a request that may save (ADR 0169 Decision 4).
+    may_save => boolean(),
     %% The step's ChangeLog entries (`logged/1`) when it was opened: a job killed between
     %% writing its entry and marking `logged` must not have it written twice.
     logged_before => [non_neg_integer()],
@@ -181,7 +183,11 @@ open(Step0) ->
     case beamtalk_workspace_install_job:in_job() andalso ets:whereis(?TABLE) =/= undefined of
         true ->
             Step1 = with_logged_before(with_md5(Step0)),
-            Step = Step1#{wrapper => beamtalk_workspace_install_job:wrapper()},
+            Step = Step1#{
+                wrapper => beamtalk_workspace_install_job:wrapper(),
+                %% Recovery runs in another process, and its entry is for the same request.
+                may_save => beamtalk_refactor_support:may_save()
+            },
             Id = make_ref(),
             true = ets:insert(?TABLE, {Id, self(), journaled, Step}),
             Id;
@@ -411,8 +417,10 @@ recover_entry({Id, _Owner, Marker, Step}) ->
     Outcome =
         try
             case Step of
-                #{removes := _} -> recover_removal(Step);
-                _ -> guarded_rule(Marker, Step)
+                #{may_save := false} ->
+                    beamtalk_refactor_support:without_save(fun() -> recover_step(Marker, Step) end);
+                _ ->
+                    recover_step(Marker, Step)
             end
         catch
             Class:Reason:Stack ->
@@ -431,6 +439,10 @@ recover_entry({Id, _Owner, Marker, Step}) ->
         end,
     close(Id),
     Outcome.
+
+-spec recover_step(marker(), step()) -> outcome().
+recover_step(_Marker, #{removes := _} = Step) -> recover_removal(Step);
+recover_step(Marker, Step) -> guarded_rule(Marker, Step).
 
 %% The rule of a class removal: its commit is the drop of the class's row. The markers say
 %% nothing here, since a job can die inside the drop.

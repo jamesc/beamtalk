@@ -11,7 +11,7 @@ unnoticed. The Justfile keeps a one-line dispatch:
 Commands: runtime, runtime-paths, rust,
 check-path-modules, linux-only, unix-only, stamp, git-bash, rm-rf, clean-rust,
 purge-cargo-cache, erlang-compile, hex-bridge, build-vscode, test-desktop,
-dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
+dist-desktop-platform, dist-liveview, liveview-agent-files, dist-vscode-platform, install, dist.
 
 Also `coverage-live-suites` (BT-7237): the `--ignored` pass of `just coverage-rust*`, in lanes.
 
@@ -213,9 +213,9 @@ def eunit_node_groups(env, *extra):
 def cmd_runtime(args):
     """`test-runtime`: the whole EUnit suite; run from `runtime/` (the recipe's working dir).
 
-    Node groups on Linux and macOS. One node on Windows, where the escript does not run, and
-    with `--one-node` (`test-runtime-one-node`, which the nightly runs). To put
-    `just test-runtime` back on one node, make `one_node` below always true.
+    Node groups on every platform. One node with `--one-node` (`test-runtime-one-node`, which
+    the nightly runs on Linux). To put `just test-runtime` back on one node, make `one_node`
+    below always true.
 
     `--run-only` (`run-test-runtime`, BT-6089) tests the build in the tree: it checks the
     build is there and sets BEAMTALK_RUN_ONLY=1, which the `rebar3 eunit` pre-hook
@@ -229,7 +229,7 @@ def cmd_runtime(args):
         env["BEAMTALK_RUN_ONLY"] = "1"
     env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
     out("🧪 Running Erlang runtime unit tests...")
-    one_node = args.one_node or IS_WINDOWS
+    one_node = args.one_node
     if args.check_groups:
         reference = RUNTIME / "_build" / "isolation" / "reference"
         shutil.rmtree(reference, ignore_errors=True)
@@ -1377,6 +1377,92 @@ def cmd_dist_desktop_platform(args):
     return 0
 
 
+AGENT_FILES = "editors/liveview/priv/agent"
+AGENT_APPS = ("beamtalk_runtime", "beamtalk_stdlib", "agents")
+
+
+def agent_files_missing(root):
+    """The apps of `AGENT_APPS` that `root` has no compiled code for."""
+    return [app for app in AGENT_APPS if not (Path(root) / app / "ebin" / f"{app}.app").is_file()]
+
+
+def cmd_liveview_agent_files(_args):
+    """`liveview-agent-files`: what the IDE's own Beamtalk runtime is made of (BT-7277, ADR 0169).
+
+    The compiled runtime and stdlib of this checkout, and the pinned `agents` package
+    compiled with it, in editors/liveview/priv/agent/. BEAM files only, so one platform's
+    are every platform's. Needs a finished build and the front's Mix dependencies.
+    """
+    target = ROOT / AGENT_FILES
+    rm_rf(target, strict=True)
+    built = [ROOT / "target" / profile / f"beamtalk{EXE}" for profile in ("debug", "release")]
+    beamtalk = next((b for b in built if b.is_file()), None)
+    source = ROOT / "editors/liveview/deps/beamtalk_agents"
+    if beamtalk is None:
+        out("❌ No beamtalk in target/. Run 'just build' first.")
+        return 1
+    if not (source / "beamtalk.toml").is_file():
+        out("❌ editors/liveview/deps/beamtalk_agents not found. Run 'mix deps.get' in editors/liveview first.")
+        return 1
+    with tempfile.TemporaryDirectory(prefix="beamtalk-agent-files-") as d:
+        lib = Path(d) / "lib"
+        rc = run(bash_script("scripts/install-otp-apps.sh", str(lib)), cwd=ROOT)
+        if rc != 0:
+            return rc
+        # A copy: the build writes beside the source, and Mix owns that directory.
+        work = Path(d) / "agents"
+        work.mkdir()
+        shutil.copy(source / "beamtalk.toml", work)
+        shutil.copytree(source / "src", work / "src")
+        rc = run([str(beamtalk), "build"], cwd=work)
+        if rc != 0:
+            return rc
+        shutil.copytree(work / "_build/dev/ebin", lib / "agents/ebin", ignore=shutil.ignore_patterns("*.core"))
+        for app in AGENT_APPS:
+            shutil.copytree(lib / app / "ebin", target / app / "ebin")
+        shutil.copy(source / "LICENSE", target / "agents")
+    problem = agent_files_problem(target)
+    if problem:
+        rm_rf(target, strict=True)
+        out(f"❌ The built runtime can't be used for the IDE: {problem}. Run 'just build'.")
+        return 1
+    vsn = app_version(target / "beamtalk_runtime/ebin/beamtalk_runtime.app")
+    size = sum(f.stat().st_size for f in target.rglob("*") if f.is_file())
+    out(f"✅ The IDE's agent files are in {AGENT_FILES}/ ({size / 1e6:.1f} MB, runtime {vsn})")
+    return 0
+
+
+def agent_files_problem(directory):
+    """Why the IDE of this checkout can't use these files, or None: incomplete, or another version's."""
+    missing = agent_files_missing(directory)
+    if missing:
+        return f"{', '.join(missing)} missing"
+    vsn = app_version(Path(directory) / "beamtalk_runtime/ebin/beamtalk_runtime.app")
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    return None if (vsn or "").split("-")[0] == version.split("-")[0] else f"it is {vsn}, not {version}"
+
+
+def provide_agent_files():
+    """`priv/agent` for the release: a directory made elsewhere, this checkout's build, or nothing."""
+    target = ROOT / AGENT_FILES
+    given = os.environ.get("BEAMTALK_AGENT_FILES")
+    if given:
+        problem = agent_files_problem(given)
+        if problem:
+            out(f"❌ BEAMTALK_AGENT_FILES={given} can't be used: {problem}.")
+            return 1
+        if Path(given).resolve() != target.resolve():
+            rm_rf(target, strict=True)
+            shutil.copytree(given, target)
+        return 0
+    if any((ROOT / "target" / profile / f"beamtalk{EXE}").is_file() for profile in ("debug", "release")):
+        return cmd_liveview_agent_files(None)
+    rm_rf(target, strict=True)
+    out("⚠️  No built Beamtalk in this checkout, so this IDE can't run the coding agent. "
+        "To include it, run 'just build' first.")
+    return 0
+
+
 def cmd_dist_liveview(_args):
     """`dist-liveview`: an ERTS-embedded release of the LiveView IDE in dist-liveview/ (BT-2513)."""
     liveview = ROOT / "editors/liveview"
@@ -1386,8 +1472,11 @@ def cmd_dist_liveview(_args):
         # encoding (Linux); Windows file names are always native UTF-16 (BT-2988).
         env["ELIXIR_ERL_OPTIONS"] = os.environ.get("ELIXIR_ERL_OPTIONS") or "+fnu"
     out("📦 Building LiveView IDE release (bt_attach)...")
-    rc = steps([["mix", "deps.get", "--only", "prod"], ["mix", "assets.setup"],
-                ["mix", "assets.deploy"]], cwd=liveview, env=env)
+    rc = run(["mix", "deps.get", "--only", "prod"], cwd=liveview, env=env)
+    if rc == 0:
+        rc = provide_agent_files()
+    if rc == 0:
+        rc = steps([["mix", "assets.setup"], ["mix", "assets.deploy"]], cwd=liveview, env=env)
     if rc != 0:
         return rc
     rm_rf(ROOT / "dist-liveview", strict=True)
@@ -1627,7 +1716,7 @@ def main(argv=None):
     s = sub.add_parser("runtime")
     s.add_argument("--epmd-port", required=True)
     s.add_argument("--run-only", action="store_true")
-    s.add_argument("--one-node", action="store_true", help="`rebar3 eunit` in one node, as on Windows")
+    s.add_argument("--one-node", action="store_true", help="`rebar3 eunit` in one node")
     s.add_argument("--check-groups", action="store_true",
                    help="run one node, then the node groups, and compare the test cases of both")
     s.set_defaults(fn=cmd_runtime)
@@ -1650,6 +1739,7 @@ def main(argv=None):
                      ("build-vscode", cmd_build_vscode)):
         sub.add_parser(name).set_defaults(fn=fn)
     for name, fn in (("test-desktop", cmd_test_desktop), ("dist-liveview", cmd_dist_liveview),
+                     ("liveview-agent-files", cmd_liveview_agent_files),
                      ("dist", cmd_dist), ("check-dist-versions", cmd_check_dist_versions)):
         sub.add_parser(name).set_defaults(fn=fn)
     s = sub.add_parser("dist-desktop-platform")

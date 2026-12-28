@@ -130,6 +130,11 @@ on:
         required: false
         type: string
         default: ''
+      agent_files:
+        description: 'Artifact of this run with the output of `just liveview-agent-files`, for the agent. Empty: built without one'
+        required: false
+        type: string
+        default: ''
     # All optional: their absence is the documented fail-open path (unsigned
     # build), not a missing-input error. A future caller (release.yml, per
     # the header note above) needs to pass these explicitly — reusable
@@ -244,9 +249,20 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-
 
+      # What the IDE runs an agent with (ADR 0169, BT-7277). Without it, e.g. in a run by
+      # hand, the IDE is built without an agent and says so.
+      - name: Download the agent files
+        if: inputs.agent_files != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.agent_files }}
+          path: agent-files
+
       # Same recipe devs run locally (BT-2513) — reused unmodified here so
       # the bundled release is never a packaging-lane-specific build.
       - name: Build bt_attach release
+        env:
+          BEAMTALK_AGENT_FILES: ${{ inputs.agent_files && format('{0}/agent-files', github.workspace) || '' }}
         run: just dist-liveview
 
       - name: Smoke test bt_attach release boots (Unix)

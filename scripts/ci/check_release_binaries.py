@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LIST = "scripts/ci/release-binaries.txt"
 # Files that used to carry their own copy; none may name a helper binary again.
-NO_COPY = ["scripts/ci/package-release.sh", "Justfile", "scripts/ci/core-diff.just", ".github/workflows/release.yml",
+NO_COPY = ["scripts/ci/package-release.sh", "Justfile", "scripts/ci/core-diff.just", ".github/workflows/release.yml", ".github/workflows/release-unix.yml",
            ".github/workflows/nightly.yml"]
 
 
@@ -39,8 +39,7 @@ def check(root):
     helpers = [b for b in want if b != "beamtalk"]
     for path in NO_COPY:
         for n, line in enumerate((root / path).read_text().splitlines(), 1):
-            # Two names can be a subset a step needs (coverage-build checks the two
-            # port binaries); three or more is the shipped set again.
+            # Two names can be a subset a step needs (the two port binaries, say); three or more is the shipped set again.
             if sum(b in line for b in helpers) >= 3:
                 problems.append(f"{path}:{n}: names several shipped binaries; read {LIST} instead")
     return problems

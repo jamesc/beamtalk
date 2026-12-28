@@ -211,7 +211,8 @@ save_method_refuses_stale_edit() ->
     Name = <<"EditOpsStale">>,
     define_class(Name),
     Read = version(Name, <<"instance">>, <<"v">>),
-    {value, #{<<"version">> := First}} = save_from(Name, <<"v">>, <<"v => 2">>, Read),
+    {value, #{<<"version">> := First, <<"replaced">> := Read}} =
+        save_from(Name, <<"v">>, <<"v => 2">>, Read),
     ?assertEqual(First, version(Name, <<"instance">>, <<"v">>)),
     ?assertMatch(
         {error, #beamtalk_error{kind = stale_edit}},
@@ -219,15 +220,20 @@ save_method_refuses_stale_edit() ->
     ),
     ?assertEqual(2, current_v(Name)),
     %% From what runs now it is saved, and so is an edit that names no version.
-    ?assertMatch({value, _}, save_from(Name, <<"v">>, <<"v => 3">>, First)),
-    ?assertMatch({value, _}, save_from(Name, <<"v">>, <<"v => 4">>, null)),
+    {value, #{<<"version">> := Third}} = save_from(Name, <<"v">>, <<"v => 3">>, First),
+    ?assertMatch(
+        {value, #{<<"replaced">> := Third}}, save_from(Name, <<"v">>, <<"v => 4">>, null)
+    ),
     ?assertEqual(4, current_v(Name)).
 
 save_method_refuses_taken_name() ->
     Name = <<"EditOpsTaken">>,
     define_class(Name),
     ?assertEqual(<<"none">>, version(Name, <<"instance">>, <<"editOpsFresh">>)),
-    ?assertMatch({value, _}, save_from(Name, <<"editOpsFresh">>, <<"8">>, <<"none">>)),
+    ?assertMatch(
+        {value, #{<<"replaced">> := <<"none">>}},
+        save_from(Name, <<"editOpsFresh">>, <<"8">>, <<"none">>)
+    ),
     ?assertMatch(
         {error, #beamtalk_error{kind = stale_edit}},
         save_from(Name, <<"editOpsFresh">>, <<"9">>, <<"none">>)
@@ -499,7 +505,8 @@ save_ops() ->
             <<"rename-class">>,
             <<"rename-method">>,
             <<"save-class">>,
-            <<"save-method">>
+            <<"save-method">>,
+            <<"try-method">>
         ],
         Ops
     ),
@@ -517,6 +524,8 @@ recorded_ops() ->
 save_op_params(<<"save-method">>, Name) ->
     define_class(Name),
     #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"source">> => <<"7">>};
+save_op_params(<<"try-method">>, Name) ->
+    save_op_params(<<"save-method">>, Name);
 save_op_params(<<"remove-method">>, Name) ->
     #{<<"class">> => Name, <<"selector">> => <<"v">>};
 save_op_params(<<"remove-class">>, Name) ->

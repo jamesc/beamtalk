@@ -105,6 +105,9 @@
     %% `true` when the edit added the method to a class without a file. Without this
     %% and without a `prev_source_ref` nobody knows what the method was before.
     prev_absent :: true | undefined,
+    %% `true` when the edit was made on a connection without `save` access (ADR 0169
+    %% Decision 4). Autoflush waits while such an entry is pending.
+    without_save :: true | undefined,
     %% `'class-def'`-only — the class's whole live source before it was
     %% redefined, which `revert:` goes back to. `prev_source_ref` cannot say it:
     %% it holds the part of the file that a flush replaces.

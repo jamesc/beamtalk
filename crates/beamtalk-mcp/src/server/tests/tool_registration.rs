@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tool-router registration checks and the small offline handlers (`diagnostic_summary`, `try_method_expr`, `compute_doc_method_categories`).
+//! Tool-router registration checks and the small offline handlers (`diagnostic_summary`, `compute_doc_method_categories`).
 
 use super::*;
 
@@ -127,31 +127,6 @@ fn compute_diagnostic_summary_clean_file() {
     assert!(result["type_coverage"]["total"].is_number());
     assert!(result["type_coverage"]["dynamic_percent"].is_number());
 }
-
-// --- ADR 0082 Phase 3: MCP ChangeLog / flush tool wiring ---
-//
-// The tools below pin the Beamtalk expression each MCP tool dispatches to,
-// matching the REPL meta-command tests in
-// crates/beamtalk-cli/src/commands/repl/handlers.rs. Surface drift in the
-// expression mapping fails CI through these tests.
-
-#[test]
-fn try_method_expr_compiles_ephemeral_patch() {
-    // `try_method` → `aClass tryCompile: #selector source: body`.
-    assert_eq!(
-        try_method_expr(
-            "Counter",
-            "doubled",
-            "^ self value * 2",
-            MethodSide::Instance
-        ),
-        "Counter tryCompile: #doubled source: \"^ self value * 2\"",
-    );
-}
-
-// `precheck_method_expr` is defined in
-// `beamtalk_core::tool_expr` and golden-tested there — that suite is the single source of truth both this crate and
-// `beamtalk-lsp` call into, so there is nothing left to re-test here.
 
 // --- compute_doc_method_categories ---
 

@@ -97,7 +97,7 @@ help(ClassArg) ->
 Format method documentation (help: aClass selector: aSelector).
 Called via `(Erlang beamtalk_interface) help: aClass selector: aSelector`.
 """.
--spec help(term(), Selector :: atom()) -> beamtalk_string:t().
+-spec help(term(), Selector :: atom() | beamtalk_string:t()) -> beamtalk_string:t().
 help(ClassArg, SelectorArg) ->
     case handle_help_selector(ClassArg, SelectorArg) of
         {error, Err} -> beamtalk_error:raise(Err);
@@ -361,7 +361,8 @@ keeps working after that op was removed. The lookup order is:
 
 If none match, returns method_not_found.
 """.
--spec handle_help_selector(term(), atom()) -> binary() | {error, #beamtalk_error{}}.
+-spec handle_help_selector(term(), atom() | beamtalk_string:t()) ->
+    binary() | {error, #beamtalk_error{}}.
 %% BT-6184: `Beamtalk help: Counter class selector: #sel` — class side only, so
 %% an instance method of the same name is never reported for `Counter class`.
 handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
@@ -370,7 +371,7 @@ handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
         false ->
             {error, make_class_not_found_error(ClassName)};
         true ->
-            case ensure_atom(SelectorArg) of
+            case ensure_atom(ClassName, SelectorArg) of
                 {error, Err} ->
                     {error, Err};
                 SelectorAtom ->
@@ -384,9 +385,9 @@ handle_help_selector(ClassArg, SelectorArg) ->
         {error, Err} ->
             {error, Err};
         {ok, 'Metaclass'} ->
-            %% Normalise via ensure_atom/1 so a binary selector becomes an
+            %% Normalise via ensure_atom/2 so a binary selector becomes an
             %% atom before the not_found error path interpolates it.
-            case ensure_atom(SelectorArg) of
+            case ensure_atom('Metaclass', SelectorArg) of
                 {error, Err} ->
                     {error, Err};
                 SelectorAtom ->
@@ -397,7 +398,7 @@ handle_help_selector(ClassArg, SelectorArg) ->
                 false ->
                     {error, make_class_not_found_error(ClassName)};
                 true ->
-                    case ensure_atom(SelectorArg) of
+                    case ensure_atom(ClassName, SelectorArg) of
                         {error, Err} ->
                             {error, Err};
                         SelectorAtom ->
@@ -472,7 +473,7 @@ find_defining_class_method(ClassName, Selector) ->
 
 %% Hardcoded Metaclass method docs. metaclass_method_doc/1 itself is shared
 %% with beamtalk_repl_docs via beamtalk_hierarchy_docs.
-%% Caller must normalise SelectorArg via ensure_atom/1 first so a binary
+%% Caller must normalise SelectorArg via ensure_atom/2 first so a binary
 %% selector cannot reach this path; that keeps make_method_not_found_error
 %% unable to crash on a binary input.
 -spec handle_metaclass_help_selector(atom()) ->
@@ -513,23 +514,17 @@ resolve_class_name(_Other) ->
     Error0 = beamtalk_error:new(type_error, 'Beamtalk'),
     {error, beamtalk_error:with_message(Error0, <<"Expected a class or symbol argument">>)}.
 
--doc "Ensure a selector argument is an existing atom.".
--spec ensure_atom(atom() | binary()) -> atom() | {error, #beamtalk_error{}}.
-ensure_atom(A) when is_atom(A) -> A;
+%% The Symbol for a selector argument. A String that names no Symbol names no method either:
+%% the error of an unknown selector, and no new atom.
+-spec ensure_atom(atom(), atom() | binary() | beamtalk_string:t()) ->
+    atom() | {error, #beamtalk_error{}}.
+ensure_atom(_ClassName, A) when is_atom(A) -> A;
 %% BT-4173: a String selector arrives tagged — unwrap to bytes.
-ensure_atom({beamtalk_string, B}) when is_binary(B) -> ensure_atom(B);
-ensure_atom(B) when is_binary(B) ->
+ensure_atom(ClassName, {beamtalk_string, B}) when is_binary(B) -> ensure_atom(ClassName, B);
+ensure_atom(ClassName, B) when is_binary(B) ->
     case beamtalk_text:to_existing_atom(B) of
-        {ok, Atom} ->
-            Atom;
-        error ->
-            Err0 = beamtalk_error:new(type_error, 'Beamtalk'),
-            Err1 = beamtalk_error:with_selector(Err0, 'help:selector:'),
-            {error,
-                beamtalk_error:with_message(
-                    Err1,
-                    iolist_to_binary([<<"Unknown selector: ">>, B])
-                )}
+        {ok, Atom} -> Atom;
+        error -> {error, make_method_not_found_error(ClassName, B)}
     end.
 
 -doc "Format class-level help output.".
@@ -1122,14 +1117,22 @@ make_class_not_found_error(ClassName) ->
     ).
 
 -doc "Build a structured error for a method not found.".
--spec make_method_not_found_error(atom(), atom()) -> #beamtalk_error{}.
+-spec make_method_not_found_error(atom(), atom() | binary()) -> #beamtalk_error{}.
 make_method_not_found_error(ClassName, Selector) ->
     NameBin = atom_to_binary(ClassName, utf8),
     %% Don't hand-roll (and unquote) the DNU message — with_selector/2
     %% already regenerates it via the canonical beamtalk_error:generate_message/3,
     %% which quotes the selector (e.g. "Counter does not understand 'increment'").
     Err0 = beamtalk_error:new(does_not_understand, ClassName),
-    Err1 = beamtalk_error:with_selector(Err0, Selector),
+    Err1 =
+        case is_atom(Selector) of
+            true ->
+                beamtalk_error:with_selector(Err0, Selector);
+            false ->
+                beamtalk_error:with_message(
+                    Err0, beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
+                )
+        end,
     beamtalk_error:with_hint(
         Err1,
         iolist_to_binary([<<"Use Beamtalk help: ">>, NameBin, <<" to see available methods.">>])

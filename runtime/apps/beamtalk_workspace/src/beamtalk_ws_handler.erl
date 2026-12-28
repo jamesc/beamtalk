@@ -220,34 +220,42 @@ websocket_handle({text, Data}, State = #ws_state{authenticated = false}) ->
             Other
     end;
 websocket_handle({text, Data}, State = #ws_state{authenticated = true, session_pid = SessionPid}) ->
-    handle_protocol(Data, SessionPid, State);
+    beamtalk_repl_ops:with_grant(State#ws_state.grant, fun() ->
+        handle_protocol(Data, SessionPid, State)
+    end);
 websocket_handle(_Frame, State) ->
     {ok, State}.
 
 -doc """
 Handle Erlang messages sent to the handler process.
-Streaming stdout chunk from eval
+
+All of it runs under the connection's grant, whatever the message: a reply shows values, which
+can run a user class's `printString`, and an edit made there is one that the connection made
+(ADR 0169 Decision 4).
 """.
-websocket_info({beamtalk_ws_conn_cap, evicted}, State = #ws_state{authenticated = false}) ->
+websocket_info(Info, State) ->
+    beamtalk_repl_ops:with_grant(State#ws_state.grant, fun() -> connection_info(Info, State) end).
+
+connection_info({beamtalk_ws_conn_cap, evicted}, State = #ws_state{authenticated = false}) ->
     %% BT-5185: the pre-auth budget was full and this was the oldest
     %% unauthenticated socket; a newer one has taken its slot.
     {[{close, 1013, <<"Too many unauthenticated connections">>}], State};
-websocket_info(
+connection_info(
     {'DOWN', Ref, process, _Owner, _Reason}, State = #ws_state{cap_owner_mon = Ref}
 ) when Ref =/= undefined ->
     %% BT-5185: the REPL server (and its connection-cap table) restarted; this
     %% connection would live on uncounted, so close it (1012: service restart).
     {[{close, 1012, <<"Server restarting">>}], State#ws_state{cap_owner_mon = undefined}};
-websocket_info(auth_deadline, State = #ws_state{authenticated = false}) ->
+connection_info(auth_deadline, State = #ws_state{authenticated = false}) ->
     ?LOG_WARNING("WebSocket closed: auth deadline", #{
         peer => State#ws_state.peer, domain => [beamtalk, runtime]
     }),
     {[{close, 1008, <<"Authentication timeout">>}], State};
-websocket_info(auth_deadline, State) ->
+connection_info(auth_deadline, State) ->
     {ok, State};
-websocket_info({request_job_done, Pid, Response}, State) when is_pid(Pid) ->
+connection_info({request_job_done, Pid, Response}, State) when is_pid(Pid) ->
     request_job_done(Pid, Response, State);
-websocket_info({'DOWN', _MonRef, process, Pid, Reason}, State = #ws_state{jobs = Jobs}) when
+connection_info({'DOWN', _MonRef, process, Pid, Reason}, State = #ws_state{jobs = Jobs}) when
     is_map_key(Pid, Jobs)
 ->
     request_job_down(Pid, Reason, State);
@@ -255,13 +263,13 @@ websocket_info({'DOWN', _MonRef, process, Pid, Reason}, State = #ws_state{jobs =
 %% cowboy delivers it here first: keep it for the `'DOWN'`. A verdict for a job that
 %% is not (or no longer) live is the interrupt having lost a race with the job
 %% finishing by itself; its reply stands and the verdict changes nothing.
-websocket_info(
+connection_info(
     {request_job_interrupted, Pid, Landed}, State = #ws_state{jobs = Jobs, job_verdicts = Verdicts}
 ) when is_map_key(Pid, Jobs) ->
     {ok, State#ws_state{job_verdicts = Verdicts#{Pid => Landed}}};
-websocket_info({request_job_interrupted, Pid, _Landed}, State) when is_pid(Pid) ->
+connection_info({request_job_interrupted, Pid, _Landed}, State) when is_pid(Pid) ->
     {ok, State};
-websocket_info(
+connection_info(
     {eval_out, Chunk},
     State = #ws_state{
         authenticated = true,
@@ -277,7 +285,7 @@ websocket_info(
         _ -> {[{text, Encoded}], State}
     end;
 %% Eval code requests stdin input
-websocket_info(
+connection_info(
     {need_input, CapturePid, Ref, Prompt},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
@@ -289,11 +297,11 @@ websocket_info(
         stdin_ref = Ref
     }};
 %% Late need_input after eval completed — drop silently
-websocket_info({need_input, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({need_input, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 %% Eval completed successfully — encoded by the op layer's one encoder, so the
 %% reply is the same as a synchronous `eval` (`beamtalk_repl_ops:dispatch/4`).
-websocket_info(
+connection_info(
     {eval_done, Value, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
@@ -301,7 +309,7 @@ websocket_info(
 ->
     finish_eval(beamtalk_repl_ops:encode({ok, Value, Output, Warnings}, Msg), State);
 %% Trace-mode eval completed successfully (BT-5728)
-websocket_info(
+connection_info(
     {eval_trace_done, Steps, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
@@ -313,7 +321,7 @@ websocket_info(
 %% `beamtalk_bindings_events` broadcast produced. The frame carries only the
 %% session id (a refresh trigger); the typed event also carries name/value, which
 %% browser consumers ignore.
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'BindingChanged', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
@@ -327,7 +335,7 @@ websocket_info(
         State
     };
 %% Eval completed with error
-websocket_info(
+connection_info(
     {eval_error, Reason, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
@@ -350,7 +358,7 @@ websocket_info(
 %% a terminal message rather than waiting forever; the session shell has already
 %% stopped. Rare in practice — `Program exit:` is documented for `main:` / bare
 %% expressions, not streaming contexts.
-websocket_info(
+connection_info(
     {eval_script_exit, Code, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
@@ -358,20 +366,20 @@ websocket_info(
 ->
     finish_eval(beamtalk_repl_ops:encode({script_exit, Code, Output, Warnings}, Msg), State);
 %% Late streaming messages after eval completed — drop silently
-websocket_info({eval_out, _Chunk}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({eval_out, _Chunk}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-websocket_info({eval_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({eval_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-websocket_info({eval_trace_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({eval_trace_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-websocket_info({eval_error, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({eval_error, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-websocket_info({eval_script_exit, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+connection_info({eval_script_exit, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 %% Transcript push — forwarded from TranscriptStream subscriber (ADR 0017)
 %% `Text` can carry invalid UTF-8 (`show:` of an `asStringUnchecked` string), on
 %% which `json:encode/1` raises and the connection dies: BT-5018.
-websocket_info({transcript_output, Text}, State = #ws_state{authenticated = true}) ->
+connection_info({transcript_output, Text}, State = #ws_state{authenticated = true}) ->
     Push = iolist_to_binary(
         json:encode(#{
             <<"push">> => <<"transcript">>,
@@ -389,7 +397,7 @@ websocket_info({transcript_output, Text}, State = #ws_state{authenticated = true
 %% `{class, pid}` only — `spawned_at` is no longer on the live event (it is still
 %% present on the connect snapshot, read from the actor scan). `stopped` carries the
 %% normalized reason symbol (`#normal`/`#shutdown`/`#crashed`).
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ActorSpawned', _Handler, Event},
     State = #ws_state{authenticated = true, actor_feed = Feed}
 ) ->
@@ -400,7 +408,7 @@ websocket_info(
             Frame = push_frame(<<"actors">>, <<"spawned">>, encode_actor_spawned_event(Event)),
             {[{text, Frame}], State#ws_state{actor_feed = Feed1}}
     end;
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ActorStopped', _Handler, Event},
     State = #ws_state{authenticated = true, actor_feed = Feed}
 ) ->
@@ -412,14 +420,14 @@ websocket_info(
             {[{text, Frame}], State#ws_state{actor_feed = Feed1}}
     end;
 %% Class-loaded push — broadcast when any session loads or reloads a class.
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ClassLoaded', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
     {[{text, push_frame(<<"classes">>, <<"loaded">>, encode_class_event(Event))}], State};
 %% Class-removed push — newly visible to push consumers now that the
 %% `classes` stream rides the bus (ADR 0093). Symmetric with the `loaded` frame.
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ClassRemoved', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
@@ -441,7 +449,7 @@ websocket_info(
 %% existence. Absent/empty on an older producer (defensive
 %% default `[]`), so an older runtime still degrades to the
 %% existence-check fallback client-side.
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'FlushCompleted', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
@@ -458,7 +466,7 @@ websocket_info(
 %% replace what it is showing for each listed owner with `findings` filtered
 %% to that owner (possibly none — a clean re-check is exactly how a stale
 %% finding disappears without anyone editing the caller).
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ReloadCheckCompleted', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
@@ -477,7 +485,7 @@ websocket_info(
 %% new event rather than folded into `'ReloadCheckCompleted'`'s existing
 %% payload shape (a different finding schema: `class`/`kind`/`fields`/
 %% `migrated`/`suspended`/`pids`, not `owner`/`selector`/`sites`).
-websocket_info(
+connection_info(
     {beamtalk_announcement, _SubRef, 'ShapeReloadFindingsCompleted', _Handler, Event},
     State = #ws_state{authenticated = true}
 ) ->
@@ -493,16 +501,16 @@ websocket_info(
         State
     };
 %% Log event push from beamtalk_ws_log_handler
-websocket_info(
+connection_info(
     {log_event, EventData}, State = #ws_state{authenticated = true, log_subscribed = true}
 ) ->
     {[{text, push_frame(<<"logs">>, <<"entry">>, encode_log_event(EventData))}], State};
-websocket_info({log_event, _EventData}, State) ->
+connection_info({log_event, _EventData}, State) ->
     %% Not subscribed or not authenticated — drop silently
     {ok, State};
 %% BT-5768: another shell left the session this one shares. The shell sends this
 %% only to a joined session's remaining connections.
-websocket_info(
+connection_info(
     {session_peer_left, Connections}, State = #ws_state{authenticated = true}
 ) ->
     Data = #{<<"connections">> => Connections},
@@ -510,7 +518,7 @@ websocket_info(
 %% Session process ended — clean up ETS entry and close WebSocket. A `normal`
 %% exit is a deliberate stop (the client's `close` op, idle shutdown): close
 %% with 1000. Anything else is an unexpected session death: 1011.
-websocket_info(
+connection_info(
     {'DOWN', MonRef, process, _Pid, Reason},
     State = #ws_state{session_mon = MonRef, session_id = SessionId}
 ) ->
@@ -524,7 +532,7 @@ websocket_info(
         session_pid = undefined,
         session_mon = undefined
     }};
-websocket_info(_Info, State) ->
+connection_info(_Info, State) ->
     {ok, State}.
 
 -doc """
@@ -754,7 +762,7 @@ handle_auth_message(Decoded, State) ->
                                 peer => format_peer(State#ws_state.peer),
                                 connected_at => erlang:system_time(microsecond)
                             },
-                            admit_and_start(
+                            Started = admit_and_start(
                                 admit_target(JoinId, ResumeId), Meta, State#ws_state{
                                     shutdown_only = ShutdownOnly,
                                     grant = Classes,
@@ -762,7 +770,9 @@ handle_auth_message(Decoded, State) ->
                                         maps:get(<<"request_jobs">>, AuthMsg, false) =:=
                                             true
                                 }
-                            );
+                            ),
+                            ok = maybe_interrupt_on_disconnect(AuthMsg, Started),
+                            Started;
                         {{error, VersionMessage}, _} ->
                             ?LOG_WARNING("WebSocket auth failed: version mismatch", #{
                                 peer => State#ws_state.peer,
@@ -802,6 +812,16 @@ handle_auth_message(Decoded, State) ->
             ),
             {[{text, Reply}, {close, 1008, <<"Authentication required">>}], State}
     end.
+
+%% BT-7277: `interrupt_on_disconnect` in `auth` ends what this connection still
+%% evaluates when it goes away, instead of keeping it for a `resume`.
+-spec maybe_interrupt_on_disconnect(map(), {list(), #ws_state{}}) -> ok.
+maybe_interrupt_on_disconnect(
+    #{<<"interrupt_on_disconnect">> := true}, {_Frames, #ws_state{session_pid = Pid}}
+) when is_pid(Pid) ->
+    beamtalk_repl_shell:interrupt_on_disconnect(Pid, self());
+maybe_interrupt_on_disconnect(_AuthMsg, _Started) ->
+    ok.
 
 -doc """
 Take an authenticated connection slot, then start or resume the session
@@ -1123,7 +1143,9 @@ A request whose `id` is a live job's is refused (`duplicate_request_id`, W10), a
 so is one the node has no room for (`resource_error`, BT-6917).
 """.
 start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
-    Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
+    Work = beamtalk_refactor_support:keep_save_mark(fun() ->
+        beamtalk_repl_server:handle_protocol_request(Msg, SessionPid)
+    end),
     %% A test op is also registered under its `run` id, so `cancel-tests` finds it (BT-5934).
     Alias = beamtalk_repl_test_runs:job_alias(Msg),
     Detached = job_survives_connection(Msg),

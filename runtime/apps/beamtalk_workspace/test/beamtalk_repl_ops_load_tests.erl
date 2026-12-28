@@ -341,11 +341,22 @@ format_collision_warning_without_packages_test() ->
 %% classify_files_by_change/2
 %%====================================================================
 
+%% As a sync finds the files.
+found(Paths) ->
+    [
+        #{
+            path => Path,
+            mtime => beamtalk_workspace_project_files:get_file_mtime(Path),
+            is_link => false
+        }
+     || Path <- Paths
+    ].
+
 classify_files_all_new_test() ->
     %% No previous mtimes — all files should be classified as changed.
     Files = ["/src/a.bt", "/src/b.bt"],
     {Changed, Unchanged, Deleted} =
-        beamtalk_workspace_project_sync:classify_files_by_change(Files, #{}),
+        beamtalk_workspace_project_sync:classify_files_by_change(found(Files), #{}),
     ?assertEqual(2, length(Changed)),
     ?assertEqual(0, length(Unchanged)),
     ?assertEqual(0, length(Deleted)).
@@ -360,7 +371,9 @@ classify_files_unchanged_test() ->
         MtimeB = beamtalk_workspace_project_files:get_file_mtime(PathB),
         PrevMtimes = #{PathA => MtimeA, PathB => MtimeB},
         {Changed, Unchanged, Deleted} =
-            beamtalk_workspace_project_sync:classify_files_by_change([PathA, PathB], PrevMtimes),
+            beamtalk_workspace_project_sync:classify_files_by_change(
+                found([PathA, PathB]), PrevMtimes
+            ),
         ?assertEqual(0, length(Changed)),
         ?assertEqual(2, length(Unchanged)),
         ?assertEqual(0, length(Deleted))
@@ -377,7 +390,9 @@ classify_files_same_second_test() ->
         ok = file:change_time(Path, Now),
         Stamp = beamtalk_workspace_project_files:file_stamp(Path),
         Classify = fun() ->
-            beamtalk_workspace_project_sync:classify_files_by_change([Path], #{Path => Stamp})
+            beamtalk_workspace_project_sync:classify_files_by_change(
+                found([Path]), #{Path => Stamp}
+            )
         end,
         ?assertEqual({[], [Path], []}, Classify()),
         Path = write_temp_file(Dir, "a.bt", <<"Object subclass: B">>),
@@ -414,7 +429,7 @@ classify_files_deleted_test() ->
             "/src/deleted.bt" => {{2025, 1, 1}, {0, 0, 0}}
         },
         {Changed, Unchanged, Deleted} =
-            beamtalk_workspace_project_sync:classify_files_by_change([PathA], PrevMtimes),
+            beamtalk_workspace_project_sync:classify_files_by_change(found([PathA]), PrevMtimes),
         ?assertEqual(0, length(Changed)),
         ?assertEqual(1, length(Unchanged)),
         ?assertEqual(1, length(Deleted)),
@@ -441,7 +456,7 @@ classify_files_mixed_test() ->
         %% c.bt is new (not in PrevMtimes)
         {Changed, Unchanged, Deleted} =
             beamtalk_workspace_project_sync:classify_files_by_change(
-                [PathA, PathB, PathC], PrevMtimes
+                found([PathA, PathB, PathC]), PrevMtimes
             ),
         ?assertEqual(1, length(Unchanged)),
         ?assert(lists:member(PathA, Unchanged)),
@@ -455,7 +470,7 @@ classify_files_mixed_test() ->
     end.
 
 %%====================================================================
-%% filter_mtimes_under_project/2
+%% filter_mtimes_under_project/3
 %%====================================================================
 
 filter_mtimes_under_project_basic_test() ->
@@ -466,7 +481,7 @@ filter_mtimes_under_project_basic_test() ->
         "/projects/bar/src/c.bt" => {{2026, 4, 26}, {0, 0, 0}}
     },
     Filtered = beamtalk_workspace_project_sync:filter_mtimes_under_project(
-        Mtimes, "/projects/foo"
+        Mtimes, "/projects/foo", []
     ),
     ?assertEqual(2, maps:size(Filtered)),
     ?assert(maps:is_key("/projects/foo/src/a.bt", Filtered)),
@@ -482,7 +497,7 @@ filter_mtimes_under_project_prefix_boundary_test() ->
         "/projects/foobar/src/c.bt" => {{2026, 4, 26}, {0, 0, 0}}
     },
     Filtered = beamtalk_workspace_project_sync:filter_mtimes_under_project(
-        Mtimes, "/projects/foo"
+        Mtimes, "/projects/foo", []
     ),
     ?assertEqual(1, maps:size(Filtered)),
     ?assert(maps:is_key("/projects/foo/src/a.bt", Filtered)),
@@ -495,7 +510,7 @@ filter_mtimes_under_project_trailing_slash_test() ->
         "/projects/bar/src/b.bt" => {{2026, 4, 26}, {0, 0, 0}}
     },
     Filtered = beamtalk_workspace_project_sync:filter_mtimes_under_project(
-        Mtimes, "/projects/foo/"
+        Mtimes, "/projects/foo/", []
     ),
     ?assertEqual(1, maps:size(Filtered)),
     ?assert(maps:is_key("/projects/foo/src/a.bt", Filtered)).
@@ -504,7 +519,7 @@ filter_mtimes_under_project_empty_test() ->
     %% Empty input map yields empty output.
     ?assertEqual(
         #{},
-        beamtalk_workspace_project_sync:filter_mtimes_under_project(#{}, "/projects/foo")
+        beamtalk_workspace_project_sync:filter_mtimes_under_project(#{}, "/projects/foo", [])
     ).
 
 filter_mtimes_under_project_no_matches_test() ->
@@ -515,7 +530,7 @@ filter_mtimes_under_project_no_matches_test() ->
     },
     ?assertEqual(
         #{},
-        beamtalk_workspace_project_sync:filter_mtimes_under_project(Mtimes, "/projects/foo")
+        beamtalk_workspace_project_sync:filter_mtimes_under_project(Mtimes, "/projects/foo", [])
     ).
 
 filter_mtimes_under_project_keeps_test_dir_test() ->
@@ -527,9 +542,87 @@ filter_mtimes_under_project_keeps_test_dir_test() ->
         "/projects/foo/test/b.bt" => {{2026, 4, 26}, {0, 0, 0}}
     },
     Filtered = beamtalk_workspace_project_sync:filter_mtimes_under_project(
-        Mtimes, "/projects/foo"
+        Mtimes, "/projects/foo", []
     ),
     ?assertEqual(2, maps:size(Filtered)).
+
+%% BT-7291: a tracked file that has become a link to a file outside, or whose folder has, is
+%% not the project's, although the scan finds it.
+filter_mtimes_under_project_link_outside_test() ->
+    Dir = filename:absname(make_temp_dir()),
+    try
+        Project = filename:join(Dir, "project"),
+        Src = filename:join(Project, "src"),
+        Outside = filename:join(Dir, "outside"),
+        ok = filelib:ensure_path(Src),
+        ok = filelib:ensure_path(Outside),
+        Kept = write_temp_file(Src, "kept.bt", <<"k">>),
+        Target = write_temp_file(Outside, "out.bt", <<"o">>),
+        ok = file:make_symlink(Target, filename:join(Src, "file_link.bt")),
+        ok = file:make_symlink(Outside, filename:join(Src, "folder_link")),
+        #{files := Found} = beamtalk_workspace_project_files:scan(Src, ".bt"),
+        ?assertEqual(
+            [
+                {filename:join(Src, "file_link.bt"), true},
+                {filename:join(Src, "folder_link/out.bt"), false},
+                {Kept, false}
+            ],
+            lists:sort([{P, L} || #{path := P, is_link := L} <- Found])
+        ),
+        Mtimes = #{P => M || #{path := P, mtime := M} <- Found},
+        ?assertEqual(
+            [Kept],
+            maps:keys(
+                beamtalk_workspace_project_sync:filter_mtimes_under_project(Mtimes, Project, Found)
+            )
+        )
+    after
+        rm_temp_dir(Dir)
+    end.
+
+%%====================================================================
+%% scan/2
+%%====================================================================
+
+%% The order of loading depends on it: that of `filelib:fold_files/5`, as before BT-7291.
+scan_order_and_times_test() ->
+    Dir = filename:absname(make_temp_dir()),
+    try
+        Names = [
+            "b.bt",
+            "a.bt",
+            "m/z.bt",
+            "m/a.bt",
+            "m/n/q.bt",
+            "c/x.bt",
+            "c.txt",
+            "m/y.erl",
+            "d.bt/e.bt"
+        ],
+        [
+            begin
+                Path = filename:join(Dir, Name),
+                ok = filelib:ensure_dir(Path),
+                ok = file:write_file(Path, Name)
+            end
+         || Name <- Names
+        ],
+        ok = file:make_symlink(filename:join(Dir, "m"), filename:join(Dir, "linked")),
+        ok = file:make_symlink(filename:join(Dir, "a.bt"), filename:join(Dir, "link.bt")),
+        ok = file:make_symlink(filename:join(Dir, "gone"), filename:join(Dir, "broken.bt")),
+        #{files := Found, left_out := []} = beamtalk_workspace_project_files:scan(Dir, ".bt"),
+        ?assertEqual(
+            filelib:fold_files(Dir, "\\.bt$", true, fun(F, Acc) -> [F | Acc] end, []),
+            [P || #{path := P} <- Found]
+        ),
+        ?assertEqual(11, length(Found)),
+        [
+            ?assertEqual(beamtalk_workspace_project_files:get_file_mtime(P), M)
+         || #{path := P, mtime := M} <- Found
+        ]
+    after
+        rm_temp_dir(Dir)
+    end.
 
 %%====================================================================
 %% get_file_mtime/1
@@ -1557,6 +1650,59 @@ build_source_class_module_index_cold_test() ->
         ?assertEqual(<<"bt@coldpkg@bar">>, maps:get(<<"Bar">>, Index)),
         ?assertEqual(<<"bt@coldpkg@bar">>, maps:get(<<"Baz">>, Index))
     after
+        rm_temp_dir(Dir)
+    end.
+
+%% BT-7291: with the table, only a file that changed is read again; a file that is gone
+%% leaves the index.
+build_source_class_module_index_again_test() ->
+    ensure_compiler_started(),
+    Dir = filename:absname(make_temp_dir()),
+    SrcDir = filename:join(Dir, "src"),
+    Write = fun(Name, Text, Second) ->
+        Path = write_temp_file(SrcDir, Name, Text),
+        ok = file:change_time(Path, {{2020, 1, 1}, {0, 0, Second}}),
+        Path
+    end,
+    Index = fun() ->
+        {Index, Ops} = beamtalk_test_trace:file_operations(fun() ->
+            beamtalk_workspace_native_build:build_source_class_module_index(Dir, <<"again">>)
+        end),
+        Read = [filename:basename(P) || {read_file, P, _} <- Ops, filename:extension(P) =:= ".bt"],
+        {Index, lists:sort(Read)}
+    end,
+    Test = self(),
+    Owner = spawn(fun() ->
+        ok = beamtalk_workspace_native_build:ensure_table(),
+        Test ! {table_ready, self()},
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {table_ready, Owner} -> ok
+    end,
+    try
+        ok = file:make_dir(SrcDir),
+        One = Write("one.bt", <<"Object subclass: One\n">>, 1),
+        _ = Write("two.bt", <<"Object subclass: Two\n">>, 1),
+        Both = #{<<"One">> => <<"bt@again@one">>, <<"Two">> => <<"bt@again@two">>},
+        ?assertEqual({Both, ["one.bt", "two.bt"]}, Index()),
+        ?assertEqual({Both, []}, Index()),
+        _ = Write("two.bt", <<"Object subclass: Second\n">>, 2),
+        ?assertEqual(
+            {#{<<"One">> => <<"bt@again@one">>, <<"Second">> => <<"bt@again@two">>}, ["two.bt"]},
+            Index()
+        ),
+        ok = file:delete(One),
+        ?assertEqual({#{<<"Second">> => <<"bt@again@two">>}, []}, Index()),
+        %% Another package name is another index.
+        ?assertEqual(
+            #{<<"Second">> => <<"bt@other@two">>},
+            beamtalk_workspace_native_build:build_source_class_module_index(Dir, <<"other">>)
+        )
+    after
+        ok = beamtalk_test_proc:kill_and_wait(Owner),
         rm_temp_dir(Dir)
     end.
 

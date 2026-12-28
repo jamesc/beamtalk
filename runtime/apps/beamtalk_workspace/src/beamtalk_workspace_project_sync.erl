@@ -47,7 +47,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
     structured_file_errors/2,
     format_collision_warning/3,
     classify_files_by_change/2,
-    filter_mtimes_under_project/2,
+    filter_mtimes_under_project/3,
     %% White-box coverage for the pure load-result-shape helpers
     %% behind sync_project/2 and handle_term/4's `load-source` clause.
     build_incremental_summary/6
@@ -275,28 +275,31 @@ do_sync_project_clean(
         false ->
             ok
     end,
-    SrcFiles = beamtalk_workspace_project_files:find_bt_files(filename:join(AbsPath, "src")),
-    TestFiles =
+    %% The one look at the project's files: what follows takes their times from here.
+    #{files := SrcFound, left_out := SrcLeftOut} =
+        beamtalk_workspace_project_files:scan(filename:join(AbsPath, "src"), ".bt"),
+    #{files := TestFound, left_out := TestLeftOut} =
         case IncludeTests of
-            true -> beamtalk_workspace_project_files:find_bt_files(filename:join(AbsPath, "test"));
-            false -> []
+            true -> beamtalk_workspace_project_files:scan(filename:join(AbsPath, "test"), ".bt");
+            false -> #{files => [], left_out => []}
         end,
-    AllBtFiles = SrcFiles ++ TestFiles,
+    BtFound = SrcFound ++ TestFound,
+    AllBtFiles = found_paths(BtFound),
     NativeDir = filename:join(AbsPath, "native"),
     %% On the test-load path (include_tests=true), also discover
     %% native/test/ helper modules (e.g. a test server that a `.bt` test drives
     %% via `(Erlang <helper>) <msg>`). Under normal load-project they stay
     %% skipped — they are EUnit helpers, not runtime modules — mirroring how the
     %% `beamtalk test` CLI compiles native/test/ into _build/dev/native_test/ebin/.
-    AllErlFiles = beamtalk_workspace_project_files:find_erl_files(NativeDir, IncludeTests),
+    #{files := NativeFound, left_out := NativeLeftOut} =
+        beamtalk_workspace_project_files:scan(NativeDir, ".erl"),
+    ErlFound = beamtalk_workspace_project_files:erl_modules(NativeDir, NativeFound, IncludeTests),
+    AllErlFiles = found_paths(ErlFound),
     AllFiles = AllErlFiles ++ AllBtFiles,
     LeftOut = [
         <<"Not loaded: ", (beamtalk_native_text:shown_path(File))/binary,
             " is not valid UTF-8. File and folder names must be valid UTF-8: rename it.">>
-     || File <- beamtalk_workspace_project_files:left_out(
-            [filename:join(AbsPath, "src"), NativeDir] ++
-                [filename:join(AbsPath, "test") || IncludeTests]
-        )
+     || File <- lists:sort(SrcLeftOut ++ TestLeftOut ++ NativeLeftOut)
     ],
     PreviousMtimes =
         case beamtalk_workspace_meta:get_file_mtimes() of
@@ -308,7 +311,7 @@ do_sync_project_clean(
     %% loaded into this workspace, so unfiltered classification would treat
     %% every other project's files as "deleted" and unload their classes.
     %% Only files whose path lies under AbsPath belong to this project sync.
-    ProjectMtimes = filter_mtimes_under_project(PreviousMtimes, AbsPath),
+    ProjectMtimes = filter_mtimes_under_project(PreviousMtimes, AbsPath, BtFound ++ NativeFound),
     %% When include_tests=false, also drop previously-tracked test
     %% files from the baseline. Otherwise an `Op::Load` (which defaults to
     %% include_tests=false) classifies the test files loaded by an earlier
@@ -339,23 +342,22 @@ do_sync_project_clean(
             fun(P, _Mtime) -> filename:extension(P) =:= ".bt" end,
             BaselineMtimes
         ),
+    %% Before the files are compared: what is written to one later has another time.
+    Settled = settled_stamps(ProjectMtimes),
     {ChangedErl, UnchangedErl, DeletedErl} =
         case Force of
-            true ->
-                {_, _, DelErl} = classify_files_by_change(AllErlFiles, PrevErlMtimes),
-                {AllErlFiles, [], DelErl};
-            false ->
-                classify_files_by_change(AllErlFiles, PrevErlMtimes)
+            true -> {AllErlFiles, [], deleted_files(AllErlFiles, PrevErlMtimes)};
+            false -> classify_files_by_change(ErlFound, PrevErlMtimes)
         end,
     {ChangedBt, UnchangedBt, DeletedBt} =
         case Force of
-            true ->
-                {_, _, DelBt} = classify_files_by_change(AllBtFiles, PrevBtMtimes),
-                {AllBtFiles, [], DelBt};
-            false ->
-                classify_files_by_change(AllBtFiles, PrevBtMtimes)
+            true -> {AllBtFiles, [], deleted_files(AllBtFiles, PrevBtMtimes)};
+            false -> classify_files_by_change(BtFound, PrevBtMtimes)
         end,
-    ok = settle_stamps(UnchangedErl ++ UnchangedBt, ProjectMtimes),
+    ok = record_file_mtimes_from_snapshot([
+        {P, Stamp}
+     || P <- UnchangedErl ++ UnchangedBt, #{P := Stamp} <- [Settled]
+    ]),
     %% Before a deleted or changed file takes its protocols along.
     Tracked =
         case ChangedBt =:= [] andalso DeletedBt =:= [] andalso not RecompileAll of
@@ -413,9 +415,12 @@ do_sync_project_clean(
     %% the package's `beamtalk test` CLI is green. The CLI regenerates this header
     %% on every build (build.rs generate_class_header/2); the workspace
     %% incremental path must do the same to stay in sync.
-    HeaderChanged = beamtalk_workspace_native_build:regenerate_native_class_header(
-        AbsPath, PackageName
-    ),
+    %% Without a native module nothing includes the header, and saving one writes it.
+    HeaderChanged =
+        NativeFound =/= [] andalso
+            beamtalk_workspace_native_build:regenerate_native_class_header(
+                AbsPath, PackageName, SrcFound
+            ),
     %% Decide which native .erl to (re)compile. The mtime check only
     %% catches .erl edits; it misses the case where the *header* changed (a class
     %% added/moved/renamed) while the .erl is byte-identical — the already-loaded
@@ -711,10 +716,14 @@ nearest_in(Protocol, _Here) ->
 %% The protocols that each file had when it was last loaded.
 -spec tracked_protocols() -> #{string() => [binary()]}.
 tracked_protocols() ->
+    maps:map(fun(_File, Sources) -> [N || #{name := N} <- Sources] end, protocols_by_file()).
+
+-spec protocols_by_file() -> #{string() => [beamtalk_workspace_meta:protocol_source()]}.
+protocols_by_file() ->
     maps:groups_from_list(
-        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
-        fun(#{name := Name}) -> Name end,
-        [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
+        fun({File, _}) -> File end,
+        fun({_, Source}) -> Source end,
+        beamtalk_repl_loader_protocol:sources_with_files()
     ).
 
 %% The user removed these in the workspace before. What the sync made of their files, `Done`,
@@ -1116,10 +1125,8 @@ load_live_source(Source, Path, Batch) ->
 unsaved_sources([]) ->
     #{};
 unsaved_sources(Paths) ->
-    ProtocolsOf = maps:groups_from_list(
-        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
-        fun(#{source := Source}) -> Source end,
-        [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
+    ProtocolsOf = maps:map(
+        fun(_File, Sources) -> [S || #{source := S} <- Sources] end, protocols_by_file()
     ),
     maps:from_list([
         {Path, Source}
@@ -1348,17 +1355,18 @@ A file is "unchanged" if it is still the version of the stored stamp
 "Deleted" files are those present in PreviousMtimes but not in
 the current file list.
 """.
--spec classify_files_by_change([string()], beamtalk_workspace_meta:file_mtimes()) ->
+-spec classify_files_by_change(
+    [beamtalk_workspace_project_files:found_file()], beamtalk_workspace_meta:file_mtimes()
+) ->
     {Changed :: [string()], Unchanged :: [string()], Deleted :: [string()]}.
 classify_files_by_change(CurrentFiles, PreviousMtimes) ->
-    CurrentSet = sets:from_list(CurrentFiles),
     {Changed, Unchanged} = lists:partition(
-        fun(Path) ->
+        fun(#{path := Path, mtime := Mtime}) ->
             case maps:find(Path, PreviousMtimes) of
                 {ok, {load_again, _}} ->
                     true;
                 {ok, Stamp} ->
-                    not beamtalk_workspace_project_files:is_current(Path, Stamp);
+                    not beamtalk_workspace_project_files:is_current(Path, Stamp, Mtime);
                 error ->
                     %% New file — always changed
                     true
@@ -1366,13 +1374,20 @@ classify_files_by_change(CurrentFiles, PreviousMtimes) ->
         end,
         CurrentFiles
     ),
-    %% Find deleted files: were in PreviousMtimes but not in current file list.
-    Deleted = [
-        P
-     || P <- maps:keys(PreviousMtimes),
-        not sets:is_element(P, CurrentSet)
-    ],
-    {Changed, Unchanged, Deleted}.
+    {
+        found_paths(Changed),
+        found_paths(Unchanged),
+        deleted_files(found_paths(CurrentFiles), PreviousMtimes)
+    }.
+
+%% Those that were in PreviousMtimes but aren't in the current file list.
+-spec deleted_files([string()], beamtalk_workspace_meta:file_mtimes()) -> [string()].
+deleted_files(CurrentFiles, PreviousMtimes) ->
+    maps:keys(maps:without(CurrentFiles, PreviousMtimes)).
+
+-spec found_paths([beamtalk_workspace_project_files:found_file()]) -> [string()].
+found_paths(Files) ->
+    [Path || #{path := Path} <- Files].
 
 -doc """
 Filter previously-tracked file mtimes to only those under the given project root.
@@ -1385,21 +1400,25 @@ their classes. Scoping by project root keeps each sync responsible only
 for its own files.
 
 The `ProjectRoot` is expected to be an absolute path. Files under it are
-matched component-wise (`beamtalk_workspace_file:path_inside/2`); the path
-`/p/foo/src/a.bt` matches root `/p/foo` (or `/p/foo/`) but
+matched component-wise with links followed (`beamtalk_workspace_file:paths_inside/3`);
+the path `/p/foo/src/a.bt` matches root `/p/foo` (or `/p/foo/`) but
 `/p/foobar/src/a.bt` does not.
+
+`Found` are the files of the project that this sync just found
+(`beamtalk_workspace_project_files:scan/2`). It is known of those which are links.
 """.
 -spec filter_mtimes_under_project(
-    beamtalk_workspace_meta:file_mtimes(), string()
+    beamtalk_workspace_meta:file_mtimes(),
+    string(),
+    [beamtalk_workspace_project_files:found_file()]
 ) -> beamtalk_workspace_meta:file_mtimes().
-filter_mtimes_under_project(Mtimes, ProjectRoot) ->
-    maps:filter(
-        fun
-            (Path, _Mtime) when is_list(Path) ->
-                beamtalk_workspace_file:path_inside(ProjectRoot, Path);
-            (_NonString, _Mtime) ->
-                false
-        end,
+filter_mtimes_under_project(Mtimes, ProjectRoot, Found) ->
+    Plain = #{Path => true || #{path := Path, is_link := false} <- Found},
+    Paths = [Path || Path <- maps:keys(Mtimes), is_list(Path)],
+    maps:with(
+        beamtalk_workspace_file:paths_inside(
+            ProjectRoot, Paths, fun(Path) -> is_map_key(Path, Plain) end
+        ),
         Mtimes
     ).
 
@@ -1442,23 +1461,17 @@ put_off(Paths, Recorded) ->
         beamtalk_workspace_project_files:is_current(Path, Stamp)
     ].
 
-%% Unchanged files need no hash from now on, unless they could still change without
-%% another time.
--spec settle_stamps([string()], beamtalk_workspace_meta:file_mtimes()) -> ok.
-settle_stamps(Paths, Recorded) ->
-    lists:foreach(
-        fun(Path) ->
-            maybe
-                #{Path := {recent, _, _} = Stamp} ?= Recorded,
-                Settled = beamtalk_workspace_project_files:settled_stamp(Stamp),
-                true ?= Settled =/= Stamp,
-                %% The stamp was compared before the time was enough.
-                true ?= beamtalk_workspace_project_files:is_current(Path, Stamp),
-                beamtalk_workspace_meta:set_file_mtime(Path, Settled)
-            end
-        end,
-        Paths
-    ).
+%% The new stamps of the files whose time is enough by now, if they are unchanged: they
+%% need no hash from then on.
+-spec settled_stamps(beamtalk_workspace_meta:file_mtimes()) ->
+    #{string() => beamtalk_workspace_project_files:file_stamp()}.
+settled_stamps(Recorded) ->
+    #{
+        Path => Settled
+     || Path := {recent, _, _} = Stamp <- Recorded,
+        Settled <- [beamtalk_workspace_project_files:settled_stamp(Stamp)],
+        Settled =/= Stamp
+    }.
 
 -doc "Record file mtimes from a pre-load snapshot.".
 -spec record_file_mtimes_from_snapshot([

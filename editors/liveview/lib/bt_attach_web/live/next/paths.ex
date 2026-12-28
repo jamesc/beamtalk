@@ -20,6 +20,7 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def processes, do: join(["processes"])
   def transcript, do: join(["transcript"])
   def changes, do: join(["changes"])
+  def tests, do: join(["tests"])
 
   defp join(parts),
     do:

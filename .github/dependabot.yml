@@ -171,6 +171,10 @@ updates:
     commit-message:
       prefix: "deps"
       include: "scope"
+    # The agent's package in the IDE (BT-7277): a new version is a change of what the
+    # agent may do, so it is raised by hand, with a look at its changes.
+    ignore:
+      - dependency-name: "beamtalk_agents"
     groups:
       elixir-playwright:
         patterns:

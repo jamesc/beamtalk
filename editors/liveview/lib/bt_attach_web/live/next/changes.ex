@@ -75,7 +75,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
-      what: what(shown),
+      what: what(shown, Map.get(row, :was)),
+      was: Map.get(row, :was),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
       lines: lines,
@@ -86,7 +87,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
-      agent_seqs: Map.get(row, :agent_seqs, [])
+      agent_seqs: Map.get(row, :agent_seqs, []),
+      holds_autoflush: Map.get(row, :holds_autoflush, false)
     }
   end
 
@@ -130,6 +132,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp name(%{class: class, selector: selector}, true), do: "#{class} » #{selector}"
   defp name(%{class: class}, false), do: class
+
+  defp what("rename-" <> _, was) when is_binary(was), do: "Renamed from #{was}"
+  defp what(kind, _was), do: what(kind)
 
   defp what("new-class"), do: "New class"
   defp what("class-def"), do: "Class redefined"
@@ -187,6 +192,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
       if MapSet.member?(closed, key),
         do: MapSet.delete(closed, key),
         else: MapSet.put(closed, key)
+    end)
+  end
+
+  @doc "Leave one line for each of `keys`, or open every change when that is so already."
+  def fold_all(socket, keys) do
+    update(socket, :closed_changes, fn closed ->
+      if Enum.all?(keys, &(&1 in closed)),
+        do: MapSet.new(),
+        else: MapSet.union(closed, MapSet.new(keys))
     end)
   end
 

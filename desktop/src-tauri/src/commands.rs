@@ -694,6 +694,7 @@ fn persist_front_record(workspace_id: &str, port: u16, pid: u32, instance_id: &s
         node_name: initial_node_name(workspace_id, pid),
         start_time: reap::proc_start_time(pid),
         instance_id: instance_id.to_string(),
+        owner: None,
     };
     let _ = reap::save_record(&dir, &record);
 }

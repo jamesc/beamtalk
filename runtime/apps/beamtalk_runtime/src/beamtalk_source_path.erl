@@ -45,7 +45,7 @@ relative; callers that open the file treat that as "not found".
 
 -include_lib("kernel/include/file.hrl").
 
--export([find_package_root/1, resolve_strict/2, is_absolute/1]).
+-export([find_package_root/1, resolve_strict/2, is_absolute/1, absname/1]).
 -ifdef(TEST).
 -export([normalize/1, real_dir/1]).
 -endif.
@@ -64,10 +64,12 @@ compiler has the same walk (`beamtalk_core::package_owner`); both are pinned to
 find_package_root(Path) ->
     package_root(filename:dirname(absname(Path))).
 
-%% `filename:absname/1` reads the current directory (a `file_server` round trip)
-%% even for a path that is already absolute, and a stack frame resolves a path
-%% per frame (BT-5989). An absolute path needs no directory; join/1 is exactly
-%% what absname/1 returns for one.
+-doc """
+`filename:absname/1`, which reads the current directory (a `file_server` round trip)
+even for a path that is already absolute; a stack frame resolves a path per frame
+(BT-5989). An absolute path needs no directory; join/1 is exactly what absname/1 returns
+for one.
+""".
 -spec absname(file:filename_all()) -> file:filename_all().
 absname(Path) ->
     case filename:pathtype(Path) of

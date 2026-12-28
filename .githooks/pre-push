@@ -14,6 +14,13 @@
 
 set -euo pipefail
 
+# In a worktree git tells a hook its repository in GIT_DIR. A `git init` that a lint
+# starts (`mix deps.get` for a git dependency) would then set up this repository again,
+# mark it as bare, and leave the dependency without one (BT-7277). The hook runs at the
+# top of the work tree, so git finds the repository without them.
+# shellcheck disable=SC2046  # the variable names contain no whitespace
+unset $(git rev-parse --local-env-vars)
+
 # Skip lint entirely if all changes are in non-code directories
 all_changes_in_skip_dirs() {
   local changed_files merge_base

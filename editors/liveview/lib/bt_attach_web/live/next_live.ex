@@ -35,8 +35,10 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
+  alias BtAttachWeb.Live.Next.Tests
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
@@ -53,6 +55,7 @@ defmodule BtAttachWeb.NextLive do
     method: :code,
     erlang: :code,
     uses: :code,
+    tests: :code,
     objects: :objects,
     object: :objects,
     processes: :objects,
@@ -90,7 +93,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Files.init_assigns())
       |> assign(Find.init_assigns())
       |> assign(Structure.init_assigns())
-      |> assign(tests())
+      |> assign(Tests.init_assigns())
 
     if connected?(socket),
       do:
@@ -100,20 +103,6 @@ defmodule BtAttachWeb.NextLive do
          |> Work.restore_open()
          |> attach()},
       else: {:ok, socket}
-  end
-
-  # What `TestRunner` reads and writes.
-  defp tests do
-    %{
-      test_classes: nil,
-      test_results: nil,
-      tests_error: nil,
-      tests_error_owner: nil,
-      tests_warning: nil,
-      tests_running: false,
-      tests_discover_keep_error: false,
-      test_op_run: nil
-    }
   end
 
   defp attach(socket) do
@@ -127,6 +116,7 @@ defmodule BtAttachWeb.NextLive do
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
       |> TestRunner.stop_for_rebind()
+      |> Tests.forget()
       |> Work.resume()
       |> Code.load_rows()
       |> Changes.load()
@@ -179,6 +169,7 @@ defmodule BtAttachWeb.NextLive do
      |> clear_unread()
      |> read()
      |> Code.leave_note()
+     |> Tests.keep()
      |> Changes.leave()}
   end
 
@@ -244,6 +235,9 @@ defmodule BtAttachWeb.NextLive do
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
+
+  defp read(socket, :tests, _params),
+    do: socket |> assign(page: nil, method: nil, uses: nil) |> title("Tests")
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
@@ -481,6 +475,11 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("save_confirmed", %{"key" => key}, socket),
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
+  def handle_event("fold_changes", _params, %{assigns: assigns} = socket) do
+    keys = assigns.changes |> Review.sort(assigns.rows) |> Review.keys()
+    {:noreply, Changes.fold_all(socket, keys)}
+  end
+
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
@@ -501,7 +500,17 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("commit", %{"message" => message}, socket) when is_binary(message),
     do: {:noreply, Changes.commit(socket, message)}
 
-  def handle_event(event, params, socket) when event in ["run_tests", "load_tests", "tests_stop"],
+  # Tests
+
+  def handle_event("run_tests", _params, socket), do: Tests.start(socket, :all)
+  def handle_event("load_tests", _params, socket), do: Tests.start(socket, :load)
+  def handle_event("run_tests_asked", _params, socket), do: Tests.start_asked(socket)
+  def handle_event("keep_tests", _params, socket), do: {:noreply, Tests.keep(socket)}
+
+  def handle_event("run_test_class", %{"class" => class}, socket) when is_binary(class),
+    do: Tests.start(socket, class)
+
+  def handle_event("tests_stop" = event, params, socket),
     do: TestRunner.handle_event(event, params, socket)
 
   # A message with parts missing or of another kind: ignored, not a crash.
@@ -640,8 +649,13 @@ defmodule BtAttachWeb.NextLive do
      )}
   end
 
-  def handle_async(name, result, socket) when name in [:test_op, :test_discover],
-    do: TestRunner.handle_async(name, result, socket)
+  def handle_async(:test_op, result, socket) do
+    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
+    {:noreply, Tests.finish(socket, result)}
+  end
+
+  def handle_async(:test_discover, result, socket),
+    do: TestRunner.handle_async(:test_discover, result, socket)
 
   defp ran(socket) do
     socket = assign(socket, :running, nil)
@@ -1085,32 +1099,12 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
-  defp chevron(assigns) do
-    ~H"""
-    <svg class="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-      <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" />
-    </svg>
-    """
-  end
-
   defp same_method?(%{side: side, selector: selector}, %{side: side, selector: selector}),
     do: true
 
   defp same_method?(_shown, _listed), do: false
 
-  defp test_summary(%{"total" => 0}), do: "No tests are loaded."
-
-  defp test_summary(%{"failed" => 0} = results),
-    do: "All #{Changes.count(results["passed"], "test")} passed."
-
-  defp test_summary(results),
-    do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
-
   # Once all its files are loaded, a project without a class from a file has none.
   defp unloaded?(loading, synced, project, rows),
     do: loading or (not synced and Code.unloaded_project?(project, rows))
-
-  defp test_line(results), do: TestRunner.format_test_duration(results["duration"])
-
-  defp failed(results), do: Enum.filter(results["tests"] || [], &(&1["status"] == "fail"))
 end
