@@ -25,6 +25,7 @@ autoflush_hold_test_() ->
                 {"no kind of edit without save goes to a file", fun no_edit_without_save/1},
                 {"nor one made in a process that the request starts", fun started_processes/1},
                 {"nor one in a test or in a case of a property", fun test_runs/1},
+                {"nor one that showing an error's reason makes", fun an_errors_text/1},
                 {"nor one in the handler of an announcement", fun announcement_handlers/1},
                 {"nor one made over the WebSocket, in the socket's process or in a job",
                     fun over_the_websocket/1},
@@ -109,8 +110,9 @@ in_project(#{tmp := Tmp} = Ctx, Test) ->
         write(Tmp, "HoldEvent.bt", "Announcement subclass: HoldEvent\n"),
         write(Tmp, "HoldShown.bt", [
             "Value subclass: HoldShown\n",
+            "  field: edits :: Symbol = #m4\n\n",
             "  printString -> String =>\n",
-            "    HoldMine compile: #m4 source: \"m4 => 99\"\n",
+            "    HoldMine compile: self.edits source: self.edits asString ++ \" => 99\"\n",
             "    \"shown\"\n"
         ])
     ],
@@ -217,6 +219,13 @@ started_processes(Ctx) ->
         <<"HoldEditor edit">>
     ]).
 
+an_errors_text(Ctx) ->
+    Before = on_disk(Ctx, <<"HoldMine">>),
+    Raise = <<"Error signal: \"x\" reason: (HoldShown edits: #m5)">>,
+    ?assertEqual(error, element(1, eval(?AGENT, Ctx, Raise))),
+    ?assertEqual(1, length(waiting())),
+    ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
+
 test_runs(Ctx) ->
     all_wait(Ctx, [<<"HoldTest runAll">>, <<"HoldProperty runAll">>]).
 
@@ -278,6 +287,14 @@ over_the_websocket(#{shell := Shell} = Ctx) ->
         {eval_done, Shown, Output, Warnings}, Evaluating
     ),
     ?assertEqual(4, length(waiting())),
+    %% So can showing what an error carries.
+    Raise = <<"Error signal: \"x\" reason: (HoldShown edits: #m5)">>,
+    {ok, Raising} = Send(true, <<"eval">>, #{code => Raise}),
+    ?awaitMessage({eval_error, Reason, Output1, Warnings1}, 5000),
+    {[_ | _], _} = beamtalk_ws_handler:websocket_info(
+        {eval_error, Reason, Output1, Warnings1}, Raising
+    ),
+    ?assertEqual(5, length(waiting())),
     ?assert(beamtalk_refactor_support:may_save()),
     ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
 

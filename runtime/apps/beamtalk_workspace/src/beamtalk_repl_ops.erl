@@ -206,12 +206,15 @@ checks the role itself, before any dist call, and calls `request/3`.)
 request(Op, Params, SessionPid, Grant) when
     is_binary(Op), is_map(Params), is_pid(SessionPid), is_list(Grant)
 ->
-    with_formatted_text(
-        case check_access(Op, Grant) of
-            ok -> with_grant(Grant, fun() -> request_granted(Op, Params, SessionPid) end);
-            {error, _} = Refusal -> Refusal
-        end
-    ).
+    %% The error's text included: it shows values, which can run a user class's `printString`.
+    with_grant(Grant, fun() ->
+        with_formatted_text(
+            case check_access(Op, Grant) of
+                ok -> request_granted(Op, Params, SessionPid);
+                {error, _} = Refusal -> Refusal
+            end
+        )
+    end).
 
 %% Put the fully formatted text of an error reply in its `details`, under
 %% `formatted` (BT-5801).
