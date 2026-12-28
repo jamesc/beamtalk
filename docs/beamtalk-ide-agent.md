@@ -175,8 +175,10 @@ What stays open:
 
 - **Code.** What the agent runs in your program can open these files too.
 - **Searching.** The IDE gives these rules to Claude Code, which keeps to them when it
-  opens a file. For searching (`Grep`, `Glob`) its makers promise a best effort only. The
-  IDE sees what a search found, but not before Claude Code does.
+  opens a file. For searching (`Grep`, `Glob`) its makers promise a best effort only. Tried
+  once on macOS in December 2026, searches over a whole project left `.env` out. The agent
+  is told that such files are closed, so it should say so instead of "not found". The IDE
+  sees what a search found, but not before Claude Code does.
 - **Copies.** A key in another file, or in the program's state, is not recognized.
 - **Capitals.** Don't count on `SERVER.PEM` being recognized.
 

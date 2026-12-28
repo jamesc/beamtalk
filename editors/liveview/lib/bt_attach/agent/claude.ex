@@ -15,7 +15,7 @@ defmodule BtAttach.Agent.Claude do
   every default of Claude Code is an agent with more.
   """
 
-  alias BtAttach.Agent.{Environment, Installation, Servers, Target}
+  alias BtAttach.Agent.{ClosedFiles, Environment, Installation, Servers, Target}
 
   @own_tools ~w(Read Grep Glob)
   @server "beamtalk"
@@ -120,7 +120,7 @@ defmodule BtAttach.Agent.Claude do
       "disallowedTools" => closed,
       "settingSources" => [],
       "strictMcpConfig" => true,
-      "systemPrompt" => @instructions <> if(own == %{}, do: "", else: @about_servers),
+      "systemPrompt" => instructions(closed, own),
       "readTimeoutMs" => @start_timeout_ms,
       "cleanEnv" => true,
       "env" => environment(env),
@@ -129,6 +129,11 @@ defmodule BtAttach.Agent.Claude do
     |> put_unless_nil("resumeSessionId", session)
     |> put_unless_nil("model", given.model)
     |> put_unless_nil("reasoning", given.effort)
+  end
+
+  defp instructions(closed, own) do
+    closed = if closed == [], do: "", else: " " <> ClosedFiles.about(closed)
+    @instructions <> closed <> if(own == %{}, do: "", else: @about_servers)
   end
 
   defp put_unless_nil(map, _key, nil), do: map
