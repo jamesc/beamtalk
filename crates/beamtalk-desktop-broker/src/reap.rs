@@ -162,6 +162,41 @@ pub struct FrontRecord {
     /// cleanup.
     #[serde(default)]
     pub instance_id: String,
+    /// The command that started this front and stops it when it ends
+    /// (`beamtalk ide`, BT-7276). `None` for the desktop app's fronts, whose
+    /// one broker sweeps every record when it starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<FrontOwner>,
+}
+
+/// The process that a front belongs to: once it has ended without stopping the
+/// front (it was killed), the front is an orphan. See [`sweep_unowned`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontOwner {
+    pub pid: u32,
+    /// The owner's start time, to tell it from another process that got its PID.
+    pub start_time: Option<u64>,
+    /// The version of the IDE that the owner started.
+    pub ide_version: String,
+}
+
+impl FrontOwner {
+    /// This process as the owner of an IDE of `ide_version`.
+    #[must_use]
+    pub fn this_process(ide_version: impl Into<String>) -> Self {
+        let pid = std::process::id();
+        Self {
+            pid,
+            start_time: proc_start_time(pid),
+            ide_version: ide_version.into(),
+        }
+    }
+
+    /// Whether the owner still runs.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        is_process_alive(self.pid) && still_same_process(self.pid, self.start_time)
+    }
 }
 
 /// Directory the broker keeps its own state in — deliberately separate from
@@ -479,28 +514,45 @@ fn remove_release_tmp_dir_with_retry(workspace_id: &str, instance_id: &str) {
 /// Returns an error if listing `dir` fails for a reason other than "does
 /// not exist".
 pub fn load_all_records(dir: &Path) -> Result<Vec<FrontRecord>> {
+    Ok(load_records(dir)?.0)
+}
+
+/// Every front record on disk that can be read, and whether that is all of them.
+/// For a caller to whom a front it doesn't know of matters.
+///
+/// # Errors
+///
+/// As [`load_all_records`].
+pub fn load_records(dir: &Path) -> Result<(Vec<FrontRecord>, bool)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Vec::new(), true)),
         Err(e) => return Err(e.into()),
     };
     let mut records = Vec::new();
-    for entry in entries.flatten() {
+    let mut complete = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&path) else {
+            complete = false;
             continue;
         };
         match serde_json::from_str::<FrontRecord>(&content) {
             Ok(record) => records.push(record),
             Err(e) => {
+                complete = false;
                 tracing::warn!(path = %path.display(), error = %e, "skipping unparsable front record");
             }
         }
     }
-    Ok(records)
+    Ok((records, complete))
 }
 
 /// Disposition of one record, decided *before* any signal is sent — pure so
@@ -603,17 +655,45 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 ///
 /// Returns an error if the records in `dir` cannot be listed.
 pub fn sweep(dir: &Path) -> Result<SweepReport> {
-    sweep_with(dir, terminate_process, remove_record)
+    sweep_with(dir, |_| true, terminate_process, remove_record)
 }
 
-/// [`sweep`] with the kill and the record removal injected, so a test can make them fail.
+/// [`sweep`], but only of the fronts whose [`FrontRecord::owner`] has ended (or
+/// was never recorded). For a directory that several processes keep their
+/// fronts in at once, as every running `beamtalk ide` does.
+///
+/// # Errors
+///
+/// Returns an error if the records in `dir` cannot be listed.
+pub fn sweep_unowned(dir: &Path) -> Result<SweepReport> {
+    let unowned = |record: &FrontRecord| !record.owner.as_ref().is_some_and(FrontOwner::is_running);
+    sweep_with(dir, unowned, terminate_process, remove_record)
+}
+
+/// The front that `dir` records for `workspace_id`, if its process still runs
+/// (the process that was recorded, not another one with its PID).
+///
+/// # Errors
+///
+/// Returns an error if the records in `dir` cannot be listed.
+pub fn running_front(dir: &Path, workspace_id: &str) -> Result<Option<FrontRecord>> {
+    Ok(load_all_records(dir)?.into_iter().find(|record| {
+        record.workspace_id == workspace_id
+            && is_process_alive(record.pid)
+            && classify_record(record, true, proc_start_time(record.pid)) == Disposition::Reap
+    }))
+}
+
+/// [`sweep`] with the choice of records, the kill and the record removal
+/// injected, so a test can make them fail.
 fn sweep_with(
     dir: &Path,
+    selected: impl Fn(&FrontRecord) -> bool,
     terminate: impl Fn(u32, Option<u64>) -> std::io::Result<()>,
     mut remove: impl FnMut(&Path, &str, u16) -> Result<()>,
 ) -> Result<SweepReport> {
     let mut report = SweepReport::default();
-    for record in load_all_records(dir)? {
+    for record in load_all_records(dir)?.into_iter().filter(selected) {
         let alive = is_process_alive(record.pid);
         let actual_start_time = if alive {
             proc_start_time(record.pid)
@@ -721,6 +801,7 @@ mod tests {
             node_name: "bt_attach_abc123_4242@localhost".to_string(),
             start_time,
             instance_id: "test-instance".to_string(),
+            owner: None,
         }
     }
 
@@ -1144,7 +1225,7 @@ mod tests {
         save_record(tmp.path(), &rec).unwrap();
 
         let refused = |_, _| Err(std::io::Error::from(ErrorKind::PermissionDenied));
-        let report = sweep_with(tmp.path(), refused, remove_record).unwrap();
+        let report = sweep_with(tmp.path(), |_| true, refused, remove_record).unwrap();
         assert_eq!(report.still_running, vec![rec.clone()]);
         assert!(report.reaped.is_empty());
         assert_eq!(load_all_records(tmp.path()).unwrap(), vec![rec.clone()]);
@@ -1153,6 +1234,54 @@ mod tests {
         assert_eq!(report.reaped, vec![rec]);
         assert!(load_all_records(tmp.path()).unwrap().is_empty());
         let _ = child.wait();
+    }
+
+    /// BT-7276: `sweep_unowned` ends only the front whose owner is gone, and
+    /// `running_front` finds the other one.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn sweep_unowned_spares_the_front_of_a_running_owner() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let sleeper = || {
+            std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .unwrap()
+        };
+        let (mut owned, mut orphan) = (sleeper(), sleeper());
+        let front = |id: &str, child: &std::process::Child, owner: FrontOwner| FrontRecord {
+            workspace_id: id.to_string(),
+            owner: Some(owner),
+            ..record(child.id(), proc_start_time(child.id()))
+        };
+        let this = FrontOwner::this_process("1.2.3");
+        // This process's PID with another start time: a recycled PID.
+        let gone = FrontOwner {
+            start_time: Some(1),
+            ..this.clone()
+        };
+        let owned_record = front("owned", &owned, this);
+        let orphan_record = front("orphan", &orphan, gone);
+        save_record(tmp.path(), &owned_record).unwrap();
+        save_record(tmp.path(), &orphan_record).unwrap();
+        assert_eq!(
+            running_front(tmp.path(), "orphan").unwrap().as_ref(),
+            Some(&orphan_record)
+        );
+
+        let report = sweep_unowned(tmp.path()).unwrap();
+
+        assert_eq!(report.reaped, vec![orphan_record]);
+        assert_eq!(running_front(tmp.path(), "orphan").unwrap(), None);
+        assert_eq!(
+            running_front(tmp.path(), "owned").unwrap(),
+            Some(owned_record)
+        );
+        assert!(owned.try_wait().unwrap().is_none(), "still running");
+        for child in [&mut owned, &mut orphan] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 
     /// BT-5194: one record whose file cannot be removed must not stop the
@@ -1172,14 +1301,19 @@ mod tests {
         save_record(tmp.path(), &second).unwrap();
 
         let mut attempted = Vec::new();
-        let report = sweep_with(tmp.path(), terminate_process, |dir, workspace_id, port| {
-            attempted.push(workspace_id.to_string());
-            if attempted.len() == 1 {
-                Err(std::io::Error::other("simulated removal failure").into())
-            } else {
-                remove_record(dir, workspace_id, port)
-            }
-        })
+        let report = sweep_with(
+            tmp.path(),
+            |_| true,
+            terminate_process,
+            |dir, workspace_id, port| {
+                attempted.push(workspace_id.to_string());
+                if attempted.len() == 1 {
+                    Err(std::io::Error::other("simulated removal failure").into())
+                } else {
+                    remove_record(dir, workspace_id, port)
+                }
+            },
+        )
         .expect("a removal failure must not fail the whole sweep");
 
         assert_eq!(attempted.len(), 2, "every record must be processed");

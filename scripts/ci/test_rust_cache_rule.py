@@ -72,9 +72,26 @@ def cache_steps():
                     yield name, job, args.get("shared-key"), args.get("save-if", "true")
 
 
-def linux_images(body):
-    """The `ubuntu-*` labels a job runs on, with a `matrix.<name>` label looked up in its matrix."""
+def callers(path):
+    """Every job, of any workflow, that calls the workflow at `path`."""
+    called = "./" + path.relative_to(ROOT).as_posix()
+    for other in sorted(GITHUB.glob("workflows/*.yml")):
+        jobs = yaml.safe_load(other.read_text(encoding="utf-8"))["jobs"]
+        yield from (body for body in jobs.values() if body.get("uses") == called)
+
+
+def linux_images(body, path):
+    """The `ubuntu-*` labels a job of the workflow at `path` runs on.
+
+    A `matrix.<name>` label is looked up in its matrix, and an `inputs.<name>` one in the
+    jobs that call the workflow.
+    """
     label = body.get("runs-on", "")
+    if "inputs." in label:
+        name = label.partition("inputs.")[2].split()[0]
+        found = [linux_images({**call, "runs-on": call["with"][name]}, path) for call in callers(path)]
+        assert found, f"nothing calls {path}"
+        return set().union(*found)
     if "${{" in label:
         name = label.partition("matrix.")[2].split()[0]
         matrix = body["strategy"]["matrix"]
@@ -100,7 +117,7 @@ def key_images():
                 elif uses.startswith(RUST_CACHE):
                     own = args.get("shared-key")
                 for key in ({own} if own else action_keys.get(uses, ())):
-                    yield path.relative_to(GITHUB).as_posix(), job, key, linux_images(body)
+                    yield path.relative_to(GITHUB).as_posix(), job, key, linux_images(body, path)
 
 
 class RustCacheRule(unittest.TestCase):

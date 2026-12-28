@@ -48,6 +48,63 @@ TestCase subclass: ProcessPrimitivesTest
     self assert: server getCount equals: 1
     server stop
 
+  // === Pid>>mailboxSize ===
+  testMailboxSizeCountsWaitingMessages =>
+    // A process that sleeps takes nothing from its mailbox.
+    pid := Erlang erlang spawn: #timer function: #sleep args: #(#infinity)
+    self assert: pid mailboxSize equals: 0
+    pid send: #one
+    pid send: #two
+    self assert: pid mailboxSize equals: 2
+    pid kill
+    Wait until: [pid isAlive not]
+    self assert: pid mailboxSize equals: nil
+
+  testMailboxSizeOfAnActor =>
+    server := HandleInfoCounter spawn
+    server getCount
+    pid := server pid
+    self assert: pid mailboxSize equals: 0
+    server stop
+    self assert: pid mailboxSize equals: nil
+
+  // === Pid>>memory, Pid>>stackTrace ===
+  testMemoryOfAProcess =>
+    self assert: Pid current memory class equals: Integer
+    self assert: Pid current memory > 0
+
+  testStackTraceOfAWaitingProcess =>
+    server := HandleInfoCounter spawn
+    server getCount
+    pid := server pid
+    // Its last answer can be here before the actor waits again.
+    Wait until: [(pid stackTrace ifNil: [#()]) anySatisfy: [:f | f moduleName =:= "gen_server"]]
+    frames := pid stackTrace ifNil: [#()]
+    self assert: frames size equals: 1
+    self assert: frames first class equals: StackFrame
+    self assert: frames first moduleName equals: "gen_server"
+    server stop
+    self assert: pid stackTrace equals: nil
+    self assert: pid memory equals: nil
+
+  testStackTraceOfAProcessInAMethod =>
+    // The block hangs in a method of this class.
+    pid := [self sleepForTheStackTrace] fork
+    Wait
+      until: [(pid stackTrace ifNil: [#()]) anySatisfy: [:f | f method =:= #sleepForTheStackTrace]]
+    frame := (pid stackTrace ifNil: [#()]) detect: [:f | f method =:= #sleepForTheStackTrace]
+    self assert: frame receiverClass equals: #ProcessPrimitivesTest
+    self assert: frame line class equals: Integer
+    pid kill
+
+  internal sleepForTheStackTrace -> Integer =>
+    Timer sleep: 60000  // sleep: the test looks at this process, then kills it
+    1
+
+  testStackTraceOfTheCallerStartsAtTheCaller =>
+    frames := Pid current stackTrace ifNil: [#()]
+    self assert: frames first method equals: #testStackTraceOfTheCallerStartsAtTheCaller
+
   // === Reference new ===
   testReferenceNewDynamicDispatch =>
     cls := Reference

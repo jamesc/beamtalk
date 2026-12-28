@@ -24,7 +24,12 @@ here against `project_root/0`.
 """.
 
 -export([
-    check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0, project_file/1
+    check_relative/1, check_relative/2,
+    resolve/2,
+    resolve_entry/2,
+    project_root/0,
+    project_file/1,
+    project_files/1
 ]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
@@ -45,7 +50,7 @@ project path, or `{error, not_started}` when the workspace is not running.
 project_root() ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := Path}} when is_binary(Path), Path =/= <<>> ->
-            case unicode:characters_to_binary(filename:absname(Path)) of
+            case unicode:characters_to_binary(beamtalk_source_path:absname(Path)) of
                 Root when is_binary(Root) -> {ok, Root};
                 %% Not valid UTF-8: no path can be judged against it.
                 _ -> {error, no_project}
@@ -66,19 +71,38 @@ told once the file is gone.
 """.
 -spec project_file(file:filename()) -> file:filename().
 project_file(Path) ->
-    AbsPath = filename:absname(Path),
-    maybe
-        {ok, RootBin} ?= project_root(),
-        Root = beamtalk_native_text:to_native(RootBin),
-        {ok, File} ?=
-            case beamtalk_workspace_file:relative_parts(Root, AbsPath) of
-                %% Most paths start with the root, and links are slow to follow.
-                {ok, _} -> {ok, AbsPath};
-                false -> beamtalk_workspace_file:path_from(Root, AbsPath)
-            end,
-        beamtalk_workspace_file:listed_path(Root, File)
-    else
-        _ -> AbsPath
+    [File] = project_files([Path]),
+    File.
+
+-doc """
+`project_file/1` of each of `Paths`. Reads each directory of the project once for all of
+them, so ask for many files in one call.
+""".
+-spec project_files([file:filename()]) -> [file:filename()].
+project_files([]) ->
+    [];
+project_files(Paths) ->
+    AbsPaths = [beamtalk_source_path:absname(Path) || Path <- Paths],
+    case project_root() of
+        {ok, RootBin} ->
+            Root = beamtalk_native_text:to_native(RootBin),
+            %% One that is not in the project stays as it is.
+            beamtalk_workspace_file:listed_paths(Root, [from_root(Root, P) || P <- AbsPaths]);
+        {error, _} ->
+            AbsPaths
+    end.
+
+-spec from_root(file:filename(), file:filename()) -> file:filename().
+from_root(Root, AbsPath) ->
+    case beamtalk_workspace_file:relative_parts(Root, AbsPath) of
+        %% Most paths start with the root, and links are slow to follow.
+        {ok, _} ->
+            AbsPath;
+        false ->
+            case beamtalk_workspace_file:path_from(Root, AbsPath) of
+                {ok, File} -> File;
+                false -> AbsPath
+            end
     end.
 
 -doc """

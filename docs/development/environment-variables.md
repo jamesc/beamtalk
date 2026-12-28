@@ -21,6 +21,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
+| `BEAMTALK_IDE_DIR` | Folder of a built IDE that `beamtalk ide` starts; the `--ide-dir` flag takes priority (`crates/beamtalk-cli/src/commands/ide.rs`). |
 | `BEAMTALK_NO_BUILD_LOCK` | Set to a non-empty value other than `0` to skip the project build lock (`_build/.build.lock`), for filesystems without advisory-lock support; concurrent beamtalk processes in one project are then not serialised (`crates/beamtalk-cli/src/commands/dir_lock.rs`). |
 | `BEAMTALK_NODE_NAME` | Node name for the REPL; the `--node` flag takes priority. |
 | `BEAMTALK_PROPERTY_SEED` | Base seed of the property tests, `N` or `random` (`random` draws one and prints it first). Read once through `Env` by `beamtalk test`; the `--property-seed` flag takes priority (ADR 0163, `crates/beamtalk-cli/src/commands/test/property.rs`). |
@@ -40,9 +41,9 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_MCP_EVAL_TIMEOUT` | MCP server: timeout for `eval`, in seconds; default 30. The `evaluate` tool's `timeout_secs` overrides it per call. |
 | `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
 | `BEAMTALK_REPL_STARTUP_TIMEOUT_MS` | MCP client: how long to wait for a shared REPL to start, in milliseconds. |
-| `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. A workspace whose compiler can't start does not start and says why. |
+| `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. A workspace whose compiler can't start does not start and says why. `beamtalk release` with `include-compiler` packs the binary beside the running `beamtalk`, and the one named here only when there is none. |
 | `BEAMTALK_CLI_BIN` | Path of the `beamtalk` command a workspace runs to build changed dependencies. Every node the CLI starts with a compiler gets it set to the running `beamtalk`, or to the caller's own value if set; checked before the build directories and `PATH`. |
-| `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary (`beamtalk-exec`); checked before the build directories and `PATH` (`beamtalk_exec_port.erl`). Every node the CLI starts (`run`, `test`, REPL, workspace) gets it set to the helper beside the running `beamtalk`, or to the caller's own value if set (`beamtalk_process::erl::pin_exec_helper`, BT-6159), so an install never depends on `PATH` to find it. |
+| `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary (`beamtalk-exec`); checked before the build directories and `PATH`, but after the helper that a release holds itself (`beamtalk_exec_port.erl`, BT-7278). Every node the CLI starts (`run`, `test`, REPL, workspace) gets it set to the helper beside the running `beamtalk`, or to the caller's own value if set (`beamtalk_process::erl::pin_exec_helper`, BT-6159), so an install never depends on `PATH` to find it. `beamtalk release` ignores the variable and packs the helper beside the running `beamtalk`. |
 | `BEAMTALK_RUNTIME_DIR` | Explicit runtime directory; an invalid directory is a hard error (`crates/beamtalk-core/src/ffi_type_specs.rs`). |
 | `BENCH_TMP` | Benchmarks only (`benchmarks/edit-critical-section/`). Directory for the throwaway `HOME` the benchmark workspace uses; default `/tmp`. `run.sh` sets it to its output directory. |
 | `BEAMTALK_STUBS_DIR` | Overrides the sysroot-derived directory of distribution stubs; an invalid value only logs a warning. |
@@ -58,7 +59,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `GITHUB_ACTIONS` | Set by GitHub in every job. With it, `scripts/ci/eunit-isolation.escript` prints one `::error::` annotation per failed module of a node group, and `just test-runtime` streams its output instead of buffering it (BT-6084). |
 | `BEAMTALK_NEXTEST_ARCHIVE` | Path of a nextest archive for `scripts/ci/check-rust-partition.sh` to list instead of building the test binaries. `just run-check-rust-partition` sets it (BT-6089). |
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
-| `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. It applies to the runs that go through `rebar3 eunit` (`just test-runtime` on Windows, `just test-runtime-one-node`, `just test-runtime-paths`), which then also stream their output as it arrives; the node groups of `just test-runtime` on Linux and macOS do not use it. nightly.yml's Windows job sets it (BT-5865, BT-6048). |
+| `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. It applies to the runs that go through `rebar3 eunit` (`just test-runtime-one-node`, `just test-runtime-paths`), which then also stream their output as it arrives; the node groups of `just test-runtime` do not use it (BT-5865, BT-6048). |
 | `BEAMTALK_EUNIT_SUREFIRE_DIR` | Set, `runtime/rebar.config.script` makes `rebar3 eunit` also write a surefire XML per module into this directory. `just test-runtime` puts the reports of its node groups there too, and `just test-runtime-one-node --check-groups` uses it to compare the test cases of both runs (BT-6078, BT-6084). |
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
 | `BEAMTALK_SSH_COMMAND` | The local ssh program and its leading options for an `ssh://` address, split into words with POSIX-style quoting and no shell; its options come before Beamtalk's, so they win. Unset or blank: `ssh` from `PATH` (ADR 0165; `SSH_COMMAND_VAR`, `crates/beamtalk-process/src/ssh.rs`). |
@@ -74,7 +75,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
 | `BEAMTALK_CORE_SNAPSHOT_ONLY` | Opt-in for snapshot-only output (`crates/beamtalk-cli/src/commands/util.rs`). |
 | `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node (with its method kind: actor method, actor closure, class method, value type, REPL) every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
-| `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. |
+| `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. The LiveView front looks for `beamtalk-exec` and `beamtalk-mcp` beside it, too, when the agent is first used (`BtAttach.Agent.Installation`). `beamtalk ide` sets it to itself for the IDE it starts, unless it is set already. |
 | `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it and runs the bundled launcher (BT-5194). |
 | `BEAMTALK_BUILD_CHANNEL` | Distribution channel (`edge`, `nightly`) of a CI build; set by `edge.yml` and `nightly.yml`. |
 | `BEAMTALK_BUILD_COMMIT` | Commit being built when there is no `.git` directory; otherwise `git rev-parse` is used. |
@@ -130,7 +131,8 @@ Read by `config/runtime.exs` and the `bt_attach` application.
 | `BT_ATTACH_PORT_FILE` | File the front writes its chosen port to; the desktop broker reads the same name. |
 | `BT_IDE_ALLOW_UNAUTHENTICATED` | `1` lets a non-loopback bind boot without an auth gate; a warning is logged on every boot. |
 | `BT_IDE_DEV_AUTH` | `1`, `true` or `yes` enables development authentication. |
-| `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`) read by the desktop broker. |
+| `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`), read by the front and the desktop broker. |
+| `BT_IDE_AGENT` | `claude` switches the coding agent on, `off` switches it off; wins over `provider` in the `[agent]` table of `ide.toml`. Unset and with no such table, it is off. It stays off with OIDC and on a non-loopback bind (`BtAttach.Agent`). |
 | `BT_WORKSPACE_NODE` | Workspace node to attach to; default `beamtalk_workspace_spike@localhost`. |
 | `BT_WORKSPACE_COOKIE_FILE` | LiveView front: path of a file holding the workspace node's cookie (normally `~/.beamtalk/workspaces/<id>/cookie`, or a mounted secret). Preferred over `BT_WORKSPACE_COOKIE`. |
 | `BT_WORKSPACE_COOKIE` | LiveView front: the workspace node's cookie itself. Still accepted; the front moves it out of its OS environment when the application starts, so the processes it starts after that do not inherit it (ones started earlier, such as the release scripts, do). Prefer `BT_WORKSPACE_COOKIE_FILE`. |
@@ -182,7 +184,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `E2E_DEBUG` | Prints REPL protocol test output. |
 | `BUNIT_COVER` | When set, `beamtalk test` instruments the Beamtalk app ebins with `cover` for the BUnit run. |
 | `STDLIB_COVER` | When set, the stdlib test run is `cover`-instrumented. |
-| `EUNIT_ISOLATION_GROUPS` | Node-group count of `eunit-isolation.escript groups`; default the number of available logical processors. |
+| `EUNIT_ISOLATION_GROUPS` | Node-group count of `eunit-isolation.escript groups`; default the number of available logical processors, on Windows one fewer. |
 | `EUNIT_ISOLATION_JOBS` | Job count of `scripts/ci/eunit-isolation.escript`; default `min(4, available logical processors)`. |
 | `PHX_PLAYWRIGHT` | Selects the Playwright browser suite in LiveView tests. |
 | `PLAYWRIGHT_HEADLESS` | `false` runs the browser suite headed. |

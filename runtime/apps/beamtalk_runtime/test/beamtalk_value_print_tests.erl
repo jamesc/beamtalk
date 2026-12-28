@@ -151,6 +151,7 @@ stalled_scheduler_test_() ->
 stalled_run() ->
     %% Loaded first: the code server is held up too.
     {module, _} = code:ensure_loaded(beamtalk_value_print),
+    {module, _} = code:ensure_loaded(beamtalk_refactor_support),
     _ = process_flag(priority, high),
     Start = erlang:monotonic_time(millisecond),
     {_, Ref} = spawn_opt(fun() -> spin_until(Start + 1500) end, [monitor, {priority, high}]),

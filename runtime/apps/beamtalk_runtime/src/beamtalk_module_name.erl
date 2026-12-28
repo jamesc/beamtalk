@@ -60,7 +60,6 @@ to this heuristic only when a module isn't a registered class.
 """.
 
 -define(REPL_EVAL_PREFIX, "beamtalk_repl_eval_").
--define(INSPECTOR_EVAL_PREFIX, "beamtalk_inspector_eval_").
 
 -export([
     camel_to_snake/1,
@@ -73,7 +72,7 @@ to this heuristic only when a module isn't a registered class.
     package_of/1,
     snake_to_class/1,
     repl_eval_module/1,
-    inspector_eval_module/1,
+    repl_eval_index/1,
     is_compiled_beamtalk_module/1
 ]).
 
@@ -288,35 +287,42 @@ package_of(Module) when is_atom(Module) ->
 %%====================================================================
 %% Per-evaluation modules (REPL, inspector) and compiled-code detection
 %%
-%% The single source of truth for these names: `beamtalk_repl_eval` builds
-%% them here, and `beamtalk_erlang_proxy` recognises Beamtalk code with
+%% The single source of truth for these names: `beamtalk_eval_module_pool`
+%% builds them here, and `beamtalk_erlang_proxy` recognises Beamtalk code with
 %% `is_compiled_beamtalk_module/1` (BT-4055).
 %%====================================================================
 
--doc "Module name for the `N`th REPL evaluation (`beamtalk_repl_eval_<N>`).".
+-doc """
+The module name `beamtalk_repl_eval_<N>`. `beamtalk_eval_module_pool` says which
+evaluation gets which `N`, and uses them again, so that the atoms stay bounded.
+""".
 -spec repl_eval_module(non_neg_integer()) -> atom().
 repl_eval_module(N) when is_integer(N), N >= 0 ->
-    % elp:fixme W0023 intentional atom creation, one per evaluation
+    % elp:fixme W0023 intentional atom creation, bounded by beamtalk_eval_module_pool
     list_to_atom(?REPL_EVAL_PREFIX ++ integer_to_list(N)).
 
--doc "Module name for an inspector evaluation (`beamtalk_inspector_eval_<N>`).".
--spec inspector_eval_module(non_neg_integer()) -> atom().
-inspector_eval_module(N) when is_integer(N), N >= 0 ->
-    % elp:fixme W0023 intentional atom creation, one recycled atom per process
-    list_to_atom(?INSPECTOR_EVAL_PREFIX ++ integer_to_list(N)).
+-doc "The `N` of a `repl_eval_module/1` name; `error` for any other module.".
+-spec repl_eval_index(atom()) -> {ok, non_neg_integer()} | error.
+repl_eval_index(Module) when is_atom(Module) ->
+    case atom_to_list(Module) of
+        ?REPL_EVAL_PREFIX ++ Rest ->
+            case is_digits(Rest) of
+                true -> {ok, list_to_integer(Rest)};
+                false -> error
+            end;
+        _ ->
+            error
+    end.
 
 -doc """
 Whether a module was emitted by the Beamtalk compiler: a class module
-(`bt@…`) or a REPL/inspector evaluation module (`repl_eval_module/1`,
-`inspector_eval_module/1`).
+(`bt@…`) or the module of an evaluation (`repl_eval_module/1`).
 """.
 -spec is_compiled_beamtalk_module(atom()) -> boolean().
 is_compiled_beamtalk_module(Module) when is_atom(Module) ->
     case atom_to_list(Module) of
         "bt@" ++ _ -> true;
-        ?REPL_EVAL_PREFIX ++ Rest -> is_digits(Rest);
-        ?INSPECTOR_EVAL_PREFIX ++ Rest -> is_digits(Rest);
-        _ -> false
+        _ -> repl_eval_index(Module) =/= error
     end.
 
 is_digits([_ | _] = Str) -> lists:all(fun(C) -> C >= $0 andalso C =< $9 end, Str);

@@ -42,7 +42,7 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 42] = [
+pub const READ_ONLY_OPS: [&str; 47] = [
     "complete",
     "hover",
     "diagnostics",
@@ -50,6 +50,11 @@ pub const READ_ONLY_OPS: [&str; 42] = [
     "show-codegen",
     "erlang-help",
     "erlang-complete",
+    "help",
+    "packages",
+    "package-classes",
+    "precheck-method",
+    "recheck-image",
     "list-tests",
     "changes",
     "info",
@@ -496,6 +501,31 @@ impl RequestBuilder {
         req
     }
 
+    /// Say which version of the method an edit started from (`base_version`,
+    /// ADR 0169): the save is refused as `stale_edit` when another one runs.
+    #[must_use]
+    pub fn from_version(mut req: serde_json::Value, version: &str) -> serde_json::Value {
+        req["base_version"] = version.into();
+        req
+    }
+
+    /// Build a `browse-method-source` request: one method's source and the
+    /// `version` that [`from_version`](Self::from_version) takes.
+    #[must_use]
+    pub fn browse_method_source(
+        class: &str,
+        selector: &str,
+        class_side: bool,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "op": "browse-method-source",
+            "id": next_msg_id(),
+            "class": class,
+            "side": if class_side { "class" } else { "instance" },
+            "selector": selector
+        })
+    }
+
     /// [`save_class`](Self::save_class), recorded in the `ChangeLog` as
     /// `author`.
     #[must_use]
@@ -737,6 +767,91 @@ impl RequestBuilder {
             req["function"] = serde_json::Value::String(func.to_owned());
         }
         req
+    }
+
+    // --- What a Beamtalk message answers, without evaluating it (BT-7274) ---
+
+    /// Build a `help` request for a Beamtalk class, or one `selector` of it.
+    #[must_use]
+    pub fn class_help(class: &str, selector: Option<&str>) -> serde_json::Value {
+        Self::help("class", class, selector)
+    }
+
+    /// Build a `help` request for an Erlang module, or one function of it.
+    #[must_use]
+    pub fn module_help(module: &str, function: Option<&str>) -> serde_json::Value {
+        Self::help("module", module, function)
+    }
+
+    fn help(subject: &str, name: &str, selector: Option<&str>) -> serde_json::Value {
+        let mut req = serde_json::json!({"op": "help", "id": next_msg_id(), subject: name});
+        if let Some(selector) = selector {
+            req["selector"] = selector.into();
+        }
+        req
+    }
+
+    /// Build a `packages` request: every loaded package with its details.
+    #[must_use]
+    pub fn packages() -> serde_json::Value {
+        Self::no_param("packages")
+    }
+
+    /// Build a `package-classes` request.
+    #[must_use]
+    pub fn package_classes(package: &str) -> serde_json::Value {
+        serde_json::json!({"op": "package-classes", "id": next_msg_id(), "package": package})
+    }
+
+    /// Build a `precheck-method` request: what an edit would make stale.
+    #[must_use]
+    pub fn precheck_method(class: &str, selector: &str, source: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "precheck-method",
+            "id": next_msg_id(),
+            "class": class,
+            "selector": selector,
+            "source": source
+        })
+    }
+
+    /// Build a `recheck-image` request.
+    #[must_use]
+    pub fn recheck_image() -> serde_json::Value {
+        Self::no_param("recheck-image")
+    }
+
+    /// Build a `try-method` request, recorded as `author`: install a method
+    /// that `flush` never writes.
+    #[must_use]
+    pub fn try_method_by(
+        class: &str,
+        selector: &str,
+        source: &str,
+        author: Author<'_>,
+    ) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "try-method",
+                "id": next_msg_id(),
+                "class": class,
+                "selector": selector,
+                "source": source
+            }),
+            author,
+        )
+    }
+
+    /// Build a `reload-class` request.
+    #[must_use]
+    pub fn reload_class(class: &str) -> serde_json::Value {
+        serde_json::json!({"op": "reload-class", "id": next_msg_id(), "class": class})
+    }
+
+    /// Build a `load-path` request: load a `.bt` file or a directory.
+    #[must_use]
+    pub fn load_path(path: &str) -> serde_json::Value {
+        serde_json::json!({"op": "load-path", "id": next_msg_id(), "path": path})
     }
 
     // --- Server / discovery operations ---
@@ -1232,6 +1347,16 @@ mod tests {
     }
 
     #[test]
+    fn from_version_names_the_version_an_edit_started_from() {
+        let req = RequestBuilder::from_version(RequestBuilder::save_method("C", "s", "1"), "v1");
+        assert_eq!(req["base_version"], "v1");
+        assert_eq!(
+            RequestBuilder::browse_method_source("C", "s", false)["side"],
+            "instance"
+        );
+    }
+
+    #[test]
     fn save_method_sends_values_not_source() {
         let body = "\"he said {x}\" \\ ^1";
         let req = RequestBuilder::save_method("Counter", "at:put:", body);
@@ -1686,6 +1811,7 @@ mod tests {
     /// optional argument supplied, so each param name the client can send is
     /// exercised. Add a new constructor here; the test below fails if its op or
     /// a param name is not in the server's op table.
+    #[allow(clippy::too_many_lines)] // one line per builder
     fn every_builder_request() -> Vec<serde_json::Value> {
         let args = vec!["a".to_string()];
         let agent = Author {
@@ -1718,7 +1844,20 @@ mod tests {
             RequestBuilder::interrupt_eval("s", "msg-1"),
             RequestBuilder::interrupt_target("msg-1"),
             RequestBuilder::unload("m"),
-            RequestBuilder::save_method("C", "s", "1"),
+            RequestBuilder::from_version(
+                RequestBuilder::on_class_side(RequestBuilder::save_method("C", "s", "1")),
+                "v",
+            ),
+            RequestBuilder::browse_method_source("C", "s", true),
+            RequestBuilder::class_help("C", None),
+            RequestBuilder::module_help("lists", Some("map")),
+            RequestBuilder::packages(),
+            RequestBuilder::package_classes("p"),
+            RequestBuilder::precheck_method("C", "s", "1"),
+            RequestBuilder::recheck_image(),
+            RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
+            RequestBuilder::reload_class("C"),
+            RequestBuilder::load_path("src/c.bt"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),
             RequestBuilder::save_method_by("C", "s", "1", agent),
             RequestBuilder::save_class_by("Object subclass: C", "src/c.bt", agent),
@@ -1887,7 +2026,7 @@ mod tests {
         let impl_start = src.find("impl RequestBuilder {").expect("impl block");
         let impl_end = src.find("#[cfg(test)]").expect("test module");
         // Builders that only decorate another request are not constructors.
-        let decorators = ["with_package_name", "on_class_side"];
+        let decorators = ["with_package_name", "on_class_side", "from_version"];
         let constructors: BTreeSet<&str> = src[impl_start..impl_end]
             .lines()
             .filter_map(|l| l.trim_start().strip_prefix("pub fn "))

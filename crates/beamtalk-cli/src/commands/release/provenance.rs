@@ -14,6 +14,7 @@ use miette::{Context, IntoDiagnostic, Result};
 use serde::Serialize;
 
 use super::closure::AppClosure;
+use crate::commands::util::to_forward_slash;
 
 /// One `apps` entry in `beamtalk-provenance.json`.
 #[derive(Debug, Serialize)]
@@ -46,6 +47,9 @@ struct Provenance {
     erts_version: String,
     platform: String,
     built_at: String,
+    /// The helper that starts programs, relative to the release directory
+    /// (BT-7278). Its directory names its platform.
+    exec_helper: String,
     apps: Vec<ProvenanceApp>,
 }
 
@@ -72,6 +76,7 @@ pub fn write_provenance_json(
     include_erts: bool,
     erts_version: &str,
     platform: &str,
+    exec_helper: &Utf8Path,
     closure: &AppClosure,
 ) -> Result<Utf8PathBuf> {
     let build_major = super::super::build_stamp::otp_build_major(otp_release).ok_or_else(|| {
@@ -104,6 +109,7 @@ pub fn write_provenance_json(
         erts_version: erts_version.to_string(),
         platform: platform.to_string(),
         built_at: super::super::build_stamp::format_rfc3339_utc(std::time::SystemTime::now()),
+        exec_helper: to_forward_slash(exec_helper.as_str()),
         apps,
     };
 
@@ -123,6 +129,16 @@ pub fn write_provenance_json(
 /// (`"linux"`, `"x86_64"`) verbatim.
 pub fn current_platform() -> String {
     format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The name of `platform` ([`current_platform`]) as a directory:
+/// `linux-x86_64`, or `linux-x86_64-musl` for a helper built for musl, as glibc
+/// ones do not start on Alpine. `beamtalk_exec_port:platform/2` makes the same names from
+/// what Erlang knows about the machine; the fixture
+/// `exec_platform_conformance.json` holds both to it.
+pub fn platform_dir(platform: &str, musl: bool) -> String {
+    let suffix = if musl { "-musl" } else { "" };
+    format!("{}{suffix}", platform.replace('/', "-"))
 }
 
 #[cfg(test)]
@@ -159,6 +175,7 @@ mod tests {
             true,
             "16.0.2",
             "linux/x86_64",
+            Utf8Path::new("lib/beamtalk_stdlib-0.4.0/priv/exec/linux-x86_64/beamtalk-exec"),
             &closure(),
         )
         .unwrap();
@@ -174,6 +191,10 @@ mod tests {
         assert_eq!(parsed["include_erts"], true);
         assert_eq!(parsed["erts_version"], "16.0.2");
         assert_eq!(parsed["platform"], "linux/x86_64");
+        assert_eq!(
+            parsed["exec_helper"],
+            "lib/beamtalk_stdlib-0.4.0/priv/exec/linux-x86_64/beamtalk-exec"
+        );
         assert_eq!(parsed["apps"][0]["name"], "orders");
         assert_eq!(parsed["apps"][0]["vsn"], "1.4.0");
     }
@@ -193,6 +214,7 @@ mod tests {
             false,
             "15.0.1",
             "linux/x86_64",
+            Utf8Path::new("lib/beamtalk_stdlib-0.4.0/priv/exec/linux-x86_64/beamtalk-exec"),
             &closure(),
         )
         .unwrap();
@@ -215,10 +237,28 @@ mod tests {
             true,
             "16.0.2",
             "linux/x86_64",
+            Utf8Path::new("lib/beamtalk_stdlib-0.4.0/priv/exec/linux-x86_64/beamtalk-exec"),
             &closure(),
         )
         .unwrap_err();
         assert!(err.to_string().contains("otp_release"), "{err}");
+    }
+
+    /// Erlang must look where the release puts the helper (BT-7278).
+    #[test]
+    fn platform_dir_matches_the_shared_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_runtime/test/fixtures/exec_platform_conformance.json",
+        );
+        let fixture: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let platform = case["platform"].as_str().unwrap();
+            let musl = case["musl"].as_bool().unwrap_or(false);
+            assert_eq!(platform_dir(platform, musl), case["dir"].as_str().unwrap());
+        }
     }
 
     #[test]

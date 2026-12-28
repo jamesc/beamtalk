@@ -10,9 +10,8 @@ EUnit progress listener (BT-5865): names the module, fixture and test that
 an EUnit run is stuck in.
 
 A hanging test used to show nothing: rebar3's reporter prints a dot per
-passing test, and the Windows `test-runtime` recipe held all output until
-rebar3 exited, so a job cancelled at its timeout logged no hint of where it
-hung. This listener prints:
+passing test, and `just_recipes.py` holds all output until rebar3 exits, so a
+job cancelled at its timeout logged no hint of where it hung. This listener prints:
 
 - a line when each test module starts and ends, with its duration, and
 - once a test has run past the stall threshold, or nothing has started or
@@ -20,9 +19,8 @@ hung. This listener prints:
   after, the open stack from the module down to the stuck test or fixture.
 
 `rebar.config.script` adds it to the test profile's `eunit_opts`, beside
-rebar3's own reporter, only when `BEAMTALK_EUNIT_PROGRESS` is set (nightly.yml's
-Windows job sets it for `test-runtime`), so other runs print as before. The
-stall threshold in seconds is `BEAMTALK_EUNIT_PROGRESS_STALL_S` (default
+rebar3's own reporter, only when `BEAMTALK_EUNIT_PROGRESS` is set (by hand, to
+find a test that hangs), so other runs print as before. The stall threshold in seconds is `BEAMTALK_EUNIT_PROGRESS_STALL_S` (default
 60). Like `eunit_tty`, it writes test-run console output, not log events,
 so it uses `io:format/3` to `user`, which a test that redirects its group
 leader does not swallow.

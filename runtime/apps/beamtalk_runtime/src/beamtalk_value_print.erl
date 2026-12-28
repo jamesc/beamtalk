@@ -283,12 +283,13 @@ run_bounded(Fun, Timeout) ->
     %% actor's `handleInfo:` would get it (BT-6809).
     Alias = erlang:alias(),
     Deadline = erlang:monotonic_time(millisecond) + Timeout,
+    Work = beamtalk_refactor_support:keep_save_mark(Fun),
     %% The watchdog is spawned first and itself spawns the worker, so there is
     %% no instant at which a live worker has no watchdog: if the caller dies at
     %% any point, the watchdog (monitoring it from its first action; a monitor
     %% on an already dead process fires at once) kills the worker.
     Result =
-        try spawn(fun() -> watchdog(Caller, Alias, Fun, Deadline, Timeout) end) of
+        try spawn(fun() -> watchdog(Caller, Alias, Work, Deadline, Timeout) end) of
             Watchdog ->
                 receive
                     {Alias, worker, Worker} ->

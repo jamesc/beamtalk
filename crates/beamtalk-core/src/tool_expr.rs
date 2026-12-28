@@ -1,24 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Beamtalk expression synthesis shared by the MCP and LSP tooling surfaces.
+//! Beamtalk expression synthesis for the LSP tooling surface.
 //!
 //! **DDD Context:** Language Service — Tooling Surface Parity
 //!
-//! What is left here still has callers that build a Beamtalk expression and
-//! submit it through the workspace's `evaluate` REPL op (ADR 0082 "Rationale:
-//! why no new REPL ops"): `beamtalk-mcp`'s `precheck_method` tool and
-//! `beamtalk-lsp`'s `beamtalk.precheckMethod` command.
+//! What is left here still has a caller that builds a Beamtalk expression and
+//! submits it through the workspace's `evaluate` REPL op (ADR 0082 "Rationale:
+//! why no new REPL ops"): `beamtalk-lsp`'s `beamtalk.precheckMethod` command.
 //! Every other editing surface sends a structured operation with its names as
 //! params instead: `save-method`/`save-class` (BT-5203), `flush` (BT-5204) and
 //! `remove-method`/`remove-class`/`rename-class`/`rename-method` (BT-5728;
-//! the CLI REPL and LSP callers moved in BT-5802). A builder whose last caller
+//! the CLI REPL and LSP callers moved in BT-5802); `beamtalk-mcp`'s
+//! `precheck_method` tool sends `precheck-method` (BT-7274). A builder whose last caller
 //! moves to an operation is deleted, not kept.
-//!
-//! Per `docs/development/architecture-principles.md` § Duplication & the
-//! Shared-Leaf-Module Pattern: `beamtalk-mcp` and `beamtalk-lsp` both depend
-//! on `beamtalk-core`, so a builder both need has a single home here, below
-//! both crates; the unit tests below are this module's conformance suite.
 //!
 //! # Caller responsibility: `class` and `selector` are not validated here
 //!
@@ -30,15 +25,14 @@
 //! `Counter` must appear as a real identifier, not a quoted string. Passing
 //! attacker-controlled or otherwise unvalidated text through as `class` or
 //! `selector` lets it inject arbitrary Beamtalk source into the expression
-//! that gets evaluated. Both current callers (`beamtalk-mcp`'s tool handlers
-//! and `beamtalk-lsp`'s `validate_class_name`/`validate_selector`) validate
-//! these arguments before calling in here — any new caller must do the same.
+//! that gets evaluated. The caller, `beamtalk-lsp`, validates both arguments
+//! (`validate_class_name`/`validate_selector`) before calling in here; any new
+//! caller must do the same.
 
 use crate::unparse::escape_string_literal;
 
-/// Build the Beamtalk expression for the `precheck_method` MCP tool / LSP
-/// `beamtalk.precheckMethod` command — the pre-save advisory precheck (ADR
-/// 0105 Phase 3). Selector is the bare form (no leading `#`).
+/// Build the Beamtalk expression for the LSP `beamtalk.precheckMethod`
+/// command — the pre-save advisory precheck (ADR 0105 Phase 3). Selector is the bare form (no leading `#`).
 /// Nothing installs; `Behaviour>>precheckCompile:source:` is read-only.
 ///
 /// `class` and `selector` are interpolated unescaped — see the module docs'

@@ -95,6 +95,20 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
+  @doc """
+  The agent someone asked for (ADR 0169 Decision 2): `BT_IDE_AGENT`, else
+  `[agent]` / `provider` in `ide.toml`, else `nil`. Only the setting:
+  `BtAttach.Agent.status/0` decides whether it takes effect. A file that can't be
+  read asks for nothing here; `load/1` reports it.
+  """
+  @spec agent(String.t()) :: String.t() | nil
+  def agent(path \\ default_path()) do
+    table =
+      with {:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{})
+
+    lookup("provider", "BT_IDE_AGENT", table)
+  end
+
   # ── resolution ──────────────────────────────────────────────────────────────
 
   # OIDC is requested if a file `[oidc]` table exists, or any BT_OIDC_* env is set.

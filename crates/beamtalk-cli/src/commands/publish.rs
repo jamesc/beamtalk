@@ -931,7 +931,7 @@ mod tests {
         run_git(index_seed.path(), &["push", "origin", "HEAD:main"]);
         run_git(
             index_bare.path(),
-            &["symbolic-ref", "HEAD", "refs/heads/main"],
+            &["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"],
         );
 
         // The library's working clone.
@@ -1552,7 +1552,7 @@ mod tests {
             &hook,
             format!(
                 "#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH\n\
-                 git -C '{}' update-ref refs/heads/main refs/heads/incoming\n\
+                 git --git-dir='{}' update-ref refs/heads/main refs/heads/incoming\n\
                  git -C '{index}' pull --quiet --ff-only\n",
                 fixture.index_bare.path().display(),
             ),

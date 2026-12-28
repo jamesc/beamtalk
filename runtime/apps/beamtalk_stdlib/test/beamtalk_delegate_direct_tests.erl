@@ -85,6 +85,10 @@ rows() ->
             ]},
         {'bt@stdlib@system', class_maxOpenFiles, beamtalk_system, maxOpenFiles, 'System',
             maxOpenFiles, class, [[]]},
+        {'bt@stdlib@system', class_processorCount, beamtalk_system, processorCount, 'System',
+            processorCount, class, [[]]},
+        {'bt@stdlib@system', 'class_findExecutable:', beamtalk_system, findExecutable, 'System',
+            'findExecutable:', class, [[<<"erl">>], [<<"no_such_program_bt7267">>], [42], [Tagged]]},
         {'bt@stdlib@system', class_hostname, beamtalk_system, hostname, 'System', hostname, class, [
                 []
             ]},
@@ -133,7 +137,10 @@ exempt() ->
             {'bt@stdlib@date_time', class_monotonicNow},
             {'bt@stdlib@random', class_next},
             {'bt@stdlib@random', 'class_nextInteger:'},
+            {'bt@stdlib@random', 'class_secureBytes:'},
+            {'bt@stdlib@system', class_memory},
             {'bt@stdlib@system', class_pid},
+            {'bt@stdlib@system', class_processCount},
             {'bt@stdlib@system', class_uniqueId},
             {'bt@stdlib@time', class_monotonic},
             {'bt@stdlib@time', class_nowMs},

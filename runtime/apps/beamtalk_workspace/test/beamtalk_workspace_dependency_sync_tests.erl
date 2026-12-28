@@ -53,6 +53,7 @@ dependency_sync_test_() ->
             with(fun a_protocol_that_moved_leaves_the_others_registered/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
+            with(fun an_unchanged_module_costs_one_file_operation/1),
             with(fun an_unchanged_project_runs_no_build/1),
             with(fun a_failed_build_loads_nothing/1),
             with(fun a_build_overtaken_by_changes_is_not_loaded/1),
@@ -304,6 +305,34 @@ unchanged_code_is_left_alone(Dir) ->
         ?assertEqual(<<"Reloaded 0 of 0 files">>, maps:get(summary, Result))
     end),
     ?assertEqual([], Loads).
+
+%% BT-7291. A project can have more modules in its dependencies than files of its own.
+an_unchanged_module_costs_one_file_operation(Dir) ->
+    Modules = [bt7291_dep_1, bt7291_dep_2, bt7291_dep_3],
+    Ebin = filename:join([Dir, "_build", "dev", "native", "ebin"]),
+    [write_module(Ebin, version_source(M, 1)) || M <- Modules],
+    {ok, #{dependencies := [A, B]} = State} = answer(true),
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, State#{dependencies := [A#{native_modules := [atom_to_binary(M) || M <- Modules]}, B]}}
+    end),
+    try
+        ?assertMatch({ok, #{dependencies := [<<"bt6888_a">>]}}, sync(Dir)),
+        {Result, Ops} = beamtalk_test_trace:file_operations(fun() -> sync(Dir) end),
+        ?assertMatch({ok, #{dependencies := []}}, Result),
+        ?assertEqual(
+            %% Files as new as these are read too, since they can change without another time.
+            [{read_info, atom_to_list(M) ++ ".beam", raw} || M <- Modules],
+            lists:sort([
+                {Op, filename:basename(Path), Way}
+             || {Op, Path, Way} <- Ops,
+                Path =/= undefined,
+                Op =/= read_file,
+                string:find(Path, "bt7291_dep_") =/= nomatch
+            ])
+        )
+    after
+        [beamtalk_test_module:unload(M) || M <- Modules]
+    end.
 
 a_rewritten_file_with_the_same_code_is_no_change(Dir) ->
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 1),
@@ -1019,10 +1048,12 @@ compiled() ->
 
 a_native_file_that_failed_is_compiled_again(Dir) ->
     ok = with_workspace(Dir),
-    %% The first sync writes the class header, for which it compiles every native file.
-    {ok, _} = sync(Dir),
+    %% The first sync with a native file writes the class header, for which it compiles
+    %% every native file.
     File = filename:join([Dir, "native", "bt6888_app_native.erl"]),
     ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, "-module(bt6888_app_native).\n"),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
     ok = file:write_file(File, "-module(bt6888_app_native).\nbroken(\n"),
     %% As after a sync that compiled the file.
     ok = beamtalk_workspace_meta:set_file_mtime(
