@@ -619,11 +619,11 @@ launcher_project_path() ->
         _ -> undefined
     end.
 
--type definition() :: binary() | {protocol, binary()}.
-%% The compile options of one load.
-%% The kind of the error of a file that is left out for a new class that can't be loaded.
+%% The kind of the error of a file that is left out for a new class or protocol that can't be loaded.
 -define(NEEDS_MISSING, <<"needs_missing">>).
 
+-type definition() :: binary() | {protocol, binary()}.
+%% The compile options of one load.
 -type project_batch() :: #{
     project_batch := binary(),
     batch_failed := [binary()],
@@ -698,9 +698,10 @@ with_needs_here(Infos) ->
 
 %% The order in which the files are loaded. Between two loads the actors run, those of a changed
 %% class with its new code. So what is new comes first: nothing runs it yet, and what needs it finds
-%% it (BT-7303). Files with new and with loaded classes are next, and then the others. `Sorted`
-%% decides within each of these. A superclass, and a protocol that is used, are always before
-%% the class, so such a one can come sooner although it is a changed one.
+%% it (BT-7303). A superclass, and a protocol that is used, are always before the class. So the new
+%% ones that need a changed one are next, each right after that. One that needs another new one,
+%% itself or because of the changed class above it, comes after that, unless they need each other.
+%% The rest is last. Otherwise `Sorted` decides.
 -spec load_plan([string()], [bt_file_info()]) -> [load_step()].
 load_plan(Sorted, Infos) ->
     {Files, _Here} = with_needs_here(Infos),
@@ -722,24 +723,35 @@ load_plan(Sorted, Infos) ->
             New <- [[D || D <- Defined, not is_loaded(D)]]
         },
     InOrder = [maps:get(Path, Steps) || Path <- Sorted],
-    AllNew = [Path || #{path := Path, replaces := false} <- InOrder],
-    SomeNew = [Path || #{path := Path, new := [_ | _]} <- InOrder],
-    WithNeeds = fun(Paths) -> lists:foldl(add_needed(NeededBy), #{}, Paths) end,
-    IsNew = maps:from_keys(AllNew, true),
-    NewAlone = [
-        Path
-     || Path <- AllNew,
-        lists:all(fun(P) -> is_map_key(P, IsNew) end, maps:keys(WithNeeds([Path])))
-    ],
+    IsNew = #{Path => true || #{path := Path, replaces := false} <- InOrder},
+    WithNeeds = fun(Path) -> (add_needed(NeededBy))(Path, #{}) end,
+    IsAlone = fun(Path) ->
+        lists:all(fun(P) -> is_map_key(P, IsNew) end, maps:keys(WithNeeds(Path)))
+    end,
+    {NewAlone, WithNew} = lists:partition(
+        IsAlone, [Path || #{path := Path, new := [_ | _]} <- InOrder]
+    ),
+    NewIn = #{Name => Path || #{path := Path, new := New} <- InOrder, Name <- New},
+    AllNeeded =
+        #{
+            Path => maps:get(Path, NeededBy) ++
+                [maps:get(Name, NewIn) || Name <- Refers, is_map_key(Name, NewIn)]
+         || #{path := Path, refers := Refers} <- InOrder
+        },
+    %% What a file needs has fewer needs than the file itself, unless they need each other.
+    ByNeeds = lists:keysort(1, [
+        {map_size((add_needed(AllNeeded))(Path, #{})), Path}
+     || Path <- WithNew
+    ]),
     Ordered = lists:foldl(
-        fun(Paths, Before) ->
-            Now = WithNeeds(Paths),
+        fun(Path, Before) ->
+            Now = WithNeeds(Path),
             Before ++ [P || P <- Sorted, is_map_key(P, Now), not lists:member(P, Before)]
         end,
-        [],
-        [NewAlone, AllNew, SomeNew, Sorted]
+        NewAlone,
+        [Path || {_, Path} <- ByNeeds]
     ),
-    [maps:get(Path, Steps) || Path <- Ordered].
+    [maps:get(Path, Steps) || Path <- Ordered ++ (Sorted -- Ordered)].
 
 %% Adds a file to a set of files, with all that it needs.
 -spec add_needed(#{string() => [string()]}) -> fun((string(), Set) -> Set) when
@@ -902,7 +914,7 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
 
 %% Say in the first error of a file that the old version of its class stays loaded, when another file
 %% that was loaded names the class: that file was checked against the version with the error. A file
-%% that was left out has nothing to fix, and its error says that it stays as it was.
+%% that was left out has nothing to fix.
 -spec name_old_versions(
     [map()], [bt_file_info()], #{string() => string()}
 ) -> [map()].
@@ -915,12 +927,11 @@ name_old_versions(Errors, Infos, LiveSources) ->
         {Needs, batch_source(Path, LiveSources)}
      || #{path := Path, needs := Needs} <- Infos, not lists:member(Path, Failed)
     ],
-    ToFix = [PathOf(E) || #{<<"kind">> := Kind} = E <- Errors, Kind =/= ?NEEDS_MISSING],
     Old =
         #{
             Path => Names
          || #{path := Path, defined := Defined} <- Infos,
-            lists:member(Path, ToFix),
+            lists:member(Path, Failed),
             Names <- [
                 [N || N <- Defined, is_binary(N), is_file_class(N), is_named_in(N, Loaded)]
             ],
@@ -944,6 +955,14 @@ is_file_class(Name) ->
     beamtalk_repl_loader_changelog_entries:class_source_file(Name) =/= nil.
 
 -spec name_old_version(map(), [binary()]) -> map().
+name_old_version(#{<<"message">> := Message, <<"kind">> := ?NEEDS_MISSING} = Error, Names) ->
+    Error#{
+        <<"message">> := iolist_to_binary([
+            Message,
+            "\nThe other files were checked against the new version of ",
+            lists:join(" and ", Names)
+        ])
+    };
 name_old_version(#{<<"message">> := Message} = Error, Names) ->
     Error#{
         <<"message">> := iolist_to_binary([

@@ -32,6 +32,7 @@ interfaces_test_() ->
         fun a_running_actor_finds_a_new_class/1,
         fun new_and_changed_need_each_other/1,
         fun a_new_subclass_of_a_changed_class/1,
+        fun new_subclasses_of_changed_classes/1,
         fun a_new_class_with_an_error/1,
         fun a_new_protocol_with_an_error/1,
         fun a_new_subclass_with_an_error/1,
@@ -351,6 +352,28 @@ a_new_subclass_of_a_changed_class(Ctx) ->
     ?assertEqual({[], []}, sync(Ctx)),
     ok = until_ticked(Actor, 1000).
 
+%% Each changed class has a new subclass, and needs the new one of the next class. So it is loaded
+%% before its subclass, but after the next two. The order in which the file system lists them can't
+%% be right for all by chance.
+new_subclasses_of_changed_classes(Ctx) ->
+    Actor = start_ticking(Ctx),
+    New = fun(Name) -> [named(Ctx, Name), "New"] end,
+    With = fun(Name, Class) ->
+        write(Ctx, Name, Class),
+        write(Ctx, lists:flatten(New(Name)), [Name, " subclass: ", New(Name), "\n"])
+    end,
+    With("Aaa", ticking([New("Walk"), " size"])),
+    lists:foldl(
+        fun(Name, Size) ->
+            With(Name, ["Object subclass: ", Name, "\n  class size -> Integer => ", Size, "\n"]),
+            [New(Name), " size"]
+        end,
+        "1000",
+        ["Child", "Outcome", "Base", "Walk"]
+    ),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ok = until_ticked(Actor, 1000).
+
 %% `Aaa` needs `Zed` through another new class. What runs stays as it is, and the answer says why.
 a_new_class_with_an_error(Ctx) ->
     Actor = start_ticking(Ctx),
@@ -390,6 +413,7 @@ a_new_protocol_with_an_error(Ctx) ->
      || #{<<"path">> := Path, <<"message">> := M} <- Errors, contains(Path, named(Ctx, "Aaa"))
     ],
     ?assert(contains(Held, ["needs ", named(Ctx, "Zed")]), Held),
+    ?assert(contains(Held, ["against the new version of ", named(Ctx, "Aaa")]), Held),
     ?assertNot(contains(Held, "The old version"), Held),
     Ticks = ticks(Actor),
     ok = until_ticked(Actor, Ticks + 2),
