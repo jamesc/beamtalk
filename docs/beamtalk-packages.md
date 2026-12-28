@@ -969,7 +969,7 @@ Reloaded 3 of 3 files; dependencies reloaded: json, http
 - Classes and `native/` modules that a dependency no longer has are removed. A class that cannot be (it is supervised, say) stays, with a warning.
 - The project's own files are compiled again, since they can contain code of the dependency (the methods of a protocol they use). Edits of a class or protocol that you have not flushed stay.
 - A live edit of a protocol of the *dependency* reaches the classes of your project, but not the dependency's own classes that use it: the workspace does not compile those. The edit warns and names them.
-- Your live edits of a protocol of the *dependency* stay until its code changes. The new version then replaces them: they are no pending changes any more, and the sync's warning names the files that hold their text.
+- Your live edits of a class or protocol of the *dependency* stay until its code changes. The new version then replaces them: they are no pending changes any more, and the sync's warning names the files that hold their text.
 - It is all or nothing. If a dependency cannot be fetched, built or loaded, nothing is loaded, of the project neither; the old code goes on and the error names the dependency. Every sync reports it until it is fixed.
 - A project that did not change is synced without a build and without the network.
 - The workspace does not have every variable of your terminal, for example `SSH_AUTH_SOCK`. If a fetch needs one, run `beamtalk deps build` in the terminal, then sync.
@@ -985,6 +985,31 @@ rebar3 packages (`[native.dependencies]`) are updated too, with less help, since
 - A package that is no longer a dependency goes on running until the workspace stops.
 
 A release has no `:sync`; it takes new code, dependencies included, by [upgrade and restart](ADR/0125-otp-releases-and-upgrade-compatibility.md).
+
+### Changing a Class of a Dependency
+
+A method of a dependency's class can be changed in the running workspace, as one of your own classes can: with `>>` at the prompt, `compile:source:`, MCP `save_method` or the IDE. It makes no difference whether the dependency comes from the registry, git or a path.
+
+```text
+> Parser >> depth => 64
+"Parser>>depth"
+> (Workspace changes activeEntries) first flushable
+false
+```
+
+- The change is in memory only. `Workspace flush`, autoflush and the IDE's *Save* leave it out, and no file of the dependency is written, neither below `_build/deps` nor in the directory of a path dependency. To keep it, change the dependency itself.
+- It can be undone, as any other change.
+- It is gone after a restart, and when a sync loads a new version of any of the dependency's code. The files count then, and the sync says so:
+
+```text
+> :sync
+Reloaded 3 of 3 files; dependencies reloaded: json
+warning: A new version of a dependency replaced your edits of Parser in this workspace. ...
+```
+
+- If that sync fails, the old code goes on, with your change.
+- The change is made to the source that the running code was built from, which the build keeps inside the compiled file. A dependency that was compiled without it, by an older `beamtalk`, answers "Class source not available"; the next build compiles it again.
+- Classes of the dependency that inherit from the changed class, or use a changed protocol, are not compiled again.
 
 ## Complete Example
 

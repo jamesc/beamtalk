@@ -1031,7 +1031,7 @@ Actor(InlineCounter, 0.520.0)
 10
 ```
 
-This is a live edit, not a way to extend a class from another file. A stdlib class is read-only in the workspace, and a class with no stored source (a dependency class, or one made with `ClassBuilder`) fails with "Class source not available". In a `.bt` file, `Foo >> sel => ...` is valid only in the file that defines `Foo`, where it is folded into the class. In any other file it is a compile error, reported by `build`, `check`, `lint`, MCP `lint`, the LSP and `Workspace load:` (ADR 0152).
+This is a live edit, not a way to extend a class from another file. It works for a class of your project and for a class of a [dependency](beamtalk-packages.md#changing-a-class-of-a-dependency), whose change is never written to a file. A stdlib class is read-only in the workspace, and a class whose source is not known (one made with `ClassBuilder`) fails with "Class source not available". In a `.bt` file, `Foo >> sel => ...` is valid only in the file that defines `Foo`, where it is folded into the class. In any other file it is a compile error, reported by `build`, `check`, `lint`, MCP `lint`, the LSP and `Workspace load:` (ADR 0152).
 
 ### Hot Reload
 

@@ -38,20 +38,43 @@ use super::provenance::{current_platform, platform_dir};
 /// join under it, not `canonicalize`d, so they stay a literal string prefix
 /// match for the `RELEASE_DIR` variable `write_rel_and_boot_script` derives
 /// from that same `release_dir` via the same, non-canonicalizing join.
-pub fn stage_apps(release_dir: &Utf8Path, closure: &AppClosure) -> Result<Vec<Utf8PathBuf>> {
+///
+/// `keep_sources`: whether the beams keep the source that a changed method is
+/// compiled with. Only a release with the compiler can use it.
+pub fn stage_apps(
+    release_dir: &Utf8Path,
+    closure: &AppClosure,
+    keep_sources: bool,
+) -> Result<Vec<Utf8PathBuf>> {
     let lib_dir = release_dir.join("lib");
     let mut staged_ebins = Vec::with_capacity(closure.staged_apps.len());
     let mut priv_budget = PrivBudget::new();
     for app in &closure.staged_apps {
-        staged_ebins.push(stage_one_app(&lib_dir, app, &mut priv_budget)?);
+        staged_ebins.push(stage_one_app(
+            &lib_dir,
+            app,
+            &mut priv_budget,
+            keep_sources,
+        )?);
     }
     Ok(staged_ebins)
+}
+
+fn stage_ebin_file(src: &Utf8Path, dest: &Utf8Path, keep_sources: bool) -> std::io::Result<()> {
+    if !keep_sources
+        && src.extension() == Some("beam")
+        && let Some(beam) = crate::beam_compiler::without_source(&std::fs::read(src)?)
+    {
+        return std::fs::write(dest, beam);
+    }
+    std::fs::copy(src, dest).map(|_| ())
 }
 
 fn stage_one_app(
     lib_dir: &Utf8Path,
     app: &StagedApp,
     priv_budget: &mut PrivBudget,
+    keep_sources: bool,
 ) -> Result<Utf8PathBuf> {
     let dest = lib_dir
         .join(format!("{}-{}", app.name, app.vsn))
@@ -61,7 +84,7 @@ fn stage_one_app(
         .wrap_err_with(|| format!("Failed to create staged ebin dir '{dest}'"))?;
 
     for (src, file_name) in ebin_files(app)? {
-        std::fs::copy(src.as_std_path(), dest.join(file_name).as_std_path())
+        stage_ebin_file(&src, &dest.join(file_name), keep_sources)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
     }
@@ -1705,7 +1728,7 @@ mod tests {
             host_apps: vec!["kernel".to_string()],
             staged_apps: vec![app("orders", "1.0.0", &src)],
         };
-        let ebins = stage_apps(&release_dir, &closure).unwrap();
+        let ebins = stage_apps(&release_dir, &closure, false).unwrap();
 
         assert_eq!(ebins.len(), 1);
         let dest = release_dir.join("lib").join("orders-1.0.0").join("ebin");
@@ -1718,6 +1741,34 @@ mod tests {
     }
 
     /// BT-7278: beside the application's beams, with its right to run.
+    /// Nothing can compile the source in a release without the compiler (BT-5166).
+    #[test]
+    fn stage_apps_keeps_sources_only_when_asked() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let src = root.join("src_ebin");
+        std::fs::create_dir_all(&src).unwrap();
+        let form = |chunks: &[u8]| {
+            let size = u32::try_from(chunks.len() + 4).unwrap().to_be_bytes();
+            [b"FOR1", &size[..], b"BEAM", chunks].concat()
+        };
+        let code = b"Code\0\0\0\x04code";
+        let with_source = form(&[&code[..], b"BtSr\0\0\0\x03src\0"].concat());
+        std::fs::write(src.join("orders.beam"), &with_source).unwrap();
+        std::fs::write(src.join("orders.app"), "{application, orders, []}.").unwrap();
+        let closure = AppClosure {
+            host_apps: vec![],
+            staged_apps: vec![app("orders", "1.0.0", &src)],
+        };
+        for (keep, expected) in [(true, with_source), (false, form(code))] {
+            let ebins = stage_apps(&root.join(keep.to_string()), &closure, keep).unwrap();
+            assert_eq!(
+                std::fs::read(ebins[0].join("orders.beam")).unwrap(),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn stage_exec_helper_puts_it_into_the_stdlib_application() {
         let tmp = TempDir::new().unwrap();
@@ -1840,7 +1891,7 @@ mod tests {
             host_apps: vec!["kernel".to_string()],
             staged_apps: vec![app("orders", "1.0.0", &src)],
         };
-        stage_apps(&release_dir, &closure).unwrap();
+        stage_apps(&release_dir, &closure, false).unwrap();
 
         let dest = release_dir.join("lib").join("orders-1.0.0").join("ebin");
         assert!(dest.join("orders.app").is_file());
@@ -1879,7 +1930,7 @@ mod tests {
             staged_apps: vec![staged],
         };
         let release_dir = root.join("release");
-        stage_apps(&release_dir, &closure).unwrap();
+        stage_apps(&release_dir, &closure, false).unwrap();
 
         let priv_dir = release_dir.join("lib/orders-1.0.0/priv");
         assert!(priv_dir.join("certs/ca.pem").is_file());
@@ -1925,7 +1976,7 @@ mod tests {
                 native_beams: vec![],
             }],
         };
-        stage_apps(&release_dir, &closure).unwrap();
+        stage_apps(&release_dir, &closure, false).unwrap();
 
         let dest = release_dir
             .join("lib")
@@ -1957,7 +2008,7 @@ mod tests {
             host_apps: vec![],
             staged_apps: vec![app("beamtalk_runtime", "0.4.0-dev+38a688d", &src)],
         };
-        stage_apps(&release_dir, &closure).unwrap();
+        stage_apps(&release_dir, &closure, false).unwrap();
 
         assert!(
             release_dir
@@ -2382,7 +2433,7 @@ mod tests {
             staged_apps: vec![staged],
         };
         let release_dir = root.join("release");
-        (stage_apps(&release_dir, &closure), release_dir, temp)
+        (stage_apps(&release_dir, &closure, false), release_dir, temp)
     }
 
     /// BT-5187: a `priv/` symlink to a file outside the package (a

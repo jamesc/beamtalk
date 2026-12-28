@@ -86,6 +86,7 @@ changelog_test_() ->
         fun rename_method_entry_accessors_expose_fields/1,
         fun rename_class_does_not_shadow_pending_new_class_entry/1,
         fun dirty_methods_uses_rename_class_placeholder/1,
+        fun change_entries_of_a_class_without_a_file/1,
         fun change_entries_handles_rename_class_without_crashing/1,
         fun change_entries_handles_rename_method_without_crashing/1,
         fun target_key_single_element_for_ordinary_kind/1,
@@ -1158,6 +1159,36 @@ dirty_methods_uses_rename_class_placeholder(_Ctx) ->
     Set = maps:get('Accumulator', Dirty),
     [
         ?_assertEqual(['rename-class'], maps:get(elements, Set))
+    ].
+
+%% BT-5166: a class of a dependency has no file of the project to be compared with. An
+%% edit that is undone puts back what the entry itself says was there.
+change_entries_of_a_class_without_a_file(_Ctx) ->
+    Edit = fun(Selector, Before, Source) ->
+        {ok, _} = beamtalk_workspace_changelog:append(Before#{
+            class => <<"Shelf">>,
+            selector => Selector,
+            kind => instance,
+            source => Source,
+            intent => durable,
+            flushable => false,
+            not_flushable_reason => <<"dependency:/deps/shelf.bt">>,
+            author => <<"sess-1">>,
+            author_kind => human
+        })
+    end,
+    Edit(<<"free">>, #{prev_source => <<"free => 1">>}, <<"free => 2">>),
+    Edit(<<"used">>, #{prev_source => <<"  used => 1\n">>}, <<"used => 1">>),
+    Edit(<<"more">>, #{prev_absent => true}, <<"more => 1">>),
+    Edit(<<"unknown">>, #{}, <<"unknown => 1">>),
+    [Free, Used, More, Unknown] = beamtalk_workspace_changelog_views:change_entries(),
+    [
+        ?_assertEqual(
+            [false, true, false, false], [maps:get(clean, E) || E <- [Free, Used, More, Unknown]]
+        ),
+        ?_assertNotEqual(nomatch, binary:match(maps:get(diff, Free), <<"- free => 1">>)),
+        ?_assertNotEqual(nomatch, binary:match(maps:get(diff, More), <<"+ more => 1">>)),
+        ?_assertEqual(nil, maps:get(diff, Unknown))
     ].
 
 %% `change_entries/0` (the `Workspace changes` FFI path) must not crash on a

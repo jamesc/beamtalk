@@ -169,7 +169,7 @@ install_class_method(
     beamtalk_repl_loader_support:edit_module_classes(
         [ClassNameBin],
         fun() ->
-            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+            case beamtalk_workspace_class_source:find(ClassNameBin) of
                 undefined ->
                     {error, no_source_error(ClassNameBin), <<>>, Warnings, State};
                 ClassSource ->
@@ -286,13 +286,24 @@ install_method_with_source(
                 Classes,
                 MethodInfo,
                 unicode:characters_to_list(MergedClassSource),
-                beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
+                module_file(ModName, SourcePath),
                 AllWarnings,
                 State
             );
         {error, Reason} ->
             {error, Reason, <<>>, Warnings, State}
     end.
+
+%% The file the changed module is loaded as: its source. A class of a release has none here
+%% and stays the module of its `.beam'.
+-spec module_file(module(), string() | undefined) -> string().
+module_file(Module, undefined) ->
+    case code:which(Module) of
+        [_ | _] = Beam -> Beam;
+        _ -> ""
+    end;
+module_file(_Module, SourcePath) ->
+    SourcePath.
 
 -spec text_and_whole(method_text()) -> {binary(), boolean()}.
 text_and_whole({whole, Text}) -> {Text, true};
@@ -380,7 +391,7 @@ compile step is identical.
 -spec precheck_method(binary(), binary(), binary(), boolean()) ->
     {ok, beamtalk_recheck:result()} | {error, term()}.
 precheck_method(ClassNameBin, SelectorBin, MethodSource, IsClassMethod) ->
-    case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+    case beamtalk_workspace_class_source:find(ClassNameBin) of
         undefined ->
             {error, beamtalk_repl_errors:class_source_not_available(ClassNameBin)};
         ClassSource ->
@@ -652,7 +663,7 @@ restore_class_source(ClassNameBin, Choose) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [ClassNameBin],
         fun() ->
-            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+            case beamtalk_workspace_class_source:find(ClassNameBin) of
                 undefined ->
                     {error, beamtalk_repl_errors:class_not_found(ClassNameBin, repl)};
                 _Live ->
@@ -695,7 +706,7 @@ module_target(_ClassNameBin, {Module, File}) ->
     binary(), binary(), instance | class, beamtalk_refactor_support:author() | unlogged
 ) -> {ok, binary()} | {error, term()}.
 remove_class_method(ClassNameBin, SelectorBin, Side, Author) ->
-    case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+    case beamtalk_workspace_class_source:find(ClassNameBin) of
         undefined ->
             {error,
                 {compile_error,
