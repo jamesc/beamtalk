@@ -39,10 +39,11 @@ BUNIT_RUN_DIR = "stdlib/test/os_dependent_run"
 # from the packages selected, so each `-p` built its own set of them, and the compiler crates
 # for the CLI once more. The whole workspace is what `just build` selects, so the dependencies
 # come from the cache platform-check saves (BT-6978). `--lib` would build the library tests of
-# every crate, so beamtalk-workspace, which has few dependencies, keeps `-p`. `build` selects a
+# every crate, so the two with few dependencies keep `-p`. `build` selects a
 # test as well, for the same reason.
 RUST_TESTS = (
     ("beamtalk-exec", ("--workspace", "--bin", "beamtalk-exec", "--test", "port_protocol")),
+    ("beamtalk-process", ("-p", "beamtalk-process", "--lib", "replace::")),
     ("beamtalk-workspace", ("-p", "beamtalk-workspace", "--lib", "pid_liveness::")),
     ("beamtalk-cli", ("--workspace", "--bin", "beamtalk", "--",
                       *(f"commands::workspace::{module}::"

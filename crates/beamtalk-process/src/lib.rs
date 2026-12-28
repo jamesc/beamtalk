@@ -34,6 +34,7 @@
 //!   the 127/255 hint and return its status; shared by `beamtalk` and
 //!   `beamtalk-mcp` (ADR 0165).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
+//! - [`replace`]: move one file over another in one step, on Windows too.
 //! - [`tether`]: run a build tool that ends with this process, even when this
 //!   process is killed (BT-7026).
 //! - [`utf8_path`]: the refusal of a file name that is not valid UTF-8
@@ -53,6 +54,7 @@ pub mod erl;
 pub mod escalate;
 pub mod exit_code;
 pub mod proc_stat;
+pub mod replace;
 pub mod spawn_gate;
 pub mod ssh;
 pub mod ssh_run;

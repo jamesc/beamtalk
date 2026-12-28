@@ -22,7 +22,7 @@ use tracing::info;
 use super::build_cache::{
     NativeBeamRecord, NativeBeamRecords, load_native_beam_records, save_native_beam_records,
 };
-use super::fs_retry::rename_retrying;
+use super::fs_retry::replace_retrying;
 use super::util::{content_hash_of, mtime_of};
 use beamtalk_package::content_hash::sha256_hex;
 
@@ -247,7 +247,7 @@ fn publish(
         let output = content_hash_of(&staged)
             .ok_or_else(|| miette::miette!("erlc wrote no '{module}.beam' for '{source}'"))?;
         if content_hash_of(&target).as_ref() != Some(&output) {
-            rename_retrying(staged.as_std_path(), target.as_std_path())
+            replace_retrying(staged.as_std_path(), target.as_std_path())
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to write '{target}'"))?;
         }

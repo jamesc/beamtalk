@@ -185,9 +185,9 @@ fn stale_lock_file_from_a_dead_process_does_not_block_a_build() {
 
 /// BT-7167, BT-7172: on Windows, OTP's rename over an old `.beam` moves it to
 /// `erl-<pid>-<n>.tmp` first and deletes it last. A build killed in between left that
-/// file in the output for good. Here the old `.beam` is read-only: OTP can move it but
+/// file in the output for good. Builds no longer use that rename (BT-7325), but older
+/// versions did. Here a real one goes over a read-only `.beam`: OTP can move that but
 /// not delete it, which leaves the same file at the same place, without a kill to time.
-/// That build runs without the lock, so it removes no leftovers itself.
 #[cfg(windows)]
 #[test]
 fn the_old_beam_that_a_rename_moved_aside_is_removed_by_the_next_build() {
@@ -195,11 +195,10 @@ fn the_old_beam_that_a_rename_moved_aside_is_removed_by_the_next_build() {
     let project = tmp.path().join("proj");
     write_project(&project, "");
     let ebin = project.join("_build/dev/ebin");
-    let build = |no_lock: &str| {
+    let build = || {
         let out = cli_common::beamtalk()
             .current_dir(&project)
             .arg("build")
-            .env("BEAMTALK_NO_BUILD_LOCK", no_lock)
             .output()
             .unwrap();
         assert_ok("build", &out);
@@ -210,27 +209,65 @@ fn the_old_beam_that_a_rename_moved_aside_is_removed_by_the_next_build() {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
     };
-    build("0");
+    build();
     let clean = names();
 
     let beam = ebin.join("bt@proj@c1.beam");
-    let mut permissions = std::fs::metadata(&beam).unwrap().permissions();
-    permissions.set_readonly(true);
-    std::fs::set_permissions(&beam, permissions).unwrap();
-    std::fs::write(
-        project.join("src/c1.bt"),
-        format!("{HEADER}Object subclass: C1\n  run => 11\n"),
+    std::fs::copy(&beam, ebin.join("new")).unwrap();
+    make_read_only(&beam);
+    let renamed = beamtalk_process::erl::ErlCommand::eval_probe(
+        &beamtalk_cli::env::Env::from_process(),
+        "ok = file:rename(\"new\", \"bt@proj@c1.beam\"), halt().",
     )
+    .into_command()
+    .current_dir(&ebin)
+    .status()
     .unwrap();
-    build("1");
+    assert!(renamed.success());
     let left: Vec<_> = names().difference(&clean).cloned().collect();
     assert!(
         matches!(&left[..], [name] if name.starts_with("erl-")),
         "{left:?}"
     );
 
-    build("0");
+    build();
     assert_eq!(names(), clean);
+}
+
+/// BT-7325: a build replaces a read-only `.beam`, which Windows itself refuses, and
+/// leaves nothing beside it.
+#[test]
+fn a_build_replaces_a_read_only_beam() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    write_project(&project, "");
+    let beam = project.join("_build/dev/ebin/bt@proj@c1.beam");
+    let files = || std::fs::read_dir(beam.parent().unwrap()).unwrap().count();
+    let build = || {
+        let out = cli_common::beamtalk()
+            .current_dir(&project)
+            .arg("build")
+            .output()
+            .unwrap();
+        assert_ok("build", &out);
+    };
+    build();
+    let (old, count) = (std::fs::read(&beam).unwrap(), files());
+    make_read_only(&beam);
+    std::fs::write(
+        project.join("src/c1.bt"),
+        format!("{HEADER}Object subclass: C1\n  run => 11\n"),
+    )
+    .unwrap();
+    build();
+    assert_ne!(std::fs::read(&beam).unwrap(), old);
+    assert_eq!(files(), count);
+}
+
+fn make_read_only(file: &Path) {
+    let mut permissions = std::fs::metadata(file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(file, permissions).unwrap();
 }
 
 /// While one process holds the lock, a build announces the wait and finishes

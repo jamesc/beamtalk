@@ -29,7 +29,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use crate::commands::fs_retry::rename_retrying;
+use crate::commands::fs_retry::replace_retrying;
 use crate::commands::util::to_forward_slash;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -293,7 +293,7 @@ impl BeamCompiler {
         staged
             .into_iter()
             .map(|StagedBeam { from, to }| {
-                rename_retrying(from.as_std_path(), to.as_std_path())
+                replace_retrying(from.as_std_path(), to.as_std_path())
                     .into_diagnostic()
                     .wrap_err_with(|| format!("Failed to write '{to}'"))?;
                 Ok(to)
