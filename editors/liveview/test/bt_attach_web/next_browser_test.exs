@@ -358,6 +358,17 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".phx-connected .work-bar .seg")
       |> press("#agent-in", "Enter")
       |> assert_has(".next-up li", count: 4)
+      # Sent while a waiting message is on its way back into the box.
+      |> type("#agent-in", "five")
+      |> evaluate("""
+      document.querySelector(".next-up [title^=Change]").click()
+      document.getElementById("agent-in").form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", text: "five")
+      |> assert_has(".next-up li", count: 4)
+      |> evaluate("document.getElementById('agent-in').value", fn left ->
+        assert left == "one"
+      end)
       |> click("#agent-stop")
     end
 
