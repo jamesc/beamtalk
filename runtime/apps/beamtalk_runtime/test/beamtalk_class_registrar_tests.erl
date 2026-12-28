@@ -449,6 +449,8 @@ interrupted_removal_at_the_row() ->
     end),
     ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
     ok = meck:unload(beamtalk_class_shadow_flags),
+    ?assertNot(is_process_alive(Registrar)),
+    ?assertEqual(undefined, whereis(beamtalk_class_registrar)),
     ?assert(lists:member(Name, beamtalk_class_metadata:unfinished())),
     Next = next_registrar(),
     ?assertNot(lists:member(Name, beamtalk_class_metadata:unfinished())),

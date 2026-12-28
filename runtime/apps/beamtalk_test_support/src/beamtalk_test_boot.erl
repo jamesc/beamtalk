@@ -191,16 +191,15 @@ registry() ->
             {ok, _} -> true;
             {error, {already_started, _}} -> false
         end,
-    lists:foreach(fun({Table, Ensure}) -> ok = boot_owned(Table, Ensure) end, [
-        {beamtalk_class_metadata, fun beamtalk_class_metadata:new/0},
-        {beamtalk_class_warnings, fun beamtalk_class_registry:ensure_class_warnings_table/0},
-        {beamtalk_class_renames, fun beamtalk_class_registry:ensure_rename_tables/0},
-        {beamtalk_pending_load_errors, fun beamtalk_class_registry:ensure_pending_errors_table/0},
-        {beamtalk_class_static_call_keys,
-            fun beamtalk_class_registry:ensure_static_call_keys_table/0},
-        {beamtalk_class_compiled_for, fun beamtalk_class_heritage:ensure_table/0},
+    lists:foreach(fun boot_owned/1, [
+        fun beamtalk_class_metadata:new/0,
+        fun beamtalk_class_registry:ensure_class_warnings_table/0,
+        fun beamtalk_class_registry:ensure_rename_tables/0,
+        fun beamtalk_class_registry:ensure_pending_errors_table/0,
+        fun beamtalk_class_registry:ensure_static_call_keys_table/0,
+        fun beamtalk_class_heritage:ensure_table/0,
         %% A removal marks the class (BT-6427, BT-6508).
-        {beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0}
+        fun beamtalk_class_removal:ensure_table/0
     ]),
     %% `beamtalk_fifo_lock` is what a suite's supervisors and reloads take.
     ok = lock_table(),
@@ -219,31 +218,39 @@ exits, under any caller still waiting.
 """.
 -spec lock_table() -> ok.
 lock_table() ->
-    boot_owned(beamtalk_fifo_locks, fun beamtalk_fifo_lock:ensure_table/0).
+    boot_owned(fun beamtalk_fifo_lock:ensure_table/0).
 
-%% Create `Table` (with `Ensure`, which may make more tables beside it) from a process that
-%% outlives the test, as `beamtalk_runtime_app:start/2` does in a release. The first caller of
-%% `Ensure` would otherwise own it and take it down when it exits: the fifo-lock table under a
-%% caller still waiting (BT-3994), the class-removal marks, whose generations then go back to 0
-%% (BT-6508), or the class rows, and every class with them.
--spec boot_owned(atom(), fun(() -> ok)) -> ok.
-boot_owned(Table, Ensure) ->
-    case ets:whereis(Table) of
-        undefined ->
-            Parent = self(),
-            Owner = spawn(fun() ->
-                ok = Ensure(),
-                Parent ! {boot_table_ready, self()},
+%% Create the tables of `Ensure` that are missing from a process that outlives the test, as
+%% `beamtalk_runtime_app:start/2` does in a release. The first caller of `Ensure` would otherwise
+%% own them and take them down when it exits: the fifo-lock table under a caller still waiting
+%% (BT-3994), the class-removal marks, whose generations then go back to 0 (BT-6508), or the
+%% class rows, and every class with them. An `Ensure` can make several tables, and an earlier
+%% suite can have left some of them, so it always runs. A process that made none ends.
+-spec boot_owned(fun(() -> ok)) -> ok.
+boot_owned(Ensure) ->
+    Parent = self(),
+    {Owner, Ref} = spawn_monitor(fun() ->
+        ok = Ensure(),
+        Self = self(),
+        case [Table || Table <- ets:all(), ets:info(Table, owner) =:= Self] of
+            [] ->
+                ok;
+            [_ | _] ->
+                Parent ! {boot_tables_ready, Self},
                 receive
                     stop -> ok
                 end
-            end),
-            receive
-                {boot_table_ready, Owner} -> ok
-            after 5000 -> error({boot_table_not_ready, Table})
-            end;
-        _ ->
-            ok
+        end
+    end),
+    receive
+        {boot_tables_ready, Owner} ->
+            true = erlang:demonitor(Ref, [flush]),
+            ok;
+        {'DOWN', Ref, process, Owner, normal} ->
+            ok;
+        {'DOWN', Ref, process, Owner, Reason} ->
+            error({boot_tables_failed, Ensure, Reason})
+    after 5000 -> error({boot_tables_not_ready, Ensure})
     end.
 
 stop_scope(true, Name) ->
