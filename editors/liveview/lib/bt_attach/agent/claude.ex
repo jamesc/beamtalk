@@ -231,28 +231,49 @@ defmodule BtAttach.Agent.Claude do
   @spec class_side?(String.t(), map()) :: boolean()
   def class_side?(tool, input), do: tool in @sided and input["side"] == "class"
 
+  @doc """
+  The inputs of a tool that say what it works on. Only inputs the tool reads: an agent
+  can send others, which `beamtalk-mcp` ignores, and a question that showed one of them
+  would name something else than what is done. A tool that is not here has none.
+  """
+  @spec subject(String.t()) :: [String.t()]
+  def subject(tool)
+      when tool in ~w(save_method try_method read_method precheck_method remove_method
+                      rename_method docs),
+      do: ["class", "selector"]
+
+  def subject(tool) when tool in ~w(remove_class rename_class reload_class unload), do: ["class"]
+  def subject("test"), do: ["class", "file"]
+  def subject("show_codegen"), do: ["class", "selector", "code"]
+  def subject(tool) when tool in ~w(evaluate profile complete), do: ["code"]
+
+  def subject(tool) when tool in ~w(load_file load_project save_class lint diagnostic_summary),
+    do: ["path"]
+
+  def subject(tool) when tool in ~w(search_classes search_examples), do: ["query"]
+  def subject("list_classes"), do: ["filter"]
+  def subject("package_classes"), do: ["package"]
+  def subject(tool) when tool in ~w(inspect actor_stats), do: ["actor"]
+  def subject("get_traces"), do: ["actor", "class", "selector"]
+  def subject("Read"), do: ["file_path"]
+  def subject(tool) when tool in ~w(Grep Glob), do: ["pattern", "path"]
+  def subject(_tool), do: []
+
   # One line that says what a step is about.
   defp what(tool, input) do
-    class = text(input, ~w(class class_name))
-    selector = text(input, ~w(selector method))
+    named =
+      for name <- subject(tool), is_binary(input[name]) and input[name] != "", do: input[name]
 
-    cond do
-      class && selector -> "#{class}#{if class_side?(tool, input), do: " class"}>>#{selector}"
-      class -> class
-      true -> text(input, ~w(code expression pattern path file_path query name selector)) || ""
-    end
-    |> String.split("\n", trim: true)
-    |> List.first("")
-    |> clip(160)
-  end
+    line =
+      case {subject(tool), named} do
+        {["class", "selector"], [class, selector]} ->
+          "#{class}#{if class_side?(tool, input), do: " class"}>>#{selector}"
 
-  defp text(input, names) do
-    Enum.find_value(names, fn name ->
-      case input[name] do
-        value when is_binary(value) and value != "" -> value
-        _ -> nil
+        _ ->
+          Enum.map_join(named, ", ", &(&1 |> String.split("\n", trim: true) |> List.first("")))
       end
-    end)
+
+    line |> String.split("\n", trim: true) |> List.first("") |> clip(160)
   end
 
   @doc "A sentence for a turn that failed: what happened, and what to do."
@@ -270,7 +291,8 @@ defmodule BtAttach.Agent.Claude do
         "Claude Code isn't signed in. Open a terminal, run `claude` and sign in there " <>
           "(`/login`), then ask again."
 
-      said && said =~ ~r/\blimit\b/i ->
+      # Not every limit is the account's: there is one of the context, too.
+      said && said =~ ~r/\b(hit your|usage|session|weekly|daily|hour|rate)( \w+)? limit\b/i ->
         "Your Claude account's limit is used up. Ask again when it is reset. " <>
           "Claude Code says: #{clip(String.trim(said), 300)}"
 

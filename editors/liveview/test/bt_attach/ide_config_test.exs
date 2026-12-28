@@ -326,6 +326,11 @@ defmodule BtAttach.IdeConfigTest do
       on_exit(fn -> System.delete_env("BT_IDE_AGENT_TURN_MINUTES") end)
       path = write!(tmp, ~s([agent]\nturn_minutes = "60"\n))
       assert IdeConfig.agent_turn_minutes(path) == "60"
+
+      # No number without quotes: the file is refused, and the front doesn't start.
+      bare = write!(tmp, "[agent]\nturn_minutes = 60\n")
+      assert {:error, _} = IdeConfig.load(bare)
+      File.write!(path, ~s([agent]\nturn_minutes = "60"\n))
       System.put_env("BT_IDE_AGENT_TURN_MINUTES", "5")
       assert IdeConfig.agent_turn_minutes(path) == "5"
 
