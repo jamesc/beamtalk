@@ -1,9 +1,9 @@
 # The Beamtalk desktop app (attach client)
 
-A native picker app that discovers workspaces started with `beamtalk workspace
-create --background --persistent` and opens a window per attached workspace —
-the same LiveView IDE `editors/liveview` serves, without a `localhost:4000`
-URL to remember or a terminal to keep open. Design: [ADR
+A native app that lists your Beamtalk projects and opens each in a window of its
+own: start one, or open one that runs already. It shows the same LiveView IDE that
+`editors/liveview` serves, without a `localhost:4000` URL to remember or a
+terminal to keep open. Design: [ADR
 0097](../ADR/0097-desktop-attach-client-node-per-workspace.md). Source:
 [`desktop/`](../../desktop/README.md). For the IDE in your browser instead, run
 [`beamtalk ide`](../beamtalk-tooling.md#liveview-ide) in the project's folder.
@@ -37,7 +37,7 @@ There are three ways to get the app:
 
    ```bash
    # from the repo root
-   cargo install tauri-cli --version "^2.0.0"
+   cargo install tauri-cli --version "=2.11.5" --locked
    just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
    just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS/Windows bundle-target names
    ```
@@ -48,25 +48,41 @@ Either way, the app bundles its own `bt_attach` ERTS release (Elixir/OTP
 included) — it needs **no** Elixir/Mix installed to run. It does **not**
 bundle the `beamtalk` compiler/CLI toolchain; that stays a separate install
 (see the main [README](../../README.md)) because the desktop app *attaches*
-to workspaces the CLI starts, it does not run or supervise them (ADR 0097
-"What this is NOT").
+to workspaces. When it starts or stops one, your installed `beamtalk` does it,
+and the workspace keeps running when you quit the app (ADR 0097 "What this is
+NOT").
 
-## First run: no workspaces yet
+## The list of projects
 
-A fresh install with zero running workspaces is a designed state, not a
-silent blank window. The picker shows a "create a workspace" affordance that
-shells out to your installed `beamtalk` CLI (`workspace create <name>
---background --persistent`); if the CLI [can't be
-found](#how-the-app-finds-your-programs) it shows setup instructions instead of
-failing silently. Type a
-workspace name and click **Create**, or create one from a terminal first:
+The app's first window lists the projects of `~/.beamtalk/workspaces/`, also
+those that you started in a terminal (`beamtalk run .`, `beamtalk repl`,
+`beamtalk workspace start`):
 
-```bash
-beamtalk workspace create my-project --background --persistent
-```
+- *Running* first, each with its version of Beamtalk; one that differs from the
+  app's is marked.
+- *Recent* below: the three that you opened last, with the day, and the others
+  under *N more*.
 
-Either way, the new workspace appears in the picker within a few seconds
-(the picker polls `~/.beamtalk/workspaces/` periodically).
+Type to search names and folders. The arrow keys pick a project, and Enter or a
+click opens it; a stopped one is started first. **→**, or a right click, shows
+what else you can do with the picked one, and **←** hides it:
+
+- **Stop**. If there are edits that are not in your files yet, or the [coding
+  agent](../beamtalk-ide-agent.md) is at work, the app says so and asks first.
+- **Start without opening**.
+- **Show the folder**.
+- **Remove from the list**. This only hides it: the project, its edits and its
+  drafts stay. It is back when you open its folder or when it runs.
+
+**Open a folder…** (⌘O, elsewhere Ctrl+O) opens a project that is not in the
+list. A folder without a `beamtalk.toml` is no project, and the app says so.
+
+With no project at all, the window offers that and **New project…**, which makes
+one like `beamtalk new --app` and opens it.
+
+If a project does not open, its row says why and offers what may help: *Open in
+the browser* (with the IDE of your installed Beamtalk, as `beamtalk ide` does),
+*Stop and start again* and *Show the log*.
 
 ## How the app finds your programs
 
@@ -84,14 +100,14 @@ reach the app or the IDE. After the shell's folders it looks in
 If `beamtalk` or `erl` is missing, a line above the list says so. The agent's
 panel in the IDE says so if Claude Code is missing.
 
-## Attach / detach
+## Open and close
 
 A workspace is in the list by the name of its project's folder, also one that
 `beamtalk run .` started. The id follows where it tells more: when you chose it
 yourself, or when two folders have the same name.
 
-Click a live workspace in the list to attach: the app spawns a dedicated
-`bt_attach` process for **that one workspace**, waits for it to confirm it
+When you open a project, the app spawns a dedicated `bt_attach` process for
+**that one workspace**, waits for it to confirm it
 can actually reach the workspace (not just that its own web server started —
 see [Security posture](#security-posture-local-only) for why that distinction
 matters), and opens a window once it's ready. **Window-per-workspace**: each
@@ -113,20 +129,17 @@ project's folder. In the window:
   killed.
 
 The app brings one version of the IDE, and a workspace may run another version
-of Beamtalk. Then its row says which ones. `beamtalk ide --workspace <id>` opens
-the workspace in the browser with the IDE of your installed Beamtalk; detach
-first, or it opens the IDE that the app has running. The app can tell only once
-you attach. If the two can't work together at all, the app refuses and the row
-says why.
+of Beamtalk; the list marks it. If the two can't work together, the app refuses
+and the row says why. *Stop and start again* helps if your installed Beamtalk is
+the app's version, else *Open in the browser*.
 
-Clicking an already-attached workspace focuses its existing window rather
+Opening a project that is open already focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
 
-**Detach** (the button in that workspace's row, or closing its window) kills
-that workspace's `bt_attach` process and closes the window. **Quit** detaches
-every attached workspace before exiting — no `bt_attach` process is left
-running behind a closed app, whether you quit with the button, with ⌘Q or by
-closing the list. If the [coding agent](../beamtalk-ide-agent.md) is in the
+**Closing its window** ends that workspace's `bt_attach` process; the workspace
+goes on running. **Quitting** does this for every open one, whether you quit with
+⌘Q or by closing the list, and it also ends the IDEs that *Open in the browser*
+started. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask
 when the system ends the app (logging out, *Quit* in the Dock's menu). If the
 app itself is ever killed uncleanly (a crash, `SIGTERM`, `kill -9`),
@@ -139,8 +152,8 @@ again when you attach the next time, under *Changes*. This holds for `/next`, no
 the old screens.
 
 A workspace that goes away while attached (stopped from the CLI, or the BEAM
-node crashes) shows as visibly disconnected — a greyed/marked window and a
-status badge in the picker — rather than a wall of connection-error noise or
+node crashes) shows as visibly disconnected — a marked window, and "connection
+lost" in its row — rather than a wall of connection-error noise or
 a silently-hung UI. If the workspace comes back (or the machine wakes from
 sleep, which drops the connection), the window reconnects.
 
@@ -193,16 +206,15 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
 ## Troubleshooting
 
 - **Logs** — the picker's own attach/spawn/readiness stages are logged to
-  `~/.beamtalk/launcher.log`, viewable live from within the app itself via
-  the header's **Logs** button, or by tailing the file directly. A spawned
+  `~/.beamtalk/launcher.log.<date>`. A spawned
   front's own output (Elixir `Logger`/Phoenix, including exceptions and
   endpoint errors) goes to `~/.beamtalk/workspaces/<id>/attach.log` — check
   this first if a workspace window opens but never finishes connecting
   (stuck on "Connecting to workspace…"), since that means the front itself
-  is up but something inside it is failing. `launcher.log` is rotated
+  is up but something inside it is failing; *Show the log* in the row opens it. `launcher.log` is rotated
   automatically to prevent unbounded growth; `attach.log` accumulates
   across restarts.
-- **"Attach failed: unreachable"** (or similar) — the picker surfaces the
+- **"Did not open: …"** — the row surfaces the
   same failure taxonomy the workspace's `/readiness` endpoint reports:
   `epmd_absent` (no local epmd — the workspace's own boot should have started
   one; check `epmd -names`), `bad_cookie` (the on-disk cookie file no longer

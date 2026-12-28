@@ -1290,6 +1290,11 @@ init_persists_node_name_immediately_test() ->
         beamtalk_test_wait:dead(Pid),
         Persisted = json:decode(Bin),
         ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node_name">>, Persisted, missing)),
+        %% BT-7347: lists of workspaces show the version from here.
+        ?assertEqual(
+            beamtalk_version:app_vsn(beamtalk_runtime),
+            maps:get(<<"beamtalk_version">>, Persisted, missing)
+        ),
         ?assertEqual(<<"fixture_pkg">>, maps:get(<<"project_fingerprint">>, Persisted))
     after
         _ = file:delete(MetaFile)

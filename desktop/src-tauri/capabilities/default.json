@@ -6,9 +6,13 @@
     "core:default",
     "allow-list-workspaces",
     "allow-attach",
-    "allow-detach",
-    "allow-create-workspace",
-    "allow-quit",
-    "allow-get-launcher-logs"
+    "allow-choose-folder",
+    "allow-new-project",
+    "allow-start",
+    "allow-stop",
+    "allow-open-in-browser",
+    "allow-show-folder",
+    "allow-show-log",
+    "allow-hide"
   ]
 }

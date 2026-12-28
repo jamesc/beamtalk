@@ -53,6 +53,12 @@ pub struct WorkspaceSummary {
     pub node_name: String,
     /// Whether epmd currently has a registration for `node_name`'s short name.
     pub alive: bool,
+    /// The version of Beamtalk its last run was, which is the current one while
+    /// it is [`Self::alive`]. `None` for a workspace that never ran, or whose
+    /// Beamtalk is too old to write it down.
+    pub version: Option<String>,
+    /// When it was last used, in seconds since 1970.
+    pub last_active: Option<u64>,
 }
 
 impl WorkspaceSummary {
@@ -82,6 +88,10 @@ struct RawMetadata {
     project_path: Option<PathBuf>,
     #[serde(default)]
     node_name: Option<String>,
+    #[serde(default)]
+    beamtalk_version: Option<String>,
+    #[serde(default)]
+    last_active: Option<u64>,
 }
 
 /// The deterministic node name the Rust CLI assigns a workspace at creation
@@ -110,6 +120,8 @@ fn parse_metadata(dir_name: &str, content: &str) -> Result<WorkspaceSummary> {
         project_path: raw.project_path,
         node_name,
         alive: false,
+        version: raw.beamtalk_version,
+        last_active: raw.last_active,
     })
 }
 
@@ -262,6 +274,8 @@ mod tests {
             Some(PathBuf::from("/bt_test/fixture_project"))
         );
         assert_eq!(sample.node_name, "beamtalk_workspace_fixture_ws@localhost");
+        assert_eq!(sample.version.as_deref(), Some("0.12.0-dev+abc1234"));
+        assert_eq!(sample.last_active, Some(1_700_000_100));
 
         let null_path = parse_metadata("dir", &fixture["null_project_path"].to_string()).unwrap();
         assert_eq!(null_path.project_path, None);
@@ -421,6 +435,8 @@ mod tests {
             project_path: path.map(PathBuf::from),
             node_name: default_node_name(id),
             alive: false,
+            version: None,
+            last_active: None,
         }
     }
 

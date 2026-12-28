@@ -28,7 +28,7 @@
 //!
 //! Nothing else changes: the traffic-light button and this same item (now
 //! under ⇧⌘W) still both close a window, and ⌘Q ([`QUIT_ITEM_ID`]) still quits
-//! the app, the way its own Quit button does.
+//! the app, as closing the list does.
 //!
 //! Windows/Linux: `PredefinedMenuItem::close_window` binds Ctrl+W there too,
 //! so the same swap applies uniformly by construction — *if* this menu ever
@@ -67,6 +67,9 @@ pub const CLOSE_WINDOW_ITEM_ID: &str = "beamtalk-close-window";
 
 /// Id of the app menu's "Quit" (⌘Q), which `main.rs` handles.
 pub const QUIT_ITEM_ID: &str = "beamtalk-quit";
+
+/// Id of "Open a Folder…" (⌘O), which `main.rs` handles.
+pub const OPEN_FOLDER_ITEM_ID: &str = "beamtalk-open-folder";
 
 /// Accelerator for the custom close-window item: ⌘W minus the OS-menu claim
 /// moved to ⇧⌘W, freeing plain ⌘W for the cockpit's own `mod+w` binding (see
@@ -248,6 +251,10 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "File",
                 true,
                 &[
+                    &MenuItemBuilder::with_id(OPEN_FOLDER_ITEM_ID, "Open a Folder…")
+                        .accelerator("CmdOrCtrl+O")
+                        .build(app_handle)?,
+                    &PredefinedMenuItem::separator(app_handle)?,
                     &close_window_item(app_handle)?,
                     #[cfg(not(target_os = "macos"))]
                     &PredefinedMenuItem::quit(app_handle, None)?,

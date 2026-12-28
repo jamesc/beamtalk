@@ -21,10 +21,14 @@
 pub const APP_COMMANDS: &[&str] = &[
     "list_workspaces",
     "attach",
-    "detach",
-    "create_workspace",
-    "quit",
-    "get_launcher_logs",
+    "choose_folder",
+    "new_project",
+    "start",
+    "stop",
+    "open_in_browser",
+    "show_folder",
+    "show_log",
+    "hide",
 ];
 
 #[cfg(test)]
@@ -115,8 +119,8 @@ mod tests {
 
     /// The workspace window shows workspace and user content from the
     /// front's localhost server. Script there must not reach the app's
-    /// commands (quit, attach, detach, create a workspace, read the
-    /// launcher log).
+    /// commands (open, start and stop a workspace, create a project, open a
+    /// folder).
     #[test]
     fn a_workspace_window_is_refused_every_app_command() {
         let app = app();

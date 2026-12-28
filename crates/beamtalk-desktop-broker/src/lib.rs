@@ -46,8 +46,9 @@
 //!
 //! **DDD Context:** Desktop Shell
 
-/// Create/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
+/// Open an address, a folder or a log in the person's own programs.
 pub mod browser;
+/// Create/start/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
 pub mod cli_ops;
 /// Workspace discovery: enumerate `metadata.json`, check epmd liveness.
 pub mod discovery;
@@ -61,6 +62,8 @@ pub mod monitor;
 pub mod oidc_guard;
 /// Port handoff: the front binds port 0 and reports the port it got.
 pub mod port;
+/// When projects were last open, and which ones the list leaves out.
+pub mod projects;
 /// Two-stage readiness probe (HTTP up, then `/readiness`).
 pub mod readiness;
 /// Orphan reaping: PID-file sweep hardened against PID reuse.

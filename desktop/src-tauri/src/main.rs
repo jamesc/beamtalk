@@ -34,6 +34,7 @@ mod logging;
 // block below), so on other targets its items are unused outside tests.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menu;
+mod projects;
 mod state;
 
 use std::sync::Mutex;
@@ -48,13 +49,13 @@ fn main() {
     // including the reap sweep and `resolve_launcher_path` calls in
     // `.setup()` just below — see `logging::init_logging`'s doc comment.
     // Managed as Tauri state (below, in `.setup()`) rather than left as a
-    // local binding: `commands::quit` and this file's own
+    // local binding: `commands::quit_app` and this file's own
     // `RunEvent::ExitRequested` handler both need to call
     // `LoggingGuard::flush` explicitly at shutdown — a plain `let` binding
     // here would only flush on `main()`'s own scope exit, which
     // `app.run()` below may never reach (see `LoggingGuard::flush`'s doc
     // comment for why).
-    let (logging_guard, log_rx) = logging::init_logging();
+    let logging_guard = logging::init_logging();
 
     let mut builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -107,41 +108,20 @@ fn main() {
     {
         builder = builder
             .menu(menu::build)
-            .on_menu_event(|app_handle, event| {
-                if event.id() == menu::QUIT_ITEM_ID {
-                    commands::ask_and_quit(app_handle);
-                } else {
-                    menu::handle_event(app_handle, &event);
-                }
-            });
+            .on_menu_event(|app_handle, event| menu_chosen(app_handle, &event));
     }
 
     let app = builder
         .setup(move |app| {
-            // The frontend log panel's live feed — needs a real AppHandle,
-            // which only exists from here on (see `logging::spawn_log_relay`'s
-            // doc comment for why this can't happen inside `init_logging`
-            // itself).
-            logging::spawn_log_relay(app.handle().clone(), log_rx);
-
-            // Broker-restart duty (ADR 0097 Broker §4 / spike criterion (g)):
-            // sweep any fronts orphaned by a previous, uncleanly-terminated
-            // broker process before this one starts tracking anything new.
-            match beamtalk_desktop_broker::reap::state_dir() {
-                Ok(dir) => match beamtalk_desktop_broker::reap::sweep(&dir) {
-                    Ok(report) => {
-                        tracing::info!(?report, "swept orphaned fronts from a previous broker run");
-                    }
-                    Err(err) => tracing::warn!(%err, "orphan sweep failed"),
-                },
-                Err(err) => {
-                    tracing::warn!(%err, "could not resolve broker state dir; skipped orphan sweep");
-                }
-            }
-
+            sweep_orphans();
             let launcher = launcher::resolve_launcher_path(app.handle());
             tracing::info!(launcher = %launcher.display(), "resolved bt_attach launcher path");
-            app.manage(AppState::new(launcher));
+            let mut state = AppState::new(launcher);
+            match beamtalk_desktop_broker::projects::default_file() {
+                Ok(file) => state = state.remembering(file),
+                Err(err) => tracing::warn!(%err, "when projects were last open is not kept"),
+            }
+            app.manage(state);
             // Asks the login shell: ready before the first attach, usually.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -162,11 +142,8 @@ fn main() {
             // Closing the picker is therefore treated as equivalent to
             // quitting the whole app — the simplest, most predictable
             // behavior, and consistent with what closing what looks like the
-            // app's main window intuitively does. Reuses `commands::quit`'s
-            // exact detach-all-then-exit path (`quit_app`) rather than
-            // duplicating it, the same way this file's own
-            // `RunEvent::ExitRequested` handler below does for an OS-level
-            // quit.
+            // app's main window intuitively does. Uses
+            // `commands::quit_app`, as the menu's Quit does.
             if let Some(picker) = app.get_webview_window("picker") {
                 let app_handle_for_close = app.handle().clone();
                 picker.on_window_event(move |event| {
@@ -194,19 +171,23 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::list_workspaces,
             commands::attach,
-            commands::detach,
-            commands::create_workspace,
-            commands::quit,
-            commands::get_launcher_logs,
+            projects::choose_folder,
+            projects::new_project,
+            projects::start,
+            projects::stop,
+            projects::open_in_browser,
+            projects::show_folder,
+            projects::show_log,
+            projects::hide,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the beamtalk desktop app");
 
     app.run(|app_handle, event| {
         // OS-level quit (Cmd-Q, taskbar close, SIGTERM, …) delivers
-        // `ExitRequested` directly — it does not go through the `quit`
-        // command's own detach-all (that only runs for the in-app "Quit"
-        // button). Without this handler, an OS-level quit would leave every
+        // `ExitRequested` directly — it does not go through
+        // `commands::quit_app`'s own detach-all (that only runs for the menu's
+        // Quit and for closing the list). Without this handler, an OS-level quit would leave every
         // attached front running as an orphan until the next broker
         // restart's sweep found it, instead of terminating it immediately
         // (ADR 0097 Broker §4 — "Detach/quit terminates the front process").
@@ -218,10 +199,10 @@ fn main() {
             let state = app_handle.state::<AppState>();
             commands::detach_all(app_handle, &state);
             // Best-effort and idempotent (`LoggingGuard::flush` is a
-            // `.take()`) — `commands::quit`'s in-app "Quit" path already
+            // `.take()`) — `commands::quit_app` already
             // calls this itself, so this only matters for an OS-level quit
             // (Cmd-Q, taskbar close, SIGTERM, …), which never goes through
-            // that command at all.
+            // it at all.
             if let Some(guard) = app_handle.try_state::<Mutex<LoggingGuard>>() {
                 guard
                     .lock()
@@ -230,4 +211,33 @@ fn main() {
             }
         }
     });
+}
+
+/// The menu is there only on macOS (see [`main`]).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn menu_chosen(app_handle: &tauri::AppHandle, event: &tauri::menu::MenuEvent) {
+    if event.id() == menu::QUIT_ITEM_ID {
+        commands::ask_and_quit(app_handle);
+    } else if event.id() == menu::OPEN_FOLDER_ITEM_ID {
+        projects::ask_for_folder(app_handle);
+    } else {
+        menu::handle_event(app_handle, event);
+    }
+}
+
+fn sweep_orphans() {
+    // Broker-restart duty (ADR 0097 Broker §4 / spike criterion (g)):
+    // sweep any fronts orphaned by a previous, uncleanly-terminated
+    // broker process before this one starts tracking anything new.
+    match beamtalk_desktop_broker::reap::state_dir() {
+        Ok(dir) => match beamtalk_desktop_broker::reap::sweep(&dir) {
+            Ok(report) => {
+                tracing::info!(?report, "swept orphaned fronts from a previous broker run");
+            }
+            Err(err) => tracing::warn!(%err, "orphan sweep failed"),
+        },
+        Err(err) => {
+            tracing::warn!(%err, "could not resolve broker state dir; skipped orphan sweep");
+        }
+    }
 }

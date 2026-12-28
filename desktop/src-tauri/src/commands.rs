@@ -49,11 +49,11 @@ use beamtalk_desktop_broker::{cli_ops, discovery, ide_release, reap};
 use beamtalk_desktop_shell::attach::{AttachDecision, AttachedFront, window_label};
 
 use crate::dto::{
-    AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, EmptyStateView, PickerView,
-    missing_programs, workspace_views,
+    AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, Failure, Help, PickerView,
+    VersionView, missing_programs, refusal, workspace_views,
 };
 use crate::state::{AppState, StopsInFlight};
-use crate::{links, menu};
+use crate::{links, menu, projects};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -77,7 +77,7 @@ const ATTACH_POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// Lock `mutex`, recovering from poisoning instead of propagating it.
 ///
 /// `state.attach`/`state.children` are each locked from several independent
-/// commands (`list_workspaces`, `attach`, `detach`, `quit`, the post-attach
+/// commands (`list_workspaces`, `attach`, `stop`, the post-attach
 /// monitor thread, …). A `.map_err(|e| e.to_string())?` on `.lock()` — the
 /// std default — means a single panic anywhere while holding either lock
 /// poisons it permanently, and every subsequent command that touches it
@@ -90,36 +90,38 @@ const ATTACH_POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// it did — so recovering with `into_inner()` and carrying on is the safer
 /// choice for a long-lived desktop app than making the picker permanently
 /// unusable until restart.
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// List discovered workspaces plus the picker's first-run empty-state
-/// classification (ADR 0097 Broker §5 / User Impact: "never a silent empty
-/// list").
+/// The rows of the list and the note about missing programs.
 #[tauri::command(async)]
 pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String> {
-    let summaries = discovery::discover_workspaces().map_err(|e| e.to_string())?;
+    let mut summaries = projects::all(&state).map_err(|e| e.to_string())?;
+    let remembered = locked(&state.projects).clone();
+    summaries.retain(|workspace| !remembered.is_hidden(workspace));
+    let ide = ide_release::launcher_version(&state.launcher);
     let attach = locked(&state.attach);
-    let notes = locked(&state.notes);
+    let mut versions = locked(&state.versions);
+    // What was found out about one that stopped says nothing about its next run.
+    versions.retain(|id, _| summaries.iter().any(|w| w.alive && w.id == *id));
     let workspaces = workspace_views(
         &summaries,
         dirs::home_dir().as_deref(),
         |id| attach.is_attached(id),
-        |id| notes.get(id).cloned(),
+        |workspace| {
+            let runs = versions.get(&workspace.id).or(workspace.version.as_ref());
+            runs.map(|runs| VersionView::new(runs, ide.as_deref()))
+        },
+        |workspace| remembered.last_open(workspace),
     );
-    drop((attach, notes));
-    let empty_state =
-        beamtalk_desktop_shell::empty_state::classify_empty_state(workspaces.len(), || {
-            cli_ops::resolve_cli_path(state.search_path())
-        });
+    drop((attach, versions));
     // Not waited for: a list that is there must not take as long as the shell.
     let missing = state
         .known_search_path()
         .and_then(|path| missing_programs(path, cli_ops::resolve_cli_path(path).is_ok()));
     Ok(PickerView {
         workspaces,
-        empty_state: EmptyStateView::from(&empty_state),
         missing,
     })
 }
@@ -133,7 +135,7 @@ pub fn attach(
     workspace_id: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<AttachOutcome, String> {
+) -> Result<AttachOutcome, Failure> {
     // Atomic decide-and-claim (not a separate decide-then-record): closes
     // the exact TOCTOU race the BT-2984 spike found in its own throwaway
     // coordinator, where two near-simultaneous attach clicks for the same
@@ -157,13 +159,25 @@ pub fn attach(
     // early returns below) must release the claim on failure, or record the
     // real attachment on success, so a future attach click is never stuck
     // behind a claim nothing will resolve.
-    match attach_and_open_window(&app, &state, &workspace_id, generation) {
-        Ok(outcome) => Ok(outcome),
+    let opened = projects::ensure_running(&app, &state, &workspace_id)
+        .and_then(|()| attach_and_open_window(&app, &state, &workspace_id, generation));
+    match opened {
+        Ok(outcome) => {
+            projects::remember(&state, |projects| projects.opened(&workspace_id));
+            Ok(outcome)
+        }
         Err(err) => {
             locked(&state.attach).release_claim(&workspace_id, generation);
             Err(err)
         }
     }
+}
+
+/// What may help when a workspace that runs did not open.
+const DID_NOT_OPEN: [Help; 3] = [Help::Browser, Help::Restart, Help::Log];
+
+fn did_not_open(why: &str) -> Failure {
+    Failure::new(format!("Did not open: {why}"), &DID_NOT_OPEN)
 }
 
 /// The claimed part of [`attach`]: spawn, wait for readiness, open a window,
@@ -179,7 +193,7 @@ fn attach_and_open_window(
     state: &AppState,
     workspace_id: &str,
     generation: u64,
-) -> Result<AttachOutcome, String> {
+) -> Result<AttachOutcome, Failure> {
     emit_progress(app, workspace_id, "spawning");
     tracing::info!(workspace_id, "spawning front");
 
@@ -188,12 +202,11 @@ fn attach_and_open_window(
     let search_path = state.search_path();
     launch_config.path = search_path.to_str().map(str::to_string);
     launch_config.cli_path = cli_ops::resolve_cli_path(search_path).ok();
-    locked(&state.notes).remove(workspace_id);
     let (child, port) = match beamtalk_desktop_broker::spawn::launch_front(&launch_config) {
         Ok(result) => result,
         Err(err) => {
             tracing::error!(workspace_id, %err, "spawn failed");
-            return Err(err.to_string());
+            return Err(did_not_open(&format!("{err}.")));
         }
     };
     let pid = child.id();
@@ -235,16 +248,14 @@ fn attach_and_open_window(
     );
     // BT-5033: the version lock the REPL, MCP, LSP and VS Code enforce — a
     // reachable workspace on a different protocol is refused, not attached.
+    if let ReadinessState::Ready(version) = &final_state {
+        locked(&state.versions).insert(workspace_id.to_string(), version.runtime_version.clone());
+    }
     let final_state = readiness::require_matching_protocol(final_state);
     tracing::info!(workspace_id, ?final_state, "readiness wait finished");
 
     match final_state {
-        ReadinessState::Ready(version) => {
-            if let Some(note) =
-                ide_release::mismatch_note(&launcher, &version.runtime_version, workspace_id)
-            {
-                locked(&state.notes).insert(workspace_id.to_string(), note);
-            }
+        ReadinessState::Ready(_) => {
             // BT-3045: the front has now actually distributed
             // (`ensure_distributed/0` runs lazily on the first `/readiness`
             // call, which just resolved above), so a real epmd-resolved
@@ -285,20 +296,18 @@ fn attach_and_open_window(
             kill_and_untrack(state, workspace_id, port);
             return Err(match &reason {
                 readiness::FailureReason::ProtocolMismatch { .. }
-                | readiness::FailureReason::WorkspaceTooOld => format!(
-                    "Refused: {}. Or use {}.",
-                    reason.describe(),
-                    ide_release::own_ide(workspace_id)
-                ),
-                _ => format!("Unreachable: {}", reason.describe()),
+                | readiness::FailureReason::WorkspaceTooOld => {
+                    let runs = locked(&state.versions).get(workspace_id).cloned();
+                    let ide = ide_release::launcher_version(&launcher);
+                    Failure::new(refusal(runs.as_deref(), ide.as_deref()), &DID_NOT_OPEN)
+                }
+                _ => did_not_open(&format!("{}.", reason.describe())),
             });
         }
         ReadinessState::TimedOut(timed_out_stage) => {
             tracing::error!(workspace_id, ?timed_out_stage, "readiness timed out");
             kill_and_untrack(state, workspace_id, port);
-            return Err(format!(
-                "Timed out waiting for the workspace ({timed_out_stage:?})"
-            ));
+            return Err(did_not_open("the workspace did not answer in time."));
         }
         // `wait_ready` only ever returns one of the three arms above — but
         // matched exhaustively (not `_`) rather than treated as unreachable,
@@ -328,7 +337,7 @@ fn attach_and_open_window(
             // it — kill it rather than leaking a live, untracked, cookie-
             // bearing process for the rest of this session.
             kill_and_untrack(state, workspace_id, port);
-            return Err(err);
+            return Err(did_not_open(&err));
         }
     };
 
@@ -381,9 +390,7 @@ fn attach_and_open_window(
         );
         let _ = window.destroy();
         kill_and_untrack(state, workspace_id, port);
-        return Err(format!(
-            "attach to '{workspace_id}' was cancelled by a concurrent detach/quit"
-        ));
+        return Err(did_not_open("it was closed meanwhile."));
     }
     // The child is already tracked in `state.children` (inserted right
     // after spawn, above) — nothing more to do there on the success path.
@@ -488,26 +495,6 @@ fn untrack_then<T>(
     }
 }
 
-/// Detach `workspace_id`: kill its front process, clear bookkeeping, close
-/// its window (ADR 0097 Broker §4 — "Detach/quit terminates the front
-/// process"). `false` when it stays attached: the person was asked and said no.
-#[tauri::command(async)]
-pub fn detach(
-    workspace_id: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<bool, String> {
-    if !may_close(
-        &app,
-        &state,
-        &workspace_id,
-        std::slice::from_ref(&workspace_id),
-    ) {
-        return Ok(false);
-    }
-    detach_internal(&app, &state, &workspace_id).map(|()| true)
-}
-
 /// Stands for the whole app where a workspace's id stands for its window; no
 /// id has a space.
 pub const QUIT: &str = "the app";
@@ -524,10 +511,7 @@ fn may_close(app: &AppHandle, state: &AppState, what: &str, workspace_ids: &[Str
     }
     let working: Vec<String> = workspace_ids
         .iter()
-        .filter(|id| {
-            let port = locked(&state.attach).get(id).map(|front| front.port);
-            port.is_some_and(readiness::agent_working)
-        })
+        .filter(|id| projects::agent_works_in(state, id))
         .map(|id| discovery::workspace_name(id))
         .collect();
     let may = working.is_empty() || ask_to_close(app, what, workspace_ids, &working);
@@ -537,25 +521,48 @@ fn may_close(app: &AppHandle, state: &AppState, what: &str, workspace_ids: &[Str
 
 fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: &[String]) -> bool {
     let (verb, window) = match workspace_ids {
-        [id] if what != QUIT => ("Close", app.get_webview_window(&window_label(id))),
-        _ => ("Quit", app.get_webview_window("picker")),
+        [id] if what != QUIT => ("Close", window_label(id)),
+        _ => ("Quit", "picker".to_string()),
     };
-    let mut question = app
+    ask(
+        app,
+        &Question {
+            window: &window,
+            title: "Stop the agent?",
+            message: &format!(
+                "The agent is still working in {}. Closing stops it; what it changed so far stays.",
+                working.join(" and ")
+            ),
+            verb,
+        },
+    )
+}
+
+/// A question before something is lost.
+pub struct Question<'a> {
+    /// The label of the window it belongs to.
+    pub window: &'a str,
+    pub title: &'a str,
+    pub message: &'a str,
+    /// The button that goes on; the other one is *Cancel*.
+    pub verb: &'a str,
+}
+
+/// Ask it and wait for the answer, so never on the main thread, which shows it.
+pub fn ask(app: &AppHandle, question: &Question<'_>) -> bool {
+    let mut dialog = app
         .dialog()
-        .message(format!(
-            "The agent is still working in {}. Closing stops it; what it changed so far stays.",
-            working.join(" and ")
-        ))
-        .title("Stop the agent?")
+        .message(question.message)
+        .title(question.title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            verb.to_string(),
+            question.verb.to_string(),
             "Cancel".to_string(),
         ));
-    if let Some(window) = window {
-        question = question.parent(&window);
+    if let Some(window) = app.get_webview_window(question.window) {
+        dialog = dialog.parent(&window);
     }
-    question.blocking_show()
+    dialog.blocking_show()
 }
 
 /// Quit, after asking if an agent is at work ([`may_close`]). Returns at once:
@@ -569,17 +576,20 @@ pub fn ask_and_quit(app: &AppHandle) {
 }
 
 fn quit_if_allowed(app: &AppHandle, state: &AppState) {
-    let ids: Vec<String> = locked(&state.attach)
+    let mut ids: Vec<String> = locked(&state.attach)
         .attached_ids()
         .into_iter()
         .map(str::to_string)
         .collect();
+    ids.extend(locked(&state.browser_ides).keys().cloned());
+    ids.sort_unstable();
+    ids.dedup();
     if may_close(app, state, QUIT, &ids) {
         quit_app(app, state);
     }
 }
 
-/// Shared by the `detach` command, "quit" (detach-all), and a workspace
+/// Shared by the `stop` command, "quit" (detach-all), and a workspace
 /// window's own `CloseRequested` handler, so every path that ends an
 /// attachment does the same three things: kill the process, clear
 /// bookkeeping, close the window.
@@ -609,9 +619,6 @@ pub fn detach_internal<R: tauri::Runtime>(
 ) -> Result<(), String> {
     tracing::info!(workspace_id, "detaching");
     let removed = locked(&state.attach).remove(workspace_id);
-    // The note is about the front that ends here; the workspace may be another
-    // version's by the next attach.
-    locked(&state.notes).remove(workspace_id);
 
     untrack_then(
         &state.children,
@@ -642,44 +649,10 @@ pub fn detach_internal<R: tauri::Runtime>(
     Ok(())
 }
 
-/// `beamtalk workspace create <id> --background --persistent` via the
-/// installed CLI (ADR 0097 Broker §5 — the first-run empty state's
-/// "create a workspace" action).
-///
-/// Validates `workspace_id` first (`beamtalk_desktop_shell::empty_state::validate_new_workspace_id`)
-/// — unlike `attach`/`detach`, which only ever receive an id the picker
-/// itself discovered, this command's id comes straight from a free-text
-/// field the user typed into, so it's the one place in this file user input
-/// reaches a CLI subprocess invocation without having passed through
-/// `list_workspaces` first.
-#[tauri::command(async)]
-pub fn create_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
-    beamtalk_desktop_shell::empty_state::validate_new_workspace_id(&workspace_id)?;
-    let path = state.search_path();
-    let cli_path = cli_ops::resolve_cli_path(path).map_err(|e| e.to_string())?;
-    cli_ops::create_workspace(&cli_path, &workspace_id, path).map_err(|e| e.to_string())
-}
-
-/// Tail of the launcher's rotating log under `~/.beamtalk/` (BT-3229), for
-/// the picker UI's log panel to seed itself with recent history on open —
-/// live updates after that arrive via the `launcher-log-line` event
-/// ([`crate::logging::spawn_log_relay`]).
-#[tauri::command(async)]
-pub fn get_launcher_logs(limit: Option<usize>) -> Result<Vec<String>, String> {
-    Ok(crate::logging::read_recent_logs(limit.unwrap_or(500)))
-}
-
-/// Quit: ask if an agent is at work, then [`quit_app`].
-#[tauri::command(async)]
-pub fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    quit_if_allowed(&app, &state);
-    Ok(())
-}
-
 /// Shared body of "quit the app": detach every tracked workspace (killing
 /// every front process, not just the picker), flush logs, then exit.
 ///
-/// The Quit button, the menu's Quit and closing the picker all end here
+/// The menu's Quit and closing the picker both end here
 /// ([`quit_if_allowed`]). Closing the picker (BT-3252) counts as quitting,
 /// since it's the app's only always-present window and there is no tray icon or
 /// other affordance to bring it back once closed.
@@ -739,7 +712,7 @@ fn quit_cleanup<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
 }
 
 /// Detach every tracked workspace (kills every front process). Shared by the
-/// `quit` command (the in-app "Quit" button) and `main.rs`'s
+/// menu's Quit, closing the list ([`quit_app`]) and `main.rs`'s
 /// `RunEvent::ExitRequested` handler (OS-level quit — `Cmd-Q`, taskbar
 /// close, `SIGTERM`, …) so a front process gets terminated the same way
 /// regardless of *how* the app is asked to exit; without the latter, an
@@ -776,6 +749,7 @@ pub fn detach_all<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     {
         tracing::warn!("quit: a front stop started elsewhere did not finish in time");
     }
+    projects::stop_browser_ides(state);
     // BT-3059: `detach_internal`'s per-workspace `RELEASE_TMP` cleanup now
     // runs on a background thread rather than blocking the loop above, but
     // both of this function's callers (`quit` below, and `main.rs`'s
@@ -787,7 +761,7 @@ pub fn detach_all<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     reap::wait_for_release_tmp_cleanup();
 }
 
-fn emit_progress(app: &AppHandle, workspace_id: &str, stage: &str) {
+pub fn emit_progress(app: &AppHandle, workspace_id: &str, stage: &str) {
     let _ = app.emit(
         "attach-progress",
         crate::dto::AttachProgressEvent {

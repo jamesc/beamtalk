@@ -34,6 +34,24 @@ defmodule BtAttach.BeamtalkHomeTest do
     assert BeamtalkHome.root_dir(%{}, fn -> "/os/home" end) == "/os/home/.beamtalk"
   end
 
+  @tag :tmp_dir
+  test "a workspace has a directory here only if it runs here", %{tmp_dir: workspaces} do
+    dir = Path.join(workspaces, "abc")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "metadata.json"), "{}")
+    File.write!(Path.join(dir, "cookie"), "secret\n")
+    find = &BeamtalkHome.dir_of(:"beamtalk_workspace_abc@#{&1}", workspaces, &2)
+
+    {:ok, this} = :inet.gethostname()
+    assert find.("localhost", {:ok, "secret"}) == {:ok, "abc", dir}
+    assert find.(this, {:ok, "secret"}) == {:ok, "abc", dir}
+
+    assert find.("elsewhere", {:ok, "secret"}) == :error
+    # A tunnel puts another machine's workspace at `localhost`.
+    for other <- [{:ok, "other"}, :unset, :empty, {:error, "cookie", :enoent}],
+        do: assert(find.("localhost", other) == :error)
+  end
+
   describe "workspace_env/2" do
     setup do
       root = Path.join(System.tmp_dir!(), "bt-home-#{System.unique_integer([:positive])}")

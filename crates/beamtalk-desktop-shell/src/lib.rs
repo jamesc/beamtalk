@@ -15,7 +15,7 @@
 //! `desktop/` at the repo root, **not** a Cargo workspace member; it depends
 //! on this crate and on [`beamtalk_desktop_broker`] as path dependencies) so
 //! the decision logic that matters most for correctness — attach-twice
-//! semantics, first-run empty-state classification — is unit-tested by
+//! semantics — is unit-tested by
 //! `just test`/`just ci` without requiring a Tauri toolchain or a display
 //! server, neither of which the sandbox this crate was developed in has
 //! available (see `desktop/README.md` for what that means for verification).
@@ -35,6 +35,3 @@
 /// semantics": attaching twice focuses the existing front rather than
 /// spawning a second one).
 pub mod attach;
-/// First-run empty-state classification (ADR 0097 Broker §5 / User Impact:
-/// "First run with no workspaces is a real state").
-pub mod empty_state;

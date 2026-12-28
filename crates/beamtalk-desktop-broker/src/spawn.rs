@@ -317,6 +317,12 @@ impl SpawnedFront {
     /// Windows only: creating the Job Object or assigning `child` to it.
     #[cfg(feature = "test")]
     pub fn from_child_for_tests(child: Child) -> io::Result<Self> {
+        Self::from_child(child)
+    }
+
+    /// A front that `child` runs, or that is a child of it.
+    #[cfg_attr(not(windows), allow(clippy::unnecessary_wraps))]
+    pub(crate) fn from_child(child: Child) -> io::Result<Self> {
         #[cfg(windows)]
         let job = {
             let job = crate::winjob::JobHandle::new()?;

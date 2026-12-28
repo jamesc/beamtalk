@@ -1375,6 +1375,8 @@ persist_metadata_to_disk(State) ->
         <<"created_at">> => State#state.created_at,
         <<"last_active">> => State#state.last_activity,
         <<"node_name">> => atom_to_binary(State#state.node_name, utf8),
+        %% For a list of workspaces, which can't ask each one (BT-7347).
+        <<"beamtalk_version">> => beamtalk_version:app_vsn(beamtalk_runtime),
         <<"repl_port">> =>
             case State#state.repl_port of
                 undefined -> null;

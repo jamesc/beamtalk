@@ -171,17 +171,21 @@ defmodule BtAttachWeb.NextLiveTest do
 
   # A workspace that runs on this machine, with its directory below `home`.
   defp workspace_directory(home) do
-    before = Map.new(["BEAMTALK_HOME", "BT_WORKSPACE_NODE"], &{&1, System.get_env(&1)})
+    names = ["BEAMTALK_HOME", "BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"]
+    before = Map.new(names, &{&1, System.get_env(&1)})
     on_exit(fn -> System.put_env(before) end)
+
+    dir = Path.join([home, "workspaces", "abc"])
 
     System.put_env(%{
       "BEAMTALK_HOME" => home,
-      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost"
+      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost",
+      "BT_WORKSPACE_COOKIE_FILE" => Path.join(dir, "cookie")
     })
 
-    dir = Path.join([home, "workspaces", "abc"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, "metadata.json"), "{}")
+    File.write!(Path.join(dir, "cookie"), "cookie of abc")
     dir
   end
 
@@ -958,7 +962,37 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
       view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
-      assert File.ls!(dir) == ["metadata.json"]
+      assert Enum.sort(File.ls!(dir)) == ["cookie", "metadata.json"]
+    end
+
+    @tag :tmp_dir
+    test "a workspace elsewhere with the id of one here neither reads nor writes its drafts", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      dir = workspace_directory(home)
+      Application.delete_env(:bt_attach, :oidc)
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      kept = File.read!(Path.join(dir, "ide-drafts.json"))
+
+      # Through a tunnel it is at `localhost` as well; only its cookie is another.
+      cookie = Path.join(home, "cookie-of-the-other")
+      File.write!(cookie, "another cookie")
+      here = Map.new(["BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"], &{&1, System.get_env(&1)})
+
+      for elsewhere <- [
+            %{"BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@elsewhere"},
+            %{"BT_WORKSPACE_COOKIE_FILE" => cookie}
+          ] do
+        System.put_env(Map.merge(here, elsewhere))
+        refute has_element?(open(conn, "/next/changes"), ".draft")
+        view = open(conn, @increment)
+        view |> element("#open-method button", "Edit") |> render_click()
+        view |> form("#open-method form.edit") |> render_change(%{source: "increment => 7"})
+        assert File.read!(Path.join(dir, "ide-drafts.json")) == kept
+      end
     end
 
     test "discarding the text of the open editor closes it", %{conn: conn} do

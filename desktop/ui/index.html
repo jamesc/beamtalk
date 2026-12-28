@@ -6,58 +6,44 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header>
-      <h1>Beamtalk</h1>
-      <div class="header-actions">
-        <button id="logs-button" title="Show launcher logs">Logs</button>
-        <button id="quit-button" title="Quit">Quit</button>
-      </div>
+    <header hidden>
+      <input
+        class="field"
+        id="find"
+        type="text"
+        placeholder="Find a project"
+        aria-label="Find a project"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+      <button class="btn" id="folder" type="button">
+        Open a folder… <kbd id="folder-key"></kbd>
+      </button>
     </header>
-
-    <section id="log-panel" hidden>
-      <div class="log-panel-head">
-        <span>Launcher logs</span>
-        <button id="log-panel-close-button" title="Close">Close</button>
-      </div>
-      <pre id="log-output"></pre>
-    </section>
-
-    <main id="app">
-      <p id="status" class="status">Loading workspaces…</p>
-
-      <p id="missing" class="workspace-note" hidden></p>
-
-      <section id="empty-state" hidden>
-        <p id="empty-state-message"></p>
-        <div id="empty-state-cli-found" hidden>
-          <input id="new-workspace-name" type="text" placeholder="workspace name" />
-          <button id="create-workspace-button">Create workspace</button>
+    <main>
+      <p class="note bad" id="says" role="alert" hidden></p>
+      <p class="note mute" id="missing" hidden></p>
+      <ul class="rows" id="rows" hidden></ul>
+      <div class="none" id="none" hidden>
+        <h1>No projects yet</h1>
+        <p>
+          Open the folder of a Beamtalk project. The app starts it and shows its
+          code and its live objects.
+        </p>
+        <div class="acts">
+          <button class="btn go" id="folder-first" type="button">
+            Open a folder…
+          </button>
+          <button class="btn" id="new" type="button">New project…</button>
         </div>
-        <div id="empty-state-cli-missing" hidden>
-          <p>
-            Without it the app can't create a workspace. If it is installed
-            elsewhere, <code>BEAMTALK_CLI_PATH</code> can name it.
-          </p>
-        </div>
-      </section>
-
-      <div id="workspace-filters" class="workspace-filters" hidden>
-        <button class="filter-button" data-filter="all">All</button>
-        <button class="filter-button" data-filter="running">Running</button>
-        <button class="filter-button" data-filter="stopped">Stopped</button>
+        <p class="mute">
+          A program that you start with <code>beamtalk run .</code> appears here
+          by itself.
+        </p>
       </div>
-
-      <p id="workspace-filter-empty" class="status" hidden>
-        <span id="workspace-filter-empty-message">No workspaces match this filter.</span>
-        <button id="workspace-filter-empty-show-all" class="filter-empty-show-all" hidden>
-          Show all
-        </button>
-      </p>
-
-      <ul id="workspace-list" hidden></ul>
     </main>
-
     <script src="tauri-bridge.js"></script>
-    <script src="main.js"></script>
+    <script type="module" src="main.js"></script>
   </body>
 </html>
