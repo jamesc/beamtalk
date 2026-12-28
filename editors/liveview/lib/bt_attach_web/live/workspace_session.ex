@@ -8,7 +8,7 @@ defmodule BtAttachWeb.Live.WorkspaceSession do
   `BtAttach.SessionRegistry`, attaching and monitoring the session, and closing
   it when a bind fails.
 
-  Shared by `BtAttachWeb.Live.SessionLifecycle` (the cockpit at `/`) and
+  Shared by `BtAttachWeb.Live.SessionLifecycle` (the cockpit at `/classic`) and
   `BtAttachWeb.NextLive` (`/next`). Both use the same tab token, so a tab that
   moves from one screen to the other resumes its session and keeps its bindings.
   What a screen subscribes to and which assigns it sets stay in that screen.

@@ -58,6 +58,7 @@
     'EtsTid',
     'Exception',
     'ExitError',
+    'ExitReason',
     'False',
     'File',
     'FileHandle',

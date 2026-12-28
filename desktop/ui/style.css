@@ -77,7 +77,7 @@ main {
   padding: 0;
 }
 
-.workspace-filters {
+.workspace-filters:not([hidden]) {
   display: flex;
   gap: 0.4rem;
   margin-bottom: 0.75rem;
@@ -119,6 +119,24 @@ main {
   gap: 0.5rem;
 }
 
+.workspace-main {
+  min-width: 0;
+}
+
+.workspace-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.workspace-note.error,
+.status.error {
+  color: var(--danger);
+}
+
+#missing {
+  margin: 0 0 0.75rem;
+}
+
 .workspace-info {
   display: flex;
   align-items: center;
@@ -127,6 +145,7 @@ main {
 }
 
 .workspace-name {
+  white-space: nowrap;
   font-weight: 600;
 }
 

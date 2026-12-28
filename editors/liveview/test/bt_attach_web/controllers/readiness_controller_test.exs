@@ -70,6 +70,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     assert json_response(conn, 200) == %{
              "status" => "ok",
+             "agent_working" => false,
              "version" => %{
                "runtime_version" => "1.2.3",
                "protocol_version" => "2.0",
@@ -79,12 +80,36 @@ defmodule BtAttachWeb.ReadinessControllerTest do
            }
   end
 
+  defmodule AtWork do
+    @moduledoc false
+    use GenServer
+    def start_link(name), do: GenServer.start_link(__MODULE__, nil, name: name)
+    @impl true
+    def init(_), do: {:ok, nil}
+    @impl true
+    def handle_call(:working?, _from, state), do: {:reply, true, state}
+  end
+
+  # The desktop app asks before it closes a window with a working agent (BT-7338).
+  test "says that the agent is at work, also without a workspace", %{conn: conn} do
+    start_supervised!({AtWork, BtAttach.Agent.Conversation})
+
+    for {client, status} <- [{ReachableClient, 200}, {DeadWorkspaceClient, 503}] do
+      Application.put_env(:bt_attach, :workspace_client, client)
+      assert %{"agent_working" => true} = conn |> get(~p"/readiness") |> json_response(status)
+    end
+  end
+
   test "503 with reason epmd_absent when the front can't publish to epmd", %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, EpmdAbsentClient)
 
     conn = get(conn, ~p"/readiness")
 
-    assert json_response(conn, 503) == %{"status" => "error", "reason" => "epmd_absent"}
+    assert json_response(conn, 503) == %{
+             "status" => "error",
+             "reason" => "epmd_absent",
+             "agent_working" => false
+           }
   end
 
   test "503 with reason bad_cookie when the dist handshake is rejected", %{conn: conn} do
@@ -92,7 +117,11 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     conn = get(conn, ~p"/readiness")
 
-    assert json_response(conn, 503) == %{"status" => "error", "reason" => "bad_cookie"}
+    assert json_response(conn, 503) == %{
+             "status" => "error",
+             "reason" => "bad_cookie",
+             "agent_working" => false
+           }
   end
 
   test "503 with reason dead_workspace when epmd has no record of the target node", %{
@@ -102,7 +131,11 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     conn = get(conn, ~p"/readiness")
 
-    assert json_response(conn, 503) == %{"status" => "error", "reason" => "dead_workspace"}
+    assert json_response(conn, 503) == %{
+             "status" => "error",
+             "reason" => "dead_workspace",
+             "agent_working" => false
+           }
   end
 
   # This front's release is shared with OIDC-authenticated remote deployments

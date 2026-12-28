@@ -140,3 +140,85 @@ fn a_name_that_is_known_or_computed_is_silent() {
         assert_eq!(said(send), vec![], "{send}");
     }
 }
+
+/// The methods that `self watch: other then: #name` can name in [`watch_said`].
+const WATCHER: &str = "Actor subclass: Watch\n  \
+    ended: job :: Actor reason: reason :: ExitReason -> ExitReason => job isAlive. reason\n  \
+    of: job :: Watch reason: reason :: ExitReason -> ExitReason => job isAlive. reason\n  \
+    any: job reason: reason -> Object => job isAlive. reason\n  \
+    text: job :: Actor reason: reason :: String -> String => job isAlive. reason\n  \
+    one: job :: Actor -> Boolean => job isAlive\n  \
+    go: other :: Watch or: maybe :: Watch | Nil any: any :: Dynamic -> Nil =>\n    ";
+
+fn watch_said(send: &str) -> Vec<String> {
+    analyse_diags(&format!("{WATCHER}{send}\n    nil\n"))
+        .into_iter()
+        .filter(|d| d.category != Some(DiagnosticCategory::Unused))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+/// `self watch: job then: #ended:reason:` (ADR 0172 §3): the method is checked
+/// for the actor that is watched and an `ExitReason`.
+#[test]
+fn the_method_of_a_watch_is_checked() {
+    let of_watch = "Argument 1 of 'of:reason:' on Watch expects Watch, got Actor";
+    for (send, expected) in [
+        ("self watch: other then: #ended:reason:", vec![]),
+        ("self watch: other then: #of:reason:", vec![]),
+        ("self watch: other then: #any:reason:", vec![]),
+        ("self watch: any then: #of:reason:", vec![]),
+        ("name := #lok. self watch: other then: name", vec![]),
+        (
+            "actor :: Actor := other. self watch: actor then: #of:reason:",
+            vec![of_watch],
+        ),
+        (
+            "self watch: other then: #text:reason:",
+            vec!["Argument 2 of 'text:reason:' on Watch expects String, got ExitReason"],
+        ),
+        (
+            "self watch: other then: #one:",
+            vec![
+                "`one:` takes 1 argument, but the message comes with 2: the actor that ended \
+                 and an ExitReason",
+            ],
+        ),
+        // In a cascade too, wherever it stands.
+        (
+            "self isAlive; watch: other then: #text:reason:",
+            vec!["Argument 2 of 'text:reason:' on Watch expects String, got ExitReason"],
+        ),
+        (
+            "actor :: Actor := other. self watch: actor then: #of:reason:; isAlive",
+            vec![of_watch],
+        ),
+        (
+            "self watch: 3 then: #ended:reason:",
+            vec!["Argument 1 of 'watch:then:' on Watch expects Actor, got Integer"],
+        ),
+        (
+            "self watch: maybe then: #of:reason:",
+            vec!["Argument 1 of 'watch:then:' on Watch expects Actor, got Watch | Nil"],
+        ),
+    ] {
+        assert_eq!(watch_said(send), expected, "{send}");
+    }
+}
+
+#[test]
+fn an_unknown_method_of_a_watch_gets_the_hint_of_the_plain_send() {
+    let plain = watch_said("self lok: other reason: any");
+    assert_eq!(plain.len(), 1, "{plain:?}");
+    assert_eq!(watch_said("self watch: other then: #lok:reason:"), plain);
+}
+
+/// In any other class `watch:then:` is a method like any other.
+#[test]
+fn a_watch_in_another_class_is_not_checked() {
+    let source = "Object subclass: Zoo\n  \
+        watch: x then: y => {x, y}\n  \
+        one: x => x\n  \
+        go => self watch: 3 then: #one:\n";
+    assert_eq!(messages(source), Vec::<String>::new());
+}

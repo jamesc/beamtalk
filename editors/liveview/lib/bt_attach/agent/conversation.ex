@@ -25,7 +25,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Claude, Permission, Worker}
+  alias BtAttach.Agent.{Claude, ClosedFiles, Permission, Worker}
 
   require Logger
 
@@ -86,6 +86,14 @@ defmodule BtAttach.Agent.Conversation do
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
 
+  @doc "Whether the agent is in the middle of a turn; `false` where there is no agent."
+  @spec working?(GenServer.server()) :: boolean()
+  def working?(server \\ __MODULE__) do
+    GenServer.call(server, :working?, 1_000)
+  catch
+    :exit, _ -> false
+  end
+
   def subscribe, do: Phoenix.PubSub.subscribe(BtAttach.PubSub, @topic)
 
   @impl true
@@ -98,6 +106,8 @@ defmodule BtAttach.Agent.Conversation do
 
   @impl true
   def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
+
+  def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
   def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
 
@@ -280,8 +290,22 @@ defmodule BtAttach.Agent.Conversation do
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
   defp take({:step_done, id, how, result}, state) do
-    how = if how == :failed and Permission.refused?(result), do: :refused, else: how
-    update_steps(state, &(&1.use == id), &%{&1 | state: how, result: result})
+    update_steps(state, &(&1.use == id), fn step ->
+      cond do
+        how != :failed ->
+          %{step | state: how, result: result}
+
+        Permission.refused?(result) ->
+          %{step | state: :refused, result: result}
+
+        # Claude Code refused it by our rules, and says so in words about settings.
+        Claude.own_tool?(step.tool) and ClosedFiles.refused?(result) ->
+          %{step | state: :refused, result: ClosedFiles.sentence()}
+
+        true ->
+          %{step | state: how, result: result}
+      end
+    end)
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its

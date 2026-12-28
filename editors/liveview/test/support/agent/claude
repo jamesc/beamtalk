@@ -41,6 +41,9 @@ def arguments(args):
     if args[: len(FIXED)] != FIXED:
         sys.exit(f"stand-in: unexpected arguments {given}")
     rest = args[len(FIXED) :]
+    if rest[:1] != ["--disallowedTools"] or not rest[1].startswith("Read(.env),"):
+        sys.exit(f"stand-in: no rules for files with keys in {given}")
+    rest = rest[2:]
     if rest[:1] == ["--resume"]:
         resume, rest = rest[1], rest[2:]
     if rest[:1] != ["--append-system-prompt"] or rest[2:3] != ["--mcp-config"]:
@@ -132,6 +135,11 @@ def answer(question, session, config):
     elif word == "tool":  # tool NAME {arguments}, one of Claude Code's own
         tool, _, given = rest.partition(" ")
         step(tool, json.loads(given), lambda: {"content": "it ran"})
+    elif word == "fails":  # fails NAME TEXT: ends in an error, and nobody was asked
+        tool, _, text = rest.partition(" ")
+        use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": tool, "input": {}}
+        say({"type": "assistant", "message": {"content": [use]}})
+        say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": use["id"], "content": text, "is_error": True}]}})
     elif word == "withdraw":
         ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
         say({"type": "control_request", "request_id": "ask-w", "request": ask})

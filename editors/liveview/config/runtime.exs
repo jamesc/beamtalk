@@ -41,6 +41,7 @@ oidc =
     # asks for it, and never with OIDC (`BtAttach.Agent.status/0`).
     config :bt_attach, :agent, BtAttach.IdeConfig.agent()
     config :bt_attach, :agent_turn_minutes, BtAttach.IdeConfig.agent_turn_minutes()
+    config :bt_attach, :agent_deny_read, BtAttach.IdeConfig.agent_deny_read()
     oidc
   end
 

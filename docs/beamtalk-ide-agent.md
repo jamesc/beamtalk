@@ -34,7 +34,8 @@ IDE's log then says so when it starts.
 - **Each step is one line.** Click it to see what came back.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent and forgets the
-  conversation.
+  conversation. In the desktop app closing the window stops the IDE, so
+  the app asks first if the agent is at work.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.
@@ -80,6 +81,37 @@ everything you can: write and delete files, start programs, use the network. So:
   of your Claude account. Keep real secrets out of the program, or
   [declare them secret](beamtalk-language-features.md#secret-state-and-selectors-bt-4567).
 - Text in your program or its data can mislead it.
+
+## Files that hold keys
+
+The agent reads files of your project without asking. A few stay closed to it, in every
+folder of the project and in both modes:
+
+- `.env` and its variants, such as `.env.local`. The examples `.env.example`,
+  `.env.sample` and `.env.template` can be read;
+- private keys and certificates: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
+  `id_ed25519` and the like;
+- files with sign-ins: `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`.
+
+The step then says *not allowed*. Close more of them in `ide.toml`, one pattern each as
+in a `.gitignore`, without commas and parentheses:
+
+```toml
+[agent]
+provider = "claude"
+deny_read = ["secrets/**", "*.sqlite"]
+```
+
+What stays open:
+
+- **Code.** What the agent runs in your program can open these files too.
+- **Searching.** The IDE gives these rules to Claude Code, which keeps to them when it
+  opens a file. For searching (`Grep`, `Glob`) its makers promise a best effort only. The
+  IDE sees what a search found, but not before Claude Code does.
+- **Copies.** A key in another file, or in the program's state, is not recognized.
+- **Capitals.** Don't count on `SERVER.PEM` being recognized.
+
+## What undo can't take back
 
 Undo takes back changes to methods and classes. It doesn't take back what code did
 when it ran: a deleted file stays deleted. Commit your work first.

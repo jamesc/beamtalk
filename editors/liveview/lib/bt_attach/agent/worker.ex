@@ -27,7 +27,7 @@ defmodule BtAttach.Agent.Worker do
   If the whole front is killed, the watchdog of `beamtalk-exec` ends it.
   """
 
-  alias BtAttach.Agent.{Backend, Claude, Installation, Runtime, Target}
+  alias BtAttach.Agent.{Backend, Claude, ClosedFiles, Installation, Runtime, Target}
 
   # A process that waits for the next question holds a few hundred MB. The session is
   # not lost with it: the next question resumes it.
@@ -119,7 +119,8 @@ defmodule BtAttach.Agent.Worker do
          {:ok, target} <- Keyword.get(opts, :target, &Target.find/0).(),
          {:ok, %Installation{} = installation} <- Runtime.ensure_started(runtime),
          {:ok, reading} <- Installation.reading_tools(installation),
-         config = Claude.config(claude, installation, target, session),
+         {:ok, [_ | _] = closed} <- closed(opts),
+         config = Claude.config(claude, installation, target, session, closed),
          nil <- Claude.problem_in_settings(Backend.settings(config), config) do
       worker = self()
       backend = Backend.new(target.project, config, &send(worker, {:said, &1}))
@@ -145,8 +146,18 @@ defmodule BtAttach.Agent.Worker do
       {:error, {_reason, sentence}} ->
         {:error, sentence}
 
+      {:ok, []} ->
+        {:error, "The agent was not started: the rules for files with keys are missing."}
+
       key when is_binary(key) ->
         {:error, "The agent was not started: the setting #{key} did not arrive as it was meant."}
+    end
+  end
+
+  defp closed(opts) do
+    case Keyword.fetch(opts, :closed) do
+      :error -> ClosedFiles.rules()
+      given -> given
     end
   end
 

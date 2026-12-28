@@ -17,11 +17,14 @@
 //!    or that belongs to the message being handled (`continueWith:`,
 //!    `deferReply`), also by `perform: #pid`.
 //!
+//! `self watch: job then: #ended:reason:!` is an error too: the runtime takes a
+//! watch from the actor itself only, not by a message (ADR 0172 §3).
+//!
 //! Anywhere else `after:` is a method like any other. The runtime refuses the
 //! third kind too, where the name is computed (`beamtalk_timer:later/4`).
 
 use crate::actor_send_forms::{
-    AFTER_SELECTOR, can_be_sent_later, delay_of_self_after, takes_a_message_name,
+    AFTER_SELECTOR, WATCH_SELECTOR, can_be_sent_later, delay_of_self_after,
 };
 use crate::ast::{Expression, Literal, MethodDefinition, Module};
 use crate::ast_walker::walk_expression;
@@ -95,7 +98,7 @@ fn check_method(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic>) {
                     let named = selector.name();
                     let sent = match arguments.first() {
                         Some(Expression::Literal(Literal::Symbol(name), _))
-                            if takes_a_message_name(&named) && named.starts_with("perform:") =>
+                            if named.starts_with("perform:") =>
                         {
                             name
                         }
@@ -117,6 +120,14 @@ fn check_method(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic>) {
                     diagnostics.push(
                         Diagnostic::error("`self after:` alone sends nothing", *span)
                             .with_hint("Send a message to it: `(self after: 500) look`"),
+                    );
+                } else if *is_cast && receiver.is_self() && selector.name() == WATCH_SELECTOR {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "`self watch:then:` sets up the watch at once, so it takes no `!`",
+                            *span,
+                        )
+                        .with_hint("Remove the `!`"),
                     );
                 }
             }
@@ -205,6 +216,7 @@ mod tests {
             "continueWith: #look",
             "deferReply",
             "after: 6",
+            "watch: other then: #a:b:",
             "perform: #pid",
             "perform: #respondsTo: withArguments: #(#look)",
         ] {
@@ -212,6 +224,21 @@ mod tests {
             assert_eq!(messages.len(), 1, "{sent}: {messages:?}");
             assert!(messages[0].contains("can't be sent later"), "{messages:?}");
         }
+    }
+
+    #[test]
+    fn a_cast_of_a_watch_is_an_error() {
+        assert_eq!(
+            errors_in("Actor", "self watch: other then: #a:b:"),
+            Vec::<String>::new()
+        );
+        let messages = errors_in("Actor", "self watch: other then: #a:b:!");
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("takes no `!`"), "{messages:?}");
+        assert_eq!(
+            errors_in("Object", "self watch: other then: #a:b:!"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

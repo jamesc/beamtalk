@@ -46,10 +46,8 @@ defmodule BtAttach.CookieProvisioningTest do
     # The IDE page (disconnected HTTP render; auth disabled in test) must not
     # carry the cookie. The cookie flows only through BtAttach.Workspace's env →
     # Node.set_cookie for the dist link, never into an assign, page, or URL.
-    conn = get(conn, ~p"/")
-    body = html_response(conn, 200)
-
-    refute body =~ secret
+    for path <- [~p"/classic", ~p"/next"],
+        do: refute(html_response(get(conn, path), 200) =~ secret)
   end
 
   describe "BT-5730: the cookie never travels in an inherited environment" do

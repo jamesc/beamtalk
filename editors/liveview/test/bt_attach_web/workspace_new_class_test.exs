@@ -69,13 +69,13 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
 
   describe "New Class modal affordance (BT-2645)" do
     test "the ＋ toggle is hidden for an Observer", %{conn: conn} do
-      {:ok, _view, html} = live(observer_conn(conn), "/")
+      {:ok, _view, html} = live(observer_conn(conn), "/classic")
       refute html =~ ~s(phx-click="toggle_new_class")
       refute html =~ ~s(id="new-class-modal")
     end
 
     test "the ＋ toggle opens a modal with name + superclass fields", %{conn: conn} do
-      {:ok, view, html} = live(owner_conn(conn), "/")
+      {:ok, view, html} = live(owner_conn(conn), "/classic")
 
       # Closed by default — only the toggle shows.
       assert html =~ ~s(phx-click="toggle_new_class")
@@ -100,7 +100,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
 
   describe "in-modal validation (BT-2645)" do
     test "an empty name is rejected inside the modal with no round-trip", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       html =
@@ -114,7 +114,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "a lowercase (non-PascalCase) name is rejected inside the modal", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       html =
@@ -128,7 +128,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "a duplicate class name is rejected inside the modal", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       # `Counter` is always present in the stub's browse list.
@@ -143,7 +143,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "a validation error never reaches the method-editor save banner", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       html =
@@ -159,7 +159,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
 
   describe "create + open the new class (BT-2645)" do
     test "default Object superclass creates the class and opens + selects it", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       html =
@@ -177,7 +177,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "an explicit superclass opens the NEW class, not the superclass", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       # Superclass `Actor` → `Actor subclass: Bar`; the success path must open the
@@ -193,7 +193,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "a blank superclass falls back to Object", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       # A cleared superclass field must not synthesize a headerless `subclass: Baz`;
@@ -208,7 +208,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
     end
 
     test "a multi-word PascalCase name snake_cases the filename (BT-2646)", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_modal(view)
 
       # `EventStore` must land at `src/event_store.bt`, not `src/EventStore.bt`:
@@ -239,7 +239,7 @@ defmodule BtAttachWeb.WorkspaceNewClassTest do
           {"Counter2", "src/counter2.bt"}
         ] do
       test "#{name} → #{expected}", %{conn: conn} do
-        {:ok, view, _html} = live(owner_conn(conn), "/")
+        {:ok, view, _html} = live(owner_conn(conn), "/classic")
         open_modal(view)
 
         html =

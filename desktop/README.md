@@ -16,7 +16,7 @@ desktop/
   src-tauri/          Rust backend (NOT a Cargo workspace member — see below)
     src/
       main.rs          App setup: single-instance plugin, orphan-sweep, state,
-                         OS-level-quit (Cmd-Q/SIGTERM) detach-all cleanup, and
+                         detach-all cleanup when the system quits the app, and
                          (BT-3252) the picker window's own `CloseRequested`
                          handler — see "Closing the picker" below
       commands.rs       Tauri commands: list_workspaces, attach, detach,
@@ -26,11 +26,20 @@ desktop/
       menu.rs            App-wide menu (BT-3244): swaps the native ⌘/Ctrl+W
                            "Close Window" item for a plain ⇧⌘W one, freeing
                            ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
-                           binding can close the focused editor tab instead
-      state.rs          AppState: AttachManager + spawned Child handles
+                           binding can close the focused editor tab instead;
+                           at `/next`, which has no tabs, ⌘W closes the window;
+                           ⌘Q is an own item too, so that it can ask first
+                           while an agent works
+      state.rs          AppState: AttachManager + spawned Child handles, and
+                         the PATH for the person's programs, which the broker's
+                         `search_path` gets from the login shell
       launcher.rs        Resolves the bundled bt_attach launcher path
                            (`bin/server` on Unix, `bin\bt_attach.bat` on
                            Windows — BT-2988)
+      links.rs           Which addresses a workspace window opens itself, and
+                         which go to the person's browser (BT-7338)
+      workspace_window.js  Runs in every page of a workspace window: the keys
+                         for back and forward
       dto.rs             JSON view models for the frontend
     beam-entitlements.plist  Hardened Runtime entitlements for the bundled
                          BEAM VM executable (beam.smp) only (BT-5194)
@@ -269,6 +278,10 @@ root/sudo access to install them). What that means concretely:
 - **Still not verified**: the same exercise on Linux (WebKitGTK stability,
   IPC payload shapes, single-instance focus behavior) or Windows (WebView2);
   see "Windows-specific gaps" below, which remain fully open.
+- **On Linux (WebKitGTK 2.52, Ubuntu 24.04, a virtual display with openbox) since
+  BT-7338**: list, attach, `/next` and the old screens, Ctrl+K, copy and
+  paste, back and forward, a link to the outside, and size and place after closing
+  a window and after quitting the app.
 - **Specific risk flagged by adversarial review, worth checking first**:
   `commands.rs`'s post-attach monitor (`spawn_monitor`) is a raw
   `std::thread::spawn` loop that calls `WebviewWindow::set_title` (via

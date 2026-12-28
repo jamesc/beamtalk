@@ -65,6 +65,8 @@ pub(crate) enum WellKnownClass {
     Supervisor,
     /// The handle of a message sent later (ADR 0172).
     Timer,
+    /// Why a watched actor has ended (ADR 0172 §3).
+    ExitReason,
     /// An Erlang process, which is no actor reference.
     Pid,
 }
@@ -92,6 +94,7 @@ impl WellKnownClass {
             Self::Actor => "Actor",
             Self::Supervisor => "Supervisor",
             Self::Timer => "Timer",
+            Self::ExitReason => "ExitReason",
             Self::Pid => "Pid",
         }
     }
@@ -128,6 +131,7 @@ impl WellKnownClass {
             "Actor" => Some(Self::Actor),
             "Supervisor" => Some(Self::Supervisor),
             "Timer" => Some(Self::Timer),
+            "ExitReason" => Some(Self::ExitReason),
             "Pid" => Some(Self::Pid),
             _ => None,
         }

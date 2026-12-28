@@ -56,9 +56,9 @@ to workspaces the CLI starts, it does not run or supervise them (ADR 0097
 A fresh install with zero running workspaces is a designed state, not a
 silent blank window. The picker shows a "create a workspace" affordance that
 shells out to your installed `beamtalk` CLI (`workspace create <name>
---background --persistent`); if the CLI can't be found on `PATH` — common for
-a GUI app launched from a dock/Finder, which does not inherit a shell's
-`PATH` — it shows setup instructions instead of failing silently. Type a
+--background --persistent`); if the CLI [can't be
+found](#how-the-app-finds-your-programs) it shows setup instructions instead of
+failing silently. Type a
 workspace name and click **Create**, or create one from a terminal first:
 
 ```bash
@@ -68,7 +68,27 @@ beamtalk workspace create my-project --background --persistent
 Either way, the new workspace appears in the picker within a few seconds
 (the picker polls `~/.beamtalk/workspaces/` periodically).
 
+## How the app finds your programs
+
+An app started from the Dock, the Finder or a menu gets the system's short
+`PATH`, not the one your shell sets up. If `beamtalk`, `erl` or `claude` is not
+on it, the app asks your login shell once, when it starts, for its `PATH`
+(`$SHELL -ilc`, at most five seconds), so that programs from
+[mise](https://mise.jdx.dev), Homebrew or your own folders are found. It takes
+nothing but `PATH` from the shell: keys and tokens that your profile sets don't
+reach the app or the IDE. After the shell's folders it looks in
+`~/.beamtalk/bin`, `~/.cargo/bin`, `~/.local/bin`, `~/.local/share/mise/shims`,
+`/usr/local/bin` and `/opt/homebrew/bin`. `BEAMTALK_CLI_PATH` can name the
+`beamtalk` to use.
+
+If `beamtalk` or `erl` is missing, a line above the list says so. The agent's
+panel in the IDE says so if Claude Code is missing.
+
 ## Attach / detach
+
+A workspace is in the list by the name of its project's folder, also one that
+`beamtalk run .` started. The id follows where it tells more: when you chose it
+yourself, or when two folders have the same name.
 
 Click a live workspace in the list to attach: the app spawns a dedicated
 `bt_attach` process for **that one workspace**, waits for it to confirm it
@@ -79,15 +99,37 @@ attached workspace gets its own OS window, so if one workspace crashes or is
 stopped, only its window goes dark — the others are unaffected (ADR 0097's
 crash-isolation property).
 
+The window opens at `/next`, the page `beamtalk ide` opens in a browser; its
+*Old screen* link leads to the old screens. Its title is the name of the
+project's folder. In the window:
+
+- **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
+  editor these keys do what they do there.
+- **⌘W closes the window** on macOS. In the old screens it closes the tab, and
+  ⇧⌘W the window. In the list of workspaces only ⇧⌘W works, as closing the list
+  quits the app.
+- **Links that lead out of the IDE** open in your browser.
+- **Size and place** of each window are kept for the next time, unless the app is
+  killed.
+
+The app brings one version of the IDE, and a workspace may run another version
+of Beamtalk. Then its row says which ones. `beamtalk ide --workspace <id>` opens
+the workspace in the browser with the IDE of your installed Beamtalk; detach
+first, or it opens the IDE that the app has running. The app can tell only once
+you attach. If the two can't work together at all, the app refuses and the row
+says why.
+
 Clicking an already-attached workspace focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
 
 **Detach** (the button in that workspace's row, or closing its window) kills
 that workspace's `bt_attach` process and closes the window. **Quit** detaches
 every attached workspace before exiting — no `bt_attach` process is left
-running behind a closed app, whether you quit from the app itself or the OS
-kills it (Cmd-Q, `SIGTERM`, the taskbar close button all run the same
-cleanup). If the app itself is ever killed uncleanly (a crash, `kill -9`),
+running behind a closed app, whether you quit with the button, with ⌘Q or by
+closing the list. If the [coding agent](../beamtalk-ide-agent.md) is in the
+middle of a turn, the app asks first, because closing stops it. It doesn't ask
+when the system ends the app (logging out, *Quit* in the Dock's menu). If the
+app itself is ever killed uncleanly (a crash, `SIGTERM`, `kill -9`),
 its **next** launch sweeps and reaps any `bt_attach` process left over from
 the previous run — see `desktop/README.md` and
 `crates/beamtalk-desktop-broker/src/reap.rs` for the mechanism.
@@ -164,12 +206,10 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
   workspace process isn't there any more — `beamtalk workspace status
   <name>` will confirm). None of these should hang the picker; if attaching
   seems stuck past ~30s, that itself is worth filing as a bug.
-- **CLI not found in the empty-state / create-workspace flow** — the desktop
-  app was launched from a dock/Finder/Start-menu shortcut, which on most
-  platforms does not inherit your shell's `PATH`. Either launch the app from
-  a terminal, or create the workspace from a terminal first (`beamtalk
-  workspace create … --background --persistent`) and it will appear in the
-  picker once created.
+- **A program is not found** although your terminal finds it: see [How the app
+  finds your programs](#how-the-app-finds-your-programs). `~/.beamtalk/launcher.log`
+  says if your login shell did not answer in time. The app asks once, so start
+  it again after you installed something.
 
 ## See also
 

@@ -90,7 +90,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # the mount returned BEFORE the reads completed: the browser class tree fills
       # in only once the async fold runs. (The stub is synchronous, so the task
       # still resolves — we assert the post-fold state lands via handle_async.)
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The browse-classes read folds in via handle_async(:mount_load, …) and the
       # stub's class rows appear in the System Browser tree.
@@ -99,7 +99,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
     end
 
     test "render_async resolves the mount load and the browser tree is populated", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html = render_async(view, 5_000)
       assert html =~ "Counter"
@@ -109,7 +109,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
     test "seeded bindings fold into the Bindings pane after the async load", %{conn: conn} do
       StubWorkspaceClient.put_bindings([{"mountVar", 42}])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       assert eventually(fn -> render(view) =~ "mountVar" end)
       assert Process.alive?(view.pid)
@@ -126,7 +126,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       StubWorkspaceClient.put_bindings([])
       StubWorkspaceClient.set_autoflush(false)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The async mount load resolves (browse-classes still folds in from the stub
       # default) and the Bindings pane shows its empty state rather than crashing.
@@ -144,7 +144,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # already run. This exercises "live pushes update the pane and the value
       # sticks" after the fold. The truly-concurrent push-before-fold race is
       # covered deterministically below via the stub's one-shot mount gate.
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       assert render_async(view, 5_000) =~ "Counter"
 
       # A live push lands a fresher binding (the stub backs the re-read).
@@ -174,7 +174,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       StubWorkspaceClient.put_bindings([])
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The mount-load task is now blocked on `browse_classes`. Deliver a fresher
       # bindings push; the LiveView handles it (sets bindings + bindings_loaded)
@@ -206,7 +206,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # staler snapshot; with the guard the fold skips the already-loaded surface.
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Define a class so the push's browse includes it, then deliver the
       # ClassLoaded push BEFORE the fold. The push refresh (`browse_classes`) is not
@@ -239,7 +239,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # load's SUCCESSFUL data still folds in (no lingering error flash).
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The mount load is blocked. Seed the mount snapshot to carry a real binding,
       # but make the in-flight push refresh FAIL by handing the bindings re-read an
@@ -280,7 +280,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
          %{conn: conn} do
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The mount-load task is blocked on browse_classes. Save a method while it's
       # pending — a direct write to `changes` via `assign_changes/1`, never
@@ -334,7 +334,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # clobbered" above).
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The mount-load task is blocked on browse_classes (its first read, one-
       # shot — see `StubWorkspaceClient.await_mount_gate/0`). Create a class via
@@ -392,7 +392,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       # forever.
       StubWorkspaceClient.put_bindings([])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html = render_async(view, 5_000)
       assert html =~ "bindings-panel"
@@ -410,7 +410,7 @@ defmodule BtAttachWeb.WorkspaceMountLoadTest do
       StubWorkspaceClient.set_autoflush(true)
       :ok = StubWorkspaceClient.arm_mount_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       send(view.pid, {:beamtalk_announcement, make_ref(), :ClassLoaded, :handler, %{}})
       assert eventually(fn -> render(view) =~ "Counter" end)
