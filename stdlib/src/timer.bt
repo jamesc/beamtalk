@@ -20,8 +20,9 @@
 /// versions of a class are kept. After its class was loaded again twice, or
 /// removed, the block can't run any more: the timer logs that instead. If the
 /// block is running at that moment, its process is killed, and with it the
-/// timer and the process that set it. Set the timer again after a reload, or
-/// use a message timer, which holds no block.
+/// timer and the process that set it. The same happens if the block is inside
+/// a method of another class whose version is dropped. Set the timer again
+/// after a reload, or use a message timer, which holds no block.
 ///
 /// Delays and intervals are Integer milliseconds or a Duration, at most
 /// 4294967295 ms (about 49.7 days); a longer one raises a `type_error`.

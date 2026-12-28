@@ -69,7 +69,7 @@ A reload of the block's class has two effects, and neither stops the load:
   of the old code does not end them. The call of the block then fails, inside the
   `try` in `run_block/3`, which logs it.
 - **The block runs.** A purge kills the block's process, which no `try` sees. The
-  timer process monitors it and logs its end (`block_ended/4`). It then exits with the
+  timer process monitors it and logs its end (`block_ended/3`). It then exits with the
   same reason, so the caller gets the exit signal as before. To live long enough for
   that, the timer process traps exits, and passes on any other exit signal
   as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/4`).
@@ -420,11 +420,12 @@ pass_on_exit(_From, normal, _Watched) -> ok;
 pass_on_exit(_From, Reason, _Watched) -> exit(Reason).
 
 %% A block timer's block, and what a log line calls it. The name is read when the
-%% timer is set: once the block's code is purged, the VM no longer knows it.
+%% timer is set: once the block's code is purged, the VM no longer knows it. It is `[]`
+%% if that has happened already, to a block that an actor kept for example.
 -record(block, {
     timer :: once | repeat,
     function :: function(),
-    mfa :: {module(), atom(), arity()}
+    mfa :: {module(), atom() | [], arity()}
 }).
 
 %% Start the process of an `after:do:` (`once`) or `every:do:` (`repeat`) timer,
@@ -498,6 +499,16 @@ block_ended(#block{function = Function} = Block, Pid, Reason) ->
         [
             describe(Block),
             case Reason =:= killed andalso beamtalk_callback_log:is_replaced(Function) of
+                false when Reason =:= killed ->
+                    %% Nothing tells who killed it, so this names the likely cause.
+                    [
+                        <<
+                            "killed. A reload does that to a block that runs a method of a class "
+                            "that was loaded again, since only the last two versions of a class "
+                            "are kept. The timer has ended. "
+                        >>,
+                        advice(once)
+                    ];
                 true ->
                     [
                         <<
@@ -568,7 +579,7 @@ run_block(#block{function = Function} = Block, Timer, Failures0) ->
     end.
 
 -spec describe(#block{}) -> iodata().
-describe(#block{timer = Mode, mfa = Mfa}) ->
+describe(#block{timer = Mode, mfa = {Module, Name, _Arity} = Mfa}) ->
     Selector =
         case Mode of
             once -> <<"after:do:">>;
@@ -578,9 +589,20 @@ describe(#block{timer = Mode, mfa = Mfa}) ->
         <<"The block of a Timer ">>,
         Selector,
         <<" (">>,
-        beamtalk_stack_frame:render_mfa(Mfa),
+        case Name of
+            [] -> [<<"a block of ">>, owner(Module)];
+            _ -> beamtalk_stack_frame:render_mfa(Mfa)
+        end,
         <<")">>
     ].
+
+%% The class of a module, or the module if it has none (any more).
+-spec owner(module()) -> binary().
+owner(Module) ->
+    case beamtalk_class_registry:class_name_for_module(Module) of
+        {ok, Class} -> atom_to_binary(Class, utf8);
+        not_found -> atom_to_binary(Module, utf8)
+    end.
 
 %% What to do about a block that a reload made useless: `repeat` for a timer that
 %% goes on, `once` for one that has ended.

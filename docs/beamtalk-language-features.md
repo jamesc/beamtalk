@@ -5047,7 +5047,7 @@ Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the ca
 - When the actor dies, linked Timer processes die automatically — no orphaned ticks
 - `cancel` still works for explicit lifecycle control
 - An error in a Timer block does not end the Timer. It is logged as a warning with its stack trace; a block that fails at every tick is logged the 1st, 2nd, 4th, 8th time and so on, with the count
-- A block belongs to the version of the class that made it, and only the last two versions are kept. Once its class was loaded again twice, or removed, the block can't run any more, and the log says so. A block that is running at that moment is killed, with its Timer and the process that set it. Set the Timer again after a reload, or use a message timer (below), which holds no block
+- A block belongs to the version of the class that made it, and only the last two versions are kept. Once its class was loaded again twice, or removed, the block can't run any more, and the log says so. A block that is running at that moment is killed, with its Timer and the process that set it; so is one that is inside a method of another class whose version is dropped. Set the Timer again after a reload, or use a message timer (below), which holds no block
 
 ```beamtalk
 Actor subclass: Ticker

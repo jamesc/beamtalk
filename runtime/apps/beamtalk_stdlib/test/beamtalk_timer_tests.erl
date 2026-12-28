@@ -369,7 +369,8 @@ load_version(N) ->
     ok = beamtalk_test_module:load(
         ?RELOADED,
         io_lib:format(
-            "-module(~ts).~n-export([block/1]).~n"
+            "-module(~ts).~n-export([block/1, run/1]).~n"
+            "run(Test) -> (block(Test))(), ok.~n"
             "block(Test) -> fun() -> Test ! {running, ~b, self()}, "
             "receive release -> Test ! {finished, ~b} end end.~n",
             [?RELOADED, N, N]
@@ -536,6 +537,70 @@ purged_while_waiting(Kind, Load, Selector) ->
             ?assertNotEqual(nomatch, string:find(Text, "a new block uses the current code")),
             ?assertMatch(#{error_class := error, stacktrace := [_ | _]}, Meta),
             ?assertEqual(Kind =:= every, beamtalk_timer:cancel(T))
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% An actor can keep a block, and set a timer with it after the code is gone. The VM has
+%% no name for such a block, and the caller has to survive the error.
+a_block_purged_before_the_timer_is_set_is_logged_test_() ->
+    [
+        {atom_to_list(Kind) ++ ", " ++ Case, fun() -> purged_before(Kind, Load) end}
+     || Kind <- ['after', every],
+        {Case, Load} <- [
+            {"class loaded again", fun reload_until_purged/0},
+            {"class removed", fun() -> beamtalk_test_module:unload(?RELOADED) end}
+        ]
+    ].
+
+purged_before(Kind, Load) ->
+    load_version(1),
+    Test = self(),
+    Block = ?RELOADED:block(Test),
+    Load(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            {Caller, CallerRef} = spawn_monitor(fun() ->
+                Test ! {timer, beamtalk_timer:Kind(1, Block)},
+                gated_wait()
+            end),
+            ?awaitMessage({timer, #{pid := Pid} = T}, 1000),
+            {ok, Event} = await_log(atom_to_list(Kind) ++ ":do:"),
+            Text = log_text(Event),
+            ?assertNotEqual(nomatch, string:find(Text, "a block of beamtalk_timer_tests_reloaded")),
+            ?assertNotEqual(nomatch, string:find(Text, "no longer loaded")),
+            case Kind of
+                every -> ?assert(beamtalk_timer:cancel(T));
+                'after' -> ok
+            end,
+            wait_for_exit(Pid, 1000),
+            Caller ! release,
+            ?awaitMessage({'DOWN', CallerRef, process, Caller, normal}, 1000)
+        end)
+    after
+        beamtalk_test_module:unload(?RELOADED)
+    end.
+
+%% The block's own class is current, but it runs a method of one that is loaded again.
+a_block_killed_in_a_method_of_another_class_is_logged_test() ->
+    load_version(1),
+    Test = self(),
+    try
+        beamtalk_test_log:with_capture(fun() ->
+            Caller = spawn(fun() ->
+                _ = beamtalk_timer:every(1, fun() -> ?RELOADED:run(Test) end),
+                gated_wait()
+            end),
+            ?awaitMessage({running, 1, _Runner}, 1000),
+            reload_until_purged(),
+            {ok, Event} = await_log("was ended"),
+            Text = log_text(Event),
+            ?assertNotEqual(
+                nomatch, string:find(Text, "runs a method of a class that was loaded again")
+            ),
+            ?assertNotEqual(nomatch, string:find(Text, "Set the timer again")),
+            wait_for_exit(Caller, 1000)
         end)
     after
         beamtalk_test_module:unload(?RELOADED)
