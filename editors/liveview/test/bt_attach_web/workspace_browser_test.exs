@@ -61,7 +61,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     # The "attached" indicator appears only on a successful connected mount —
     # proof the real browser handshook the LiveSocket and the workspace attach
     # over distribution succeeded (not merely the disconnected HTTP render).
@@ -76,7 +76,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the CmEditor hook highlights Beamtalk as you type (BT-2538)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Drive the CodeMirror editor; it renders the doc into `.cm-content` — a layer
     # LiveViewTest's server render never produces.
@@ -94,7 +94,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the CmEditor offers backend completions as you type (BT-2544)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Real typing (not a doc-replace transaction) so CodeMirror's autocomplete
     # activates on input the way a user triggers it. `Integ` is a bare prefix, so
@@ -110,7 +110,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the CmEditor shows live-image hover docs over a class name (BT-2555)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # A bare class name on its own line. `Integer` is a stdlib class always
     # present in the live image, so hover resolves without a freshly-defined
@@ -126,7 +126,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "the CmEditor hover resolves a multi-line keyword send's full selector (BT-4343)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # A keyword send split across lines. Hovering the LATER keyword part (`and:`)
     # sends the editor context around it, and the `hover` op recovers the whole
@@ -141,7 +141,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "the CmEditor shows live parse-only diagnostics + clears them on a fix (BT-2556)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Invalid syntax (`:=` as a right-hand side) — the buffer round-trips to the
     # live compiler over the term-seam (`diagnostics` event →
@@ -159,7 +159,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "a bound name loses its squiggle without typing in the editor again (BT-6877)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> set_source("bt6877greeting size")
     |> assert_has("#workspace-editor-overlay .cm-lintRange-error")
@@ -188,7 +188,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "the method editor lints a bare method body, not a top-level script (BT-2569)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # BT-2661: the browser now defaults to the Project origin filter, which hides
     # stdlib classes like Object. Switch to "All" so Object is in the tree.
@@ -215,7 +215,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the Tests pane discovers + runs a TestCase in a real browser (BT-2557)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Define a TestCase subclass in the live image via the Workspace editor + Do
     # it (side-effect-only install). One passing, one failing test.
@@ -240,7 +240,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "an eval round-trips through the real browser via the Print it button", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> set_source("3 + 4")
     # The primary action button submits the eval form (action=print_it) over the
@@ -253,7 +253,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "Print it inserts a result inline in the Workspace buffer (BT-2542)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> set_source("3 + 4")
     # The classic Smalltalk "Print it inserts the result": the server pushes the
@@ -266,7 +266,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "a long Print it result collapses inline and expands on click (BT-2542)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # `Beamtalk help: Integer` returns a long, multi-line class summary — the
     # canonical "long result" the issue calls out (it used to blow out the pane).
@@ -281,7 +281,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the KeyboardShortcuts hook submits the eval on ⌘/Ctrl+P (BT-2485)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> set_source("10 + 5")
     # ⌘P / Ctrl+P is bound (data-shortcuts "mod+p" → "submit:print_it"): the hook
@@ -303,7 +303,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the bindings pane reflects a live eval (BT-2408)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> set_source("greeting := 42")
     |> click("button[value='do_it']")
@@ -318,7 +318,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Build a live object graph: a Boxx actor holding a Leaf actor, both spawned on
     # the workspace node and bound in this session.
@@ -367,7 +367,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   #    already used for the new-method-tab-promotion path.
   test "the KeyboardShortcuts hook compiles a method on ⌘/Ctrl+S (BT-2485)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Define a class with a method and open its tab via the omni search — the live
     # nav-symbols index sees it without a browser remount (avoiding the
@@ -398,7 +398,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the TweaksPanel hook reskins the IDE client-side and persists it (BT-2487)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     # The Tweaks panel is mounted on load (so the saved theme applies) but hidden
     # behind the top-bar gear; open the settings dropdown to reach its controls.
     |> click(".settings-gear")
@@ -422,7 +422,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "density toggle produces a measurable layout delta (BT-2551)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> click(".settings-gear")
     |> assert_has(".settings-popover.open")
     # Default density is 'cozy' — the app shell padding uses --pad (7px) and
@@ -446,7 +446,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "accent swatches are disabled on dusk theme (BT-2551)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> click(".settings-gear")
     |> assert_has(".settings-popover.open")
     # On paper (default), accent swatches are enabled.
@@ -479,7 +479,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   # are both re-enabled.
   test "the Inspector flashes a field when the inspected actor changes (BT-2492)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # A live Counter actor with a mutator, spawned + bound in this session.
     |> eval_do(
@@ -506,7 +506,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the freeze toggle holds a snapshot, then resumes live tracking (BT-2492)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> eval_do(
       "Actor subclass: FreezeCounter\n  state: value = 0\n\n  value => self.value\n\n  increment => self.value := self.value + 1"
@@ -532,7 +532,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the Inspector head shows live pid-stats chips (BT-2492)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> eval_do("Actor subclass: StatCounter\n  state: value = 0\n\n  value => self.value")
     |> eval_do("sc := StatCounter spawn")
@@ -547,7 +547,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "an owner can poke the inspected actor with a message (BT-2492)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> eval_do(
       "Actor subclass: PokeCounter\n  state: value = 0\n\n  value => self.value\n\n  increment => self.value := self.value + 1"
@@ -576,7 +576,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Define a class so a known, image-present selector exists to search for.
     |> eval_do(
@@ -608,7 +608,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the Senders/Implementors popover lists sites and opens one (BT-2495)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Define two classes that both implement a uniquely-named selector, so it has
     # real implementors to trace. The class names must NOT contain the selector
@@ -648,7 +648,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # A live object graph: a Boxx actor holding a Leaf actor (same shape as the
     # docked breadcrumb test), so the floating window has a reference to drill.
@@ -684,7 +684,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "clicking a floating window brings it to the front (z-order) (BT-2493)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> eval_do("Actor subclass: ZCounter\n  state: value = 0\n\n  value => self.value")
     |> eval_do("za := ZCounter spawn")
@@ -735,7 +735,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "the REPL tab evaluates from the bottom input into the scrollback (BT-2543)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     # Switch to the REPL dock tab; its CodeMirror composer (the ReplInput hook)
     # mounts at the bottom of the pane.
@@ -760,7 +760,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "↑ recalls a prior REPL expression into the input (BT-2543)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#workspace-editor-overlay .cm-content")
     |> click("button[phx-value-tab='repl']")
     |> assert_has("#repl-input .cm-content")
@@ -805,7 +805,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#browser-split-gutter")
     # Snapshot the class-tree pane's height, then drag the divider DOWN — the top
@@ -837,7 +837,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "dragging the left column gutter widens the System Browser column and persists (BT-2576)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#col-gutter-left")
     # Snapshot the left column's width, then drag its seam gutter to the RIGHT —
@@ -865,7 +865,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "the System Browser panel-head title stays on one line at any column width (BT-3247)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#col-gutter-left")
     # Wait for the UI webfont (Hanken Grotesk, loaded from Google Fonts —
@@ -917,7 +917,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "the System Browser panel-head controls fit the column width without clipping at the default width (BT-3256)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#system-browser .panel-head")
     # Same font-swap race as BT-3247's test above — measure only once the real
@@ -972,7 +972,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
 
   test "a saved split size is restored on the next load (BT-2576)", %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#browser-split-gutter")
     # Drag to set a non-default size, persisted to localStorage.
     |> drag_split("browser-split-gutter", 0, 100)
@@ -982,7 +982,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     # Reload the page: JS globals reset but localStorage survives, so the hook's
     # `restore()` on mount must re-apply the saved `--browser-split` size — proving
     # the split survives a reload / LiveView reconnect with no server state.
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has("#browser-split-gutter")
     |> assert_eventually(
       "getComputedStyle(document.querySelector('.browser-split')).getPropertyValue('--browser-split').trim() === window.localStorage.getItem('bt.split.browser')",
@@ -994,7 +994,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#right-split-gutter")
     # Drag the Bindings/Inspector divider DOWN — the top pane (Bindings) grows.
@@ -1022,7 +1022,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#col-gutter-right")
     # The third cockpit column (`.cockpit > .col`, the gutters are not `.col`) is
@@ -1059,7 +1059,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     conn: conn
   } do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     # BT-2661: the browser defaults to the Project origin filter, whose hierarchy
     # view leads with greyed (non-interactive) ancestor rows. Switch to "All" so
@@ -1112,7 +1112,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   test "collapsing a side panel hides its column + seam gutter, and reopening restores them (BT-2559)",
        %{conn: conn} do
     conn
-    |> visit("/")
+    |> visit("/classic")
     |> assert_has(".att-label", text: "attached")
     |> assert_has("#system-browser")
     # Both seam gutters start visible.
@@ -1257,7 +1257,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   # cell `selector`. The class is transient (a ~700ms CSS animation), so poll the
   # browser for it rather than asserting a single instant. Returns the conn so it
   # chains. Fails if the flash never appears within the window. Relies on the
-  # fresh-page invariant (each test `visit("/")`s) so a `.vflash` we observe is
+  # fresh-page invariant (each test `visit("/classic")`s) so a `.vflash` we observe is
   # this scenario's, not a leftover — call it at most once per test, right after
   # the triggering change.
   defp assert_flashed(conn, selector) do

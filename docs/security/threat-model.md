@@ -52,8 +52,9 @@ and terminates it at Phoenix:
   token (avoids the Jupyter/Livebook URL-leakage class: history, Referer,
   screen-share).
 - **Server-side session.** Verified claims live in a signed, `HttpOnly`,
-  `Secure`, `SameSite=Strict` cookie. The only Lax cookie is the short-lived,
-  encrypted, `path=/oidc` handshake cookie used solely for the IdP redirect.
+  `Secure`, `SameSite=Strict` cookie. The only Lax cookies are two short-lived,
+  encrypted, `path=/oidc` ones used solely for the IdP redirect: the handshake, and the
+  page to go on to afterwards.
 - **Lifecycle.** A maximum session TTL (default ≤ 4h) plus re-validation on a
   timer (default ≤ 60s) and on every reconnect; an expired/revoked session
   tears down the live socket. **Enforcement lag:** server-side sessions do not

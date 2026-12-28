@@ -98,7 +98,7 @@ defmodule BtAttachWeb.WorkspaceSessionLifecycleTest do
   end
 
   defp mount_cockpit(conn) do
-    {:ok, view, _html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/classic")
     render_async(view, 5_000)
     view
   end

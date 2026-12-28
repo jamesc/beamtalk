@@ -111,14 +111,15 @@ defmodule BtAttachWeb.SessionLifecycleTest do
 
     test "a loopback request is auto-logged-in", %{conn: conn} do
       conn = %{conn | remote_ip: {127, 0, 0, 1}}
-      conn = get(conn, ~p"/")
-      assert html_response(conn, 200) =~ "Beamtalk Workspace"
+      assert html_response(get(conn, ~p"/classic"), 200) =~ "Beamtalk Workspace"
+      assert html_response(get(conn, ~p"/next"), 200) =~ ~s(<div id="next")
     end
 
     test "a non-loopback request is refused (403), never authenticated", %{conn: conn} do
       conn = %{conn | remote_ip: {203, 0, 113, 5}}
-      conn = get(conn, ~p"/")
-      assert response(conn, 403) =~ "loopback-only"
+
+      for path <- [~p"/", ~p"/classic", ~p"/next"],
+          do: assert(response(get(conn, path), 403) =~ "loopback-only")
     end
   end
 
@@ -207,7 +208,7 @@ defmodule BtAttachWeb.SessionLifecycleTest do
           "bt_logged_in_at" => System.system_time(:second),
           "live_socket_id" => id
         })
-        |> get(~p"/")
+        |> get(~p"/classic")
       end
 
       assert html_response(replay.(conn), 200)
@@ -227,17 +228,17 @@ defmodule BtAttachWeb.SessionLifecycleTest do
                    "bt_logged_in_at" => System.system_time(:second),
                    "live_socket_id" => id
                  }),
-                 "/"
+                 "/classic"
                )
     end
 
     test "both screens offer a logout control only when auth is active", %{conn: conn} do
-      for path <- [~p"/", ~p"/next"],
+      for path <- [~p"/classic", ~p"/next"],
           do: refute(html_response(get(conn, path), 200) =~ ~s(id="logout-form"))
 
       enable_oidc()
 
-      for path <- [~p"/", ~p"/next"] do
+      for path <- [~p"/classic", ~p"/next"] do
         html = conn |> authed_conn(0) |> get(path) |> html_response(200)
         assert html =~ ~s(id="logout-form")
         assert html =~ ~r/name="_method"[^>]*value="delete"/
@@ -245,8 +246,15 @@ defmodule BtAttachWeb.SessionLifecycleTest do
     end
 
     test "each screen leads to the other one", %{conn: conn} do
-      assert html_response(get(conn, ~p"/"), 200) =~ ~r/<a [^>]*href="\/next"/
-      assert html_response(get(conn, ~p"/next"), 200) =~ ~r/<a [^>]*href="\/"/
+      assert html_response(get(conn, ~p"/classic"), 200) =~ ~r/<a [^>]*href="\/next"/
+      assert html_response(get(conn, ~p"/next"), 200) =~ ~r/<a [^>]*href="\/classic"/
+    end
+
+    test "the start page leads to /next, with its query, and is not kept for good", %{conn: conn} do
+      assert redirected_to(get(conn, "/"), 302) == "/next"
+      assert redirected_to(get(conn, "/?a=1&b=c%2Fd"), 302) == "/next?a=1&b=c%2Fd"
+      # Characters that a redirect refuses to hold as they are.
+      assert redirected_to(get(conn, "/?a=b\\c"), 302) == "/next?a=b%5Cc"
     end
 
     test "GET /logout is not a route (logout needs the CSRF-protected DELETE)", %{conn: conn} do
@@ -350,18 +358,22 @@ defmodule BtAttachWeb.SessionLifecycleTest do
          %{conn: conn} do
       Application.put_env(:bt_attach, :secure_session, false)
 
-      cookie = conn |> get(~p"/") |> session_cookie()
-      assert cookie
-      refute cookie =~ ~r/;\s*secure/i
+      for path <- [~p"/classic", ~p"/next"] do
+        cookie = conn |> get(path) |> session_cookie()
+        assert cookie
+        refute cookie =~ ~r/;\s*secure/i
+      end
     end
 
     test "TLS posture (secure_session true): cookie is Secure, same compiled endpoint",
          %{conn: conn} do
       Application.put_env(:bt_attach, :secure_session, true)
 
-      cookie = conn |> get(~p"/") |> session_cookie()
-      assert cookie
-      assert cookie =~ ~r/;\s*secure/i
+      for path <- [~p"/classic", ~p"/next"] do
+        cookie = conn |> get(path) |> session_cookie()
+        assert cookie
+        assert cookie =~ ~r/;\s*secure/i
+      end
     end
 
     test "the /live socket's connect_info session options are an MFA, not a frozen list" do

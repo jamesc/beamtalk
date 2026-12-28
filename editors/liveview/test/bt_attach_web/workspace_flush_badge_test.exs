@@ -78,7 +78,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
       class = "FlushBadge#{suffix}"
 
       # 1. Define a class via eval (first mount)
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       class_src = """
       Actor subclass: #{class}
@@ -92,7 +92,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
       submit_and_settle(view, "#eval-form", %{expr: class_src})
 
       # 2. Remount so the system browser picks up the new class
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       assert eventually(fn -> render(view) =~ class end)
 
       # 3. Browse the class and open the method as a tab
@@ -134,7 +134,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
       # re-save of the on-disk body is not a real divergence — `compile_clean/3`
       # diffs the compiled source against the disk body captured at open and must
       # leave `disk_differs` false, so the `unflushed` badge stays away (BT-2550).
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time start_async(:mount_load, …) — otherwise this
       # races the class-tree/browser-classes load under scheduler load or --cover.
@@ -171,7 +171,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
       # on-disk body captured at open used to be lost on re-activation — a later
       # re-compile of the *exact* on-disk body then fell back to the conservative
       # `unflushed` flag instead of recognising the image was back in sync.
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -230,7 +230,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
       # Navigating to a *different* tab and back re-keys the CodeMirror host on
       # `@active_tab`, so the re-activated `increment` editor remounts and renders
       # the freshly re-seeded buffer (a same-tab re-click is `phx-update="ignore"`).
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -270,7 +270,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
 
   describe "new-method authoring (explicit affordance)" do
     test "the System Browser opens a blank new-method tab the author can save", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -317,7 +317,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
     end
 
     test "saving a new method with no selector is a local validation error", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -346,7 +346,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
     test "a new-method tab derives a keyword selector from the body on save (BT-2606)", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -374,7 +374,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
 
     test "a new-method tab's body survives a tab switch so its derived selector persists (BT-2606)",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -410,7 +410,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
     end
 
     test "saving a new method whose selector is already open folds into that tab", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
 
@@ -465,7 +465,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
     end
 
     setup %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       render_async(view, 2_000)
       view |> element(~s(div[phx-value-class="Counter"])) |> render_click()

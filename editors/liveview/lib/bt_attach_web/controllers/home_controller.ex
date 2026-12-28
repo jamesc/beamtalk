@@ -1,0 +1,14 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.HomeController do
+  @moduledoc """
+  The start page: `/` leads to `/next` (BT-7339, ADR 0169 Decision 8).
+
+  A temporary redirect on purpose. A browser keeps a permanent one, and on this
+  port there may be an IDE of an older version tomorrow, with other screens at `/`.
+  """
+  use BtAttachWeb, :controller
+
+  def show(conn, _params), do: redirect(conn, to: ~p"/next?#{conn.query_params}")
+end
