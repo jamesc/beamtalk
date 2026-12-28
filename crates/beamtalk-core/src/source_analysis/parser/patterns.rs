@@ -1125,7 +1125,8 @@ impl Parser {
             {
                 return span;
             }
-            let group = if broken || !kind.is_opening_bracket() {
+            let opens_group = kind.is_opening_bracket() || *kind == TokenKind::LtLt;
+            let group = if broken || !opens_group {
                 None
             } else {
                 let group = self.balanced_group_len();

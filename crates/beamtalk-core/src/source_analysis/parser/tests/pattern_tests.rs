@@ -1446,6 +1446,7 @@ fn other_patterns_as_a_map_value_are_one_error_in_an_arm() {
         "{a, b}",
         "Result ok: v",
         "<<n:8>>",
+        "<<a:8, b:8>>",
         "[a]",
     ] {
         for rest in ["", ", \"b\" => b"] {
