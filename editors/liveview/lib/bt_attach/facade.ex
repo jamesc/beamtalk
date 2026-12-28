@@ -718,8 +718,8 @@ defmodule BtAttach.Facade do
       )
 
   # BT-2590: the workspace `autoflush` boolean. Returns the flag directly (never a
-  # `{:ok, _}` tuple — the client defaults a degraded read to `false`), so the
-  # caller can branch on it without unwrapping.
+  # `{:ok, _}` tuple), so the caller can branch on it without unwrapping, or
+  # `{:error, _}` when it could not be read.
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
 
   # `nil` when there is no project or the workspace does not say, never an error.

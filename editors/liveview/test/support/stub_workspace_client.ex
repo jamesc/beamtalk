@@ -622,7 +622,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # (matching the production default), so a per-method save in a test patches the
   # image only and the post-save git refresh is skipped — unless a test flips it
   # via `set_autoflush/1`.
-  def autoflush, do: get(:autoflush) || false
+  def autoflush, do: if(get(:fail_lists), do: {:error, :timeout}, else: get(:autoflush) || false)
 
   # BT-5204: the `info` operation's reply, in `BtAttach.Workspace.info/0`'s shape.
   def info do
@@ -774,7 +774,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: `browse_method_source/3` fails, as when the class does not answer."
   def fail_method_source(fail?), do: update(:fail_method_source, fn _ -> fail? end)
 
-  @doc "Test helper: the lists that stand beside the classes and changes can't be read."
+  @doc "Test helper: the lists and the setting that stand beside the classes and changes can't be read."
   def fail_lists(fail?), do: update(:fail_lists, fn _ -> fail? end)
 
   defp unless_failing(reply), do: if(get(:fail_lists), do: {:badrpc, :timeout}, else: reply)
@@ -1621,7 +1621,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # ── Navigation ops ───────────────────────────────────────────────────────
 
   def senders_of(selector),
-    do: {:value, %{"sites" => Map.get(get(:senders) || %{}, selector, [])}}
+    do: unless_failing({:value, %{"sites" => Map.get(get(:senders) || %{}, selector, [])}})
 
   @doc "Test helper: seed the `senders_of/1` rows for a selector, shaped as `set_implementors/2`'s."
   def set_senders(selector, rows) when is_binary(selector) and is_list(rows) do
@@ -1635,7 +1635,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def implementors_of(selector) do
     record({:implementors, selector})
     rows = Map.get(get(:implementors) || %{}, selector, [])
-    {:value, %{"sites" => rows}}
+    unless_failing({:value, %{"sites" => rows}})
   end
 
   # BT-4455: go-to-definition's keyword-selector resolver. The stub joins the

@@ -605,6 +605,22 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s(a[href="/next/code/Ledger/class/increment"]))
     end
 
+    test "who has and who sends a method is not none when it can't be read", %{conn: conn} do
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+
+      view = open(conn, @increment)
+      assert length(code(view, ".refs .trouble")) == 2
+      refute has_element?(view, ".refs", "Only here")
+      refute has_element?(view, ".refs", "Nothing sends it by name")
+
+      view = open(conn, "/next/uses/increment")
+      assert length(code(view, "#page .trouble")) == 2
+      refute has_element?(view, "#page", "0 methods")
+      refute has_element?(view, "#page", "Nothing here has a method")
+      refute has_element?(view, "#page", "Nothing sends it by name")
+    end
+
     test "a method the compiler wrote has no source and no Edit", %{conn: conn} do
       view = open(conn, "/next/code/Counter/instance/withValue%3A")
       assert has_element?(view, "#open-method", "The compiler wrote this one")
@@ -2332,6 +2348,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is off")
       Stub.set_autoflush(true)
       assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is on: an accepted")
+
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "p", "Whether autoflush is on could not be read.")
+      refute has_element?(view, "p", "Autoflush is")
     end
 
     test "the page says why autoflush waits, while it does", %{conn: conn} do

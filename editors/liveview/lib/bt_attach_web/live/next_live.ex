@@ -883,7 +883,12 @@ defmodule BtAttachWeb.NextLive do
     </div>
     <div class="refs">
       <div>
-        <h3>{if @method.implementors.count < 2, do: "Only here", else: "Also in"}</h3>
+        <h3>
+          {if @method.implementors.count < 2 and @method.implementors.error == nil,
+            do: "Only here",
+            else: "Also in"}
+        </h3>
+        <.trouble :if={@method.implementors.error}>{@method.implementors.error}</.trouble>
         <.site_links sites={
           Enum.reject(
             @method.implementors.shown,
@@ -892,7 +897,12 @@ defmodule BtAttachWeb.NextLive do
         } />
       </div>
       <div>
-        <h3>{if @method.senders.count == 0, do: "Nothing sends it by name", else: "Sent by"}</h3>
+        <h3>
+          {if @method.senders.count == 0 and @method.senders.error == nil,
+            do: "Nothing sends it by name",
+            else: "Sent by"}
+        </h3>
+        <.trouble :if={@method.senders.error}>{@method.senders.error}</.trouble>
         <.site_links sites={@method.senders.shown} />
       </div>
       <.link patch={Paths.uses(@method.selector)} class="link all">

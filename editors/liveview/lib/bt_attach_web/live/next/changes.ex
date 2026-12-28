@@ -39,7 +39,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       # Callers that a change left behind, as `findings/1`.
       findings: [],
       findings_error: nil,
-      # Whether the workspace writes an accepted edit at once; nil until it was read.
+      # Whether the workspace writes an accepted edit at once; nil until it was read,
+      # `:unknown` when it could not be.
       autoflush: nil,
       closed_changes: MapSet.new(),
       saved: nil,
@@ -117,7 +118,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   def load_autoflush(socket) do
     on = Facade.dispatch(:autoflush, %{}, RequestContext.build(socket))
-    assign(socket, :autoflush, if(is_boolean(on), do: on))
+    assign(socket, :autoflush, if(is_boolean(on), do: on, else: :unknown))
   end
 
   @doc "Whether an accepted edit is written at once, and what stops that."
@@ -125,6 +126,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
     cond do
       Enum.any?(changes, & &1.holds_autoflush) ->
         "Autoflush is on, but writes nothing until the agent's changes are saved or undone."
+
+      on == :unknown ->
+        "Whether autoflush is on could not be read."
 
       on ->
         "Autoflush is on: an accepted edit goes to its file at once."

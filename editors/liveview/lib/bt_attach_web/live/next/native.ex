@@ -116,12 +116,8 @@ defmodule BtAttachWeb.Live.Next.Native do
     assign(socket, erlang: file, alias: nil, page: nil, method: nil, uses: nil)
   end
 
-  # `{sites, error}`, so that a module whose callers could not be read is not one without.
   defp callers(module, ctx) do
-    case Facade.dispatch(:callers_of_native_module, %{module: module}, ctx) do
-      {:value, _sites} = reply -> {Code.sites(reply), nil}
-      other -> {[], Code.error_text(other)}
-    end
+    Code.sites(Facade.dispatch(:callers_of_native_module, %{module: module}, ctx))
   end
 
   @doc "The names of the Erlang modules of every loaded package, as `Code.groups/5` lists them."

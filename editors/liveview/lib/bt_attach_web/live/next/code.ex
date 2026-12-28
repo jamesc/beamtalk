@@ -518,47 +518,49 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   # ── Senders and implementors ────────────────────────────────────────────────
 
-  defp refs(sites), do: %{count: length(sites), shown: Enum.take(sites, @refs_shown)}
+  defp refs({sites, error}),
+    do: %{count: length(sites), shown: Enum.take(sites, @refs_shown), error: error}
 
   defp senders(selector, ctx),
     do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
 
   @doc "How many methods send `selector`, or `nil` when that could not be read."
   def count_senders(socket, selector) do
-    case Facade.dispatch(:senders, %{selector: selector}, RequestContext.build(socket)) do
-      {:value, %{"sites" => sites}} = reply when is_list(sites) -> length(sites(reply))
-      _ -> nil
+    case senders(selector, RequestContext.build(socket)) do
+      {sites, nil} -> length(sites)
+      {_none, _error} -> nil
     end
   end
 
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
-  @doc "The methods that a reply about senders, implementors or callers names, each once."
+  @doc """
+  The methods that a reply about senders, implementors or callers names, each once, as
+  `{sites, error}`: what could not be read is not the same as none.
+  """
   def sites(reply) do
     case reply do
       {:value, %{"sites" => sites}} when is_list(sites) ->
-        sites
-        |> Enum.flat_map(fn
-          %{"class" => class, "method" => method} = site
-          when is_binary(class) and is_binary(method) ->
+        found =
+          for %{"class" => class, "method" => method} = site
+              when is_binary(class) and is_binary(method) <- sites do
             side = if site["class_side"] == true, do: "class", else: "instance"
-            [%{class: class, side: side, selector: method}]
+            %{class: class, side: side, selector: method}
+          end
 
-          _ ->
-            []
-        end)
-        |> Enum.uniq()
-        |> Enum.sort_by(&{&1.class, &1.side, &1.selector})
+        {found |> Enum.uniq() |> Enum.sort_by(&{&1.class, &1.side, &1.selector}), nil}
 
-      _ ->
-        []
+      other ->
+        {[], error_text(other)}
     end
   end
 
   @doc "Show everything that has or sends `selector`."
   def show_uses(socket, selector) do
     ctx = RequestContext.build(socket)
+    {implementors, implementors_error} = implementors(selector, ctx)
+    {senders, senders_error} = senders(selector, ctx)
 
     same? = match?(%{selector: ^selector}, socket.assigns.uses)
 
@@ -568,8 +570,10 @@ defmodule BtAttachWeb.Live.Next.Code do
       uses_filter: if(same?, do: socket.assigns.uses_filter, else: ""),
       uses: %{
         selector: selector,
-        implementors: implementors(selector, ctx),
-        senders: senders(selector, ctx)
+        implementors: implementors,
+        implementors_error: implementors_error,
+        senders: senders,
+        senders_error: senders_error
       }
     )
   end

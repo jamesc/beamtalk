@@ -2291,16 +2291,13 @@ defmodule BtAttach.Workspace do
   Read through `info/0` (one `info` operation). Used by the cockpit (BT-2590) to
   skip the post-save git refresh when autoflush
   is off: an in-memory-only save leaves the on-disk working tree untouched, so the
-  git shell-out would return an identical result. A workspace that is unreachable
-  or returns a non-boolean defaults to `false` (the safe, no-extra-shell-out
-  choice) rather than crashing the caller.
+  git shell-out would return an identical result. A setting that could not be read is
+  `{:error, reason}`, never `false`: the cockpit takes that as off (the safe,
+  no-extra-shell-out choice), `/next` says that it does not know.
   """
-  @spec autoflush() :: boolean()
+  @spec autoflush() :: boolean() | {:error, term()}
   def autoflush do
-    case info() do
-      {:ok, %{settings: %{autoflush: true}}} -> true
-      _other -> false
-    end
+    with {:ok, %{settings: %{autoflush: on}}} <- info(), do: on
   end
 
   @doc """
