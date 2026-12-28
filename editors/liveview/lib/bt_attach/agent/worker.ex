@@ -151,6 +151,9 @@ defmodule BtAttach.Agent.Worker do
       {:error, {_reason, sentence}} ->
         {:error, sentence}
 
+      {:error, sentence} when is_binary(sentence) ->
+        {:error, sentence}
+
       {:ok, []} ->
         {:error, "The agent was not started: the rules for files with keys are missing."}
 

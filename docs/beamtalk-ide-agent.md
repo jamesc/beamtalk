@@ -114,14 +114,14 @@ everything you can: write and delete files, start programs, use the network. So:
 The agent reads files of your project without asking. A few stay closed to it, in every
 folder of the project and in both modes:
 
-- `.env` and its variants, such as `.env.local`. The examples `.env.example`,
+- `.env` and its variants, such as `.env.local` and `prod.env`, and `.envrc`. The examples `.env.example`,
   `.env.sample` and `.env.template` can be read;
 - private keys and certificates: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
   `id_ed25519` and the like;
 - files with sign-ins: `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`.
 
 The step then says *not allowed*. Close more of them in `ide.toml`, one pattern each as
-in a `.gitignore`, without commas and parentheses:
+in a `.gitignore`, without commas and parentheses, and the whole list on one line:
 
 ```toml
 [agent]
