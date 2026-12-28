@@ -61,8 +61,8 @@ Tried with 0.12.0-edge+d738e36:
   by itself. The rule has to say how to write the second.
 - JSON says "nothing" with `null`, which is decoded as `nil`. GitHub sends
   `"repo": null` for a pull request whose fork was deleted. The key is present.
-- `:=` is narrower than an arm already. In a map it takes only variables, `_` and
-  `x :: T`, no literals, and a tuple pattern there can't hold a map.
+- `:=` is narrower than an arm already. A map that is the whole target takes only
+  variables, `_` and `x :: T`, no literals, and a tuple there can't hold a map.
 
 ## Decision
 
@@ -76,7 +76,9 @@ Value          := variable | '_' | literal | variable '::' Class | '_' '::' Clas
                 | MapPattern                            // new, in an arm only
 ```
 
-(In an arm, BT-7319 adds `nil` to the literals; see below.)
+(In an arm, BT-7319 adds `nil` to the literals and makes a bare `true` or `false`
+an error, as it is for a whole arm. The test for a boolean is `_ :: True`. See
+below.)
 
 Nothing else changes. In particular:
 
