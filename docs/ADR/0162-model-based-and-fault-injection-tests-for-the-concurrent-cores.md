@@ -197,6 +197,8 @@ A down class exists but is unavailable (BT-6490, superseding BT-6442's "answers 
 
 ### 2b. Amendment: the registrar and the constructor owners (BT-6711)
 
+**Superseded in part (2026-12-27, BT-7200): there are no constructor owners.** `construct(Name)` checks that the constructor ran in the process that sent it, and `kill_owner` and `read_made` are gone. So is the executor model's `construct(Id)` of decision 2c: an edit that a constructor makes is a `nested` one.
+
 ADR 0167 made one process, `beamtalk_class_registrar`, the writer of every class, and moved constructors that may create something into a process per class (`beamtalk_constructor_owner`). The registry model covers both, as the safety net for the removal of the per-class process (ADR 0167 stage 2). 
 
 | Command | Runtime call | Effect on the model | Postcondition |
@@ -298,7 +300,7 @@ Two rules make the fault usable.
 - **The fault is complete when the process is dead, not when the system has recovered.** This is the nightly form; the pull-request form waits for the restart to settle (decision 4). The command waits for the `'DOWN'` and returns (`beamtalk_test_proc:kill_and_wait/1`). The commands that follow run inside the recovery window. Without the wait for the `'DOWN'`, the model cannot say whether a following read came before or after the kill; with a wait for recovery, the window that BT-6250 was about is never tested.
 - **The model says what a kill does to the state.** For the registry: a restart from the module, or a removal. For the executor: nothing for a kill of the submitter after the edit started, a dropped edit before, and a roll-forward for a kill of the job.
 
-Which process a kill command may target is fixed per model: the class process, the registrar and the constructor owners for the registry (decision 2b); the submitter, the install job and the executor for the executor model. `beamtalk_class_monitor`, `beamtalk_class_sup` and the ETS heir are not targets in the first version.
+Which process a kill command may target is fixed per model: the registrar for the registry (decision 2b); the submitter, the install job and the executor for the executor model. `beamtalk_class_monitor`, `beamtalk_class_sup` and the ETS heir are not targets in the first version.
 
 **The 206 hand-written kills.** The models make none of them redundant on the day they land. A kill test is a candidate only where it kills a process the model also kills: 23 sites in the registry's test modules (`beamtalk_class_registry_tests`, `beamtalk_class_in_caller_tests`, `beamtalk_class_instantiation_tests`, `beamtalk_behaviour_intrinsics_tests`), once the registry model has the readers and the later commands of decision 2, and the executor and submitter kills among 12 sites in the executor's (`beamtalk_workspace_edit_executor_tests`, `beamtalk_workspace_install_job_tests`, `beamtalk_repl_loader_tests`). The tests there that kill at a named point stay: they are deterministic at a point the generator only reaches by chance. The other 171 (supervisors, actors, announcements, IO capture, tracing, sessions, the WebSocket handler and the rest) are out of scope (decision 7). So at most about 35 of 206 are candidates. The 206 count only literal `exit(Pid, kill)`; the same rule applies to the 90 call sites that kill through `kill_and_wait`. A candidate is deleted only when the pull request that deletes it shows two things: the model generates its sequence, and the model fails when the fix the test guards is reverted. Otherwise it stays. The count is a ceiling, not a target.
 

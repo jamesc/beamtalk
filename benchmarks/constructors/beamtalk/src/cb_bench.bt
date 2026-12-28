@@ -50,7 +50,7 @@ sealed Object subclass: CbBench
     n timesRepeat: [last := CbPoint x: 1 y: 2]
     last
 
-  // === a class's own `class new`, proven to run in the caller ===
+  // === a class's own `class new` ===
   class setLiteral: n :: Integer =>
     last := nil
     n timesRepeat: [last := Set new]
