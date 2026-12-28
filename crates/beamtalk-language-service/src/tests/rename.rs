@@ -787,6 +787,8 @@ fn rename_matches_the_shared_conformance_corpus() {
         let (name, kind) = (field("name"), field("kind"));
         let (old, new) = (field("old"), field("new"));
         let (method, expected) = (field("method"), field("expected"));
+        // The host class's superclass, `Object` unless the case says otherwise.
+        let superclass = case["superclass"].as_str().unwrap_or("Object");
 
         // The span function the runtime calls, on the method's own text.
         let mut spans: Vec<(u32, u32, String)> = if kind == "class" {
@@ -796,12 +798,17 @@ fn rename_matches_the_shared_conformance_corpus() {
                 .map(|s| (s.start(), s.end(), new.clone()))
                 .collect()
         } else {
-            beamtalk_core::method_source_walker::find_selector_send_spans(&method, &old, &new)
-                .expect("a valid new selector")
-                .into_iter()
-                .flatten()
-                .map(|s| (s.span.start(), s.span.end(), s.new_text))
-                .collect()
+            beamtalk_core::method_source_walker::find_selector_send_spans(
+                &method,
+                &old,
+                &new,
+                superclass == "Actor",
+            )
+            .expect("a valid new selector")
+            .into_iter()
+            .flatten()
+            .map(|s| (s.span.start(), s.span.end(), s.new_text))
+            .collect()
         };
         spans.sort_by_key(|s| std::cmp::Reverse(s.0));
         let mut rewritten = method.clone();
@@ -820,7 +827,7 @@ fn rename_matches_the_shared_conformance_corpus() {
             files.push(("/p/host.bt", format!("Object subclass: Host\n  {method}\n")));
         } else {
             let definition = field("definition");
-            let host = format!("Object subclass: Host\n  @@{definition}\n  {method}\n");
+            let host = format!("{superclass} subclass: Host\n  @@{definition}\n  {method}\n");
             files.push(("/p/host.bt", host));
         }
         let borrowed: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();

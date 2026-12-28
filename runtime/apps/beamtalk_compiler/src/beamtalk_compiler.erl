@@ -58,7 +58,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     reindent_method_source/3,
     reshape_method_source/3,
     complete_method_source/3,
-    find_selector_send_spans/3,
+    find_selector_send_spans/4,
     find_class_reference_spans/2,
     find_declaration_uses/4,
     find_uses_outside_classes/2,
@@ -522,11 +522,13 @@ selector (`beamtalk_core::method_source_walker::validate_rename_selector', BT-57
 source as the replacement text. Transport failures return
 `{error, port_error | noproc | timeout, Message}'.
 """.
--spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary()) ->
+-spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary(), boolean()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
     | {error, atom(), binary()}.
-find_selector_send_spans(MethodSource, OldSelector, NewSelector) ->
-    beamtalk_compiler_server:find_selector_send_spans(MethodSource, OldSelector, NewSelector).
+find_selector_send_spans(MethodSource, OldSelector, NewSelector, InActor) ->
+    beamtalk_compiler_server:find_selector_send_spans(
+        MethodSource, OldSelector, NewSelector, InActor
+    ).
 
 -doc """
 Resolve the byte span of every reference to class `ClassName' within

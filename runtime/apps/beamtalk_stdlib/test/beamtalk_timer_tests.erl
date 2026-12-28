@@ -979,3 +979,103 @@ flush_ticks() ->
         tick -> flush_ticks()
     after 0 -> ok
     end.
+
+%%% ============================================================================
+%%% (self after: ms) message — what the runtime checks (ADR 0172)
+%%% ============================================================================
+
+%% This process stands in for an actor that handles a message.
+in_actor(Fun) ->
+    Self = #beamtalk_object{class = 'Watch', class_mod = ?MODULE, pid = self()},
+    Old = beamtalk_actor_state:install(#{'$beamtalk_class' => 'Watch'}),
+    try
+        Fun(Self)
+    after
+        beamtalk_actor_state:uninstall(Old)
+    end.
+
+%% The compiler half is `the_refused_selectors_match_the_fixture` in
+%% `actor_send_forms.rs`.
+later_refuses_what_is_no_message_test() ->
+    #{<<"refused">> := Refused, <<"allowed">> := Allowed} =
+        beamtalk_test_corpus:load_json_fixture([
+            "runtime",
+            "apps",
+            "beamtalk_runtime",
+            "test",
+            "fixtures",
+            "later_send_refused_selectors.json"
+        ]),
+    in_actor(fun(Self) ->
+        [
+            begin
+                {Selector, Args} = message(Name),
+                ?assertBtError(
+                    unsupported_operation, beamtalk_timer:later(Self, 60000, Selector, Args)
+                ),
+                ?assertBtError(
+                    unsupported_operation,
+                    beamtalk_timer:later(Self, 60000, 'perform:withArguments:', [Selector, Args])
+                )
+            end
+         || Name <- Refused
+        ],
+        [
+            begin
+                {Selector, Args} = message(Name),
+                Timer = beamtalk_timer:later(Self, 60000, Selector, Args),
+                ?assert(beamtalk_timer:cancel(Timer))
+            end
+         || Name <- Allowed
+        ]
+    end).
+
+%% The selector `Name` with as many arguments as it takes, each a symbol.
+message(Name) ->
+    Selector = binary_to_atom(Name),
+    {Selector, lists:duplicate(beamtalk_class_builder:selector_arity(Selector), look)}.
+
+later_checks_delay_name_and_arguments_test() ->
+    in_actor(fun(Self) ->
+        ?assertBtError(type_error, beamtalk_timer:later(Self, -1, look, [])),
+        ?assertBtError(type_error, beamtalk_timer:later(Self, nil, look, [])),
+        ?assertBtError(type_error, beamtalk_timer:later(Self, 1, 'perform:', [<<"look">>])),
+        ?assertBtError(
+            type_error, beamtalk_timer:later(Self, 1, 'perform:withArguments:', [look, 1])
+        ),
+        ?assertBtError(arity_mismatch, beamtalk_timer:later(Self, 1, 'perform:', ['look:'])),
+        Timer = beamtalk_timer:later(
+            Self, beamtalk_duration:seconds(60), 'perform:', [look]
+        ),
+        ?assert(beamtalk_timer:'isActive'(Timer)),
+        ?assertEqual(
+            {beamtalk_string, <<"Timer(active)">>}, beamtalk_timer:'printString'(Timer)
+        ),
+        ?assert(beamtalk_timer:cancel(Timer)),
+        ?assertNot(beamtalk_timer:cancel(Timer))
+    end).
+
+later_is_only_for_the_actor_itself_test() ->
+    in_actor(fun(Self) ->
+        Timer = beamtalk_timer:later(Self, 60000, look, []),
+        Me = self(),
+        %% A block of the actor that runs in another process, and its timer there.
+        spawn_link(fun() ->
+            ?assertBtError(
+                unsupported_operation, beamtalk_timer:later(Self, 1, look, [])
+            ),
+            ?assertBtError(unsupported_operation, beamtalk_timer:cancel(Timer)),
+            ?assertBtError(unsupported_operation, beamtalk_timer:'isActive'(Timer)),
+            Me ! checked
+        end),
+        receive
+            checked -> ok
+        after 2000 -> error(not_checked)
+        end,
+        ?assert(beamtalk_timer:cancel(Timer))
+    end),
+    ?assertBtError(unsupported_operation, beamtalk_timer:afterOnlyForSelf(5)),
+    ?assertBtError(
+        unsupported_operation,
+        beamtalk_timer:later(#beamtalk_object{class = 'Watch', pid = self()}, 1, look, [])
+    ).

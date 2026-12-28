@@ -355,7 +355,8 @@ mailbox (`messages`) and process dictionary (`dictionary`) raw.
 A queued answer of a pending call is redacted in every actor's report. For an
 actor whose class declares secrets, a queued send of a secret selector keeps its
 selector but its arguments become `<<"[redacted]">>`, as in format_status/2; so do
-secret-selector entries in the pending `continueWith:` queue in the dictionary, and secret slots in the actor-state
+secret-selector entries in the pending `continueWith:` queue and in the table of
+messages to come (`beamtalk_actor_waits`) in the dictionary, and secret slots in the actor-state
 cell if one is still installed, or in a map in `error_info`. The actor is
 found by the report's `initial_call`, `{Module, init, _}`, and its compiled
 `'__beamtalk_secrets'/0`; no user code runs.
@@ -462,13 +463,16 @@ redact_info_item({error_info, Error}, Slots, _Selectors) ->
 redact_info_item(Item, _Slots, _Selectors) ->
     Item.
 
-%% Pending continuations to a secret selector, and secret slots in actor
+%% Pending continuations to a secret selector, messages to come of one
+%% (`beamtalk_actor_waits`), and secret slots in actor
 %% state still held in the dictionary (the cell). Every crash path uninstalls the cell
 %% before re-raising, so it is normally gone by the time proc_lib reports;
 %% redacting it anyway keeps the secretState guarantee from resting on that.
 -spec redact_dict_entry(term(), [atom()], [atom()]) -> term().
 redact_dict_entry({?PENDING_CONTINUE_KEY, Queue}, _Slots, Selectors) when is_list(Queue) ->
     {?PENDING_CONTINUE_KEY, [redact_request(Step, Selectors) || Step <- Queue]};
+redact_dict_entry({?BT_WAITS_KEY, Table}, _Slots, Selectors) when is_map(Table) ->
+    {?BT_WAITS_KEY, #{Ref => redact_request(Entry, Selectors) || Ref := Entry <- Table}};
 redact_dict_entry(Entry, Slots, _Selectors) ->
     beamtalk_actor_state:map_cell_entry(Entry, fun(State) -> redact_state(State, Slots) end).
 
@@ -729,6 +733,9 @@ redact_state(State, _Slots) ->
 redact_msg({[alias | Ref] = Tag, _Reply}, _Selectors) when is_reference(Ref) ->
     {Tag, ?REDACTED};
 redact_msg(Msg, []) ->
+    Msg;
+%% ADR 0172: names a selector, holds no arguments.
+redact_msg({?BT_LATER_TAG, Ref, Sel} = Msg, _Selectors) when is_reference(Ref), is_atom(Sel) ->
     Msg;
 redact_msg({'$gen_call', From, Call}, Selectors) ->
     {'$gen_call', From, redact_request(Call, Selectors)};

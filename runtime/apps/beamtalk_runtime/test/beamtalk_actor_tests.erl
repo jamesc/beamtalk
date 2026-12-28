@@ -1064,28 +1064,13 @@ handle_cast_fire_and_forget_result_discarded_test() ->
     ?assertEqual(42, gen_server:call(Counter, {getValue, []})),
     gen_server:stop(Counter).
 
-handle_cast_fire_and_forget_unknown_selector_crashes_actor_test() ->
-    %% BT-3958 (ADR 0134): an unknown selector in fire-and-forget is a
-    %% doesNotUnderstand with no caller to report to, so the actor crashes
-    %% with it — the bare #beamtalk_error{} wrapped as an Exception object.
+handle_cast_fire_and_forget_unknown_selector_keeps_the_actor_test() ->
+    %% ADR 0172 §5: none of the actor's code ran for a cast it doesn't know, so
+    %% it is logged and the actor carries on with its state.
     {ok, Counter} = test_counter:start(7),
-    Ref = erlang:monitor(process, Counter),
     gen_server:cast(Counter, {cast, unknownMethod, []}),
-    Reason =
-        begin
-            ?awaitMessage({'DOWN', Ref, process, Counter, R}, 2000),
-            R
-        end,
-    ?assertMatch(
-        {
-            #{
-                '$beamtalk_class' := _,
-                error := #beamtalk_error{kind = does_not_understand, selector = unknownMethod}
-            },
-            _Stack
-        },
-        Reason
-    ).
+    ?assertEqual(7, gen_server:call(Counter, {getValue, []})),
+    gen_server:stop(Counter).
 
 %%% await_initialize / safe_spawn tests
 

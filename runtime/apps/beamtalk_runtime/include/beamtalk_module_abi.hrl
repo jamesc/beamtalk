@@ -22,10 +22,14 @@
 %% `beamtalk_actor_start:spawn_instance/4`, which a runtime of ABI 8 does not have.
 %% BT-7074, in the same number, compiles an instance method `foo` of any class to
 %% the function `__method_foo`.
+%% BT-7317 moved it to 10: a `Server`'s `handle_info/2` first asks
+%% `beamtalk_actor_waits:intercept/3`, which a runtime of ABI 9 does not have. A
+%% `Server` of ABI 9 would hand a message that an inherited method sent with
+%% `(self after: ms) ...` to `handleInfo:`.
 
 -ifndef(BEAMTALK_MODULE_ABI_HRL).
 -define(BEAMTALK_MODULE_ABI_HRL, true).
 
--define(BT_MODULE_ABI, 9).
+-define(BT_MODULE_ABI, 10).
 
 -endif.

@@ -887,19 +887,21 @@ resolve_class_span_on_closed_port_test() ->
     end).
 
 %%% ---------------------------------------------------------------
-%%% find_selector_send_spans/4 — live port, guard-fail, closed port
+%%% find_selector_send_spans/5 — live port, guard-fail, closed port
 %%% ---------------------------------------------------------------
 
 find_selector_send_spans_test() ->
     with_port(fun(Port) ->
         {ok, Groups} = beamtalk_compiler_port:find_selector_send_spans(
-            Port, <<"self.count := self.count + 1">>, <<"count">>, <<"total">>
+            Port, <<"self.count := self.count + 1">>, <<"count">>, <<"total">>, false
         ),
         ?assert(is_list(Groups))
     end).
 
 find_selector_send_spans_invalid_args_test() ->
-    Result = beamtalk_compiler_port:find_selector_send_spans(fake_port, not_a_binary, sel, sel),
+    Result = beamtalk_compiler_port:find_selector_send_spans(
+        fake_port, not_a_binary, sel, sel, false
+    ),
     ?assertMatch({error, bad_argument, _}, Result).
 
 find_selector_send_spans_on_closed_port_test() ->
@@ -907,7 +909,7 @@ find_selector_send_spans_on_closed_port_test() ->
         ?assertMatch(
             {error, port_error, _},
             beamtalk_compiler_port:find_selector_send_spans(
-                Port, <<"self increment">>, <<"increment">>, <<"run">>
+                Port, <<"self increment">>, <<"increment">>, <<"run">>, false
             )
         )
     end).
@@ -1233,7 +1235,7 @@ find_selector_send_spans_port_exit_test() ->
         ?assertMatch(
             {error, port_error, <<"Compiler port exited unexpectedly">>},
             beamtalk_compiler_port:find_selector_send_spans(
-                Port, span_fixture(), <<"increment">>, <<"run">>
+                Port, span_fixture(), <<"increment">>, <<"run">>, false
             )
         )
     end).
@@ -1371,7 +1373,7 @@ find_selector_send_spans_port_garbage_test() ->
         ?assertMatch(
             {error, port_error, <<"Compiler port response is malformed">>},
             beamtalk_compiler_port:find_selector_send_spans(
-                Port, span_fixture(), <<"increment">>, <<"run">>
+                Port, span_fixture(), <<"increment">>, <<"run">>, false
             )
         )
     end).

@@ -9,7 +9,9 @@
 /// Block timers (`after:do:`, `every:do:`) run their block in a separate
 /// process, so the block cannot touch an actor's state. Message timers
 /// (`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,
-/// which a Server receives in `handleInfo:` — the shape for periodic work.
+/// which a Server receives in `handleInfo:`. An actor that sends itself a message
+/// later writes `(self after: 500) look`, which arrives at the method `look` and
+/// answers a Timer too (`Actor>>after:`).
 ///
 /// An error in the block of a block timer has no caller to go to, so it is
 /// logged as a warning, with the error and its stack trace. `every:do:` goes

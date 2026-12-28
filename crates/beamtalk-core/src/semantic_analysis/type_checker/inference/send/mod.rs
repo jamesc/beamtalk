@@ -13,10 +13,11 @@
 pub(in crate::semantic_analysis::type_checker) mod ffi;
 pub(in crate::semantic_analysis::type_checker) mod receiver;
 
-use crate::ast::{Expression, MessageSelector};
+use crate::ast::{Expression, Literal, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{InferredType, TypeChecker, TypeEnv};
-use crate::source_analysis::Span;
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 impl TypeChecker {
     /// Infer the type of a message send and validate the selector.
@@ -60,6 +61,19 @@ impl TypeChecker {
             env,
             in_abstract_method,
         );
+        // ADR 0172 §2: `(self after: ms) look` is checked as the send to `self`
+        // it stands for, but answers the handle of what it scheduled.
+        let ty = if Self::is_later_send_of_an_actor(
+            receiver,
+            &receiver_ty,
+            &selector.name(),
+            hierarchy,
+            env,
+        ) {
+            InferredType::known(WellKnownClass::Timer.as_str())
+        } else {
+            ty
+        };
         self.note_bare_generic_send(
             receiver,
             &receiver_ty,
@@ -70,6 +84,113 @@ impl TypeChecker {
             hierarchy,
         );
         ty
+    }
+
+    /// Check `receiver selector!` as the send without `!`, and answer `Nil`: the
+    /// method's own answer goes nowhere.
+    ///
+    /// A `Pid` is the exception (ADR 0172 §6). It takes no cast at all, not even
+    /// of a method that `Pid` has, so it gets a hint of its own.
+    #[allow(clippy::too_many_arguments)] // mirrors infer_message_send
+    pub(in crate::semantic_analysis::type_checker) fn infer_cast(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+        span: Span,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+        in_abstract_method: bool,
+    ) -> InferredType {
+        let checked_before = self.diagnostics.len();
+        self.infer_message_send(
+            receiver,
+            selector,
+            arguments,
+            span,
+            hierarchy,
+            env,
+            in_abstract_method,
+        );
+        let to_a_pid = self
+            .type_map
+            .get(receiver.span())
+            .and_then(InferredType::as_known)
+            .is_some_and(|class| class == WellKnownClass::Pid.as_str());
+        if to_a_pid {
+            // What `Pid` understands doesn't matter here, also not by name.
+            let name = arguments.first().map(Expression::span);
+            let mut index = 0;
+            self.diagnostics.retain(|diagnostic| {
+                index += 1;
+                let about_the_message = diagnostic.span == span
+                    || (diagnostic.category == Some(DiagnosticCategory::Dnu)
+                        && Some(diagnostic.span) == name
+                        && crate::actor_send_forms::takes_a_message_name(&selector.name()));
+                index <= checked_before || !about_the_message
+            });
+            self.diagnostics.push(
+                Diagnostic::hint(
+                    "A message with `!` to a Pid has no effect: a Pid is not an actor reference",
+                    span,
+                )
+                .with_category(DiagnosticCategory::Dnu)
+                .with_hint("Send it to the actor itself, or use `send:` for an Erlang process"),
+            );
+        }
+        InferredType::known(WellKnownClass::UndefinedObject.as_str())
+    }
+
+    /// A message named by a literal, as in `x perform: #look` or
+    /// `self continueWith: #look`, gets the hint of `x look` when the receiver
+    /// doesn't know it (ADR 0172 §2).
+    ///
+    /// Only the name is checked, not the number of arguments, and not whether
+    /// the method is internal to another package.
+    pub(in crate::semantic_analysis::type_checker) fn check_named_message(
+        &mut self,
+        receiver: &Expression,
+        receiver_ty: &InferredType,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) {
+        if !crate::actor_send_forms::takes_a_message_name(&selector.name())
+            || Self::is_class_method_self_or_super(receiver, env)
+        {
+            return;
+        }
+        let Some(Expression::Literal(Literal::Symbol(name), span)) = arguments.first() else {
+            return;
+        };
+        // A value typed `Class` or `Metaclass` stands for some class, whose own
+        // class methods the type doesn't tell.
+        if let Some(class) = receiver_ty.as_known()
+            && !hierarchy.is_subclass_of(class, "Behaviour")
+            && !hierarchy.resolves_selector(class, name)
+        {
+            self.check_instance_selector(receiver_ty, class, name, *span, hierarchy);
+        }
+    }
+
+    /// Whether a send to `receiver` is a message sent later (ADR 0172 §2): the
+    /// receiver is `self after: ms`, in an instance method of an actor.
+    ///
+    /// A message that the actor doesn't know keeps the type any unknown send
+    /// has, so completion half-way through a word sees no `Timer`.
+    fn is_later_send_of_an_actor(
+        receiver: &Expression,
+        receiver_ty: &InferredType,
+        selector: &str,
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) -> bool {
+        !env.in_class_method
+            && crate::actor_send_forms::delay_of_self_after(receiver).is_some()
+            && receiver_ty.as_known().is_some_and(|class| {
+                hierarchy.is_actor_subclass(class) && hierarchy.resolves_selector(class, selector)
+            })
     }
 
     /// Infer a send's receiver expression (shared by plain sends and cascades).

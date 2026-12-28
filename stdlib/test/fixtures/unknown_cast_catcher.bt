@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// An actor that takes every message (ADR 0172 §5): nothing is unknown to it.
+Actor subclass: UnknownCastCatcher
+  state: caught = #()
+
+  caught => self.caught
+
+  doesNotUnderstand: selector :: Symbol args: _arguments :: List =>
+    self.caught := self.caught addFirst: selector

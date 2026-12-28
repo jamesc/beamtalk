@@ -57,4 +57,5 @@ TestCase subclass: DynamicEqualitySendTest
 
   testUnknownSelectorStillDoesNotUnderstand =>
     self deny: (1 respondsTo: #noSuchSelectorBT3919)
+    @expect dnu
     self should: [1 perform: #noSuchSelectorBT3919] raise: #does_not_understand

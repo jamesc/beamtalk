@@ -865,12 +865,26 @@ impl TypeChecker {
             | Expression::Spread { .. } => InferredType::Dynamic(DynamicReason::Unknown),
             // Cast / async send (`receiver selector!`) — the postfix `!` form is
             // fire-and-forget: it enqueues the message and evaluates to `nil`
-            // rather than the (asynchronous) reply. Type it as `Nil`
+            // rather than the (asynchronous) reply. It is checked like the same
+            // send without `!` (ADR 0172 §5) and typed as `Nil`
             // (`UndefinedObject`) so a bare cast statement is `Nil`-valued
             // (ADR 0104 Phase 1).
-            Expression::MessageSend { is_cast: true, .. } => {
-                InferredType::known(WellKnownClass::UndefinedObject.as_str())
-            }
+            Expression::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                is_cast: true,
+                span,
+                ..
+            } => self.infer_cast(
+                receiver,
+                selector,
+                arguments,
+                *span,
+                hierarchy,
+                env,
+                in_abstract_method,
+            ),
             // Message sends — the core of type checking
             Expression::MessageSend {
                 receiver,

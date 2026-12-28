@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Receives casts that it does and doesn't understand (ADR 0172 §5).
+typed Actor subclass: UnknownCastWorker
+  state: count :: Integer = 0
+
+  count -> Integer => self.count
+
+  add: n :: Integer -> Nil =>
+    self.count := self.count + n
+    nil
+
+  /// Sends itself a message that it has no method for, inside a method.
+  failInside -> Nil =>
+    @expect dnu
+    self perform: #nobodyKnowsThis
+    nil
+
+  /// Leaves the method through the block.
+  leaveThrough: block :: Block -> Nil =>
+    block value
+    nil
+
+  continueWithUnknown -> Nil =>
+    @expect dnu
+    self continueWith: #nobodyKnowsThis
+    nil

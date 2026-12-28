@@ -695,6 +695,7 @@ mod large_text_literals;
 mod late_field_operand_order;
 mod late_field_operand_order_corpus;
 mod late_reconcile_conformance;
+mod later_sends;
 mod list_pattern_corpus;
 mod local_assignment_producer;
 mod local_producer_agreement;

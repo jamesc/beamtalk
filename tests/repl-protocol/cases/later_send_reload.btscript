@@ -1,0 +1,76 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 § 7: a message that an actor sends itself later waits through any
+// number of reloads and a state migration, and arrives at the newest method. The
+// timer holds a selector and no code.
+
+:load tests/repl-protocol/fixtures/later_reload_watch.bt
+// => Loaded: LaterReloadWatch
+
+lrWatch := LaterReloadWatch spawn
+// => Actor(LaterReloadWatch, _)
+
+lrPid := lrWatch pid
+// => _
+
+// ---------------------------------------------------------------------------
+// Two reloads and a migration while the message waits.
+// ---------------------------------------------------------------------------
+
+lrWatch start: 60000
+// => nil
+
+:load tests/repl-protocol/fixtures/later_reload_watch_v2.bt
+// => Loaded: LaterReloadWatch
+
+lrWatch version
+// => 2
+
+:load tests/repl-protocol/fixtures/later_reload_watch.bt
+// => Loaded: LaterReloadWatch
+
+lrWatch version
+// => 1
+
+:load tests/repl-protocol/fixtures/later_reload_watch_v3.bt
+// => Loaded: LaterReloadWatch
+
+lrWatch version
+// => 3
+
+lrWatch seen isEmpty
+// => true
+
+// The minute isn't waited for: this is the message that its timer sends. `ref`
+// is the key of the one entry in the actor's table.
+lrArrive := [:selector | {_, table} := (Erlang erlang) process_info: lrPid with: {#dictionary, #'$bt_waits'}. lrPid send: {#'$bt_later', ((Erlang maps) keys: table) first, selector}]
+// => _
+
+lrArrive value: #look:
+// => _
+
+lrWatch seen first
+// => {3, true, "set by version 1"}
+
+lrWatch pid =:= lrPid
+// => true
+
+// ---------------------------------------------------------------------------
+// A reload that removes the method: the message is logged and has no effect.
+// ---------------------------------------------------------------------------
+
+lrWatch start: 60000
+// => nil
+
+:load tests/repl-protocol/fixtures/later_reload_watch_v4.bt
+// => Loaded: LaterReloadWatch
+
+lrArrive value: #look:
+// => _
+
+lrWatch version
+// => 4
+
+lrWatch pid =:= lrPid
+// => true

@@ -946,6 +946,9 @@ selector is treated as unary (arity 0) here; the matching computed-fun arity is
 then `0 + 1`, the same shape the dispatcher uses for a unary selector.
 """.
 -spec selector_arity(atom()) -> non_neg_integer().
+selector_arity('=:=') ->
+    %% The one operator with a colon.
+    1;
 selector_arity(Selector) when is_atom(Selector) ->
     Chars = atom_to_list(Selector),
     case is_keyword_selector(Chars) of
@@ -1129,7 +1132,9 @@ selector_arity_binary_test() ->
     ?assertEqual(1, selector_arity('+')),
     ?assertEqual(1, selector_arity('*')),
     ?assertEqual(1, selector_arity('>=')),
-    ?assertEqual(1, selector_arity('//')).
+    ?assertEqual(1, selector_arity('//')),
+    ?assertEqual(1, selector_arity('=:=')),
+    ?assertEqual(1, selector_arity('=/=')).
 
 selector_arity_keyword_test() ->
     %% Keyword selector: ends with `:`, one slot per colon.

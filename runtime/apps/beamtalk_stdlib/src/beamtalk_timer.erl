@@ -12,11 +12,17 @@ Provides one-shot delays (`after:do:`), repeating intervals (`every:do:`),
 message timers (`send:to:after:`, `send:to:every:`) and process sleep
 (`sleep:`). Timer instances are cancellable value objects.
 
-Timer objects are represented as tagged maps of one of two shapes:
+Timer objects are represented as tagged maps of one of three shapes:
 ```
 #{'$beamtalk_class' => 'Timer', pid  => pid()}         %% block timers, repeating message timers
 #{'$beamtalk_class' => 'Timer', tref => reference()}   %% one-shot message timers
+#{'$beamtalk_class' => 'Timer', later => reference(),  %% `(self after: ms) look` in an actor
+  tref => reference(), actor => pid()}
 ```
+
+`later` is the key in the actor's table of messages to come
+(`beamtalk_actor_waits`), which holds the selector and the arguments, so the
+Timer does not.
 
 ## Message Timers (BT-4048)
 
@@ -86,6 +92,9 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 %% Class methods
 -export(['after'/2, every/2, sleep/1]).
 -export(['sendAfter'/3, 'sendEvery'/3]).
+
+%% `(self after: ms) look` in an actor (ADR 0172)
+-export([later/4, 'afterOnlyForSelf'/1]).
 
 %% Instance methods
 -export([cancel/1, 'isActive'/1, 'printString'/1]).
@@ -228,6 +237,43 @@ Integer milliseconds or a Duration. Runs in a small unlinked process (the
     ).
 
 -doc """
+`(self after: ms) selector` in an actor (ADR 0172): send `Selector` with `Args`
+to this actor itself after the delay. Returns a Timer. The compiler turns the
+two sends into this call (`core_erlang/later_sends.rs`).
+
+A `perform:` is unwrapped here, so its name is checked now and the message is a
+send of that name. A message that never uses the mailbox (`pid`, `isAlive`,
+`respondsTo:`, ...) can't be sent later, nor can `continueWith:` and
+`deferReply`, which belong to the message being handled.
+""".
+-spec later(#beamtalk_object{}, integer() | beamtalk_duration:t(), atom(), list()) -> t().
+later(Self, #{?BT_CLASS_TAG_KEY := 'Duration'} = D, Selector, Args) ->
+    later(Self, beamtalk_duration:'asMilliseconds'(D), Selector, Args);
+later(#beamtalk_object{pid = Pid} = Self, Ms, Selector0, Args0) when
+    is_integer(Ms), Ms >= 0, Ms =< ?MAX_TIMEOUT_MS
+->
+    %% `self` in a block names the actor that wrote it, but the block may run in
+    %% another process, whose table and mailbox are not the actor's.
+    case Pid =:= self() andalso beamtalk_actor_state:installed() of
+        true -> ok;
+        false -> raise_not_self()
+    end,
+    {Selector, Args} = beamtalk_actor:performed_send(Selector0, Args0),
+    ok = check_later(Self, Selector0, Args0, Selector, Args),
+    {Ref, TRef} = beamtalk_actor_waits:later(Ms, Selector, Args),
+    #{?BT_CLASS_TAG_KEY => 'Timer', later => Ref, tref => TRef, actor => Pid};
+later(_Self, _Ms, _Selector, _Args) ->
+    raise_after_delay().
+
+-doc """
+The body of `Actor >> after:`. Only a send that is not the form gets here: to
+another actor, through `perform:`, or from a script.
+""".
+-spec 'afterOnlyForSelf'(term()) -> no_return().
+'afterOnlyForSelf'(_Ms) ->
+    raise_not_self().
+
+-doc """
 Block the current process for the given delay.
 
 The delay is Integer milliseconds or a Duration.
@@ -255,6 +301,16 @@ The answer comes from the timer process (see the module doc); if that process
 has already ended, its monitor's DOWN message answers false.
 """.
 -spec cancel(t()) -> boolean().
+cancel(#{?BT_CLASS_TAG_KEY := 'Timer', later := Ref, tref := TRef} = Self) ->
+    ok = check_actor(Self, cancel),
+    case beamtalk_actor_waits:cancel(Ref) of
+        true ->
+            %% The entry is gone, so it does not matter who wins this race.
+            _ = erlang:cancel_timer(TRef, [{async, true}, {info, false}]),
+            true;
+        false ->
+            false
+    end;
 cancel(#{?BT_CLASS_TAG_KEY := 'Timer', tref := TRef}) ->
     erlang:cancel_timer(TRef) =/= false;
 cancel(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
@@ -262,6 +318,9 @@ cancel(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
 
 -doc "True if this timer is still scheduled to fire, or is running its block.".
 -spec 'isActive'(t()) -> boolean().
+'isActive'(#{?BT_CLASS_TAG_KEY := 'Timer', later := Ref} = Self) ->
+    ok = check_actor(Self, 'isActive'),
+    beamtalk_actor_waits:is_waiting(Ref);
 'isActive'(#{?BT_CLASS_TAG_KEY := 'Timer', tref := TRef}) ->
     erlang:read_timer(TRef) =/= false;
 'isActive'(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
@@ -272,7 +331,7 @@ cancel(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
 'printString'(#{?BT_CLASS_TAG_KEY := 'Timer'} = Self) ->
     %% BT-4173: printString answers a String.
     beamtalk_primitive:string_from_binary(
-        case 'isActive'(Self) of
+        case shown_active(Self) of
             true -> <<"Timer(active)">>;
             false -> <<"Timer(inactive)">>
         end
@@ -299,6 +358,119 @@ cancel(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
 %%% ============================================================================
 %%% Internal Functions
 %%% ============================================================================
+
+%% `isActive` for a printed text, which never raises. Another process can't see
+%% an actor's table, so there it says whether the timer still runs.
+-spec shown_active(t()) -> boolean().
+shown_active(#{later := _Ref, tref := TRef, actor := Pid}) when Pid =/= self() ->
+    erlang:read_timer(TRef) =/= false;
+shown_active(Self) ->
+    'isActive'(Self).
+
+%% Whether `Selector` can be sent to the actor itself later. `Selector0` and
+%% `Args0` are the send as written, `Selector` and `Args` what it performs.
+-spec check_later(#beamtalk_object{}, atom(), list(), term(), term()) -> ok.
+check_later(Self, Selector0, Args0, Selector, Args) ->
+    case later_problem(Self, Selector0, Args0, Selector, Args) of
+        none -> ok;
+        #beamtalk_error{} = Error -> beamtalk_error:raise(Error)
+    end.
+
+-spec later_problem(#beamtalk_object{}, atom(), list(), term(), term()) ->
+    none | #beamtalk_error{}.
+later_problem(_Self, 'perform:', _Args0, 'perform:', _Args) ->
+    after_error(type_error, <<"The message to send later must be named by a Symbol">>);
+later_problem(_Self, Selector0, [_Target, Given | _], _Selector, _Args) when
+    not is_list(Given),
+    (Selector0 =:= 'perform:withArguments:' orelse
+        Selector0 =:= 'perform:withArguments:timeout:')
+->
+    after_error(type_error, <<"The arguments of the message to send later must be a List">>);
+later_problem(Self, _Selector0, _Args0, Selector, Args) ->
+    Expected = beamtalk_class_builder:selector_arity(Selector),
+    case length(Args) of
+        Expected ->
+            case is_answered_without_mailbox(Self, Selector, Args) of
+                false ->
+                    none;
+                true ->
+                    beamtalk_error:with_hint(
+                        after_error(
+                            unsupported_operation,
+                            iolist_to_binary([
+                                "'",
+                                atom_to_binary(Selector),
+                                "' is not sent as a message to the actor, so it can't be sent later"
+                            ])
+                        ),
+                        <<"Send a message whose method does it">>
+                    )
+            end;
+        Actual ->
+            after_error(
+                arity_mismatch,
+                beamtalk_error:format_text(
+                    "#~ts takes ~B argument(s), got ~B", [
+                        atom_to_binary(Selector), Expected, Actual
+                    ]
+                )
+            )
+    end.
+
+%% `stop` and its like are requests to the actor, which it carries out as for
+%% `self stop`.
+-spec is_answered_without_mailbox(#beamtalk_object{}, atom(), list()) -> boolean().
+is_answered_without_mailbox(_Self, Selector, _Args) when
+    Selector =:= stop; Selector =:= 'stopWith:'; Selector =:= 'stopWith:timeout:'
+->
+    false;
+is_answered_without_mailbox(_Self, Selector, _Args) when
+    Selector =:= deferReply; Selector =:= 'after:'
+->
+    true;
+is_answered_without_mailbox(Self, Selector, Args) ->
+    beamtalk_actor_send:needs_resolved_pid(Selector) orelse
+        beamtalk_message_dispatch:from_reference(Self, Selector, Args) =/= ask_actor.
+
+-spec after_error(atom(), binary()) -> #beamtalk_error{}.
+after_error(Kind, Message) ->
+    beamtalk_error:with_message(beamtalk_error:new(Kind, 'Actor', 'after:'), Message).
+
+-spec raise_after_delay() -> no_return().
+raise_after_delay() ->
+    beamtalk_error:raise_type_error(
+        'Actor', 'after:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+    ).
+
+-spec raise_not_self() -> no_return().
+raise_not_self() ->
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            after_error(
+                unsupported_operation,
+                <<"'after:' is only for `self`, in a method of the actor itself">>
+            ),
+            <<
+                "In an actor write `(self after: 500) look`. Elsewhere use "
+                "`Timer after: 500 do: [...]`"
+            >>
+        )
+    ).
+
+%% Only the actor can reach its own table.
+-spec check_actor(t(), atom()) -> ok.
+check_actor(#{actor := Pid}, _Method) when Pid =:= self() ->
+    ok;
+check_actor(_Self, Method) ->
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:with_message(
+                beamtalk_error:new(unsupported_operation, 'Timer', Method),
+                <<"The Timer of `(self after: ms) ...` can only be used by the actor that made it">>
+            ),
+            <<"Send that actor a message whose method does it">>
+        )
+    ).
 
 -spec make_timer(pid()) -> t().
 make_timer(Pid) ->

@@ -1,0 +1,36 @@
+{
+  "comment": "ADR 0172: what an actor can't send itself later. The compiler (can_be_sent_later in actor_send_forms.rs) and the runtime (beamtalk_timer:later/4) refuse these.",
+  "refused": [
+    "yourself",
+    "class",
+    "hash",
+    "isNil",
+    "notNil",
+    "respondsTo:",
+    "ifNil:",
+    "=:=",
+    "=/=",
+    "==",
+    "/=",
+    "after:",
+    "continueWith:",
+    "continueWith:withArguments:",
+    "deferReply",
+    "delegate",
+    "isAlive",
+    "isRegistered",
+    "isRemote",
+    "kill",
+    "monitor",
+    "onExit:",
+    "pid",
+    "registeredName"
+  ],
+  "allowed": [
+    "look",
+    "stop",
+    "stopWith:",
+    "stopWith:timeout:",
+    "printString"
+  ]
+}

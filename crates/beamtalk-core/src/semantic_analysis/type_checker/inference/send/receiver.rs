@@ -188,6 +188,7 @@ impl TypeChecker {
             Some(written) => (&written.selector, written.arguments.as_slice()),
             None => (selector, arguments),
         };
+        self.check_named_message(receiver, &receiver_ty, selector, arguments, hierarchy, env);
         let ty = self.infer_message_send_with_receiver_ty_inner(
             SendSite {
                 receiver,

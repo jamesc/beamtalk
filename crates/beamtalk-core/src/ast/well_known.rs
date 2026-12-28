@@ -391,14 +391,18 @@ impl MessageSelector {
     /// and through its fixture with the runtime's lists.
     #[must_use]
     pub fn is_answered_by_compiler(&self) -> bool {
-        match self {
-            Self::Binary(op) => crate::source_analysis::is_equality_operator(op),
-            Self::Unary(name) if name == "yourself" => true,
-            _ => self
-                .well_known()
-                .is_some_and(WellKnownSelector::is_answered_by_compiler),
-        }
+        is_name_answered_by_compiler(&self.name())
     }
+}
+
+/// [`MessageSelector::is_answered_by_compiler`] of a selector known by its name,
+/// such as the one in `x perform: #class`.
+#[must_use]
+pub fn is_name_answered_by_compiler(selector: &str) -> bool {
+    selector == "yourself"
+        || crate::source_analysis::is_equality_operator(selector)
+        || WellKnownSelector::from_name(selector)
+            .is_some_and(WellKnownSelector::is_answered_by_compiler)
 }
 
 /// Returns `true` if a block-literal argument at `arg_index` for

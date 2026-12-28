@@ -322,7 +322,7 @@ impl SimpleLanguageService {
                         hit = Some(s.span);
                         send_ctx = Some((
                             ctx.owner.map(|(c, side)| (c.to_string(), side)),
-                            site.receiver,
+                            self.in_class(site.receiver, ctx.owner),
                         ));
                     }
                 }
@@ -360,6 +360,22 @@ impl SimpleLanguageService {
             span,
             selector.clone(),
         ))
+    }
+
+    /// `receiver` as it is in a method of `owner`: `self after: ms` is `self` in
+    /// an instance method of an actor, and any other receiver elsewhere.
+    fn in_class(&self, receiver: SendReceiver, owner: Option<(&str, MethodSide)>) -> SendReceiver {
+        if receiver != SendReceiver::SelfAfterReceiver {
+            return receiver;
+        }
+        match owner {
+            Some((class, MethodSide::Instance))
+                if self.project_index.hierarchy().is_actor_subclass(class) =>
+            {
+                SendReceiver::SelfReceiver
+            }
+            _ => SendReceiver::Other,
+        }
     }
 
     /// Picks the (class, side) a send's selector belongs to.
@@ -788,7 +804,7 @@ impl SimpleLanguageService {
                         new_text: s.new_text,
                     })
                     .collect();
-                let is_confirmed = receiver != SendReceiver::Other
+                let is_confirmed = self.in_class(receiver, ctx.owner) != SendReceiver::Other
                     && ctx
                         .owner
                         .is_some_and(|(c, s)| s == side && subtree.contains(c));

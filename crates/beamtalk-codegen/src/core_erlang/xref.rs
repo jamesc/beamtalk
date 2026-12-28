@@ -397,6 +397,7 @@ impl CoreErlangGenerator {
                     let recv_kind = match hit.receiver {
                         ReceiverKind::SelfReceiver => "self_recv",
                         ReceiverKind::SuperReceiver => "super_recv",
+                        ReceiverKind::SelfAfterReceiver => "self_after_recv",
                         ReceiverKind::ErlangFfi => "erlang_ffi",
                         ReceiverKind::Other => "other",
                     };

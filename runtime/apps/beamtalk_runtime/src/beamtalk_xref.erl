@@ -80,6 +80,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 -export([
     senders_of/1,
     senders_of/2,
+    recv_kind_in_class/1,
     hierarchy_related_classes/1,
     sendersOf/1,
     references_to/1,
@@ -150,7 +151,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% `uses:`d trait's provision. Its companion `origin` field (below) names the
 %% protocol; every other provenance leaves `origin` `undefined`.
 -type provenance() :: class_body | class_builder | protocol.
--type recv_kind() :: self_recv | super_recv | erlang_ffi | other.
+-type recv_kind() :: self_recv | super_recv | self_after_recv | erlang_ffi | other.
 
 %% ADR 0115 Phase 2: a message send's receiver, projected onto
 %% either a resolved class-or-protocol name or `dynamic` (unresolved). Same
@@ -483,8 +484,8 @@ Extract `send_entry()` rows from a method's source via the compiler AST FFI.
 
 A no-op (empty list) when the source is not a binary, is empty, the compiler
 app is not loaded, or the walker reports an error. Maps the FFI's `recv`
-receiver tag (`self | super | erlang_ffi | other`) onto the xref `recv_kind`
-(`self_recv | super_recv | erlang_ffi | other`) and converts the binary
+receiver tag (`self | super | self_after | erlang_ffi | other`) onto the xref `recv_kind`
+(`self_recv | super_recv | self_after_recv | erlang_ffi | other`) and converts the binary
 selector to an atom.
 
 Security: `Source` is attacker-influenceable (live `>>` patches flow user text here), so the selector is converted with
@@ -545,6 +546,7 @@ send_hit_to_entry(_Hit) ->
 -spec recv_to_recv_kind(atom()) -> recv_kind().
 recv_to_recv_kind(self) -> self_recv;
 recv_to_recv_kind(super) -> super_recv;
+recv_to_recv_kind(self_after) -> self_after_recv;
 recv_to_recv_kind(erlang_ffi) -> erlang_ffi;
 recv_to_recv_kind(_) -> other.
 
@@ -1551,8 +1553,23 @@ site_to_send_row(Sent, Site) ->
         class_side => maps:get(class_side, Site),
         method => maps:get(method, Site),
         line => maps:get(line, Site),
-        recv => recv_kind_to_bt(maps:get(recv_kind, Site, other))
+        recv => recv_kind_to_bt(recv_kind_in_class(Site))
     }.
+
+-doc """
+The receiver kind of a send site, with what its class decides: a send to
+`self after: ms` (`self_after_recv`) goes to `self` in an instance method of an
+actor (ADR 0172 §2), and to any other receiver elsewhere, where `after:` is a
+method like any other.
+""".
+-spec recv_kind_in_class(site()) -> self_recv | super_recv | erlang_ffi | other.
+recv_kind_in_class(#{recv_kind := self_after_recv, owner := Owner, class_side := ClassSide}) ->
+    case not ClassSide andalso beamtalk_class_registry:inherits_from(Owner, 'Actor') of
+        true -> self_recv;
+        false -> other
+    end;
+recv_kind_in_class(Site) ->
+    maps:get(recv_kind, Site, other).
 
 -doc """
 Map the internal `recv_kind()` back to the FFI-facing tag the BT layer matches
@@ -1562,7 +1579,7 @@ on. The inverse of `recv_to_recv_kind/1`: the index stores `self_recv` /
 exactly what `beamtalk_method_source_scan:allSendsIn/1` returns — so the
 index and the scanner feed identical atoms.
 """.
--spec recv_kind_to_bt(recv_kind()) -> bt_recv_kind().
+-spec recv_kind_to_bt(self_recv | super_recv | erlang_ffi | other) -> bt_recv_kind().
 recv_kind_to_bt(self_recv) -> self;
 recv_kind_to_bt(super_recv) -> super;
 recv_kind_to_bt(erlang_ffi) -> erlang_ffi;

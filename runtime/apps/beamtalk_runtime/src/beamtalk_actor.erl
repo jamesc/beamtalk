@@ -320,7 +320,7 @@ decode/encode helpers and the pending-action helpers.
 %% BT-3968: the mailbox-boundary guard against another process scheduling a
 %% continuation — called by every compiled actor's
 %% generated handle_call/handle_cast (see mailbox_continuation_check/2).
--export([mailbox_continuation_check/2, performed_selector/2]).
+-export([mailbox_continuation_check/2, performed_selector/2, performed_send/2]).
 %% Pdict cleanup after a callback; used by generated-shape hosts (and tests).
 -export([restore_dispatch_pdict/1]).
 %% BT-5842: called first by generated message callbacks and terminate/2.
@@ -1241,7 +1241,17 @@ nested `perform:` forms to any depth
 (BT-4567), which treats a performed secret selector as a secret send.
 """.
 -spec performed_selector(term(), term()) -> term().
-performed_selector(Selector, [Target | Rest]) when
+performed_selector(Selector, Args) ->
+    {Performed, _PerformedArgs} = performed_send(Selector, Args),
+    Performed.
+
+-doc """
+As performed_selector/2, with the arguments that selector gets. A `perform:`
+that names no Symbol, or whose arguments are no List, is answered as it came
+or with `[]`: the caller judges it.
+""".
+-spec performed_send(term(), term()) -> {term(), term()}.
+performed_send(Selector, [Target | Rest]) when
     ?IS_PERFORM_SELECTOR(Selector), is_atom(Target)
 ->
     InnerArgs =
@@ -1249,9 +1259,9 @@ performed_selector(Selector, [Target | Rest]) when
             [ArgList | _] when is_list(ArgList) -> ArgList;
             _ -> []
         end,
-    performed_selector(Target, InnerArgs);
-performed_selector(Selector, _Args) ->
-    Selector.
+    performed_send(Target, InnerArgs);
+performed_send(Selector, Args) ->
+    {Selector, Args}.
 
 -spec rejected_mailbox_continuation(atom()) -> {error, #beamtalk_error{}}.
 rejected_mailbox_continuation(Selector) ->
@@ -1833,7 +1843,11 @@ By default, unknown messages are ignored, after first checking whether
 (BT-3596, see `handle_linked_exit/2`).
 Generated actors can override this to handle custom messages.
 """.
--spec handle_info(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
+-spec handle_info(term(), map()) ->
+    {noreply, map()} | {noreply, map(), term()} | {stop, term(), map()}.
+handle_info({?BT_LATER_TAG, Ref, _Selector}, State) when is_reference(Ref) ->
+    %% ADR 0172: a message that the actor sent to itself with `(self after: ms) ...`.
+    beamtalk_actor_waits:arrived(Ref, State);
 handle_info(Msg, State) ->
     case handle_linked_exit(Msg, State) of
         pass ->

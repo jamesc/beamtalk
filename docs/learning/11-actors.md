@@ -111,6 +111,10 @@ TestCase subclass: Ch11CastSend
     self assert: c getValue equals: 1
 ```
 
+The compiler checks the name and the arguments of a cast, as for any other send.
+If an actor still gets a cast that it has no method for, that is an error in the
+log, and the actor carries on. An error *inside* the method ends the actor.
+
 **When to use cast (`!`):**
 
 - Logging, metrics, or notifications where you don't need the result
@@ -350,10 +354,49 @@ Use an actor when the state is more than a number or needs behaviour, `Ets`
 for a cache, and a class method for a constant. See
 [Class-Side Methods](../beamtalk-language-features.md#class-side-methods-adr-0048).
 
+## Messages to itself, later
+
+An actor can send a message to itself after a delay: write `(self after: ms)` in
+front of an ordinary message to `self`.
+
+```beamtalk
+Actor subclass: Kettle
+  state: whistled = false
+  state: timer :: Timer | Nil = nil
+
+  heat: ms => self.timer := (self after: ms) whistle
+
+  whistle => self.whistled := true
+
+  whistled => self.whistled
+
+  takeOff => self.timer cancel
+
+TestCase subclass: Ch11LaterSend
+
+  testWhistles =>
+    kettle := Kettle spawn
+    kettle heat: 20
+    self waitUntil: [kettle whistled]
+    self assert: kettle whistled
+
+  testTakenOffInTime =>
+    kettle := Kettle spawn
+    kettle heat: 60000
+    self assert: kettle takeOff
+    self deny: kettle whistled
+```
+
+The answer is a `Timer`. After `cancel` the message doesn't come any more.
+
+For work that repeats, let the method set the next one: the last line of `look`
+is `(self after: 1000) look`. See
+[Messages to Itself, Later](../beamtalk-language-features.md#messages-to-itself-later).
+
 ## Actor vs Server
 
 Most actors use `Actor subclass:`. If you need to receive raw Erlang messages
-(timer events, monitor DOWN tuples, system messages), use `Server subclass:`
+(monitor DOWN tuples, messages from Erlang libraries), use `Server subclass:`
 instead. Server is an abstract subclass of Actor — migration is a one-word
 change. See the [Server documentation](../beamtalk-language-features.md#server--otp-interop-adr-0065)
 for details.

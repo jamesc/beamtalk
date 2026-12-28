@@ -7,7 +7,7 @@
 //! `find_class_reference_spans`.
 
 use beamtalk_etf::{
-    atom, binary_from_str as binary, int_term, map_get, term_to_atom, term_to_string,
+    atom, binary_from_str as binary, int_term, map_get, term_to_atom, term_to_bool, term_to_string,
 };
 use eetf::{List, Map, Term};
 
@@ -184,6 +184,8 @@ pub(crate) fn handle_reshape_method_source(request: &Map) -> Term {
 /// - `method_source` (binary): the method source text to search
 /// - `old_selector` (binary): the selector being renamed
 /// - `new_selector` (binary): its replacement
+/// - `in_actor` (boolean): whether this is an instance method of an actor, where
+///   a send to `self after: ms` goes to `self` too (ADR 0172)
 ///
 /// Response: `#{status => ok, occurrences => [[#{start => S, end => E,
 /// new_text => <<...>>}, ...], ...]}` — one inner list per matched self/super
@@ -206,11 +208,16 @@ pub(crate) fn handle_find_selector_send_spans(request: &Map) -> Term {
         return error_response(&["Missing or invalid 'new_selector' field".to_string()]);
     };
 
+    let Some(in_actor) = map_get(request, "in_actor").and_then(term_to_bool) else {
+        return error_response(&["Missing or invalid 'in_actor' field".to_string()]);
+    };
+
     let occurrences =
         match beamtalk_language_service::queries::selector_rename_query::find_selector_send_spans(
             &method_source,
             &old_selector,
             &new_selector,
+            in_actor,
         ) {
             Ok(occurrences) => occurrences,
             Err(err) => return method_span_error_response(&err),

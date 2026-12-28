@@ -98,7 +98,10 @@ TestCase subclass: FileCreatePermissionsTest
     @expect type
     old := Erlang maps remove: #mode with: (File info: "target/bt-test-tmp/fcp") unwrap
     self deny: (Erlang maps is_key: #mode with: old)
+    @expect dnu
     self assert: (old perform: #type) equals: #directory
+    @expect dnu
     self assert: (old perform: #mode) equals: nil
+    @expect dnu
     self assert: (old perform: #isExecutable) equals: false
     self assert: (old printString includesSubstring: "FileInfo")

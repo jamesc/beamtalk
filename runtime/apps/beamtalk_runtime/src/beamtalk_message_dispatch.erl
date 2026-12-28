@@ -269,11 +269,25 @@ Fire-and-forget cast to an actor receiver.
 
 For actors, extracts the PID and calls beamtalk_actor:cast_send_known/4.
 Returns ok regardless of receiver type — non-actors are silently ignored
-since cast has no meaningful semantics for primitives.
+since cast has no meaningful semantics for primitives. Except for a `Pid`, the
+likeliest to be taken for an actor: that is logged as an error (ADR 0172 §6).
 """.
 -spec cast(term(), atom(), list()) -> ok.
+cast(Receiver, 'perform:', [Target]) when is_atom(Target) ->
+    %% `worker perform: name!` is a cast of `name`, as `worker perform: name` is a
+    %% send of `name`: the actor's own `doesNotUnderstand:args:` may get it, and an
+    %% unknown one is told from an error inside a method (ADR 0172 §5).
+    cast(Receiver, Target, []);
+cast(Receiver, 'perform:withArguments:', [Target, Args]) when is_atom(Target), is_list(Args) ->
+    cast(Receiver, Target, Args);
+cast(Receiver, 'perform:withArguments:timeout:', [Target, Args, _Timeout]) when
+    is_atom(Target), is_list(Args)
+->
+    cast(Receiver, Target, Args);
 cast(Receiver, Selector, Args) ->
     case classify_receiver(Receiver) of
+        primitive when is_pid(Receiver) ->
+            beamtalk_unknown_cast:to_pid(Receiver, Selector);
         primitive ->
             %% Primitive receiver: cast has no effect
             ok;

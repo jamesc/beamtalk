@@ -109,7 +109,7 @@ impl CoreErlangGenerator {
             "CastSelector",
             "CastArgs",
             "_ContErr",
-            Self::cast_dispatch_case(module_name, state_keys),
+            Self::cast_dispatch_case(UnknownMessage::LogAndCarryOn, module_name, state_keys),
             noreply(leaf::var("State")),
         )
     }
@@ -185,8 +185,10 @@ impl CoreErlangGenerator {
     /// The inner `case safe_dispatch ... end` for a fire-and-forget cast (and
     /// a `continueWith:` step, which reuses it). A successful dispatch commits
     /// its new state and discards the result; a raising one crashes the actor
-    /// through the shared no-reply error arms (ADR 0134, BT-3958).
+    /// through the shared no-reply error arms (ADR 0134, BT-3958). `unknown`
+    /// says what a message that the actor has no method for does.
     pub(super) fn cast_dispatch_case(
+        unknown: UnknownMessage,
         module_name: &ecow::EcoString,
         state_keys: Option<&CommittedStateKeys>,
     ) -> Document<'static> {
@@ -212,7 +214,7 @@ impl CoreErlangGenerator {
                 Self::pdict_restore(
                     &vars,
                     case_block(leaf::var("_CastDispatchResult"), {
-                        let [triple_arm, plain_arm] = noreply_error_arms("Cast");
+                        let [triple_arm, plain_arm] = noreply_error_arms("Cast", unknown);
                         [
                             arm(
                                 [form::tuple([
@@ -759,7 +761,7 @@ impl CoreErlangGenerator {
     ///                 <_Other> when 'true' -> {'noreply', State}
     ///             end
     ///         <{'hook', HookPid, HookReason}> when 'true' -> (the same for onLinkedExit:reason:)
-    ///         <_ExitResult> when 'true' -> _ExitResult
+    ///         <_Handled> when 'true' -> _Handled
     ///     end
     /// ```
     ///
@@ -784,7 +786,7 @@ impl CoreErlangGenerator {
                     leaf::var("HookReason"),
                 ])],
                 // The leading `line()` is the blank line this arm has
-                // always had (see `linked_exit_intercept_doc`).
+                // always had (see `info_intercept_doc`).
                 docvec![
                     line(),
                     self.info_dispatch_doc(
@@ -798,7 +800,7 @@ impl CoreErlangGenerator {
                 form::fun_def(
                     "handle_info",
                     [leaf::var("Msg"), leaf::var("State")],
-                    Self::message_callback_wrap(Self::linked_exit_intercept_doc(
+                    Self::message_callback_wrap(Self::info_intercept_doc(
                         dispatch_body,
                         &self.class_name(),
                         hook_arm,
@@ -854,7 +856,7 @@ impl CoreErlangGenerator {
                     ],
                 ),
                 Self::pdict_restore(&vars, {
-                    let [triple_arm, plain_arm] = noreply_error_arms("Info");
+                    let [triple_arm, plain_arm] = noreply_error_arms("Info", UnknownMessage::Crash);
                     case_block(
                         leaf::var("_InfoDispatchResult"),
                         [
@@ -886,17 +888,19 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// BT-3596: Wraps a `Server`'s `handle_info/2` body in a
-    /// `beamtalk_actor_chain:linked_exit/3` interception `case`. That runtime
-    /// helper only ever produces a non-`'pass'` result for a trapping actor's
-    /// non-parent `'EXIT'` message - for every other message, and for any actor
-    /// not trapping exits at all, it returns `'pass'` and `inner_body` runs
-    /// exactly as before.
+    /// Wraps a `Server`'s `handle_info/2` body in a
+    /// `beamtalk_actor_waits:intercept/3` interception `case`. That runtime
+    /// helper handles a message that the actor sent to itself with
+    /// `(self after: ms) ...` (ADR 0172), and otherwise answers what
+    /// `beamtalk_actor_chain:linked_exit/3` does (BT-3596): a
+    /// non-`'pass'` result only for a trapping actor's non-parent `'EXIT'`
+    /// message. For every other message it returns `'pass'` and `inner_body`
+    /// runs.
     ///
     /// BT-4052: it returns `{'hook', Pid, Reason}` for such an exit when the
     /// superclass chain, read at run time (BT-7119), has an
     /// `onLinkedExit:reason:`; `hook_arm` dispatches it there.
-    fn linked_exit_intercept_doc(
+    fn info_intercept_doc(
         inner_body: Document<'static>,
         class_name: &str,
         hook_arm: Document<'static>,
@@ -908,12 +912,12 @@ impl CoreErlangGenerator {
         let clauses = [
             arm([leaf::atom("pass")], docvec![line(), inner_body]),
             hook_arm,
-            arm_inline([leaf::var("_ExitResult")], leaf::var("_ExitResult")),
+            arm_inline([leaf::var("_Handled")], leaf::var("_Handled")),
         ];
         case_block(
             form::call(
-                "beamtalk_actor_chain",
-                "linked_exit",
+                "beamtalk_actor_waits",
+                "intercept",
                 [
                     leaf::var("Msg"),
                     leaf::var("State"),
@@ -933,6 +937,17 @@ impl CoreErlangGenerator {
             !s.name.eq_ignore_ascii_case("Actor") && !s.name.eq_ignore_ascii_case("Object")
         })
     }
+}
+
+/// What a message without a reply channel does when the actor has no method for
+/// it (ADR 0172 §5).
+#[derive(Clone, Copy)]
+pub(super) enum UnknownMessage {
+    /// A cast: an error in the log, and the actor carries on. The mistake is the
+    /// sender's.
+    LogAndCarryOn,
+    /// `continueWith:` and `handleInfo:`: the actor crashes, as for any error.
+    Crash,
 }
 
 /// Raise tail of the triple-format noreply arm (BT-4057).
@@ -1010,7 +1025,11 @@ fn noreply_raise_tail(
 /// `var_prefix` is the capitalised variable-name prefix (e.g. `"Cast"` →
 /// `CastType`, `CastReason`, …; `"Info"` → `InfoType`, …).  Variable names are
 /// produced via [`leaf::var`] to satisfy the typed-leaf rule (ADR 0089).
-fn noreply_error_arms(var_prefix: &str) -> [Document<'static>; 2] {
+///
+/// With [`UnknownMessage::LogAndCarryOn`] the second arm first asks
+/// `beamtalk_unknown_cast:handled/3` whether the actor just has no such method
+/// (ADR 0172 §5). What a method raised comes to the first.
+fn noreply_error_arms(var_prefix: &str, unknown: UnknownMessage) -> [Document<'static>; 2] {
     // Compute variable name strings from the prefix, then pass to leaf::var.
     // format! here derives the *input* to the typed-leaf API, not a raw Core
     // Erlang fragment — this is the sanctioned pattern per ADR 0089.
@@ -1022,6 +1041,26 @@ fn noreply_error_arms(var_prefix: &str) -> [Document<'static>; 2] {
     let state1_v = leaf::var(format!("_{var_prefix}State"));
     let error_v = leaf::var(format!("{var_prefix}Error"));
     let state2_v = leaf::var(format!("_{var_prefix}State2"));
+
+    let raise = form::call("beamtalk_exception_handler", "reraise", [error_v.clone()]);
+    let on_error = match unknown {
+        UnknownMessage::Crash => raise,
+        UnknownMessage::LogAndCarryOn => case_block(
+            form::call(
+                "beamtalk_unknown_cast",
+                "handled",
+                [
+                    leaf::var("CastSelector"),
+                    error_v.clone(),
+                    leaf::var("State"),
+                ],
+            ),
+            [
+                arm_inline([leaf::atom("true")], noreply(leaf::var("State"))),
+                arm([leaf::atom("false")], raise),
+            ],
+        ),
+    };
 
     [
         // Triple-format arm — wrap, then raise keeping the original trace
@@ -1053,7 +1092,7 @@ fn noreply_error_arms(var_prefix: &str) -> [Document<'static>; 2] {
                 error_v.clone(),
                 state2_v,
             ])],
-            form::call("beamtalk_exception_handler", "reraise", [error_v]),
+            on_error,
         ),
     ]
 }

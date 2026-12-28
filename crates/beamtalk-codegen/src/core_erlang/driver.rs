@@ -16,7 +16,7 @@ use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::{
     CodeGenError, CodegenOptions, DirectCallClassInfo, DirectCallTable, GeneratedModule, Result,
 };
-use crate::core_erlang::{guard_returns, guard_types};
+use crate::core_erlang::{guard_returns, guard_types, later_sends};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Module, normalize};
 use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
@@ -302,6 +302,21 @@ fn generate_prepared(
         "generate_module_with_warnings",
     );
 
+    // ADR 0172: `(self after: ms) look` is one call of the runtime. Rewritten
+    // on a clone too, before the guard-style returns below, so that a guard
+    // around one is still seen.
+    let mut written_bodies = std::collections::HashMap::new();
+    let later_rewritten_storage;
+    let module: &Module = if later_sends::has_later_sends(module, &hierarchy) {
+        let mut owned = module.clone();
+        written_bodies = later_sends::rewrite_later_sends(&mut owned, &hierarchy);
+        generator.semantic_facts = beamtalk_core::semantic_analysis::compute_semantic_facts(&owned);
+        later_rewritten_storage = owned;
+        &later_rewritten_storage
+    } else {
+        module
+    };
+
     // BT-4415: compile guard-style early returns (`c ifTrue: [^v]. rest`)
     // as direct returns, on a clone, after every rewrite above. The tree
     // changed, so the facts derived from it are recomputed over the clone;
@@ -321,6 +336,9 @@ fn generate_prepared(
     } else {
         module
     };
+
+    // The body from before the first rewrite is the one that was written.
+    generator.guard_rewrite.bodies.extend(written_bodies);
 
     // Route based on whether class is actor or value type
     let doc = if CoreErlangGenerator::is_actor_class(module, &hierarchy) {

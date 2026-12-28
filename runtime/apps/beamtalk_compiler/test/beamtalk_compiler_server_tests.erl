@@ -723,7 +723,7 @@ noproc_degradation_test_() ->
         {"resolve_method_span/4 when down → {error, noproc, _}",
             fun resolve_method_span_when_down/0},
         {"resolve_class_span/2 when down → {error, noproc, _}", fun resolve_class_span_when_down/0},
-        {"find_selector_send_spans/3 when down → {error, noproc, _}",
+        {"find_selector_send_spans/4 when down → {error, noproc, _}",
             fun find_selector_send_spans_when_down/0},
         {"find_definition_selector_spans/5 when down → {error, noproc, _}",
             fun find_definition_selector_spans_when_down/0},
@@ -758,7 +758,7 @@ resolve_class_span_when_down() ->
 find_selector_send_spans_when_down() ->
     application:stop(beamtalk_compiler),
     Result = beamtalk_compiler_server:find_selector_send_spans(
-        <<"self foo">>, <<"foo">>, <<"bar">>
+        <<"self foo">>, <<"foo">>, <<"bar">>, false
     ),
     application:start(beamtalk_compiler),
     ?assertMatch({error, noproc, _}, Result).

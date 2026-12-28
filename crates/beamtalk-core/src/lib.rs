@@ -24,6 +24,9 @@
 // comment). It is a public-shaped leaf beneath two DDD contexts, only one of
 // which lives inside this crate, so the other needs genuine `pub`
 // visibility to reach it.
+/// The sends that say how an actor's message is sent, `(self after: ms) look`
+/// (ADR 0172): recognised here for the type checker, the validators and codegen.
+pub mod actor_send_forms;
 pub mod announce_selectors;
 pub mod ast;
 // This module is `pub`, not `pub(crate)`: `for_each_expr_seq` is used by the

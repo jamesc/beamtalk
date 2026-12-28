@@ -1,0 +1,75 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a plain actor that sends itself messages later. Used by
+// later_send_test.bt.
+
+Actor subclass: LaterActor
+  state: seen :: List = #()
+  state: next :: Timer | Nil = nil
+  state: base :: Integer = 1
+
+  seen -> List => self.seen
+
+  // === The messages ===
+  look -> Nil =>
+    self.seen := self.seen add: #look
+    nil
+
+  look: x at: y -> Integer =>
+    self.seen := self.seen add: {x, y}
+    1
+
+  fail -> Nil => self error: "from a message sent later"
+
+  answerLater -> Nil =>
+    self deferReply
+    nil
+
+  again: n :: Integer -> Nil =>
+    self.seen := self.seen add: n
+    n > 1 ifTrue: [(self after: 1) again: n - 1]
+    nil
+
+  // === Setting timers ===
+  start -> Timer => (self after: 0) look
+
+  startFail -> Timer => (self after: 0) fail
+
+  startAnswerLater -> Timer => (self after: 0) answerLater
+
+  startStop -> Timer => (self after: 0) stop
+
+  // The delay and the arguments are evaluated here, not when it arrives.
+  startWithArguments -> Nil =>
+    (self after: (Duration milliseconds: 1)) look: self.base at: (self.base := self.base + 1)
+    self.base := 100
+    nil
+
+  startEach: list :: List -> Nil =>
+    list do: [:x | (self after: 0) look: x at: (self.base := self.base + x)]
+    nil
+
+  piped -> Timer => self after: 0 |> look: 1 at: 2
+
+  named: name :: Symbol -> Timer => (self after: 0) perform: name
+
+  named: name :: Symbol with: arguments :: List -> Timer =>
+    (self after: 0) perform: name withArguments: arguments
+
+  // === Cancelling ===
+  hold -> Nil =>
+    self.next := (self after: 60000) look
+    nil
+
+  isHeld -> Boolean => self.next isActive
+
+  held -> Timer | Nil => self.next
+
+  release -> Boolean => self.next cancel
+
+  // The message is in the mailbox when it is cancelled: the actor is busy.
+  cancelInTheMailbox -> Boolean =>
+    timer := (self after: 0) look
+    Timer sleep: 20
+    timer cancel

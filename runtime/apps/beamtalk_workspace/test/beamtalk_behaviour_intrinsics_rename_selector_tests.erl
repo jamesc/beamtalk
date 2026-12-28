@@ -423,6 +423,93 @@ rename_selector_cross_hierarchy(_Fixture) ->
     ].
 
 %%====================================================================
+%% A message sent later (ADR 0172): `(self after: ms) bump` goes to `self` in an
+%% actor, so it is renamed like `self bump`. In a class that is no actor `after:`
+%% is a method like any other, so nothing says where the message goes. Both
+%% classes define `bump`; the renames start at either.
+%%====================================================================
+
+rename_selector_later_send_test_() ->
+    {setup, fun setup_later/0, fun teardown_later/1, fun rename_selector_later_send/1}.
+
+setup_later() ->
+    Fixture = start_fixture("bt7317-later", [
+        {"bt7317_later_watch.bt", <<
+            "Actor subclass: Bt7317LaterWatch\n"
+            "  bump -> Integer => 1\n"
+            "  start -> Timer => (self after: 60000) bump\n"
+            "  other: x => (x after: 1) bump"
+        >>},
+        {"bt7317_later_night.bt", <<
+            "Bt7317LaterWatch subclass: Bt7317LaterNight\n"
+            "  begin -> Timer => self after: 60000 |> bump"
+        >>},
+        {"bt7317_later_clock.bt", later_clock_source()}
+    ]),
+    start_changelog(Fixture).
+
+later_clock_source() ->
+    <<
+        "Value subclass: Bt7317LaterClock\n"
+        "  after: ms => self\n"
+        "  bump => 2\n"
+        "  start => (self after: 1) bump"
+    >>.
+
+teardown_later(Fixture) ->
+    stop_changelog(Fixture),
+    stop_classes(['Bt7317LaterNight', 'Bt7317LaterWatch', 'Bt7317LaterClock']),
+    stop_meta().
+
+rename_selector_later_send(_Fixture) ->
+    _ = beamtalk_selector_refactor:classRenameSelector(
+        class_object('Bt7317LaterWatch'), bump, boost
+    ),
+    [Entry] = beamtalk_workspace_changelog:entries(),
+    CandidateFiles = lists:usort([
+        filename:basename(maps:get(source_file, C))
+     || C <- beamtalk_workspace_changelog:entry_candidate_sites(Entry)
+    ]),
+    Watch = tracked_source(<<"Bt7317LaterWatch">>),
+    Night = tracked_source(<<"Bt7317LaterNight">>),
+    ClockBefore = tracked_source(<<"Bt7317LaterClock">>),
+    _ = beamtalk_selector_refactor:classRenameSelector(
+        class_object('Bt7317LaterClock'), bump, advance
+    ),
+    [
+        ?_assertEqual(
+            <<
+                "Actor subclass: Bt7317LaterWatch\n"
+                "  boost -> Integer => 1\n"
+                "  start -> Timer => (self after: 60000) boost\n"
+                "  other: x => (x after: 1) bump"
+            >>,
+            Watch
+        ),
+        ?_assertEqual(
+            <<
+                "Bt7317LaterWatch subclass: Bt7317LaterNight\n"
+                "  begin -> Timer => self after: 60000 |> boost"
+            >>,
+            Night
+        ),
+        ?_assertEqual(later_clock_source(), ClockBefore),
+        ?_assertEqual([<<"bt7317_later_clock.bt">>, <<"bt7317_later_watch.bt">>], CandidateFiles),
+        %% The other direction: only the definition is certain there.
+        ?_assertEqual(
+            <<
+                "Value subclass: Bt7317LaterClock\n"
+                "  after: ms => self\n"
+                "  advance => 2\n"
+                "  start => (self after: 1) bump"
+            >>,
+            tracked_source(<<"Bt7317LaterClock">>)
+        ),
+        ?_assertEqual(Watch, tracked_source(<<"Bt7317LaterWatch">>)),
+        ?_assertEqual(Night, tracked_source(<<"Bt7317LaterNight">>))
+    ].
+
+%%====================================================================
 %% Override family (ADR 0114 § "The whole override family is renamed
 %% together", BT-5888): a subclass overrides the renamed selector and a
 %% further subclass sends `self` to it. The definition AND the override are
@@ -1026,7 +1113,7 @@ rename_selector_refuses_send_miss(_Fixture) ->
             ),
             Unchanged()
         after
-            meck:delete(beamtalk_compiler, find_selector_send_spans, 3)
+            meck:delete(beamtalk_compiler, find_selector_send_spans, 4)
         end
     end,
     RefusedSpan = fun(Kind, Result, MessagePart) ->
@@ -1051,18 +1138,26 @@ rename_selector_refuses_send_miss(_Fixture) ->
     end,
     [
         ?_test(
-            Refused(runtime_error, fun(_, _, _) -> {error, timeout, <<"stubbed timeout">>} end)
+            Refused(runtime_error, fun(_, _, _, _InActor) ->
+                {error, timeout, <<"stubbed timeout">>}
+            end)
         ),
         ?_test(
-            Refused(runtime_error, fun(_, _, _) -> {error, port_error, <<"stubbed port">>} end)
+            Refused(runtime_error, fun(_, _, _, _InActor) ->
+                {error, port_error, <<"stubbed port">>}
+            end)
         ),
         %% No compiler server and no compiler module are the same
         %% `no_workspace` refusal the definition side gives.
-        ?_test(Refused(no_workspace, fun(_, _, _) -> {error, noproc, <<"stubbed noproc">>} end)),
-        ?_test(Refused(no_workspace, fun(_, _, _) -> erlang:error(undef) end)),
+        ?_test(
+            Refused(no_workspace, fun(_, _, _, _InActor) ->
+                {error, noproc, <<"stubbed noproc">>}
+            end)
+        ),
+        ?_test(Refused(no_workspace, fun(_, _, _, _InActor) -> erlang:error(undef) end)),
         %% The index says `callPing` sends `ping`, but no send is found in
         %% its tracked source (stale or unparseable).
-        ?_test(Refused(runtime_error, fun(_, _, _) -> {ok, []} end)),
+        ?_test(Refused(runtime_error, fun(_, _, _, _InActor) -> {ok, []} end)),
         %% The sending method's own span (BT-5832): a method the class's
         %% tracked source does not have refuses with a message that names the
         %% cause, a missing compiler is `no_workspace`, and a transport error

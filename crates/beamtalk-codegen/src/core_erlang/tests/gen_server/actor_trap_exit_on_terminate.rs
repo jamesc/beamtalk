@@ -3,7 +3,7 @@
 
 //! BT-3596, BT-4052: `init/1` leaves to `beamtalk_actor_chain:enter/1` whether the
 //! actor traps exits, and a `Server`'s `handle_info/2` asks
-//! `beamtalk_actor_chain:linked_exit/3` about a non-parent `'EXIT'` before dispatch.
+//! `beamtalk_actor_waits:intercept/3`, and through it `beamtalk_actor_chain:linked_exit/3`, about a non-parent `'EXIT'` before dispatch.
 //! Neither depends on what the superclass chain defines when the class is compiled
 //! (BT-7119, `test_actor_chain_is_not_fixed_in_the_generated_code`).
 
@@ -38,7 +38,7 @@ fn test_plain_actor_handle_info_still_delegates_to_runtime() {
 }
 
 /// A Server subclass's `handle_info/2` must intercept a linked `'EXIT'` via
-/// `beamtalk_actor_chain:linked_exit/3` *before* dispatching `handleInfo:` —
+/// `beamtalk_actor_waits:intercept/3` *before* dispatching `handleInfo:` —
 /// falling through to the existing dispatch body only on `'pass'`.
 #[test]
 fn test_server_subclass_handle_info_intercepts_linked_exit_before_dispatch() {
@@ -54,8 +54,8 @@ fn test_server_subclass_handle_info_intercepts_linked_exit_before_dispatch() {
         .expect("handle_info/2 must be present in generated code");
 
     assert!(
-        info_body.contains("call 'beamtalk_actor_chain':'linked_exit'(Msg, State, 'TickServer')"),
-        "Server-subclass handle_info/2 must check linked_exit/3 first. Got:\n{info_body}"
+        info_body.contains("call 'beamtalk_actor_waits':'intercept'(Msg, State, 'TickServer')"),
+        "Server-subclass handle_info/2 must ask intercept/3 first. Got:\n{info_body}"
     );
     // The 'pass' arm must still contain the original handleInfo: dispatch.
     let pass_idx = info_body
@@ -67,7 +67,7 @@ fn test_server_subclass_handle_info_intercepts_linked_exit_before_dispatch() {
     assert!(
         pass_idx < dispatch_idx,
         "the handleInfo: dispatch must be nested inside the 'pass' arm, after \
-         the linked_exit check. Got:\n{info_body}"
+         the intercept check. Got:\n{info_body}"
     );
 }
 

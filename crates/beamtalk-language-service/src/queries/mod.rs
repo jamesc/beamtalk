@@ -15,6 +15,7 @@
 //! - [`hover_provider`] - Show information on hover
 //! - [`implementors_provider`] - Find every class that defines a given selector
 //! - [`references_provider`] - Find all references to a symbol across files
+//! - [`later_send_fix_provider`] - "Remove the `!`" on a message sent later (ADR 0172)
 //! - [`return_value_fix_provider`] - The ADR 0133 "return the value instead" quick-fix
 //! - [`semantic_tokens_provider`] - Say what each name refers to, for highlighting
 //! - [`signature_help_provider`] - Show parameter info for keyword messages
@@ -45,6 +46,7 @@ pub mod field_accesses_query;
 pub mod folding_range_provider;
 pub mod hover_provider;
 pub mod implementors_provider;
+pub mod later_send_fix_provider;
 pub mod references_provider;
 pub mod return_value_fix_provider;
 pub mod selector_rename_query;

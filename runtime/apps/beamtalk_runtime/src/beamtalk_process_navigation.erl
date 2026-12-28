@@ -409,12 +409,19 @@ Issues a timeout-guarded `sys:get_status/1` *at call time* (never during
 snapshotting). Returns a `Dictionary` (`#{module, sysState}`) for an alive,
 `sys`-compliant process; returns `nil` — logged at debug, never raised — for a
 process that is dead, timed out, or not `sys`-compliant.
+
+An actor that waits for messages it sent itself later (ADR 0172) has their
+selectors too, as `waitsFor`: no arguments, which may be secret.
 """.
 -spec status(term()) -> map() | nil.
 status(Pid) when is_pid(Pid) ->
     try sys:get_status(Pid, ?STATUS_TIMEOUT) of
         {status, _Pid, {module, Mod}, Data} ->
-            #{module => Mod, sysState => sys_state(Data)}
+            Status = #{module => Mod, sysState => sys_state(Data)},
+            case beamtalk_actor_waits:selectors(proc_dict(Data)) of
+                [] -> Status;
+                Selectors -> Status#{waitsFor => Selectors}
+            end
     catch
         Class:Reason ->
             ?LOG_DEBUG("process navigation: status fetch failed", #{
@@ -434,6 +441,10 @@ status(_) ->
 -spec sys_state([term()]) -> atom().
 sys_state([_ProcDict, SysState | _]) when is_atom(SysState) -> SysState;
 sys_state(_) -> running.
+
+-spec proc_dict([term()]) -> [term()].
+proc_dict([ProcDict | _]) when is_list(ProcDict) -> ProcDict;
+proc_dict(_) -> [].
 
 -doc """
 Timeout-guarded `sys:get_state/1` — the shared safe live-state read (ADR 0095 §4).

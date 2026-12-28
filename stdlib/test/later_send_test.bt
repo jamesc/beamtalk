@@ -1,0 +1,140 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 §2: `(self after: ms) look`, a message that an actor sends itself later.
+//
+// Fixtures: stdlib/test/fixtures/later_actor.bt
+//           stdlib/test/fixtures/later_server.bt
+//           stdlib/test/fixtures/pending_call_worker.bt
+//
+// What the runtime refuses: beamtalk_timer_tests.erl.
+// Reloads and a migration: tests/repl-protocol/cases/later_send_reload.btscript.
+
+TestCase subclass: LaterSendTest
+
+  // What `actor` has seen, once that is `count` messages.
+  seen: count in: actor =>
+    self waitUntil: [actor seen size >= count]
+    actor seen
+
+  assertStopped: actor => self waitUntil: [actor isAlive not]
+
+  // === It arrives ===
+  testArrives =>
+    actor := LaterActor spawn
+    timer := actor start
+    self assert: timer class equals: Timer
+    self assert: (self seen: 1 in: actor) equals: #(#look)
+    self deny: actor pid isNil
+
+  testDelayAndArgumentsAreEvaluatedAtOnce =>
+    actor := LaterActor spawn
+    actor startWithArguments
+    self assert: (self seen: 1 in: actor) equals: #({1, 2})
+
+  testInABlock =>
+    actor := LaterActor spawn
+    actor startEach: #(1, 2, 3)
+    seen := (self seen: 3 in: actor) asSet
+    self assert: seen equals: #({1, 2}, {2, 4}, {3, 7}) asSet
+
+  testPiped =>
+    actor := LaterActor spawn
+    actor piped
+    self assert: (self seen: 1 in: actor) equals: #({1, 2})
+
+  testAMessageSetsTheNext =>
+    actor := LaterActor spawn
+    actor again: 4
+    self assert: (self seen: 4 in: actor) equals: #(4, 3, 2, 1)
+
+  // === By a computed name ===
+  testComputedName =>
+    actor := LaterActor spawn
+    actor named: #look
+    self assert: (self seen: 1 in: actor) equals: #(#look)
+    actor named: #look:at: with: #(7, 8)
+    self assert: (self seen: 2 in: actor) equals: #(#look, {7, 8})
+
+  testAComputedNameIsCheckedWhenTheTimerIsSet =>
+    actor := LaterActor spawn
+    self should: [actor named: #isAlive] raise: #unsupported_operation
+    self should: [actor named: #deferReply] raise: #unsupported_operation
+    self should: [actor named: #continueWith: with: #(#look)] raise: #unsupported_operation
+    self should: [actor named: #look:at:] raise: #arity_mismatch
+    self assert: actor seen equals: #()
+
+  // === Cancelling ===
+  testCancel =>
+    actor := LaterActor spawn
+    actor hold
+    self assert: actor isHeld
+    self assert: actor release
+    self deny: actor isHeld
+    self deny: actor release
+
+  testCancelIsFinalWithTheMessageInTheMailbox =>
+    actor := LaterActor spawn
+    self assert: actor cancelInTheMailbox
+    // This message is behind the cancelled one.
+    self assert: actor seen equals: #()
+
+  testCancelAfterItCame =>
+    actor := LaterActor spawn
+    actor hold
+    actor release
+    actor start
+    self seen: 1 in: actor
+    self deny: actor release
+
+  testOnlyTheActorCanUseItsTimer =>
+    actor := LaterActor spawn
+    actor hold
+    timer := actor held
+    self should: [timer cancel] raise: #unsupported_operation
+    self should: [timer isActive] raise: #unsupported_operation
+    self assert: timer printString equals: "Timer(active)"
+    self assert: actor release
+
+  // === It runs as a cast does ===
+  testAnErrorInTheMethodStopsTheActor =>
+    actor := LaterActor spawn
+    actor startFail
+    self assertStopped: actor
+
+  testNoReplyToDefer =>
+    actor := LaterActor spawn
+    actor startAnswerLater
+    self assertStopped: actor
+
+  testStop =>
+    actor := LaterActor spawn
+    actor startStop
+    self assertStopped: actor
+
+  testStatusShowsWhatItWaitsFor =>
+    actor := LaterActor spawn
+    self deny: ((self statusOf: actor) includesKey: #waitsFor)
+    actor hold
+    self assert: ((self statusOf: actor) at: #waitsFor) equals: #(#look)
+    actor release
+    self deny: ((self statusOf: actor) includesKey: #waitsFor)
+
+  // What `SupervisionNode>>status` answers for it.
+  statusOf: actor => (Erlang beamtalk_process_navigation) status: actor pid
+
+  // === Only for self ===
+  testAnotherActorIsRefused =>
+    actor := LaterActor spawn
+    self should: [(actor after: 5) look] raise: #unsupported_operation
+    self should: [actor perform: #after: withArguments: #(5)] raise: #unsupported_operation
+    self assert: actor seen equals: #()
+
+  // === Beside a Server's own messages ===
+  testAServerKeepsItsMonitorTimerAndPendingCall =>
+    server := LaterServer spawn
+    other := PendingCallWorker spawn
+    server start: PendingCallWorker spawn watch: other
+    other stop
+    seen := (self seen: 4 in: server) asSet
+    self assert: seen equals: #({#look, 1}, #tick, {#answer, "value"}, #down) asSet

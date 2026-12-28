@@ -87,6 +87,11 @@ pub enum ReceiverKind {
     SelfReceiver,
     /// The receiver is the `super` pseudo-variable.
     SuperReceiver,
+    /// The receiver is `self after: ms` (ADR 0172 §2). In an instance method of
+    /// an actor the message goes to `self`; in any other class `after:` is a
+    /// method like any other, and this is [`ReceiverKind::Other`]. A method's
+    /// source doesn't tell which, so whoever knows the class decides.
+    SelfAfterReceiver,
     /// The receiver is the `Erlang` FFI bridge (`Erlang foo` or
     /// `(Erlang foo) bar:`). These are Erlang calls, not Beamtalk sends.
     ErlangFfi,
@@ -177,6 +182,9 @@ fn receiver_kind(receiver: &Expression, selector: &MessageSelector) -> ReceiverK
     }
     if ffi_target_module(receiver, selector).is_some() {
         return ReceiverKind::ErlangFfi;
+    }
+    if crate::actor_send_forms::delay_of_self_after(receiver).is_some() {
+        return ReceiverKind::SelfAfterReceiver;
     }
     ReceiverKind::Other
 }
@@ -499,7 +507,8 @@ pub fn selector_token_span_after(source: &str, pos: u32) -> Option<Span> {
 /// error.
 ///
 /// Only a send whose receiver is written literally as `self` or `super`
-/// counts. Every message of a cascade on such a receiver counts too: the
+/// counts, and one to `self after: ms` when `in_actor` says that the method is
+/// an instance method of an actor (ADR 0172 §2). Every message of a cascade on such a receiver counts too: the
 /// first (folded into the cascade's `receiver` by the parser) and each later
 /// one (`self foo: 1; bar: 2`'s `bar: 2`), so a rename leaves no send of the
 /// old selector behind (BT-6332).
@@ -516,6 +525,7 @@ pub fn find_selector_send_spans(
     method_source: &str,
     old_selector: &str,
     new_selector: &str,
+    in_actor: bool,
 ) -> Result<Vec<Vec<SelectorSendSpan>>, SpanResolveError> {
     check_new_selector(new_selector)?;
     let ParsedMethodSource {
@@ -532,6 +542,7 @@ pub fn find_selector_send_spans(
                 &mut SelectorSpanVisitor {
                     old_selector,
                     new_selector,
+                    in_actor,
                     out: &mut occurrences,
                 },
             );
@@ -588,7 +599,18 @@ fn check_new_selector(new_selector: &str) -> Result<(), SpanResolveError> {
 struct SelectorSpanVisitor<'a> {
     old_selector: &'a str,
     new_selector: &'a str,
+    in_actor: bool,
     out: &'a mut Vec<Vec<SelectorSendSpan>>,
+}
+
+impl SelectorSpanVisitor<'_> {
+    fn is_self_or_super(&self, kind: ReceiverKind) -> bool {
+        match kind {
+            ReceiverKind::SelfReceiver | ReceiverKind::SuperReceiver => true,
+            ReceiverKind::SelfAfterReceiver => self.in_actor,
+            ReceiverKind::ErlangFfi | ReceiverKind::Other => false,
+        }
+    }
 }
 
 impl SendVisitor for SelectorSpanVisitor<'_> {
@@ -599,7 +621,7 @@ impl SendVisitor for SelectorSpanVisitor<'_> {
         receiver: &Expression,
         source: &str,
     ) {
-        if self_or_super_kind(receiver).is_some()
+        if self.is_self_or_super(receiver_kind(receiver, selector))
             && selector.name() == self.old_selector
             && let Some(spans) = selector_send_spans_for_match(
                 selector,
@@ -620,10 +642,8 @@ impl SendVisitor for SelectorSpanVisitor<'_> {
         source: &str,
     ) {
         // A cascade message's span starts at its selector token.
-        if matches!(
-            cascade_receiver_kind(cascade_receiver),
-            ReceiverKind::SelfReceiver | ReceiverKind::SuperReceiver
-        ) && selector.name() == self.old_selector
+        if self.is_self_or_super(cascade_receiver_kind(cascade_receiver))
+            && selector.name() == self.old_selector
             && let Some(spans) =
                 selector_send_spans_for_match(selector, msg_span.start(), source, self.new_selector)
         {
@@ -1281,7 +1301,7 @@ mod tests {
     #[test]
     fn a_piped_self_send_is_rewritten_at_its_selector() {
         let source = "go => self |> foo";
-        let spans = find_selector_send_spans(source, "foo", "bar").unwrap();
+        let spans = find_selector_send_spans(source, "foo", "bar", false).unwrap();
         assert_eq!(slice(source, spans[0][0].span), "foo");
     }
 
@@ -1399,6 +1419,35 @@ mod tests {
         );
     }
 
+    /// ADR 0172 §2: a rename takes `(self after: ms) look` along in an actor only.
+    #[test]
+    fn a_send_to_self_after_counts_in_an_actor_only() {
+        let src = "go => (self after: 5) look. self after: 5 |> look. (worker after: 5) look. \
+                   (self other: 5) look. self ask: (self.agent look) then: #heard:";
+        let spans = |in_actor| find_selector_send_spans(src, "look", "peek", in_actor).unwrap();
+        assert_eq!(spans(false).len(), 0);
+        assert_eq!(spans(true).len(), 2);
+        for occurrence in spans(true) {
+            let span = occurrence[0].span;
+            assert_eq!(&src[span.start() as usize..span.end() as usize], "look");
+        }
+        let kinds: Vec<_> = find_all_sends_in_source(src)
+            .into_iter()
+            .filter(|hit| hit.selector == "look")
+            .map(|hit| hit.receiver)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ReceiverKind::SelfAfterReceiver,
+                ReceiverKind::SelfAfterReceiver,
+                ReceiverKind::Other,
+                ReceiverKind::Other,
+                ReceiverKind::Other,
+            ]
+        );
+    }
+
     // ---- find_selector_send_spans ----
 
     /// BT-6332: a cascade's second and later messages are sends too; renaming
@@ -1407,7 +1456,7 @@ mod tests {
     fn cascade_later_self_sends_are_found() {
         let src = "run => self oldSel; oldSel; oldSel";
         let occurrences =
-            find_selector_send_spans(src, "oldSel", "newSel").expect("a valid new selector");
+            find_selector_send_spans(src, "oldSel", "newSel", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 3, "got {occurrences:?}");
         let starts: Vec<u32> = occurrences.iter().map(|o| o[0].span.start()).collect();
         let mut sorted = starts.clone();
@@ -1423,8 +1472,8 @@ mod tests {
     #[test]
     fn cascade_later_keyword_and_binary_self_sends_are_found() {
         let src = "run => self foo; at: 1 put: 2; at: 3 put: 4";
-        let occurrences =
-            find_selector_send_spans(src, "at:put:", "set:to:").expect("a valid new selector");
+        let occurrences = find_selector_send_spans(src, "at:put:", "set:to:", false)
+            .expect("a valid new selector");
         assert_eq!(occurrences.len(), 2, "got {occurrences:?}");
         for o in &occurrences {
             assert_eq!(o.len(), 2);
@@ -1432,7 +1481,8 @@ mod tests {
             assert_eq!(slice(src, o[1].span), "put:");
         }
         let src = "run => self foo; + 1";
-        let occurrences = find_selector_send_spans(src, "+", "plus").expect("a valid new selector");
+        let occurrences =
+            find_selector_send_spans(src, "+", "plus", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         assert_eq!(slice(src, occurrences[0][0].span), "+");
     }
@@ -1442,7 +1492,7 @@ mod tests {
     fn cascade_later_non_self_sends_are_not_renamed() {
         let src = "run => x foo; oldSel";
         let occurrences =
-            find_selector_send_spans(src, "oldSel", "newSel").expect("a valid new selector");
+            find_selector_send_spans(src, "oldSel", "newSel", false).expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
@@ -1461,7 +1511,7 @@ mod tests {
     fn unary_self_send_is_found() {
         let src = "increment => self bump";
         let occurrences =
-            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
+            find_selector_send_spans(src, "bump", "increase", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         assert_eq!(occurrences[0].len(), 1);
         let hit = &occurrences[0][0];
@@ -1473,7 +1523,7 @@ mod tests {
     fn unary_super_send_is_found() {
         let src = "increment => super bump";
         let occurrences =
-            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
+            find_selector_send_spans(src, "bump", "increase", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "bump");
@@ -1483,7 +1533,8 @@ mod tests {
     #[test]
     fn binary_self_send_is_found() {
         let src = "combine: n => self + n";
-        let occurrences = find_selector_send_spans(src, "+", "plus").expect("a valid new selector");
+        let occurrences =
+            find_selector_send_spans(src, "+", "plus", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "+");
@@ -1493,8 +1544,8 @@ mod tests {
     #[test]
     fn keyword_self_send_with_multiple_parts_is_found() {
         let src = "store: k value: v => self at: k put: v";
-        let occurrences =
-            find_selector_send_spans(src, "at:put:", "setAt:to:").expect("a valid new selector");
+        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:to:", false)
+            .expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let spans = &occurrences[0];
         assert_eq!(spans.len(), 2);
@@ -1511,16 +1562,16 @@ mod tests {
         // xref-driven cross-hierarchy check is what routes this to
         // `candidate_sites` instead.
         let src = "run: anObject => anObject increment";
-        let occurrences =
-            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
+        let occurrences = find_selector_send_spans(src, "increment", "bump", false)
+            .expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn different_selector_on_self_is_not_matched() {
         let src = "run => self decrement";
-        let occurrences =
-            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
+        let occurrences = find_selector_send_spans(src, "increment", "bump", false)
+            .expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
@@ -1528,7 +1579,7 @@ mod tests {
     fn two_occurrences_of_same_self_send_are_both_found() {
         let src = "run => self bump. self bump";
         let occurrences =
-            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
+            find_selector_send_spans(src, "bump", "increase", false).expect("a valid new selector");
         assert_eq!(occurrences.len(), 2, "got {occurrences:?}");
         for occurrence in &occurrences {
             assert_eq!(occurrence.len(), 1);
@@ -1542,15 +1593,15 @@ mod tests {
         let src = "store: k value: v => self at: k put: v";
         // `setAt:` has one keyword part; `at:put:` has two — arity mismatch,
         // skipped rather than panicking.
-        let occurrences =
-            find_selector_send_spans(src, "at:put:", "setAt:").expect("a valid new selector");
+        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:", false)
+            .expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn unparseable_source_returns_empty() {
         let occurrences =
-            find_selector_send_spans(")@!", "foo", "bar").expect("a valid new selector");
+            find_selector_send_spans(")@!", "foo", "bar", false).expect("a valid new selector");
         assert!(occurrences.is_empty());
     }
 
@@ -1611,7 +1662,7 @@ mod tests {
     #[test]
     fn send_spans_refuse_a_new_selector_that_is_not_one_selector() {
         let src = "greet\n  ^self hello";
-        let err = find_selector_send_spans(src, "hello", "a:b").expect_err("refused");
+        let err = find_selector_send_spans(src, "hello", "a:b", false).expect_err("refused");
         assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
     }
 
@@ -1640,7 +1691,7 @@ mod tests {
     #[test]
     fn send_spans_refuse_a_new_selector_that_is_not_a_selector() {
         let src = "greet\n  ^self hello";
-        let err = find_selector_send_spans(src, "hello", INJECTED_SELECTOR)
+        let err = find_selector_send_spans(src, "hello", INJECTED_SELECTOR, false)
             .expect_err("an invalid new selector is refused");
         assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
     }

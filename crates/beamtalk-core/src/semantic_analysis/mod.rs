@@ -2090,6 +2090,10 @@ fn run_native_and_match_validators(
         &mut result.diagnostics,
     );
 
+    // Error on `self after: ms` without its message, and on a message that can't
+    // be sent later (ADR 0172 §2).
+    validators::check_later_sends(module, &result.class_hierarchy, &mut result.diagnostics);
+
     // Warn on a `PendingCall send:to:` in an actor whose `handleInfo:` never
     // sees the answer (ADR 0168 § 5).
     validators::check_pending_call_receiver(

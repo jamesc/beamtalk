@@ -63,6 +63,10 @@ pub(crate) enum WellKnownClass {
     Actor,
     /// Root of the static supervisor hierarchy.
     Supervisor,
+    /// The handle of a message sent later (ADR 0172).
+    Timer,
+    /// An Erlang process, which is no actor reference.
+    Pid,
 }
 
 impl WellKnownClass {
@@ -87,6 +91,8 @@ impl WellKnownClass {
             Self::Value => "Value",
             Self::Actor => "Actor",
             Self::Supervisor => "Supervisor",
+            Self::Timer => "Timer",
+            Self::Pid => "Pid",
         }
     }
 
@@ -121,6 +127,8 @@ impl WellKnownClass {
             "Value" => Some(Self::Value),
             "Actor" => Some(Self::Actor),
             "Supervisor" => Some(Self::Supervisor),
+            "Timer" => Some(Self::Timer),
+            "Pid" => Some(Self::Pid),
             _ => None,
         }
     }

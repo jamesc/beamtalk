@@ -73,5 +73,35 @@
     "definition": "at: i put: v => v",
     "method": "go =>\n    // at:put: here\n    \"at: 1 put: 2\" size.\n    self at: 1 put: 2",
     "expected": "go =>\n    // at:put: here\n    \"at: 1 put: 2\" size.\n    self setAt: 1 to: 2"
+  },
+  {
+      "name": "a message sent later by an actor is sent to self (ADR 0172)",
+      "kind": "selector",
+      "superclass": "Actor",
+      "old": "look:",
+      "new": "peek:",
+      "definition": "look: x => x",
+      "method": "go: worker => (self after: 5) look: 1. self after: 5 |> look: 2. [(self after: 5) look: 3] value. (worker after: 5) look: 4. (self other: 5) look: 5. worker look: 6",
+      "expected": "go: worker => (self after: 5) peek: 1. self after: 5 |> peek: 2. [(self after: 5) peek: 3] value. (worker after: 5) look: 4. (self other: 5) look: 5. worker look: 6"
+  },
+  {
+      "name": "a question's message goes to another actor, not to self (ADR 0172)",
+      "kind": "selector",
+      "superclass": "Actor",
+      "old": "look",
+      "new": "peek",
+      "definition": "look => 1",
+      "method": "go: worker => self ask: (worker look) then: #heard:. self look",
+      "expected": "go: worker => self ask: (worker look) then: #heard:. self peek"
+  },
+  {
+      "name": "after: is a method like any other outside an actor (ADR 0172)",
+      "kind": "selector",
+      "superclass": "Object",
+      "old": "look",
+      "new": "peek",
+      "definition": "look => 1",
+      "method": "go => (self after: 5) look. self look",
+      "expected": "go => (self after: 5) look. self peek"
   }
 ]

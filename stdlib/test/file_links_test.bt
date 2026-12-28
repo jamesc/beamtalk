@@ -93,8 +93,11 @@ TestCase subclass: FileLinksTest
     info := (File info: "target/bt-test-tmp/flk") unwrap
     @expect type
     old := Erlang maps remove: #device with: (Erlang maps remove: #inode with: info)
+    @expect dnu
     self assert: (old perform: #type) equals: #directory
+    @expect dnu
     self assert: (old perform: #inode) equals: nil
+    @expect dnu
     self assert: (old perform: #device) equals: nil
 
   testListDirectoryOfAFileCarriesTheReason =>

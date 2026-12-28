@@ -219,7 +219,7 @@ const HAND_WRITTEN: &[&str] = &[
     "_DispatchResult",
     "_EntryStore",
     "_Err",
-    "_ExitResult",
+    "_Handled",
     "_Extra",
     "_From",
     "_H",

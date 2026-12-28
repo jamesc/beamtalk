@@ -28,11 +28,14 @@ TestCase subclass: Ch12Exceptions
     self assert: result equals: -1
 
   testDoesNotUnderstand =>
+    // The compiler sees that 42 has no such message. `@expect dnu` says we mean it:
+    @expect dnu
     result := [42 perform: #bogusMessage] on: RuntimeError do: [:e | #caught]
     self assert: result equals: #caught
 
   testUncaughtExceptionPropagates =>
     // When the on:do: class doesn't match, the exception propagates:
+    @expect dnu
     self should: [
       [42 perform: #bogusMessage] on: TypeError do: [:e | #wrong]
     ] raise: #does_not_understand
@@ -43,6 +46,7 @@ TestCase subclass: Ch12Exceptions
 
   testErrorMessage =>
     // Exception objects expose their message:
+    @expect dnu
     text := [42 perform: #bogusMessage] on: RuntimeError do: [:e | e message]
     self assert: (text isKindOf: String)
 ```
@@ -84,6 +88,7 @@ TestCase subclass: Ch12ConcurrencyError
 
   testMisspeltMessageIsNotCaught =>
     counter := Counter spawn
+    @expect dnu
     self should: [
       [counter perform: #getVlaue] on: ConcurrencyError do: [:_ | 0]
     ] raise: #does_not_understand
@@ -319,6 +324,7 @@ TestCase subclass: Ch12DNU
     self assert: result equals: "false"
 
   testDNUCaught =>
+    @expect dnu
     result := [42 perform: #bogusMessage] on: RuntimeError do: [:e | #caught]
     self assert: result equals: #caught
 ```

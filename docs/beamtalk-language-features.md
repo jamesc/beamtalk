@@ -392,7 +392,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `sys:get_status` logged events and a crash report's log (with `sys:log` on) | incoming secret sends, the reply to a secret call, and the state in each entry, as above |
 | the same logged events, last message and mailbox, when `secretSelectors` lists `#handleInfo:` | every plain message (see below) |
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
-| the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
+| the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and in the messages that the actor sent itself later (`(self after: ms) look`), and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
 | the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
@@ -4781,6 +4781,27 @@ actor according to its policy. If a failure is expected and should not stop
 the actor, handle it inside the method with `on:do:`. A sync send (`.`) is
 unaffected: its error is returned to the caller and the actor carries on.
 
+A cast that the actor has **no method for** is different (ADR 0172). None of the
+actor's code ran, and the mistake is the sender's. It is an error in the log, with
+the class and the selector, and the actor carries on with its state:
+
+```text
+[error] Counter does not understand 'incremnt', sent with !. It had no effect
+```
+
+- The compiler checks a cast like the same send without `!`: a wrong name, a
+  wrong number of arguments or a wrong type gets the same diagnostic. If it
+  doesn't know the receiver's type, it says nothing.
+- `worker perform: name!` is a cast of `name`.
+- A class with its own `doesNotUnderstand:args:` gets the message there. An
+  error raised in it crashes the actor.
+- An unknown message sent *inside* the method crashes the actor, like any other
+  error there. So does an unknown step of `continueWith:`.
+- A `Pid` is not an actor reference. `aPid foo!` has no effect: it is a
+  compile-time hint, and an error in the log.
+- `beamtalk test` fails a test during which such a cast was logged. See
+  [Messages that nobody understands](#messages-that-nobody-understands).
+
 `self foo!` inside an actor's own method is a real cast to the actor's own
 mailbox: `foo` runs after the current message finishes, and its field writes
 are kept. It does not run inline, so the rest of the current method does not
@@ -4837,7 +4858,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
    c increment          // :: Integer — the method's declared/inferred return
    ```
 
-2. **A bare cast (`!`) types as `Nil`.** The fire-and-forget `gen_server:cast` has no synchronous reply, so a cast *statement* evaluates to `Nil` regardless of the target method's return type. (Using a cast's value in an assignment, return, or argument is already a compile error — see **Explicit Async Cast** above). One consequence: a method declaring a non-`Nil` return whose body *ends* in a bare cast now warns "body returns Nil" — usually a genuine bug where a mutator returns nothing:
+2. **A bare cast (`!`) types as `Nil`.** It is checked like the same send without `!`. The fire-and-forget `gen_server:cast` has no synchronous reply, so a cast *statement* evaluates to `Nil` regardless of the target method's return type. (Using a cast's value in an assignment, return, or argument is already a compile error — see **Explicit Async Cast** above). One consequence: a method declaring a non-`Nil` return whose body *ends* in a bare cast now warns "body returns Nil" — usually a genuine bug where a mutator returns nothing:
 
    <!-- btskip: method or declaration shown without its enclosing class -->
    ```beamtalk
@@ -4967,7 +4988,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are baked into 
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 | `restart_required` | The loader refuses a new version of a stdlib class that changes a method which compiled code runs in place of a send. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `9`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `10`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
 **Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, the messages of a `Block`, and reads of a receiver declared a `List` (`first`, `rest`, `isEmpty`, `size`) or a `Tuple` (`at:`, `size`). A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A change to comment lines only, or to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
 
@@ -5089,6 +5110,49 @@ Server subclass: MyThing
   handleInfo: msg => ...
 ```
 
+### Messages to Itself, Later
+
+An actor sends itself a message after a delay with `(self after: ms) message` (ADR 0172). It arrives at the method, as any message does, so a plain `Actor` is enough: no `Server`, no `handleInfo:`, no block.
+
+```beamtalk
+Actor subclass: Watch
+  state: looks = 0
+  state: next :: Timer | Nil = nil
+
+  look =>
+    self.looks := self.looks + 1
+    self.next := (self after: 500) look      // answers a Timer
+
+  pause => self.next cancel
+
+  note: text at: place => Transcript showCr: "{text} at {place}"
+
+  later => (self after: (Duration seconds: 5)) note: "tea" at: 4
+```
+
+- The message is checked as a send to `self`: a wrong name, number or type of arguments shows as for `self look`. Completion, "senders of" and rename find it.
+- The delay (Integer milliseconds or a `Duration`) and the arguments are evaluated now; only the message is later.
+- The method runs as for a cast (`!`): its answer is dropped, `self deferReply` isn't possible, and an error in it crashes the actor.
+- `cancel` is final. It answers `true` if the message had not reached the method yet, even when it was in the mailbox already, and `false` after that. Only the actor itself can use `cancel` and `isActive` of such a timer; another process gets an `unsupported_operation` error.
+- It holds a selector and no code. After any number of hot reloads, and after a state migration, it arrives at the newest method. If a reload removed the method, the message is logged as one that the actor doesn't know, and the actor carries on.
+- It carries neither the trace context nor the session author of the message that set it.
+- An actor that ends takes its messages to come along.
+- `SupervisionNode>>status` lists the selectors an actor waits for, as `#waitsFor`.
+- For a selector in `secretSelectors`, the arguments are redacted in crash reports. `sys:get_status/1` and `process_info/2` show the process dictionary as it is, so pass a key and not a secret.
+
+The two sends are compiled as one, so there is nothing that `self after: ms` alone could answer:
+
+| Written | What happens |
+|---|---|
+| `self after: 500` alone, in a variable, as an argument, or with a cascade | compile error |
+| `(self after: 500) look!` | compile error, with a fix that removes the `!` |
+| `(self after: 500) pid`, or `kill`, `monitor`, `isAlive`, `class`, `respondsTo:`, … | compile error: these are no messages to the actor. Neither are `continueWith:` and `deferReply`. `stop` is allowed |
+| `(self after: 500) perform: name` | the name is checked when the timer is set, by the same rules |
+| `self after: 500 \|> look` | the same as `(self after: 500) look` |
+| `(worker after: 500) look` | raises: only for `self` |
+
+It is for the literal `self` in an instance method of an `Actor` subclass, or a block in one. On the class side, in a script and in the REPL there is no actor to send it to: use `Timer after:do:`.
+
 ### Timer Lifecycle
 
 Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the calling process** via `spawn_link`. This means:
@@ -5124,7 +5188,7 @@ No `state:` for the timer reference, no `terminate:` cleanup needed — the link
 
 ### Message Timers
 
-A block timer runs its block in a separate process, so the block cannot touch the actor's state; it can only send the actor a message. When the actor is a `Server`, deliver the message directly with a **message timer** instead, and handle it in `handleInfo:`:
+For a message at a method, use `(self after: ms) look` (above). When a `Server` wants a raw message in `handleInfo:`, or the target is another process, deliver the message directly with a **message timer**:
 
 <!-- btskip: method-body code shown outside a method -->
 ```beamtalk
@@ -5270,6 +5334,7 @@ typed Server subclass: Asker
 | `PendingCall send:to:` / `answerIn:` / `cancel` | `gen_server:send_request/2` / `check_response/2` / `receive_response(_, 0)` |
 | `handleInfo: msg` | `handle_info(Msg, State)` callback |
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
+| `(self after: ms) look` | `erlang:send_after/3`, and a table of what is to come in the actor |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |
 | Timer `spawn_link` | Timer process linked to calling process |
 
@@ -11337,6 +11402,28 @@ TestCase subclass: DatabaseTest
 - An error in `tearDown` or `tearDownOnce` does not change a test's result. It is logged as a warning (`beamtalk test --show-logs`).
 - If `setUpOnce` raises an error, all tests in the class fail with a clear message.
 - Per-test `setUp`/`tearDown` still run for each test, providing both shared and per-test state.
+
+#### Messages That Nobody Understands
+
+A cast (`worker foo!`) that the actor has no method for is an error in the log, and
+the actor carries on. So that a test doesn't pass over one, `beamtalk test` fails a
+test during which it was logged. The message belongs to the test that started the
+actor, also when tests run in parallel. A cast that arrives after the test has
+ended is too late to be seen, so send the actor an ordinary message after it: its
+answer shows that the cast has arrived.
+
+A test that does it on purpose names the selector first:
+
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
+```beamtalk
+testAnOldWorkerIgnoresNews =>
+  self allowUnknownCast: #news:
+  self.worker perform: #news: withArguments: #(1)!
+  self assert: self.worker count equals: 0
+```
+
+`allowUnknownCast:` doesn't check that the cast was sent. Only `beamtalk test` fails
+such a test. In the REPL, and over MCP, the error is in the log.
 
 #### Waiting for a Condition — waitUntil:
 

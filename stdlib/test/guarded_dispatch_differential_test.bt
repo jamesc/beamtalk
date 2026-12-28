@@ -206,6 +206,7 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: GuardedDiffPoint | r perform: #sum]
       dynamic: [:r | r perform: #sum]
       on: p
+    @expect dnu
     self
       send: #performUnknown
       typed: [:r :: GuardedDiffPoint | r perform: #noSuchSelector]

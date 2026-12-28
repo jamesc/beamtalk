@@ -71,7 +71,12 @@ use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 /// `9` starts an actor through `beamtalk_actor_start:spawn_instance/4` (ADR 0170
 /// §3, BT-7085), which a runtime of ABI `8` does not have, and compiles an
 /// instance method `foo` of any class to the function `__method_foo` (BT-7074).
-pub(super) const MODULE_ABI: i64 = 9;
+///
+/// `10` asks `beamtalk_actor_waits:intercept/3` first in a `Server`'s
+/// `handle_info/2` (ADR 0172, BT-7317). A `Server` of ABI `9` would hand a
+/// message that an inherited method sent with `(self after: ms) ...` to
+/// `handleInfo:`.
+pub(super) const MODULE_ABI: i64 = 10;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers

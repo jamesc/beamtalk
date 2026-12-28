@@ -44,7 +44,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     reindent_method_source/4,
     reshape_method_source/4,
     complete_method_source/4,
-    find_selector_send_spans/4,
+    find_selector_send_spans/5,
     find_class_reference_spans/3,
     find_declaration_uses/5,
     find_uses_outside_classes/3,
@@ -946,6 +946,9 @@ body text, already sliced via `resolve_method_span/5' — the caller
 translates the spans this returns back to absolute file offsets by adding
 that method's own span start.
 
+`InActor' says that it is an instance method of an actor. There a send to
+`self after: ms' goes to `self' too (ADR 0172 §2).
+
 Returns `{ok, Occurrences}' where `Occurrences' is a list of lists — one
 inner list per matched self/super send (a keyword selector contributes one
 `#{start := S, 'end' := E, new_text := NewText}' map per keyword part, in
@@ -956,11 +959,14 @@ didn't parse, or a match's keyword arity mismatched `NewSelector''s.
 (BT-5728): it would be spliced into source as the replacement text. Otherwise
 an error is a transport failure (port down, timeout) or a bad argument.
 """.
--spec find_selector_send_spans(port(), binary(), atom() | binary(), atom() | binary()) ->
+-spec find_selector_send_spans(
+    port(), binary(), atom() | binary(), atom() | binary(), boolean()
+) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
     | {error, atom(), binary()}.
-find_selector_send_spans(Port, MethodSource, OldSelector, NewSelector) when
+find_selector_send_spans(Port, MethodSource, OldSelector, NewSelector, InActor) when
     is_binary(MethodSource),
+    is_boolean(InActor),
     (is_atom(OldSelector) orelse is_binary(OldSelector)),
     (is_atom(NewSelector) orelse is_binary(NewSelector))
 ->
@@ -968,7 +974,8 @@ find_selector_send_spans(Port, MethodSource, OldSelector, NewSelector) when
         command => find_selector_send_spans,
         method_source => MethodSource,
         old_selector => to_binary(OldSelector),
-        new_selector => to_binary(NewSelector)
+        new_selector => to_binary(NewSelector),
+        in_actor => InActor
     },
     port_roundtrip(
         Port,
@@ -978,7 +985,7 @@ find_selector_send_spans(Port, MethodSource, OldSelector, NewSelector) when
         fun handle_selector_send_spans_response/1,
         port
     );
-find_selector_send_spans(_Port, _MethodSource, _OldSelector, _NewSelector) ->
+find_selector_send_spans(_Port, _MethodSource, _OldSelector, _NewSelector, _InActor) ->
     {error, bad_argument, <<
         "find_selector_send_spans: method_source must be binary, "
         "old_selector/new_selector must be atom or binary"
@@ -1849,6 +1856,7 @@ reply_atoms() ->
         selector,
         selector_not_found,
         self,
+        self_after,
         sends,
         severity,
         side,

@@ -26,6 +26,7 @@ pub use beamtalk_core::method_source_walker::{
     SelectorSendSpan, find_definition_selector_spans, find_selector_send_spans,
 };
 
+use beamtalk_core::actor_send_forms::delay_of_self_after;
 use beamtalk_core::ast::{Expression, ExpressionStatement, Literal, MessageSelector};
 use beamtalk_core::ast_walker::{SendSite, walk_sends};
 use beamtalk_core::method_source_walker::selector_token_span_after;
@@ -39,6 +40,10 @@ pub enum SendReceiver {
     SelfReceiver,
     /// The receiver is a bare `super`.
     SuperReceiver,
+    /// The receiver is `self after: ms`: `self` in an instance method of an
+    /// actor, and any other receiver elsewhere (ADR 0172 §2). The caller knows
+    /// the class and decides.
+    SelfAfterReceiver,
     /// Any other receiver expression.
     Other,
 }
@@ -102,6 +107,8 @@ pub fn find_selector_send_sites_in<'a>(
                 SendReceiver::SelfReceiver
             } else if send.receiver.is_super() {
                 SendReceiver::SuperReceiver
+            } else if delay_of_self_after(send.receiver).is_some() {
+                SendReceiver::SelfAfterReceiver
             } else {
                 SendReceiver::Other
             };
