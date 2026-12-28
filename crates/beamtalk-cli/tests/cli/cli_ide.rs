@@ -133,7 +133,8 @@ fn ide_starts_once_opens_the_browser_and_leaves_the_workspace_running() {
     write_script(
         &ide_dir.join("bin/server"),
         &format!(
-            "echo \"pid=$$ args=$* port=$PORT ip=$BT_ATTACH_BIND_IP\" >> '{}'\n\
+            "echo \"pid=$$ args=$* port=$PORT ip=$BT_ATTACH_BIND_IP \
+             key=<$SECRET_KEY_BASE> cli=$BEAMTALK_CLI_PATH\" >> '{}'\n\
              echo {port} > \"$BT_ATTACH_PORT_FILE.new\"\n\
              mv \"$BT_ATTACH_PORT_FILE.new\" \"$BT_ATTACH_PORT_FILE\"\n\
              exec sleep 100",
@@ -153,6 +154,8 @@ fn ide_starts_once_opens_the_browser_and_leaves_the_workspace_running() {
         setup
             .command(&["ide", "--port", &port.to_string(), "--ide-dir"])
             .arg(&ide_dir)
+            .env("SECRET_KEY_BASE", "too short")
+            .env_remove("BEAMTALK_CLI_PATH")
             .stderr(file.try_clone().unwrap())
             .stdout(file)
             .spawn()
@@ -162,6 +165,14 @@ fn ide_starts_once_opens_the_browser_and_leaves_the_workspace_running() {
     wait_for(&opened, &address);
     let start = std::fs::read_to_string(&started).unwrap();
     assert!(start.contains(" port=0 ip=127.0.0.1"), "{start}");
+    // It makes a key of its own, and takes its programs from this installation.
+    let this = setup.command(&[]).get_program().to_owned();
+    let (_, named) = start.trim_end().split_once(" key=<> cli=").unwrap();
+    // CI runs a link to the binary, which Linux resolves.
+    assert_eq!(
+        std::fs::canonicalize(named).unwrap(),
+        std::fs::canonicalize(this).unwrap()
+    );
     let ide_pid: u32 = start["pid=".len()..]
         .split(' ')
         .next()
