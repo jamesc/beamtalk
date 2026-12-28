@@ -224,20 +224,33 @@ defmodule BtAttachWeb.NextBrowserTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
     end
 
-    # The first question starts the runtime, the agent and `beamtalk-mcp`. When it takes too
-    # long, the page alone doesn't say what it waits for.
+    # The first question starts the runtime, the agent and `beamtalk-mcp`. When nothing
+    # comes of it, a missing element doesn't say why.
     defp is_asked(conn, code) do
-      conn = assert_has(conn, ".said.question")
+      conn
+      |> assert_has(".said.question")
+      |> assert_has(".may .bt-code", text: code, timeout: 40_000)
+    rescue
+      error ->
+        evaluate(
+          conn,
+          """
+          JSON.stringify({
+            panel: document.querySelector('.work')?.innerText,
+            box: document.getElementById('agent-in')?.value,
+            focus: document.activeElement?.outerHTML.slice(0, 200),
+            touch: matchMedia('(pointer: coarse)').matches,
+            connected: document.querySelector('.phx-connected') != null,
+          })
+          """,
+          &send(self(), {:page, &1})
+        )
 
-      try do
-        assert_has(conn, ".may .bt-code", text: code, timeout: 40_000)
-      rescue
-        error ->
-          %{worker: worker} = :sys.get_state(BtAttach.Agent.Conversation)
-          at = with {pid, _, _} <- worker, do: Process.info(pid, :current_stacktrace)
-          snapshot = BtAttach.Agent.Conversation.snapshot()
-          flunk("#{Exception.message(error)}\n#{inspect(snapshot)}\n#{inspect(at)}")
-      end
+        assert_received {:page, page}
+        %{worker: worker} = :sys.get_state(BtAttach.Agent.Conversation)
+        at = with {pid, _, _} <- worker, do: Process.info(pid, :current_stacktrace)
+        snapshot = BtAttach.Agent.Conversation.snapshot()
+        flunk("#{Exception.message(error)}\n#{page}\n#{inspect(snapshot)}\n#{inspect(at)}")
     end
 
     test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
