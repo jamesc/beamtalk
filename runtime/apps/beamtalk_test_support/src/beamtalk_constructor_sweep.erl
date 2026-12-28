@@ -128,11 +128,12 @@ run_in_fresh_process(Class, Selector, Args) ->
 
 -spec construct(atom(), atom(), list()) -> ok | problem().
 construct(Class, Selector, Args) ->
+    Before = processes(),
     try beamtalk_class_dispatch:class_send(Class, Selector, Args) of
         Instance ->
             Linked = beamtalk_constructor_check:linked_answer(Selector, Instance),
             Problem = left_here(Linked),
-            ok = stop(Linked),
+            ok = stop(Linked, Before),
             ok = clean_up(Class, Instance),
             Problem
     catch
@@ -155,14 +156,13 @@ clean_up(_Class, _Instance) ->
     ok.
 
 %% The process that a `startLink` answered would outlive the sweep, and a registered one would be in
-%% the way of the next constructor. One without a link to this fresh process was not started here: it
-%% is this process itself, or one that ran before.
--spec stop([{link, pid()}]) -> ok.
-stop(Linked) ->
-    {links, Links} = process_info(self(), links),
+%% the way of the next constructor. It may have no link to this process (`self supervise`). One that
+%% was there `Before`, this process included, is not the constructor's.
+-spec stop([{link, pid()}], [pid()]) -> ok.
+stop(Linked, Before) ->
     lists:foreach(
         fun beamtalk_test_proc:kill_and_wait/1,
-        [Pid || {link, Pid} <- Linked, lists:member(Pid, Links)]
+        [Pid || {link, Pid} <- Linked, not lists:member(Pid, Before)]
     ).
 
 %% A fresh process owns nothing, so all it has now is the constructor's.

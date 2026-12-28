@@ -127,6 +127,15 @@ check_test_() ->
                 fun(Pid) -> Pid end,
                 fun(Pid) -> {ok, Pid} end,
                 fun(Pid) -> #beamtalk_object{class = 'Counter', class_mod = counter, pid = Pid} end,
+                fun(Pid) ->
+                    Name = beamtalk_test_unique:atom("checked_named_actor"),
+                    true = register(Name, Pid),
+                    #beamtalk_object{
+                        class = 'Counter',
+                        class_mod = counter,
+                        pid = {registered, Name}
+                    }
+                end,
                 fun(Pid) -> {beamtalk_supervisor, 'Tree', tree, Pid} end,
                 fun(Pid) ->
                     beamtalk_result:from_tagged_tuple(

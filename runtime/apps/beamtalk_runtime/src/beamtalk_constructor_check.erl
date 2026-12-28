@@ -133,12 +133,21 @@ link to the caller, as an actor, a supervisor, a pid or a `Result` of one.
 -spec linked_answer(atom(), term()) -> [{link, pid()}].
 linked_answer(Selector, Answer) when Selector =:= startLink; Selector =:= 'startLink:' ->
     case Answer of
-        #{?BT_CLASS_TAG_KEY := 'Result', okValue := Value} -> linked_answer(Selector, Value);
-        {ok, Value} -> linked_answer(Selector, Value);
+        #{?BT_CLASS_TAG_KEY := 'Result', okValue := Value} ->
+            linked_answer(Selector, Value);
+        {ok, Value} ->
+            linked_answer(Selector, Value);
         #beamtalk_object{pid = Pid} when is_pid(Pid) -> [{link, Pid}];
+        %% A named actor's proxy (ADR 0079). One on another node is not asked for.
+        #beamtalk_object{pid = {Scope, _Name} = Ref} when Scope =:= registered; Scope =:= global ->
+            case beamtalk_actor_send:resolve_proxy(Ref) of
+                {ok, Pid} -> [{link, Pid}];
+                _ -> []
+            end;
         {beamtalk_supervisor, _ClassName, _Module, Pid} when is_pid(Pid) -> [{link, Pid}];
         Pid when is_pid(Pid) -> [{link, Pid}];
-        _ -> []
+        _ ->
+            []
     end;
 linked_answer(_Selector, _Answer) ->
     [].

@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: a `startLink` that starts its process without a link, as one that
+// sends `supervise` does. The constructor sweep must stop that process too.
+
+Object subclass: CheckedStartLinkUnlinked
+
+  class startLink =>
+    (Erlang erlang) spawn: #timer function: #sleep args: #(#infinity)

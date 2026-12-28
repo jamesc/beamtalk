@@ -89,8 +89,8 @@ pub struct CodegenOptions {
     /// Test hook: record a synthetic `ThreadedIr` verifier finding after
     /// generation (see [`Self::with_injected_verifier_violation`]).
     pub(in crate::core_erlang) inject_verifier_violation: bool,
-    /// Whether a constructor that runs in the caller is checked for resources
-    /// it leaves there (see [`Self::with_constructor_check`]).
+    /// Whether a constructor is checked for resources that it leaves with its
+    /// caller (see [`Self::with_constructor_check`]).
     pub(in crate::core_erlang) constructor_check: bool,
     /// ADR 0098 Phase 3: producing `BEAMTALK_VERSION` to bake into `__beamtalk_meta`.
     /// Set by the CLI via [`CodegenOptions::with_provenance`]; absent for REPL/tests.
@@ -274,8 +274,8 @@ impl CodegenOptions {
         self
     }
 
-    /// Emits the development check of ADR 0167 §4 around every constructor that
-    /// runs in the caller: `beamtalk_constructor_check` logs a warning when one
+    /// Emits the development check of ADR 0167 §4 around every constructor:
+    /// `beamtalk_constructor_check` logs a warning when one
     /// leaves a link, a monitor or an ETS table with the process that ran it.
     /// Off by default, and off in every optimised build
     /// ([`CompilerOptions::optimize_beam`](beamtalk_core::CompilerOptions::optimize_beam)),
