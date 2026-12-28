@@ -477,18 +477,26 @@ The error worker `Pid`'s exit `Reason` is reported as. An interrupt
 demonitors the worker before killing it, so a `killed` worker that
 `spawn_eval_worker/1` started under a heap limit was most likely stopped by
 it (BT-5418), and the error says so as a likelihood: a kill arriving through a
-link exits the same way. A worker with no heap limit (a connected `run`)
+link exits the same way. A load that ended the worker, because it still ran
+old code of a class, is known and named (BT-7286). A worker with no heap limit (a connected `run`)
 gets the plain crash error. (The output limit does not end the worker; its
 result carries that error.)
 """.
 -spec worker_down_error(pid(), term()) -> #beamtalk_error{}.
 worker_down_error(Pid, killed) ->
-    case get(?LIMITED_WORKER_KEY) of
-        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
-        _ -> eval_crashed_error(killed)
+    case beamtalk_eval_module_pool:ending(Pid) of
+        {ok, Text} -> beamtalk_error:with_message(beamtalk_error:new(eval_crashed, 'REPL'), Text);
+        none -> killed_error(Pid)
     end;
 worker_down_error(_Pid, Reason) ->
     eval_crashed_error(Reason).
+
+-spec killed_error(pid()) -> #beamtalk_error{}.
+killed_error(Pid) ->
+    case get(?LIMITED_WORKER_KEY) of
+        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
+        _ -> eval_crashed_error(killed)
+    end.
 
 -spec eval_crashed_error(term()) -> #beamtalk_error{}.
 eval_crashed_error(Reason) ->

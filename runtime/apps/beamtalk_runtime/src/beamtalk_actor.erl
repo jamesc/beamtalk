@@ -2046,8 +2046,15 @@ including a bare `undef`/`badfun` from a method that never touched a block
 argument at all — the identification only makes sense when one is present.
 """.
 -spec maybe_remote_code_mismatch(list(), atom(), term()) -> {ok, #beamtalk_error{}} | error.
-maybe_remote_code_mismatch(_Args, error, {badfun, Fun}) when is_function(Fun) ->
-    {ok, remote_code_mismatch_error(Fun)};
+maybe_remote_code_mismatch(_Args, error, {badfun, Fun} = Reason) when is_function(Fun) ->
+    case beamtalk_exception_handler:expired_block(Fun) of
+        none ->
+            {ok, remote_code_mismatch_error(Fun)};
+        {ok, _Message, _Hint} ->
+            %% BT-7286: a block of this node's own REPL, not of another node's code.
+            #{error := Error} = beamtalk_exception_handler:wrap_raw(Reason),
+            {ok, Error}
+    end;
 maybe_remote_code_mismatch(Args, error, undef) ->
     case lists:search(fun(A) -> is_function(A) end, Args) of
         {value, Fun} -> {ok, remote_code_mismatch_error(Fun)};

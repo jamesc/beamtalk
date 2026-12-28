@@ -505,7 +505,7 @@ module_root_and_relative_path(AbsPath, ProjectRoot) ->
 
 -spec relative_below(string(), string(), string()) -> {ok, string()} | undefined.
 relative_below(AbsPath, ProjectRoot, SubDir) ->
-    AbsDir = filename:absname(filename:join(ProjectRoot, SubDir)),
+    AbsDir = beamtalk_source_path:absname(filename:join(ProjectRoot, SubDir)),
     case beamtalk_workspace_file:relative_parts(AbsDir, AbsPath) of
         {ok, [_ | _] = RelParts} -> {ok, lists:flatten(lists:join("/", RelParts))};
         _NotStrictlyInside -> undefined

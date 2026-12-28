@@ -20,6 +20,7 @@ Architecture (from ADR 0004):
 beamtalk_workspace_sup
   ├─ beamtalk_workspace_install_job_sup % Install jobs: the edits (ADR 0157)
   ├─ beamtalk_workspace_edit_executor % Single writer: queues edits, runs each in a job (ADR 0157 A2)
+  ├─ beamtalk_eval_module_pool    % Module names of evaluations, used again
   ├─ beamtalk_workspace_meta      % Metadata (project path, created_at)
   ├─ beamtalk_workspace_changelog % Append-only ChangeLog (ADR 0082)
   ├─ beamtalk_workspace_bootstrap % Class var bootstrap (ADR 0019)
@@ -141,6 +142,7 @@ init(Config) ->
 
     %% Owned here, so a restarted child finds what the node has loaded.
     ok = beamtalk_workspace_dependency_sync:ensure_table(),
+    ok = beamtalk_workspace_native_build:ensure_table(),
 
     %% Set up file logging before children start (they may log during init).
     %% Workspace mode only — run and release modes create no workspace
@@ -270,6 +272,18 @@ init(Config) ->
                 shutdown => 5000,
                 type => worker,
                 modules => [beamtalk_workspace_edit_executor]
+            },
+
+            %% The module names of evaluations (BT-7286), in every mode: the
+            %% Inspector's `evaluate:` needs one without a REPL too. Starts
+            %% before anything that evaluates.
+            #{
+                id => beamtalk_eval_module_pool,
+                start => {beamtalk_eval_module_pool, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_eval_module_pool]
             },
 
             %% Workspace metadata (must start first among the stores - others may query it)

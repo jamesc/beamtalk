@@ -858,7 +858,8 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 **Invariants:**
 - Each session has a unique session ID assigned at connection time
 - Bindings map is consistent: variable names map to live values (dead PIDs are not automatically removed — this is intentional, matching Erlang shell semantics)
-- `eval_counter` is monotonically increasing; used to generate unique temp module names (`beamtalk_repl_eval_{N}`)
+- `eval_counter` is monotonically increasing
+- No two evaluations of the workspace have the same module name (`beamtalk_repl_eval_{N}`) while one of them runs (`beamtalk_eval_module_pool`)
 - When the last client disconnects the session is detached, not terminated: it stays resumable, bindings included, for the session idle period (default 4 hours). A client resumes it with `resume`, or joins with `join` (REPL `:join`, `beamtalk workspace attach --session`)
 
 **Entities:**
@@ -899,7 +900,7 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 
 **Key Patterns:**
 - **Detached Sessions:** the session survives a WebSocket close and can be resumed; actors spawned during the session are unlinked processes and continue regardless
-- **Eval Counter Isolation:** Each expression compiles to a unique temp module name, preventing collisions across concurrent sessions
+- **Eval Module Names:** Each expression compiles to a temp module whose name `beamtalk_eval_module_pool` lends to the evaluation, preventing collisions across concurrent sessions
 - **Streaming Output:** IoCapture intercepts stdout during eval and forwards chunks to the WebSocket handler before the final response (BT-696)
 - **Stdin Blocking:** Eval can suspend waiting for `stdin` op from client; handled via process mailbox (BT-698)
 - **Anti-Corruption Layer:** REPL never calls `gen_server:cast/call` on actor PIDs directly; routes through the workspace actor scan and class registry APIs
@@ -910,8 +911,11 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 %% Domain service: beamtalk_repl_eval
 %% Core evaluation pipeline: compile → load → execute → capture result
 do_eval(Expression, State, Subscriber) ->
-    Counter = beamtalk_repl_state:get_eval_counter(State),
-    ModuleName = list_to_atom("beamtalk_repl_eval_" ++ integer_to_list(Counter)),
+    beamtalk_eval_module_pool:with_name(fun(ModuleName) ->
+        do_eval(Expression, ModuleName, State, Subscriber)
+    end).
+
+do_eval(Expression, ModuleName, State, Subscriber) ->
     NewState = beamtalk_repl_state:increment_eval_counter(State),
     Bindings = beamtalk_repl_state:get_bindings(State),
     case compile_expression(Expression, ModuleName, Bindings) of
