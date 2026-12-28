@@ -254,14 +254,18 @@ fn wrapped(module: &Module, id: MethodId, pick: &dyn Fn(usize) -> bool) -> Modul
 /// none of it but by changing that text, so it carries no codegen decision
 /// this property tests. Two things are derived from it:
 ///
-/// - every embedded text (`leaf::embedded_text`) and every Core Erlang binary
-///   literal (`#{…}#`, which holds a `ClassBuilder` block method's source);
+/// - every embedded text (`leaf::embedded_text`), a `String`'s too (a
+///   `ClassBuilder` block method's source is one), and every Core Erlang binary
+///   (`#{…}#`);
 /// - the `'line'` numbers in `'methodXref'`, which are positions in that
 ///   source (an added `( … )` can move a line break when it is re-printed).
 ///   The rest of each xref row — selectors, receiver kinds, types — is
 ///   compared: the xref walk peels operand parentheses like the compiler.
 pub(super) fn without_reflected_text(code: &str) -> String {
-    without_xref_lines(&without_binaries(&super::elide_embedded_text(code)))
+    without_xref_lines(&without_binaries(&super::elide_embedded_text_unless(
+        code,
+        |_| false,
+    )))
 }
 
 fn without_binaries(code: &str) -> String {
@@ -980,9 +984,6 @@ fn a_class_builder_block_method_inside_a_method_reflects_as_written() {
     let code = generate_module_with_warnings(&module, CodegenOptions::new("maker"))
         .expect("compiles")
         .code;
-    let entry = format!(
-        "#{{{}}}#",
-        beamtalk_cerl_doc::binary::binary_byte_segments("m => (self) foo")
-    );
+    let entry = beamtalk_cerl_doc::leaf::embedded_text("m => (self) foo").to_pretty_string();
     assert!(code.contains(&entry), "Got:\n{code}");
 }

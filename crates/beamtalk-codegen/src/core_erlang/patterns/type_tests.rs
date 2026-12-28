@@ -923,9 +923,12 @@ impl CoreErlangGenerator {
     }
 
     /// Tests whether the scrutinee is exactly a `String` —
-    /// `{'beamtalk_string', bytes}` (BT-4173). `element/2` raises on an
-    /// out-of-range index, so `is_tuple` and `tuple_size` are checked first and
-    /// any other value falls through to `rest` instead of crashing.
+    /// `{'beamtalk_string', bytes}` (BT-4173). One tuple pattern, which any other
+    /// value (no tuple, another size, another tag) fails without raising, so
+    /// `rest` is written once (BT-7327: a typed send's `rest` is the dynamic send
+    /// with its arguments, and three copies of it cost compile time). The second
+    /// clause is marked as the compiler's own: where erlc sees that the value is
+    /// a `String`, it would warn that the clause cannot match.
     /// A bare binary never matches: it is a `Binary`, tested by the
     /// `is_binary` BIF entry.
     fn wrap_string_test(
@@ -934,38 +937,24 @@ impl CoreErlangGenerator {
         success: Document<'static>,
         rest: &Document<'static>,
     ) -> Document<'static> {
-        let no_match_tag = self.fresh_temp_var("NoMatch");
-        let v = leaf::var(match_var.to_string());
-        docvec![
-            "case call 'erlang':'is_tuple'(",
-            v.clone(),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            v.clone(),
-            "), ",
-            leaf::int_lit(string_tag_size()),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'erlang':'element'(1, ",
-            v,
-            ") of ",
-            "<",
-            leaf::atom(STRING_TAG),
-            "> when 'true' -> ",
-            success,
-            " <",
-            leaf::var(no_match_tag),
-            "> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            rest.clone(),
-            " end"
-        ]
+        let elements: Vec<Document<'static>> = (1..string_tag_size())
+            .map(|_| leaf::var(self.fresh_temp_var("StringPart")))
+            .collect();
+        let no_match = self.fresh_temp_var("NoMatch");
+        let string_pattern = form::tuple(std::iter::once(leaf::atom(STRING_TAG)).chain(elements));
+        form::case_of(
+            leaf::var(match_var.to_string()),
+            [
+                form::clause([string_pattern], None, success, form::Layout::Flat),
+                leaf::compiler_generated(form::clause(
+                    [leaf::var(no_match)],
+                    None,
+                    rest.clone(),
+                    form::Layout::Flat,
+                )),
+            ],
+            form::Layout::Flat,
+        )
     }
 
     /// Subclass-aware `Binary` test (BT-4228): `is_binary(X)`, else the

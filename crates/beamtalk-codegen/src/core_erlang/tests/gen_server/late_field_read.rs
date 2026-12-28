@@ -25,7 +25,10 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
         "  state: id :: Integer = 0\n\n",
         "  sendLine: line => self.proc\n",
     );
-    let code = codegen_named(src, "codex_client");
+    // Not `codegen_named`: that empties the declared type's name.
+    let (module, _) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(src));
+    let code = generate_module(&module, CodegenOptions::new("codex_client")).expect("codegen");
 
     assert!(
         code.contains(&format!("case call 'maps':'find'('proc', {CELL}) of")),
@@ -46,7 +49,7 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
     // BT-7056: the runtime writes the text from the names (`beamtalk_error_tests`).
     let raise = format!(
         "call 'beamtalk_error':'raise_late_unassigned'('CodexClient', 'sendLine:', 'proc', {})",
-        beamtalk_cerl_doc::leaf::binary_lit("Subprocess").to_pretty_string()
+        beamtalk_cerl_doc::leaf::embedded_text("Subprocess").to_pretty_string()
     );
     assert!(
         code.contains(&raise),

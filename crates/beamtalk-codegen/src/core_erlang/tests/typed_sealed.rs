@@ -542,11 +542,7 @@ fn builtin_typed_params_send_direct_to_the_fixture_module() {
         // BT-4390: `String` and `Pid` are routed for every selector outside
         // their fixture `special_selectors` (`frobnicate` is one).
         ("Pid", "call 'erlang':'is_pid'(", "bt@stdlib@pid"),
-        (
-            "String",
-            "<'beamtalk_string'> when 'true' -> call 'bt@stdlib@string'",
-            "bt@stdlib@string",
-        ),
+        ("String", "of <{'beamtalk_string', ", "bt@stdlib@string"),
         ("Symbol", ", 'nil')", "bt@stdlib@symbol"),
         (
             "True",

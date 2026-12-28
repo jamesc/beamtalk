@@ -1417,11 +1417,9 @@ mod tests {
     fn repl_string_literal() {
         let result = generate_repl_expression(&str_expr("hello"), "repl_test_2").unwrap();
         assert!(result.contains("module 'repl_test_2'"));
-        // String literals compile to Core Erlang binary byte sequences.
-        // "hello" = bytes 104, 101, 108, 108, 111
         assert!(
-            result.contains("#<104>"),
-            "should contain binary encoding of string"
+            result.contains(&leaf::tagged_string_expr("hello").to_pretty_string()),
+            "should contain the string"
         );
     }
 
@@ -1594,7 +1592,7 @@ mod tests {
         // only the code around it is compared.
         let without_binaries = |code: String| -> Vec<String> {
             code.lines()
-                .filter(|line| !line.contains("#{"))
+                .filter(|line| !line.contains("'list_to_binary'"))
                 .map(str::to_string)
                 .collect()
         };
@@ -1715,10 +1713,9 @@ mod tests {
         let result =
             generate_repl_expressions_traced(&[expr], source, "repl_trace_assign", HashMap::new())
                 .unwrap();
-        // Trace mode embeds source text as a Core Erlang binary literal.
-        // "x := 42" starts with byte 120 ('x')
+        // `assign_expr`'s span covers the first character of the source.
         assert!(
-            result.contains("#<120>"),
+            result.contains(&leaf::embedded_text("x").to_pretty_string()),
             "trace output should contain source text as binary: {result}"
         );
     }

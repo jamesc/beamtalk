@@ -200,6 +200,7 @@ fn an_unknown_receiver_guard_has_no_binary_arm() {
 /// tuples (an actor reference, a supervisor handle) included (BT-5853).
 const GUARD_AGREEMENT_TERMS: &[&str] = &[
     "{beamtalk_string, <<\"a\">>}",
+    "{beamtalk_string}",
     "{beamtalk_string, <<\"a\">>, x}",
     "{other, <<\"a\">>}",
     "<<\"a\">>",

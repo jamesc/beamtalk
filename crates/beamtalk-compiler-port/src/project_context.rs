@@ -392,6 +392,10 @@ const MAX_CACHED_PROJECTS: usize = 64;
 
 /// One file's memo key: its path plus its [`Stamp`], or `None` when the file is missing or
 /// unstatable.
+///
+/// Accepted residual: a file that is scanned and then written again in place, with the same
+/// length and within one step of the file system's clock, keeps its stamp. `file_declarations`
+/// does not remember such a fresh file, but the project memo does.
 pub(crate) type Fingerprint = (PathBuf, Option<Stamp>);
 
 /// Fingerprint of a single file (a missing file fingerprints as absent, so
