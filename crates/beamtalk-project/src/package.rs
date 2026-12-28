@@ -73,7 +73,7 @@ pub fn embedded_source_path(source: &Path) -> String {
     embedded_source_path_in_package(source).unwrap_or_else(|| {
         let canonical = try_canonicalize(source);
         canonical.file_name().map_or_else(
-            || join_slash(&canonical),
+            || beamtalk_core::paths::slash_path(&canonical),
             |n| n.to_string_lossy().into_owned(),
         )
     })
@@ -86,14 +86,7 @@ pub fn embedded_source_path(source: &Path) -> String {
 pub fn embedded_source_path_in_package(source: &Path) -> Option<String> {
     let canonical = try_canonicalize(source);
     let root = find_package_root(&canonical)?;
-    canonical.strip_prefix(&root).ok().map(join_slash)
-}
-
-fn join_slash(path: &Path) -> String {
-    path.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    beamtalk_core::paths::slash_path_below(&canonical, &root)
 }
 
 /// The package name declared by the `beamtalk.toml` directly inside `root`.

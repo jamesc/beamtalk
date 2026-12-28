@@ -381,6 +381,8 @@ pub struct CoreErlangGenerator {
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
+    /// `CodegenOptions::with_package_root`.
+    pub(in crate::core_erlang) package_root: Option<std::path::PathBuf>,
     /// Diagnostic warnings emitted during code generation.
     ///
     /// Collected during generation and returned to callers via
@@ -758,6 +760,7 @@ impl CoreErlangGenerator {
             builder_instance_blocks: std::collections::HashMap::new(),
             builder_instance_super: None,
             source_path: None,
+            package_root: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
             codegen_diagnostics_enabled: std::env::var("BEAMTALK_CODEGEN_DIAGNOSTICS")

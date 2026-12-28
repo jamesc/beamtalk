@@ -178,6 +178,22 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|p| simplified(&p))
 }
 
+/// `file` relative to `root`, always with `/` separators, or `None` when it is not
+/// below it. Both must have come from [`canonicalize`].
+#[must_use]
+pub fn slash_path_below(file: &Path, root: &Path) -> Option<String> {
+    file.strip_prefix(root).ok().map(slash_path)
+}
+
+/// `path` with `/` separators.
+#[must_use]
+pub fn slash_path(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// [`canonicalize`] for UTF-8 paths.
 ///
 /// # Errors
