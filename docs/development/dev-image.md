@@ -1,7 +1,7 @@
 # Image of the tools (`beamtalk-dev`)
 
 `ghcr.io/jamesc/beamtalk-dev` is an image with everything that `just ci-changed` needs. It is for work on Beamtalk in a
-container: by hand, or by a program such as [beamtalk-factory](https://github.com/jamesc/beamtalk-factory). To run Beamtalk
+container: by hand, or by a program such as [beamtalk-willow](https://github.com/jamesc/beamtalk-willow). To run Beamtalk
 programs you don't need it; see [Deploying](deploying.md).
 
 It is Ubuntu 24.04 for Intel (`linux/amd64`) only.

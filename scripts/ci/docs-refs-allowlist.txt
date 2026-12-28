@@ -23,5 +23,5 @@ docs/ADR/0064-runtime-logging-control-and-observability-api.md: crates/beamtalk-
 docs/ADR/0064-runtime-logging-control-and-observability-api.md: runtime/apps/beamtalk_stdlib/src/beamtalk_logger.erl
 docs/ADR/0064-runtime-logging-control-and-observability-api.md: stdlib/src/beamtalk_interface.bt
 docs/ADR/0091-remote-workspace-access-phoenix-authenticated-front.md: runtime/apps/beamtalk_workspace/src/beamtalk_authorized_ops.erl
-# A recipe of beamtalk-factory, in its own directory.
+# A recipe of beamtalk-willow, in its own directory.
 docs/development/factory.md: just install-cli
