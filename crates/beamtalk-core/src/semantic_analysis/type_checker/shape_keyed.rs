@@ -30,6 +30,9 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 use super::{DynamicReason, InferredType, ShapeFieldType, TypeChecker, TypeEnv};
 
+/// What follows from a key that no closed shape names, for an `ifAbsent:` send.
+const ABSENT_BLOCK_ALWAYS_RUNS: &str = "The `ifAbsent:` block always runs for this key";
+
 /// The keyed selectors that read or write a shape by key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyedOp {
@@ -303,7 +306,7 @@ impl TypeChecker {
                     &split,
                     key,
                     match op {
-                        KeyedOp::AtIfAbsent => "The `ifAbsent:` block always runs for this key",
+                        KeyedOp::AtIfAbsent => ABSENT_BLOCK_ALWAYS_RUNS,
                         KeyedOp::AtIfPresent | KeyedOp::AtIfPresentIfAbsent => {
                             "The `ifPresent:` block never runs for this key"
                         }
@@ -449,6 +452,14 @@ impl TypeChecker {
         SplitReceiver::of(scrutinee_ty).is_some_and(|split| {
             split.others.is_empty() && Self::shape_value_parts(&split, key).is_empty()
         })
+    }
+
+    /// Warns that `key`, one step of an `atPath:ifAbsent:` path, is not a key
+    /// of `ty`, for which [`Self::map_key_always_absent`] holds.
+    pub(super) fn warn_key_always_absent(&mut self, ty: &InferredType, key: &str, span: Span) {
+        if let Some(split) = SplitReceiver::of(ty) {
+            self.warn_key_not_in_shape(ty, &split, key, ABSENT_BLOCK_ALWAYS_RUNS, span);
+        }
     }
 
     /// Warns on a map pattern `#{#k => v}` whose key no closed shape of

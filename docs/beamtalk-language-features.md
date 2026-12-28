@@ -6476,10 +6476,13 @@ pull atPath: #("labels", 2) ifAbsent: [""]
 - **The last value is answered as it is**, also when it is `nil`, as
   `at:ifAbsent:` does.
 - An empty path answers the receiver. For the value or `nil`, write `ifAbsent: [nil]`.
+- The block can't assign a local of the enclosing method, unlike the one of
+  `at:ifAbsent:`: assign what the send answers.
 - **Type:** along a path written as a list literal, the checker follows the
   receiver's type (a [shape](ADR/0147-map-shape-types.md), `Dictionary(K, V)`,
   `List(E)`, `JsonValue`) and adds the type of the block. Any other path, or a
-  receiver whose type doesn't say what it holds, answers `Dynamic`.
+  receiver whose type doesn't say what it holds, answers `Dynamic`. A key that a
+  closed shape doesn't have draws the same warning as in `at:ifAbsent:`.
 
 Use a path for one value. Use a map pattern for parts that belong together, or when
 what is inside chooses the arm.

@@ -129,6 +129,24 @@ fn shape_fields_are_followed() {
 }
 
 #[test]
+fn a_key_that_no_closed_shape_has_warns() {
+    let o = "o :: #{#head => #{#sha => String} | Nil}";
+    let at = |path: &str, o: &str| {
+        messages(&format!(
+            "  m: {o} -> String => self takeString: (o atPath: {path} ifAbsent: [\"\"])"
+        ))
+    };
+    for path in ["#(#haed, #sha)", "#(#head, #hsa)"] {
+        let got = at(path, o);
+        assert_eq!(got.len(), 1, "{path}: {got:#?}");
+        assert!(got[0].contains("is not a key of"), "{path}: {got:#?}");
+    }
+    // An open shape, or a plain Dictionary beside the shape, may have it.
+    assert!(at("#(#haed)", "o :: #{#head => String, ...}").is_empty());
+    assert!(at("#(#a, #b)", "o :: #{#a => #{#c => String} | Dictionary}").is_empty());
+}
+
+#[test]
 fn an_empty_path_has_the_type_of_the_receiver() {
     expects(
         "  m: l :: List(Integer) -> Integer => self takeInteger: (l atPath: #() ifAbsent: [0])",

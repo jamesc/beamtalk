@@ -19,8 +19,10 @@ impl TypeChecker {
     /// The type of an `atPath:ifAbsent:` send to a `Dictionary` or `List`, or
     /// `None` when the path is no list literal, or the receiver's type does not
     /// say what is at it: the declared `Dynamic` stands then.
+    ///
+    /// Warns on a key that no value there can have, as `at:ifAbsent:` does.
     pub(super) fn infer_path_read_send(
-        &self,
+        &mut self,
         receiver_ty: &InferredType,
         arguments: &[Expression],
         arg_types: &[InferredType],
@@ -33,7 +35,7 @@ impl TypeChecker {
             elements,
             tail: None,
             ..
-        } = path.unwrap_parens()
+        } = path
         else {
             return None;
         };
@@ -50,15 +52,27 @@ impl TypeChecker {
         let absent = Self::block_arg_result_ty(block, block_ty)?;
         let cx = self.cx(hierarchy);
         let mut here = receiver_ty.clone();
+        let mut never_there = None;
         for key in elements {
+            if let Some(normal) = cx.head_normal_if_alias(&here) {
+                here = normal;
+            }
+            if let Expression::Literal(Literal::Symbol(name), span) = key
+                && Self::map_key_always_absent(&here, name)
+            {
+                never_there = Some((here.clone(), name.clone(), *span));
+            }
             let mut found = Vec::new();
-            value_types_at(&here, key.unwrap_parens(), &cx, hierarchy, &mut found)?;
+            value_types_at(&here, key, &cx, hierarchy, &mut found)?;
             // Nothing can be there: `union_of` of no members is `Dynamic`.
             here = if found.is_empty() {
                 InferredType::Never
             } else {
                 InferredType::union_of(&found)
             };
+        }
+        if let Some((ty, key, span)) = never_there {
+            self.warn_key_always_absent(&ty, &key, span);
         }
         if elements.is_empty() {
             return Some(here);
