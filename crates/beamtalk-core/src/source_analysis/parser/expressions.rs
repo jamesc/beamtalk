@@ -24,6 +24,7 @@ use crate::ast::{
 use crate::source_analysis::{Span, Token, TokenKind};
 use ecow::EcoString;
 
+use super::patterns::PatternPosition;
 use super::{Diagnostic, MAX_EXPRESSION_DEPTH, Parser, binary_binding_power};
 
 /// Helper function for parsing integers with radix notation.
@@ -371,8 +372,8 @@ impl Parser {
         list_syntax: bool,
     ) -> Expression {
         match Self::collection_elements_to_pattern(elements, lhs_span, list_syntax) {
-            Ok(pattern) => {
-                self.reject_value_words_in_destructure(&pattern);
+            Ok(mut pattern) => {
+                self.reject_value_words_in_destructure(&mut pattern);
                 let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
                     p.with_expression_nesting(lhs_span, Self::parse_assignment)
                 }));
@@ -399,8 +400,8 @@ impl Parser {
     /// Parses a map destructuring assignment.
     fn parse_map_destructure(&mut self, pairs: &[MapPair], lhs_span: Span) -> Expression {
         match Self::map_pairs_to_pattern(pairs, lhs_span) {
-            Ok(pattern) => {
-                self.reject_value_words_in_destructure(&pattern);
+            Ok(mut pattern) => {
+                self.reject_value_words_in_destructure(&mut pattern);
                 let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
                     p.with_expression_nesting(lhs_span, Self::parse_assignment)
                 }));
@@ -2037,8 +2038,7 @@ impl Parser {
     /// Parses a single match arm: `pattern -> body` or `pattern when: [guard] -> body`
     fn parse_match_arm(&mut self) -> MatchArm {
         let comments = self.collect_comment_attachment();
-        let pattern = self.parse_pattern();
-        self.reject_nested_optional_keys(&pattern);
+        let pattern = self.parse_pattern_at(PatternPosition::Arm, Self::parse_pattern);
         let pat_span = pattern.span();
 
         // Comments between the pattern, `when:`, `->` and the body are filed

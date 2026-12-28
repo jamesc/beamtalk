@@ -24,6 +24,16 @@ pub(super) fn is_value_word(name: &str) -> bool {
     matches!(name, "nil" | "true" | "false")
 }
 
+/// Where a pattern stands. The diagnostics differ, because `x :: True` tests
+/// the value in an arm but is a trusted annotation in a `:=` (BT-5284).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PatternPosition {
+    /// In a `match:` arm.
+    Arm,
+    /// In the target of a destructuring assignment.
+    DestructureTarget,
+}
+
 impl Parser {
     /// Parses a pattern for match arms.
     ///
@@ -84,8 +94,13 @@ impl Parser {
             let double_colon_span = self.advance().span(); // consume '::'
             let tail_span = self.consume_type_pattern_tail();
             let full_span = nil_span.merge(tail_span.unwrap_or(double_colon_span));
-            self.diagnostics
-                .push(Diagnostic::error(annotation_error, full_span));
+            self.diagnostics.push(
+                if self.pattern_position == PatternPosition::DestructureTarget {
+                    Self::value_word_in_destructure("nil", full_span)
+                } else {
+                    Diagnostic::error(annotation_error, full_span)
+                },
+            );
             Pattern::Wildcard(full_span)
         } else {
             Pattern::Nil(nil_span)
@@ -106,11 +121,13 @@ impl Parser {
             let tail_span = self.consume_type_pattern_tail();
             bad_span = bad_span.merge(tail_span.unwrap_or(double_colon_span));
         }
-        self.diagnostics.push(if self.in_destructure_target {
-            Self::value_word_in_destructure(&name, bad_span)
-        } else {
-            Diagnostic::error(message(&name), bad_span)
-        });
+        self.diagnostics.push(
+            if self.pattern_position == PatternPosition::DestructureTarget {
+                Self::value_word_in_destructure(&name, bad_span)
+            } else {
+                Diagnostic::error(message(&name), bad_span)
+            },
+        );
         Pattern::Wildcard(bad_span)
     }
 
@@ -710,47 +727,66 @@ impl Parser {
         &mut self,
         parse: impl FnOnce(&mut Self) -> Pattern,
     ) -> Pattern {
-        let enclosing = std::mem::replace(&mut self.in_destructure_target, true);
+        let mut pattern = self.parse_pattern_at(PatternPosition::DestructureTarget, parse);
+        self.reject_value_words_in_destructure(&mut pattern);
+        pattern
+    }
+
+    /// Parses a whole pattern with `parse`, standing at `position`.
+    pub(super) fn parse_pattern_at(
+        &mut self,
+        position: PatternPosition,
+        parse: impl FnOnce(&mut Self) -> Pattern,
+    ) -> Pattern {
+        let enclosing = std::mem::replace(&mut self.pattern_position, position);
         let pattern = parse(self);
-        self.in_destructure_target = enclosing;
+        self.pattern_position = enclosing;
         self.reject_nested_optional_keys(&pattern);
-        self.reject_value_words_in_destructure(&pattern);
         pattern
     }
 
     /// Reports `nil`, `true` or `false` as an element, map value or rest name
     /// of a destructuring target (BT-7319), whether it was parsed as
     /// [`Pattern::Nil`] or converted from a literal's elements to a variable.
+    /// Each is replaced by `_`, so no later check sees a variable of that name.
     ///
-    /// A list pattern (`#(h | t) := xs`) is lowered as a `match:` arm is, so
-    /// `nil` is a test in it and stays legal.
-    pub(super) fn reject_value_words_in_destructure(&mut self, pattern: &Pattern) {
-        match pattern {
-            Pattern::Nil(span) => {
-                self.diagnostics
-                    .push(Self::value_word_in_destructure("nil", *span));
-            }
-            Pattern::Variable(id) if is_value_word(&id.name) => {
-                self.diagnostics
-                    .push(Self::value_word_in_destructure(&id.name, id.span));
-            }
+    /// A list pattern with a tail (`#(h | t) := xs`) is lowered as a `match:`
+    /// arm is, so `nil` is a test anywhere in it and stays legal.
+    pub(super) fn reject_value_words_in_destructure(&mut self, pattern: &mut Pattern) {
+        let (name, span) = match pattern {
+            Pattern::Nil(span) => ("nil".into(), *span),
+            Pattern::Variable(id) if is_value_word(&id.name) => (id.name.clone(), id.span),
             Pattern::Tuple { elements, .. } => {
                 for element in elements {
                     self.reject_value_words_in_destructure(element);
                 }
+                return;
             }
             Pattern::Array { elements, rest, .. } => {
-                for element in elements.iter().chain(rest.as_deref()) {
+                for element in elements {
                     self.reject_value_words_in_destructure(element);
                 }
+                if let Some(rest) = rest
+                    && let Pattern::Variable(id) = rest.as_ref()
+                    && is_value_word(&id.name)
+                {
+                    let span = id.span;
+                    self.diagnostics.push(
+                        Diagnostic::error(Self::value_word_message(&id.name), span)
+                            .with_hint("bind the rest to another name"),
+                    );
+                    **rest = Pattern::Wildcard(span);
+                }
+                return;
             }
             Pattern::Map { pairs, .. } => {
                 for pair in pairs {
                     // `check_optional_map_value` has reported `?k => nil`.
                     if !(pair.is_optional() && matches!(pair.value, Pattern::Nil(_))) {
-                        self.reject_value_words_in_destructure(&pair.value);
+                        self.reject_value_words_in_destructure(&mut pair.value);
                     }
                 }
+                return;
             }
             Pattern::List { .. }
             | Pattern::Constructor { .. }
@@ -758,8 +794,15 @@ impl Parser {
             | Pattern::Type { .. }
             | Pattern::Wildcard(_)
             | Pattern::Literal(..)
-            | Pattern::Variable(_) => {}
-        }
+            | Pattern::Variable(_) => return,
+        };
+        self.diagnostics
+            .push(Self::value_word_in_destructure(&name, span));
+        *pattern = Pattern::Wildcard(span);
+    }
+
+    fn value_word_message(name: &str) -> String {
+        format!("'{name}' cannot be a variable in a destructuring assignment")
     }
 
     /// The diagnostic for `nil`, `true` or `false` in a destructuring target.
@@ -769,11 +812,7 @@ impl Parser {
             "false" => "_ :: False",
             _ => "nil",
         };
-        Diagnostic::error(
-            format!("'{name}' cannot be a variable in a destructuring assignment"),
-            span,
-        )
-        .with_hint(format!(
+        Diagnostic::error(Self::value_word_message(name), span).with_hint(format!(
             "to test for {name}, bind a variable and compare it, or use a `match:` arm with `{arm}` there"
         ))
     }
@@ -781,7 +820,7 @@ impl Parser {
     /// Reports an optional map key (ADR 0155) anywhere below the top of a
     /// whole `match:` arm pattern or destructuring target: a nested map has
     /// no variable for the `maps:get/3` lowering to read.
-    pub(super) fn reject_nested_optional_keys(&mut self, pattern: &Pattern) {
+    fn reject_nested_optional_keys(&mut self, pattern: &Pattern) {
         fn nested(pattern: &Pattern, top: bool, out: &mut Vec<Span>) {
             let children: Vec<&Pattern> = match pattern {
                 Pattern::Map { pairs, .. } => {
@@ -1080,12 +1119,18 @@ impl Parser {
                 );
             }
             other => {
+                // A `:=` takes no literal for a required key either.
+                let hint = if self.pattern_position == PatternPosition::DestructureTarget {
+                    "bind it and compare, or use a `match:` arm with the key as required"
+                } else {
+                    "match the key as required, or bind it and compare"
+                };
                 self.diagnostics.push(
                     Diagnostic::error(
                         "an optional key must bind a variable or a type pattern, not a literal",
                         other.span(),
                     )
-                    .with_hint("match the key as required, or bind it and compare"),
+                    .with_hint(hint),
                 );
             }
         }
