@@ -52,7 +52,10 @@
         value={@class_filter}
         event="filter_classes"
       />
-      <div :if={@recent != [] and @class_filter == ""} class="group">
+      <div
+        :if={@recent not in [[], [shown_class(assigns)]] and @class_filter == ""}
+        class="group"
+      >
         <h2 class="head">Recent</h2>
         <.link
           :for={class <- @recent}

@@ -1255,6 +1255,13 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list a", "Gone")
     end
 
+    test "the class on the page alone is no list of recent ones", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, ".list .head", "Recent")
+      view |> element(".list .item", "Ledger") |> render_click()
+      assert has_element?(view, ".list .head", "Recent")
+    end
+
     test "a class gets another name", %{conn: conn} do
       view = open(conn, "/next/code/Counter")
       view |> element(".title button", "Rename") |> render_click()

@@ -239,10 +239,11 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .list .group { padding-top: 8px; }
 .list .group.below { padding: 0 0 0 calc(var(--l) * 14px); }
 /* What is in a package or a folder stands below its name, not below its arrow. */
-.list .fold { color: var(--ink); }
+.list .fold { color: var(--ink); min-height: 25px; }
+.list .head:has(.fold) { font-size: inherit; padding-bottom: 0; }
 .list .head:has(.fold) ~ .item { padding-left: calc(28px + var(--d, 0) * 14px); }
 .list .head .fold { width: 100%; }
-.tally { margin-left: auto; color: var(--mute); font-variant-numeric: tabular-nums; }
+.tally { margin-left: auto; color: var(--mute); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head { font-size: 12.5px; font-weight: 400; color: var(--mute); padding: 0 10px 2px; }
 .fold { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; }
@@ -443,6 +444,7 @@ a.slot:hover { background: var(--side); }
   :is(.work, .doc) .icon::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
+  .list .fold { min-height: 44px; }
   .file input { width: 20px; height: 20px; }
   .sec > h2 { padding-top: 12px; }
   .sel { padding-top: 11px; padding-bottom: 11px; }
