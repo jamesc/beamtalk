@@ -490,7 +490,8 @@ pub fn annotated_bare(expr: Document<'static>, line: u32) -> Document<'static> {
 /// `( Expr -| ['compiler_generated'] )` — a call the compiler makes for itself,
 /// whose result may turn out unused. Without the annotation erlc warns "the
 /// result of calling element/2 is ignored", which nobody can act on; the code
-/// it generates is the same.
+/// it generates is the same. A `case` clause takes the annotation too: no warning
+/// that it cannot match.
 ///
 /// ```text
 /// compiler_generated(call("maps", "get", …)) =>

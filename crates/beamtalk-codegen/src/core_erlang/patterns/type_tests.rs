@@ -926,7 +926,9 @@ impl CoreErlangGenerator {
     /// `{'beamtalk_string', bytes}` (BT-4173). One tuple pattern, which any other
     /// value (no tuple, another size, another tag) fails without raising, so
     /// `rest` is written once (BT-7327: a typed send's `rest` is the dynamic send
-    /// with its arguments, and three copies of it cost compile time).
+    /// with its arguments, and three copies of it cost compile time). The second
+    /// clause is marked as the compiler's own: where erlc sees that the value is
+    /// a `String`, it would warn that the clause cannot match.
     /// A bare binary never matches: it is a `Binary`, tested by the
     /// `is_binary` BIF entry.
     fn wrap_string_test(
@@ -944,12 +946,12 @@ impl CoreErlangGenerator {
             leaf::var(match_var.to_string()),
             [
                 form::clause([string_pattern], None, success, form::Layout::Flat),
-                form::clause(
+                leaf::compiler_generated(form::clause(
                     [leaf::var(no_match)],
                     None,
                     rest.clone(),
                     form::Layout::Flat,
-                ),
+                )),
             ],
             form::Layout::Flat,
         )

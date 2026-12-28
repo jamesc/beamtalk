@@ -1263,7 +1263,6 @@ fn character_literals(core: &Core) {
 /// Non-ASCII string literals are UTF-8 byte sequences in a `beamtalk_string`.
 fn unicode_string_literals(core: &Core) {
     let init = core.function("'init'/1");
-    let byte = |b: u8| format!("#<{b}>(8,1,'integer',['unsigned'|['big']])");
     for (field, bytes) in [
         ("cafe", &[99u8, 97, 102, 195, 169][..]),
         (
@@ -1273,8 +1272,15 @@ fn unicode_string_literals(core: &Core) {
         ("emoji", &[240, 159, 142, 137][..]),
     ] {
         let expected = format!(
-            "'{field}' => {{'beamtalk_string', #{{{}}}#}}",
-            bytes.iter().map(|b| byte(*b)).collect::<Vec<_>>().join(",")
+            "'{field}' => {{'beamtalk_string', call 'erlang':'list_to_binary'(\"{}\")}}",
+            bytes
+                .iter()
+                .map(|b| if b.is_ascii() {
+                    char::from(*b).to_string()
+                } else {
+                    format!("\\{b:03o}")
+                })
+                .collect::<String>()
         );
         assert_has(
             init,
@@ -1285,6 +1291,27 @@ fn unicode_string_literals(core: &Core) {
 }
 
 // ---- Batch 3 ----------------------------------------------------------------
+
+/// The number of bytes of a string literal, `{'beamtalk_string',
+/// call 'erlang':'list_to_binary'("...")}` (`#{}#` when it is empty): an octal
+/// escape or a backslash and its character is one byte.
+fn string_bytes(value: &str) -> usize {
+    let Some((_, text)) = value.split_once("'list_to_binary'(\"") else {
+        assert!(value.contains("#{}#"), "a string literal: {value}");
+        return 0;
+    };
+    let text = &text.as_bytes()[..text.rfind("\")").expect("the end of the text")];
+    let (mut at, mut bytes) = (0, 0);
+    while at < text.len() {
+        at += match (text[at], text.get(at + 1)) {
+            (b'\\', Some(b'0'..=b'7')) => 4,
+            (b'\\', _) => 2,
+            _ => 1,
+        };
+        bytes += 1;
+    }
+    bytes
+}
 
 /// The module's *shape*: which top-level bindings became actor fields (with
 /// their literal default values) and which became methods. A top-level
@@ -1308,7 +1335,7 @@ fn module_shape(core: &Core, fields: &[&str], methods: &str) {
         .map(|l| {
             let (key, value) = l.split_once(" => ").expect("`key => value` state line");
             if value.starts_with("{'beamtalk_string'") {
-                format!("{key}=str({})", value.matches("#<").count())
+                format!("{key}=str({})", string_bytes(value))
             } else {
                 format!("{key}={value}")
             }
