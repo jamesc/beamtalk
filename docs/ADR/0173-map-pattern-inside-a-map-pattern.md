@@ -5,10 +5,11 @@ Accepted (2026-12-28), BT-7309. Proposed the same day.
 
 The owner agreed to the four recommendations under "Open Questions": only maps
 as a value, `?` only at the top level, `:=` stays as it is, and the library gets
-a path reader. The path reader (BT-7323) comes first, then this ADR (BT-7324).
+a path reader. BT-7319 (`nil`, `true` and `false` as a value) came first and is
+done; then the path reader (BT-7323), then this ADR (BT-7324).
 
 A follow-up to [ADR 0155](0155-optional-keys-in-map-patterns.md), which named
-nested map patterns as a separate gap. Nothing is built yet.
+nested map patterns as a separate gap.
 
 ## Context
 
@@ -266,8 +267,9 @@ No new rule. Each nested map is checked against the type at its place:
 All four are errors today too, but with other words and mostly several at once,
 because the parser stops in the middle of the value. Once it reads the nested
 map, the first message comes from the check that exists and needs only the hint. The
-second needs "not a map pattern" for "not a literal", and its own hint. For the third, the parser should skip to
-the end of the entry, as it does for a bad default. The fourth has to be reported
+second needs "not a map pattern" for "not a literal", and its own hint. For the
+third, the parser should skip to the end of the entry, as it does for a bad
+default. The fourth has to be reported
 by the parser for every form of `:=`, also with `::` inside and for a map in a
 `#(h | t)` target. Without that, `check` finds nothing and the code generator
 refuses it, or it works in one form only. A wrong key (`#{sha => s}`) or a
@@ -347,8 +349,8 @@ sha := pull at: #("head", "sha") ifAbsent: [""]     // not a real method
   through unless the caller tests it. It can't choose between arms by what is
   inside, as `MessageText` does, nor bind two parts that belong together, as `ref`
   and `full_name` do. And the refusal is odd by itself, since a tuple in the same
-  place may hold the map. The two don't compete: a path reader can still come,
-  and is open question 4.
+  place may hold the map. The two don't compete: the path reader comes as well
+  (BT-7323).
 
 ### Optional keys at every level
 
@@ -496,7 +498,8 @@ Answered on 2026-12-28, each as recommended; see Status.
    decided here. It would replace the walks in three of the factory's classes.
 
 ## References
-- Related issues: BT-7309 (this), BT-7292 (the audit, gap 2), BT-7319 (`nil` as a
+- Related issues: BT-7309 (this), BT-7324 (builds it), BT-7323 (the path
+  reader), BT-7292 (the audit, gap 2), BT-7319 (`nil` as a
   value matches anything), BT-7312 (flat JSON in the factory), BT-5344 (optional
   keys), BT-5361 (key warnings in nested patterns), BT-5284 (annotations in `:=`)
 - Related ADRs: [0155](0155-optional-keys-in-map-patterns.md),

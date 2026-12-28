@@ -26,7 +26,7 @@ pub(super) fn pattern_has_optional_key(pattern: &Pattern) -> bool {
 
 /// One test an optional-key arm runs after the native match, in source order.
 enum ArmTest {
-    /// A required pair's nested `x :: T`, hoisted to `var`.
+    /// An `x :: T` in a required pair, at any depth, hoisted to `var`.
     Class { var: String, class: Identifier },
     /// An optional pair's `x :: T`: `ok_var` is `'true'` when the key is
     /// absent or its value is a `T`.
@@ -64,14 +64,9 @@ impl CoreErlangGenerator {
         threading: Option<&MatchThreading<'_>>,
     ) -> Result<Document<'static>> {
         // The native part: the required pairs, with their nested type tests
-        // hoisted out exactly as `generate_nested_type_arm` does.
-        let mut outer = Pattern::Map {
-            pairs: pairs.iter().filter(|p| !p.is_optional()).cloned().collect(),
-            span: arm.pattern.span(),
-        };
-        let mut hoisted = Vec::new();
-        self.hoist_nested_types(&mut outer, &mut hoisted);
-        let mut hoisted = hoisted.into_iter();
+        // hoisted out as `generate_nested_type_arm` does. One pair may hold
+        // any number of tests, in a nested map (ADR 0173).
+        let mut required: Vec<MapPatternPair> = Vec::new();
 
         // One lookup per optional pair and one test per type test, both in
         // source order.
@@ -80,12 +75,15 @@ impl CoreErlangGenerator {
         let mut optional_bindings: Vec<(String, String)> = Vec::new();
         for pair in pairs {
             if !pair.is_optional() {
-                if matches!(pair.value, Pattern::Type { .. }) {
-                    let (var, class) = hoisted
-                        .next()
-                        .expect("hoist_nested_types hoists each required type pair in order");
-                    tests.push(ArmTest::Class { var, class });
-                }
+                let mut pair = pair.clone();
+                let mut hoisted = Vec::new();
+                self.hoist_type_subpattern(&mut pair.value, &mut hoisted);
+                tests.extend(
+                    hoisted
+                        .into_iter()
+                        .map(|(var, class)| ArmTest::Class { var, class }),
+                );
+                required.push(pair);
                 continue;
             }
             let key = super::map_pattern_key_doc(&pair.key);
@@ -144,6 +142,11 @@ impl CoreErlangGenerator {
                 _ => {}
             }
         }
+
+        let outer = Pattern::Map {
+            pairs: required,
+            span: arm.pattern.span(),
+        };
 
         // Guard and body see the required and the optional bindings.
         self.push_scope();

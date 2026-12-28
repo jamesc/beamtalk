@@ -403,7 +403,7 @@ impl Parser {
 
     /// Parses a map destructuring assignment.
     fn parse_map_destructure(&mut self, pairs: &[MapPair], lhs_span: Span) -> Expression {
-        match Self::map_pairs_to_pattern(pairs, lhs_span) {
+        match self.map_pairs_to_pattern(pairs, lhs_span) {
             Ok(mut pattern) => {
                 self.reject_value_words_in_destructure(&mut pattern);
                 let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
@@ -548,7 +548,8 @@ impl Parser {
     ///
     /// Returns `Ok(Pattern::Map)` if keys are symbol or string literals and values are
     /// identifiers or `_`, or `Err(span)` pointing at the first invalid element.
-    fn map_pairs_to_pattern(pairs: &[MapPair], span: Span) -> Result<Pattern, Span> {
+    /// A map as a value (ADR 0173) is reported here and read as `_`.
+    fn map_pairs_to_pattern(&mut self, pairs: &[MapPair], span: Span) -> Result<Pattern, Span> {
         let mut pattern_pairs = Vec::new();
         for pair in pairs {
             // Key must be a symbol or string literal
@@ -561,6 +562,11 @@ impl Parser {
             let value = match &pair.value {
                 Expression::Identifier(id) if id.name == "_" => Pattern::Wildcard(id.span),
                 Expression::Identifier(id) => Pattern::Variable(id.clone()),
+                Expression::MapLiteral { span, .. } => {
+                    self.diagnostics
+                        .push(Self::nested_map_in_destructure(*span));
+                    Pattern::Wildcard(*span)
+                }
                 _ => return Err(pair.value.span()),
             };
             pattern_pairs.push(MapPatternPair::required(key, value, pair.span));

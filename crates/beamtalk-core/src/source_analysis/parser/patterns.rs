@@ -680,8 +680,8 @@ impl Parser {
 
     /// Parses the value in a map pattern pair.
     ///
-    /// Accepts a variable identifier, `_` wildcard, or a literal or `nil` (for
-    /// equality matching).
+    /// Accepts a variable identifier, `_` wildcard, a literal or `nil` (for
+    /// equality matching) and, in a `match:` arm, a map pattern (ADR 0173).
     fn parse_map_pattern_value(&mut self) -> Pattern {
         let value_span = self.current_token().span();
         match self.current_kind() {
@@ -689,7 +689,19 @@ impl Parser {
             // The same rule as for a whole arm: `nil` is a test, a bare
             // `true` / `false` an error (BT-7319).
             TokenKind::Identifier(name) if is_value_word(name) => self.parse_pattern(),
-            TokenKind::Identifier(_) => self.parse_binding_pattern(),
+            TokenKind::Identifier(_)
+                if !matches!(self.peek_kind(), Some(TokenKind::Keyword(_))) =>
+            {
+                self.parse_binding_pattern()
+            }
+            TokenKind::MapOpen if self.pattern_position == PatternPosition::Arm => {
+                self.parse_pattern()
+            }
+            TokenKind::MapOpen => {
+                let span = value_span.merge(self.skip_bracketed_group());
+                self.diagnostics.push(Self::nested_map_in_destructure(span));
+                Pattern::Wildcard(span)
+            }
             TokenKind::String(_)
             | TokenKind::Integer(_)
             | TokenKind::Float(_)
@@ -704,14 +716,34 @@ impl Parser {
                     ));
                 }),
             _ => {
-                let bad = self.advance();
-                self.diagnostics.push(Diagnostic::error(
-                    "Map pattern value must be a variable, '_', or a literal",
-                    bad.span(),
-                ));
-                Pattern::Wildcard(value_span)
+                let bad = self.skip_to_map_pattern_entry_end(value_span);
+                self.diagnostics.push(
+                    if self.pattern_position == PatternPosition::DestructureTarget {
+                        Diagnostic::error(
+                            "Map pattern value must be a variable, '_' or 'x :: T'",
+                            bad,
+                        )
+                        .with_hint("bind the value, then take it apart in a second `:=`")
+                    } else {
+                        Diagnostic::error(
+                            "Map pattern value must be a variable, '_', a literal or a map pattern",
+                            bad,
+                        )
+                        .with_hint("bind the value and match it in the arm's body")
+                    },
+                );
+                Pattern::Wildcard(bad)
             }
         }
+    }
+
+    /// The error for a map pattern as a value in a `:=` target (ADR 0173).
+    pub(super) fn nested_map_in_destructure(span: Span) -> Diagnostic {
+        Diagnostic::error(
+            "a map pattern inside a map pattern is supported only in a `match:` arm",
+            span,
+        )
+        .with_hint("bind the inner map first, then take it apart in a second `:=`")
     }
 
     /// Parses the target of a destructuring assignment with `parse`, and
@@ -734,7 +766,7 @@ impl Parser {
         let enclosing = std::mem::replace(&mut self.pattern_position, position);
         let pattern = parse(self);
         self.pattern_position = enclosing;
-        self.reject_nested_optional_keys(&pattern);
+        self.reject_nested_optional_keys(&pattern, position);
         pattern
     }
 
@@ -813,7 +845,7 @@ impl Parser {
     /// Reports an optional map key (ADR 0155) anywhere below the top of a
     /// whole `match:` arm pattern or destructuring target: a nested map has
     /// no variable for the `maps:get/3` lowering to read.
-    fn reject_nested_optional_keys(&mut self, pattern: &Pattern) {
+    fn reject_nested_optional_keys(&mut self, pattern: &Pattern, position: PatternPosition) {
         fn nested(pattern: &Pattern, top: bool, out: &mut Vec<Span>) {
             let children: Vec<&Pattern> = match pattern {
                 Pattern::Map { pairs, .. } => {
@@ -843,11 +875,20 @@ impl Parser {
         }
         let mut spans = Vec::new();
         nested(pattern, true, &mut spans);
+        let hint = match position {
+            PatternPosition::Arm => "read a part that may be missing in a `match:` of its own",
+            PatternPosition::DestructureTarget => {
+                "bind the map first, then take it apart in a second `:=`"
+            }
+        };
         for span in spans {
-            self.diagnostics.push(Diagnostic::error(
-                "optional keys are supported only in a top-level map pattern",
-                span,
-            ));
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "optional keys are supported only in a top-level map pattern",
+                    span,
+                )
+                .with_hint(hint),
+            );
         }
     }
 
@@ -855,8 +896,9 @@ impl Parser {
     ///
     /// Keys must be symbol literals (`#key`) or string literals (`"key"`).
     /// Bare lowercase identifiers are a compile error; use `#key` instead.
-    /// Values may be variable identifiers, `_` wildcards, type patterns, or
-    /// literals (for equality matching in `match:` arms).
+    /// Values may be variable identifiers, `_` wildcards, type patterns,
+    /// literals (for equality matching in `match:` arms), or, for a required
+    /// key in a `match:` arm, map patterns (ADR 0173).
     ///
     /// A key may be marked optional with a leading `?` and given a constant
     /// default with a trailing `= literal` (ADR 0155):
@@ -1011,8 +1053,7 @@ impl Parser {
                 }
             }
             TokenKind::Identifier(name)
-                if matches!(name.as_str(), "nil" | "true" | "false")
-                    && Self::ends_map_pattern_entry(self.peek_kind()) =>
+                if is_value_word(name) && Self::ends_map_pattern_entry(self.peek_kind()) =>
             {
                 let default = match name.as_str() {
                     "nil" => MapPatternDefault::Nil,
@@ -1083,7 +1124,7 @@ impl Parser {
     }
 
     /// Reports an optional key's value that is not a binding (ADR 0155): a
-    /// literal is an error, a bare `_` tests nothing (warning), and a
+    /// literal or a map pattern is an error, a bare `_` tests nothing (warning), and a
     /// default needs a name to bind.
     fn check_optional_map_value(
         &mut self,
@@ -1109,6 +1150,16 @@ impl Parser {
                         question.merge(*span),
                     )
                     .with_hint("remove the entry"),
+                );
+            }
+            // Only in an arm: a `:=` target reports any nested map.
+            Pattern::Map { span, .. } => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "an optional key must bind a variable or a type pattern, not a map pattern",
+                        *span,
+                    )
+                    .with_hint("make the key required, and let another arm handle its absence"),
                 );
             }
             other => {
