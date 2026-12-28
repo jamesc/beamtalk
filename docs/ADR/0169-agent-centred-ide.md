@@ -263,6 +263,56 @@ The new screens live in `editors/liveview` at their own address (`/next`), with 
 
 The desktop app loads the same page; its only addition is the question when a window closes during a turn (Phase 3c).
 
+#### What the old screens have, and where it is now
+
+As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new screens do it and that a test covers it. The names in the first table are those of `@ops`.
+
+| Operation | In the new screens |
+|---|---|
+| `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
+| `actors`, `processes`, `processes_system`, `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
+| `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
+| `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
+| `browse_classes`, `browse_protocols`, `browse_categories`, `browse_class_definition`, `browse_method_source`, `browse_native_source`, `symbols`, `subscribe_classes` | Yes: Code and *Go to anything* |
+| `browse_type_aliases`, `browse_alias_source` | Yes: below the classes, and a page for each |
+| `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: below the classes, and a page for each, with its callers |
+| `conforming_classes` | Yes: on the protocol's page |
+| `required_methods` | Not called, not missing: the protocol's page lists them as its methods |
+| `senders`, `implementors`, `keyword_selector`, `hover`, `complete`, `diagnostics` | Yes: beside a method, and in every box that takes code |
+| `save`, `new_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method` | Yes: Code |
+| `save_section` | **Dropped:** creating and renaming the sections of a class. An agent or an editor does it; the sections are shown |
+| `save_native_source` | **Dropped:** editing Erlang source, for the same reason; the source is shown |
+| `changes`, `revert`, `revert_entries`, `flush`, `project`, `reload`, `git_status`, `git_diff`, `git_log`, `git_stage`, `git_unstage`, `git_commit`, `git_revert_file` | Yes: Changes |
+| `autoflush` | Yes: Changes says whether it is on. Setting it is `Workspace autoflush: true` on both screens |
+| `reload_findings`, `subscribe_reload_check` | Yes: *Callers to check* under Changes, and on the method itself |
+| `list_tests`, `run_tests`, `cancel_tests`, `load_tests` | Yes: Tests |
+
+| What the tests of the old screens cover | In the new screens |
+|---|---|
+| Signing in and out, roles, what an Observer is refused | Yes, by the same code |
+| A session for each tab, taken up again after a reload; a lost workspace and *Reconnect* | Yes |
+| Class tree, filter by name, by origin and by category | Yes as a tree or A to Z, in groups by origin, with one filter over all. **Dropped:** the view by category |
+| Methods by protocol or by section, instance and class side | Yes: under the sections where the source has them, else under protocols, both sides on one page. **Dropped:** the switch between the two |
+| Badges for `sealed`, `abstract`, `typed`, `native`, the package, and methods that are not on disk | The definition says the first three, the title names the Erlang module and the package, and Changes lists what is not on disk. **Dropped:** the badges |
+| Methods that the compiler wrote; documentation of classes and methods | Yes |
+| Editing a method: warnings, errors, a dirty mark, text kept when one leaves, a conflict with a newer version, Ctrl-S | Yes |
+| Editor tabs, several classes open at once | **Dropped:** every place has an address, so the browser's tabs, back and bookmarks do this, and typed text is kept |
+| Editing a class's definition in place | **Dropped:** no further editing features; it can be evaluated in the Workspace panel |
+| New class, rename and remove, with the checks of names and the questions before | Yes |
+| ⌘-click on names, senders and implementors, search over classes and selectors | Yes |
+| *Do it*, *Print it*, *Inspect it* on a selection | One way to run: each statement has its result below it, and a result that is an object leads to its page. **Dropped:** running a selection, and results inside the text |
+| The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel. **Dropped:** `:help`, `:bindings` and `:test`; the pages do this |
+| Transcript, bindings, running actors, process tree | Yes: Inspector |
+| Inspector: following references and back, sending a message, stopping an actor, children of a supervisor, live values | Yes. **Dropped:** freezing it, and the flash of a value that changed |
+| Inspector windows that float, are dragged and stacked | **Dropped:** a second browser tab shows a second object |
+| Changes: differences, undo, saving, conflicts, what deletes or renames a file is confirmed apart, a list that was cut | Yes |
+| Git: status, differences, staging, commit, log, taking a file back with its questions | Yes. **Dropped:** how far the branch is ahead or behind; there is no push yet either |
+| Tests: finding, running all or one class, Stop, loading, failures with links | Yes. **Dropped:** the filter by origin on the list of tests |
+| Theme, accent, density, fonts, dragged and hidden panels | Light and dark follow the system, and the panel beside the page folds. **Dropped:** the rest |
+| Replies with an unexpected shape, crafted events, lost messages | Yes, for the new screens' own events |
+
+What still speaks against the deletion: condition 6 is the owner's to say, there is no push yet (condition 4), and the dropped rows above are a proposal until people have worked without them for a while.
+
 ### What the trial answered
 
 The details are in [the evidence file](0169-agent-trial-evidence.md). All of it holds for Claude Code only; the questions have to be asked again for Codex.

@@ -523,7 +523,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
     cond do
       Workspace.inspectable?(term) ->
         case Facade.dispatch(:inspect, %{term: term}, RequestContext.build(socket)) do
-          {:ok, {:supervisor_children, rows, _cut}} ->
+          {:ok, {:supervisor_children, [], _cut}} ->
+            {[], "It has no children."}
+
+          {:ok, {:supervisor_children, rows, cut}} ->
             {for(
                row <- View.supervisor_child_rows(rows),
                do: %{
@@ -532,7 +535,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
                  shown: {:printed, row.value},
                  open: row.drillable
                }
-             ), nil}
+             ), if(cut, do: "There are more; the list is cut.")}
 
           {:ok, fields} when is_map(fields) ->
             fields

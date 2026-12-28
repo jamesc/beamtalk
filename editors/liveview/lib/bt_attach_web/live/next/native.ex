@@ -28,7 +28,9 @@ defmodule BtAttachWeb.Live.Next.Native do
   is false when the module came without its source.
   """
   def behind(class, side, selector, ctx) do
-    case source(:browse_native_source, %{class: class, side: side, selector: selector}, ctx) do
+    params = %{class: class, side: side, selector: selector}
+
+    case source(Facade.dispatch(:browse_native_source, params, ctx)) do
       {:ok, source} ->
         {function, lines} = excerpt(source)
 
@@ -66,7 +68,7 @@ defmodule BtAttachWeb.Live.Next.Native do
       end
 
     ctx = RequestContext.build(socket)
-    show(socket, class, nil, source(:browse_native_source, params, ctx), ctx)
+    show(socket, class, nil, source(Facade.dispatch(:browse_native_source, params, ctx)), ctx)
   end
 
   @doc """
@@ -77,7 +79,7 @@ defmodule BtAttachWeb.Live.Next.Native do
   def show_module(socket, module) do
     socket = Code.with_others(socket)
     ctx = RequestContext.build(socket)
-    source = source(:browse_native_module_source, %{module: module}, ctx)
+    source = source(Facade.dispatch(:browse_native_module_source, %{module: module}, ctx))
     show(socket, nil, module, source, ctx)
   end
 
@@ -125,8 +127,8 @@ defmodule BtAttachWeb.Live.Next.Native do
     end
   end
 
-  defp source(op, params, ctx) do
-    case Facade.dispatch(op, params, ctx) do
+  defp source(reply) do
+    case reply do
       {:value, %{"backing_module" => module} = reply} when is_binary(module) ->
         text = if is_binary(reply["content"]), do: reply["content"]
 

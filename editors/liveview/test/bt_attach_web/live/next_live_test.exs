@@ -520,7 +520,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/code/Printable")
       view |> element("#page .sec a", "Counter") |> render_click()
       assert_patch(view, "/next/code/Counter")
-      refute has_element?(view, "h2", "Conforms")
+      refute has_element?(view, "h2", "Conforming classes")
     end
 
     test "a class lists its methods under the headings of its source", %{conn: conn} do
@@ -1222,6 +1222,22 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".does", "reductions")
 
       refute conn |> open("/next/objects/n") |> render() =~ "of memory"
+    end
+
+    test "a supervisor holds its children, and says when it has none or not all", %{conn: conn} do
+      pid = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+
+      Stub.put_bindings(
+        for {name, class} <- [{"s", :Shop}, {"cut", :CutSup}, {"none", :EmptySup}],
+            do: {name, {:beamtalk_supervisor, class, :sup, pid}}
+      )
+
+      view = open(conn, "/next/objects/s")
+      assert has_element?(view, ".slot a[href='/next/objects/s/Counter']")
+      refute has_element?(view, "p", "the list is cut")
+      assert conn |> open("/next/objects/cut") |> has_element?("p", "the list is cut")
+      assert conn |> open("/next/objects/none") |> has_element?("p", "It has no children")
     end
 
     test "an object's slots open one by one, each at its own address", %{conn: conn} do
