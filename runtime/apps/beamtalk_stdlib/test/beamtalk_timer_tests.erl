@@ -1045,12 +1045,11 @@ later_checks_delay_name_and_arguments_test() ->
                 {'perform:', [<<"look">>]},
                 {'perform:withArguments:', [<<"look">>, []]},
                 {'perform:withArguments:timeout:', [<<"look">>, [], 5]},
-                {'perform:withArguments:', ['perform:', [<<"look">>]]}
+                {'perform:withArguments:', ['perform:', [<<"look">>]]},
+                {'perform:withArguments:', [look, 1]},
+                {'perform:withArguments:', ['perform:withArguments:', [look, 1]]}
             ]
         ],
-        ?assertBtError(
-            type_error, beamtalk_timer:later(Self, 1, 'perform:withArguments:', [look, 1])
-        ),
         ?assertBtError(arity_mismatch, beamtalk_timer:later(Self, 1, 'perform:', ['look:'])),
         Timer = beamtalk_timer:later(
             Self, beamtalk_duration:seconds(60), 'perform:', [look]

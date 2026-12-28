@@ -1247,8 +1247,8 @@ performed_selector(Selector, Args) ->
 
 -doc """
 As performed_selector/2, with the arguments that selector gets. A `perform:`
-that names no Symbol, or whose arguments are no List, is answered as it came
-or with `[]`: the caller judges it.
+that names no Symbol is answered as it came, and arguments that are no List as
+they are: the caller judges it.
 """.
 -spec performed_send(term(), term()) -> {term(), term()}.
 performed_send(Selector, [Target | Rest]) when
@@ -1256,8 +1256,8 @@ performed_send(Selector, [Target | Rest]) when
 ->
     InnerArgs =
         case Rest of
-            [ArgList | _] when is_list(ArgList) -> ArgList;
-            _ -> []
+            [Given | _] -> Given;
+            [] -> []
         end,
     performed_send(Target, InnerArgs);
 performed_send(Selector, Args) ->

@@ -527,7 +527,7 @@ Find every message send in a single method's source.
 
 Backs `SelectorAudit unimplementedSelectors' — parses the method source and
 returns every send as a map `#{selector := binary(), line := pos_integer(),
-recv := self | super | erlang_ffi | other}'. Returns `{ok, []}' if the source has no sends;
+recv := self | self_after | super | erlang_ffi | other}'. Returns `{ok, []}' if the source has no sends;
 returns `{error, Diagnostics}' if the compiler port is unavailable.
 """.
 -spec find_all_sends_in_source(binary()) ->

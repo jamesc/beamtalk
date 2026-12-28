@@ -259,7 +259,7 @@ later(#beamtalk_object{pid = Pid} = Self, Ms, Selector0, Args0) when
         false -> raise_not_self()
     end,
     {Selector, Args} = beamtalk_actor:performed_send(Selector0, Args0),
-    ok = check_later(Self, Selector0, Args0, Selector, Args),
+    ok = check_later(Self, Selector, Args),
     {Ref, TRef} = beamtalk_actor_waits:later(Ms, Selector, Args),
     #{?BT_CLASS_TAG_KEY => 'Timer', later => Ref, tref => TRef, actor => Pid};
 later(_Self, _Ms, _Selector, _Args) ->
@@ -367,31 +367,27 @@ shown_active(#{later := _Ref, tref := TRef, actor := Pid}) when Pid =/= self() -
 shown_active(Self) ->
     'isActive'(Self).
 
-%% Whether `Selector` can be sent to the actor itself later. `Selector0` and
-%% `Args0` are the send as written, `Selector` and `Args` what it performs.
--spec check_later(#beamtalk_object{}, atom(), list(), term(), term()) -> ok.
-check_later(Self, Selector0, Args0, Selector, Args) ->
-    case later_problem(Self, Selector0, Args0, Selector, Args) of
+%% Whether `Selector` can be sent to the actor itself later. For a `perform:`,
+%% `Selector` and `Args` are what it performs.
+-spec check_later(#beamtalk_object{}, term(), term()) -> ok.
+check_later(Self, Selector, Args) ->
+    case later_problem(Self, Selector, Args) of
         none -> ok;
         #beamtalk_error{} = Error -> beamtalk_error:raise(Error)
     end.
 
--spec later_problem(#beamtalk_object{}, atom(), list(), term(), term()) ->
+-spec later_problem(#beamtalk_object{}, term(), term()) ->
     none | #beamtalk_error{}.
+later_problem(_Self, _Selector, Args) when not is_list(Args) ->
+    after_error(type_error, <<"The arguments of the message to send later must be a List">>);
 %% A `perform:` that is left after unwrapping has a name that is no Symbol.
-later_problem(_Self, _Selector0, _Args0, Selector, _Args) when
+later_problem(_Self, Selector, _Args) when
     Selector =:= 'perform:';
     Selector =:= 'perform:withArguments:';
     Selector =:= 'perform:withArguments:timeout:'
 ->
     after_error(type_error, <<"The message to send later must be named by a Symbol">>);
-later_problem(_Self, Selector0, [_Target, Given | _], _Selector, _Args) when
-    not is_list(Given),
-    (Selector0 =:= 'perform:withArguments:' orelse
-        Selector0 =:= 'perform:withArguments:timeout:')
-->
-    after_error(type_error, <<"The arguments of the message to send later must be a List">>);
-later_problem(Self, _Selector0, _Args0, Selector, Args) ->
+later_problem(Self, Selector, Args) ->
     Expected = beamtalk_class_builder:selector_arity(Selector),
     case length(Args) of
         Expected ->

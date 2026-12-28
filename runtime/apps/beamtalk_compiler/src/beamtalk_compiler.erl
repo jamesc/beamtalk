@@ -320,7 +320,7 @@ Find every message send in a single method's source.
 `CompiledMethod source'). Returns EVERY send in the source.
 
 Returns `{ok, [Send]}' on success, where each `Send' is a map
-`#{selector := binary(), line := pos_integer(), recv := self | super | erlang_ffi | other}'.
+`#{selector := binary(), line := pos_integer(), recv := self | self_after | super | erlang_ffi | other}'.
 Returns `{ok, []}' when the source has no sends or cannot be parsed. Returns
 `{error, Diagnostics}' if the compiler port is unavailable.
 

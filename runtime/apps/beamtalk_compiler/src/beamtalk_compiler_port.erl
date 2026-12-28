@@ -471,7 +471,7 @@ Find every message send within a single method's source.
 Returns EVERY send. Sends an ETF-encoded
 `find_all_sends_in_source' request and returns `{ok, [Send]}' on success or
 `{error, [Diagnostic]}' on failure. Each `Send' is a map
-`#{selector := binary(), line := pos_integer(), recv := self | super | erlang_ffi | other}'.
+`#{selector := binary(), line := pos_integer(), recv := self | self_after | super | erlang_ffi | other}'.
 
 Used by `SelectorAudit unimplementedSelectors' via `beamtalk_interface' to
 compute `allSentSelectors − allDefinedSelectors' (the classic typo-finder).
