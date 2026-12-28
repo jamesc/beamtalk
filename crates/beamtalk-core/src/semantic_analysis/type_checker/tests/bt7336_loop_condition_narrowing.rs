@@ -90,7 +90,7 @@ fn a_condition_that_proves_nothing_narrows_nothing() {
 /// The facts are about the value of *each* run, not only of the first.
 #[test]
 fn a_later_runs_value_is_part_of_the_type() {
-    // `m` is `Nil` before the loop and `Integer | Nil` after a run.
+    // `m` is `Integer` before the loop and `Integer | String | Nil` after a run.
     assert_rejected("    m := 1\n    [m notNil] whileTrue: [self need: m. m := self mixed]");
     assert_clean(
         "    m := 1\n    [m isKindOf: Integer] whileTrue: [self need: m. m := self mixed]",
@@ -290,6 +290,13 @@ fn a_slot_is_narrowed_until_it_may_change() {
 
 #[test]
 fn a_slot_written_by_a_block_that_runs_again() {
+    // A body that ends in `^` never hands its write to a next pass.
+    assert_clean(
+        "    self.f isNil ifTrue: [^0]\n    [self need: self.f. p] whileTrue: [self.f := nil. ^0]",
+    );
+    assert_rejected(
+        "    self.f isNil ifTrue: [^0]\n    [self need: self.f. p] whileTrue: [self.f := nil]",
+    );
     assert_rejected(
         "    [self.f notNil] whileTrue: [items do: [:e | self need: self.f. self.f := nil]]",
     );
