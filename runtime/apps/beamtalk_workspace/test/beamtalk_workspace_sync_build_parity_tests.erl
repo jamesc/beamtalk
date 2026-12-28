@@ -18,7 +18,7 @@ until a class is loaded, the code for its callers doesn't rely on it
 class of a dependency differs too, and is not in the project: the metadata of a loaded class does not
 say that its generated constructor may be called directly, so a sync sends the message. And while the
 image has a class whose metadata the compiler was not given (one of a `ClassBuilder`, the old name of
-a renamed class), codegen works types out again with less knowledge: slower code, that does the same.
+a renamed class), codegen works types out again with less knowledge: slower code, that does the same (BT-7300).
 """.
 
 -include_lib("eunit/include/eunit.hrl").

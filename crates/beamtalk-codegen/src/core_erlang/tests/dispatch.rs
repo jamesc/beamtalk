@@ -4656,6 +4656,7 @@ fn test_value_meta_bakes_direct_constructors() {
 /// BT-7296: a selector over the length of an atom stands in the metadata by its
 /// hash, and `long_selectors` says which one it is: written, on either side, and
 /// generated.
+/// Only the generated one goes through `erlc`: a written one does not build (BT-7299).
 #[test]
 fn test_meta_names_the_selectors_that_are_too_long_for_an_atom() {
     let parts = |before: &str, after: &str| {
