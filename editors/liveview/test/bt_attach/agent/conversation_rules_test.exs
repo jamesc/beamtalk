@@ -410,6 +410,10 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert [%{name: "linear", address: "https://linear.example.com", state: "needs-auth"}] =
                Conversation.snapshot(server).servers
 
+      # A tool that offers to sign in doesn't make it connected.
+      assert may(server, worker, "1", "mcp__linear__authenticate") == :wait
+      assert [%{state: "needs-auth"}] = Conversation.snapshot(server).servers
+
       send(server, {:agent_turn, worker, :ok})
 
       next = ask(server, "And now?")

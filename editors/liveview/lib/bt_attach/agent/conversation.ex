@@ -491,11 +491,14 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
-  # Claude Code tells the states at its start only. A tool can be used once its server is there.
+  # A server that was still connecting is there once one of its tools can be used. For one
+  # without a sign-in a tool proves nothing: there may be one that offers to sign in.
   defp reached(state, request) do
-    case Servers.tool(request["tool_name"]) do
-      {server, _tool} -> %{state | reached: Map.put(state.reached, server, "connected")}
-      nil -> state
+    with {server, _tool} <- Servers.tool(request["tool_name"]),
+         true <- state.reached[server] in [nil, "pending"] do
+      %{state | reached: Map.put(state.reached, server, "connected")}
+    else
+      _ -> state
     end
   end
 

@@ -263,8 +263,8 @@ defmodule BtAttach.Agent.Claude do
     end
   end
 
-  # A rule refused a step of its own tools, and the only rules are those for closed files.
-  # The result that follows is an error in other words. If something else refused it, the
+  # A rule refused a step of its own tools, and the only rules are those for closed files,
+  # unless an administrator of the machine set more. The result that follows is an error in other words. If something else refused it, the
   # step stays a failed one: that the person was asked must not be read out of it.
   def entries(%{
         "type" => "system",
