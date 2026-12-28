@@ -175,6 +175,13 @@ does. Ask is consent, not a sandbox:
   text on the Transcript can instruct the model, and the code it then proposes can look
   harmless. The question shows all the code before it can be allowed, and spells out
   characters that do not show or that turn text around. It can't judge the code.
+- **Files with keys are closed by name only.** Claude Code reads files of the project
+  without asking the front. So the front starts it with deny rules for `.env` files,
+  private keys and files with sign-ins, and with the person's own (`deny_read`), and
+  doesn't start it if they did not arrive (`BtAttach.Agent.ClosedFiles`). Claude Code
+  enforces them, for `Grep` and `Glob` as a best effort in its own words. That it does was
+  not tried with a real account. A project can't loosen them. Evaluated code, a copy under
+  another name and a key in a source file get past them.
 - **Read-only tools ask nobody.** What the agent reads (source, live values, the
   Transcript) goes to the model's provider. Fields declared secret are redacted, as for
   every client; other secrets in the program's state are not.

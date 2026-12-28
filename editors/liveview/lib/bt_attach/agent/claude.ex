@@ -69,9 +69,13 @@ defmodule BtAttach.Agent.Claude do
 
   def start_timeout_ms, do: @start_timeout_ms
 
-  @doc "The config for `ClaudeBackend`. `session` is the one to go on with, or nil."
-  @spec config(String.t(), Installation.t(), Target.t(), String.t() | nil, map()) :: map()
-  def config(claude, installation, target, session, env \\ System.get_env()) do
+  @doc """
+  The config for `ClaudeBackend`. `session` is the one to go on with, or nil, and `closed`
+  the rules for files that stay closed (`BtAttach.Agent.ClosedFiles`).
+  """
+  @spec config(String.t(), Installation.t(), Target.t(), String.t() | nil, [String.t()], map()) ::
+          map()
+  def config(claude, installation, target, session, closed, env \\ System.get_env()) do
     %{
       "command" => claude,
       # Nothing is allowed in advance: reading in the project needs no permission, and
@@ -79,6 +83,7 @@ defmodule BtAttach.Agent.Claude do
       "permissionMode" => @mode,
       "askPermission" => true,
       "tools" => @own_tools,
+      "disallowedTools" => closed,
       "settingSources" => [],
       "strictMcpConfig" => true,
       "systemPrompt" => @instructions,
@@ -92,6 +97,9 @@ defmodule BtAttach.Agent.Claude do
 
   defp put_unless_nil(map, _key, nil), do: map
   defp put_unless_nil(map, key, value), do: Map.put(map, key, value)
+
+  @doc "Whether this is one of Claude Code's own tools."
+  def own_tool?(name), do: name in @own_tools
 
   @doc "The whole environment of the agent."
   @spec environment(map()) :: %{String.t() => String.t()}
