@@ -18,12 +18,13 @@
 //!    or that belongs to the message being handled (`continueWith:`,
 //!    `deferReply`), also by `perform: #pid`. `stop` can be sent later, but not asked
 //!    for;
-//! 4. `self ask: self then: …`: an actor can't ask itself.
+//! 4. `self ask: self then: …`: an actor can't ask itself;
+//! 5. a question by `perform:withArguments:timeout:`: it has no time limit.
 //!
 //! `self watch: job then: #ended:reason:!` is an error too: the runtime takes a
 //! watch from the actor itself only, not by a message (ADR 0172 §3).
 //!
-//! Anywhere else these are methods like any other. The runtime refuses the last two
+//! Anywhere else these are methods like any other. The runtime refuses the last three
 //! kinds too, where the name is computed or the actor is in a variable
 //! (`beamtalk_timer:later/4`, `beamtalk_pending_call:ask/6`).
 
@@ -186,6 +187,19 @@ fn check_method(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic>) {
                         _ => &named,
                     };
                     diagnostics.extend(form.refused(sent, *span));
+                    if form == Form::Question && named == "perform:withArguments:timeout:" {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "A question has no time limit of its own, so `timeout:` would do \
+                                 nothing",
+                                *span,
+                            )
+                            .with_hint(
+                                "Use `perform:withArguments:`, and `(self after: ms) tooSlow` for \
+                                 the limit",
+                            ),
+                        );
+                    }
                     if question_of_self(receiver).is_some_and(|question| question.actor.is_self()) {
                         diagnostics.push(
                             Diagnostic::error("An actor can't ask itself", *span).with_hint(
@@ -270,6 +284,10 @@ mod tests {
             (
                 "(self ask: other then: #look:) perform: #pid",
                 "`pid` is not answered by a message to the actor, so it can't be asked for",
+            ),
+            (
+                "(self ask: other then: #look:) perform: other withArguments: #() timeout: 5",
+                "A question has no time limit of its own, so `timeout:` would do nothing",
             ),
             (
                 "(self ask: self then: #look:) run",

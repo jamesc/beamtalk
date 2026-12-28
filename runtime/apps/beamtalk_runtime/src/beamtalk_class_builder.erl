@@ -24,9 +24,11 @@ a class to redefine is decided inside the registrar's one request.
 
 ## Builder Lifecycle
 
-After successful registration, `register/1` stops the builder gen_server
-(if `builderPid` is in the state map): itself, as `self stop` does, when the builder is the
-caller, else via `gen_server:stop/3` with a 5-second timeout. The builder is single-use: create, configure, register, done.
+`register/1` stops the builder gen_server (if `builderPid` is in the state map), whether the class
+was registered or refused: itself, as `self stop` does, when the builder is the caller, else via
+`gen_server:stop/3` with a 5-second timeout. The builder is single-use: create, configure, register,
+done. Most callers hold no reference to it (`Object classBuilder name: ...; register`), so nobody
+could stop one that a refusal leaves running (BT-7340).
 
 ## References
 
@@ -67,7 +69,7 @@ Accepts a map with the following keys:
   - `fieldSpecs`   — map (optional): field_name => default_value
   - `methodSpecs`  — map (optional): selector => fun()
   - `modifiers`    — list (optional): [:abstract, :sealed, ...]
-  - `builderPid`   — pid (optional): builder process to stop after registration
+  - `builderPid`   — pid (optional): builder process to stop, also after a refusal
   - `shapeVersion` — integer (optional): declared shape version (ADR 0123 §1, default 1)
 
 Additional keys for compiled classes (ADR 0038 Phase 3):
@@ -94,7 +96,7 @@ default the file-defined path uses when its compiler input is absent:
 
 On success: registers the class with the runtime and returns `{ok, ClassName}`.
 Hot reload: if the class already exists, updates it and returns `{ok, ClassName}`.
-On failure: returns `{error, #beamtalk_error{}}` without stopping any process.
+On failure: returns `{error, #beamtalk_error{}}`. The builder is stopped either way.
 
 A superclass named by a class that is being renamed in place is waited for, and the class is
 then defined under the renamed superclass (BT-6558, `superclass_after_rename/2`).
@@ -103,6 +105,14 @@ ADR 0038 Phase 1: Backing for `@intrinsic classBuilderRegister`.
 """.
 -spec register(map()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 register(BuilderState) when is_map(BuilderState) ->
+    try
+        register_class(BuilderState)
+    after
+        maybe_stop_builder(maps:get(builderPid, BuilderState, undefined))
+    end.
+
+-spec register_class(map()) -> {ok, atom()} | {error, #beamtalk_error{}}.
+register_class(BuilderState) ->
     %% One budget for the whole registration: the time a wait for a rename of the
     %% superclass takes comes off the registration's queue deadline (`register_locked/5`).
     StartedAt = erlang:monotonic_time(millisecond),
@@ -180,7 +190,6 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                     of
                         {ok, ClassName} ->
                             warn_shadowed_compiled_class_methods(ClassName, Shadowed),
-                            maybe_stop_builder(BuilderPid),
                             {ok, ClassName};
                         {error, _} = Err ->
                             Err

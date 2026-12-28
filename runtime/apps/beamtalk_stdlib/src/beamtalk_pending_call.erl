@@ -31,7 +31,7 @@ show them.
 `(self ask: actor then: selector) message` in an actor (ADR 0172 §4) is `ask/6`. Its
 handle has `asked`, the key in the actor's table of messages to come
 (`beamtalk_actor_waits`). That module takes the answer in and reads it with
-`result/2`, so such a call never reaches `'answerIn'/2`.
+`result/3`, so such a call never reaches `'answerIn'/2`.
 
 The request id monitors the receiver, and the reply address ends with that
 monitor. So an answer sent after `cancel/1`, or after the owner has ended, is dropped
@@ -41,7 +41,7 @@ by the VM.
 %% Class methods
 -export([send/2, send/3]).
 %% `(self ask: actor then: selector) message` in an actor (ADR 0172)
--export([ask/6, 'askOnlyForSelf'/1, result/2]).
+-export([ask/6, 'askOnlyForSelf'/1, result/3]).
 %% Instance methods
 -export(['answerIn'/2, cancel/1, 'timeoutError'/1, 'printString'/1]).
 
@@ -89,10 +89,26 @@ ask(Self, Actor, Answer, Extra, Selector0, Args0) ->
             'Actor', 'ask:then:withArguments:', <<"The arguments must be a List">>
         ),
     ok = beamtalk_actor_waits:check_answer_selector(Answer, length(Extra)),
+    ok = check_no_limit(Selector0),
     {Selector, Args} = beamtalk_actor:performed_send(Selector0, Args0),
     ok = check_question(Selector, Args),
     Call = #{request := Request} = request(Selector, Actor, Args, 'ask:then:'),
     Call#{asked => beamtalk_actor_waits:asked(Request, Answer, Extra, Call)}.
+
+%% `performed_send/2` would drop the limit, and a question has none of its own.
+-spec check_no_limit(term()) -> ok.
+check_no_limit('perform:withArguments:timeout:') ->
+    Error = beamtalk_error:new(unsupported_operation, 'Actor', 'ask:then:'),
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:with_message(
+                Error, <<"A question has no time limit of its own, so `timeout:` would do nothing">>
+            ),
+            <<"Use `perform:withArguments:`, and `(self after: ms) tooSlow` for the limit">>
+        )
+    );
+check_no_limit(_Selector) ->
+    ok.
 
 %% What `request/4` lets through, because `PendingCall send:` answers it with the
 %% receiver's error: a message that an actor only takes from itself, and a performed
@@ -248,17 +264,20 @@ would have raised.
     check_owner(Self, 'answerIn:'),
     case gen_server:check_response(Msg, Request) of
         no_reply -> nil;
-        Response -> result(Self, Response)
+        Response -> result(Self, Response, 'answerIn:')
     end.
 
--doc "What `gen_server:check_response/2,3` answered for this call, as a `Result`.".
--spec result(t(), {reply, term()} | {error, {term(), term()}}) -> beamtalk_result:t().
-result(Self, Response) ->
+-doc """
+What `gen_server:check_response/2,3` answered for this call, as a `Result`. `Method`
+is the one that an error about the call itself names: `answerIn:` or `ask:then:`.
+""".
+-spec result(t(), {reply, term()} | {error, {term(), term()}}, atom()) -> beamtalk_result:t().
+result(Self, Response, Method) ->
     try
         beamtalk_result:from_tagged_tuple({ok, value_or_raise(Self, Response)})
     catch
         throw:Nlr when ?IS_NLR(Nlr) ->
-            beamtalk_result:from_tagged_tuple({error, returned_error()});
+            beamtalk_result:from_tagged_tuple({error, returned_error(Method)});
         Kind:Reason:Stack ->
             Exception = beamtalk_exception_handler:ensure_wrapped(Kind, Reason, Stack),
             beamtalk_result:from_tagged_tuple({error, Exception})
@@ -368,19 +387,25 @@ raise_to_self(Selector, Method) ->
 
 -spec raise_invalid(atom(), binary(), binary()) -> no_return().
 raise_invalid(Method, Message, Hint) ->
-    beamtalk_error:raise(invalid_error(Method, Message, Hint)).
+    beamtalk_error:raise(invalid_error('PendingCall', Method, Message, Hint)).
 
 %% A block argument ran `^`. A sync send would unwind the method that wrote the
 %% block, but here that method has returned.
--spec returned_error() -> #beamtalk_error{}.
-returned_error() ->
+-spec returned_error(atom()) -> #beamtalk_error{}.
+returned_error(Method) ->
+    Class =
+        case Method of
+            'ask:then:' -> 'Actor';
+            'answerIn:' -> 'PendingCall'
+        end,
     invalid_error(
-        'answerIn:',
+        Class,
+        Method,
         <<"A block passed as an argument ran `^`, but the method it returns from has already returned">>,
         <<"Pass data instead of a block, or end the block with a value">>
     ).
 
--spec invalid_error(atom(), binary(), binary()) -> #beamtalk_error{}.
-invalid_error(Method, Message, Hint) ->
-    Error = beamtalk_error:new(invalid_pending_call, 'PendingCall', Method),
+-spec invalid_error(atom(), atom(), binary(), binary()) -> #beamtalk_error{}.
+invalid_error(Class, Method, Message, Hint) ->
+    Error = beamtalk_error:new(invalid_pending_call, Class, Method),
     beamtalk_error:with_hint(beamtalk_error:with_message(Error, Message), Hint).

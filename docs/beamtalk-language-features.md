@@ -1858,6 +1858,10 @@ account new balance        // => 0
 Account open               // => 1  (also reachable by name — the name IS the class)
 ```
 
+`register` is the last message to a builder, whether the class is registered or
+refused: the builder is an actor, and it stops. To try again after a refusal,
+make a new one with `classBuilder`.
+
 Each block value is **compiler-lowered** into the same dispatchable fun a
 file-defined method produces, so `super` /
 `self` resolve — it is not a naive runtime closure. Class methods built this way
@@ -4803,7 +4807,7 @@ the class and the selector, and the actor carries on with its state:
   wrong number of arguments or a wrong type gets the same diagnostic. If it
   doesn't know the receiver's type, it says nothing.
 - `worker perform: name!` is a cast of `name`.
-- A class with its own `doesNotUnderstand:args:` gets the message there. An
+- A class that has or inherits a `doesNotUnderstand:args:` gets the message there. An
   error raised in it crashes the actor.
 - An unknown message sent *inside* the method crashes the actor, like any other
   error there. So does an unknown step of `continueWith:`.
@@ -5241,7 +5245,7 @@ Actor subclass: Reviewer
 - **The answer** is a `Result(T, Exception)`, where `T` is what the asked method answers. The compiler checks the method that `then:` names against it.
 - **A failure is an answer.** `Result error:` holds the exception that the ordinary send would have raised: the actor's own error, `does_not_understand`, `actor_dead`, `no_such_process` or `node_down`, also when the actor had ended before.
 - **More arguments** for the method that gets the answer: `(self ask: agent then: #answered:for: withArguments: #(ticket)) run: prompt`. They come after the answer, and never leave this actor.
-- **No limit of its own.** If the actor lives on and never answers, nothing comes. Set a limit with `self after:`, as above, and cancel it when the answer is here: it would else end the next question.
+- **No limit of its own.** If the actor lives on and never answers, nothing comes. Set a limit with `self after:`, as above, and cancel it when the answer is here: it would else end the next question. For the same reason `perform:withArguments:timeout:` can't ask: it is an error.
 - **It answers a `PendingCall`.** Its `cancel` stops waiting, and is final: the answer doesn't come, even when it was in the mailbox already. The other actor isn't told and may still do the work. `timeoutError` is the error that an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the actor. Only the actor that asked can `cancel`.
 - The method runs as for a cast (`!`): it waits its turn, its answer is dropped, `self deferReply` isn't possible, and an error in it crashes the actor.
 - The question goes on through any number of hot reloads and a state migration, and the answer arrives at the newest method. If a reload removed the method, the answer is logged as a message that the actor doesn't know, and the actor carries on. Pass data, not blocks: a block is code of the class that wrote it.

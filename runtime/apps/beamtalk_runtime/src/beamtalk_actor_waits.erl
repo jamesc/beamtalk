@@ -33,7 +33,7 @@ and the arguments never leave the process.
   `handle_cast/2` is called: the method runs exactly as for a cast. The call
   names the module, so it is the newest version of the class that runs. A
   watch's method gets the actor and an `ExitReason` (`beamtalk_exit_reason`), a
-  question's the `Result` that `beamtalk_pending_call:result/2` makes.
+  question's the `Result` that `beamtalk_pending_call:result/3` makes.
 - **It was cancelled**: `cancel/1` takes the entry out, so cancelling is final
   also for a message that is in the mailbox already. `demonitor/1` does so for a
   watch and `withdraw/2` for a question. A message without an entry is dropped, but
@@ -84,9 +84,8 @@ selectors(ProcDict) ->
 -doc """
 The actors of `Pids`, all of class `ClassName`, that wait for a message which the
 class has no method for, each with those selectors. For a reload that removed the
-method: the message will only be logged. None, if the class has a
-`doesNotUnderstand:args:` of its own that gets it: an actor's dispatch runs no
-inherited one. Reads one entry of each actor's dictionary, and asks no actor.
+method: the message will only be logged. None, if the class has or inherits a
+`doesNotUnderstand:args:` that gets it. Reads one entry of each actor's dictionary, and asks no actor.
 """.
 -spec without_method(beamtalk_object_class:class_name(), [pid()]) -> [{pid(), [atom(), ...]}].
 without_method(ClassName, Pids) ->
@@ -105,7 +104,7 @@ without_method(ClassName, Pids) ->
     ],
     case
         Waiting =/= [] andalso
-            beamtalk_object_class:has_method_local(ClassName, 'doesNotUnderstand:args:')
+            beamtalk_behaviour_intrinsics:overridesDoesNotUnderstandFromName(ClassName)
     of
         true -> [];
         false -> Waiting
@@ -463,7 +462,7 @@ run_answer({Response, {Ref, Call}, Others}, State) ->
     ok = put_questions(Others),
     #{class := Class, selector := Asked} = Call,
     {Selector, ExtraArgs} = take(Ref),
-    Args = [beamtalk_pending_call:result(Call, Response) | ExtraArgs],
+    Args = [beamtalk_pending_call:result(Call, Response, 'ask:then:') | ExtraArgs],
     run({answered, Class, Asked}, Selector, Args, State);
 run_answer(_NoReply, _State) ->
     pass.

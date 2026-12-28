@@ -159,6 +159,9 @@ ask_checks_before_it_sends() ->
             {arity_mismatch, Actor, 'answered:', [], 'perform:withArguments:', [park, [1]]},
             {type_error, Actor, 'answered:', [], 'perform:', [<<"park">>]},
             {type_error, Actor, 'answered:', [], 'perform:withArguments:', [park, 1]},
+            {unsupported_operation, Actor, 'answered:', [], 'perform:withArguments:timeout:', [
+                park, [], 5000
+            ]},
             {type_error, 3, 'answered:', [], park, []},
             {unsupported_operation, actor(self()), 'answered:', [], park, []}
         ]
@@ -262,6 +265,19 @@ reply_shapes() ->
             ?assertEqual(
                 invalid_pending_call, kind(reply({error, {'$bt_nlr', make_ref(), 1, #{}}}))
             )
+        end},
+        {"a `^` of a block names the form that asked", fun() ->
+            Actor = actor(),
+            Call = beamtalk_pending_call:send(park, Actor),
+            Returned = {reply, {error, {'$bt_nlr', make_ref(), 1, #{}}}},
+            [
+                ?assertMatch(
+                    #{'errReason' := #{error := #beamtalk_error{class = Class, selector = Method}}},
+                    beamtalk_pending_call:result(Call, Returned, Method)
+                )
+             || {Class, Method} <- [{'Actor', 'ask:then:'}, {'PendingCall', 'answerIn:'}]
+            ],
+            gen_server:stop(pid(Actor))
         end}
     ].
 

@@ -45,7 +45,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [Remote Access](remote-access.md) | Tailscale, reverse proxy (Caddy/nginx), SSH tunneling for remote REPL access |
 | [Remote Session Setup](remote-sessions.md) | What the `SessionStart` hook does in Claude-Code-on-the-web sandboxes (toolchain bootstrap, hex bridge, OTP type-spec cache warming) |
 | [Image of the tools](dev-image.md) | `ghcr.io/jamesc/beamtalk-dev`: everything `just ci-changed` needs in a container, how to use it by hand, and how it is renewed |
-| [Beamtalk's factory](factory.md) | Let beamtalk-factory work on issues of this repository with the definition in `factory/`: start it, what it can't do, change it |
+| [Beamtalk's factory](factory.md) | Let beamtalk-willow work on issues of this repository with the definition in `factory/`: start it, what it can't do, change it |
 | [Debugging](debugging.md) | Step-by-step debugging for compiler, runtime, and test failures |
 | [Upstream Reports](upstream-reports/) | Reproducers and drafted reports for OTP/upstream bugs we have hit (owner files them); includes the outcome for non-total `case` in Core Erlang (not a bug, erlang/otp#9030) |
 

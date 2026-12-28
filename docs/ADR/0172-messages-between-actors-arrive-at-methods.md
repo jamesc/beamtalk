@@ -271,7 +271,7 @@ A cast that the receiver doesn't understand is **an error in the log, and the re
 | Timer, notice, answer, unknown | (new) | the same as the cast |
 | `continueWith:`, unknown | crashes | crashes: a step of the actor's own work is missing, now |
 | Error **inside** the method, also an unknown message sent there | crashes | crashes |
-| Class with its own `doesNotUnderstand:args:` | gets it; an error in it crashes | the same |
+| Class with a `doesNotUnderstand:args:`, its own or inherited | gets it; an error in it crashes | the same |
 
 Why:
 

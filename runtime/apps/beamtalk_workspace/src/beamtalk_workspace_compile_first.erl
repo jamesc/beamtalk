@@ -26,7 +26,7 @@ run at low priority, so that the actors of the workspace go first. For few files
 itself. With many that is slow: all results are in its heap, which each compile makes it walk through.
 """.
 
--export([start/2, compile/3, finish/1, workers/2, fits/5, arrived/1, beam/2]).
+-export([start/2, compile/3, finish/1, workers/2, fits/5, target/1, arrived/1, beam/2]).
 %% Spawned.
 -export([work/3]).
 
@@ -129,23 +129,31 @@ fits(
 fits(_Compiled, _Source, _Options, _Edits, _Aliases) ->
     false.
 
+-doc "The module that this file was compiled for, and its classes, or its protocols if it has none.".
+-spec target(compiled()) -> {binary() | none, [binary()]}.
+target(#{answer := Answer}) ->
+    case Answer of
+        {ok, #{module_name := Module, classes := Classes}} ->
+            {Module, beamtalk_repl_loader_support:class_keys(Classes)};
+        {ok, class_definition, #{module_name := Module, classes := Classes}} ->
+            {Module, beamtalk_repl_loader_support:class_keys(Classes)};
+        {ok, protocol_definition, #{module_name := Module, protocols := Protocols}} ->
+            {Module, Protocols};
+        _ ->
+            {none, []}
+    end.
+
 -doc """
 Whether the classes of this file, which was loaded, are in the module that the files after it were
-compiled for. A class with a new name in its file is not: the old one stays, and has that module
-(`beamtalk_repl_module_owner`). Nor is one whose actors keep it in the module that it had.
+compiled for. They are not when an earlier load, or an actor that started or ended, changed which
+module is free for them (`beamtalk_repl_module_owner`).
 """.
 -spec arrived(compiled()) -> boolean().
-arrived(#{answer := Answer}) ->
-    {Module, Classes} =
-        case Answer of
-            {ok, #{module_name := M, classes := Cs}} -> {M, Cs};
-            {ok, class_definition, #{module_name := M, classes := Cs}} -> {M, Cs};
-            _ -> {none, []}
-        end,
-    lists:all(
-        fun(Class) -> beamtalk_repl_module_owner:is_in(Class, Module) end,
-        beamtalk_repl_loader_support:class_keys(Classes)
-    ).
+arrived(#{answer := {ok, protocol_definition, _}}) ->
+    true;
+arrived(Compiled) ->
+    {Module, Classes} = target(Compiled),
+    lists:all(fun(Class) -> beamtalk_repl_module_owner:is_in(Class, Module) end, Classes).
 
 -doc "What the Erlang compiler made of `CoreErlang`, if that is the text of this file.".
 -spec beam(compiled() | none, binary()) -> beamtalk_compiler_server:compiled_ahead() | none.

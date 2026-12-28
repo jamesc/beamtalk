@@ -42,6 +42,23 @@ defmodule BtAttach.Agent.ClosedFiles do
     end
   end
 
+  @doc """
+  What the agent is told of the rules. A search leaves such files out without a word, and
+  then "not found in any file" would be wrong.
+  """
+  @spec about([String.t()]) :: String.t()
+  def about(rules) do
+    more =
+      case rules -- Enum.map(@patterns, &"Read(#{&1})") do
+        [] -> ""
+        own -> ", and " <> Enum.map_join(own, ", ", &binary_part(&1, 5, byte_size(&1) - 6))
+      end
+
+    "Files that can hold keys are closed to you, and searches leave them out without " <>
+      "saying so: `.env` files, private keys and certificates, login files such as " <>
+      "`.npmrc`#{more}. If a question or a search could be about them, say that you can't see them."
+  end
+
   # The rules go to Claude Code as one text, separated by commas. And a pattern of the
   # person may only close more.
   defp usable?(pattern),
@@ -49,7 +66,8 @@ defmodule BtAttach.Agent.ClosedFiles do
 
   @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused
-  it. Should it ever say that in other words, the panel shows those.
+  it. Claude Code mostly reports that in a message of its own as well (`Claude.entries/1`),
+  but not always. Should it say it in other words then, the panel shows those.
   """
   @spec refused?(String.t()) :: boolean()
   def refused?(result),
