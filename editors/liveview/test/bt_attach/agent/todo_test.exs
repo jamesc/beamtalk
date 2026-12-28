@@ -72,6 +72,10 @@ defmodule BtAttach.Agent.TodoTest do
           [says([use_of("x", "TaskUpdate", %{"taskId" => "1", "status" => "completed"})])],
           [
             says([use_of("x", "TaskUpdate", %{"taskId" => "1", "status" => "completed"})]),
+            gave([{"x", "", false}], %{"success" => false})
+          ],
+          [
+            says([use_of("x", "TaskUpdate", %{"taskId" => "1", "status" => "completed"})]),
             gave([{"x", "no such task", true}])
           ],
           updated(%{"taskId" => "9", "status" => "completed"}),

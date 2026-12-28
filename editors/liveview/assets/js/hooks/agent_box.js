@@ -49,7 +49,9 @@ export const AgentBox = {
       const { value } = this.el
       const sent = this.sent !== null && value.startsWith(this.sent) ? this.sent : ""
       const rest = value.slice(sent.length)
-      const front = sent + text
+      // The empty line counts as sent: refused, the two texts are still apart.
+      if (sent) this.sent = `${sent}\n\n`
+      const front = sent ? this.sent + text : text
       this.el.value = rest.trim() === "" ? front : `${front}\n\n${rest}`
       fit()
       this.el.focus()

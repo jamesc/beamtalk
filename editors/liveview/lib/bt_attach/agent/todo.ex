@@ -80,6 +80,8 @@ defmodule BtAttach.Agent.Todo do
     end
   end
 
+  defp answered(todo, {"TaskUpdate", _input}, %{"success" => false}, _result), do: todo
+
   # Claude Code also takes the other two names for `taskId`, and puts them right itself.
   defp answered(todo, {"TaskUpdate", input}, _given, _result) do
     id = id(input["taskId"] || input["id"] || input["task_id"])
