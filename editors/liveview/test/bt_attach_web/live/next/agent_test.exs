@@ -400,6 +400,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     Application.put_env(:bt_attach, :played_reply, {:error, :too_many})
     view |> form("#agent-form", prompt: "Again") |> render_submit()
     assert render(view) =~ "No more messages can wait."
+    assert_push_event(view, "agent_not_asked", %{})
+    # The box waits for an answer to this, too.
+    Application.put_env(:bt_attach, :played_reply, {:error, :empty})
+    view |> form("#agent-form", prompt: " ") |> render_submit()
+    assert_push_event(view, "agent_not_asked", %{})
   end
 
   test "a message that waits is shown, and can be changed, taken back and sent", context do

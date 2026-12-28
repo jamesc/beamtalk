@@ -314,6 +314,42 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> refute_has(".next-up li")
     end
 
+    test "sends nothing twice, whatever comes before the server has answered", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      # An empty one is answered, too, and the next one is sent.
+      |> press("#agent-in", "Enter")
+      |> type("#agent-in", "one")
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", count: 1)
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      |> type("#agent-in", "two")
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.value += "three"
+      box.form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", count: 3)
+      |> evaluate(
+        "[...document.querySelectorAll('.next-up .what')].map((e) => e.innerText)",
+        fn all ->
+          assert all == ["one", "two", "three"]
+        end
+      )
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      |> click("#agent-stop")
+    end
+
     # A line's indent is the agent's to choose. It must not move code out of sight while the
     # question can be allowed.
     test "shows all the code it asks about, however far it is indented", %{conn: conn} do

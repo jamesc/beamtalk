@@ -106,11 +106,20 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
     case call(fn -> Conversation.ask(prompt) end) do
-      :ok -> push_event(socket, "agent_asked", %{})
-      {:error, :empty} -> socket
-      {:error, :too_long} -> trouble(socket, "This is too long to send.")
-      {:error, :too_many} -> trouble(socket, "No more messages can wait. Take one back first.")
-      :gone -> gone(socket)
+      :ok ->
+        push_event(socket, "agent_asked", %{})
+
+      {:error, :empty} ->
+        not_asked(socket)
+
+      {:error, :too_long} ->
+        socket |> not_asked() |> trouble("This is too long to send.")
+
+      {:error, :too_many} ->
+        socket |> not_asked() |> trouble("No more messages can wait. Take one back first.")
+
+      :gone ->
+        socket |> not_asked() |> gone()
     end
   end
 
@@ -159,6 +168,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp handle(socket, _event, _params), do: socket
+
+  # The box sends nothing more until it has an answer.
+  defp not_asked(socket), do: push_event(socket, "agent_not_asked", %{})
 
   defp number(id) do
     case is_binary(id) && Integer.parse(id) do
