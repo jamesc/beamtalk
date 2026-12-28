@@ -631,6 +631,7 @@ launcher_project_path() ->
     project_batch := binary(),
     batch_failed := [binary()],
     load_wait := beamtalk_repl_loader_support:load_wait(),
+    compiled_ahead := beamtalk_workspace_compile_ahead:ahead(),
     users_later := true,
     report_warnings := true
 }.
@@ -1025,43 +1026,48 @@ load_files_sequential(Files, LiveSources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file.
-    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
+    #{compiled_ahead := Ahead} = Batch0 = new_project_batch(Files, LiveSources, LoadWait),
     Indexes0 = beamtalk_repl_compiler:build_class_indexes(),
     {RevClasses, RevErrors, RevWarnings, _, _} =
-        lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes, Batch}) ->
-                Loaded =
-                    case LiveSources of
-                        #{Path := Source} ->
-                            load_live_source(Source, Path, Batch);
-                        _ ->
-                            beamtalk_repl_shell:load_file(
-                                SessionPid, Path, maps:merge(Indexes, Batch)
-                            )
-                    end,
-                case Loaded of
-                    {ok, Classes, Warnings} ->
-                        {
-                            lists:reverse(Classes, ClassesAcc),
-                            ErrorsAcc,
-                            lists:reverse(Warnings, WarningsAcc),
-                            beamtalk_repl_compiler:build_class_indexes(),
-                            Batch
-                        };
-                    {error, Reason} ->
-                        ErrMaps = structured_file_errors(Path, Reason),
-                        {
-                            ClassesAcc,
-                            lists:reverse(ErrMaps, ErrorsAcc),
-                            WarningsAcc,
-                            Indexes,
-                            failed_in_batch(Path, Batch)
-                        }
-                end
-            end,
-            {[], [], [], Indexes0, Batch0},
-            Files
-        ),
+        try
+            lists:foldl(
+                fun({Index, Path}, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes, Batch}) ->
+                    ok = beamtalk_workspace_compile_ahead:reached(Ahead, Index, Batch),
+                    Loaded =
+                        case LiveSources of
+                            #{Path := Source} ->
+                                load_live_source(Source, Path, Batch);
+                            _ ->
+                                beamtalk_repl_shell:load_file(
+                                    SessionPid, Path, maps:merge(Indexes, Batch)
+                                )
+                        end,
+                    case Loaded of
+                        {ok, Classes, Warnings} ->
+                            {
+                                lists:reverse(Classes, ClassesAcc),
+                                ErrorsAcc,
+                                lists:reverse(Warnings, WarningsAcc),
+                                beamtalk_repl_compiler:build_class_indexes(),
+                                Batch
+                            };
+                        {error, Reason} ->
+                            ErrMaps = structured_file_errors(Path, Reason),
+                            {
+                                ClassesAcc,
+                                lists:reverse(ErrMaps, ErrorsAcc),
+                                WarningsAcc,
+                                Indexes,
+                                failed_in_batch(Path, Batch)
+                            }
+                    end
+                end,
+                {[], [], [], Indexes0, Batch0},
+                lists:enumerate(Files)
+            )
+        after
+            ok = beamtalk_workspace_compile_ahead:stop(Ahead)
+        end,
     {lists:reverse(RevClasses), lists:reverse(RevErrors), lists:reverse(RevWarnings)}.
 
 -doc """
@@ -1080,32 +1086,41 @@ scope once per load rather than after every fan-out.
 ) ->
     {[map()], [map()]}.
 load_files_stateless(Files, LiveSources, LoadWait) ->
-    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
+    #{compiled_ahead := Ahead} = Batch0 = new_project_batch(Files, LiveSources, LoadWait),
     {RevClasses, RevErrors, _} =
-        lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc, Batch}) ->
-                Loaded =
-                    case LiveSources of
-                        #{Path := Source} ->
-                            beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch);
-                        _ ->
-                            beamtalk_repl_loader_reload:reload_class_file(Path, undefined, Batch)
-                    end,
-                case Loaded of
-                    {ok, Classes} ->
-                        {lists:reverse(Classes, ClassesAcc), ErrorsAcc, Batch};
-                    {error, Reason} ->
-                        ErrMaps = structured_file_errors(Path, Reason),
-                        {
-                            ClassesAcc,
-                            lists:reverse(ErrMaps, ErrorsAcc),
-                            failed_in_batch(Path, Batch)
-                        }
-                end
-            end,
-            {[], [], Batch0},
-            Files
-        ),
+        try
+            lists:foldl(
+                fun({Index, Path}, {ClassesAcc, ErrorsAcc, Batch}) ->
+                    ok = beamtalk_workspace_compile_ahead:reached(Ahead, Index, Batch),
+                    Loaded =
+                        case LiveSources of
+                            #{Path := Source} ->
+                                beamtalk_repl_loader_reload:reload_class_source(
+                                    Source, Path, Batch
+                                );
+                            _ ->
+                                beamtalk_repl_loader_reload:reload_class_file(
+                                    Path, undefined, Batch
+                                )
+                        end,
+                    case Loaded of
+                        {ok, Classes} ->
+                            {lists:reverse(Classes, ClassesAcc), ErrorsAcc, Batch};
+                        {error, Reason} ->
+                            ErrMaps = structured_file_errors(Path, Reason),
+                            {
+                                ClassesAcc,
+                                lists:reverse(ErrMaps, ErrorsAcc),
+                                failed_in_batch(Path, Batch)
+                            }
+                    end
+                end,
+                {[], [], Batch0},
+                lists:enumerate(Files)
+            )
+        after
+            ok = beamtalk_workspace_compile_ahead:stop(Ahead)
+        end,
     {lists:reverse(RevClasses), lists:reverse(RevErrors)}.
 
 %% `beamtalk_repl_loader_reload:reload_class_source/3` in the shape of a session's load.
@@ -1169,10 +1184,36 @@ new_project_batch(Files, LiveSources, LoadWait) ->
         project_batch => Token,
         batch_failed => [],
         load_wait => LoadWait,
+        compiled_ahead => compile_ahead(Files, LiveSources),
         %% The load has them among its files, or loads them at its end.
         users_later => true,
         report_warnings => true
     }.
+
+%% Starts the Erlang compiler on the next files while one is loaded (BT-7297).
+-spec compile_ahead([string()], #{string() => string()}) ->
+    beamtalk_workspace_compile_ahead:ahead().
+compile_ahead(Files, LiveSources) ->
+    beamtalk_workspace_compile_ahead:start(Files, fun(Path, Batch) ->
+        Source =
+            case LiveSources of
+                #{Path := Live} ->
+                    Live;
+                #{} ->
+                    {ok, Binary} = file:read_file(Path),
+                    {ok, OnDisk} = beamtalk_repl_loader_support:decode_source(Binary),
+                    OnDisk
+            end,
+        {ok, Module} = beamtalk_repl_loader_reload:compute_package_module_name(Path),
+        Options = maps:with([project_batch, batch_failed], Batch),
+        beamtalk_repl_compiler:core_erlang_of_file(
+            Source,
+            Path,
+            beamtalk_repl_loader_support:is_stdlib_path(Path),
+            Module,
+            maps:merge(beamtalk_repl_compiler:build_class_indexes(), Options)
+        )
+    end).
 
 %% Without them each file is compiled against what is loaded, which is right for one alone.
 -spec send_interfaces(binary(), [string()], #{string() => string()}) -> ok.

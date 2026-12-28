@@ -18,6 +18,10 @@ Implements in-memory Core Erlang compilation via
 to avoid temp files on disk.
 """.
 
+%% What the Erlang compiler answered, with its warnings.
+-type compiled_ahead() :: {ok, atom(), binary(), list()}.
+-export_type([compiled_ahead/0]).
+
 -include_lib("kernel/include/logger.hrl").
 
 %% Default `gen_server:call' budget for requests that reach the compiler port.
@@ -44,6 +48,8 @@ to avoid temp files on disk.
     diagnostics/3,
     version/0,
     compile_core_erlang/1,
+    compile_core_erlang_ahead/1,
+    use_compiled_ahead/1,
     register_class/2,
     get_classes/0,
     register_protocol/2,
@@ -1187,6 +1193,8 @@ it reads `get_classes/0`'s cache. Also used directly by tests. Returns `[]`
 get_aliases() ->
     safe_call(get_aliases, ?QUICK_CALL_TIMEOUT_MS, [], []).
 
+-define(CORE_OPTIONS, [from_core, binary, return_errors, return_warnings, clint]).
+
 -doc """
 Compile Core Erlang source to BEAM bytecode in memory.
 
@@ -1198,12 +1206,29 @@ Accepts a binary — the legacy text wire (ADR 0022). Goes through
 compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
     case beamtalk_core_text:parse(CoreErlangBin) of
         {ok, CoreModule} ->
-            compile_core_forms(
-                CoreModule, [from_core, binary, return_errors, return_warnings, clint]
-            );
+            compile_core_forms(CoreModule, ?CORE_OPTIONS);
         {error, _} = Error ->
             Error
     end.
+
+-doc "See `beamtalk_compiler:compile_core_erlang_ahead/1`.".
+-spec compile_core_erlang_ahead(binary()) -> compiled_ahead() | none.
+compile_core_erlang_ahead(CoreErlangBin) when is_binary(CoreErlangBin) ->
+    maybe
+        {ok, CoreModule} ?= beamtalk_core_text:parse(CoreErlangBin),
+        %% Otherwise the compiler works in a process that nobody is linked to, at normal
+        %% priority. The option changes no code; the module notes it (`compile_info`).
+        {ok, _ModuleName, _Binary, _Warnings} ?=
+            compile:forms(CoreModule, [no_spawn_compiler_process | ?CORE_OPTIONS])
+    else
+        _ -> none
+    end.
+
+-doc "See `beamtalk_compiler:use_compiled_ahead/1`.".
+-spec use_compiled_ahead(compiled_ahead()) -> {ok, atom(), binary()}.
+use_compiled_ahead({ok, ModuleName, Binary, Warnings}) ->
+    ok = log_core_warnings(ModuleName, Warnings),
+    {ok, ModuleName, Binary}.
 
 %% Internal: shared `compile:forms/2' arm used by both wire shapes.
 %%
@@ -1230,19 +1255,8 @@ compile_core_forms(CoreModule, Options) ->
     case compile:forms(CoreModule, Options) of
         {ok, ModuleName, Binary} ->
             {ok, ModuleName, Binary};
-        {ok, ModuleName, Binary, []} ->
-            {ok, ModuleName, Binary};
         {ok, ModuleName, Binary, Warnings} ->
-            %% A live compile runs inside a node (a workspace, or a release
-            %% with the compiler bundled): its warnings go to that node's
-            %% logger, named by module, rather than a bare write to its
-            %% stderr (BT-5420). This runs in the caller's process, so the
-            %% domain is set here, not inherited from `init/1'.
-            ?LOG_WARNING(
-                "Compiler warnings for ~p:~n~ts",
-                [ModuleName, beamtalk_compile_diagnostics:format_warnings(Warnings)],
-                #{domain => [beamtalk, runtime]}
-            ),
+            ok = log_core_warnings(ModuleName, Warnings),
             {ok, ModuleName, Binary};
         {error, Errors, _Warnings} ->
             %% Warnings deliberately NOT printed here (unlike the two `ok'
@@ -1261,6 +1275,21 @@ compile_core_forms(CoreModule, Options) ->
                     raw => Errors
                 }}}
     end.
+
+%% A live compile runs inside a node (a workspace, or a release
+%% with the compiler bundled): its warnings go to that node's
+%% logger, named by module, rather than a bare write to its
+%% stderr (BT-5420). This runs in the caller's process, so the
+%% domain is set here, not inherited from `init/1'.
+-spec log_core_warnings(atom(), list()) -> ok.
+log_core_warnings(_ModuleName, []) ->
+    ok;
+log_core_warnings(ModuleName, Warnings) ->
+    ?LOG_WARNING(
+        "Compiler warnings for ~p:~n~ts",
+        [ModuleName, beamtalk_compile_diagnostics:format_warnings(Warnings)],
+        #{domain => [beamtalk, runtime]}
+    ).
 
 %%% gen_server callbacks
 

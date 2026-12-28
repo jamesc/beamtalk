@@ -34,6 +34,8 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     diagnostics/3,
     version/0,
     compile_core_erlang/1,
+    compile_core_erlang_ahead/1,
+    use_compiled_ahead/1,
     class_meta_from_core_erlang/1,
     resolve_completion_type/1,
     find_all_sends_in_source/1,
@@ -251,6 +253,20 @@ Returns `{ok, ModuleName, Binary}' or `{error, Reason}'.
 -spec compile_core_erlang(binary()) -> {ok, atom(), binary()} | {error, term()}.
 compile_core_erlang(CoreErlangBin) ->
     beamtalk_compiler_server:compile_core_erlang(CoreErlangBin).
+
+-doc """
+`compile_core_erlang/1` in the calling process, for a text that may not be needed: it logs nothing,
+and answers `none` for one with an error, so that whoever needs it compiles it and reports that.
+Killing the caller ends the compile. `use_compiled_ahead/1` makes the usual answer of it.
+""".
+-spec compile_core_erlang_ahead(binary()) -> beamtalk_compiler_server:compiled_ahead() | none.
+compile_core_erlang_ahead(CoreErlangBin) ->
+    beamtalk_compiler_server:compile_core_erlang_ahead(CoreErlangBin).
+
+-doc "What `compile_core_erlang/1` would answer for the text, and it logs the warnings as that does.".
+-spec use_compiled_ahead(beamtalk_compiler_server:compiled_ahead()) -> {ok, atom(), binary()}.
+use_compiled_ahead(Compiled) ->
+    beamtalk_compiler_server:use_compiled_ahead(Compiled).
 
 -doc """
 Read the static class metadata a compiled class module's `__beamtalk_meta/0'
