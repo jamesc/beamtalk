@@ -92,6 +92,9 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert html =~ "team: {"
     refute html =~ "can run without another question"
 
+    html = publish(view, status: :running, used: ["linear"], questions: [code("1")])
+    assert html =~ "linear was used here."
+
     html = publish(view, status: :running, mode: :auto, used: ["linear"], questions: [code("1")])
     assert html =~ "linear was used here, so Auto asks."
     assert html =~ "asks until a new conversation"

@@ -685,8 +685,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
       <p :if={@used != [] and not server?(@question)} class="mute small">
-        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{@auto &&
-          ", so Auto asks"}.
+        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{if @auto,
+          do: ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
         <p :if={title} class="mute small">{title}</p>
