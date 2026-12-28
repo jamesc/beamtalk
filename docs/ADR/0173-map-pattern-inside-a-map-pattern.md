@@ -77,7 +77,7 @@ Value          := variable | '_' | literal | variable '::' Class | '_' '::' Clas
 ```
 
 (In an arm, BT-7319 adds `nil` to the literals and makes a bare `true` or `false`
-an error, as it is for a whole arm. The test for a boolean is `_ :: True`. See
+an error, as it is for a whole arm. The tests are `_ :: True` and `_ :: False`. See
 below.)
 
 Nothing else changes. In particular:
