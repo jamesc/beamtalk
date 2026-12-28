@@ -1756,8 +1756,9 @@ Common uses:
   It also stays silent when the same method, or the same native function, gives such a resource up again (`ets:delete/1`, `port_close`, `cancel_timer`, `Ets delete`). The development check finds some of the rest.
 
   **The development check.** A build without `--optimize`, and a class compiled in the REPL's workspace, checks each `new`, `new:`, `startLink` and `startLink:` when it runs, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The process that a `startLink` or `startLink:` answers may be linked. `beamtalk release`, an escript and `--optimize` builds contain no check. What it can't see:
-    - a constructor that nobody ran;
+    - a constructor that nobody ran, or one that raised;
     - a timer;
+    - who made a link: one that another process makes to the caller at the same moment is reported as the constructor's;
     - whose table it is, if another process makes one at the same moment: the count of tables is of the whole node, so the check can then name a table that the caller already owned.
 - **Supervisor lifecycle:** `class supervise`, `class current` (configuration such as `childSpecs` and `strategy` is instance-side, ADR 0135)
 - **Singleton access:** `class current` — ask the runtime for the named Actor that is the singleton (see [A class has no state](#a-class-has-no-state-adr-0153) below)
@@ -4449,7 +4450,7 @@ An `on:do:` or `ensure:` threads a write only when its protected block and its h
 These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
 
 ```text
-error: `count` is assigned in a block passed to a class method (`new:`); it would run in another process
+error: `count` is assigned in a block passed to `new:`, which is not a construct the compiler threads it through
   = the block
   = a block that is stored, returned, or passed to a method the compiler does not lower in place
     may read captured variables but not assign them (ADR 0133). The messages that thread
