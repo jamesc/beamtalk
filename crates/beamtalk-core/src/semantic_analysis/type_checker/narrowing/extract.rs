@@ -49,7 +49,8 @@ pub(crate) fn extract_variable_name(expr: &Expression) -> Option<EnvKey> {
 /// the target of an assignment that is itself the tested expression
 /// (`(line := self next) notNil`, BT-7336). An assignment answers what it
 /// just stored, so the test is one of the variable too. Every narrowing rule
-/// reads its operand through this.
+/// reads its operand through this. `expr` must be a send operand, whose
+/// parentheses `ast::normalize` has already peeled.
 pub(crate) fn tested_variable(expr: &Expression) -> Option<EnvKey> {
     match expr {
         Expression::Assignment { target, .. } => extract_variable_name(target),
