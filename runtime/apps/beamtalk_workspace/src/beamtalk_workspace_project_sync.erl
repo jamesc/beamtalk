@@ -1158,6 +1158,7 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
     Batch = new_project_batch([Path || #{path := Path} <- Plan], LiveSources, LoadWait),
     Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
     {Compiled, Edits0} = compile_first(Plan, Refers, LiveSources, Batch),
+    Protocols = loaded_protocols(),
     Load = fun(Path, FileBatch, Edits) ->
         Next = beamtalk_workspace_edit_executor:next_edit(Edits),
         FileBatch1 =
@@ -1166,7 +1167,14 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
                 #{} -> FileBatch
             end,
         {Loaded, _} = Result = load_unedited(SessionPid, Path, Sources, FileBatch1),
-        {Result, own_edits(Loaded, Next)}
+        %% The files were compiled ahead with all protocols that were there. When a load takes one
+        %% away, as its file declares it no more, those after it are compiled again.
+        Edits1 =
+            case Next =/= none andalso Protocols -- loaded_protocols() of
+                [] -> own_edits(Loaded, Next);
+                _ -> none
+            end,
+        {Result, Edits1}
     end,
     {Done, Missing, _} = each_file(Plan, Refers, Batch, Load, Edits0),
     %% A superclass is loaded before a new class below it, also when it refers to that.
@@ -1288,6 +1296,13 @@ read_source(Path) ->
         {ok, Binary} ?= file:read_file(Path),
         beamtalk_repl_loader_support:decode_source(Binary)
     end.
+
+-spec loaded_protocols() -> [{binary() | file:filename() | undefined, binary()}].
+loaded_protocols() ->
+    [
+        {maps:get(package, Protocol, undefined), Name}
+     || #{name := Name} = Protocol <- beamtalk_workspace_meta:all_protocol_sources()
+    ].
 
 %% The edits that have started after the load of a file, `Next`, if that load was the only one. A
 %% load that ended before it could start its edit counts as somebody else's edit: the files after

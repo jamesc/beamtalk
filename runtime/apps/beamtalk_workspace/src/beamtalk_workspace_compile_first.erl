@@ -16,7 +16,7 @@ Each file is compiled for what will be loaded when its turn comes (`batch_ahead`
 it, and not those that did not compile. That is a prediction, and nothing here installs anything. The
 load of the file uses the result only while the prediction holds (`fits/5`): the same source, the
 same files that failed, the same type aliases of the REPL (which are no edits), and no edit in
-between but the loads of this sync. Otherwise it compiles the file, as if there was no result.
+between but the loads of this sync, none of which took a protocol away. Otherwise it compiles the file, as if there was no result.
 
 Our own compiler is one process and takes one file at a time. The Erlang compiler, which takes
 longer, runs in a few processes side by side. They are linked to the sync and end with it, and

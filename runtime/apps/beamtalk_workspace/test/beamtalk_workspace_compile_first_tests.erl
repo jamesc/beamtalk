@@ -21,6 +21,7 @@ sync_test_() ->
     Cases = [
         fun as_at_its_turn/1,
         fun classes_that_need_each_other/1,
+        fun a_protocol_that_goes/1,
         fun a_file_that_does_not_compile/1,
         fun a_load_that_fails/1,
         fun an_edit_before_the_first_load/1,
@@ -114,6 +115,29 @@ project(2) ->
             "  class all -> Integer => Base new size + (Tool of: Child new) + Fresh new size\n"
         ]
     }.
+
+%% The load of its file takes a protocol out of the workspace: it has another name there, or is a
+%% class now. What was compiled against it before is not used.
+a_protocol_that_goes(Ctx) ->
+    Old = with_protocol("1"),
+    ?assertEqual([], sync(Ctx, Old)),
+    [
+        begin
+            {[_ | _] = Errors, Uses} = compared(fun() -> sync(Ctx, Old#{"Sized" => Text}) end),
+            ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]),
+            ?assert(lists:any(fun(E) -> contains(E, "unknown protocol") end, Errors)),
+            ?assertEqual([], sync(Ctx, Old))
+        end
+     || Text <- [
+            "Protocol define: Other\n  one -> Integer\n",
+            "typed Value subclass: Sized\n  size -> Integer => 1\n"
+        ]
+    ],
+    %% A class goes, for a protocol.
+    {_, Uses} = compared(fun() ->
+        sync(Ctx, Old#{"Tool" => "Protocol define: Tool\n  tool -> Integer\n"})
+    end),
+    ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]).
 
 %% Neither can be loaded after the other. The first one looks the second one up.
 classes_that_need_each_other(Ctx) ->
