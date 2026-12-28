@@ -227,5 +227,5 @@ mod repl_offline_tools;
 mod repl_query_tools;
 mod search;
 mod tool_registration;
-mod unknown_class;
+pub(crate) mod unknown_class;
 mod validation;

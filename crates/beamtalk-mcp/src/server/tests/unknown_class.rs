@@ -80,12 +80,9 @@ fn calls(tool: &rmcp::model::Tool) -> Vec<serde_json::Map<String, serde_json::Va
     calls
 }
 
-#[tokio::test]
-#[ignore = "integration test"]
-async fn every_tool_answers_an_unknown_class_in_the_same_words()
--> Result<(), Box<dyn std::error::Error>> {
-    let (port, cookie) = crate::client::tests::test_port_and_cookie()?;
-    let repl = ReplClient::connect(port, &cookie, None).await?;
+/// The body of `client::tests::test_every_tool_answers_an_unknown_class_in_the_same_words`,
+/// which runs it with the other tests of the shared workspace, before the one that stops it.
+pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std::error::Error>> {
     let mcp = BeamtalkMcp::new(Arc::new(repl), PathPolicy::Unconfined);
     let (client, server) = serve(mcp).await;
 
