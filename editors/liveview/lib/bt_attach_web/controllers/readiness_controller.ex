@@ -26,25 +26,28 @@ defmodule BtAttachWeb.ReadinessController do
       precise error instead of a generic "connection failed". A too-old workspace
       also carries a `message` saying what to do (BT-5206).
 
-  Both say with `agent_working` whether the coding agent is in the middle of a turn, which
-  ends when the front does: the desktop app asks before it closes the window (BT-7338).
+  `GET /readiness?only=agent` says instead, with `agent_working`, whether the coding agent
+  is in the middle of a turn, which ends when the front does: the desktop app asks before it
+  closes the window (BT-7338). It does not wait for the workspace, which may hang.
   """
   use BtAttachWeb, :controller
 
   alias BtAttach.Agent.Conversation
 
   @doc "Force a connect + cheap RPC and report workspace reachability."
+  def show(conn, %{"only" => "agent"}), do: json(conn, %{agent_working: Conversation.working?()})
+
   def show(conn, _params) do
     case workspace_client().readiness() do
       {:ok, version_report} ->
         conn
         |> put_status(:ok)
-        |> report(%{status: "ok", version: version_report})
+        |> json(%{status: "ok", version: version_report})
 
       {:error, :workspace_too_old} ->
         conn
         |> put_status(:service_unavailable)
-        |> report(%{
+        |> json(%{
           status: "error",
           reason: "workspace_too_old",
           message:
@@ -56,7 +59,7 @@ defmodule BtAttachWeb.ReadinessController do
       {:error, :cookie_unreadable} ->
         conn
         |> put_status(:service_unavailable)
-        |> report(%{
+        |> json(%{
           status: "error",
           reason: "cookie_unreadable",
           message:
@@ -67,7 +70,7 @@ defmodule BtAttachWeb.ReadinessController do
       {:error, {:long_name_target, node} = reason} ->
         conn
         |> put_status(:service_unavailable)
-        |> report(%{
+        |> json(%{
           status: "error",
           reason: "long_name_target",
           message: BtAttach.Workspace.describe_connect_error(reason),
@@ -77,11 +80,9 @@ defmodule BtAttachWeb.ReadinessController do
       {:error, reason} ->
         conn
         |> put_status(:service_unavailable)
-        |> report(%{status: "error", reason: to_string(reason)})
+        |> json(%{status: "error", reason: to_string(reason)})
     end
   end
-
-  defp report(conn, body), do: json(conn, Map.put(body, :agent_working, Conversation.working?()))
 
   defp workspace_client,
     do: Application.get_env(:bt_attach, :workspace_client, BtAttach.Workspace)

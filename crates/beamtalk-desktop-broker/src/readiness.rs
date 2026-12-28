@@ -387,7 +387,7 @@ struct ErrBody {
     reason: String,
 }
 
-/// What the front adds to either body of `/readiness`.
+/// Body shape of `/readiness?only=agent`.
 #[derive(Debug, Deserialize)]
 struct AgentBody {
     #[serde(default)]
@@ -399,10 +399,15 @@ struct AgentBody {
 /// a moment: a front that hangs must not keep its window open.
 #[must_use]
 pub fn agent_working(port: u16) -> bool {
-    http_get("127.0.0.1", port, "/readiness", Duration::from_secs(1))
-        .ok()
-        .and_then(|(_, body)| serde_json::from_str::<AgentBody>(&body).ok())
-        .is_some_and(|body| body.agent_working)
+    http_get(
+        "127.0.0.1",
+        port,
+        "/readiness?only=agent",
+        Duration::from_secs(1),
+    )
+    .ok()
+    .and_then(|(_, body)| serde_json::from_str::<AgentBody>(&body).ok())
+    .is_some_and(|body| body.agent_working)
 }
 
 /// Timeouts for the two probe stages — deliberately **separate**, not one
@@ -550,8 +555,7 @@ mod tests {
 
     #[test]
     fn a_front_says_whether_its_agent_works() {
-        let working = r#"{"status":"error","reason":"dead_workspace","agent_working":true}"#;
-        assert!(agent_working(front("503 Service Unavailable", working)));
+        assert!(agent_working(front("200 OK", r#"{"agent_working":true}"#)));
         assert!(!agent_working(front(
             "200 OK",
             r#"{"agent_working":false}"#

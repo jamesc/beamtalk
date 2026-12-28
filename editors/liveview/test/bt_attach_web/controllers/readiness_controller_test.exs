@@ -70,7 +70,6 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     assert json_response(conn, 200) == %{
              "status" => "ok",
-             "agent_working" => false,
              "version" => %{
                "runtime_version" => "1.2.3",
                "protocol_version" => "2.0",
@@ -91,13 +90,13 @@ defmodule BtAttachWeb.ReadinessControllerTest do
   end
 
   # The desktop app asks before it closes a window with a working agent (BT-7338).
-  test "says that the agent is at work, also without a workspace", %{conn: conn} do
-    start_supervised!({AtWork, BtAttach.Agent.Conversation})
+  test "says that the agent is at work, without asking the workspace", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, NotAsked)
+    working = fn -> conn |> get(~p"/readiness?only=agent") |> json_response(200) end
 
-    for {client, status} <- [{ReachableClient, 200}, {DeadWorkspaceClient, 503}] do
-      Application.put_env(:bt_attach, :workspace_client, client)
-      assert %{"agent_working" => true} = conn |> get(~p"/readiness") |> json_response(status)
-    end
+    assert working.() == %{"agent_working" => false}
+    start_supervised!({AtWork, BtAttach.Agent.Conversation})
+    assert working.() == %{"agent_working" => true}
   end
 
   test "503 with reason epmd_absent when the front can't publish to epmd", %{conn: conn} do
@@ -107,8 +106,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     assert json_response(conn, 503) == %{
              "status" => "error",
-             "reason" => "epmd_absent",
-             "agent_working" => false
+             "reason" => "epmd_absent"
            }
   end
 
@@ -119,8 +117,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     assert json_response(conn, 503) == %{
              "status" => "error",
-             "reason" => "bad_cookie",
-             "agent_working" => false
+             "reason" => "bad_cookie"
            }
   end
 
@@ -133,8 +130,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     assert json_response(conn, 503) == %{
              "status" => "error",
-             "reason" => "dead_workspace",
-             "agent_working" => false
+             "reason" => "dead_workspace"
            }
   end
 
