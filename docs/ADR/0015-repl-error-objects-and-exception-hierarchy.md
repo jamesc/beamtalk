@@ -689,6 +689,13 @@ format_error_message({eval_error, error, #beamtalk_error{} = Error}) ->
 3. Consider `MessageNotUnderstood` as RuntimeError subclass (closer to Smalltalk)
 4. Expand kind-to-class mapping
 
+> **Note (2026-12-28, BT-7308): `ConcurrencyError` exists, and differs from item 2.**
+>
+> - It is a subclass of `RuntimeError`, not of `Error`. `actor_dead` was a `RuntimeError` already, so code that catches that class for a dead actor keeps working.
+> - `future_not_awaited` is dropped: there are no futures any more.
+> - `no_such_process`, `name_not_registered` and `node_down` are added. They came later and mean the same to a caller.
+> - Not every `timeout` belongs to it, only one where an actor, a supervisor or another node didn't answer. The kind doesn't say so, so the runtime marks these errors (`beamtalk_error:as_unanswered/1`). A program that ran too long stays a plain `Error`.
+
 ### Phase 4: Resumption Protocol (future, needs design)
 **Effort: L — Separate ADR required**
 

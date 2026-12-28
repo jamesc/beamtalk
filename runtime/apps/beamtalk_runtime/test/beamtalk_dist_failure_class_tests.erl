@@ -147,12 +147,18 @@ run_mode(Mode, Cases) ->
         ok = beamtalk_telemetry:disable_dispatch_events()
     end.
 
-%% The error class a send raised, or `{answered, Value}`.
+%% The kind of the error a send raised, or `{answered, Value}`. Both kinds here must be
+%% a `ConcurrencyError` (BT-7308); `{Kind, Class}` says that one is not.
 outcome(Fun) ->
     Key = make_ref(),
     case beamtalk_test_assert:raised_error(fun() -> put(Key, Fun()) end) of
-        #beamtalk_error{kind = Kind} -> Kind;
-        no_error -> {answered, erase(Key)}
+        #beamtalk_error{kind = Kind} = Error ->
+            case beamtalk_exception_handler:wrap(Error) of
+                #{?BT_CLASS_TAG_KEY := 'ConcurrencyError'} -> Kind;
+                #{?BT_CLASS_TAG_KEY := Class} -> {Kind, Class}
+            end;
+        no_error ->
+            {answered, erase(Key)}
     end.
 
 assert_all(Expected, Results) ->
