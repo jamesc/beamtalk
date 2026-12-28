@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 
 use super::*;
@@ -63,9 +62,7 @@ async fn every_read_only_tool_needs_only_read_access() {
     }))
     .await;
 
-    let (server_io, client_io) = tokio::io::duplex(1 << 20);
-    let server = tokio::spawn(async move { mcp.serve(server_io).await.unwrap().waiting().await });
-    let client = ().serve(client_io).await.expect("MCP handshake");
+    let (client, server) = serve(mcp).await;
 
     let mut problems = Vec::new();
     let mut asked_the_workspace = 0;

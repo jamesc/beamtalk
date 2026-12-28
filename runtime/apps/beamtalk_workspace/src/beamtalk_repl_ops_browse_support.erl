@@ -6,7 +6,7 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Shared leaf helpers for the system-browser ops: argument/not-found error builders and the defensive class-call / null-coercion shapes used by every browse op. Moved verbatim out of `beamtalk_repl_ops_browse` (BT-4907).
+Shared leaf helpers for the system-browser ops: the argument error builder and the defensive class-call / null-coercion shapes used by every browse op. Moved verbatim out of `beamtalk_repl_ops_browse` (BT-4907).
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -15,7 +15,6 @@ Shared leaf helpers for the system-browser ops: argument/not-found error builder
 -export([
     arg_error/2,
     atom_or_null/1,
-    not_found_error/2,
     safe_bool/1,
     safe_class_read/1
 ]).
@@ -46,13 +45,12 @@ safe_class_read(Read) ->
 %%% Errors
 %%% ====================================================================
 
--spec arg_error(binary(), binary()) -> {error, #beamtalk_error{}}.
+%% A structured error, such as the `class_not_found` of an unknown class, stays as it is.
+-spec arg_error(binary(), binary() | #beamtalk_error{}) -> {error, #beamtalk_error{}}.
+arg_error(_Op, #beamtalk_error{} = Error) ->
+    {error, Error};
 arg_error(Op, Reason) ->
     {error,
         beamtalk_repl_errors:make(
             argument_error, 'REPL', iolist_to_binary([Op, <<": ">>, Reason])
         )}.
-
--spec not_found_error(binary(), atom()) -> {error, #beamtalk_error{}}.
-not_found_error(Op, ClassName) ->
-    arg_error(Op, beamtalk_repl_errors:class_not_found_message(ClassName)).

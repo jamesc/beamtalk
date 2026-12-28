@@ -174,10 +174,7 @@ edit_source(ClassName, Fun) ->
         fun() ->
             case beamtalk_workspace_meta:get_class_source(ClassName) of
                 undefined ->
-                    {error,
-                        {compile_error,
-                            <<"Class source not available for ", ClassName/binary,
-                                " (source not recorded or workspace metadata unavailable)">>}};
+                    {error, beamtalk_repl_errors:class_source_not_available(ClassName)};
                 Source ->
                     Fun(beamtalk_repl_loader_support:encode_source(Source))
             end

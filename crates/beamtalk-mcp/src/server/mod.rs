@@ -35,7 +35,7 @@ mod params;
 mod tools;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // Re-exported so `server::tests`'s `use super::*;` sees every tool-family
 // helper flatly, exactly as it did when this was all one file — tests
