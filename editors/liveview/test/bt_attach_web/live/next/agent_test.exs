@@ -40,6 +40,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     questions: [],
     waiting: [],
     todo: [],
+    memory: nil,
+    summing: false,
     entries: [],
     choice: @default,
     default: @default,
@@ -458,6 +460,27 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
     publish(view, status: :running, todo: Enum.map(todo, &%{&1 | state: :done}))
     assert line.() =~ "3 of 3"
+  end
+
+  test "how full its memory is: a ring, louder when it is nearly full", %{conn: conn} do
+    view = open(conn)
+    refute has_element?(view, "#agent-memory")
+
+    publish(view, memory: %{used: 62_400, room: 200_000})
+    line = fn -> view |> element("#agent-memory summary") |> render() end
+    assert line.() =~ "31% full"
+    refute has_element?(view, "#agent-memory.loud")
+    assert view |> element("#agent-memory .pop") |> render() =~ "62k of 200k tokens"
+
+    publish(view, status: :running, summing: true, memory: %{used: 180_000, room: 200_000})
+    assert has_element?(view, "#agent-memory.loud summary", "90%")
+    assert view |> element("#agent-now") |> render() =~ "Summing the conversation up"
+    # A new one can only start when the turn is over.
+    refute has_element?(view, "#agent-memory button")
+
+    publish(view, memory: %{used: 180_000, room: 200_000})
+    view |> element("#agent-memory button", "New conversation") |> render_click()
+    assert_receive {:asked, :clear}
   end
 
   test "the mode, and a new conversation", %{conn: conn} do

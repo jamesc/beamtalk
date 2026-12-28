@@ -15,7 +15,15 @@ defmodule BtAttach.Agent.Claude do
   every default of Claude Code is an agent with more.
   """
 
-  alias BtAttach.Agent.{ClosedFiles, Environment, Installation, Servers, Target, Todo}
+  alias BtAttach.Agent.{
+    ClosedFiles,
+    Environment,
+    Installation,
+    Memory,
+    Servers,
+    Target,
+    Todo
+  }
 
   # Newer models have the tools for the list only if they are named.
   @list_tools Todo.tools()
@@ -151,6 +159,8 @@ defmodule BtAttach.Agent.Claude do
     |> Map.put("PATH", Environment.path(env))
     # Else it reads what other sessions noted about this project, without a word.
     |> Map.put("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+    # It doesn't report this number, and the panel shows how much of it is used.
+    |> Map.put("CLAUDE_CODE_AUTO_COMPACT_WINDOW", Integer.to_string(Memory.window()))
   end
 
   defp server(installation, target, env) do

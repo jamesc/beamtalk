@@ -448,7 +448,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         class="note mute"
         data-end
       >
-        {if @agent.status == :stopping, do: "Stopping…", else: "Working…"}
+        {now(@agent)}
       </p>
       <p :if={@agent.status == :idle and @changed > 0} id="agent-changed" class="note">
         <.link patch={Paths.changes()} class="link">{changed(@changed)}</.link>
@@ -485,6 +485,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
               {label}
             </button>
           </div>
+          <.memory :if={@agent.memory} memory={@agent.memory} idle={@agent.status == :idle} />
           <.choice agent={@agent} />
           <button
             :if={@agent.status != :idle}
@@ -519,6 +520,10 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </form>
     """
   end
+
+  defp now(%{status: :stopping}), do: "Stopping…"
+  defp now(%{summing: true}), do: "Summing the conversation up, to make room…"
+  defp now(_agent), do: "Working…"
 
   defp up(assigns) do
     ~H"""
@@ -642,8 +647,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
       id="agent-choice"
       class="choice"
       phx-mounted={JS.ignore_attributes(["open"])}
-      phx-click-away={close_choice()}
-      phx-window-keydown={close_choice()}
+      phx-click-away={close("#agent-choice")}
+      phx-window-keydown={close("#agent-choice")}
       phx-key="Escape"
     >
       <summary title="Model and effort">
@@ -681,7 +686,54 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp server_state("pending"), do: "not connected yet"
   defp server_state(other), do: other
 
-  defp close_choice, do: JS.remove_attribute("open", to: "#agent-choice")
+  defp close(id), do: JS.remove_attribute("open", to: id)
+
+  # From here on the ring says its number, in the colour of a warning.
+  @nearly_full 80
+
+  attr :memory, :map, required: true
+  attr :idle, :boolean, required: true
+
+  # How full the agent's memory is: a small ring, and more on a click.
+  defp memory(assigns) do
+    percent = min(100, div(assigns.memory.used * 100, assigns.memory.room))
+    assigns = assign(assigns, percent: percent, loud: percent >= @nearly_full)
+
+    ~H"""
+    <details
+      id="agent-memory"
+      class={["memory", @loud && "loud"]}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      phx-click-away={close("#agent-memory")}
+      phx-window-keydown={close("#agent-memory")}
+      phx-key="Escape"
+    >
+      <summary title={"The agent’s memory is #{@percent}% full"}>
+        <span class="sr">The agent’s memory is {@percent}% full</span>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <circle cx="7" cy="7" r="5" />
+          <circle cx="7" cy="7" r="5" pathLength="100" stroke-dasharray={"#{@percent} 100"} />
+        </svg>
+        <span :if={@loud} aria-hidden="true">{@percent}%</span>
+      </summary>
+      <div class="pop">
+        <p>
+          The agent’s memory of this conversation is {@percent}% full: {tokens(@memory.used)} of {tokens(
+            @memory.room
+          )} tokens.
+        </p>
+        <p class="mute">
+          Shortly before it is full, Claude Code sums the conversation up by itself and goes on.
+          Details can get lost. For something new, a new conversation is better.
+        </p>
+        <button :if={@idle} type="button" class="btn" phx-click="agent_new">New conversation</button>
+      </div>
+    </details>
+    """
+  end
+
+  defp tokens(count) when count < 1_000, do: to_string(count)
+  defp tokens(count), do: "#{div(count, 1_000)}k"
 
   attr :what, :string, required: true
   attr :title, :string, required: true

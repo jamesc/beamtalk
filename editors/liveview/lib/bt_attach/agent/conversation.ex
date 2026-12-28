@@ -30,6 +30,8 @@ defmodule BtAttach.Agent.Conversation do
       waits for the person: the turn was stopped or failed after it was written;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
+    * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
+      known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
     * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
       `:result`).
@@ -37,7 +39,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Todo, Worker}
+  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Memory, Permission, Servers, Todo, Worker}
 
   require Logger
 
@@ -56,6 +58,7 @@ defmodule BtAttach.Agent.Conversation do
             questions: [],
             waiting: [],
             todo: %Todo{},
+            memory: %Memory{},
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
             # The person's own MCP servers that Claude Code has, what it says of each, and
@@ -150,6 +153,8 @@ defmodule BtAttach.Agent.Conversation do
           questions: [map()],
           waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
           todo: [Todo.task()],
+          memory: %{used: pos_integer(), room: pos_integer()} | nil,
+          summing: boolean(),
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -352,6 +357,8 @@ defmodule BtAttach.Agent.Conversation do
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
     state = if states = Claude.states(message), do: connected(state, states), else: state
     state = %{state | todo: Todo.take(state.todo, message)}
+    state = %{state | memory: Memory.take(state.memory, message)}
+    state = if Memory.summed_up?(message), do: summed_up(state), else: state
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -360,7 +367,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}})}
+    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}, memory: %Memory{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
@@ -558,6 +565,11 @@ defmodule BtAttach.Agent.Conversation do
     %{state | choice: choice, answered: answered}
   end
 
+  defp summed_up(state) do
+    text = "Claude Code summed the conversation up, to make room in the agent’s memory."
+    add(state, %{kind: :note, text: text})
+  end
+
   defp answered(state, model) do
     # The person may have chosen another one in the meantime.
     now = if state.choice.model == state.asked.model, do: model
@@ -627,7 +639,9 @@ defmodule BtAttach.Agent.Conversation do
   # A step whose end was not reported: the agent was stopped or failed in it. Its
   # question is gone, too, and a to-do list that is done.
   defp finish_steps(state) do
-    %{state | questions: [], todo: Todo.settle(state.todo)}
+    memory = %{state.memory | summing: false}
+
+    %{state | questions: [], todo: Todo.settle(state.todo), memory: memory}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
@@ -668,6 +682,8 @@ defmodule BtAttach.Agent.Conversation do
       questions: state.questions,
       waiting: state.waiting,
       todo: state.todo.tasks,
+      memory: Memory.shown(state.memory),
+      summing: state.memory.summing,
       entries: Enum.reverse(state.entries)
     }
   end
