@@ -55,12 +55,11 @@ not change op output:
   per-op authorization runs before any dist call, keyed to the OIDC identity
   (`surface-specific`). See [`docs/security/threat-model.md`](../security/threat-model.md).
 
-The app has two screens over that one facade: the original at `/`, and `/next`
-(Phase 1 of ADR 0169: Code, Inspector and Changes), which is to replace
-it. `/next` adds no op and no access rule; it dispatches a subset of the same
-`@ops`, so nothing below differs between the two. What only `/` offers so far
-includes editing native Erlang source and type aliases; the full list
-is in [the IDE guide](../deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
+The app has two screens over that one facade: `/next` (ADR 0169: Code, Inspector and
+Changes), which `/` leads to, and the original, now at `/classic`, which gets bug fixes
+only until it is deleted. `/next` adds no op and no access rule; it dispatches a subset
+of the same `@ops`, so nothing below differs between the two. What only `/classic`
+offers is listed in [the IDE guide](../deployment/remote-liveview-ide.md#the-screens).
 
 The **MCP server** adds one access control that does not change op output
 (BT-5070): the path arguments of `lint`, `diagnostic_summary`, `load_file`,

@@ -41,8 +41,8 @@ verifiable without one, split across two test surfaces:
 2. **The eval-round-trips-through-the-UI half** — `attach-cycle.sh` +
    `eval-roundtrip.mjs` here. A workspace window's content is *exactly* the
    LiveView IDE page (`http://127.0.0.1:<port>/`, per ADR 0097's Decision —
-   "a window loads `http://localhost:<port>`") — the same page
-   `editors/liveview/test/bt_attach_web/workspace_browser_test.exs` already
+   "a window loads `http://localhost:<port>`"; `/` leads to `/next`) — the same page
+   `editors/liveview/test/bt_attach_web/next_browser_test.exs` already
    validates in a real Chromium via Playwright, just normally reached through
    `mix phx.server` (dev mode) rather than the packaged `bin/server` release
    with the desktop broker's specific env-var contract

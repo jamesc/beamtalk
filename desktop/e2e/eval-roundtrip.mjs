@@ -14,7 +14,7 @@
 //
 // Reuses the `playwright` devDependency editors/liveview/assets/package.json
 // already declares for editors/liveview's own browser e2e suite
-// (workspace_browser_test.exs) — run this script with that directory as the
+// (next_browser_test.exs) — run this script with that directory as the
 // working directory (or otherwise on a NODE_PATH that resolves it) so
 // `import { chromium } from "playwright"` finds the already-installed
 // package instead of needing a second, redundant install.
@@ -50,39 +50,24 @@ async function main() {
     const page = await browser.newPage();
     await page.goto(url, { timeout: NAV_TIMEOUT_MS, waitUntil: "load" });
 
-    // The connected-only render (`.att-label` text "attached") appears only
-    // once the LiveSocket has mounted AND the front's lazy
+    // The Workspace panel's box takes input (`.phx-connected`, the editor
+    // mounted) only once the LiveSocket has mounted AND the front's lazy
     // ensure_distributed/0 + workspace attach have both succeeded — real
     // proof the "window loaded" in the sense BT-2989's acceptance criterion
     // means, not merely that Phoenix answered an HTTP GET.
     await page
-      .locator(".att-label", { hasText: "attached" })
+      .locator(".phx-connected #work-cm .cm-content")
       .waitFor({ timeout: ATTACH_TIMEOUT_MS });
 
-    // The same CmEditor doc-replace transaction
-    // editors/liveview/test/bt_attach_web/workspace_browser_test.exs's
-    // `set_cm_source/3` helper uses: dispatch through the real CodeMirror
-    // view (`el.cmView`) so the hidden form field mirrors it exactly like
-    // real typing would, rather than poking `.value` on a plain textarea
-    // (there isn't one — CmEditor is CodeMirror 6, not a <textarea>).
-    await page.evaluate((source) => {
-      const el = document.querySelector("#workspace-editor-overlay");
-      if (!el || !el.cmView) {
-        throw new Error(
-          "CmEditor (cmView) never mounted on #workspace-editor-overlay",
-        );
-      }
-      el.cmView.dispatch({
-        changes: { from: 0, to: el.cmView.state.doc.length, insert: source },
-      });
-    }, exprSource);
-
-    // "Print it": submits the eval form over the live socket; the workspace
-    // evaluates and the result flashes in the transient status line.
-    await page.click("button[value='print_it']");
+    // Write into the Workspace panel and run it as a person does: Enter runs
+    // (next_browser_test.exs drives the same box).
+    const box = page.locator("#work-cm .cm-content");
+    await box.click();
+    await page.keyboard.insertText(exprSource);
+    await box.press("Enter");
 
     await page
-      .locator(".eval-status .val", { hasText: expectedSubstring })
+      .locator(".entry .value", { hasText: expectedSubstring })
       .waitFor({ timeout: EVAL_TIMEOUT_MS });
 
     console.log(

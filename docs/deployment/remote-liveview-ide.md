@@ -61,16 +61,17 @@ All three run the same release and read the same configuration (below). The rest
 of this guide configures the IDE for **non-localhost** access; it applies
 identically however you installed it.
 
-## The new screen at `/next` (preview)
+<a id="the-new-screen-at-next-preview"></a>
 
-The IDE has a second screen. It is a preview: the screen at `/` stays the default,
-and both work on the same workspace.
+## The screens
 
-**Open it** with `beamtalk ide`, which goes straight to it, with *New screen* in the top bar of `/`, or by adding `/next` to the address
-of your IDE, for example `http://localhost:4000/next`. Sign-in and roles are the same as
-for `/`. *Old screen* at the top goes back.
+The IDE opens at `/next`: the start page, for example `http://localhost:4000`, leads
+there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is at
+`/classic`. *Old screen* at the top goes there, and *New screen* comes back.
+Both work on the same workspace, with the same sign-in and roles. The old one gets bug
+fixes only and is to be removed later.
 
-**What you can do there:**
+**What you can do at `/next`:**
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
@@ -101,7 +102,7 @@ for `/`. *Old screen* at the top goes back.
 
 Every page has its own address, so back, reload and a copied link work.
 
-**What only the screen at `/` has:**
+**What only `/classic` has:**
 
 - editing native Erlang source, the list of all native modules, and the list of type
   aliases;
