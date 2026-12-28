@@ -76,7 +76,7 @@ Value          := variable | '_' | literal | variable '::' Class | '_' '::' Clas
                 | MapPattern                            // new, in an arm only
 ```
 
-(BT-7319 adds `nil` to the literals; see below.)
+(In an arm, BT-7319 adds `nil` to the literals; see below.)
 
 Nothing else changes. In particular:
 
@@ -84,9 +84,8 @@ Nothing else changes. In particular:
   value. Bind the value and match it in the arm's body.
 - **`?` stays at the top.** An optional key is refused inside a nested map, and
   the value of an optional key can't be a map pattern. An optional key beside a
-  nested map is fine: `#{"head" => #{"sha" => sha}, ?"draft" => draft}`. What the
-  inner variables would hold if the outer key were absent is therefore no
-  question: the outer key is required, so the arm doesn't match.
+  nested map is fine: `#{"head" => #{"sha" => sha}, ?"draft" => draft}`. The inner
+  variables always have a value, because the outer key is required.
 - **`:=` stays as it is.** Two statements say the same, and work today:
 
   ```beamtalk
@@ -217,8 +216,8 @@ matches.
 - **Tagged maps.** A nested map pattern also matches a `Value` that has those
   fields, as one inside a tuple does today. It looks at the stored keys only, so
   a field that a hot reload added later is not filled in, as it is for the
-  outermost map (`patterns/old_values.rs`). An optional key beside it makes the
-  outermost value have to be a plain `Dictionary`, not the nested one.
+  outermost map (`patterns/old_values.rs`). With an optional key beside
+  it, the outermost value must be a plain `Dictionary`; the nested one needn't be.
 - **A name binds once** in the whole pattern. Two nested `"id" => id` are the
   existing error "Variable 'id' is bound multiple times in pattern". The same *key*
   may stand twice, as in a flat pattern today, and then both have to match.
@@ -268,12 +267,17 @@ by the parser for every form of `:=`, also with `::` inside and for a map in a
 refuses it, or it works in one form only. A wrong key (`#{sha => s}`) or a
 missing brace is reported at the nested place with the messages that exist.
 
+In `:=` the third message names what a map takes there instead: a variable, `_` or
+`x :: T`. A nested map with `?` in a `:=` target gets the fourth message only,
+because the hint of the first doesn't help there.
+
 **`nil` as a value has to be fixed first (BT-7319).** `#{"repo" => nil}` matches
 *any* value today, because `nil` is read as a variable's name; so are `true` and
 `false`. Nobody is warned. The factory has two such arms, such as `Result ok:
 #{"missions" => true}` (`cli/src/mission_command.bt:46`), which also accept
-`false`. With nested patterns `#{"head" => #{"repo" => nil}} -> ...` is the obvious way to
-ask for the deleted fork, and it would match every pull request that has a `repo`.
+`false`. With nested patterns `#{"head" => #{"repo" => nil}} -> ...` is the obvious
+way to ask for the deleted fork, and it would match every pull request that has a
+`repo`.
 
 ### Formatting
 
@@ -310,8 +314,9 @@ decided the same for Beamtalk.
   but not a map was the surprise.
 - **Smalltalk developer.** `at:ifAbsent:` stays. A nested pattern replaces a chain
   of them, not a message.
-- **Erlang or Elixir developer.** It does what they expect, and the generated
-  Core Erlang is the nested map pattern they would write.
+- **Erlang or Elixir developer.** It does what they expect, except in `:=`, where
+  it takes two statements. The generated Core Erlang is the nested map pattern
+  they would write.
 - **Operator.** No new runtime code. An arm that doesn't match costs one native
   match, not a walk per part.
 - **Tooling.** The syntax tree doesn't change: a pair's value is already any
@@ -330,14 +335,14 @@ sha := pull at: #("head", "sha") ifAbsent: [""]     // not a real method
 - 🏭 **Operator**: "Each part is empty by itself, which is what API data needs."
 - **The evidence is partly on its side.** Every one of the 25 path calls reads one
   value. Most would stay calls, and one library method would remove the three
-  helper classes' walks at once. `FoundPull from:` gets no shorter with patterns.
-  Of the code looked at, only `MessageText` clearly does.
+  helper classes' walks at once. `FoundPull from:` gets no shorter with patterns;
+  of the code looked at, `MessageText` and `RunEvent itemType:` do.
 - **Why not instead:** a path answers an untyped value, so `"sha" => 5` gets
   through unless the caller tests it. It can't choose between arms by what is
   inside, as `MessageText` does, nor bind two parts that belong together, as `ref`
   and `full_name` do. And the refusal is odd by itself, since a tuple in the same
-  place may hold the map. The two don't
-  compete: a path reader can still come, and is open question 4.
+  place may hold the map. The two don't compete: a path reader can still come,
+  and is open question 4.
 
 ### Optional keys at every level
 
@@ -360,8 +365,8 @@ sha := pull at: #("head", "sha") ifAbsent: [""]     // not a real method
   tuples would lower natively too."
 - **Why not now:** nothing in the factory needs one. JSON has no tuples, and its
   lists are looped over. Arrays and binaries can't be nested in a native pattern at
-  all, so the rule would still have exceptions. It can be added later
-  without breaking code.
+  all, so the rule would still have exceptions. It can be added later without breaking
+  code.
 
 ### Tension
 
@@ -421,8 +426,8 @@ wanted, it should be decided for all optional keys.
 ### Negative
 - Parts that may be missing one by one need a `match:` each. That is explicit, but
   not shorter than a helper.
-- An arm takes a nested map and `:=` doesn't. That gap exists for literals and
-  tuples, but it is one more.
+- An arm takes a nested map and `:=` doesn't. `:=` already lacks literals in a map
+  and maps in a tuple; this is one gap more.
 - "Top level only" for `?` will be met more often, now that there is a level below.
 - A pattern that doesn't match doesn't say which level failed.
 - Deep patterns get hard to read. Nothing limits them but the formatter's lines
@@ -438,13 +443,13 @@ wanted, it should be decided for all optional keys.
 Size S, one pull request with the label `ci:corpus`, after BT-7319.
 
 To test the claims above, a throwaway build with one extra line in the parser was
-run (0.12.0-dev at `3a18054`). `FoundPull`, `MessageText` and `RunEvent itemType:` rewritten as above gave
-the results in this ADR, and the type checks and the formatter needed no change.
-It also showed that step 2 does need work.
+run (0.12.0-dev at `3a18054`). `FoundPull`, `MessageText` and `RunEvent
+itemType:`, rewritten as above, gave the results in this ADR, and the type checks
+and the formatter needed no change. It also showed that step 2 does need work.
 
 1. **Parser** (`parser/patterns.rs`): `parse_map_pattern_value` sends `#{` to
    `parse_pattern`, which has the nesting limit. The messages and hints above, and
-   skipping to the end of a bad entry. The error for `:=` on all of its paths:
+   skipping to the end of a bad entry, with the wording for `:=`. The error for `:=` on all of its paths:
    `map_pairs_to_pattern` (`parser/expressions.rs`), and a check of a parsed target
    like `reject_nested_optional_keys`.
 2. **Arms with an optional key** (`patterns/optional_map_keys.rs`).
