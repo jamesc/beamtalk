@@ -1460,51 +1460,52 @@ removed_field_flags_spawn_with_site_test_() ->
             end)
         ]}}.
 
-%% BT-7306: a caller that only sends `new:` is a candidate too, and the wrong
-%% value in its map is a finding of the retyped field.
-retyped_field_flags_new_map_site_test_() ->
-    {timeout, 30,
-        {foreach, fun recheck_setup/0, fun recheck_teardown/1, [
-            ?_test(begin
-                beamtalk_compiler_server:register_class(
-                    'ReCheckCounter', #{
-                        superclass => 'Value',
-                        fields => [name],
-                        field_types => #{name => 'Integer'}
-                    }
-                ),
-                [BuildXref] = dashboard_spawn_with_xref(),
-                ok = beamtalk_xref:register_class('ReCheckDashboard', [
-                    BuildXref#{
-                        sends := [#{selector => 'new:', line => 2, recv_kind => other}]
-                    }
-                ]),
-                ok = beamtalk_workspace_meta:set_class_source(
-                    <<"ReCheckDashboard">>,
-                    <<
-                        "Object subclass: ReCheckDashboard\n"
-                        "  build => ReCheckCounter new: #{#name => \"x\"}\n"
-                    >>
-                ),
-
-                #{findings := Findings, checked := Checked} = beamtalk_recheck:trigger_shape(
-                    <<"ReCheckCounter">>, [{retyped, <<"name">>, <<"String">>, <<"Integer">>}]
-                ),
-
-                ?assertEqual(1, Checked),
-                ?assertMatch(
-                    [
-                        #{
-                            owner := <<"ReCheckDashboard">>,
-                            classification := shape_change,
-                            selector := <<"name">>,
-                            category := <<"Type">>
-                        }
-                    ],
-                    Findings
-                )
-            end)
-        ]}}.
+%% BT-7306: a caller that only sends `new:` is a candidate too: a wrong value in
+%% its map is a finding of the retyped field, a key of its map one of the
+%% removed field.
+changed_field_flags_new_map_site_test_() ->
+    Trigger = fun(FieldTypes, Change) ->
+        beamtalk_compiler_server:register_class(
+            'ReCheckCounter', #{
+                superclass => 'Value',
+                fields => maps:keys(FieldTypes),
+                field_types => FieldTypes
+            }
+        ),
+        [BuildXref] = dashboard_spawn_with_xref(),
+        ok = beamtalk_xref:register_class('ReCheckDashboard', [
+            BuildXref#{sends := [#{selector => 'new:', line => 2, recv_kind => other}]}
+        ]),
+        ok = beamtalk_workspace_meta:set_class_source(
+            <<"ReCheckDashboard">>,
+            <<
+                "Object subclass: ReCheckDashboard\n"
+                "  build => ReCheckCounter new: #{#name => \"x\"}\n"
+            >>
+        ),
+        #{findings := Findings, checked := Checked} =
+            beamtalk_recheck:trigger_shape(<<"ReCheckCounter">>, [Change]),
+        ?assertEqual(1, Checked),
+        ?assertMatch(
+            [
+                #{
+                    owner := <<"ReCheckDashboard">>,
+                    classification := shape_change,
+                    selector := <<"name">>,
+                    category := <<"Type">>
+                }
+            ],
+            Findings
+        )
+    end,
+    {foreach, fun recheck_setup/0, fun recheck_teardown/1, [
+        ?_test(
+            Trigger(
+                #{name => 'Integer'}, {retyped, <<"name">>, <<"String">>, <<"Integer">>}
+            )
+        ),
+        ?_test(Trigger(#{count => 'Integer'}, {removed, <<"name">>}))
+    ]}.
 
 %% Added field clears a previously-invalid spawnWith: key — the same class
 %% hierarchy as above but with `name` back in the ambient shape, exercising

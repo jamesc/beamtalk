@@ -134,6 +134,15 @@ fn new_value_mismatch_carries_class_and_key() {
     assert_eq!(state_keys(&diags), [("Mouse", "name")], "{diags:?}");
 }
 
+#[test]
+fn new_unknown_key_carries_class_and_key() {
+    let diags = diagnostics_for(
+        "Value subclass: Mouse\n  field: name :: String = \"\"\n\n\
+         Object subclass: D\n  m => Mouse new: #{#nam => \"x\"}\n",
+    );
+    assert_eq!(state_keys(&diags), [("Mouse", "nam")], "{diags:?}");
+}
+
 // --- exhaustiveness -> MatchScrutinee --------------------------------------
 
 #[test]

@@ -28,7 +28,7 @@ use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::class_hierarchy::DeclaredType;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, MethodSide, Span};
 use ecow::EcoString;
 
 /// Check for attempts to instantiate abstract classes.
@@ -666,7 +666,11 @@ fn validate_map_field_names(
             diagnostics.push(
                 Diagnostic::warning(unknown_field_message(sym, class_name), *sym_span)
                     .with_hint(format!("Declared fields: {}", fields.join(", ")))
-                    .with_category(DiagnosticCategory::Type),
+                    .with_category(DiagnosticCategory::Type)
+                    .with_subject(DiagnosticSubject::StateKey {
+                        class: class_name.into(),
+                        key: sym.as_str().into(),
+                    }),
             );
         }
     }
