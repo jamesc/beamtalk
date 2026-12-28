@@ -315,8 +315,9 @@ pub(crate) fn compute_completions_with_analysis(
 /// `self watch: job then: #` (ADR 0172 §3).
 ///
 /// Read from the tokens, since the send doesn't parse yet: back from `then:` to
-/// the `watch:` of the same send, which follows `self`, or the `;` of a cascade
-/// on it.
+/// the `watch:` of the same send, which follows `self` or the `;` of a cascade. The
+/// cascade's receiver isn't looked for: one on another object gets this class's
+/// methods too.
 fn is_naming_a_watch_method(source: &str, offset: u32) -> bool {
     let Some(before) = source.get(..offset as usize) else {
         return false;

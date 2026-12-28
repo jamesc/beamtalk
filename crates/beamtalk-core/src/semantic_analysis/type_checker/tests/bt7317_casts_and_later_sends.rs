@@ -184,6 +184,15 @@ fn the_method_of_a_watch_is_checked() {
                  and an ExitReason",
             ],
         ),
+        // In a cascade too, wherever it stands.
+        (
+            "self isAlive; watch: other then: #text:reason:",
+            vec!["Argument 2 of 'text:reason:' on Watch expects String, got ExitReason"],
+        ),
+        (
+            "actor :: Actor := other. self watch: actor then: #of:reason:; isAlive",
+            vec![of_watch],
+        ),
         (
             "self watch: 3 then: #ended:reason:",
             vec!["Argument 1 of 'watch:then:' on Watch expects Actor, got Integer"],

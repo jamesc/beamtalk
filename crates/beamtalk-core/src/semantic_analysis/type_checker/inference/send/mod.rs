@@ -61,7 +61,6 @@ impl TypeChecker {
             env,
             in_abstract_method,
         );
-        self.check_watch_method(receiver, &receiver_ty, selector, arguments, hierarchy, env);
         // ADR 0172 §2: `(self after: ms) look` is checked as the send to `self`
         // it stands for, but answers the handle of what it scheduled.
         let ty = if Self::is_later_send_of_an_actor(
@@ -184,7 +183,7 @@ impl TypeChecker {
     ///
     /// Runs after the arguments are inferred. An unknown name has its hint from
     /// [`Self::check_named_message`].
-    fn check_watch_method(
+    pub(in crate::semantic_analysis::type_checker) fn check_watch_method(
         &mut self,
         receiver: &Expression,
         receiver_ty: &InferredType,

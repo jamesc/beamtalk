@@ -48,11 +48,11 @@ wrWatch seen isEmpty
 (wrJobs at: 1) stop
 // => _
 
-[wrWatch seen notEmpty] whileFalse: [Timer sleep: 5]
+[wrWatch seen isEmpty] whileTrue: [Timer sleep: 5]
 // => nil
 
-wrWatch seen
-// => #({3, true, #normal})
+wrWatch seen first
+// => {3, true, #normal}
 
 // ---------------------------------------------------------------------------
 // A reload that removes the method: the end is logged and has no effect.

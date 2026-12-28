@@ -419,7 +419,7 @@ TestCase subclass: Ch11Watch
     oven := Oven spawn
     cook use: oven
     oven stop
-    self waitUntil: [cook notes notEmpty]
+    self waitUntil: [cook notes isNotEmpty]
     self assert: cook notes equals: #(#normal)
 
   testHearsOfACrash =>
@@ -427,7 +427,7 @@ TestCase subclass: Ch11Watch
     oven := Oven spawn
     cook use: oven
     oven explode!
-    self waitUntil: [cook notes notEmpty]
+    self waitUntil: [cook notes isNotEmpty]
     self assert: cook notes equals: #(#crashed)
 ```
 
