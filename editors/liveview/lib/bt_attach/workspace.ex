@@ -2737,10 +2737,17 @@ defmodule BtAttach.Workspace do
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
 
+    # Autoflush is on and waits (ADR 0169 Decision 4). Read from all entries: the one it
+    # waits for may have no row, because a later try of the same method hides it.
+    holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
+
     entries
     |> Enum.filter(&pending_entry?/1)
     |> Enum.map(fn entry ->
-      Map.put(entry_to_row(entry), :agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      entry
+      |> entry_to_row()
+      |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      |> Map.put(:holds_autoflush, holds_autoflush)
     end)
     |> Enum.reverse()
     |> mark_buried()
@@ -2892,8 +2899,6 @@ defmodule BtAttach.Workspace do
       flushable: Map.get(entry, :flushable, false) == true,
       flushed: Map.get(entry, :flushed, false) == true,
       author_kind: to_string(Map.get(entry, :authorKind, "")),
-      # Autoflush is on and waits because of this change (ADR 0169 Decision 4).
-      holds_autoflush: Map.get(entry, :holdsAutoflush, false) == true,
       diff: present_diff(Map.get(entry, :diff)),
       # Every file the change still has to be written to (`PendingFile`).
       files: Map.get(entry, :files) || [],
