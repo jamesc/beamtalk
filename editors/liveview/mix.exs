@@ -192,6 +192,7 @@ defmodule BtAttach.MixProject do
       # this flag is the only way to hold them to warnings-as-errors.
       test: ["test --warnings-as-errors"],
       "assets.setup": [
+        &fetch_tailwind/1,
         "tailwind.install --if-missing",
         "esbuild.install --if-missing",
         # CodeMirror is bundled into app.js by esbuild (BT-2538); fetch it with
@@ -211,5 +212,53 @@ defmodule BtAttach.MixProject do
         "phx.digest"
       ]
     ]
+  end
+
+  @tailwind_sha256 %{
+    "linux-arm64" => "bd7be1b5f1ddfcf8383efe97db763d9c2d4e1547a3bb9bc19fd48439a2391ba1",
+    "linux-x64" => "3cea66f5fd87986538701a551c7342c29a0ae3e3139eed57c5bd9151f66dab96",
+    "macos-arm64" => "5accace886a0abf77038a6fe86d316a2c2cbe756e53f1c6adcf5fc8a8675519c",
+    "macos-x64" => "bd56c3beedd1eba030099820ef9935323a76a15b2b91d317b6a1c0e6c740084a"
+  }
+
+  @doc "The Tailwind version `tailwind_sha256/0` is for, and its programs' checksums (its `sha256sums.txt`)."
+  def tailwind_sha256, do: {"3.4.3", @tailwind_sha256}
+
+  # On macOS `tailwind.install` can't download from GitHub: Erlang rejects the certificate
+  # chain (`max_path_length_reached`, the task allows a depth of 2). curl can. Without curl
+  # or a checksum the task still does it.
+  defp fetch_tailwind(_args) do
+    Mix.Task.run("loadpaths")
+    path = apply(Tailwind, :bin_path, [])
+    version = apply(Tailwind, :configured_version, [])
+    target = apply(Tailwind, :configured_target, [])
+    {known, sums} = tailwind_sha256()
+    curl = System.find_executable("curl")
+
+    if curl && version == known && sums[target] && not File.exists?(path) do
+      url =
+        "https://github.com/tailwindlabs/tailwindcss/releases/download/v#{version}/tailwindcss-#{target}"
+
+      part = path <> ".part"
+      File.mkdir_p!(Path.dirname(path))
+      Mix.shell().info("Downloading #{url}")
+
+      args =
+        ~w(-fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o) ++
+          [part, url]
+
+      {_, status} = System.cmd(curl, args, into: IO.stream())
+      if status != 0, do: Mix.raise("Couldn't download #{url} (curl: #{status})")
+
+      got = :crypto.hash(:sha256, File.read!(part)) |> Base.encode16(case: :lower)
+
+      if got != sums[target] do
+        File.rm!(part)
+        Mix.raise("#{url} has the checksum #{got}, not #{sums[target]}")
+      end
+
+      File.chmod!(part, 0o755)
+      File.rename!(part, path)
+    end
   end
 end
