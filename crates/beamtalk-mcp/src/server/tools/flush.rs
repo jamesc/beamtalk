@@ -232,22 +232,18 @@ impl BeamtalkMcp {
 
     /// Whole-image re-check (ADR 0105 Phase 3).
     ///
-    /// Compiles to `Workspace recheckImage` — the "complete but unbounded"
+    /// Sends `recheck-image` (`Workspace recheckImage`) — the "complete but unbounded"
     /// path kept out of the automatic per-reload check: re-checks every live
     /// class the workspace has a recorded source for, not just the
     /// xref-filtered dependents of one changed selector.
     #[tool(
-        description = "Re-check every live class in the workspace against the current image, not just the dependents of the last reload. Compiles to 'Workspace recheckImage' — the explicit, on-demand, unbounded sweep (ADR 0105 Phase 3), as opposed to the automatic post-reload check which only re-checks xref-filtered dependents of one changed selector, capped per reload. Returns a report Dictionary (checked/stale/findings). (ADR 0105 Phase 3, BT-2782.)",
+        description = "Re-check every live class in the workspace against the current image, not just the dependents of the last reload. Runs 'Workspace recheckImage' (the recheck-image operation) — the explicit, on-demand, unbounded sweep (ADR 0105 Phase 3), as opposed to the automatic post-reload check which only re-checks xref-filtered dependents of one changed selector, capped per reload. Returns a report Dictionary (checked/stale/findings). (ADR 0105 Phase 3, BT-2782.)",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn recheck_image(&self) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("recheck_image");
 
-        let response = self
-            .client
-            .evaluate_with_options("Workspace recheckImage", false)
-            .await
-            .internal_err()?;
+        let response = self.client.recheck_image().await.internal_err()?;
 
         check_response!(response, "Failed to recheck image");
 

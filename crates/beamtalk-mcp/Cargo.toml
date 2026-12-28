@@ -88,6 +88,8 @@ futures-util.workspace = true
 beamtalk-examples.workspace = true
 
 [dev-dependencies]
+# why: BT-7274 — `read_access` calls every tool through a real MCP client
+rmcp = { version = "3.0", features = ["client", "transport-async-rw"] }
 # why: RAII temp-dir cleanup for test fixtures (auto-removes on panic, unlike
 # manual std::env::temp_dir() + remove_dir_all)
 tempfile.workspace = true

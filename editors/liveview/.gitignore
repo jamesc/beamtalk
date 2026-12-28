@@ -40,3 +40,6 @@ bt_attach-*.tar
 /test-results/
 /playwright-report/
 
+
+# The coding agent's compiled code (`just liveview-agent-files`).
+/priv/agent/

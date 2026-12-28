@@ -339,7 +339,7 @@ activate_module(Module, Opts) ->
     %% `false` while another process runs the module's first `-on_load` too:
     %% `ensure_loaded/1` waits for that load.
     WasLoaded = erlang:module_loaded(Module),
-    case code:ensure_loaded(Module) of
+    case load(Module) of
         {module, Module} ->
             Registered =
                 case not WasLoaded andalso load_registered(Module) of
@@ -381,6 +381,24 @@ activate_module(Module, Opts) ->
                 #{domain => Domain}
             ),
             {error, Reason}
+    end.
+
+-doc """
+`code:ensure_loaded/1`, also in a node that loads nothing on demand.
+
+A release started in embedded mode refuses it for a module that is not in its boot
+script. The LiveView front is one, and brings this runtime along (ADR 0169 Decision 2).
+""".
+-spec load(module()) -> {module, module()} | {error, term()}.
+load(Module) ->
+    case code:ensure_loaded(Module) of
+        {error, embedded} ->
+            case code:ensure_modules_loaded([Module]) of
+                ok -> {module, Module};
+                {error, [{Module, Reason}]} -> {error, Reason}
+            end;
+        Loaded ->
+            Loaded
     end.
 
 -doc """

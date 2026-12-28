@@ -13,6 +13,10 @@
 # to run: the front boots and serves its pages without one (it attaches on
 # LiveView mount). SECRET_KEY_BASE is left unset, so the launcher's own key
 # generation is exercised too.
+#
+# BT-7277: also that the agent is off unless ide.toml asks for it, and that the runtime
+# which the release carries for it starts there. A release built without it (`just
+# dist-liveview` without a build of Beamtalk) has to say so instead.
 set -euo pipefail
 
 dist=${1:?usage: liveview-server-smoke.sh <dist-liveview-dir>}
@@ -37,6 +41,26 @@ printf 'ci-smoke-cookie\n' >"$ws_dir/cookie"
 port_file="$work/port"
 log="$work/server.log"
 
+# The agent asked for, and a stand-in for the installed Beamtalk: only its version and
+# the place of its programs are asked for before an agent starts.
+printf '[agent]\nprovider = "claude"\n' >"$work/home/ide.toml"
+version=$(ls "$dist/lib" | sed -n 's/^bt_attach-//p')
+mkdir -p "$work/bin"
+touch "$work/bin/beamtalk-exec" "$work/bin/beamtalk-mcp"
+printf '#!/bin/sh\ncase "$1" in --version) echo "beamtalk %s" ;; *) echo "%s" ;; esac\n' \
+    "$version" "$work" >"$work/bin/beamtalk"
+chmod +x "$work/bin/beamtalk"
+
+status_line=$(env -u BT_IDE_AGENT -u BT_IDE_CONFIG BEAMTALK_HOME="$work" SECRET_KEY_BASE=ci-smoke PORT=0 \
+    "$dist/bin/bt_attach" eval 'Application.load(:bt_attach); IO.inspect(BtAttach.Agent.status())' | tail -n 1)
+if [ "$status_line" != "{:off, :not_configured}" ]; then
+    echo "❌ Without a setting the agent should be off, the release says $status_line" >&2
+    exit 1
+fi
+
+# With a name, so that `bin/bt_attach rpc` below can ask the running front.
+export RELEASE_DISTRIBUTION=sname RELEASE_NODE="bt_smoke_$$"
+export BEAMTALK_CLI_PATH="$work/bin/beamtalk"
 env -u SECRET_KEY_BASE \
     BEAMTALK_HOME="$work/home" \
     PORT=0 \
@@ -85,3 +109,23 @@ case "$status" in
     exit 1
     ;;
 esac
+
+if [ -d "$dist/lib/bt_attach-$version/priv/agent" ]; then
+    expected='{:embedded, true, :ok}'
+else
+    expected='{:embedded, true, :no_files}'
+fi
+said=$(BEAMTALK_HOME="$work/home" "$dist/bin/bt_attach" rpc '
+    before = Process.whereis(:beamtalk_runtime_sup) == nil
+    result = with {:error, {reason, _}} <- BtAttach.Agent.Runtime.ensure_started(), do: reason, else: ({:ok, _} -> :ok)
+    IO.inspect({:code.get_mode(), before, result})' | tail -n 1)
+if [ "$said" != "$expected" ]; then
+    echo "❌ The agent's runtime: expected $expected, the front says $said" >&2
+    cat "$log" >&2
+    exit 1
+fi
+echo "✅ The agent is off by default; asked for, its runtime in the front: $said"
+curl -sf -o /dev/null "http://127.0.0.1:${port}/" || {
+    echo "❌ The front no longer answers after that" >&2
+    exit 1
+}

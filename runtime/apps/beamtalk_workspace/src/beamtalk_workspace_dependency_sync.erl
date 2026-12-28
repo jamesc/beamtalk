@@ -336,7 +336,7 @@ load_changed(ProjectPath, #{dependencies := Dependencies, packages := Names}, Lo
     {ok, loaded()}
     | {error, #beamtalk_error{}}.
 load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
-    New = changed_files(BuildDir, Dependencies),
+    {New, Present} = changed_files(BuildDir, Dependencies),
     New =/= [] andalso load_previous_natives(BuildDir),
     Pending = project_pending(BuildDir),
     Protocols = registered_protocols(),
@@ -349,7 +349,8 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
         ok ?= load_packages(Packages, Prepared, New, LoadWait),
         Gone = [
             Row
-         || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
+         || #code{file = File} = Row <- rows(BuildDir),
+            not is_map_key(File, Present) andalso stamp(File) =:= undefined
         ],
         lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, Installed),
         {Removed, Warnings} = remove_all(Gone),
@@ -530,63 +531,77 @@ loaded(#code{kind = class, module = Module, source = Source, protocols = Protoco
     beamtalk_repl_loader_support:track_module_protocols(Module, Protocols, Source).
 
 %% The files whose code this node has not loaded, in load order, with the row of
-%% the code each one replaces (`undefined` for a new module).
--spec changed_files(file:filename(), [dependency()]) -> [{#code{}, #code{} | undefined}].
+%% the code each one replaces (`undefined` for a new module), and all files that are there.
+-spec changed_files(file:filename(), [dependency()]) ->
+    {[{#code{}, #code{} | undefined}], #{file:filename() => true}}.
 changed_files(BuildDir, Dependencies) ->
     NativeEbin = native_ebin(BuildDir),
-    Natives = lists:flatmap(
-        fun(#{name := Name, native_modules := Modules}) ->
+    {Natives, NativeFiles} = lists:mapfoldl(
+        fun(#{name := Name, native_modules := Modules}, Files) ->
             % elp:fixme W0023 intentional atom creation
             Atoms = [binary_to_atom(M) || M <- Modules],
-            changed_in(BuildDir, NativeEbin, Name, native, Atoms)
+            Codes = codes_in(BuildDir, NativeEbin, Name, native, Atoms),
+            {changed_codes(Codes), [File || #code{file = File} <- Codes] ++ Files}
         end,
+        [],
         Dependencies
     ),
-    Classes = lists:flatmap(
-        fun(#{name := Name}) ->
+    {Classes, Files} = lists:mapfoldl(
+        fun(#{name := Name}, Files0) ->
             Ebin = dependency_ebin(BuildDir, Name),
             Modules = beamtalk_module_activation:find_bt_modules_in_dir(Ebin),
-            Changed = changed_in(BuildDir, Ebin, Name, class, Modules),
+            Codes = codes_in(BuildDir, Ebin, Name, class, Modules),
+            Changed = changed_codes(Codes),
             ByModule = #{M => Entry || {#code{module = M}, _} = Entry <- Changed},
             %% Superclasses first.
-            [
+            Sorted = [
                 maps:get(M, ByModule)
              || M <- beamtalk_module_activation:sort_modules_by_dependency(
                     Ebin, [M || {#code{module = M}, _} <- Changed]
                 )
-            ]
+            ],
+            {Sorted, [File || #code{file = File} <- Codes] ++ Files0}
         end,
+        NativeFiles,
         Dependencies
     ),
-    Natives ++ Classes.
+    {lists:append(Natives ++ Classes), maps:from_keys(Files, true)}.
 
--spec changed_in(file:filename(), file:filename(), binary(), class | native, [module()]) ->
-    [{#code{}, #code{} | undefined}].
-changed_in(BuildDir, Ebin, Name, Kind, Modules) ->
+%% Those of the modules whose files are there. A module that is gone, or a directory that
+%% was never built, has none.
+-spec codes_in(file:filename(), file:filename(), binary(), class | native, [module()]) ->
+    [#code{}].
+codes_in(BuildDir, Ebin, Name, Kind, Modules) ->
+    [
+        #code{
+            module = Module,
+            build_dir = BuildDir,
+            dependency = Name,
+            kind = Kind,
+            file = File,
+            stamp = Stamp
+        }
+     || Module <- Modules,
+        File <- [filename:join(Ebin, atom_to_list(Module) ++ ".beam")],
+        Stamp <- [stamp(File)],
+        Stamp =/= undefined
+    ].
+
+-spec changed_codes([#code{}]) -> [{#code{}, #code{} | undefined}].
+changed_codes(Codes) ->
     lists:filtermap(
-        fun(Module) ->
-            File = filename:join(Ebin, atom_to_list(Module) ++ ".beam"),
+        fun(#code{module = Module} = Code) ->
             Previous =
                 case ets:lookup(?TABLE, Module) of
                     [Row] -> Row;
                     [] -> undefined
                 end,
-            changed_file(Previous, #code{
-                module = Module,
-                build_dir = BuildDir,
-                dependency = Name,
-                kind = Kind,
-                file = File,
-                stamp = stamp(File)
-            })
+            changed_file(Previous, Code)
         end,
-        Modules
+        Codes
     ).
 
 -spec changed_file(#code{} | undefined, #code{}) -> {true, {#code{}, #code{} | undefined}} | false.
-changed_file(_Previous, #code{stamp = undefined}) ->
-    %% Not there: a module that is gone, or a directory that was never built.
-    false;
 changed_file(#code{build_dir = Other}, #code{build_dir = BuildDir}) when Other =/= BuildDir ->
     %% Another project of this workspace brought the module; it stays.
     false;
@@ -1185,7 +1200,7 @@ rows(BuildDir) ->
 %% The project's `_build`, in one spelling whether the path ends in `/.` or not.
 -spec build_dir(file:filename()) -> file:filename().
 build_dir(ProjectPath) ->
-    filename:join([filename:absname(ProjectPath), "_build"]).
+    filename:join([beamtalk_source_path:absname(ProjectPath), "_build"]).
 
 -spec native_ebin(file:filename()) -> file:filename().
 native_ebin(BuildDir) ->

@@ -15,8 +15,8 @@ Project sync, native `.erl` recompilation and build-stamp validation live in
 
 Extracted from beamtalk_repl_server.
 The deprecated ops `load-file`, `reload`, and `modules` were removed —
-use `Workspace load:`, `ClassName reload`, and `Workspace classes`
-respectively.
+use `Workspace load:` (the `load-path` op), `ClassName reload` (`reload-class`)
+and `Workspace classes`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").

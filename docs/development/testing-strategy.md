@@ -770,9 +770,9 @@ order with `--print-order`, and shrink it with `forward --order <modules>`
 ##### Node groups (BT-6078, ADR 0159 decision 3)
 
 `just test-runtime` runs the whole suite as N fresh `erl` nodes at once on one machine, on
-Linux and macOS and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
+every platform and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
 `just test-isolation groups` is the same run with options. `rebar3` starts once, to compile the test build. N is the number of
-cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
+cores, on Windows one fewer (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
 group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
 does not move any other. `--group I` runs only group I of N.
 
@@ -798,8 +798,7 @@ does not move any other. `--group I` runs only group I of N.
 - **Under cover:** `just coverage-runtime` uses the groups too (BT-7231). `groups --cover DIR`
   instruments in every node the modules `rebar3 eunit --cover` does, and each node writes
   `DIR/eunit_group_I.coverdata`; the recipe merges them.
-- **What keeps one node:** Windows (the runner is Unix-only) and `test-runtime-paths` (a few
-  modules, on Windows too). They read the same module set.
+- **What keeps one node:** `test-runtime-paths` (a few modules). It reads the same module set.
 - **Going back:** make `one_node` in `cmd_runtime` (`scripts/ci/just_recipes.py`) always true.
 
 Measured on the same CI runner, in the nightly shadow runs before the switch: 647 s in one node
@@ -952,7 +951,7 @@ answer is not one the model allows.
 
 | Property | Runs | What it costs |
 |---|---|---|
-| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614), and the class-guard model 64. A case of these two loads modules, which takes several times longer in a node that has the whole suite's modules loaded (one node, as on Windows), so `beamtalk_test_model:sequential_parts/3` divides the cases over tests with 5 s each (BT-7230). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
+| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614), and the class-guard model 64. A case of these two loads modules, which takes several times longer in a node that has the whole suite's modules loaded (one node, as in `test-runtime-one-node`), so `beamtalk_test_model:sequential_parts/3` divides the cases over tests with 5 s each (BT-7230). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
 | Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The parallel properties of the class-side and the class-guard model run through `soak/4` in modules of their own (`beamtalk_class_side_parallel_model_tests`, `beamtalk_class_guard_parallel_model_tests`), so that each soak has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default, divided by the model's `soak_divisor/0`: 4000 for the class-guard model, whose cases load modules |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
@@ -2121,6 +2120,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
 | `bt-ci prune-nightly-images --owner OWNER --package NAME [--keep N]` | deletes all but the newest nightly IDE images from ghcr; `liveview-docker.yml` runs it after a nightly push (BT-7006) | (new) |
+| `bt-ci prune-dev-images --owner OWNER --package NAME [--days N]` | deletes the images of the tools older than 92 days from ghcr, except `latest`; `dev-image.yml` runs it after a push ([dev-image.md](dev-image.md), BT-7273) | (new) |
 | `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
@@ -2168,7 +2168,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
 | `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-check-threshold.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `dump-workspace-logs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
 | `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
-| `test-check-stdlib-class-beams.sh`, `test-check-tools.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
+| `test-check-stdlib-class-beams.sh`, `test-check-tools.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-setup-workspace.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-dictionary-reads.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
 | `adr-status-allowlist.txt`, `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `stdlib-doc-skip-budget.txt` (the same for `just test-stdlib-docs`), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `duplicate-tests-allowlist.txt`, `generated-files-allowlist.txt`, `release-binaries.txt` (the one list of shipped binaries), `retired-syntax-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
@@ -2305,7 +2305,7 @@ the partition proof. `by-label.yml` calls it for a PR with `ci:all-platforms`, `
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
 time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
-`windows` jobs run the whole `test-runtime`, which contains those modules.
+`windows (erlang)` jobs run the whole `test-runtime`, which contains those modules.
 
 `nightly.yml` keeps what no PR-time workflow runs on those platforms: the stdlib,
 BUnit, runtime, integration, MCP and REPL-protocol suites, the bench and perf smoke

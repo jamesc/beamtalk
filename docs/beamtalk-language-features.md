@@ -4980,6 +4980,7 @@ A `match:` arm body is an expression, so an arm that needs more than one stateme
 - **Error handling:** an error raised in `handleInfo:` crashes the server, as in OTP (ADR 0134): `terminate:` runs with the error as its reason, `onExit:` observers receive it, a crash report is logged, and a supervisor applies its restart policy. A method sent with `!` and a `continueWith:` step behave the same way (see § Explicit Async Cast and § Continuations); a sync call is the only send whose error goes back to a caller. Unmatched messages are still harmless: the default `handleInfo:` ignores everything, and a `match:` over the message should end with a `_ -> nil` arm so an unexpected message does not raise `#pattern_mismatch`.
 - Sending `handleInfo:` to a plain `Actor` raises `doesNotUnderstand` — only Server subclasses have this method.
 - **Sending a raw message:** `aServer pid send: msg` (`Pid>>send:`, `erlang:send/2`) puts `msg` in the server's mailbox, where `handleInfo:` receives it. It is not a method call: it is asynchronous, answers `nil`, and sending to a dead pid is a silent no-op. Use `Reference new` (`erlang:make_ref/0`) for a unique tag to correlate replies or timers, and `self processLabel: term` (`proc_lib:set_label/1`) to name an actor's process in observer and crash reports; `self processLabel` reads it back (`nil` when unset).
+- **Reading the backlog:** `aServer pid mailboxSize` answers how many messages wait for the server, or `nil` once it has ended. It is a snapshot, taken without the server's help, so a busy server answers too. The node of a pid on another node is asked, and `node_down` or `timeout` raised if it cannot answer, as for `isAlive`.
 - **Lint `handleinfo-no-catch-all`** (ADR 0134): a `handleInfo:` whose body is a `match:` with no catch-all arm warns at compile time, because `match:` with no matching arm raises `#pattern_mismatch` on every message no arm names, and that error crashes the server. Add `_ -> nil` as the last arm to ignore unexpected messages. A tuple-pattern arm (`{tag, payload}`) is not a catch-all. Configure it under `[diagnostics]` as `handleinfo-no-catch-all`; it has no dedicated `@expect` category.
 
   <!-- btskip: method or declaration shown without its enclosing class -->
@@ -7081,6 +7082,16 @@ pending entries remain in the log`); the patch call itself still succeeds.
 
 Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
+Autoflush waits while an edit is pending that was made on a connection without
+`save` access, such as an agent's on `beamtalk-mcp --access read,change`: a flush
+writes everything that is pending, so it would write that edit too. Your own edits
+wait with it. Once it is saved (`Workspace flush`), undone
+(`Workspace changes revert: anEntry`) or replaced by your own edit of the same
+method, the next edit is written at once again, with all that waited. On such a
+connection, `Workspace flush` and `Workspace autoflush: true` raise
+`permission_denied`. That prevents accidents; it is no protection from code that
+means to write files, since evaluated code can write them itself.
+
 #### Changing a class definition
 
 A definition without methods (the header and the `state:` or `field:` lines) typed
@@ -8777,6 +8788,22 @@ Tracing systemHealth
 // => #{"scheduler_count" => 8, "process_count" => 42, ...}
 ```
 
+For a single answer, or for a process that is not an actor, ask the `Pid` or `System`. The `Pid` methods answer a snapshot, or `nil` for a process that has ended. For a pid on another node they ask that node, and raise `node_down` or `timeout` if it cannot answer.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `actor pid mailboxSize` | `Integer \| Nil` | Messages that wait |
+| `actor pid memory` | `Integer \| Nil` | Bytes the process uses, without large binaries |
+| `actor pid stackTrace` | `List(StackFrame) \| Nil` | Where the process is now, as `Exception>>stackTrace` lists it |
+| `System memory` | `Integer` | Bytes Beamtalk uses in total |
+| `System processCount` | `Integer` | Processes on this node |
+| `System processorCount` | `Integer` | Processors Beamtalk can use |
+
+```beamtalk
+Pid current mailboxSize       // => _
+System processCount > 1       // => true
+```
+
 ### Configuration
 
 The trace event ring buffer has a configurable capacity (default 100,000 events). When full, the oldest events are evicted.
@@ -9834,7 +9861,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **AtomicCounter** | Lock-free shared counter |
 | **Timer** | Periodic and one-shot timers (linked to calling process via `spawn_link`) |
 | **Parallel** | Block-based fan-out/join combinators (`all:`, `all:timeout:`, `any:`) — spawns one linked+monitored process per block, blocks the caller, returns plain `Result` values; no awaitable future/promise value is ever exposed (BT-2974) |
-| **Pid**, **Reference**, **Port** | BEAM primitive types |
+| **Pid**, **Reference**, **Port** | BEAM primitive types (`aPid mailboxSize`, `memory`, `stackTrace`: what a process has waiting, uses and is doing) |
 
 **Error handling:**
 
@@ -9851,12 +9878,12 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
 | **Subprocess**, **ReactiveSubprocess** | OS process execution ([ADR 0051](ADR/0051-subprocess-execution.md)) |
-| **OS**, **System** | Platform info and system operations |
+| **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](#jsonmapping--declarative-json-field-mapping) |
 | **Regex** | Regular expression matching |
-| **DateTime**, **Time**, **Duration** | Date/time operations (`DateTime>>weekday` → ISO Monday=1..Sunday=7) |
-| **Random** | Random number generation |
+| **DateTime**, **Time**, **Duration** | Date/time operations (`DateTime>>weekday` → ISO Monday=1..Sunday=7; `DateTime>>toLocal` → the same instant in the machine's time zone) |
+| **Random** | Random number generation; `Random secureBytes: 32` → bytes for keys and tokens (nothing else in `Random` is safe for secrets) |
 | **Digest** | Cryptographic hash functions, HMAC and constant-time comparison (`constantTimeEqual:to:`) |
 
 **Networking** (in [`beamtalk-http`](https://github.com/jamesc/beamtalk-http)):
@@ -10468,6 +10495,7 @@ On Linux, `File lines:` and `File open:do:` on a named pipe or a terminal (`/dev
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
 | `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
+| `File size: path` | `Result(Integer, Error)` | Size in bytes, links followed; a directory is an `io_error` |
 | `File makeLink: newPath to: existingPath` | `Result(Nil, Error)` | Hard link: a second name for a file |
 | `File makeSymlink: linkPath to: target` | `Result(Nil, Error)` | Symbolic link holding `target` as given |
 | `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |

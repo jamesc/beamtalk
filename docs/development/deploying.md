@@ -518,6 +518,45 @@ for `release`, since a release is an artifact whose validity you can't
 otherwise state); the boot-time check above governs what the *artifact*
 runs on, which is a fact about the bytecode, not a policy choice.
 
+## Starting programs
+
+`Subprocess` and `ReactiveSubprocess` start programs through a helper,
+`beamtalk-exec`, and on Windows so does replacing a file. A release holds the
+helper of the platform it was built on, in
+`lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/`, so the target machine needs
+no Beamtalk. It comes before `BEAMTALK_EXEC_PORT_BIN` and `PATH`.
+`exec_helper` in `beamtalk-provenance.json` names the file. `beamtalk release`
+takes the one beside its own executable, whatever `BEAMTALK_EXEC_PORT_BIN` says.
+
+**A release that starts programs runs only on the platform it was built on, also
+with `--no-include-erts`.** The rest of such a release can run elsewhere, but
+starting a program there answers an error that names both platforms:
+
+```
+cannot start a program: the 'beamtalk-exec' in this release is for linux-x86_64, and this machine is linux-aarch64
+```
+
+Build the release on the target platform, or install Beamtalk there and put its
+`bin` directory on `PATH`. Alpine is a platform of its own (`linux-x86_64-musl`),
+because its C library is another one.
+
+`beamtalk release` warns when `beamtalk` and Erlang on the build machine are for
+different platforms: a `beamtalk` for ARM beside an Erlang for Intel on a Mac, or
+one built for musl beside an Erlang for glibc. With such an Erlang the release
+does not use its own helper, so it starts programs only where Beamtalk is
+installed. Build with an Erlang for `beamtalk`'s own platform.
+
+A Linux system whose glibc is older than the build machine's has the same
+platform name, but cannot run the helper: the error there is `beamtalk-exec
+exited before starting the process`. `PATH` and `BEAMTALK_EXEC_PORT_BIN` do not
+help then, since the release's own helper comes first. Build on a system that is
+as old as the target, or replace the file in the release with one that runs there.
+
+An upgrade that OTP's `release_handler` installs into a running node (Beamtalk
+makes no relup itself) unpacks a new version of `beamtalk_stdlib`, with its
+helper, beside the old one. Programs that run at that moment go on, and the next
+start uses the new helper.
+
 ## `--upgrade-from` as a deploy gate
 
 Moving a running release from Beamtalk 0.11 to 0.12? See

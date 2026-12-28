@@ -18,6 +18,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use beamtalk_desktop_broker::spawn::LAUNCHER_IN_RELEASE;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// Overrides launcher resolution entirely — points at a `bin/server` (or, on
@@ -29,18 +30,9 @@ use tauri::{AppHandle, Manager, Runtime};
 /// launcher bundled inside the signed app.
 pub const LAUNCHER_PATH_OVERRIDE_ENV: &str = "BEAMTALK_ATTACH_LAUNCHER";
 
-/// Where the bundled release's launcher lives, relative to the resource
-/// directory — `bin/server` on Unix (BT-2987), `bin\bt_attach.bat` on
-/// Windows (BT-2988): there is no Unix-style `bin/server` shell script in a
-/// Windows `mix release`, so the broker invokes the release's own generated
-/// entry point directly and sets every env var `bin/server` would have
-/// itself (see `beamtalk_desktop_broker::spawn`'s doc comment).
-#[cfg(unix)]
-const BUNDLED_LAUNCHER_RELATIVE_PATH: &str = "dist-liveview/bin/server";
-
-/// Windows counterpart of the Unix path above — see its doc comment.
-#[cfg(windows)]
-const BUNDLED_LAUNCHER_RELATIVE_PATH: &str = "dist-liveview/bin/bt_attach.bat";
+/// Where the bundled release lives, relative to the resource directory. Its
+/// launcher is the broker's [`LAUNCHER_IN_RELEASE`] for this platform.
+const BUNDLED_RELEASE: &str = "dist-liveview";
 
 /// Resolve the launcher path: [`LAUNCHER_PATH_OVERRIDE_ENV`] if set in a debug
 /// build, else the bundled resource path for the current platform.
@@ -67,8 +59,8 @@ fn resolve_launcher_path_with<R: Runtime>(
         return override_path;
     }
     app.path().resource_dir().map_or_else(
-        |_| PathBuf::from(BUNDLED_LAUNCHER_RELATIVE_PATH),
-        |dir| dir.join(BUNDLED_LAUNCHER_RELATIVE_PATH),
+        |_| PathBuf::from(BUNDLED_RELEASE).join(LAUNCHER_IN_RELEASE),
+        |dir| dir.join(BUNDLED_RELEASE).join(LAUNCHER_IN_RELEASE),
     )
 }
 

@@ -59,7 +59,8 @@ Session state (`beamtalk_repl_state`):
 
 - **Bindings.** A map from atom to value. `x := 42` adds or replaces `x`.
   There is no scoping inside a session.
-- **Eval counter.** Increments on every evaluation.
+- **Eval counter.** Increments on every evaluation. It numbers the listings of
+  `show-codegen`, not the modules of evaluations.
 - **Alias table.** Session-local type aliases (ADR 0108).
 - **Client metadata.** `kind`, `peer` and similar, fixed at creation.
 
@@ -75,10 +76,12 @@ process and any session that holds its reference can message it.
    expression, passing the session's bindings and known type aliases.
 3. The compiler runs the normal pipeline (parse, `analyse_full`, codegen; see
    [semantic-analysis.md](semantic-analysis.md)) and returns BEAM bytecode.
-4. The worker loads the bytecode as a fresh module named
-   `beamtalk_repl_eval_<N>`, with `N` from the eval counter
-   (`beamtalk_module_name:repl_eval_module/1`). One module per evaluation means
-   no name clashes.
+4. The worker loads the bytecode as a module named `beamtalk_repl_eval_<N>`.
+   The name comes from `beamtalk_eval_module_pool`, which all sessions and the
+   Inspector's `evaluate:` share: no two evaluations have the same name while
+   one of them runs. Names are used again after 10,000, so that the atoms stay
+   bounded. The moduledoc says in which order, and what happens to a block or a
+   process that still uses the old code.
 5. The module runs against the current bindings. It returns the value and the
    new bindings.
 6. The worker hands both back. The shell stores the bindings. The server

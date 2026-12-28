@@ -305,6 +305,24 @@ defmodule BtAttach.IdeConfigTest do
     end
   end
 
+  describe "agent/1 (BT-7277)" do
+    test "the environment, then the file, then nothing", %{tmp: tmp} do
+      on_exit(fn -> System.delete_env("BT_IDE_AGENT") end)
+      path = write!(tmp, ~s([agent]\nprovider = "claude"\n))
+      assert IdeConfig.agent(path) == "claude"
+      # The file keeps asking for no OIDC.
+      assert IdeConfig.load(path) == {:ok, nil}
+
+      System.put_env("BT_IDE_AGENT", "off")
+      assert IdeConfig.agent(path) == "off"
+      System.delete_env("BT_IDE_AGENT")
+
+      assert IdeConfig.agent(write!(tmp, "[agent]\n")) == nil
+      assert IdeConfig.agent(write!(tmp, "[agent]\nprovider = 1\n")) == nil
+      assert IdeConfig.agent(Path.join(tmp, "none.toml")) == nil
+    end
+  end
+
   describe "read_file/1 further error branches (BT-3311)" do
     test "an ide.toml parse error is reported with its line number", %{tmp: tmp} do
       path = write!(tmp, "[oidc\nissuer = \"https://idp\"\n")

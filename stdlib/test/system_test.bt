@@ -131,6 +131,27 @@ TestCase subclass: SystemTest
       ifTrue: [self assert: System maxOpenFiles > 0]
       ifFalse: [self assert: System maxOpenFiles equals: nil]
 
+  testProcessorCount =>
+    self assert: System processorCount class equals: Integer
+    self assert: System processorCount >= 1
+
+  testMemoryAndProcessCount =>
+    self assert: System memory class equals: Integer
+    self assert: System memory > 1000000
+    self assert: System processCount class equals: Integer
+    self assert: System processCount > 1
+
+  testFindExecutable =>
+    // `erl` runs this test, so it is in PATH on every system.
+    path := (System findExecutable: "erl") ifNil: [""]
+    self assert: (File isFile: path)
+    self assert: (File absolutePath: path) unwrap equals: path
+    self assert: (System findExecutable: path) equals: path
+    self assert: (System findExecutable: "bt-no-such-program") equals: nil
+    self assert: (System findExecutable: "") equals: nil
+    @expect type
+    self should: [System findExecutable: 42] raise: #type_error
+
   testUptimeIsADurationThatGrows =>
     first := System uptime
     self assert: first class equals: Duration

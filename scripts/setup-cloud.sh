@@ -24,6 +24,11 @@ set -euo pipefail
 #
 # Environment variables:
 #   MISE_VERSION    - mise version to install (default: v2026.6.3, matches Dockerfile)
+#   SKIP_RUST       - set to 1 to skip Rust and the cargo tools, and not to look for
+#                     them at the end: rustup installs for one user, so a server
+#                     installs the rest as root and Rust as the user who builds.
+#                     That user's run needs SKIP_ERLANG=1 SKIP_ELIXIR=1, so that it
+#                     leaves root's mise directory alone
 #   SKIP_RUST_TOOLS - set to 1 to skip cargo tool installation
 #   SKIP_ERLANG     - set to 1 to skip Erlang installation (mise erlang)
 #   SKIP_ELIXIR     - set to 1 to skip Elixir installation (mise elixir); implied
@@ -216,10 +221,20 @@ else
     info "Installing mise ${MISE_VERSION}..."
     _MISE_TMP="$(mktemp)"
     fetch https://mise.run "${_MISE_TMP}"
-    MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh "${_MISE_TMP}" < /dev/null
-    rm -f "${_MISE_TMP}"
+    # Install to a temporary place first: the installer itself doesn't use sudo.
+    _MISE_OUT="$(mktemp -d)"
+    MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH="${_MISE_OUT}/mise" sh "${_MISE_TMP}" < /dev/null
+    require_sudo
+    $SUDO install -m 755 "${_MISE_OUT}/mise" /usr/local/bin/mise
+    rm -rf "${_MISE_TMP:?}" "${_MISE_OUT:?}"
     MISE_BIN=/usr/local/bin/mise
     ok "mise installed"
+  fi
+
+  # mise runs without sudo, so its directory belongs to the user who runs this.
+  if ! mkdir -p "${MISE_DATA_DIR}" 2>/dev/null || [ ! -w "${MISE_DATA_DIR}" ]; then
+    require_sudo
+    $SUDO install -d -m 755 -o "$(id -u)" -g "$(id -g)" "${MISE_DATA_DIR}"
   fi
 
   # Record trust in mise's state dir too (belt-and-suspenders alongside
@@ -396,7 +411,10 @@ info "Installing system packages..."
 case "$OS_ID" in
   ubuntu|debian)
     PKGS=""
-    for pkg in git gettext-base curl wget jq htop strace socat netcat-openbsd lsof unzip shellcheck; do
+    # From build-essential on: what a bare base image lacks and the cloud's has, the C linker for
+    # Rust and what `just check-tools` asks for (BT-7273).
+    for pkg in git gettext-base curl wget jq htop strace socat netcat-openbsd lsof unzip shellcheck \
+      build-essential pkg-config xz-utils procps openssl python3 python3-yaml; do
       if ! dpkg -s "$pkg" &>/dev/null; then
         PKGS="$PKGS $pkg"
       fi
@@ -453,7 +471,10 @@ fi
 
 # --- Rust toolchain ---
 
-if have rustc; then
+if [ "${SKIP_RUST:-}" = "1" ]; then
+  SKIP_RUST_TOOLS=1
+  warn "Skipping Rust (SKIP_RUST=1)"
+elif have rustc; then
   ok "Rust already installed ($(rustc --version))"
 else
   info "Installing Rust..."
@@ -476,7 +497,7 @@ else
   # Pinned tool versions (BT-5087). scripts/ci/check-pins.py keeps the ones
   # that also appear in CI workflows / the devcontainer in step with them.
   BINSTALL_PIN="1.27.0"
-  NEXTEST_PIN="0.9.148"
+  NEXTEST_PIN="0.9.154"
 
   # cargo-binstall for fast binary installs: the installer script is fetched
   # from the pinned tag and told which release to download.
@@ -496,14 +517,24 @@ else
   # transient prebuilt-fetch failure turns into a hard build error (exit 70).
   # Install nextest from its official prebuilt CDN — no GitHub release API, no
   # compile — and keep it out of the binstall batch entirely.
+  # An older one is replaced: it may have a fault that the pin mends (BT-7272).
+  _NEXTEST_HAVE=""
   if have cargo-nextest; then
-    ok "cargo-nextest already installed"
+    _NEXTEST_HAVE="$(cargo-nextest nextest --version 2>/dev/null | awk 'NR == 1 { print $2 }')" || true
+  fi
+  if [ -n "${_NEXTEST_HAVE}" ] \
+    && [ "$(printf '%s\n' "${NEXTEST_PIN}" "${_NEXTEST_HAVE}" | sort -V | head -n 1)" = "${NEXTEST_PIN}" ]; then
+    ok "cargo-nextest ${_NEXTEST_HAVE} already installed"
   else
     info "Installing cargo-nextest (prebuilt from get.nexte.st)..."
     _CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
     mkdir -p "${_CARGO_BIN}"
     _NEXTEST_TMP="$(mktemp)"
-    fetch "https://get.nexte.st/${NEXTEST_PIN}/linux" "${_NEXTEST_TMP}"
+    case "$(uname -m)" in
+      aarch64 | arm64) _NEXTEST_PLATFORM="linux-arm" ;;
+      *) _NEXTEST_PLATFORM="linux" ;;
+    esac
+    fetch "https://get.nexte.st/${NEXTEST_PIN}/${_NEXTEST_PLATFORM}" "${_NEXTEST_TMP}"
     tar -xz -C "${_CARGO_BIN}" -f "${_NEXTEST_TMP}" cargo-nextest
     rm -f "${_NEXTEST_TMP}"
     ok "cargo-nextest installed"
@@ -529,11 +560,14 @@ else
     if cargo binstall -y --disable-strategies compile $MISSING_TOOLS; then
       ok "Cargo tools installed (binstall)"
     else
-      warn "binstall could not fetch prebuilt binaries — building from source (--locked)"
+      # One tool without a prebuilt binary (cargo-watch has none for ARM) fails
+      # the whole batch, so take the tools one by one and build only that one.
+      warn "binstall could not fetch all prebuilt binaries — building the missing ones from source (--locked)"
       for tool in $MISSING_TOOLS; do
-        cargo install --locked "${tool%@*}" --version "${tool#*@}"
+        cargo binstall -y --disable-strategies compile "$tool" \
+          || cargo install --locked "${tool%@*}" --version "${tool#*@}"
       done
-      ok "Cargo tools installed (source)"
+      ok "Cargo tools installed"
     fi
   fi
 fi
@@ -690,7 +724,9 @@ if have rustc; then
 else
   RUST_VER=""
 fi
-if [ -z "${RUST_VER}" ]; then
+if [ "${SKIP_RUST:-}" = "1" ]; then
+  warn "SKIP_RUST=1 — skipping verification of rustc, cargo and just"
+elif [ -z "${RUST_VER}" ]; then
   fail "rustc NOT FOUND"
   ERRORS=$((ERRORS + 1))
 elif [ -n "${PIN_RUST}" ] && [ "${RUST_VER}" != "${PIN_RUST}" ]; then
@@ -704,9 +740,13 @@ fi
 # .tool-versions nodejs pin isn't a guarantee here — asserting it would fail
 # spuriously on any LTS patch drift. mix tracks elixir, npm tracks node, cargo
 # tracks rustc.
-for cmd in cargo node npm gh just; do
+for cmd in node npm gh; do
   check_present "$cmd"
 done
+if [ "${SKIP_RUST:-}" != "1" ]; then
+  check_present cargo
+  check_present just
+fi
 [ -z "${PIN_ELIXIR}" ] || check_present mix
 
 echo ""

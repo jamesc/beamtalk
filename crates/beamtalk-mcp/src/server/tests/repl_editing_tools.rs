@@ -16,6 +16,7 @@ async fn save_method_success_default_message() {
             selector: "#increment".to_string(),
             body: "self value: self value + 1".to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .unwrap();
@@ -32,6 +33,7 @@ async fn save_method_rejects_invalid_selector() {
             selector: "bad selector".to_string(),
             body: "1".to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .expect_err("selector with a space should be rejected");
@@ -47,6 +49,7 @@ async fn save_method_error() {
             selector: "increment".to_string(),
             body: "bogus".to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .unwrap();
@@ -71,6 +74,7 @@ async fn save_method_interrupted_after_commit_says_the_edit_landed() {
             selector: "increment".to_string(),
             body: "1".to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .unwrap();
@@ -108,6 +112,7 @@ async fn save_method_dispatches_the_save_method_op_with_structured_params() {
             selector: "#at:put:".to_string(),
             body: body.to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .unwrap();
@@ -137,10 +142,115 @@ async fn save_method_with_class_side_sends_side_class() {
             selector: "ofSize:".to_string(),
             body: "ofSize: n => n".to_string(),
             side: Some(MethodSide::Class),
+            base_version: None,
         }))
         .await
         .unwrap();
     assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+}
+
+fn save_increment(base_version: Option<&str>) -> Parameters<SaveMethodParams> {
+    Parameters(SaveMethodParams {
+        class: "Counter".to_string(),
+        selector: "increment".to_string(),
+        body: "increment => 1".to_string(),
+        side: None,
+        base_version: base_version.map(str::to_string),
+    })
+}
+
+#[tokio::test]
+async fn read_method_answers_the_source_and_its_version() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "browse-method-source",
+            "class": "Counter",
+            "side": "class",
+            "selector": "at:put:",
+        }),
+        serde_json::json!({"value": {"source": "class at: k put: v => v", "version": "abc"}}),
+    ))
+    .await;
+    let result = mcp
+        .read_method(Parameters(ReadMethodParams {
+            class: "Counter".to_string(),
+            selector: "#at:put:".to_string(),
+            side: Some(MethodSide::Class),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        call_text(&result),
+        "class at: k put: v => v\n\nVersion: abc"
+    );
+}
+
+#[tokio::test]
+async fn read_method_without_source_says_why_and_answers_the_version_of_a_new_method() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {"source": null, "version": "none"}
+    })))
+    .await;
+    let result = mcp
+        .read_method(Parameters(ReadMethodParams {
+            class: "Counter".to_string(),
+            selector: "fresh".to_string(),
+            side: None,
+        }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(text.contains("no source for fresh of its own"), "{text}");
+    assert!(text.ends_with("Version: none"), "{text}");
+}
+
+#[tokio::test]
+async fn save_method_sends_the_base_version_and_answers_the_new_one() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "save-method",
+            "class": "Counter",
+            "selector": "increment",
+            "source": "increment => 1",
+            "author": "mcp:save_method",
+            "author_kind": "agent",
+            "base_version": "abc"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "version": "def", "replaced": "abc"}}),
+    ))
+    .await;
+    let result = mcp.save_method(save_increment(Some("abc"))).await.unwrap();
+    assert_eq!(call_text(&result), "Counter\nVersion: def");
+}
+
+#[tokio::test]
+async fn save_method_without_a_base_version_says_when_it_replaced_a_method() {
+    for (replaced, noted) in [("abc", true), ("none", false)] {
+        let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+            "value": {"class": "Counter", "version": "def", "replaced": replaced}
+        })))
+        .await;
+        let result = mcp.save_method(save_increment(None)).await.unwrap();
+        let text = call_text(&result);
+        assert_eq!(text.contains("without checking"), noted, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn save_method_refused_as_stale_says_what_to_do() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "status": ["done", "error"],
+        "error": "Counter>>increment has changed since this edit was started",
+        "error_kind": "stale_edit"
+    })))
+    .await;
+    let result = mcp.save_method(save_increment(Some("old"))).await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+    let text = call_text(&result);
+    assert!(
+        text.contains("has changed") && text.contains("read_method"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -157,17 +267,34 @@ fn method_side_deserializes_lowercase_and_defaults_to_instance() {
     assert_eq!(p.side.unwrap_or_default(), MethodSide::Instance);
 }
 
-#[test]
-fn try_method_expr_on_class_side_targets_the_metaclass() {
-    assert_eq!(
-        crate::server::tools::editing::try_method_expr(
-            "Counter",
-            "answer",
-            "42",
-            MethodSide::Class
-        ),
-        "Counter class tryCompile: #answer source: \"42\""
-    );
+/// BT-7274: the tools that used to evaluate a message send their own operation,
+/// with the names and the body as params.
+#[tokio::test]
+async fn try_method_on_the_class_side_sends_try_method() {
+    let body = "\"he said {x}\" \\ ^1";
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "try-method",
+            "class": "Counter",
+            "selector": "answer",
+            "source": body,
+            "side": "class",
+            "author": "mcp:try_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": "Counter class"}),
+    ))
+    .await;
+    let result = mcp
+        .try_method(Parameters(TryMethodParams {
+            class: "Counter".to_string(),
+            selector: "#answer".to_string(),
+            body: body.to_string(),
+            side: Some(MethodSide::Class),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(call_text(&result), "Counter class");
 }
 
 #[tokio::test]
@@ -211,6 +338,7 @@ async fn save_method_reports_changelog_warnings() {
             selector: "inc".to_string(),
             body: "1".to_string(),
             side: None,
+            base_version: None,
         }))
         .await
         .unwrap();
@@ -1114,6 +1242,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "describe",
         "list_packages",
         "package_classes",
+        "read_method",
         "save_method",
         "try_method",
         "save_class",

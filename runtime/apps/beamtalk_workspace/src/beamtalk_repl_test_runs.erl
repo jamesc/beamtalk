@@ -173,12 +173,13 @@ run_id(_) ->
 run_stoppable(RunId, Work) ->
     Parent = self(),
     Tag = make_ref(),
+    Run = beamtalk_refactor_support:keep_save_mark(Work),
     {Pid, MRef} = spawn_monitor(fun() ->
         %% Watched before anything else (see the moduledoc).
         ok = watch_requester(Parent),
         ok = beamtalk_local_pg:join(run_group(RunId), self()),
         case beamtalk_repl_test_stops:is_stopped(RunId) of
-            false -> Parent ! {Tag, Work()};
+            false -> Parent ! {Tag, Run()};
             true -> exit(stopped)
         end
     end),

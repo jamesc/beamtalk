@@ -24,6 +24,7 @@
 //! | `HOME`, `USERPROFILE` | the user's home (empty = unset) | `HOME`, then `USERPROFILE`, then the OS home directory |
 //! | `BEAMTALK_WORKSPACE` | named session directory for `beamtalk_dir` | over the shell-PPID session |
 //! | `BEAMTALK_REPL_PORT` | REPL port | `--port` flag, then this, then `0` |
+//! | `BEAMTALK_IDE_DIR` | folder of a built IDE for `beamtalk ide` | `--ide-dir` flag, then this |
 //! | `BEAMTALK_NODE_NAME` | REPL node name | `--node` flag, then this |
 //! | `NO_COLOR`, `TERM=dumb` | disable colour | `--no-color` flag, then these, then tty detection |
 //! | `BEAMTALK_PROPERTY_SEED` | base seed of the property tests, `N` or `random` (ADR 0163) | `--property-seed` flag, then this, then `0` |

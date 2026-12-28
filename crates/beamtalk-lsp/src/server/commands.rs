@@ -221,10 +221,7 @@ fn flush_request(
 /// ADR 0082 Phase 3: map a `workspace/executeCommand` invocation
 /// to the Beamtalk expression that compiles to the same effect on the live
 /// workspace. Delegates the actual expression construction to
-/// `beamtalk_core::tool_expr`, the same shared builders `beamtalk-mcp`'s
-/// typed tools call — a single implementation both surfaces call into (see
-/// `beamtalk_core::tool_expr`'s module docs and unit tests for the enforcing
-/// conformance suite).
+/// `beamtalk_core::tool_expr`.
 ///
 /// Returns the expression string on success or a human-readable parameter
 /// error on failure (which the LSP layer surfaces as `invalid_params`).

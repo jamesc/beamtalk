@@ -444,8 +444,8 @@ A Beamtalk error reads as an uncaught one does (`beamtalk_error:format/1`): its
 message and, on a line of its own, its hint, which is often where the reason is
 (BT-7238). Every raw Erlang error
 `beamtalk_exception_handler:wrap_raw/1` can classify reads the same way. Only the shapes
-`wrap_raw/1` has no message for stay here: `badfun`, `undef`, and any other
-term, which print as themselves.
+`wrap_raw/1` has no message for stay here: `badfun` (unless it is a block of an old
+evaluation, BT-7286), `undef`, and any other term, which print as themselves.
 """.
 -spec decode_beam_error(term()) -> binary().
 decode_beam_error({error, Map}) when is_map(Map) ->
@@ -460,8 +460,13 @@ decode_beam_error(#{class := 'Exception', error := #beamtalk_error{} = Error}) -
     beamtalk_error:format_safe(Error);
 decode_beam_error(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
     beamtalk_error:format_safe(Error);
-decode_beam_error({badfun, Term}) ->
-    <<(beamtalk_primitive:print_string(Term))/binary, " is not a function">>;
+decode_beam_error({badfun, Term} = Reason) ->
+    case is_function(Term) andalso beamtalk_exception_handler:expired_block(Term) of
+        {ok, _, _} ->
+            decode_beam_error(beamtalk_exception_handler:wrap_raw(Reason));
+        _ ->
+            <<(beamtalk_primitive:print_string(Term))/binary, " is not a function">>
+    end;
 decode_beam_error(undef) ->
     <<"undefined function">>;
 decode_beam_error(Reason) ->
@@ -1124,6 +1129,10 @@ run_test_method_limited(
     PropertyOptions = property_options(),
     Relay = beamtalk_test_report:start_test(ClassName, MethodName),
     Start = erlang:monotonic_time(millisecond),
+    %% ADR 0169: a run that may not save makes no edit that may.
+    RunBody = beamtalk_refactor_support:keep_save_mark(fun() ->
+        run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)
+    end),
     %% The test process starts its own watcher before any user code, so there
     %% is no gap in which a killed caller leaves the test running (BT-5189).
     {Pid, MonRef} = spawn_monitor(fun() ->
@@ -1135,7 +1144,7 @@ run_test_method_limited(
         %% its progress, and the reference that names this run.
         put(?PD_PROPERTY_CTX, {Parent, ResultRef}),
         put(?PD_PROPERTY_OPTIONS, PropertyOptions),
-        Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
+        Parent ! {ResultRef, RunBody()}
     end),
     Wait = #{
         ref => ResultRef,
@@ -1811,7 +1820,7 @@ process does not reach the one that asked for the run.
 """.
 -spec spawn_test_execution(atom(), list(), atom(), atom(), map(), {pid(), term()}) -> pid().
 spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) ->
-    spawn(fun() ->
+    Run = beamtalk_refactor_support:keep_save_mark(fun() ->
         try
             %% FlatMethods holds only the class's own instance methods; add the
             %% inherited ones (BT-3768).
@@ -1846,7 +1855,8 @@ spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) -
                 ),
                 gen_server:reply(From, {error, Error})
         end
-    end).
+    end),
+    spawn(Run).
 
 %%====================================================================
 %% Properties (ADR 0163 decision 2): forAll:check: and friends

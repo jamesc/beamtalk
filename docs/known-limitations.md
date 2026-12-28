@@ -62,6 +62,12 @@ cls class           // => Counter class  // metaclass object
 
 A send to a class is answered from the class's table row. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 
+### A Block of an Old REPL Input Stops Working in the End
+
+The code of every input of a workspace (REPL, MCP `evaluate`, the IDE, an Inspector's `evaluate:`) is a module of its own. The VM can't tell whether a variable, an actor or a `Timer` still holds a block of it, and module names can't be made without end. So the workspace keeps 10,000 of them, for all its sessions together. After that it replaces the oldest one. Inputs without a block are replaced first, so what counts for a block is only how many inputs with blocks came after it.
+
+A block kept for longer than about 10,000 such inputs then raises "this block comes from an old evaluation, whose code is no longer loaded". Evaluate the block again. To keep it for good, put its code in a method of a class. A running evaluation, or a process that it forked and that still runs the block, is never stopped for this.
+
 ### `new:` to an `Object` Class That Defines None
 
 When no class in the chain of an `Object` class defines `new:`, `cls new: #{}` through a variable still answers an instance. Any other argument is refused. If the class has a compiled `class new` of its own that answers something without fields (an array, say), `#{}` is refused too. Don't rely on the instance: send `new`, or define `class new:`.
