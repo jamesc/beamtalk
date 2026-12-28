@@ -264,7 +264,8 @@ descendant_targets(ClassName, ReloadedNames) ->
 %%
 %% BT-3538 (ADR 0123 §4 row 5): instances left suspended (`instances_suspended`)
 %% or still busy at the deadline (`instances_busy`, BT-6766), or not upgraded for want
-%% of processes (`instances_not_upgraded`, BT-6961), are published as
+%% of processes (`instances_not_upgraded`, BT-6961), or waiting for a message whose
+%% method is gone (`instances_waiting`, BT-7317), are published as
 %% reload findings synchronously, right here — not deferred through
 %% `beamtalk_workspace_shape_recheck_worker`'s async queue like the
 %% field/version findings (`maybe_trigger_shape_recheck_for_class/1`) are,
@@ -287,20 +288,29 @@ hot_reload_instances(Targets) ->
      || {Module, _ClassName, Pids} <- Targets
     ]),
     lists:foreach(
-        fun({{Module, ClassName, _Pids}, {ok, Upgraded, Failures}}) ->
+        fun({{Module, ClassName, Pids}, {ok, Upgraded, Failures}}) ->
             %% BT-5110: only pids really left suspended; a timed-out change may
             %% still resume its actor, and an exhausted retry left it running.
             Suspended = beamtalk_runtime_api:failures_left_suspended(Failures),
+            Waiting = beamtalk_runtime_api:waiting_without_method(ClassName, Pids),
             publish_instance_findings(Module, ClassName, #{
                 migrated => Upgraded,
                 suspended => Suspended,
                 busy => beamtalk_runtime_api:failures_still_busy(Failures),
-                not_upgraded => beamtalk_runtime_api:failures_not_upgraded(Failures)
+                not_upgraded => beamtalk_runtime_api:failures_not_upgraded(Failures),
+                waiting => Waiting
             }),
-            case beamtalk_shape_diff:not_an_actor_text(atom_to_binary(ClassName), Suspended) of
-                none -> ok;
-                Text -> beamtalk_refactor_support:note_warnings([Text])
-            end
+            %% The findings only reach a client that listens for them. These two also go
+            %% into the answer of the reload.
+            Name = atom_to_binary(ClassName),
+            beamtalk_refactor_support:note_warnings([
+                Text
+             || Text <- [
+                    beamtalk_shape_diff:not_an_actor_text(Name, Suspended),
+                    beamtalk_shape_diff:waiting_text(Name, Waiting)
+                ],
+                Text =/= none
+            ])
         end,
         lists:zip(Targets, Results)
     ).
@@ -318,12 +328,17 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
             ok;
         {ok, ClassName} ->
             publish_instance_findings(ModuleName, ClassName, #{
-                migrated => 0, suspended => [{Pid, Failure}], busy => [], not_upgraded => []
+                migrated => 0,
+                suspended => [{Pid, Failure}],
+                busy => [],
+                not_upgraded => [],
+                waiting => []
             })
     end.
 
 %% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5),
-%% `instances_busy` (BT-6766) and `instances_not_upgraded` (BT-6961) findings for `ClassName` through the existing
+%% `instances_busy` (BT-6766), `instances_not_upgraded` (BT-6961) and
+%% `instances_waiting` (BT-7317) findings for `ClassName` through the existing
 %% reload-findings channel. Reads the just-installed `ToVersion` directly off `ModuleName`'s own meta
 %% (cheap, already-loaded local call) rather than the shape store, since
 %% this runs for descendants too, which the shape store never primes/captures
@@ -333,7 +348,7 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
 %% path, never a gate on the reload having already succeeded.
 -spec publish_instance_findings(atom(), atom(), beamtalk_shape_diff:migration_outcome()) -> ok.
 publish_instance_findings(_ModuleName, _ClassName, #{
-    suspended := [], busy := [], not_upgraded := []
+    suspended := [], busy := [], not_upgraded := [], waiting := []
 }) ->
     ok;
 publish_instance_findings(ModuleName, ClassName, Outcome) ->

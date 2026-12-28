@@ -48,7 +48,8 @@ EVERY `MessageSend` / `Cascade` send (selector, line, receiver kind).
 Called via `(Erlang beamtalk_method_source_scan) allSendsIn: source`. Each compiler-side
 send map `#{selector := Bin, line := Line, recv := Recv}` is converted to a
 3-TUPLE `{Selector, Line, Recv}` where `Selector` is the selector atom and
-`Recv` is `self`, `super`, `erlang_ffi`, or `other`. `binary_to_atom/2` (not
+`Recv` is `self`, `self_after` (for the message in `(self after: ms) look`),
+`super`, `erlang_ffi`, or `other`. `binary_to_atom/2` (not
 `binary_to_existing_atom`) is used because a send may reference a selector atom
 that does not yet exist anywhere in the loaded image — that is precisely the
 typo case the caller is hunting for. Returning 3-tuples lets BT code read the

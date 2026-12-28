@@ -28,7 +28,14 @@ shape values; `beamtalk_workspace_shape_store:capture/1` is the usual
 caller.
 """.
 
--export([diff/2, field_name/1, reload_findings/4, instance_findings/3, not_an_actor_text/2]).
+-export([
+    diff/2,
+    field_name/1,
+    reload_findings/4,
+    instance_findings/3,
+    not_an_actor_text/2,
+    waiting_text/2
+]).
 
 -export_type([
     shape/0,
@@ -111,15 +118,18 @@ caller.
 %% which were left suspended (state intact) by a failing migration hook, which had
 %% not finished at the reload's deadline (BT-6766), and which the reload did not touch
 %% because the node had no room for its workers (BT-6961), each with its reason.
+%% And which wait for a message they sent themselves later (ADR 0172) whose method the
+%% class no longer has, each with those selectors.
 -type migration_outcome() :: #{
     migrated := non_neg_integer(),
     suspended := [{pid(), term()}],
     busy := [{pid(), term()}],
-    not_upgraded := [{pid(), term()}]
+    not_upgraded := [{pid(), term()}],
+    waiting := [{pid(), [atom(), ...]}]
 }.
 
-%% The five ADR 0123 §4 "Tooling" table rows, plus `instances_busy` (BT-6766) and
-%% `instances_not_upgraded` (BT-6961),
+%% The five ADR 0123 §4 "Tooling" table rows, plus `instances_busy` (BT-6766),
+%% `instances_not_upgraded` (BT-6961) and `instances_waiting` (BT-7317),
 %% one atom each — never a free-text
 %% classification, so a consuming surface can switch on `kind` without string
 %% matching `message`.
@@ -130,7 +140,8 @@ caller.
     | version_decreased
     | instances_suspended
     | instances_busy
-    | instances_not_upgraded.
+    | instances_not_upgraded
+    | instances_waiting.
 
 -type reload_finding_severity() :: hint | warning | error.
 
@@ -280,12 +291,15 @@ this is always evaluated, never gated on `reload_findings/4`'s
   each is upgraded once it is free.
 - `instances_not_upgraded` (BT-6961), an **error**: the node had no room for the
   reload's processes. The instances are left as they were, with their old state.
+- `instances_waiting` (BT-7317), a **warning**: a message that these sent
+  themselves later, `(self after: ms) look`, has no method any more.
 """.
 -spec instance_findings(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 instance_findings(ClassNameBin, ToVersion, Outcome) ->
     suspended_finding(ClassNameBin, ToVersion, Outcome) ++
         busy_finding(ClassNameBin, ToVersion, Outcome) ++
-        not_upgraded_finding(ClassNameBin, ToVersion, Outcome).
+        not_upgraded_finding(ClassNameBin, ToVersion, Outcome) ++
+        waiting_finding(ClassNameBin, ToVersion, Outcome).
 
 -spec busy_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 busy_finding(_ClassNameBin, _ToVersion, #{busy := []}) ->
@@ -339,6 +353,44 @@ not_upgraded_finding(ClassNameBin, ToVersion, #{migrated := Migrated, not_upgrad
             suspended => undefined,
             pids => [Pid || {Pid, _Reason} <- Left],
             message => Message
+        }
+    ].
+
+-doc """
+What to tell the user about instances that wait for a message whose method `Class` no longer has;
+`none` when there are none.
+""".
+-spec waiting_text(binary(), [{pid(), [atom(), ...]}]) -> binary() | none.
+waiting_text(_Class, []) ->
+    none;
+waiting_text(Class, Waiting) ->
+    Selectors = lists:usort(lists:append([Missing || {_Pid, Missing} <- Waiting])),
+    beamtalk_error:format_text(
+        "~B instance(s) of ~ts wait for a message that the class has no method for any more: "
+        "~ts. When it comes, it is logged as an error and does nothing",
+        [
+            length(Waiting),
+            Class,
+            lists:join(", ", [["`", atom_to_binary(Selector), "`"] || Selector <- Selectors])
+        ]
+    ).
+
+-spec waiting_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
+waiting_finding(_ClassNameBin, _ToVersion, #{waiting := []}) ->
+    [];
+waiting_finding(ClassNameBin, ToVersion, #{migrated := Migrated, waiting := Waiting}) ->
+    [
+        #{
+            class => ClassNameBin,
+            kind => instances_waiting,
+            severity => warning,
+            fields => [],
+            from_version => undefined,
+            to_version => ToVersion,
+            migrated => Migrated,
+            suspended => undefined,
+            pids => [Pid || {Pid, _Missing} <- Waiting],
+            message => waiting_text(ClassNameBin, Waiting)
         }
     ].
 

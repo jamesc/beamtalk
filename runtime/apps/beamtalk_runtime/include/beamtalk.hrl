@@ -213,6 +213,9 @@
 %% Shared with `beamtalk_actor_redaction`, which redacts the arguments of a
 %% secret selector's entry in a crash report.
 -define(BT_WAITS_KEY, '$bt_waits').
+%% How often each selector is in that table, `Selector => Count`: what another
+%% process may read, without copying an argument.
+-define(BT_WAITED_SELECTORS_KEY, '$bt_waited_selectors').
 -define(BT_LATER_TAG, '$bt_later').
 
 %% @doc What a view, a log or a printed text shows in place of a secret

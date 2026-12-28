@@ -50,6 +50,21 @@ the_table_is_gone_when_nothing_waits_test() ->
     true = beamtalk_actor_waits:cancel(Second),
     ?assertEqual(undefined, get(?BT_WAITS_KEY)).
 
+%% What another process may read: the selectors, and no argument.
+the_selectors_are_kept_apart_test() ->
+    Selectors = fun() -> beamtalk_actor_waits:selectors(get()) end,
+    ?assertEqual([], Selectors()),
+    {First, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Second, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Third, _} = beamtalk_actor_waits:later(60000, add, []),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(First),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(Second),
+    ?assertEqual([add], Selectors()),
+    true = beamtalk_actor_waits:cancel(Third),
+    ?assertEqual([], Selectors()).
+
 other_messages_pass_test() ->
     [
         ?assertEqual(pass, beamtalk_actor_waits:intercept(Message, state(), 'Watch'))

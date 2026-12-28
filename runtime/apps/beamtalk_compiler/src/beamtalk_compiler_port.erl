@@ -1137,7 +1137,7 @@ handle_uses_outside_classes_response(Other) ->
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare
 selector-token span(s) within `Source' (ADR 0114) — the narrow
-rewrite counterpart to `find_selector_send_spans/4' for the definition site
+rewrite counterpart to `find_selector_send_spans/5' for the definition site
 itself: a `'rename-method'' ChangeLog entry's `sites[0]' must be a narrow
 selector-token splice, never the whole method body, or a rewrite would
 corrupt the method's own parameter names/logic. See

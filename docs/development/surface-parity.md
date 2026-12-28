@@ -901,6 +901,16 @@ message at the same span. No operation is surface-specific.
 - Not reported: a call made in a class method or a `Value` (they run in the caller,
   which may be a `Server`), through a variable or `perform:`, or in a `native:` actor.
 
+### `raw-message-unseen` diagnostic (ADR 0172)
+
+A raw message to an actor that never sees one, by the rule of
+`pending-call-unanswered`: `anActor pid send: x` when the class of `anActor` is known;
+in an instance method of such an actor, `Timer send:to:after:` / `send:to:every:` with
+`self`, and `anActor monitor`. Computed in `beamtalk-core` semantic analysis
+(`validators/raw_message_validators.rs`), so every surface that reports semantic
+diagnostics reports it. Category `RawMessageUnseen`; no `@expect` category of its own.
+A `Server` with a `handleInfo:` is not reported: there these are the way to go.
+
 ### `narrowing-cast` diagnostic (BT-4719)
 
 A local annotation narrower than its right-hand side (`n :: Integer := opts at: #max`)

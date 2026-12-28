@@ -165,8 +165,13 @@ fn rename_among_several_classes_that_define_it() {
 
 #[test]
 fn a_cast_of_the_form_offers_to_remove_the_bang() {
-    let source = "Actor subclass: Watch\n  look => 1\n  \
-        start => [(self after: 5) look!. (self after: 5) look. self look!]\n";
+    let body = "start => [(self after: 5) look!. (self after: 5) look. self look!]\n";
+    let class = "Actor subclass: Watch\n  look => 1\n";
+    check_bang_removed(&format!("{class}  {body}"));
+    check_bang_removed(&format!("{class}\nWatch >> {body}"));
+}
+
+fn check_bang_removed(source: &str) {
     let mut service = SimpleLanguageService::new();
     let file = Utf8PathBuf::from("bang.bt");
     service.update_file(file.clone(), source.to_string());

@@ -24,7 +24,7 @@ use crate::actor_send_forms::{
     AFTER_SELECTOR, can_be_sent_later, delay_of_self_after, takes_a_message_name,
 };
 use crate::ast::{Expression, Literal, MethodDefinition, Module};
-use crate::ast_walker::walk_expression;
+use crate::ast_walker::{instance_methods, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span};
 
@@ -35,18 +35,7 @@ pub(crate) fn check_later_sends(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let class_methods = module.classes.iter().flat_map(|class| {
-        class
-            .methods
-            .iter()
-            .map(|method| (class.name.name.as_str(), method))
-    });
-    let standalone_methods = module
-        .method_definitions
-        .iter()
-        .filter(|def| !def.is_class_method)
-        .map(|def| (def.class_name.name.as_str(), &def.method));
-    for (class_name, method) in class_methods.chain(standalone_methods) {
+    for (class_name, method) in instance_methods(module) {
         if hierarchy.is_actor_subclass(class_name) {
             check_method(method, diagnostics);
         }

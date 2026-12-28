@@ -1577,7 +1577,7 @@ on. The inverse of `recv_to_recv_kind/1`: the index stores `self_recv` /
 `super_recv` (to avoid clashing with the bare `self` atom), but
 `SystemNavigation` compares against `#self` / `#super` / `#erlang_ffi` —
 exactly what `beamtalk_method_source_scan:allSendsIn/1` returns — so the
-index and the scanner feed identical atoms.
+index and the scanner feed the same atoms. Only the scanner also has `self_after`.
 """.
 -spec recv_kind_to_bt(self_recv | super_recv | erlang_ffi | other) -> bt_recv_kind().
 recv_kind_to_bt(self_recv) -> self;

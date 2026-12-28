@@ -732,6 +732,10 @@ diagnostic_categories! {
     /// `@expect` category of its own (a `handleInfo:` is the fix); `@expect
     /// all` still covers it.
     PendingCallUnanswered, config: Some("pending-call-unanswered"), expect: None;
+    /// A raw message to an actor that never sees it (ADR 0172 § 6): `anActor pid
+    /// send:`, or in the actor itself `Timer send:to:after:` to `self` and
+    /// `monitor`. No `@expect` category of its own; `@expect all` covers it.
+    RawMessageUnseen, config: Some("raw-message-unseen"), expect: None;
     /// A local annotation narrower than its right-hand side, such as
     /// `n :: Integer := opts at: #max` (BT-4719): nothing checks the claim at
     /// runtime, so it is an unchecked cast. Opt-in: dropped unless the

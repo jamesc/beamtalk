@@ -39,7 +39,7 @@ dictionary (`sys:get_status/1`, `process_info/2`) shows them.
 -include("beamtalk.hrl").
 
 -export([later/3, cancel/1, is_waiting/1]).
--export([selectors/1]).
+-export([selectors/1, without_method/2]).
 -export([arrived/2, intercept/3, arriving/0]).
 
 %% Set while the method of such a message runs.
@@ -50,16 +50,39 @@ dictionary (`sys:get_status/1`, `process_info/2`) shows them.
 -export_type([table/0]).
 
 -doc """
-The selectors of the messages to come, sorted, from another process's dictionary.
+The selectors of the messages to come, sorted and each once, from another process's dictionary.
 """.
 -spec selectors([term()]) -> [atom()].
 selectors(ProcDict) ->
-    case lists:keyfind(?BT_WAITS_KEY, 1, ProcDict) of
-        {_, Table} when is_map(Table) ->
-            lists:sort([Selector || {Selector, _Args} <- maps:values(Table)]);
-        _ ->
-            []
+    case lists:keyfind(?BT_WAITED_SELECTORS_KEY, 1, ProcDict) of
+        {_, Counts} -> selectors_of(Counts);
+        false -> []
     end.
+
+-doc """
+The actors of `Pids`, all of class `ClassName`, that wait for a message which the
+class has no method for, each with those selectors. For a reload that removed the
+method: the message will only be logged. Reads one entry of each actor's
+dictionary, and asks no actor.
+""".
+-spec without_method(beamtalk_object_class:class_name(), [pid()]) -> [{pid(), [atom(), ...]}].
+without_method(ClassName, Pids) ->
+    [
+        {Pid, Missing}
+     || Pid <- Pids,
+        {{dictionary, _}, Counts} <- [
+            erlang:process_info(Pid, {dictionary, ?BT_WAITED_SELECTORS_KEY})
+        ],
+        (Missing = [
+            Selector
+         || Selector <- selectors_of(Counts),
+            not beamtalk_dispatch:responds_to(Selector, ClassName)
+        ]) =/= []
+    ].
+
+-spec selectors_of(#{atom() => pos_integer()} | undefined) -> [atom()].
+selectors_of(undefined) -> [];
+selectors_of(Counts) -> lists:sort(maps:keys(Counts)).
 
 -doc """
 Send `Selector` with `Args` to the calling actor in `Ms` milliseconds. Answers
@@ -71,6 +94,7 @@ later(Ms, Selector, Args) ->
     Ref = make_ref(),
     TRef = erlang:send_after(Ms, self(), {?BT_LATER_TAG, Ref, Selector}),
     _ = put(?BT_WAITS_KEY, (table())#{Ref => {Selector, Args}}),
+    _ = put(?BT_WAITED_SELECTORS_KEY, maps:update_with(Selector, fun(N) -> N + 1 end, 1, waited())),
     {Ref, TRef}.
 
 -doc """
@@ -134,9 +158,16 @@ take(Ref) ->
     case maps:take(Ref, table()) of
         {Entry, Rest} when map_size(Rest) =:= 0 ->
             _ = erase(?BT_WAITS_KEY),
+            _ = erase(?BT_WAITED_SELECTORS_KEY),
             Entry;
-        {Entry, Rest} ->
+        {{Selector, _Args} = Entry, Rest} ->
             _ = put(?BT_WAITS_KEY, Rest),
+            Counts =
+                case waited() of
+                    #{Selector := 1} = Counts0 -> maps:remove(Selector, Counts0);
+                    #{Selector := N} = Counts0 -> Counts0#{Selector := N - 1}
+                end,
+            _ = put(?BT_WAITED_SELECTORS_KEY, Counts),
             Entry;
         error ->
             none
@@ -147,4 +178,11 @@ table() ->
     case get(?BT_WAITS_KEY) of
         undefined -> #{};
         Table -> Table
+    end.
+
+-spec waited() -> #{atom() => pos_integer()}.
+waited() ->
+    case get(?BT_WAITED_SELECTORS_KEY) of
+        undefined -> #{};
+        Counts -> Counts
     end.

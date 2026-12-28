@@ -7765,6 +7765,12 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
+An actor may wait for a message that it sent itself with `(self after: ms) look`
+(ADR 0172). If the reload removes `look` from the class, the message will only be
+logged as an error when it comes. The reload says so at once, in an `instances_waiting`
+finding with `warning` severity that names the selectors; `pids` are the actors that wait.
+The answer of the reload shows it as a warning too, so you see it in the REPL.
+
 If the node is at its process limit, a reload may not be able to start the processes
 that upgrade the instances. It then upgrades none of them, suspends none, and reports
 them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
@@ -11398,6 +11404,9 @@ test during which it was logged. The message belongs to the test that started th
 actor, also when tests run in parallel. A cast that arrives after the test has
 ended is too late to be seen, so send the actor an ordinary message after it: its
 answer shows that the cast has arrived.
+
+An actor that `setUpOnce` starts belongs to the class and not to one test. A cast
+that it has no method for is in the log, and fails no test.
 
 A test that does it on purpose names the selector first:
 

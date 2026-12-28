@@ -38,6 +38,8 @@ TestCase subclass: ServerHandleInfoTest
     actor := PlainActorForInfoTest spawn
     actor increment
     self assert: actor getCount equals: 1
+    // On purpose: the compiler warns that the actor never sees it (ADR 0172).
+    @expect all
     actor pid send: #tick
     self assert: actor getCount equals: 1
     actor stop

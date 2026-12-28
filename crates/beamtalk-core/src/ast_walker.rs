@@ -59,8 +59,8 @@
 //! what it adds into source order.
 
 use crate::ast::{
-    BinarySegment, CascadeMessage, Expression, ExpressionStatement, MessageSelector, Module,
-    Pattern, StringSegment, TypeAnnotation,
+    BinarySegment, CascadeMessage, Expression, ExpressionStatement, MessageSelector,
+    MethodDefinition, Module, Pattern, StringSegment, TypeAnnotation,
 };
 use crate::source_analysis::Span;
 
@@ -758,6 +758,25 @@ pub enum SendSite {
     /// A cascade's second or later message, which the AST stores as a bare
     /// selector and arguments; it never appears as a node of its own.
     CascadeLater,
+}
+
+/// Every instance method in `module` with the name of its class: those declared in
+/// a class body and standalone `Foo >> bar => ...` definitions.
+pub fn instance_methods(module: &Module) -> impl Iterator<Item = (&str, &MethodDefinition)> {
+    let class_methods = module.classes.iter().flat_map(|class| {
+        class
+            .methods
+            .iter()
+            .map(|method| (class.name.name.as_str(), method))
+    });
+    let standalone_methods = module
+        .method_definitions
+        .iter()
+        .filter(|def| !def.is_class_method)
+        .map(|def| (def.class_name.name.as_str(), &def.method));
+    class_methods
+        .chain(standalone_methods)
+        .filter(|(_, method)| !method.is_class_method)
 }
 
 /// One message send, with the receiver it is actually sent to: for a cascade
