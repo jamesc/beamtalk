@@ -36,7 +36,8 @@ use super::startup_report;
 
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::protocol::ProtocolClient;
-use beamtalk_repl_protocol::RequestBuilder;
+use crate::commands::slow_start::SlowStart;
+use beamtalk_repl_protocol::{RequestBuilder, handshake};
 use miette::{Context, IntoDiagnostic, Result, miette};
 
 /// Delay between port file read attempts in milliseconds.
@@ -412,7 +413,8 @@ pub fn start_detached_node(
     // {workspace_dir}/pid immediately on startup. This avoids flaky sysinfo process-list scanning
     // which can miss newly-forked -detached processes on loaded CI runners (the double-fork in
     // Erlang's daemon mode means the final process PID is not predictable from the outside).
-    let pid = discover_pid(paths, workspace_id)?;
+    let mut slow = SlowStart::new();
+    let pid = discover_pid(paths, workspace_id, &mut slow)?;
     // Recorded on every platform `proc_start_time` supports (Linux, macOS,
     // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
     let start_time = read_proc_start_time(pid);
@@ -435,7 +437,9 @@ pub fn start_detached_node(
         starting.clone(),
         &cookie,
         startup_log_enabled.then_some(startup_log_path.as_path()),
+        &mut slow,
     )
+    .map_err(|err| end_unusable_node(env, paths, workspace_id, &starting, &cookie, err))
     .inspect_err(|err| record_unfinished_node(paths, workspace_id, &starting, err))?;
 
     // Save node info
@@ -472,14 +476,17 @@ fn wait_for_node_ready(
     mut node_info: NodeInfo,
     cookie: &str,
     log_path: Option<&std::path::Path>,
+    slow: &mut SlowStart,
 ) -> Result<NodeInfo> {
     let pid = node_info.pid;
+    let log_hint = log_path.map(|path| format!("its log: {}", path.display()));
     // The REPL port opens before the application starts, so a healthy port
     // does not mean the start succeeded: wait for the node to say how it went.
     startup_report::wait_for_boot(
         &workspace_dir(paths, workspace_id)?,
         Duration::from_secs(PORT_DISCOVERY_BUDGET_SECS),
         || is_process_alive(pid),
+        || slow.waiting_for("the node to start its applications", log_hint.as_deref()),
     )?;
 
     // Read actual port from port file (written by beamtalk_repl_server after binding).
@@ -503,6 +510,7 @@ fn wait_for_node_ready(
                      The node likely crashed during OTP application startup.{detail}"
                 ));
             }
+            slow.waiting_for("the node to report its port", None);
             std::thread::sleep(Duration::from_millis(PORT_DISCOVERY_DELAY_MS));
         }
         if let Some(port_nonce) = discovered {
@@ -527,17 +535,50 @@ fn wait_for_node_ready(
     node_info.nonce = nonce;
 
     // Wait for WebSocket health endpoint to be fully ready before returning.
-    wait_for_tcp_ready(
-        paths,
-        workspace_id,
-        node_info.connect_host(),
-        actual_port,
-        pid,
-        cookie,
-        log_path,
-    )?;
+    wait_for_tcp_ready(paths, workspace_id, &node_info, cookie, log_path, slow)?;
 
     Ok(node_info)
+}
+
+/// The started node is of another version, so it refuses this command, now and later.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("{0}")]
+struct OtherVersion(String);
+
+/// End the node of a start that failed with [`OtherVersion`], and say so; any
+/// other error is passed back. The versions are compared before a node is started
+/// ([`crate::commands::runtime_version`]), so this is for a runtime that does not
+/// say its version or changed since, or for another protocol.
+fn end_unusable_node(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    starting: &NodeInfo,
+    cookie: &str,
+    error: miette::Report,
+) -> miette::Report {
+    let OtherVersion(versions) = match error.downcast::<OtherVersion>() {
+        Ok(other_version) => other_version,
+        Err(error) => return error,
+    };
+    let remedy = crate::commands::runtime_version::remedy(env);
+    let pid = starting.pid;
+    let mut node_info = starting.clone();
+    if let Ok(Some((port, nonce))) = read_port_file(paths, workspace_id) {
+        (node_info.port, node_info.nonce) = (port, nonce);
+    }
+    let ended = super::shutdown::end_started_node(paths, workspace_id, &node_info, cookie)
+        .and_then(|()| super::storage::cleanup_stale_node_info(paths, workspace_id));
+    match ended {
+        Ok(()) => miette!(
+            "{versions}\nThe node that was started (PID {pid}) can't be used, so it was stopped \
+             again.\n{remedy}"
+        ),
+        Err(e) => miette!(
+            "{versions}\nThe node that was started (PID {pid}) can't be used, but it could not be \
+             stopped: {e}\nTo stop it: `beamtalk workspace stop --force {workspace_id}`\n{remedy}"
+        ),
+    }
 }
 
 /// How long a node that reported a failed start may take to exit before it
@@ -586,8 +627,9 @@ fn record_unfinished_node(
 }
 
 /// The PID the node wrote to its PID file, waiting for it to appear.
-fn discover_pid(paths: &BeamtalkPaths, workspace_id: &str) -> Result<u32> {
+fn discover_pid(paths: &BeamtalkPaths, workspace_id: &str, slow: &mut SlowStart) -> Result<u32> {
     for attempt in 0..PID_DISCOVERY_MAX_RETRIES {
+        slow.waiting_for("Erlang to start the node", None);
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(PID_DISCOVERY_RETRY_DELAY_MS));
         } else {
@@ -619,6 +661,8 @@ fn discover_pid(paths: &BeamtalkPaths, workspace_id: &str) -> Result<u32> {
 ///    exponential backoff (200 ms → 2 s) for transient failures (brief cowboy
 ///    restart, WS handler not yet registered, scheduler jitter).
 ///
+/// A node of another version ends the wait at once ([`OtherVersion`]).
+///
 /// Phase 1 checks `is_process_alive` every `LIVENESS_CHECK_INTERVAL` attempts.
 /// Phase 2 checks after every attempt; the delay between attempts grows via
 /// `ws_health_delay_ms` (exponential backoff).
@@ -630,12 +674,12 @@ fn discover_pid(paths: &BeamtalkPaths, workspace_id: &str) -> Result<u32> {
 fn wait_for_tcp_ready(
     paths: &BeamtalkPaths,
     workspace_id: &str,
-    host: &str,
-    port: u16,
-    pid: u32,
+    node_info: &NodeInfo,
     cookie: &str,
     log_path: Option<&std::path::Path>,
+    slow: &mut SlowStart,
 ) -> Result<()> {
+    let (host, port, pid) = (node_info.connect_host(), node_info.port, node_info.pid);
     let log_suffix = log_path
         .map(|p| format!(" Check {} for startup logs.", p.display()))
         .unwrap_or_default();
@@ -660,6 +704,7 @@ fn wait_for_tcp_ready(
                      {port} became ready. The node crashed during startup.{log_suffix}"
                 ));
             }
+            slow.waiting_for("the node to accept connections", None);
             std::thread::sleep(Duration::from_millis(READINESS_PROBE_DELAY_MS));
         }
         false
@@ -705,7 +750,13 @@ fn wait_for_tcp_ready(
                 Ok(_) => return Ok(()),
                 Err(e) => last_ws_err = Some(format!("health request failed: {e}")),
             },
-            Err(e) => last_ws_err = Some(format!("WebSocket connect/auth failed: {e}")),
+            Err(e) => {
+                let error = e.to_string();
+                if let Some(versions) = handshake::version_mismatch(&error) {
+                    return Err(miette::Report::new(OtherVersion(versions.to_string())));
+                }
+                last_ws_err = Some(format!("WebSocket connect/auth failed: {error}"));
+            }
         }
         // Check after the first attempt so we don't mask a quick crash with a
         // misleading "port accepting" error variant.
@@ -717,6 +768,7 @@ fn wait_for_tcp_ready(
                 read_startup_log_content(paths, workspace_id).unwrap_or_default()
             ));
         }
+        slow.waiting_for("the node to answer", last_ws_err.as_deref());
         std::thread::sleep(Duration::from_millis(ws_health_delay_ms(attempt)));
     }
 
@@ -1477,15 +1529,42 @@ mod tests {
             ));
         });
 
+        wait_for(paths, port)
+            .expect("wait_for_tcp_ready should succeed against a healthy fake server");
+    }
+
+    fn wait_for(paths: &BeamtalkPaths, port: u16) -> Result<()> {
+        let node_info = NodeInfo {
+            node_name: "wait-ready-test@localhost".to_string(),
+            port,
+            pid: std::process::id(),
+            start_time: None,
+            nonce: None,
+            bind_addr: None,
+        };
+        let slow = &mut SlowStart::new();
         wait_for_tcp_ready(
             paths,
             "wait-ready-test",
-            "127.0.0.1",
-            port,
-            std::process::id(),
+            &node_info,
             "test-cookie",
             None,
+            slow,
         )
-        .expect("wait_for_tcp_ready should succeed against a healthy fake server");
+    }
+
+    /// BT-7352: a node of another version was asked 60 times, over a minute.
+    #[test]
+    fn wait_for_tcp_ready_ends_at_the_first_version_mismatch() {
+        use crate::commands::test_support::{OTHER_VERSION, spawn_counting_auth_error_server};
+
+        let home = crate::commands::test_support::TestHome::new();
+        let (port, refused) = spawn_counting_auth_error_server(OTHER_VERSION);
+        let error = wait_for(home.paths(), port).expect_err("the node is of another version");
+        assert!(error.is::<OtherVersion>(), "{error}");
+        let error = error.to_string();
+        assert!(error.contains("0.0.0-stale"), "{error}");
+        assert!(!error.contains("workspace stop"), "{error}");
+        assert_eq!(refused.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
