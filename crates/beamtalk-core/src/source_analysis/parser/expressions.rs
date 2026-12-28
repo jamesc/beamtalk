@@ -978,7 +978,11 @@ impl Parser {
         }
 
         // Error - expected a message
-        self.error("Expected message selector in cascade");
+        if self.is_at_end() {
+            self.report_missing_at_end("a message");
+        } else {
+            self.error("Expected message selector in cascade");
+        }
         CascadeMessage::new(
             MessageSelector::Unary("error".into()),
             Vec::new(),
@@ -1373,11 +1377,7 @@ impl Parser {
         // member of the class is not that operand, and stays to be parsed
         // (BT-7098).
         if self.map_key_at != Some(self.current) && self.is_at_next_member_line() {
-            let span = self.tokens[self.current.saturating_sub(1)].span();
-            let message: EcoString =
-                "Unexpected end of method: expected expression after this".into();
-            self.diagnostics
-                .push(Diagnostic::error(message.clone(), span));
+            let (message, span) = self.report_missing_at_end("a value");
             return Expression::Error { message, span };
         }
         match self.current_kind() {
@@ -1459,6 +1459,11 @@ impl Parser {
             TokenKind::Error(_) => {
                 let token = self.advance();
                 let (message, span) = self.report_unexpected_token(token, "expression");
+                Expression::Error { message, span }
+            }
+
+            TokenKind::Eof => {
+                let (message, span) = self.report_missing_at_end("a value");
                 Expression::Error { message, span }
             }
 
@@ -2296,7 +2301,14 @@ impl Parser {
     /// `ExpectDirective` that would silently suppress every diagnostic on
     /// the next expression.
     fn parse_expect_directive(&mut self) -> Expression {
-        let in_operand_position = self.operand_at == Some(self.current);
+        // An arm of `match:` may start with one, and so may a method body.
+        let in_operand_position = self.waiting.as_ref().is_some_and(|(at, kind)| {
+            *at == self.current
+                && !matches!(
+                    kind,
+                    TokenKind::Arrow | TokenKind::GtGt | TokenKind::FatArrow
+                )
+        });
         let start_token = self.advance(); // consume AtExpect
         let (categories, reason, span, error_message) = self.parse_expect_tail(start_token.span());
         // A directive has no value (codegen emits nothing for it), so it must

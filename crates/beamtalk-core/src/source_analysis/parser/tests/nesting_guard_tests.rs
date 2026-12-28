@@ -503,7 +503,7 @@ fn different_errors_at_one_span_are_all_kept() {
     let (diagnostics, _) = parse_on_small_stack("x := [:a | a foo: (".to_string());
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert!(
-        messages.iter().any(|m| m.contains("expected expression")),
+        messages.iter().any(|m| m.contains("`(` needs a value after it")),
         "{messages:?}"
     );
     assert!(messages.iter().any(|m| m.contains("')'")), "{messages:?}");

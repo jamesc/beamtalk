@@ -164,6 +164,43 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".entry .value", text: "Collection")
   end
 
+  test "help is documentation, and a String keeps its lines but is copied as it is written", %{
+    conn: conn
+  } do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", ":help Package classes:")
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Package >> classes:")
+    |> assert_has(".entry:nth-child(1) .doc pre", text: "-> List(Symbol)")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Examples")
+    |> refute_has(".cm-lintRange-error")
+    |> type("#work-cm .cm-content", ~S("say ""a""\nb"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> evaluate(
+      """
+      new Promise((resolve) => {
+        const look = () => {
+          const text = document.querySelector(".string-lines")
+          if (!text) return setTimeout(look, 50)
+          const range = document.createRange()
+          range.selectNodeContents(text)
+          getSelection().removeAllRanges()
+          getSelection().addRange(range)
+          const clipboardData = new DataTransfer()
+          text.dispatchEvent(
+            new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+          )
+          resolve([text.textContent, clipboardData.getData("text/plain")])
+        }
+        look()
+      })
+      """,
+      fn found -> assert found == [~s("say ""a""\nb"), ~S("say ""a""\nb")] end
+    )
+  end
+
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do
     conn
     |> visit("/next")

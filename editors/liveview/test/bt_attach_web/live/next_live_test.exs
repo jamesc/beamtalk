@@ -1681,6 +1681,96 @@ defmodule BtAttachWeb.NextLiveTest do
       refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
     end
 
+    @help """
+    == Counter >> increment ==
+    [sealed]
+      increment -> Integer
+
+    Add *one*.
+
+    @see Counter
+
+    ## Examples
+    ```beamtalk
+    Counter spawn increment
+    ```\
+    """
+
+    test "help is shown as documentation, however it is asked for", %{conn: conn} do
+      asked = "Beamtalk help: Counter selector: #increment"
+      Stub.put_eval_result({:ok, {:beamtalk_string, @help}, "", []})
+      view = open(conn, "/next")
+      run_code(view, ":help Counter increment")
+      run_code(view, asked)
+
+      # The command is listed as it was typed.
+      assert has_element?(view, ".entry:nth-child(1) .ran", ":help Counter increment")
+
+      for n <- 1..2 do
+        entry = ".entry:nth-child(#{n}) .doc"
+        assert has_element?(view, "#{entry} h4", "Counter >> increment")
+        assert has_element?(view, "#{entry} pre", "increment -> Integer")
+        assert has_element?(view, "#{entry} em", "one")
+        assert has_element?(view, "#{entry} h4", "Examples")
+        assert has_element?(view, "#{entry} .try")
+        assert has_element?(view, ~s|#{entry} a[href="/next/code/Counter"]|)
+      end
+
+      refute has_element?(view, ".entry .value")
+      assert Enum.filter(Stub.calls(), &match?({:eval, _}, &1)) == [eval: asked, eval: asked]
+    end
+
+    test "a command that is not for this panel says so, and none is wrong while it is typed", %{
+      conn: conn
+    } do
+      view = open(conn, "/next")
+      run_code(view, ":help")
+      assert has_element?(view, ".entry:nth-child(1) .out", ":help Counter")
+      run_code(view, ":sync")
+      assert has_element?(view, ".entry:nth-child(2) .bad", "only `:help` is")
+      refute Enum.any?(Stub.calls(), &match?({:eval, _}, &1))
+
+      render_hook(view, "diagnostics", %{"code" => ":help Counter"})
+      assert_reply(view, %{"diagnostics" => []})
+      refute Enum.any?(Stub.calls(), &match?({:diagnostics, _}, &1))
+    end
+
+    test "a String with several lines is shown with them, folded when it is long", %{conn: conn} do
+      long = Enum.map_join(1..40, "\n", &"line #{&1}")
+      written = &{:ok, {:beamtalk_string, &1}, "", []}
+
+      Stub.put_eval_results(%{
+        "short" => written.("a\nb \\n c"),
+        "long" => written.(long),
+        "one" => written.("no lines")
+      })
+
+      view = open(conn, "/next")
+      for code <- ~w(short long one), do: run_code(view, code)
+
+      lines = fn n ->
+        view
+        |> element(".entry:nth-child(#{n}) .string-lines")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+      end
+
+      # As the value is written without a workspace. A backslash of the text is still one.
+      assert lines.(1) == ~s({:beamtalk_string, "a\nb \\\\n c"})
+      refute has_element?(view, ".entry:nth-child(1) .more")
+      assert has_element?(view, ".entry:nth-child(3) .value", ~s("no lines"))
+      refute has_element?(view, ".entry:nth-child(3) .string-lines")
+
+      # All of it is in the page, for a copy.
+      assert lines.(2) == ~s({:beamtalk_string, "#{long}"})
+      assert has_element?(view, ".entry:nth-child(2) .short")
+      more = element(view, ".entry:nth-child(2) .more", "Show all 40 lines")
+      render_click(more)
+      refute has_element?(view, ".entry:nth-child(2) .short")
+      assert has_element?(view, ~s|.more[aria-expanded="true"]|, "Show less")
+    end
+
     test "a result that has a name leads to its page", %{conn: conn} do
       Stub.put_bindings([{"n", 5}])
       view = open(conn, "/next")

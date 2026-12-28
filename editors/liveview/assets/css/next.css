@@ -148,6 +148,13 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .entry .ran .note { padding: 0; }
 .given { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
 .entry .link { display: inline; min-height: 0; }
+.entry .folding .given { max-height: none; }
+/* Every line of a String begins where its first one does, after the arrow. */
+.entry .given.lined { padding-left: calc(8px + 2ch); text-indent: -2ch; }
+.entry .folding .doc { padding: 0 8px; }
+.entry .doc pre.doc-code { background: var(--bg); }
+.folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.entry .more { padding: 2px 8px; }
 /* Most runs are over before this would show. */
 .entry .now { animation: later .4s step-end; }
 @keyframes later { from { visibility: hidden; } }

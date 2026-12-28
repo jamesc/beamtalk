@@ -86,13 +86,17 @@ export function paint(root) {
   for (const [cls, set] of sets) CSS.highlights.set("bt-" + cls, set)
 }
 
-// The code a selection covers, line by line, as the file has it. The browser's
+// What a copy of the selection gives, or null for the browser's own. For code, that
+// is the code it covers, line by line, as the file has it. The browser's
 // own copy adds a line for every element and turns an empty line into two.
 export function copied(selection) {
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
   const range = selection.getRangeAt(0)
   const common = range.commonAncestorContainer
-  const block = (common.nodeType === 1 ? common : common.parentElement)?.closest(".bt-code")
+  const inside = common.nodeType === 1 ? common : common.parentElement
+  // A String that is shown with its lines (`next/workspace.ex`): as Beamtalk prints it.
+  if (inside?.closest(".string-lines")) return selection.toString().replaceAll("\n", "\\n")
+  const block = inside?.closest(".bt-code")
   if (!block) return null
 
   const lines = []

@@ -345,7 +345,8 @@ pub enum HelpRequest {
 /// The class side is the metaclass receiver `Counter class` (a unary send binds
 /// tighter than the keyword `help:`, so the keyword takes it whole). This is
 /// the one parser: the `beamtalk` binary and the `tests/repl_protocol.rs`
-/// harness both call it.
+/// harness both call it. The IDE's Workspace panel has it in Elixir
+/// (`BtAttach.HelpText`), tested with the same `help_command_cases.json`.
 #[must_use]
 pub fn help_request_for(args: &str) -> HelpRequest {
     let tokens: Vec<&str> = args.split_whitespace().collect();
@@ -742,41 +743,25 @@ mod tests {
 
     #[test]
     fn help_request_covers_every_listed_form() {
-        let ev = |a: &str| match help_request_for(a) {
-            HelpRequest::Eval(e) => e,
-            other @ HelpRequest::Erlang { .. } => panic!("expected Eval, got {other:?}"),
-        };
-        assert_eq!(ev("Counter"), "Beamtalk help: Counter");
+        // The IDE's Workspace panel reads the same cases (BT-7357).
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/help_command_cases.json"))
+                .unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let args = case["args"].as_str().unwrap();
+            let text = |key: &str| case[key].as_str().map(str::to_string);
+            let expected = match text("expression") {
+                Some(expression) => HelpRequest::Eval(expression),
+                None => HelpRequest::Erlang {
+                    module: text("module").unwrap(),
+                    function: text("function"),
+                },
+            };
+            assert_eq!(help_request_for(args), expected, "{args}");
+        }
         assert_eq!(
-            print_via_transcript(&ev("Counter")),
+            print_via_transcript("Beamtalk help: Counter"),
             "Transcript show: (Beamtalk help: Counter). nil"
-        );
-        assert_eq!(
-            ev("Counter increment"),
-            "Beamtalk help: Counter selector: #increment"
-        );
-        assert_eq!(ev("Counter class"), "Beamtalk help: Counter class");
-        assert_eq!(
-            ev("Counter class spawn"),
-            "Beamtalk help: Counter class selector: #spawn"
-        );
-        assert_eq!(
-            ev("Counter class at:put:"),
-            "Beamtalk help: Counter class selector: #at:put:"
-        );
-        assert_eq!(
-            help_request_for("Erlang lists"),
-            HelpRequest::Erlang {
-                module: "lists".into(),
-                function: None
-            }
-        );
-        assert_eq!(
-            help_request_for("Erlang lists reverse"),
-            HelpRequest::Erlang {
-                module: "lists".into(),
-                function: Some("reverse".into())
-            }
         );
     }
 }
