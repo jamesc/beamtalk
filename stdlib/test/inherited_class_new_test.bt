@@ -41,7 +41,7 @@ TestCase subclass: InheritedClassNewTest
     received := AtomicCounter new: #inheritedClassNewAnnouncer
     a when: TestEvent do: [:e | received incrementBy: e payload]
     a announce: (TestEvent payload: 7)
-    Wait until: [received value >= 7]
+    self waitUntil: [received value >= 7]
     self assert: received value equals: 7
     received delete
 

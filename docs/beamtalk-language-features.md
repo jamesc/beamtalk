@@ -11259,6 +11259,20 @@ TestCase subclass: DatabaseTest
 - If `setUpOnce` raises an error, all tests in the class fail with a clear message.
 - Per-test `setUp`/`tearDown` still run for each test, providing both shared and per-test state.
 
+#### Waiting for a Condition — waitUntil:
+
+`self waitUntil: [condition]` runs the block every few milliseconds until it answers `true`, for up to 20 seconds; `self waitUntil: [condition] timeout: limit` takes the limit in milliseconds or as a `Duration`. When the limit is reached the test fails, saying how long it waited. An error raised by the block fails the test at once, as itself. Where there is a reply or an exit to wait for, wait for that instead: call the actor, or monitor it.
+
+```beamtalk
+TestCase subclass: WaitingTest
+
+  testTimerFires =>
+    fired := AtomicCounter new: #waitingTestFired
+    Timer after: 10 do: [fired increment]
+    self waitUntil: [fired value =:= 1]
+    fired delete
+```
+
 #### Property Tests — Generated Cases
 
 A property test states a law and lets the runner look for a value that breaks it ([ADR 0163](ADR/0163-property-based-testing-in-bunit.md)). `self forAll: anArbitrary check: [:value | ...]` runs the block on generated values, 100 by default, and fails with the smallest value it can find. An `Arbitrary` is built with the class-side constructors of `Arbitrary` and can be tried in the REPL with `sample:seed:` (the same seed always gives the same values):

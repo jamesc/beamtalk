@@ -287,6 +287,54 @@ Value subclass: TestCase
   should: block :: Block raise: errorKind :: Symbol -> Nil =>
     (Erlang beamtalk_test_case) should: block raise: errorKind
 
+  // === Waiting ===
+
+  /// Wait until `condition` answers `true`, for up to 20 seconds.
+  ///
+  /// `condition` runs again every few milliseconds, so it should be quick and
+  /// change nothing. When the limit is reached, the test fails at the line of
+  /// this call, or names only the test method when the call is its last
+  /// statement. An error raised by `condition` fails the test at once, as itself.
+  ///
+  /// Where there is a reply or an exit to wait for, wait for that instead: call
+  /// the actor, or monitor it. Use this for a change that nothing announces.
+  ///
+  /// The limit is far above what a busy machine needs, so only a hang reaches
+  /// it, and below the 30 seconds a test may take (`testTimeouts`), so that the
+  /// failure names the wait.
+  ///
+  /// ## Examples
+  /// In a test the receiver is `self`: `self waitUntil: [store isLoaded]`.
+  /// ```beamtalk
+  /// fired := AtomicCounter new: #waitUntilExample
+  /// Timer after: 10 do: [fired increment]
+  /// TestCase new waitUntil: [fired value =:= 1]   // => nil
+  /// ```
+  waitUntil: condition :: Block(Boolean) -> Nil =>
+    self waitUntil: condition timeout: 20000
+    nil
+
+  /// Like `waitUntil:`, with a limit in milliseconds, or a Duration.
+  ///
+  /// `condition` runs at least once, also with a limit of 0.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// TestCase new waitUntil: [3 > 2] timeout: 500   // => nil
+  /// TestCase new waitUntil: [2 > 3] timeout: 20    // => ERROR: Gave up waiting after
+  /// ```
+  waitUntil: condition :: Block(Boolean) timeout: ms :: Integer | Duration -> Nil =>
+    limit :: Integer := (Erlang beamtalk_duration) to_timeout: ms
+    start := Time monotonic: #millisecond
+    [condition value] whileFalse: [
+      waited := (Time monotonic: #millisecond) - start
+      waited >= limit ifTrue: [
+        self fail: "Gave up waiting after {waited} ms (limit {limit} ms): the condition did not become true"
+      ]
+      Timer sleep: 5
+    ]
+    nil
+
   // === Failing and skipping ===
 
   /// Fail the test immediately with the given `message`.
@@ -295,7 +343,7 @@ Value subclass: TestCase
   /// ```beamtalk
   /// self fail: "This branch should not be reached"
   /// ```
-  fail: message :: String -> Nil => (Erlang beamtalk_test_case) fail: message
+  fail: message :: String -> Never => (Erlang beamtalk_test_case) fail: message
 
   /// Skip the current test with a reason.
   ///
@@ -308,13 +356,14 @@ Value subclass: TestCase
   ///   System osFamily =:= "unix" ifFalse: [self skip: "Unix only"]
   ///   // ... test body
   /// ```
-  skip: reason :: String -> Nil => (Erlang beamtalk_test_case) skipTest: reason
+  skip: reason :: String -> Never =>
+    (Erlang beamtalk_test_case) skipTest: reason
 
   /// Skip the current test with no reason.
   ///
   /// Equivalent to `self skip: ""`. The test is counted as skipped, not
   /// failed. Like `skip:`, it ends the test immediately; nothing after it runs.
-  skip -> Nil => self skip: ""
+  skip -> Never => self skip: ""
 
   // === Properties (ADR 0163) ===
 

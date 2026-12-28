@@ -76,7 +76,7 @@ TestCase subclass: SupervisedActorAwaitedStartTest
   testUnnamedChildContinuationMayCallParent =>
     sup := Bt4033UnnamedCallerSup spawn
     child :: Bt3992ParentCaller := (sup which: Bt3992ParentCaller) unwrap
-    Wait until: [child parentCount notNil]
+    self waitUntil: [child parentCount notNil]
     self assert: child parentCount equals: 1
     sup stop
 
