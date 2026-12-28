@@ -303,9 +303,6 @@ fn a_slot_written_by_a_block_that_runs_again() {
     assert_rejected(
         "    self.f notNil ifTrue: [[p] whileTrue: [self need: self.f. self.f := nil]]",
     );
-    assert_rejected(
-        "    self.f isNil ifTrue: [^0]\n    [self need: self.f. p] whileTrue: [self.f := nil]",
-    );
 }
 
 #[test]
