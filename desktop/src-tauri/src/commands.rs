@@ -34,11 +34,16 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 use beamtalk_desktop_broker::monitor::{self, Monitor};
 use beamtalk_desktop_broker::readiness::{self, ProbeTimeouts, ReadinessState};
-use beamtalk_desktop_broker::spawn::LaunchConfig;
+use beamtalk_desktop_broker::spawn::{LaunchConfig, page_url};
 use beamtalk_desktop_broker::{cli_ops, discovery, reap};
 use beamtalk_desktop_shell::attach::{AttachDecision, AttachedFront, window_label};
 
@@ -47,6 +52,7 @@ use crate::dto::{
     WorkspaceView,
 };
 use crate::state::{AppState, StopsInFlight};
+use crate::{links, menu};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -296,36 +302,7 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, port, "opening workspace window");
 
     let label = window_label(workspace_id);
-    // `localhost`, not `127.0.0.1`: the front's zero-config endpoint config
-    // (`editors/liveview/config/runtime.exs`, the `PHX_HOST` unset case)
-    // advertises `url: [host: "localhost", ...]` and — since it never sets
-    // `check_origin` itself, Phoenix's own default (`true`, checked against
-    // that configured host) applies — rejects any WebSocket/LiveView
-    // upgrade whose `Origin` header doesn't match it. Opening the window at
-    // `127.0.0.1` sent an `Origin: http://127.0.0.1:<port>` that endpoint
-    // always rejected ("Could not check origin for Phoenix.Socket
-    // transport"), leaving the LiveView page stuck on its own pre-connected
-    // render ("Connecting to workspace…") forever — the readiness probe
-    // above only checks a plain HTTP GET, which carries no `Origin` header
-    // and was never affected. `localhost` resolves to the same loopback
-    // address this window was always restricted to (`BT_ATTACH_BIND_IP`
-    // above), so this changes nothing about which interfaces are reachable.
-    let url = format!("http://localhost:{port}/")
-        .parse::<tauri::Url>()
-        .map_err(|e| format!("invalid front URL: {e}"))?;
-    let window = match WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(url))
-        .title(format!("Beamtalk — {workspace_id}"))
-        // The workspace window is a full IDE (editor, REPL, transcript,
-        // inspector panes) — Tauri's own unset-size default (a plain
-        // 800x600) is cramped for that on anything but a small laptop
-        // display. 1400x900 is a roomy-but-not-presumptuous starting size;
-        // `resizable` isn't set `false` anywhere, so this is just the
-        // initial size, not a cap.
-        .inner_size(1400.0, 900.0)
-        .min_inner_size(720.0, 480.0)
-        .center()
-        .build()
-    {
+    let window = match open_window(app, &label, workspace_id, port) {
         Ok(window) => window,
         Err(err) => {
             tracing::error!(workspace_id, %err, "failed to open workspace window");
@@ -333,7 +310,7 @@ fn attach_and_open_window(
             // it — kill it rather than leaking a live, untracked, cookie-
             // bearing process for the rest of this session.
             kill_and_untrack(state, workspace_id, port);
-            return Err(err.to_string());
+            return Err(err);
         }
     };
 
@@ -390,6 +367,47 @@ fn attach_and_open_window(
     spawn_monitor(app.clone(), workspace_id.to_string(), port, generation);
 
     Ok(AttachOutcome::Opened)
+}
+
+/// Open the window `label` on the page of the front at `port`.
+///
+/// It is as large and where it was when it was last open
+/// (`tauri_plugin_window_state`, by label); the size here is for the first
+/// time. The page stays in the window, every other address opens in the
+/// person's browser ([`crate::links`]).
+fn open_window(
+    app: &AppHandle,
+    label: &str,
+    workspace_id: &str,
+    port: u16,
+) -> Result<WebviewWindow, String> {
+    let page: tauri::Url = page_url(port)
+        .parse()
+        .map_err(|e| format!("invalid front URL: {e}"))?;
+    let home = page.clone();
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
+        .title(window_title(&discovery::workspace_name(workspace_id)))
+        // Roomy for an IDE, where Tauri's own default is 800x600.
+        .inner_size(1400.0, 900.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .initialization_script(include_str!("workspace_window.js"))
+        .on_navigation(move |to| links::stays_or_opens_outside(&home, to))
+        .on_new_window(|to, _| {
+            links::open_outside(&to);
+            NewWindowResponse::Deny
+        })
+        .on_page_load(|window, load| {
+            menu::page_shown(window.app_handle(), window.label(), load.url().path());
+        })
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The title of a workspace's window. The project comes first: it is what tells
+/// two windows apart in the Dock's menu, the Window menu or a task bar.
+fn window_title(name: &str) -> String {
+    format!("{name} — Beamtalk")
 }
 
 /// How long a front gets to shut down after `SIGTERM` before it is force-killed
@@ -564,8 +582,30 @@ pub fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
 /// IPC command dispatch, which `#[tauri::command]`-wrapped `quit` is not
 /// otherwise callable outside of.
 pub fn quit_app<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+    remember_windows(app);
     quit_cleanup(app, state);
     app.exit(0);
+}
+
+/// Every window opens as large and where it was when it was last open. Not
+/// whether it was visible: a window must never come back hidden.
+pub const REMEMBERED: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
+
+/// Write down the size and place of the windows. Before they are closed: the
+/// plugin does it when the app exits, but asks each window once more and
+/// writes nothing if one that is gone doesn't answer.
+///
+/// On the main thread, where the plugin handles a window that is moved: both
+/// hold its lock, and from another thread each could wait for the other.
+pub fn remember_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = handle.save_window_state(REMEMBERED) {
+            tracing::debug!(error = %e, "the size and place of the windows were not saved");
+        }
+    });
 }
 
 /// The testable part of [`quit_app`]: everything up to, but not including,
@@ -839,7 +879,7 @@ fn reflect_connection_state(
     tracing::info!(workspace_id, ?connection_state, "connection state changed");
     let label = window_label(workspace_id);
     if let Some(window) = app.get_webview_window(&label) {
-        let base_title = format!("Beamtalk — {workspace_id}");
+        let base_title = window_title(&discovery::workspace_name(workspace_id));
         let title = match connection_state {
             monitor::ConnectionState::Connected(_) => base_title,
             monitor::ConnectionState::Disconnected(_) => {

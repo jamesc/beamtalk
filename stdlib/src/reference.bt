@@ -56,12 +56,17 @@ sealed typed Object subclass: Reference
 
   // === Monitoring & Hashing ===
 
-  /// Cancel a monitor associated with this reference.
+  /// Stop watching the actor that this reference is about.
+  ///
+  /// For a reference from `Actor>>watch:then:` this is final: the message does
+  /// not come any more, also if the actor has ended already.
   ///
   /// If this reference was returned by `Actor>>monitor`, calling `demonitor`
   /// prevents future `DOWN` messages from being delivered. Note that a `DOWN`
   /// message already in the caller's mailbox is not removed — use
   /// `Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.
+  ///
+  /// Only the process that watches can stop it; in any other one this raises.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `actor` is a placeholder receiver, not bound in the example -->

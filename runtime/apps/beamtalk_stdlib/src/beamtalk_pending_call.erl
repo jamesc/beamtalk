@@ -71,16 +71,15 @@ request(Selector, _Actor, _Args, Method) when not is_atom(Selector) ->
 request(_Selector, _Actor, Args, Method) when not is_list(Args) ->
     beamtalk_error:raise_type_error('PendingCall', Method, <<"The arguments must be a List">>);
 request(Selector, Actor, Args, Method) ->
-    case beamtalk_message_dispatch:classify_receiver(Actor) of
-        {actor, Ref, Class} ->
+    case beamtalk_actor_send:receiver_process(Actor) of
+        {ok, Receiver, Class, Name} ->
             check_selector(Actor, Selector, Args, Method),
-            {Receiver, Name} = resolve(Ref),
             Receiver =:= self() andalso raise_to_self(Selector, Method),
             send_request(Receiver, Name, Class, Selector, Args);
-        {dead, Class} ->
+        {nobody, Class, Name} ->
             check_selector(Actor, Selector, Args, Method),
-            send_request(undefined, undefined, Class, Selector, Args);
-        _NotAnActor ->
+            send_request(undefined, Name, Class, Selector, Args);
+        not_an_actor ->
             beamtalk_error:raise_type_error(
                 'PendingCall',
                 Method,
@@ -116,19 +115,6 @@ check_selector(Actor, Selector, Args, Method) ->
                     <<"Use an ordinary send">>
                 )
             )
-    end.
-
-%% Where the request goes, and the name a `noproc` from there is about. A name on
-%% another node is not looked up first, so this never waits for that node.
--spec resolve(pid() | tuple()) -> {pid() | {atom(), node()} | undefined, atom() | undefined}.
-resolve(Pid) when is_pid(Pid) ->
-    {Pid, undefined};
-resolve({registered, Name, Node}) when Node =/= node() ->
-    {{Name, Node}, Name};
-resolve(Ref) ->
-    case beamtalk_actor_send:resolve_proxy(Ref) of
-        {ok, Pid} -> {Pid, undefined};
-        _NobodyHoldsIt -> {undefined, element(2, Ref)}
     end.
 
 -spec send_request(

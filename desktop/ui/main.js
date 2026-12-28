@@ -58,20 +58,6 @@ let currentFilter = "running";
 // concurrent backend refresh.
 let lastWorkspaces = [];
 
-// The last non-empty path segment, e.g. "/Users/james/source/beamtalk" ->
-// "beamtalk". Splits on both "/" and "\\" since `project_path` comes from
-// the picker's own host OS and this app targets Windows too (BT-2988);
-// `null` for a missing path or one with no segments (e.g. "/" or "\\"),
-// letting the caller fall back to something else rather than showing
-// nothing.
-function leafDirName(projectPath) {
-  if (!projectPath) {
-    return null;
-  }
-  const segments = projectPath.split(/[/\\]/).filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : null;
-}
-
 function matchesFilter(workspace) {
   if (currentFilter === "running") {
     return workspace.alive;
@@ -386,22 +372,14 @@ function renderWorkspaceRow(workspace) {
 // showing (e.g.) an open dropdown or mid-click button is left otherwise
 // undisturbed by an unrelated refresh.
 function updateWorkspaceRow(li, workspace) {
-  // BT-3230: the leaf directory name (e.g. ".../source/beamtalk" ->
-  // "beamtalk") is the one thing a human actually recognizes at a glance —
-  // promote it to the row's primary label, in place of the opaque id.
-  // Falls back to the id when there's no project_path to take a leaf from
-  // (a hand-edited/corrupted metadata.json — rare).
-  const leaf = leafDirName(workspace.project_path);
-  const name = li.querySelector(".workspace-name");
-  name.textContent = leaf ?? workspace.id;
+  // The project's folder, which people recognise; the id if there is none
+  // (`WorkspaceSummary::name`, also the window's title).
+  li.querySelector(".workspace-name").textContent = workspace.name;
 
+  // Next to a folder's name, as two projects can have folders of one name.
   const id = li.querySelector(".workspace-id");
-  // Only shown alongside a promoted leaf name — when there's no path, the
-  // primary label above already *is* the id, so repeating it here would be
-  // redundant clutter instead of the disambiguation aid it's meant to be
-  // (two different projects can share a leaf directory name).
-  id.hidden = !leaf;
-  id.textContent = leaf ? workspace.id : "";
+  id.hidden = workspace.name === workspace.id;
+  id.textContent = workspace.id;
 
   const liveBadge = li.querySelector(".workspace-live-badge");
   liveBadge.className = workspace.alive

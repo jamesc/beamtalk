@@ -27,6 +27,7 @@
 
 use crate::queries::cursor_context::find_class_context;
 use crate::{Location, ProjectIndex};
+use beamtalk_core::actor_send_forms::message_named_to_self;
 use beamtalk_core::ast::normalize::canonical_operand;
 use beamtalk_core::ast::{Expression, MessageSelector, MethodDefinition, Module};
 use beamtalk_core::ast_walker::{CursorBound, children_in_source_order};
@@ -700,6 +701,9 @@ fn find_selector_lookup_in_message_send(
     if let Some(result) = find_selector_lookup_in_expr(receiver, offset) {
         return Some(result);
     }
+    if let Some(result) = named_message_lookup(receiver, selector, arguments, offset) {
+        return Some(result);
+    }
     // Check arguments
     for arg in arguments {
         if let Some(result) = find_selector_lookup_in_expr(arg, offset) {
@@ -721,6 +725,24 @@ fn find_selector_lookup_in_message_send(
     None
 }
 
+/// The cursor is on the symbol of `self watch: job then: #ended:reason:`
+/// (ADR 0172 §3), which stands for a send of `ended:reason:` to `self`.
+fn named_message_lookup(
+    receiver: &Expression,
+    selector: &MessageSelector,
+    arguments: &[Expression],
+    offset: u32,
+) -> Option<SelectorLookup> {
+    let (name, span) = message_named_to_self(receiver, selector, arguments)?;
+    CursorBound::Within
+        .contains(span, offset)
+        .then(|| SelectorLookup {
+            selector_name: name.clone(),
+            selector_span: span,
+            receiver_hint: ReceiverHint::SelfReceiver,
+        })
+}
+
 fn find_selector_lookup_in_cascade(
     receiver: &Expression,
     messages: &[beamtalk_core::ast::CascadeMessage],
@@ -730,6 +752,10 @@ fn find_selector_lookup_in_cascade(
         return Some(result);
     }
     for msg in messages {
+        let shared = beamtalk_core::ast_walker::cascade_shared_receiver(receiver);
+        if let Some(result) = named_message_lookup(shared, &msg.selector, &msg.arguments, offset) {
+            return Some(result);
+        }
         // Check arguments
         for arg in &msg.arguments {
             if let Some(result) = find_selector_lookup_in_expr(arg, offset) {

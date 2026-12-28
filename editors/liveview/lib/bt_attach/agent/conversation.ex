@@ -25,7 +25,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Claude, Permission, Worker}
+  alias BtAttach.Agent.{Claude, ClosedFiles, Permission, Worker}
 
   require Logger
 
@@ -280,8 +280,22 @@ defmodule BtAttach.Agent.Conversation do
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
   defp take({:step_done, id, how, result}, state) do
-    how = if how == :failed and Permission.refused?(result), do: :refused, else: how
-    update_steps(state, &(&1.use == id), &%{&1 | state: how, result: result})
+    update_steps(state, &(&1.use == id), fn step ->
+      cond do
+        how != :failed ->
+          %{step | state: how, result: result}
+
+        Permission.refused?(result) ->
+          %{step | state: :refused, result: result}
+
+        # Claude Code refused it by our rules, and says so in words about settings.
+        Claude.own_tool?(step.tool) and ClosedFiles.refused?(result) ->
+          %{step | state: :refused, result: ClosedFiles.sentence()}
+
+        true ->
+          %{step | state: how, result: result}
+      end
+    end)
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its

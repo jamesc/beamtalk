@@ -88,6 +88,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
   | Setting | Without it |
   |---|---|
   | `--tools=Read,Grep,Glob` | `--allowedTools` only names what needs no permission: `Bash`, `Write`, `EnterWorktree` and some twenty others stay available (§8 there) |
+  | Deny rules for files that hold keys (`--disallowedTools`, BT-7344) | Reading in the project needs no question, so the front never hears of it, and a `.env` there would go to the model's provider. The rules go by name, Claude Code enforces them, and evaluated code is not bound by them |
   | No settings files (`settingSources` empty) | Hooks of the project and the person run, whatever tools are allowed (§1). An agent that may change code can write them for its next session |
   | Only our MCP servers (`strictMcpConfig`) | The project's `.mcp.json`, which `beamtalk new` writes, adds a second `beamtalk-mcp` with every access class (§4), and the person's account adds its connectors, some of which send mail (§7) |
   | Permission mode `default`, nothing approved in advance, and the front answers every question (Decision 3) | In `dontAsk` nobody could be asked. In both modes the front refuses the agent's own tools whatever they ask for: reading in the project needs no question, so a question means a file outside it, the workspace's cookie included. That was tried in `dontAsk` for `Read` and `Grep` (§8), and in `default`, with the finished panel and a real account, for one `Read` (§12). `Glob` was not tried |
@@ -130,6 +131,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 | A tool the front does not know | A question first | No question |
 | `save`, `admin` | Refused | Refused |
 | A file outside the project, with the agent's own tools | Refused | Refused |
+| A file in the project that holds keys, with the agent's own tools (added on 2026-12-28, BT-7344) | Refused | Refused |
 
 - **The question shows what will happen:** the code to be evaluated, or the edit as a difference to the method that runs now. If it is too long for the panel, the panel says how much is hidden, and *allow* is offered only where all of it can be reached in the same place.
 - **Three answers:** *allow once*, for that one call with exactly those arguments; *allow this kind for the rest of the turn*, for the same tool; or *don't*, with an optional sentence that goes back to the agent. For a tool that evaluates code the second answer amounts to Auto for that turn, so its button says so: *allow all code for this turn*. Only tools known to edit, load, test or undo get the milder wording, and their button says that what is edited or tested can run without another question. A tool the front does not know gets the other.

@@ -340,6 +340,12 @@ defmodule BtAttach.IdeConfigTest do
       for bad <- ["0", "-1", "ten", "5m", "1.5", "99999"],
           do: assert({:error, "The agent's longest turn" <> _} = BtAttach.Agent.turn_ms(bad))
     end
+
+    test "more files that stay closed", %{tmp: tmp} do
+      path = write!(tmp, ~s([agent]\ndeny_read = ["secrets/**", "*.sqlite"]\n))
+      assert IdeConfig.agent_deny_read(path) == ["secrets/**", "*.sqlite"]
+      assert IdeConfig.agent_deny_read(write!(tmp, "[agent]\n")) == nil
+    end
   end
 
   describe "read_file/1 further error branches (BT-3311)" do

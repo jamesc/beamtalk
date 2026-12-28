@@ -34,7 +34,7 @@
 //!
 //! **DDD Context:** Desktop Shell
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -53,6 +53,20 @@ pub struct WorkspaceSummary {
     pub node_name: String,
     /// Whether epmd currently has a registration for `node_name`'s short name.
     pub alive: bool,
+}
+
+impl WorkspaceSummary {
+    /// What a person knows this workspace by: its project's folder, else its id.
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.project_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(
+                || self.id.clone(),
+                |folder| folder.to_string_lossy().into_owned(),
+            )
+    }
 }
 
 /// Loose deserialization of `metadata.json` — only the fields this broker
@@ -97,6 +111,17 @@ fn parse_metadata(dir_name: &str, content: &str) -> Result<WorkspaceSummary> {
         node_name,
         alive: false,
     })
+}
+
+/// [`WorkspaceSummary::name`] of the workspace `workspace_id`; its id if its
+/// `metadata.json` can't be read.
+#[must_use]
+pub fn workspace_name(workspace_id: &str) -> String {
+    beamtalk_workspace::workspace_dir(workspace_id)
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("metadata.json")).ok())
+        .and_then(|content| parse_metadata(workspace_id, &content).ok())
+        .map_or_else(|| workspace_id.to_string(), |summary| summary.name())
 }
 
 /// Read the Erlang distribution node name for `workspace_id` directly from
@@ -258,6 +283,18 @@ mod tests {
         assert_eq!(summary.project_path, Some(PathBuf::from("/tmp/proj")));
         assert_eq!(summary.node_name, "bt_attach_abc123_999@localhost");
         assert!(!summary.alive);
+    }
+
+    #[test]
+    fn a_workspace_is_named_by_its_projects_folder() {
+        let named = |json| parse_metadata("abc123", json).unwrap().name();
+        assert_eq!(
+            named(r#"{"project_path":"/src/beamtalk-factory"}"#),
+            "beamtalk-factory"
+        );
+        assert_eq!(named(r#"{"project_path":"/"}"#), "abc123");
+        assert_eq!(named("{}"), "abc123");
+        assert_eq!(workspace_name("no-such-workspace"), "no-such-workspace");
     }
 
     #[test]

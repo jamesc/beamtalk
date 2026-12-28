@@ -26,6 +26,7 @@ them, so the send path costs the same number of calls as before the split.
     get_otel_ctx/0,
     get_propagated_ctx/0,
     node_down_error_record/2,
+    receiver_process/1,
     resolve_proxy/1,
     resolve_proxy_or_error/2,
     sync_send_pid/4,
@@ -967,6 +968,36 @@ resolve_proxy({registered, Name, Node}) ->
     wrap_resolved(resolve_remote_registered(Name, Node), Node);
 resolve_proxy({global, Name}) ->
     wrap_resolved(global:whereis_name(Name), undefined).
+
+-doc """
+The process that the actor reference `Actor` names now, for a request or a
+monitor that does not wait: `{ok, Process, Class, Name}`, or `{nobody, Class,
+Name}` if it names none. `Name` is the name it was looked up by, which a `noproc`
+from there is about, or `undefined`.
+
+A name on another node is not looked up, so this never waits for that node: the
+answer is `{Name, Node}`, which OTP takes for a request and a monitor alike.
+""".
+-spec receiver_process(term()) ->
+    {ok, pid() | {atom(), node()}, Class :: atom(), Name :: atom() | undefined}
+    | {nobody, Class :: atom(), Name :: atom() | undefined}
+    | not_an_actor.
+receiver_process(Actor) ->
+    case beamtalk_message_dispatch:classify_receiver(Actor) of
+        {actor, Pid, Class} when is_pid(Pid) ->
+            {ok, Pid, Class, undefined};
+        {actor, {registered, Name, Node}, Class} when Node =/= node() ->
+            {ok, {Name, Node}, Class, Name};
+        {actor, Ref, Class} ->
+            case resolve_proxy(Ref) of
+                {ok, Pid} -> {ok, Pid, Class, undefined};
+                _NobodyHoldsIt -> {nobody, Class, element(2, Ref)}
+            end;
+        {dead, Class} ->
+            {nobody, Class, undefined};
+        _ ->
+            not_an_actor
+    end.
 
 -spec wrap_resolved(
     pid() | port() | undefined | {failed, beamtalk_call_failure:erpc_error()},

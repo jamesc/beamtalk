@@ -67,6 +67,9 @@ remote_safe_sends_test_() ->
                 {"sync send to a dead remote pid on a live node raises actor_dead", fun() ->
                     sync_send_to_dead_remote_pid_raises_actor_dead(PeerNode)
                 end},
+                {"an actor on another node can be watched (ADR 0172)", fun() ->
+                    watches_an_actor_on_another_node(PeerNode)
+                end},
                 {"announcements still deliver to remote subscribers (BT-2530 regression)", fun() ->
                     announcements_deliver_to_remote_subscriber(PeerNode)
                 end},
@@ -120,6 +123,55 @@ sync_send_to_dead_remote_pid_raises_actor_dead(PeerNode) ->
         rpc:call(PeerNode, erlang, is_process_alive, [RemotePid]) =:= false
     end),
     ?assertBtError(actor_dead, beamtalk_actor:sync_send(RemotePid, getValue, [])).
+
+%%====================================================================
+%% `self watch: actor then: #ended:reason:` across nodes (ADR 0172 §3)
+%%====================================================================
+
+watches_an_actor_on_another_node(PeerNode) ->
+    Name = beamtalk_test_unique:atom("watched"),
+    {ok, Pid} = rpc:call(PeerNode, gen_server, start, [{local, Name}, test_counter, 0, []]),
+    ByPid = #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Pid},
+    ByName = ByPid#beamtalk_object{pid = {registered, Name, PeerNode}},
+    ?assertEqual(
+        [normal, normal],
+        ends([ByPid, ByName], fun() ->
+            ok = rpc:call(PeerNode, gen_server, stop, [Pid])
+        end)
+    ),
+    %% Nobody is there any more, and the other node says so.
+    ?assertEqual([noproc, noproc], ends([ByPid, ByName], fun() -> ok end)),
+    {ok, Next} = rpc:call(PeerNode, test_counter, start, [0]),
+    try
+        ?assertEqual(
+            [noconnection],
+            ends([ByPid#beamtalk_object{pid = Next}], fun() ->
+                true = erlang:disconnect_node(PeerNode)
+            end)
+        ),
+        %% The later cases of this fixture need the connection.
+        ?assertEqual(PeerNode, rpc:call(PeerNode, erlang, node, []))
+    after
+        rpc:call(PeerNode, gen_server, stop, [Next])
+    end.
+
+%% The reasons in the notices for watches of `Actors`, once `End` has run.
+ends(Actors, End) ->
+    Me = #beamtalk_object{class = 'Watch', class_mod = ?MODULE, pid = self()},
+    %% White-box: a method of the actor runs while its state is installed.
+    Saved = beamtalk_actor_state:install(#{}),
+    Refs = [beamtalk_actor_waits:watch(Me, Actor, 'ended:reason:') || Actor <- Actors],
+    _ = beamtalk_actor_state:uninstall(Saved),
+    End(),
+    [
+        receive
+            {{?BT_ENDED_TAG, 'ended:reason:'}, Ref, process, _, Reason} ->
+                true = beamtalk_actor_waits:cancel(Ref),
+                Reason
+        after 2000 -> none
+        end
+     || Ref <- Refs
+    ].
 
 %%====================================================================
 %% 4. Announcements deliver to remote subscribers (BT-2530 regression)

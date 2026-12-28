@@ -26,10 +26,10 @@ pub use beamtalk_core::method_source_walker::{
     SelectorSendSpan, find_definition_selector_spans, find_selector_send_spans,
 };
 
-use beamtalk_core::actor_send_forms::delay_of_self_after;
+use beamtalk_core::actor_send_forms::{delay_of_self_after, message_named_to_self};
 use beamtalk_core::ast::{Expression, ExpressionStatement, Literal, MessageSelector};
 use beamtalk_core::ast_walker::{SendSite, walk_sends};
-use beamtalk_core::method_source_walker::selector_token_span_after;
+use beamtalk_core::method_source_walker::{selector_token_span_after, symbol_rename_span};
 use beamtalk_core::source_analysis::Span;
 
 /// How a send's receiver is written, as far as a static rename can tell
@@ -40,9 +40,10 @@ pub enum SendReceiver {
     SelfReceiver,
     /// The receiver is a bare `super`.
     SuperReceiver,
-    /// The receiver is `self after: ms`: `self` in an instance method of an
-    /// actor, and any other receiver elsewhere (ADR 0172 §2). The caller knows
-    /// the class and decides.
+    /// The receiver is `self after: ms`, or the message is named by the symbol of
+    /// `self watch: job then: #ended:reason:`: `self` in an instance method of an
+    /// actor, and any other receiver elsewhere (ADR 0172 §2, §3). The caller
+    /// knows the class and decides.
     SelfAfterReceiver,
     /// Any other receiver expression.
     Other,
@@ -100,6 +101,16 @@ pub fn find_selector_send_sites_in<'a>(
     let mut sites = Vec::new();
     for root in roots {
         walk_sends(root, &mut |send| {
+            if let Some((name, span)) =
+                message_named_to_self(send.receiver, send.selector, send.arguments)
+                && name == old_selector
+                && let Some(site) = symbol_rename_span(old_selector, span, source, new_selector)
+            {
+                sites.push(SelectorSendSite {
+                    receiver: SendReceiver::SelfAfterReceiver,
+                    spans: vec![site],
+                });
+            }
             if send.selector.name() != old_selector {
                 return;
             }
