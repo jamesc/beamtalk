@@ -19,7 +19,7 @@ defmodule BtAttachWeb.Live.Next.Aliases do
   alias BtAttachWeb.Live.SystemBrowser
 
   @doc """
-  Every alias, as `Code.groups/5` lists them. A name that two packages have is one row,
+  Every alias, as `ClassList.groups/7` lists them. A name that two packages have is one row,
   the project's own first.
   """
   def listed(ctx) do

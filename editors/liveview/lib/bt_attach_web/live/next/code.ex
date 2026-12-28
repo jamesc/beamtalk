@@ -19,10 +19,10 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttach.ClassDefinition
   alias BtAttach.Drafts
   alias BtAttach.Facade
-  alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor.Signature
   alias BtAttachWeb.Live.Next.Aliases
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -39,11 +39,16 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
-      # The workspace's project, `%{name}`; nil when it has none.
+      # The workspace's project, `%{name, dependencies}`; nil when it has none.
       project: nil,
       class_filter: "",
-      class_order: "tree",
+      # Where each class stands in the list: `ClassList.places/1`.
+      places: %{},
+      # The order chosen for the list; until then `ClassList.order/2` says.
+      class_order: nil,
       open_groups: MapSet.new(["project"]),
+      # The class whose groups were opened last, see `reveal/2`.
+      revealed: nil,
       # The type aliases and the Erlang modules, as `other/4`; nil until one of them
       # is looked for, because most visits need neither.
       others: nil,
@@ -79,7 +84,14 @@ defmodule BtAttachWeb.Live.Next.Code do
         recent =
           Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
 
-        socket = assign(socket, rows: rows, rows_error: nil, recent: recent)
+        socket =
+          assign(socket,
+            rows: rows,
+            places: ClassList.places(rows),
+            rows_error: nil,
+            recent: recent
+          )
+
         if socket.assigns.others, do: load_others(socket), else: socket
 
       other ->
@@ -133,85 +145,6 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{name: name, depth: 0, to: to, kind: kind, note: package, origin: origin}
   end
 
-  @doc """
-  The class list as groups of `%{key, title, open, rows}`; each row is
-  `%{name, depth, to, note}`. With a filter there is one group, of everything
-  whose name matches; without one, the project's classes come first and the
-  other groups can be folded. The last two are the type aliases and the Erlang
-  modules (`others`), the project's own first; when one is open, those of the
-  standard library are folded below it.
-  """
-  def groups(rows, filter, order, open_groups, others \\ nil) do
-    case String.trim(filter) do
-      "" ->
-        by_origin = Enum.group_by(rows, &origin/1)
-        only_stdlib? = not Map.has_key?(by_origin, "project")
-
-        classes =
-          for {key, title} <- [
-                {"project", "This project"},
-                {"dependency", "Dependencies"},
-                {"stdlib", "Standard library"}
-              ],
-              members = Map.get(by_origin, key, []),
-              members != [] do
-            open = MapSet.member?(open_groups, key) or (only_stdlib? and key == "stdlib")
-
-            %{
-              key: key,
-              title: title,
-              open: open,
-              rows: if(open, do: ordered(members, order), else: [])
-            }
-          end
-
-        classes ++
-          Enum.flat_map([{"aliases", "Type aliases"}, {"modules", "Erlang modules"}], fn
-            {key, title} ->
-              {rows, error} =
-                case others[key] do
-                  {:ok, rows} -> {rows, nil}
-                  {:error, message} -> {[], message}
-                  nil -> {[], nil}
-                end
-
-              {library, own} = Enum.split_with(rows, &(&1.origin == "stdlib"))
-              group = Map.put(other_group(key, title, own, open_groups), :error, error)
-              below = other_group("stdlib-" <> key, "Standard library", library, open_groups)
-              if group.open and library != [], do: [group, below], else: [group]
-          end)
-
-      query ->
-        q = String.downcase(query)
-
-        found =
-          for(row <- rows, do: listed(name(row), 0))
-          |> Enum.concat(for row <- other_rows(others), do: %{row | note: row.kind})
-          |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
-          |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
-
-        error = others_error(others)
-        [%{key: "found", title: "Matches", open: true, rows: found, error: error}]
-    end
-  end
-
-  @doc "The groups that `groups/5` puts below another one."
-  def runtime_groups, do: ["stdlib-aliases", "stdlib-modules"]
-
-  defp other_group(key, title, rows, open_groups) do
-    open = MapSet.member?(open_groups, key)
-    rows = if open, do: Enum.sort_by(rows, &{place(&1.origin), &1.name}), else: []
-    %{key: key, title: title, open: open, rows: rows}
-  end
-
-  defp ordered(rows, "az"),
-    do: rows |> Enum.sort_by(&name/1) |> Enum.map(&listed(name(&1), 0))
-
-  defp ordered(rows, _tree),
-    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(name(row), depth))
-
-  defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
-
   @doc "Where an origin stands in a list: the project first."
   def place("project"), do: 0
   def place("dependency"), do: 1
@@ -219,8 +152,9 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp name(row), do: to_string(Map.get(row, "name"))
 
-  defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
-  defp origin(_row), do: "stdlib"
+  @doc "Where a class is from: `project`, `dependency` or `stdlib`."
+  def origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
+  def origin(_row), do: "stdlib"
 
   @doc """
   The workspace has a project, and no class from a file of it is running: a workspace
@@ -256,6 +190,23 @@ defmodule BtAttachWeb.Live.Next.Code do
     end)
   end
 
+  @doc """
+  Open the groups in which `class` stands, once when the page turns to it. What is
+  open stays open, so that the list does not move under the pointer, and a group that
+  the reader closes again stays closed.
+  """
+  def reveal(%{assigns: %{revealed: class}} = socket, class), do: socket
+
+  def reveal(%{assigns: %{places: places}} = socket, class) do
+    if Map.has_key?(places, class) do
+      socket
+      |> update(:open_groups, &MapSet.union(&1, MapSet.new(ClassList.keys_to(places, class))))
+      |> assign(:revealed, class)
+    else
+      socket
+    end
+  end
+
   # ── A class page ────────────────────────────────────────────────────────────
 
   @doc "Show `class`, with the method `{side, selector}` open when given."
@@ -272,6 +223,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> assign(uses: nil)
         |> load_inherited()
         |> show_method(class, method)
+        |> reveal(class)
 
       other ->
         assign(socket,

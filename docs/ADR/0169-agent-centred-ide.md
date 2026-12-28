@@ -293,7 +293,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 |---|---|
 | Signing in and out, roles, what an Observer is refused | Yes, by the same code |
 | A session for each tab, taken up again after a reload; a lost workspace and *Reconnect* | Yes |
-| Class tree, filter by name, by origin and by category | Yes as a tree or A to Z, in groups by origin, with one filter over all. **Dropped:** the view by category |
+| Class tree, filter by name, by origin and by category | Yes by folder, as a tree or from A to Z, in groups by origin and package, with one filter over all. **Dropped:** the view by category |
 | Methods by protocol or by section, instance and class side | Yes: under the sections where the source has them, else under protocols, both sides on one page. **Dropped:** the switch between the two |
 | Badges for `sealed`, `abstract`, `typed`, `native`, the package, and methods that are not on disk | The definition says the first three, the title names the Erlang module and the package, and Changes lists what is not on disk. **Dropped:** the badges |
 | Methods that the compiler wrote; documentation of classes and methods | Yes |

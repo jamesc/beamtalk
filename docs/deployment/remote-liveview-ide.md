@@ -75,7 +75,10 @@ fixes only and is to be removed later.
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods; see which classes conform to a protocol. The type aliases and the
+  classes and methods; see which classes conform to a protocol. The classes of the project
+  are listed by the folders of their files, if it has folders, or else as a tree by
+  superclass or from A to Z. Its test classes are in a group of their own, and dependencies
+  are listed by package, first those the project asks for. The type aliases and the
   Erlang modules of the loaded packages are below the classes, folded; an Erlang module
   shows its source and the methods that call it. *Go to anything* (Ctrl-K or ⌘K) finds a
   class, a method, a type alias or an Erlang module.

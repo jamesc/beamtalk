@@ -31,6 +31,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
@@ -241,7 +242,7 @@ defmodule BtAttachWeb.NextLive do
            do: {if(side == "class", do: "class", else: "instance"), selector},
            else: (_ -> nil)
 
-    socket |> Native.show_file(class, method) |> title("#{class} in Erlang")
+    socket |> Native.show_file(class, method) |> Code.reveal(class) |> title("#{class} in Erlang")
   end
 
   defp read(socket, :module, %{"module" => module}),
@@ -302,8 +303,9 @@ defmodule BtAttachWeb.NextLive do
     {:noreply, assign(socket, :class_filter, q)}
   end
 
-  def handle_event("class_order", %{"order" => order}, socket) when order in ["tree", "az"],
-    do: {:noreply, assign(socket, :class_order, order)}
+  def handle_event("class_order", %{"order" => order}, socket)
+      when order in ["folders", "tree", "az"],
+      do: {:noreply, assign(socket, :class_order, order)}
 
   def handle_event("toggle_group", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.toggle_group(socket, key)}

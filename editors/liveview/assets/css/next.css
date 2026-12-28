@@ -237,7 +237,11 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 
 /* The list on the left */
 .list .group { padding-top: 8px; }
-.list .group.below { padding: 0 0 0 16px; }
+/* A folder or a package: its classes stand below its name, not below its arrow. */
+.list .group.below { padding: 0 0 0 calc(var(--l) * 14px); }
+.list .below .fold { color: var(--ink); }
+.list .below .item { padding-left: calc(28px + var(--d, 0) * 14px); }
+.tally { color: var(--mute); font-variant-numeric: tabular-nums; }
 .head { font-size: 12.5px; font-weight: 400; color: var(--mute); padding: 0 10px 2px; }
 .fold { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; }
 .head .fold:hover { color: var(--ink); }
@@ -248,9 +252,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .item:hover { background: var(--pick); }
 .item.on { background: var(--pick); font-weight: 600; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
-.order { margin: 8px 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
-.order .seg button { padding: 0 7px; }
-.order .end > .link + .link { margin-left: 10px; }
+.order { margin: 8px 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.order .seg button { padding: 0 5px; font-size: 13px; }
+.order .end > .link + .link { margin-left: 8px; }
 
 /* A page */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
