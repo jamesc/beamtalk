@@ -468,7 +468,7 @@ take_protocol(Row) ->
 browse_method_source(ClassName, ClassSide, Selector) ->
     case beamtalk_runtime_api:class_exists(ClassName) of
         false ->
-            beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
+            {error, beamtalk_repl_errors:class_not_found(ClassName, repl)};
         true ->
             Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
             {Line, InfoStatus, InfoProvenance} = info_fields(Info),
@@ -725,9 +725,7 @@ method_field(MethodObj, Key) ->
 browse_class_definition(ClassName) ->
     case beamtalk_runtime_api:class_exists(ClassName) of
         false ->
-            beamtalk_repl_ops_browse_support:not_found_error(
-                <<"browse-class-definition">>, ClassName
-            );
+            {error, beamtalk_repl_errors:class_not_found(ClassName, repl)};
         true ->
             Super = beamtalk_runtime_api:superclass(ClassName),
             %% A protocol class object's dispatch module is the shared
@@ -1009,7 +1007,7 @@ default_suffix(Default) -> [<<" = ">>, Default].
 browse_categories(ClassName) ->
     case beamtalk_runtime_api:class_exists(ClassName) of
         false ->
-            beamtalk_repl_ops_browse_support:not_found_error(<<"browse-categories">>, ClassName);
+            {error, beamtalk_repl_errors:class_not_found(ClassName, repl)};
         true ->
             %% Resolve the source file the SAME way
             %% `save-section` does (`beamtalk_repl_loader_changelog_entries:class_source_file/1`
@@ -1235,7 +1233,7 @@ resolve_module(Mod) ->
 module_not_found_message(Mod) ->
     iolist_to_binary([<<"module `">>, Mod, <<"` not found">>]).
 
--spec validate_class(map()) -> {ok, atom()} | {error, binary()}.
+-spec validate_class(map()) -> {ok, atom()} | {error, binary() | #beamtalk_error{}}.
 validate_class(Params) ->
     case beamtalk_repl_params:nonempty_binary(Params, <<"class">>) of
         {ok, Cls} -> resolve_class(Cls);
@@ -1243,7 +1241,7 @@ validate_class(Params) ->
     end.
 
 -spec validate_class_side(map()) ->
-    {ok, {atom(), boolean()}} | {error, binary()}.
+    {ok, {atom(), boolean()}} | {error, binary() | #beamtalk_error{}}.
 validate_class_side(Params) ->
     case validate_class(Params) of
         {ok, ClassName} ->
@@ -1257,7 +1255,7 @@ validate_class_side(Params) ->
 
 %% As `validate_class_side/1`, for the instance side when no `side` is given.
 -spec validate_class_optional_side(map()) ->
-    {ok, {atom(), boolean()}} | {error, binary()}.
+    {ok, {atom(), boolean()}} | {error, binary() | #beamtalk_error{}}.
 validate_class_optional_side(Params) ->
     case {validate_class(Params), maps:is_key(<<"side">>, Params)} of
         {{ok, ClassName}, false} -> {ok, {ClassName, false}};
@@ -1266,7 +1264,7 @@ validate_class_optional_side(Params) ->
     end.
 
 -spec validate_class_side_selector(map()) ->
-    {ok, {atom(), boolean(), atom()}} | {error, binary()}.
+    {ok, {atom(), boolean(), atom()}} | {error, binary() | #beamtalk_error{}}.
 validate_class_side_selector(Params) ->
     case validate_class_side(Params) of
         {ok, {ClassName, ClassSide}} ->
@@ -1307,21 +1305,25 @@ validate_selector(Params) ->
 
 %% Resolve a class-name binary to an atom only if it names a known class. An
 %% unknown class is a structured not-found error, not an atom-table growth.
--spec resolve_class(binary()) -> {ok, atom()} | {error, binary()}.
+-spec resolve_class(binary()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 resolve_class(Cls) ->
     case
         beamtalk_repl_params:existing_atom_param(
-            Cls, {error, fun beamtalk_repl_errors:class_not_found_message/1}
+            Cls, {error, fun unknown_class/1}
         )
     of
         {ok, Name} ->
             case beamtalk_runtime_api:class_exists(Name) of
-                false -> {error, beamtalk_repl_errors:class_not_found_message(Cls)};
+                false -> {error, unknown_class(Cls)};
                 true -> {ok, Name}
             end;
         {error, _} = Err ->
             Err
     end.
+
+-spec unknown_class(binary()) -> #beamtalk_error{}.
+unknown_class(Cls) ->
+    beamtalk_repl_errors:class_not_found(Cls, repl).
 
 %%% ====================================================================
 %%% Shared reflection helpers (all field-reflection only, no user code)

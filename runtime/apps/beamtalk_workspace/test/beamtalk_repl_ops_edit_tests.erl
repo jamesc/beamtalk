@@ -54,7 +54,9 @@ edit_ops_test_() ->
             fun every_save_op_refuses_non_string_author/0},
         {"every save op reads a null author as absent",
             fun every_save_op_reads_null_author_as_absent/0},
-        {"save-method on an unknown class is a structured error", fun save_method_unknown_class/0},
+        {"save-method answers an unknown class as the other ops do",
+            fun save_method_unknown_class/0},
+        {"save-method of a class without source says so", fun save_method_without_source/0},
         {"save-method rejects a bad author_kind", fun save_method_bad_author_kind/0},
         {"each op names the missing param in a structured error", fun missing_params/0},
         {"revert-method answers what the revert chokepoint answers", fun revert_undoes_save/0},
@@ -619,12 +621,34 @@ every_save_op_refuses_non_string_author() ->
     ).
 
 save_method_unknown_class() ->
-    Result = request(<<"save-method">>, #{
-        <<"class">> => <<"EditOpsNoSuchClass">>,
-        <<"selector">> => <<"v">>,
-        <<"source">> => <<"1">>
-    }),
-    ?assertMatch({error, #beamtalk_error{}}, Result).
+    %% Once with a name that is an atom and once with one that is not.
+    IsAtom = atom_to_binary('EditOpsNoSuchClass', utf8),
+    [
+        begin
+            Expected = beamtalk_repl_errors:class_not_found(Class, repl),
+            {error, Error} = request(<<"save-method">>, #{
+                <<"class">> => Class, <<"selector">> => <<"v">>, <<"source">> => <<"1">>
+            }),
+            ?assertEqual(
+                Expected#beamtalk_error{details = #{}}, Error#beamtalk_error{details = #{}}
+            )
+        end
+     || Class <- [IsAtom, <<"EditOpsNoSuchClassText">>]
+    ].
+
+%% A class that is there keeps the refusal that names its missing source.
+save_method_without_source() ->
+    define_class(<<"EditOpsNoSource">>),
+    ok = beamtalk_workspace_meta:remove_class_source(<<"EditOpsNoSource">>),
+    {error, #beamtalk_error{kind = Kind, message = {beamtalk_string, Message}}} =
+        request(<<"save-method">>, #{
+            <<"class">> => <<"EditOpsNoSource">>, <<"selector">> => <<"v">>, <<"source">> => <<"1">>
+        }),
+    ?assertEqual(compile_error, Kind),
+    ?assertEqual(
+        <<"Class source not available for EditOpsNoSource (source not recorded or workspace metadata unavailable)">>,
+        Message
+    ).
 
 save_method_bad_author_kind() ->
     define_class(<<"EditOpsKind">>),

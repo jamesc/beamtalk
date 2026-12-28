@@ -16,6 +16,7 @@
 //! - [`tool_registration`] — tool-router registration checks and the small
 //!   offline handlers
 //! - [`read_access`] — every read-only tool works on a connection with `read` only
+//! - [`unknown_class`] — every tool that takes a class answers an unknown one alike
 //! - [`repl_query_tools`] — MCP tool handlers that query a live REPL,
 //!   driven through the [`fake_mcp`] harness below
 //! - [`repl_offline_tools`] — the offline (no-REPL) lint/search paths,
@@ -188,6 +189,24 @@ pub(crate) async fn fake_mcp(responder: FakeReplResponder) -> (FakeRepl, Beamtal
     )
 }
 
+/// Serve `mcp` in memory and connect an MCP client to it, so that a test can list
+/// and call the tools as a client does. Abort the task when done.
+pub(crate) async fn serve(
+    mcp: BeamtalkMcp,
+) -> (
+    rmcp::service::RunningService<rmcp::RoleClient, ()>,
+    tokio::task::JoinHandle<()>,
+) {
+    use rmcp::ServiceExt;
+
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = tokio::spawn(async move {
+        let _ = mcp.serve(server_io).await.unwrap().waiting().await;
+    });
+    let client = ().serve(client_io).await.expect("MCP handshake");
+    (client, server)
+}
+
 /// Concatenate a `CallToolResult`'s text content blocks for substring
 /// assertions, ignoring non-text blocks (none of these tools emit any).
 pub(crate) fn call_text(result: &CallToolResult) -> String {
@@ -208,4 +227,5 @@ mod repl_offline_tools;
 mod repl_query_tools;
 mod search;
 mod tool_registration;
+mod unknown_class;
 mod validation;

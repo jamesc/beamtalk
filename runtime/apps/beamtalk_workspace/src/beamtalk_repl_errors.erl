@@ -50,7 +50,7 @@ Used by protocol handlers and op modules.
     make/3,
     make/4,
     class_not_found/2,
-    class_not_found_message/1,
+    class_source_not_available/1,
     empty_expression/1,
     session_down/1,
     eval_busy/0,
@@ -156,16 +156,6 @@ session_down(Hint) ->
     make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
 
 -doc """
-The one wording for "no such class": `Unknown class: Name`.
-
-Shared by `class_not_found/2` and by the browse ops, which report a plain
-binary reason rather than a structured error.
-""".
--spec class_not_found_message(term()) -> binary().
-class_not_found_message(Name) ->
-    iolist_to_binary([<<"Unknown class: ">>, format_name(Name)]).
-
--doc """
 The one constructor for a `class_not_found` error, used by every op.
 
 The message is always `Unknown class: Name` and `details` carries the class
@@ -182,10 +172,21 @@ class_not_found(Name, Context) ->
     Err = make(
         class_not_found,
         class_not_found_source(Context),
-        class_not_found_message(Name),
+        iolist_to_binary([<<"Unknown class: ">>, format_name(Name)]),
         class_not_found_hint(Context)
     ),
     beamtalk_error:with_details(Err, #{class => format_name(Name)}).
+
+-doc """
+The refusal of an edit to a class whose source the workspace does not have (a
+dependency's class, or one made with `ClassBuilder`). It does not say that the
+class is unknown: for that, use `class_not_found/2`.
+""".
+-spec class_source_not_available(binary()) -> {compile_error, binary()}.
+class_source_not_available(ClassNameBin) ->
+    {compile_error,
+        <<"Class source not available for ", ClassNameBin/binary,
+            " (source not recorded or workspace metadata unavailable)">>}.
 
 -spec class_not_found_source(class_not_found_context()) -> atom().
 class_not_found_source(tracing) -> 'Tracing';

@@ -1470,7 +1470,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use crate::workspace;
@@ -1676,7 +1676,7 @@ mod tests {
     }
 
     /// Get the port and cookie of the shared REPL, starting it if needed.
-    fn test_port_and_cookie() -> Result<(u16, String), String> {
+    pub(crate) fn test_port_and_cookie() -> Result<(u16, String), String> {
         if let Ok(port) = std::env::var("BEAMTALK_TEST_PORT")
             && let Ok(p) = port.parse()
         {
