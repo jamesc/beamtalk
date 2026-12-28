@@ -34,7 +34,7 @@ without these limits.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([snapshot/0, check/3]).
+-export([snapshot/0, check/3, owned_tables/0]).
 
 -export_type([snapshot/0]).
 
@@ -47,8 +47,7 @@ snapshot() ->
 
 -doc """
 Warn when the constructor `Selector` of `ClassName`, which has just run in the calling process,
-left something there that `snapshot/0` did not see. In a constructor owner that is what the
-owner is for (`beamtalk_constructor_owner`), so it is not reported.
+left something there that `snapshot/0` did not see.
 """.
 -spec check(atom(), atom(), snapshot()) -> ok.
 check(ClassName, Selector, {ProcessBefore, TablesBefore}) ->
@@ -58,11 +57,14 @@ check(ClassName, Selector, {ProcessBefore, TablesBefore}) ->
         [] ->
             ok;
         Left ->
-            case beamtalk_constructor_owner:is_owner() of
-                true -> ok;
-                false -> warn(ClassName, Selector, Left)
-            end
+            warn(ClassName, Selector, Left)
     end.
+
+-doc "The ETS tables that the calling process owns. Looks at every table of the node.".
+-spec owned_tables() -> [ets:table()].
+owned_tables() ->
+    Self = self(),
+    [Table || Table <- ets:all(), ets:info(Table, owner) =:= Self].
 
 -spec new_ties([{atom(), list()}], [{atom(), list()}]) -> [{atom(), term()}].
 new_ties(Same, Same) ->
@@ -73,7 +75,7 @@ new_ties([{links, Links0}, {monitors, Monitors0}], [{links, Links}, {monitors, M
 
 -spec new_tables(non_neg_integer(), non_neg_integer()) -> [{table, term()}].
 new_tables(Before, Now) when Now > Before ->
-    [{table, {ets:info(Table, name), Table}} || Table <- beamtalk_constructor_owner:owned_tables()];
+    [{table, {ets:info(Table, name), Table}} || Table <- owned_tables()];
 new_tables(_Before, _Now) ->
     [].
 

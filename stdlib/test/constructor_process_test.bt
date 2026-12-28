@@ -1,69 +1,66 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// ADR 0167 §4: a class-side constructor runs in the caller only when the
-// compiler can prove that it creates nothing tied to the process running it.
+// ADR 0167 §4: a class-side constructor runs in the caller, like every class
+// method, however it is sent.
 //
 // Fixtures: fixtures/proven_constructor_probe.bt, fixtures/unproven_constructor_probe.bt,
 // fixtures/long_forward_constructor_probe.bt.
 
 TestCase subclass: ConstructorProcessTest
 
-  // Evaluates `block`, which must not start a constructor owner for `className`: that
-  // process exists only once a constructor of the class ran in it.
-  withoutConstructorOwner: className :: Symbol do: block :: Block =>
-    block value
-    self assert: (Erlang beamtalk_constructor_owner owners: className) equals: #()
+  // Each constructor of the probe answers the pid it ran in.
+  testConstructorsRunInTheCaller =>
+    me := (Erlang erlang) self
+    cls := UnprovenConstructorProbe
+    self assert: (UnprovenConstructorProbe new: #()) equals: me
+    self assert: (cls new: #()) equals: me
+    self assert: (cls perform: #new: withArguments: #(#())) equals: me
+    self assert: (cls class perform: #new: withArguments: #(#())) equals: me
+    self assert: UnprovenConstructorProbe new equals: me
+    self assert: cls new equals: me
+    self assert: (cls perform: #new withArguments: #()) equals: me
+    self assert: (cls class perform: #new withArguments: #()) equals: me
+    self assert: (UnprovenConstructorProbe startLink: #()) equals: me
+    self assert: (cls startLink: #()) equals: me
+    self assert: (cls perform: #startLink: withArguments: #(#())) equals: me
+    self assert: (cls class perform: #startLink: withArguments: #(#())) equals: me
+    self assert: UnprovenConstructorProbe startLink equals: me
+    self assert: cls startLink equals: me
+    self assert: (cls perform: #startLink withArguments: #()) equals: me
+    self assert: (cls class perform: #startLink withArguments: #()) equals: me
 
-  testProvenConstructorsRunInTheCaller =>
-    self
-      withoutConstructorOwner: #ProvenConstructorProbe
-      do: [
-        cls := ProvenConstructorProbe
-        self assert: (ProvenConstructorProbe new: #(1, 2)) equals: #(2, 1)
-        self assert: (cls new: #(1, 2)) equals: #(2, 1)
-        self assert: ProvenConstructorProbe startLink class equals: Reference
-        self assert: cls startLink class equals: Reference
-        self assert: (ProvenConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
-        self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
-      ]
+  // A constructor may send another one to its own class.
+  testAConstructorSendsAnotherToItsClass =>
+    cls := UnprovenConstructorProbe
+    self assert: (cls new: #((Erlang erlang) self)) equals: (Erlang erlang) self
 
-  testClassMethodsSentToTheMetaclassRunInTheCaller =>
-    self
-      withoutConstructorOwner: #ProvenConstructorProbe
-      do: [
-        cls := ProvenConstructorProbe
-        self assert: (cls class perform: #wrap: withArguments: #(#(1, 2))) equals: #(2, 1)
-        self assert: (cls class perform: #new: withArguments: #(#(1, 2))) equals: #(2, 1)
-        self assert: cls class name equals: #'ProvenConstructorProbe class'
-      ]
+  testConstructorsAnswerWhatTheyMake =>
+    cls := ProvenConstructorProbe
+    self assert: (ProvenConstructorProbe new: #(1, 2)) equals: #(2, 1)
+    self assert: (cls new: #(1, 2)) equals: #(2, 1)
+    self assert: ProvenConstructorProbe startLink class equals: Reference
+    self assert: cls startLink class equals: Reference
+    self assert: (ProvenConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
+    self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
+    self assert: (cls class perform: #wrap: withArguments: #(#(1, 2))) equals: #(2, 1)
+    self assert: (cls class perform: #new: withArguments: #(#(1, 2))) equals: #(2, 1)
+    self assert: cls class name equals: #'ProvenConstructorProbe class'
 
-  testForwardToALongSelectorRunsInTheCaller =>
-    self
-      withoutConstructorOwner: #LongForwardConstructorProbe
-      do: [
-        cls := LongForwardConstructorProbe
-        self assert: (LongForwardConstructorProbe new: #(1, 2)) equals: #(2, 1)
-        self assert: (cls new: #(1, 2)) equals: #(2, 1)
-      ]
+  testForwardToALongSelector =>
+    cls := LongForwardConstructorProbe
+    self assert: (LongForwardConstructorProbe new: #(1, 2)) equals: #(2, 1)
+    self assert: (cls new: #(1, 2)) equals: #(2, 1)
 
-  testCounterCreationRunsInTheCaller =>
-    self
-      withoutConstructorOwner: #AtomicCounter
-      do: [
-        counter := AtomicCounter new: #constructorProcessTest
-        [self assert: counter increment equals: 1] ensure: [counter delete]
-      ]
+  testCounterCreation =>
+    counter := AtomicCounter new: #constructorProcessTest
+    [self assert: counter increment equals: 1] ensure: [counter delete]
 
-  testAnnouncerNewRunsInTheCaller =>
-    self
-      withoutConstructorOwner: #Announcer
-      do: [
-        cls := Announcer
-        self assert: Announcer new class equals: Announcer
-        self assert: cls new class equals: Announcer
-        self deny: Announcer new =:= Announcer new
-      ]
+  testAnnouncerNew =>
+    cls := Announcer
+    self assert: Announcer new class equals: Announcer
+    self assert: cls new class equals: Announcer
+    self deny: Announcer new =:= Announcer new
 
   testNewWithArgumentsOnAReferenceSaysToUseNew =>
     cls := Reference
@@ -83,13 +80,3 @@ TestCase subclass: ConstructorProcessTest
     self assert: caught kind equals: #instantiation_error
     self assert: (caught message includesSubstring: "{className} new: cannot be used")
     self assert: (caught hint includesSubstring: "Use `{className} new`")
-
-  testUnprovenConstructorsRunInTheConstructorOwner =>
-    owner := UnprovenConstructorProbe new: #()
-    self deny: owner =:= (Erlang erlang) self
-    cls := UnprovenConstructorProbe
-    self assert: (UnprovenConstructorProbe new: #()) equals: owner
-    self assert: (cls new: #()) equals: owner
-    self assert: (UnprovenConstructorProbe startLink: #()) equals: owner
-    self assert: (cls startLink: #()) equals: owner
-    self assert: (cls class perform: #new: withArguments: #(#())) equals: owner

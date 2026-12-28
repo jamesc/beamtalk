@@ -22,10 +22,9 @@ TestCase subclass: ClassMethodInCallerTest
     self assert: (self pidThrough: InCallerProbe) equals: me
     self assert: (InCallerProbe perform: #call: withArguments: #([Erlang erlang self])) equals: me
 
-  // ADR 0167 §4: a constructor that is not proven to create nothing runs in the
-  // class's constructor owner.
-  testProcessBoundSelectorRunsOutsideTheCaller =>
-    self deny: (InCallerProbe startLink: [Erlang erlang self]) == Erlang erlang self
+  // ADR 0167 §4: so does a constructor.
+  testConstructorRunsInCaller =>
+    self assert: (InCallerProbe startLink: [Erlang erlang self]) equals: Erlang erlang self
 
   // ADR 0167 §3: the test run selectors are not process-bound any more.
   testRunSelectorRunsInCaller =>
@@ -42,16 +41,13 @@ TestCase subclass: ClassMethodInCallerTest
     self assert: (cls perform: #call: withArguments: #(slow) timeout: 10) equals: #done
     self assert: (cls class perform: #call: withArguments: #(slow) timeout: 10) equals: #done
 
-  // The four constructors are the exception: one that runs in the class's
-  // constructor owner is waited for no longer than the timeout.
-  testTimeoutLimitsTheWaitForAConstructor =>
+  // Nor a constructor.
+  testTimeoutDoesNotCutAConstructorOff =>
     cls := SlowConstructorProbe
-    self should: [cls perform: #new withArguments: #() timeout: 50] raise: #timeout
-    self should: [cls perform: #new: withArguments: #(#(200)) timeout: 50] raise: #timeout
-    self should: [cls perform: #startLink withArguments: #() timeout: 50] raise: #timeout
-    self should: [cls perform: #startLink: withArguments: #(#(200)) timeout: 50] raise: #timeout
-    // The same pause as an ordinary class method is not cut off.
-    self assert: (cls perform: #pause: withArguments: #(#(200)) timeout: 50) isOk
+    self assert: (cls perform: #new withArguments: #() timeout: 10) isOk
+    self assert: (cls perform: #new: withArguments: #(#(50)) timeout: 10) isOk
+    self assert: (cls perform: #startLink withArguments: #() timeout: 10) isOk
+    self assert: (cls perform: #startLink: withArguments: #(#(50)) timeout: 10) isOk
 
   testInheritedStatelessClassMethodRunsInCaller =>
     self assert: (self pidThrough: InCallerProbeSub) equals: Erlang erlang self

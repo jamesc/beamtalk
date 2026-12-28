@@ -979,9 +979,8 @@ session_info_hides_the_author() ->
         ?assertEqual(<<"liveview">>, maps:get(kind, Info))
     end).
 
-%% A process-bound class method runs in its constructor owner with the caller's
-%% `beamtalk_session_meta` (`beamtalk_class_session`), not its
-%% `'$beamtalk_author'`: the meta alone must name the author.
+%% The author of an edit that no op has stamped with `'$beamtalk_author'`: the
+%% `beamtalk_session_meta` alone must name it.
 %% White-box: plants the `'$beamtalk_author'` stamp and `beamtalk_session_meta` process-dictionary entries that `current_author_context/0` reads, which is the behaviour under test.
 author_context_reads_session_meta() ->
     Prev = erase(beamtalk_session_meta),

@@ -155,3 +155,54 @@ TestCase subclass: TestCaseAssertionTest
     self assert: ([1 / 0] on: Error do: [:e | e kind]) equals: #type_error
     self should: [[:x | x] value] raise: #arity_mismatch
     self assert: ([[:x | x] value] on: Error do: [:e | e kind]) equals: #arity_mismatch
+
+  testWaitUntilReturnsOnceTheConditionHolds =>
+    calls := AtomicCounter new: #bt7307Calls
+    self assert: (self waitUntil: [calls increment >= 3]) equals: nil
+    self assert: calls value equals: 3
+    calls delete
+
+  testWaitUntilTimeoutChecksOnceWithNoTimeLeft =>
+    self assert: (self waitUntil: [true] timeout: 0) equals: nil
+    self should: [self waitUntil: [false] timeout: 0] raise: #assertion_failed
+
+  testWaitUntilTimeoutTakesADuration =>
+    self assert: (self waitUntil: [true] timeout: (Duration seconds: 1)) equals: nil
+    message := [self waitUntil: [false] timeout: (Duration milliseconds: 20)]
+      on: Error
+      do: [:e | e message]
+    self assert: (message includesSubstring: "limit 20 ms")
+
+  testWaitUntilSaysHowLongItWaited =>
+    message := [self waitUntil: [false] timeout: 20] on: Error do: [:e | e message]
+    self assert: (message startsWith: "Gave up waiting after ")
+    self assert: (message endsWith: " ms (limit 20 ms): the condition did not become true")
+
+  testWaitUntilDoesNotRetryAnError =>
+    calls := AtomicCounter new: #bt7307Errors
+    self
+      should: [
+        self waitUntil: [
+          calls increment
+          1 / 0 > 0
+        ]
+      ]
+      raise: #badarith
+    self assert: calls value equals: 1
+    calls delete
+
+  testWaitUntilRejectsAnAnswerThatIsNotABoolean =>
+    @expect type
+    self should: [self waitUntil: [nil] timeout: 20] raise: #type_error
+
+  nameOrFail: name :: String | Nil -> String =>
+    name ifNil: [self fail: "no name"]
+
+  nameOrSkip: name :: String | Nil -> String =>
+    name ifNil: [self skip: "no name"]
+
+  testFailAndSkipNeverReturn =>
+    // They are typed as Never, as `error:` is: the checker takes Nil off the
+    // answer of both methods above.
+    self assert: (self nameOrFail: "a") size equals: 1
+    self assert: (self nameOrSkip: "b") size equals: 1

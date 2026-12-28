@@ -36,7 +36,6 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     reload_stdlib_modules/0,
     wait_for_class/2,
     registry/0,
-    constructor_owners/0,
     lock_table/0,
     start_app/1,
     compiler/0,
@@ -209,30 +208,6 @@ registry() ->
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
-    end.
-
--doc """
-What a suite needs on top of `registry/0` to send `new`, `new:`, `startLink` or
-`startLink:` to a class: such a constructor may run in the class's constructor
-owner (ADR 0167 §4), under `beamtalk_constructor_owner_sup`, with the ETS heir
-owning the owners' registry. The running application has both, and then this
-does nothing.
-
-Returns a teardown handle that stops what this call started. Call it: a server
-left running fails `eunit-isolation (alone)`'s leak check.
-""".
--spec constructor_owners() -> fun(() -> ok).
-constructor_owners() ->
-    case whereis(beamtalk_runtime_sup) of
-        undefined ->
-            Heir = ensure_server(beamtalk_ets_heir, [], #{unlink => true}),
-            Sup = ensure_server(beamtalk_constructor_owner_sup, [], #{unlink => true}),
-            fun() ->
-                ok = stop_server(Sup),
-                stop_server(Heir)
-            end;
-        _ ->
-            fun() -> ok end
     end.
 
 -doc """

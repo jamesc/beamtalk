@@ -27,11 +27,11 @@ TestCase subclass: ActorIntrinsicDispatchTest
 
   /// Wait until `key` is in the table, then answer its value.
   seen: key =>
-    Wait until: [(self.table at: key) notNil]
+    self waitUntil: [(self.table at: key) notNil]
     self.table at: key
 
   waitDead: anActor =>
-    Wait until: [anActor isAlive not]
+    self waitUntil: [anActor isAlive not]
     self deny: anActor isAlive
 
   // === continueWith: commit point ===

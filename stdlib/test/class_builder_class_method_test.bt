@@ -118,8 +118,5 @@ TestCase subclass: ClassBuilderClassMethodTest
     here := (Erlang erlang) self
     self assert: self.cls whereAmI equals: here
     self assert: (self.cls run: [(Erlang erlang) self]) equals: here
-    // `startLink:` is a constructor: its fun, and the block passed in, run in the
-    // class's constructor owner (ADR 0167 §4).
-    owner := self.cls startLink: [(Erlang erlang) self]
-    self assert: (self.cls startLink: [(Erlang erlang) self]) equals: owner
-    self deny: owner =:= here
+    // So does a constructor (ADR 0167 §4).
+    self assert: (self.cls startLink: [(Erlang erlang) self]) equals: here

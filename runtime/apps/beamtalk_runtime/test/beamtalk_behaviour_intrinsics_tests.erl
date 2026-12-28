@@ -1060,10 +1060,10 @@ remove_from_system_windows_test_() ->
             Mod = bt6493_row_vanishes,
             ok = start_module_class(Name, Mod),
             Removed = count_class_removed(Name, fun() ->
-                ok = meck:new(beamtalk_constructor_owner, [passthrough, no_link]),
+                ok = meck:new(beamtalk_class_registrar, [passthrough, no_link]),
                 try
-                    ok = meck:expect(beamtalk_constructor_owner, stop_all, fun(N) ->
-                        ok = beamtalk_class_registrar:remove(N),
+                    ok = meck:expect(beamtalk_class_registrar, remove, fun(N) ->
+                        ok = meck:passthrough([N]),
                         meck:passthrough([N])
                     end),
                     ?assertBtError(
@@ -1071,7 +1071,7 @@ remove_from_system_windows_test_() ->
                         beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
                     )
                 after
-                    meck:unload(beamtalk_constructor_owner)
+                    meck:unload(beamtalk_class_registrar)
                 end
             end),
             ?assertNot(beamtalk_class_registry:class_exists(Name)),

@@ -37,8 +37,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     (pair at: 1) stop
 
   testDynamicSendAnswersActorAndRefTuple =>
-    // A dynamic send runs in the class process, which owns this monitor —
-    // only the answer's shape is checked here.
+    // Only the answer's shape is checked here.
     cls := QuickExitActor
     pair := cls spawnMonitoredAsyncWith: #{#exitReason => #normal}
     self assert: pair class equals: Tuple
@@ -52,7 +51,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     obs := SpawnMonitoredObserver spawn
     refs := obs spawnQuickAsync: 50
     self assert: refs size equals: 50
-    Wait until: [obs downs size >= 50]
+    self waitUntil: [obs downs size >= 50]
     downs := obs downs
     self assert: downs size equals: 50
     self assert: (downs collect: [:d | d at: 5]) asSet asList equals: #(#normal)
@@ -63,7 +62,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
   testCrashReportsTheRealReasonAndPassesInitArgs =>
     obs := SpawnMonitoredObserver spawn
     pair := obs spawnQuickAsyncWith: #kaboom
-    Wait until: [obs downs isEmpty not]
+    self waitUntil: [obs downs isEmpty not]
     self assert: obs downs size equals: 1
     msg := obs downs first
     self assert: (msg at: 1) equals: #DOWN
@@ -79,7 +78,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     answer := obs spawnFailingAsync
     self assert: (answer at: 1) equals: #returned
     pair := answer at: 2
-    Wait until: [obs downs isEmpty not]
+    self waitUntil: [obs downs isEmpty not]
     self assert: obs downs size equals: 1
     msg := obs downs first
     self assert: (msg at: 2) =:= (pair at: 2)

@@ -33,7 +33,6 @@ Function naming convention follows Beamtalk's `class_` prefix scheme:
     class_testScriptExit/1,
     class_testNlrThrow/1,
     'class_testTwoArgs:and:'/3,
-    class_testGroupLeader/1,
     class_testClassSelf/1
 ]).
 
@@ -139,20 +138,6 @@ erlang:apply receives [ClassSelf, Arg1, Arg2] → function/4.
 -spec 'class_testTwoArgs:and:'(term(), term(), term()) -> term().
 'class_testTwoArgs:and:'(_ClassSelf, Arg1, Arg2) ->
     {two_args, Arg1, Arg2}.
-
--doc """
-Zero-argument class method that reports where its output would go.
-
-Returns the group leader *as seen from inside the
-method body* together with the `beamtalk_entry_group_leader` key it was seeded
-with. `Console` writes resolve `standard_io` to the group leader, so the first
-element is exactly the sink a `Console printLine:` in this method would reach;
-the second is what a nested class-method call would re-propagate.
-""".
--spec class_testGroupLeader(term()) -> {pid(), pid() | undefined}.
-%% White-box: reads the `beamtalk_entry_group_leader` process-dictionary key `class_send` propagates, to report what a nested class-method call would re-propagate.
-class_testGroupLeader(_ClassSelf) ->
-    {group_leader(), get(beamtalk_entry_group_leader)}.
 
 -doc "Zero-argument class method that answers the `ClassSelf` it received (BT-4300).".
 -spec class_testClassSelf(term()) -> term().

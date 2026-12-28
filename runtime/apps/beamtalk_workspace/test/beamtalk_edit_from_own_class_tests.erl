@@ -8,9 +8,8 @@
 -moduledoc """
 A class can rename and recompile itself (BT-6714).
 
-The code that asks may be a class method, which runs in its caller, or a constructor, which
-runs in the class's constructor owner (ADR 0167 §4), and either may run inside an edit. None of
-them waits on itself.
+The code that asks may be a class method or a constructor. Both run in their caller (ADR 0167
+§4), and either may run inside an edit. None of them waits on itself.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -19,7 +18,7 @@ own_class_test_() ->
     {setup, fun setup/0, fun teardown/1, [
         {
             lists:concat([Edit, " from ", Where, ", ", How]),
-            fun() -> edits_itself(Edit, Selector, Where, How) end
+            fun() -> edits_itself(Edit, Selector, How) end
         }
      || {Where, Selectors} <- [
             {"a class method", [{rename, 'moveTo:'}, {compile, 'patch:'}]},
@@ -29,7 +28,7 @@ own_class_test_() ->
         How <- ["alone", "inside an edit"]
     ]}.
 
-edits_itself(Edit, Selector, Where, How) ->
+edits_itself(Edit, Selector, How) ->
     Name = beamtalk_test_unique:atom("Bt6714Own"),
     New = beamtalk_test_unique:atom("Bt6714Moved"),
     ok = define(Name),
@@ -42,12 +41,14 @@ edits_itself(Edit, Selector, Where, How) ->
         beamtalk_message_dispatch:send(beamtalk_class_object:new(Name), Selector, Args)
     end,
     %% The answer is the class itself and the process that ran the method.
-    [Class, Ran] = in_worker(fun() ->
+    {Sender, [Class, Ran]} = in_worker(fun() ->
         case How of
             "alone" ->
-                Send();
+                {self(), Send()};
             "inside an edit" ->
-                {ok, Answer} = beamtalk_workspace_edit_executor:run(#{keys => []}, Send),
+                {ok, Answer} = beamtalk_workspace_edit_executor:run(#{keys => []}, fun() ->
+                    {self(), Send()}
+                end),
                 Answer
         end
     end),
@@ -58,9 +59,7 @@ edits_itself(Edit, Selector, Where, How) ->
         end,
     ?assertEqual(beamtalk_class_object:new(Now), Class),
     ?assertEqual(Now =:= Name, beamtalk_class_registry:class_exists(Name)),
-    ?assertEqual(
-        Where =:= "a constructor", {ok, Ran} =:= beamtalk_constructor_owner:lookup(Now)
-    ),
+    ?assertEqual(Sender, Ran),
     ?assertEqual(
         Edit =:= compile,
         lists:member(w, beamtalk_object_class:local_instance_methods(Now))

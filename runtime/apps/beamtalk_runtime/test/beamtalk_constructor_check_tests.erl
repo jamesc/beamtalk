@@ -116,33 +116,6 @@ check_test_() ->
                 [{'CheckedDefaultValue', new, [table], _}],
                 warnings(fun() -> send('CheckedDefaultValue', new, []) end)
             )
-        end},
-        {"nothing is logged in a constructor owner, which keeps what it creates", fun() ->
-            Class = beamtalk_test_class:start('CheckedInOwner', #{
-                superclass => none,
-                module => beamtalk_leaky_constructor_helper,
-                class_methods => #{},
-                meta => #{
-                    class_method_info => #{new => #{arity => 0}},
-                    defines_user_class_new0 => true,
-                    direct_constructors => []
-                }
-            }),
-            try
-                Parent = self(),
-                ?assertEqual(
-                    [],
-                    warnings(fun() ->
-                        Parent ! {ran_in, beamtalk_class_dispatch:class_send(Class, new, [])}
-                    end)
-                ),
-                {ok, Owner} = beamtalk_constructor_owner:lookup('CheckedInOwner'),
-                receive
-                    {ran_in, RanIn} -> ?assertEqual(Owner, RanIn)
-                end
-            after
-                beamtalk_test_class:stop(Class)
-            end
         end}
     ]}.
 

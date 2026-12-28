@@ -88,8 +88,8 @@ abstract nil subclass: ProtoObject
   /// Send a message dynamically with an arguments list.
   ///
   /// Sent to a class, the class method runs in the caller's process, exactly
-  /// as the same send written out would, for every selector that is not
-  /// process-bound (`new`, `startLink`, ...; ADR 0142, ADR 0153).
+  /// as the same send written out would, `new` and `startLink` included
+  /// (ADR 0167).
   ///
   /// ## Examples
   /// ```beamtalk
@@ -102,11 +102,9 @@ abstract nil subclass: ProtoObject
   ///
   /// The timeout (in milliseconds or `#infinity`) limits the wait for an actor's
   /// answer. A method of a value or of a class runs in the sender and is never
-  /// cut off, so the timeout does not limit it. Three kinds of class send are the
+  /// cut off, so the timeout does not limit it. Two kinds of class send are the
   /// exceptions, and raise `timeout`:
   ///
-  /// - a constructor (`new`, `new:`, `startLink`, `startLink:`) that runs in the
-  ///   class's constructor owner;
   /// - a start of an actor (`spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`).
   ///   The actor may go on starting;
   /// - a test run of a `TestCase` class (`runAll`, `run:`). The tests go on.

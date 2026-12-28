@@ -10,8 +10,8 @@ The operations on a class, by its name.
 
 A class is its row (`beamtalk_class_metadata`, ADR 0167): it has no process. A definition, a
 redefinition and a rename are requests to `beamtalk_class_registrar`, the one writer; the
-queries read the row. Class methods run in the caller (`beamtalk_class_dispatch`) or in the
-class's constructor owner; instances are made by `beamtalk_class_instantiation`.
+queries read the row. Class methods run in the caller (`beamtalk_class_dispatch`);
+instances are made by `beamtalk_class_instantiation`.
 """.
 
 -include("beamtalk.hrl").
@@ -81,8 +81,7 @@ All of it in one request to `beamtalk_class_registrar`, so by the time this answ
   selectors, the explicit `isConstructible:` value);
 - a rename record from `OldName` (and every record that led to `OldName`) to `NewName`,
   so a class object that holds `OldName` follows the class;
-- its `uses:` list (`beamtalk_protocol_registry`) and what its constructors made
-  (`beamtalk_constructor_owner`);
+- its `uses:` list (`beamtalk_protocol_registry`);
 - the superclass of every subclass (BT-6544). A subclass that is defined later, by a
   definition that still names `OldName`, gets the renamed class too, as long as no other
   class has taken `OldName` (`beamtalk_class_registrar`).
@@ -124,8 +123,8 @@ new(Class) ->
     new(Class, []).
 
 -doc """
-Create a new instance with initialization arguments, in the class's constructor owner or in
-the calling process (`beamtalk_class_dispatch_caller:construct/4`), and answer the reply.
+Create a new instance with initialization arguments, in the calling process
+(`beamtalk_class_dispatch_caller:run_method/4`), and answer the reply.
 More than one argument is a `type_error`: no constructor takes them.
 """.
 -spec new(class_name(), list()) -> {ok, term()} | {error, term()}.
@@ -140,7 +139,7 @@ new(Class, Args) ->
             [] -> 'new';
             _ -> 'new:'
         end,
-    beamtalk_class_dispatch_caller:construct(Class, Selector, Args, default).
+    beamtalk_class_dispatch_caller:run_method(Class, Selector, Args, default).
 
 -doc "Get the class's own instance-method selectors, from its row (BT-6240).".
 -spec methods(class_name()) -> [selector()].

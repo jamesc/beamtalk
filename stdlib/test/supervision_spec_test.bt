@@ -76,7 +76,7 @@ TestCase subclass: SupervisionSpecTest
     [
       first :: SpecTestActorInheritsTwice := (sup which: SpecTestActorInheritsTwice) unwrap
       first kill
-      Wait until: [(self restarted: sup from: first)]
+      self waitUntil: [(self restarted: sup from: first)]
       self assert: (self restarted: sup from: first)
     ] ensure: [sup stop]
 

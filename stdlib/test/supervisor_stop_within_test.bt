@@ -40,7 +40,7 @@ TestCase subclass: SupervisorStopWithinTest
     pool
 
   // Wait for `sup` to die.
-  waitForDeathOf: sup => Wait until: [sup isAlive not]
+  waitForDeathOf: sup => self waitUntil: [sup isAlive not]
 
   // === Static Supervisor ===
   testStopWithinTimeoutKeepsShuttingDownInBackground =>
@@ -65,7 +65,7 @@ TestCase subclass: SupervisorStopWithinTest
     result := sup stopWithin: 50
     self assert: result error kind equals: #timeout
     self letChildStop
-    Wait until: [(t at: #exitReason) notNil]
+    self waitUntil: [(t at: #exitReason) notNil]
     self assert: (t at: #exitReason) equals: #shutdown
     self assert: (t at: #terminated) equals: #shutdown
 
