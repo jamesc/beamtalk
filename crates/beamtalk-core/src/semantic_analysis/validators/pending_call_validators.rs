@@ -35,6 +35,7 @@ const PENDING_CALL_CLASS: &str = "PendingCall";
 const SEND_SELECTORS: [&str; 2] = ["send:to:", "send:to:withArguments:"];
 const HANDLE_INFO_SELECTOR: &str = "handleInfo:";
 const SERVER_CLASS: &str = "Server";
+const ACTOR_CLASS: &str = "Actor";
 
 /// Runs the ADR 0168 § 5 check over every instance method in `module`: those
 /// declared in a class body and standalone `Foo >> bar => ...` definitions.
@@ -78,14 +79,18 @@ impl Unseen {
 }
 
 /// Why an instance of `class_name` never sees a plain message; `None` when it does,
-/// when an instance of a subclass may (a known one has a `handleInfo:`, or the class
-/// is abstract), or when the class is not an actor.
+/// when an instance of a subclass may (`Actor` itself, an abstract `Server`, or one
+/// with a known subclass that has a `handleInfo:`), or when the class is not an actor.
 pub(super) fn sees_no_raw_message(
     class_name: &str,
     module: &Module,
     hierarchy: &ClassHierarchy,
 ) -> Option<Unseen> {
-    if !hierarchy.is_actor_subclass(class_name) || hierarchy.is_native(class_name) {
+    // `Server` is a subclass of `Actor`, so a method of `Actor` also runs in one.
+    if class_name == ACTOR_CLASS
+        || !hierarchy.is_actor_subclass(class_name)
+        || hierarchy.is_native(class_name)
+    {
         return None;
     }
     if !hierarchy.is_server_subclass(class_name) {
@@ -244,6 +249,11 @@ mod tests {
             assert!(findings(&format!("{base}{heir}")).is_empty(), "{heir}");
         }
         assert_eq!(findings(&format!("{base}Asker subclass: Heir")).len(), 1);
+    }
+
+    #[test]
+    fn method_of_actor_itself_is_silent() {
+        assert!(findings("Actor >> ask: a => PendingCall send: #run to: a").is_empty());
     }
 
     #[test]

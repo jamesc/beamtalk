@@ -80,8 +80,7 @@ fn to_a_pid(
     if send.selector.name() != "send:" || selector.name() != "pid" {
         return None;
     }
-    // One typed as `Actor` may be a `Server`.
-    let class_name = receiver_actor_class(receiver, type_map).filter(|name| name != "Actor")?;
+    let class_name = receiver_actor_class(receiver, type_map)?;
     let unseen = sees_no_raw_message(&class_name, module, hierarchy)?;
     Some((
         format!(
@@ -183,6 +182,16 @@ mod tests {
                 let found = findings(&head, "1");
                 assert_eq!(found.len(), count, "{head}: {found:?}");
             }
+        }
+    }
+
+    /// It also runs in a `Server` that has a `handleInfo:`.
+    #[test]
+    fn a_method_of_actor_itself_is_silent() {
+        for body in ["job monitor", "Timer send: 1 to: self after: 5"] {
+            let method = format!("Actor >> follow: job :: Actor => {body}");
+            let found = findings(&format!("{method}\n\nObject subclass: Mine"), "1");
+            assert!(found.is_empty(), "{body}: {found:?}");
         }
     }
 

@@ -299,7 +299,7 @@ It stays, as the lower level for Erlang processes. For an actor it is the wrong 
 - `anActor pid send: …`: *"send a message: `anActor news: x!`"*.
 - `Timer send: … to: self` and `x monitor` in an `Actor`: points to `after:` and `watch:then:`. In a plain actor these do nothing at all today, silently.
 
-Built (BT-7317), it warns only where the actor never sees a raw message: in a plain `Actor`, or a `Server` without a `handleInfo:` of its own. A `Server` with `handleInfo:` is the place for raw messages and may use all three.
+Built (BT-7317), it warns only where the actor never sees a raw message: in a plain `Actor`, or a `Server` that isn't abstract and has no `handleInfo:` of its own, inherited, or in a known subclass. A `Server` with `handleInfo:` is the place for raw messages and may use all three.
 
 It can't see a `Pid` that came in a slot. A class that means an actor should hold the actor, not its `Pid`.
 
