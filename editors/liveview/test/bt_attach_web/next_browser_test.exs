@@ -231,7 +231,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click(".work-bar .seg button", "Agent")
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
-      |> assert_has(".may .bt-code", text: "6 * 7")
+      # The first question starts the runtime, the agent and `beamtalk-mcp`.
+      |> assert_has(".may .bt-code", text: "6 * 7", timeout: 40_000)
       |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
       # Another place, and another visit: the question is still there.
       |> visit("/next/changes")
