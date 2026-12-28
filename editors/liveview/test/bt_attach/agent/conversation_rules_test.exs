@@ -93,15 +93,115 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert Enum.map(entries, & &1.kind) == [:question, :question]
   end
 
-  test "one question at a time, and none that is empty or endless", %{server: server} do
+  test "one turn at a time, and no question that is empty or endless", %{server: server} do
     assert Conversation.ask(server, "  ") == {:error, :empty}
     assert Conversation.ask(server, String.duplicate("a", 100_001)) == {:error, :too_long}
     assert %{status: :idle, mode: :ask, entries: []} = Conversation.snapshot(server)
 
     ask(server)
-    assert Conversation.ask(server, "And?") == {:error, :busy}
     assert Conversation.clear(server) == {:error, :busy}
     assert %{status: :running, entries: [%{text: "Why?"}]} = Conversation.snapshot(server)
+  end
+
+  describe "a message written while the agent works" do
+    defp waiting(server),
+      do: Enum.map(Conversation.snapshot(server).waiting, &{&1.text, &1.held})
+
+    defp waiting_id(server, text),
+      do: Enum.find(Conversation.snapshot(server).waiting, &(&1.text == text)).id
+
+    test "each is sent when the turn before it has ended", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Second")
+      :ok = Conversation.ask(server, "Third")
+      assert waiting(server) == [{"Second", false}, {"Third", false}]
+      refute_received {:told, _}
+      # What was allowed for a turn is not allowed for the next.
+      assert may(server, worker, "a", "evaluate") == :wait
+      :ok = Conversation.answer(server, "a", :kind)
+
+      send(server, {:agent_turn, worker, :ok})
+      assert_receive {:told, {:ask, "Second"}}
+      assert %{status: :running} = Conversation.snapshot(server)
+      assert last(server) |> Map.take([:kind, :text]) == %{kind: :question, text: "Second"}
+      assert waiting(server) == [{"Third", false}]
+      assert may(server, worker, "b", "evaluate") == :wait
+
+      send(server, {:agent_turn, worker, :ok})
+      assert_receive {:told, {:ask, "Third"}}
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
+    end
+
+    test "can be taken back once, and not after it was sent", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Second")
+      id = waiting_id(server, "Second")
+      assert Conversation.take_back(server, id) == {:ok, "Second"}
+      assert Conversation.take_back(server, id) == {:error, :gone}
+      assert Conversation.release(server, id) == {:error, :gone}
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
+    end
+
+    test "is not sent after a turn that failed, until the person sends it", context do
+      %{server: server} = context
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Second")
+      send(server, {:agent_turn, worker, {:error, "The limit is used up."}})
+      assert %{status: :idle} = Conversation.snapshot(server)
+      assert waiting(server) == [{"Second", true}]
+
+      # Another question goes first, and does not take the held one along.
+      :ok = Conversation.ask(server, "Other")
+      assert_receive {:told, {:ask, "Other"}}
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle} = Conversation.snapshot(server)
+      assert waiting(server) == [{"Second", true}]
+
+      # A new conversation keeps what was written and never sent.
+      :ok = Conversation.clear(server)
+      :ok = Conversation.release(server, waiting_id(server, "Second"))
+      assert_receive {:worker, _}
+      assert %{status: :running, waiting: []} = Conversation.snapshot(server)
+      assert %{kind: :question, text: "Second"} = last(server)
+    end
+
+    test "a refused model and a lost program hold it, too", %{server: server} do
+      :ok = Conversation.choose(server, %{model: "opus"})
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Second")
+      send(server, {:agent_refused_model, worker})
+      send(server, {:agent_turn, worker, {:error, "No such model"}})
+      assert waiting(server) == [{"Second", true}]
+
+      worker = ask(server)
+      :ok = Conversation.release(server, waiting_id(server, "Second"))
+      assert waiting(server) == [{"Second", false}]
+      Process.exit(worker, :kill)
+      assert eventually_idle(server) =~ "ended unexpectedly"
+      assert waiting(server) == [{"Second", true}]
+    end
+
+    test "a stop holds what was written before it, and not what comes after", context do
+      %{server: server} = context
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Before")
+      :ok = Conversation.stop(server)
+      :ok = Conversation.ask(server, "After")
+      assert waiting(server) == [{"Before", true}, {"After", false}]
+      Process.exit(worker, :kill)
+      assert_receive {:worker, next}
+      assert next != worker
+      assert waiting(server) == [{"Before", true}]
+      assert %{kind: :question, text: "After"} = last(server)
+    end
+
+    test "not without end", %{server: server} do
+      ask(server)
+      for n <- 1..10, do: assert(Conversation.ask(server, "Message #{n}") == :ok)
+      assert Conversation.ask(server, "One more") == {:error, :too_many}
+    end
   end
 
   describe "the model" do

@@ -276,9 +276,42 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
       |> click(".may button", "Allow once")
       |> assert_has(".said.step .dot.ok")
-      |> assert_has("#agent-send")
+      |> refute_has("#agent-stop")
       |> click(".said.step summary")
       |> assert_has(".said.step .given", text: "42")
+    end
+
+    test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      |> type("#agent-in", "and then")
+      # Written on before the server has taken the first one.
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.form.requestSubmit()
+      box.value += " more"
+      """)
+      |> assert_has(".next-up li", text: "and then")
+      |> evaluate("document.getElementById('agent-in').value", fn left ->
+        assert left == " more"
+      end)
+      |> evaluate("document.getElementById('agent-in').value = ''")
+      |> click(".next-up [title^=Change]")
+      |> refute_has(".next-up li")
+      |> evaluate("document.getElementById('agent-in').value", fn text ->
+        assert text == "and then"
+      end)
+      |> press("#agent-in", "Enter")
+      |> assert_has(".next-up li", text: "and then")
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.text", text: "You said: and then")
+      |> refute_has(".next-up li")
     end
 
     # A line's indent is the agent's to choose. It must not move code out of sight while the

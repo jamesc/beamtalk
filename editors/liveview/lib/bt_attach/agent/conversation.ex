@@ -22,6 +22,9 @@ defmodule BtAttach.Agent.Conversation do
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
+    * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
+      held}`. Each is sent when the turn before it has ended well. One that is `held`
+      waits for the person: the turn was stopped or failed after it was written;
     * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
       `:result`).
@@ -37,6 +40,7 @@ defmodule BtAttach.Agent.Conversation do
   # The oldest entries go first. Claude Code keeps the whole session itself.
   @max_entries 500
   @max_prompt 100_000
+  @max_waiting 10
 
   defstruct status: :idle,
             entries: [],
@@ -45,6 +49,7 @@ defmodule BtAttach.Agent.Conversation do
             worker: nil,
             mode: :ask,
             questions: [],
+            waiting: [],
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
             choice: Choice.none(),
@@ -61,12 +66,28 @@ defmodule BtAttach.Agent.Conversation do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  @doc "Ask a question. One at a time: `{:error, :busy}` while the agent works."
-  @spec ask(GenServer.server(), String.t()) :: :ok | {:error, :busy | :empty | :too_long}
+  @doc """
+  Ask a question. While the agent works it waits for the end of the turn.
+
+  Claude Code would take it in the middle of a turn, too, and read it after the tool that
+  runs. But then nobody could change it or take it back, or see when it was read.
+  """
+  @spec ask(GenServer.server(), String.t()) ::
+          :ok | {:error, :empty | :too_long | :too_many}
   def ask(server \\ __MODULE__, prompt) when is_binary(prompt),
     do: GenServer.call(server, {:ask, String.trim(prompt)})
 
-  @doc "Stop the agent and what it evaluates in the workspace."
+  @doc "Take a waiting message back. The reply has its text."
+  @spec take_back(GenServer.server(), pos_integer()) :: {:ok, String.t()} | {:error, :gone}
+  def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
+
+  @doc "Send a held message after all: now, or when the turn that runs has ended."
+  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone}
+  def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id})
+
+  @doc """
+  Stop the agent and what it evaluates in the workspace. What waits is held, and not sent.
+  """
   @spec stop(GenServer.server()) :: :ok
   def stop(server \\ __MODULE__), do: GenServer.call(server, :stop)
 
@@ -107,6 +128,7 @@ defmodule BtAttach.Agent.Conversation do
           default: Choice.t(),
           answered: String.t() | nil,
           questions: [map()],
+          waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -139,39 +161,46 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:ask, prompt}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt}, _from, %{status: :idle} = state) do
-    state = add(state, %{kind: :question, text: prompt})
-    given = Choice.given(state.choice, state.default)
+  def handle_call({:ask, prompt}, _from, %{status: :idle} = state),
+    do: {:reply, :ok, publish(begin(state, prompt))}
 
-    # A running Claude Code keeps its model. Another one resumes the same conversation.
-    if given != state.given, do: end_worker(state.worker)
+  def handle_call({:ask, _prompt}, _from, %{waiting: waiting} = state)
+      when length(waiting) >= @max_waiting,
+      do: {:reply, {:error, :too_many}, state}
 
-    worker =
-      case if(given == state.given, do: state.worker) do
-        nil ->
-          Worker.start(prompt, state.session, [given: given] ++ state.opts)
-
-        {pid, _ref, _guard} = worker ->
-          Worker.ask(pid, prompt)
-          worker
-      end
-
-    state = %{state | status: :running, worker: worker, given: given, asked: state.choice}
-    {:reply, :ok, publish(%{state | allowed: MapSet.new(), refused?: false})}
+  def handle_call({:ask, prompt}, _from, state) do
+    message = %{id: state.next, text: prompt, held: false}
+    state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
+    {:reply, :ok, publish(state)}
   end
 
-  def handle_call({:ask, _prompt}, _from, state), do: {:reply, {:error, :busy}, state}
+  def handle_call({:take_back, id}, _from, state) do
+    case Enum.split_with(state.waiting, &(&1.id == id)) do
+      {[%{text: text}], rest} -> {:reply, {:ok, text}, publish(%{state | waiting: rest})}
+      {[], _} -> {:reply, {:error, :gone}, state}
+    end
+  end
+
+  def handle_call({:release, id}, _from, state) do
+    if Enum.any?(state.waiting, &(&1.id == id)) do
+      waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
+      state = %{state | waiting: waiting}
+      {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
+    else
+      {:reply, {:error, :gone}, state}
+    end
+  end
 
   def handle_call(:stop, _from, %{status: :running, worker: {_pid, _ref, guard}} = state) do
     Worker.stop(guard)
-    {:reply, :ok, publish(%{state | status: :stopping, questions: []})}
+    {:reply, :ok, publish(hold(%{state | status: :stopping, questions: []}))}
   end
 
   def handle_call(:stop, _from, state), do: {:reply, :ok, state}
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    kept = Map.take(state, [:next, :choice, :worked])
+    kept = Map.take(state, [:next, :choice, :worked, :waiting])
     {:reply, :ok, publish(struct!(new(state.opts), kept))}
   end
 
@@ -262,48 +291,43 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, %{state | refused?: true}}
 
   def handle_info({:agent_turn, pid, how}, %{worker: {pid, _, _}, status: :running} = state) do
-    state = finish_steps(state)
+    state = finish_steps(%{state | status: :idle})
 
     state =
       case how do
-        :ok -> state
-        {:error, sentence} -> state |> add(%{kind: :error, text: sentence}) |> back()
+        :ok -> next(state)
+        {:error, sentence} -> failed(state, sentence)
       end
 
-    {:noreply, publish(%{state | status: :idle})}
+    {:noreply, publish(state)}
   end
 
   def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
     Process.demonitor(ref, [:flush])
-    state = finish_steps(%{s | worker: nil})
-    state = state |> add(%{kind: :error, text: sentence}) |> back()
-    {:noreply, publish(%{state | status: :idle})}
+    {:noreply, publish(failed(finish_steps(%{s | worker: nil, status: :idle}), sentence))}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{worker: {_, ref, _}} = state) do
-    state = finish_steps(%{state | worker: nil})
+    status = state.status
+    state = finish_steps(%{state | worker: nil, status: :idle})
 
     state =
-      case state.status do
+      case status do
         :idle ->
           state
 
         :stopping ->
-          add(state, %{
-            kind: :note,
-            text: "Stopped. What the agent changed until then is under Changes."
-          })
+          text = "Stopped. What the agent changed until then is under Changes."
+          # What was written after the stop is meant to be sent.
+          state |> add(%{kind: :note, text: text}) |> next()
 
         :running ->
           Logger.error("The agent's process ended: #{inspect(reason)}")
 
-          add(state, %{
-            kind: :error,
-            text: "The agent ended unexpectedly. Ask again to start it anew."
-          })
+          failed(state, "The agent ended unexpectedly. Ask again to start it anew.")
       end
 
-    {:noreply, publish(%{state | status: :idle})}
+    {:noreply, publish(state)}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -318,6 +342,42 @@ defmodule BtAttach.Agent.Conversation do
       choice: Choice.read(opts[:choice_file])
     }
   end
+
+  # Start a turn.
+  defp begin(state, prompt) do
+    state = add(state, %{kind: :question, text: prompt})
+    given = Choice.given(state.choice, state.default)
+
+    # A running Claude Code keeps its model. Another one resumes the same conversation.
+    if given != state.given, do: end_worker(state.worker)
+
+    worker =
+      case if(given == state.given, do: state.worker) do
+        nil ->
+          Worker.start(prompt, state.session, [given: given] ++ state.opts)
+
+        {pid, _ref, _guard} = worker ->
+          Worker.ask(pid, prompt)
+          worker
+      end
+
+    state = %{state | status: :running, worker: worker, given: given, asked: state.choice}
+    %{state | allowed: MapSet.new(), refused?: false}
+  end
+
+  # Send the first message that waits for the end of a turn, if there is one.
+  defp next(state) do
+    case Enum.find(state.waiting, &(not &1.held)) do
+      nil -> state
+      message -> begin(%{state | waiting: List.delete(state.waiting, message)}, message.text)
+    end
+  end
+
+  # What waits was written for a turn that went on.
+  defp hold(state), do: %{state | waiting: Enum.map(state.waiting, &%{&1 | held: true})}
+
+  defp failed(state, sentence),
+    do: state |> add(%{kind: :error, text: sentence}) |> back() |> hold()
 
   defp choose_now(state, choice) do
     Choice.write(state.opts[:choice_file], choice)
@@ -424,6 +484,7 @@ defmodule BtAttach.Agent.Conversation do
       default: state.default,
       answered: state.answered,
       questions: state.questions,
+      waiting: state.waiting,
       entries: Enum.reverse(state.entries)
     }
   end

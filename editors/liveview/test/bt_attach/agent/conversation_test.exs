@@ -96,6 +96,18 @@ defmodule BtAttach.Agent.ConversationTest do
     assert Conversation.ask(server, "  ") == {:error, :empty}
   end
 
+  test "a message written during a turn goes to the same program after it", context do
+    %{server: server, tmp_dir: dir} = context
+    :ok = Conversation.ask(server, "mcp evaluate " <> Jason.encode!(%{code: "1 + 1"}))
+    [%{id: id}] = until(&(&1.questions != [])).questions
+    pid = started(dir)["pid"]
+    :ok = Conversation.ask(server, "and then")
+    :ok = Conversation.answer(server, id, :once)
+    assert %{waiting: []} = snapshot = until(&(&1.status == :idle))
+    assert last(snapshot).text == "You said: and then"
+    assert started(dir)["pid"] == pid
+  end
+
   @tag idle_ms: 500
   test "a question asked while the idle agent leaves is answered", %{server: server} do
     answer(server, "one")
@@ -336,12 +348,14 @@ defmodule BtAttach.Agent.ConversationTest do
     :ok = Conversation.set_mode(server, :auto)
     assert :ok = Conversation.ask(server, "mcp evaluate " <> Jason.encode!(%{code: code}))
     wait_until(fn -> File.exists?(file) end)
-    assert Conversation.ask(server, "more") == {:error, :busy}
+    assert Conversation.ask(server, "not after a stop") == :ok
     pid = started(dir)["pid"]
 
     assert :ok = Conversation.stop(server)
     until(&(&1.status == :stopping))
-    assert until(&(&1.status == :idle)) |> last() |> Map.take([:kind]) == %{kind: :note}
+    stopped = until(&(&1.status == :idle))
+    assert %{kind: :note} = last(stopped)
+    assert [%{text: "not after a stop", held: true}] = stopped.waiting
     wait_until(fn -> not alive?(pid) end)
 
     Process.sleep(200)

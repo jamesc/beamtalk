@@ -14,7 +14,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [code: 1, diff: 1, doc: 1, trouble: 1]
+  import BtAttachWeb.Live.Next.Components, only: [code: 1, diff: 1, doc: 1, pencil: 1, trouble: 1]
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias BtAttach.Agent, as: Setting
@@ -109,10 +109,25 @@ defmodule BtAttachWeb.Live.Next.Agent do
       :ok -> push_event(socket, "agent_asked", %{})
       {:error, :empty} -> socket
       {:error, :too_long} -> trouble(socket, "This is too long to send.")
-      {:error, :busy} -> trouble(socket, "The agent still works. Stop it, or wait.")
+      {:error, :too_many} -> trouble(socket, "No more messages can wait. Take one back first.")
       :gone -> gone(socket)
     end
   end
+
+  # Back into the box of this page, to change it. Another page may have been faster.
+  defp handle(socket, "edit", %{"id" => id}) do
+    case call(fn -> Conversation.take_back(number(id)) end) do
+      {:ok, text} -> push_event(socket, "agent_text", %{text: text})
+      {:error, :gone} -> socket
+      :gone -> gone(socket)
+    end
+  end
+
+  defp handle(socket, "drop", %{"id" => id}),
+    do: done(socket, fn -> Conversation.take_back(number(id)) end)
+
+  defp handle(socket, "send", %{"id" => id}),
+    do: done(socket, fn -> Conversation.release(number(id)) end)
 
   defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
   defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
@@ -144,6 +159,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp handle(socket, _event, _params), do: socket
+
+  defp number(id) do
+    case is_binary(id) && Integer.parse(id) do
+      {number, ""} -> number
+      _ -> nil
+    end
+  end
 
   defp present(""), do: nil
   defp present(name), do: name
@@ -408,6 +430,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </div>
     <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask">
       <.trouble :if={@error}>{@error}</.trouble>
+      <ul :if={@agent.waiting != []} class="next-up" aria-label="Messages not sent yet">
+        <.waiting :for={message <- @agent.waiting} message={message} />
+      </ul>
       <div class="box">
         <label class="sr" for="agent-in">Ask the agent</label>
         <textarea
@@ -435,25 +460,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
           </div>
           <.choice agent={@agent} />
           <button
-            :if={@agent.status == :idle}
-            id="agent-send"
-            type="submit"
-            class="round"
-            title="Send (Enter)"
-            aria-label="Send"
-          >
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-              <path
-                d="M7 12V2.5M3 6.3l4-4 4 4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
-          <button
             :if={@agent.status != :idle}
             id="agent-stop"
             type="button"
@@ -467,10 +473,83 @@ defmodule BtAttachWeb.Live.Next.Agent do
               <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
             </svg>
           </button>
+          <button
+            id="agent-send"
+            type="submit"
+            class={["round", @agent.status != :idle && "later"]}
+            title={
+              if @agent.status == :idle,
+                do: "Send (Enter)",
+                else: "Send when the agent is done (Enter)"
+            }
+            aria-label={if @agent.status == :idle, do: "Send", else: "Send when the agent is done"}
+          >
+            <.up />
+          </button>
         </div>
       </div>
       <span class="sr" role="status">{status(@agent)}</span>
     </form>
+    """
+  end
+
+  defp up(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+      <path
+        d="M7 12V2.5M3 6.3l4-4 4 4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
+  attr :message, :map, required: true
+
+  # A message that waits, on one line.
+  defp waiting(assigns) do
+    ~H"""
+    <li id={"agent-next-#{@message.id}"}>
+      <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
+      <span class="what" title={@message.text}>{@message.text}</span>
+      <button
+        :if={@message.held}
+        type="button"
+        class="icon"
+        phx-click="agent_send"
+        phx-value-id={@message.id}
+        title="Send"
+        aria-label="Send this message"
+      >
+        <.up />
+      </button>
+      <button
+        type="button"
+        class="icon"
+        phx-click="agent_edit"
+        phx-value-id={@message.id}
+        title="Change it in the box"
+        aria-label="Change this message"
+      >
+        <.pencil />
+      </button>
+      <button
+        type="button"
+        class="icon"
+        phx-click="agent_drop"
+        phx-value-id={@message.id}
+        title="Take back"
+        aria-label="Take this message back"
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
+        </svg>
+      </button>
+    </li>
     """
   end
 

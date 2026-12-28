@@ -25,6 +25,21 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "The pencil of a button that puts a text back into its box."
+  def pencil(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M10.8 2.7l2.5 2.5L5.6 13H3v-2.6zM9 4.5L11.5 7"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
   attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
   attr :label, :string, default: nil
 
