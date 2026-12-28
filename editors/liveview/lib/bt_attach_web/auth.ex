@@ -21,7 +21,7 @@ defmodule BtAttachWeb.Auth do
       re-validates on **every (re)connect**, and (when connected) schedules a
       **re-validation timer** that tears the socket down once the session passes
       its TTL — a mounted LiveView must not outlive its authorization.
-    * `log_in/2` / `log_out/1` — mint / clear the session.
+    * `log_in/3` / `log_out/1` — mint / clear the session.
 
   ## Session lifecycle (ADR 0091 Decision 1)
 
