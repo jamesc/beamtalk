@@ -859,8 +859,7 @@ impl TypeChecker {
     ) -> TypeEnv {
         // ADR 0166 §3a: the parameters that are elements of a bare generic.
         let bare_params = self.block_param_bare_generics.get(&block.span).cloned();
-        let stripped = self.without_fields_written_before(block, env);
-        let env = stripped.as_ref().unwrap_or(env);
+        let env = &self.without_fields_written_before(block, env);
         let build = |checker: &mut Self, widenings: &[super::loop_head::LoopHeadWidening]| {
             let mut block_env = Self::block_child_env(block, env);
             Self::apply_loop_head_widenings(widenings, &mut block_env);

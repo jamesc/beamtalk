@@ -345,6 +345,8 @@ fn a_cleanup_sees_a_write_before_the_return() {
         "p ifTrue: [self.f := nil. ^0]",
         "items do: [:e | p ifTrue: [self.f := nil. ^0]]",
         "self.f := nil",
+        "self reset. ^0",
+        "p ifTrue: [self reset. ^0]",
     ] {
         assert_rejected(&format!(
             "    self.f isNil ifTrue: [^0]\n    [{protected}] ensure: [self need: self.f]"

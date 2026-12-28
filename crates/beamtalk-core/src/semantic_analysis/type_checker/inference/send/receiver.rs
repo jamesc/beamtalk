@@ -145,7 +145,7 @@ impl TypeChecker {
     /// `[cond] whileTrue: […]`, `[…] repeat`): a self-send late in its body
     /// can reassign a field before an earlier statement of the next
     /// iteration reads it. (A direct write there is seen, see
-    /// [`TypeChecker::without_fields_written_by_loop`].)
+    /// [`TypeChecker::without_fields_written_before`].)
     /// Likewise a diverging block passed to a user method
     /// that catches internally (`self try: [self reset. self error: "x"]`,
     /// where `try:` wraps `on:do:`) is still rewound.

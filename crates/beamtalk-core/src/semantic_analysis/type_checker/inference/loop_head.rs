@@ -34,11 +34,15 @@ use std::rc::Rc;
 use ecow::EcoString;
 
 use crate::ast::{Expression, MessageSelector, WellKnownSelector};
-use crate::semantic_analysis::block_facts::{lasting_state_writes, outer_state_writes};
+use crate::semantic_analysis::block_facts::{
+    OuterLocalWrite, lasting_state_writes, outer_state_writes,
+};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::known_remote::KnownRemote;
 use crate::semantic_analysis::type_checker::narrowing::facts::{FactsCtx, LoopCondition};
-use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
+use crate::semantic_analysis::type_checker::narrowing::visitors::{
+    block_has_return, expr_contains_returning_self_send,
+};
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
 };
@@ -112,7 +116,7 @@ impl TypeChecker {
         self.run_once_blocks.clear();
         self.loop_siblings.clear();
         self.loop_conditions.clear();
-        self.cleanup_field_writes.clear();
+        self.protected_blocks.clear();
         self.resolved_block_params.clear();
     }
 
@@ -141,15 +145,12 @@ impl TypeChecker {
                 repeatable.push(block);
             }
         }
-        if let (Some(Expression::Block(protected)), [Expression::Block(cleanup)]) =
+        if let (Some(protected @ Expression::Block(_)), [Expression::Block(cleanup)]) =
             (receiver, arguments)
             && selector.well_known() == Some(WellKnownSelector::Ensure)
         {
-            let written = outer_state_writes(protected)
-                .into_iter()
-                .map(|write| EnvKey::self_field(write.name))
-                .collect();
-            self.cleanup_field_writes.insert(cleanup.span, written);
+            self.protected_blocks
+                .insert(cleanup.span, protected.clone());
         }
         let args_once = args_run_at_most_once(selector);
         for arg in arguments {
@@ -221,44 +222,44 @@ impl TypeChecker {
     }
 
     /// BT-7336: `env` without the narrowings of the `self.<field>`s that may
-    /// be assigned between it and a run of `block`; `None` when there is
-    /// nothing to forget. (A field that a *send* reassigns there is the known
-    /// gap of BT-4788.)
+    /// be assigned between it and a run of `block`.
     ///
     /// * When `block` may run more than once, those that it, or a block that
     ///   runs in turn with it, assigns: a later run starts with what an
-    ///   earlier one assigned.
+    ///   earlier one assigned. (A field that a *send* reassigns there is the
+    ///   known gap of BT-4788.)
     /// * When it is the cleanup of an `ensure:`, those that the protected
-    ///   block assigns, also right before a `^`: the cleanup runs while the
-    ///   `^` leaves the method.
+    ///   block, or a method it calls on `self`, assigns, also right before a
+    ///   `^`: the cleanup runs while the `^` leaves the method.
     pub(in crate::semantic_analysis::type_checker) fn without_fields_written_before(
         &self,
         block: &crate::ast::Block,
         env: &TypeEnv,
-    ) -> Option<TypeEnv> {
-        let mut written = self
-            .cleanup_field_writes
-            .get(&block.span)
-            .cloned()
-            .unwrap_or_default();
+    ) -> TypeEnv {
+        let mut stripped = env.child();
+        let mut written: Vec<OuterLocalWrite> = Vec::new();
+        if let Some(protected) = self.protected_blocks.get(&block.span) {
+            if let Expression::Block(protected) = protected {
+                written.extend(outer_state_writes(protected));
+            }
+            if !self.in_value_type_body
+                && expr_contains_returning_self_send(protected, &self.type_map)
+            {
+                stripped.clear_self_field_narrowings();
+            }
+        }
         if !self.run_once_blocks.contains(&block.span) && !block_has_return(block) {
             let siblings = self.loop_siblings.get(&block.span);
             written.extend(
                 std::iter::once(block)
                     .chain(siblings.into_iter().flatten())
-                    .flat_map(lasting_state_writes)
-                    .map(|write| EnvKey::self_field(write.name)),
+                    .flat_map(lasting_state_writes),
             );
         }
-        written.retain(|key| env.get(key).is_some());
-        if written.is_empty() {
-            return None;
+        for write in written {
+            stripped.remove(&EnvKey::self_field(write.name));
         }
-        let mut stripped = env.child();
-        for key in &written {
-            stripped.remove(key);
-        }
-        Some(stripped)
+        stripped
     }
 
     /// BT-5298: the entry types of the outer locals `block` and its
