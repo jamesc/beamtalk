@@ -1312,7 +1312,11 @@ compile_files_first(Plan, Refers, Modules, LiveSources, Batch) ->
     {ok, binary(), map(), term()} | {error, term()}.
 ask_for_file(Path, FileModule, LiveSources, Batch) ->
     maybe
-        {_, Module} ?= FileModule,
+        {ok, Module} ?=
+            case FileModule of
+                {error, _} -> FileModule;
+                {_, Name} -> {ok, Name}
+            end,
         {ok, Source} ?=
             case LiveSources of
                 #{Path := Live} -> {ok, Live};

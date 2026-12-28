@@ -25,6 +25,7 @@ sync_test_() ->
         fun two_classes_that_change_places/1,
         fun a_protocol_that_goes/1,
         fun a_file_that_does_not_compile/1,
+        fun a_file_whose_name_is_refused/1,
         fun a_load_that_fails/1,
         fun an_edit_before_the_first_load/1,
         fun an_edit_between_two_loads/1,
@@ -251,6 +252,16 @@ a_file_that_does_not_compile(Ctx) ->
     ?assertMatch({_, _}, binary:match(Error, <<"missing">>)),
     %% The error is that of the compile at its turn.
     ?assertEqual(#{"User" => same, "Tool" => same, "Gone" => same}, Uses),
+    ?assertEqual(107, eval(Ctx, "User all")).
+
+%% No module can be named after it, so it is no part of what the files after it are compiled with.
+a_file_whose_name_is_refused(Ctx) ->
+    ?assertEqual([], sync(Ctx, project(1))),
+    New = with_user("+ 100"),
+    Refused = New#{"Bad-Fresh" => "typed Value subclass: Fresh\n  size -> Integer => 1\n"},
+    {[Error], Uses} = compared(fun() -> sync(Ctx, Refused) end),
+    ?assert(contains(Error, "Bad-Fresh")),
+    ?assertEqual(all_used(maps:with(["User", "Tool", "Gone"], New)), Uses),
     ?assertEqual(107, eval(Ctx, "User all")).
 
 %% It compiled, so the files after it were compiled for its new version, which never arrives.
