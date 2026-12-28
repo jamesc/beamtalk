@@ -41,6 +41,8 @@ autoflush_hold_test_() ->
                 {"an edit still holds after a restart of the log", fun survives_a_restart/1},
                 {"changes says which edits hold autoflush", fun changes_says_so/1},
                 {"an edit that a later try hides is shown and undone", fun hidden_by_a_try/1},
+                {"one under a try of something else stays until that is undone",
+                    fun under_somebodys_try/1},
                 {"and saved", fun saved_though_hidden_by_a_try/1},
                 {"an edit that a later edit replaces is not hidden", fun only_a_try_hides/1},
                 {"every try that hides an edit is named", fun every_try_is_named/1},
@@ -443,6 +445,34 @@ hidden_by_a_try(Grant, Holds, #{shell := Shell} = Ctx) ->
     ?assertEqual([], beamtalk_workspace_changelog:hidden_by_tries()),
     ?assertMatch({ok, 1, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)),
     ?assertNot(is_written(Ctx, <<"HoldMine">>, <<"m1 => 10">>)).
+
+%% What somebody tried is their work, so the edit under it stays, and the answer says what to do.
+under_somebodys_try(#{shell := Shell} = Ctx) ->
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
+    try_method(Ctx, <<"m1 => 11">>),
+    [{Edit, [_]}] = beamtalk_workspace_changelog:hidden_by_tries(),
+    Undo = fun() ->
+        {value, Answer} = request(?PERSON, Shell, <<"revert-entries">>, #{
+            seqs => [beamtalk_workspace_changelog:entry_seq(Edit)]
+        }),
+        Answer
+    end,
+    ?assertMatch(
+        #{
+            <<"reverted">> := 0,
+            <<"left">> := [
+                #{<<"reason">> := <<"a later try of it runs in its place; undo that first">>}
+            ]
+        },
+        Undo()
+    ),
+    ?assertMatch({ok, 11, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)),
+    {value, _} = request(?PERSON, Shell, <<"revert-method">>, #{
+        class => <<"HoldMine">>, selector => <<"m1">>
+    }),
+    ?assertMatch({ok, 10, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)),
+    ?assertMatch(#{<<"reverted">> := 1, <<"left">> := []}, Undo()),
+    ?assertMatch({ok, 1, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)).
 
 saved_though_hidden_by_a_try(Ctx) ->
     save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),

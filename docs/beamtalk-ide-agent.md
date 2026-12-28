@@ -37,7 +37,9 @@ IDE's log then says so when it starts.
   conversation.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
-  What you edited later is left alone. If you switched autoflush on, it waits until the
+  What you edited or tried out afterwards stays, and with it the agent's edit of the same
+  method; the page lists what it left and why. Such an edit is still written when you
+  save, so undo yours first if you don't want it. If you switched autoflush on, it waits until the
   agent's changes are saved or undone.
 
 ## Ask and Auto
