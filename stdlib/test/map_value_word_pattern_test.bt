@@ -1,0 +1,102 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// `nil`, `true` and `false` as the value of a map pattern (BT-7319). `nil`
+// matches only nil, as in a whole arm; a boolean is tested with `_ :: True` or
+// `x :: True`, the forms the error for a bare `true` names. The scrutinees go
+// through `Dictionary`-typed helpers so the type checker does not see literal
+// shapes.
+
+TestCase subclass: MapValueWordPatternTest
+
+  nilOf: d :: Dictionary -> Object =>
+    d match: [
+      #{"h" => nil} -> #nil;
+      #{"h" => _} -> #other;
+      _ -> #absent
+    ]
+
+  testNilMatchesOnlyNil =>
+    self assert: (self nilOf: #{"h" => nil}) equals: #nil
+    self assert: (self nilOf: #{"h" => 5}) equals: #other
+    self assert: (self nilOf: #{"h" => false}) equals: #other
+    self assert: (self nilOf: #{"h" => "nil"}) equals: #other
+
+  testNilDoesNotMatchAnAbsentKey =>
+    self assert: (self nilOf: #{"x" => 1}) equals: #absent
+
+  symbolNilOf: d :: Dictionary -> Object =>
+    d match: [
+      #{#h => nil, #n => n :: Integer} -> n;
+      #{#h => h} -> h;
+      _ -> #absent
+    ]
+
+  testNilBesideATypeTest =>
+    self assert: (self symbolNilOf: #{#h => nil, #n => 2}) equals: 2
+    self assert: (self symbolNilOf: #{#h => 5, #n => 2}) equals: 5
+    self assert: (self symbolNilOf: #{#h => nil, #n => "2"}) equals: nil
+
+  optionalNilOf: d :: Dictionary -> Object =>
+    d match: [
+      #{"h" => nil, ?"n" => n = 0} -> n;
+      _ -> #nomatch
+    ]
+
+  testNilBesideAnOptionalKey =>
+    self assert: (self optionalNilOf: #{"h" => nil}) equals: 0
+    self assert: (self optionalNilOf: #{"h" => nil, "n" => 3}) equals: 3
+    self assert: (self optionalNilOf: #{"h" => 5, "n" => 3}) equals: #nomatch
+
+  resultNilOf: r :: Result -> Object =>
+    r match: [
+      Result ok: #{"h" => nil} -> #nil;
+      Result ok: _ -> #other;
+      Result error: _ -> #error
+    ]
+
+  testNilInsideAResult =>
+    self assert: (self resultNilOf: (Result ok: #{"h" => nil})) equals: #nil
+    self assert: (self resultNilOf: (Result ok: #{"h" => 5})) equals: #other
+
+  booleanOf: d :: Dictionary -> Object =>
+    d match: [
+      #{"h" => _ :: True} -> #yes;
+      #{"h" => x :: False} -> x;
+      _ -> #neither
+    ]
+
+  testBooleanTypePatterns =>
+    self assert: (self booleanOf: #{"h" => true}) equals: #yes
+    self assert: (self booleanOf: #{"h" => false}) equals: false
+    self assert: (self booleanOf: #{"h" => 1}) equals: #neither
+    self assert: (self booleanOf: #{"h" => nil}) equals: #neither
+    self assert: (self booleanOf: #{"h" => "true"}) equals: #neither
+
+  resultBooleanOf: r :: Result -> Object =>
+    r match: [
+      Result ok: #{"h" => _ :: True} -> #yes;
+      Result ok: _ -> #other;
+      Result error: _ -> #error
+    ]
+
+  testBooleanTypePatternInsideAResult =>
+    self assert: (self resultBooleanOf: (Result ok: #{"h" => true})) equals: #yes
+    self assert: (self resultBooleanOf: (Result ok: #{"h" => false})) equals: #other
+
+  elementsOf: x :: Object -> Object =>
+    x match: [
+      {nil, _} -> #tuple;
+      #[nil, _] -> #array;
+      #(nil, _) -> #list;
+      #(_ | nil) -> #tail;
+      _ -> #nomatch
+    ]
+
+  testNilAsATupleArrayOrListElement =>
+    self assert: (self elementsOf: {nil, 1}) equals: #tuple
+    self assert: (self elementsOf: #[nil, 1]) equals: #array
+    self assert: (self elementsOf: #(nil, 1)) equals: #list
+    self assert: (self elementsOf: {5, 1}) equals: #nomatch
+    self assert: (self elementsOf: #[5, 1]) equals: #nomatch
+    self assert: (self elementsOf: #(5, 1)) equals: #nomatch
