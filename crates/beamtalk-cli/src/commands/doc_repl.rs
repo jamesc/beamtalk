@@ -112,9 +112,7 @@ impl DocNode {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
-            cmd.env(name, binary);
-        }
+        beamtalk_cli::compiler_port::pin_node_binaries(&mut cmd, env);
         let (child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
             .into_diagnostic()
             .wrap_err("Failed to start the BEAM node for doc examples")?;

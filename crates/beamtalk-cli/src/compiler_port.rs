@@ -4,13 +4,14 @@
 //! Locating the `beamtalk-compiler-port` binary (BT-4674).
 //!
 //! One rule for every site that hands the binary to a BEAM node (`run`,
-//! `repl`, workspace startup): a user-provided `BEAMTALK_COMPILER_PORT_BIN`
-//! wins, otherwise the binary next to the running `beamtalk` executable, with
-//! the platform's executable suffix. A release prefers the latter
-//! ([`release_compiler_port_binary`]).
+//! `repl`, `test`, `test-script`, `test-docs`, workspace startup): a
+//! user-provided `BEAMTALK_COMPILER_PORT_BIN` wins, otherwise the binary next to
+//! the running `beamtalk` executable, with the platform's executable suffix. A
+//! release prefers the latter ([`release_compiler_port_binary`]).
 
 use crate::env::Env;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Environment variable naming the compiler port binary.
 pub const COMPILER_PORT_BIN_ENV: &str = "BEAMTALK_COMPILER_PORT_BIN";
@@ -47,7 +48,7 @@ pub fn compiler_port_binary(env: &Env) -> Option<PathBuf> {
 
 /// The compiler port binary for a release: the one next to the current
 /// executable, and the `BEAMTALK_COMPILER_PORT_BIN` override only when there is
-/// none. Every node the CLI starts has the variable set ([`node_binaries`]), so
+/// none. Every node the CLI starts has the variable set ([`pin_node_binaries`]), so
 /// a release built from such a node by another installation would else pack a
 /// compiler that is not its own (BT-7278).
 #[must_use]
@@ -55,10 +56,17 @@ pub fn release_compiler_port_binary(env: &Env) -> Option<PathBuf> {
     beamtalk_env::sibling_binary(COMPILER_PORT_NAME).or_else(|| compiler_port_binary(env))
 }
 
-/// The binaries a node runs, each with the variable that names it to the node:
-/// the compiler port and the `beamtalk` command, one toolchain's.
-#[must_use]
-pub fn node_binaries(env: &Env) -> Vec<(&'static str, PathBuf)> {
+/// Hand a node the compiler port and the `beamtalk` command of this toolchain.
+///
+/// Every node that may compile gets them (BT-7333): one that is not told looks in
+/// a Cargo project's `target` and then on `PATH`, where another toolchain's may be.
+/// Call it after any `env_clear()`.
+pub fn pin_node_binaries(cmd: &mut Command, env: &Env) {
+    cmd.envs(node_binaries(env));
+}
+
+/// The binaries a node runs, each with the variable that names it to the node.
+fn node_binaries(env: &Env) -> Vec<(&'static str, PathBuf)> {
     let cli = env.var_os(CLI_BIN_ENV).map(PathBuf::from).or_else(|| {
         let exe = std::env::current_exe().ok()?;
         beamtalk_env::binary_in(exe.parent()?, "beamtalk")
