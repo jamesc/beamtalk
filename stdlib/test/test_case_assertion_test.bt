@@ -194,3 +194,13 @@ TestCase subclass: TestCaseAssertionTest
   testWaitUntilRejectsAnAnswerThatIsNotABoolean =>
     @expect type
     self should: [self waitUntil: [nil] timeout: 20] raise: #type_error
+
+  nameOrFail: name :: String | Nil -> String => name ifNil: [self fail: "no name"]
+
+  nameOrSkip: name :: String | Nil -> String => name ifNil: [self skip: "no name"]
+
+  testFailAndSkipNeverReturn =>
+    // They are typed as Never, as `error:` is: the checker takes Nil off the
+    // answer of both methods above.
+    self assert: (self nameOrFail: "a") size equals: 1
+    self assert: (self nameOrSkip: "b") size equals: 1

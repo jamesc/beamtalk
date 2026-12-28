@@ -60,7 +60,7 @@ TestCase subclass: TimerTest
     // The block is held at a gate, so the timer is active however late the check is.
     gate := Ets new: #timerAfterGate type: #set
     [
-      t := Timer after: 20 do: [Wait until: [(gate at: #open) notNil]]
+      t := Timer after: 20 do: [self waitUntil: [(gate at: #open) notNil]]
       self assert: t isActive
       gate at: #open put: true
       self waitUntil: [t isActive not]

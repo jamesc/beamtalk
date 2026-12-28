@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// Test fixture (BT-7174): `TestCase>>waitUntil:` for a fixture that is not a TestCase.
-/// A test method sends `self waitUntil:` instead, except in a Timer block, where the linter
-/// takes a send to `self` for one to an actor.
+/// A test method sends `self waitUntil:` instead.
 ///
 /// ```text
 /// Wait until: [(table at: #called) notNil]

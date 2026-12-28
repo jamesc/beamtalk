@@ -1530,6 +1530,7 @@ Each test method gets a fresh instance with `setUp` → test → `tearDown` life
 | `assert:equals:` | Assert two values are equal | `self assert: result equals: 42` |
 | `deny:` | Assert condition is false | `self deny: list isEmpty` |
 | `should:raise:` | Assert block raises error | `self should: [1 / 0] raise: #badarith` |
+| `waitUntil:`, `waitUntil:timeout:` | Wait until block answers `true` | `self waitUntil: [store isLoaded] timeout: 500` |
 | `fail:` | Unconditional failure | `self fail: "not implemented"` |
 
 ### Running Tests

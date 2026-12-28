@@ -342,7 +342,7 @@ Value subclass: TestCase
   /// ```beamtalk
   /// self fail: "This branch should not be reached"
   /// ```
-  fail: message :: String -> Nil => (Erlang beamtalk_test_case) fail: message
+  fail: message :: String -> Never => (Erlang beamtalk_test_case) fail: message
 
   /// Skip the current test with a reason.
   ///
@@ -355,13 +355,13 @@ Value subclass: TestCase
   ///   System osFamily =:= "unix" ifFalse: [self skip: "Unix only"]
   ///   // ... test body
   /// ```
-  skip: reason :: String -> Nil => (Erlang beamtalk_test_case) skipTest: reason
+  skip: reason :: String -> Never => (Erlang beamtalk_test_case) skipTest: reason
 
   /// Skip the current test with no reason.
   ///
   /// Equivalent to `self skip: ""`. The test is counted as skipped, not
   /// failed. Like `skip:`, it ends the test immediately; nothing after it runs.
-  skip -> Nil => self skip: ""
+  skip -> Never => self skip: ""
 
   // === Properties (ADR 0163) ===
 

@@ -29,8 +29,22 @@ use beamtalk_core::source_analysis::{Diagnostic, Span};
 pub(crate) struct SyncSendInTimerBlockPass;
 
 impl LintPass for SyncSendInTimerBlockPass {
-    fn check(&self, module: &Module, _ctx: &LintContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
-        for method in module.all_methods() {
+    fn check(&self, module: &Module, ctx: &LintContext<'_>, diagnostics: &mut Vec<Diagnostic>) {
+        // A value has no process: a send to it runs in the timer's own.
+        let is_value = |class: &str| ctx.hierarchy.is_value_subclass(class);
+        let methods = module
+            .classes
+            .iter()
+            .filter(|class| !is_value(&class.name.name))
+            .flat_map(|class| class.methods.iter().chain(&class.class_methods))
+            .chain(
+                module
+                    .method_definitions
+                    .iter()
+                    .filter(|standalone| !is_value(&standalone.class_name.name))
+                    .map(|standalone| &standalone.method),
+            );
+        for method in methods {
             for stmt in &method.body {
                 walk_for_timer_sends(&stmt.expression, false, diagnostics);
             }
@@ -227,6 +241,18 @@ mod tests {
                 "Actor subclass: Foo\n  start =>\n    {timer} every: 1000 do: [self refresh]\n"
             );
             assert_eq!(timer_lints(&source).len(), expected, "{timer}");
+        }
+    }
+
+    #[test]
+    fn a_send_to_a_value_is_not_flagged() {
+        // BT-7307: `self waitUntil:` in a Timer block of a test.
+        for (superclass, expected) in [("TestCase", 0), ("Value", 0), ("Actor", 1)] {
+            let source = format!(
+                "{superclass} subclass: Foo\n  start =>\n    Timer after: 5 do: [self refresh]\n\n\
+                 Foo >> again =>\n  Timer after: 5 do: [self refresh]\n"
+            );
+            assert_eq!(timer_lints(&source).len(), 2 * expected, "{superclass}");
         }
     }
 
