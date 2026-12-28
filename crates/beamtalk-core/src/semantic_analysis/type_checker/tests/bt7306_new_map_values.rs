@@ -173,7 +173,9 @@ fn a_type_parameter_a_superclass_argument_fixes_is_checked() {
         ));
         assert_eq!(found.len(), usize::from(wrong), "{construct}: {found:?}");
         assert!(
-            found.iter().all(|m| m.ends_with("expects String, got Integer")),
+            found
+                .iter()
+                .all(|m| m.ends_with("expects String, got Integer")),
             "{construct}: {found:?}"
         );
     }
