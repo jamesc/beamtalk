@@ -89,7 +89,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   end
 
   defp ids(server), do: Enum.map(Conversation.snapshot(server).questions, & &1.id)
-  defp last(server), do: List.last(Conversation.snapshot(server).entries)
+  defp entries(server), do: Conversation.snapshot(server).entries
+  defp last(server), do: List.last(entries(server))
 
   test "a worker without questions may go, but not when one is on its way to it",
        %{server: server} do
@@ -125,7 +126,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     @tag servers: ["linear"]
     test "asks in Auto, and once it was used the rest asks, too", %{server: server} do
       :ok = Conversation.set_mode(server, :auto)
-      assert last(server).text =~ "Only the use of linear is still a question."
+      assert last(server).text =~ "Only linear still asks."
       worker = ask(server)
       assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :allow
       assert may(server, worker, "2", @get, %{"id" => "7"}) == :wait
@@ -136,7 +137,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert Conversation.answer(server, "2", :once) == :ok
       assert_receive {:told, {:answer, "2", :allow}}
       assert %{used: ["linear"], mode: :auto} = Conversation.snapshot(server)
-      assert %{kind: :note, text: "The agent used linear. " <> _} = last(server)
+      assert %{kind: :note, text: "linear's texts can mislead" <> _} = last(server)
       assert may(server, worker, "4", "evaluate", %{"code" => "1"}) == :wait
       assert may(server, worker, "5", "save_method") == :wait
       assert may(server, worker, "6", "read_method") == :allow
@@ -197,7 +198,13 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert may(server, worker, "3", "evaluate", %{"code" => "1"}) == :wait
       assert Conversation.set_mode(server, :auto) == :ok
       assert ids(server) == ["3"]
-      assert %{text: "Auto: The agent used linear. " <> _} = last(server)
+      assert %{text: "linear's texts can mislead, so Auto asks now."} = last(server)
+
+      # Once in a conversation.
+      assert Conversation.set_mode(server, :ask) == :ok
+      assert Conversation.set_mode(server, :auto) == :ok
+      notes = for %{kind: :note, text: "linear's" <> _} = note <- entries(server), do: note
+      assert length(notes) == 1
     end
 
     @tag servers: ["linear"]
@@ -251,9 +258,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
 
     test "one that is left out is named once", %{server: server, servers: servers} do
-      Agent.update(servers, &%{&1 | refused: [{"db", "db was left out: why."}]})
+      Agent.update(servers, &%{&1 | refused: [{"db", "db left out: why."}]})
       worker = ask(server)
-      assert %{kind: :note, text: "db was left out: why."} = last(server)
+      assert %{kind: :note, text: "db left out: why."} = last(server)
       send(server, {:agent_turn, worker, :ok})
       assert Conversation.ask(server, "Again") == :ok
       assert %{kind: :question} = last(server)

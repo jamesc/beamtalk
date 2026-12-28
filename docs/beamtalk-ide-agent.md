@@ -127,8 +127,8 @@ claude mcp login linear
   has one, and another that leaves out what strangers write.
 - **Only remote servers** (`http` or `sse`, with an `https` address), and only those you added yourself, for this
   project or for all. One that is a program on your machine, one from a project's
-  `.mcp.json` or from your claude.ai account doesn't count. The panel says why a server was
-  left out.
+  `.mcp.json` or from your claude.ai account doesn't count, nor one whose settings have a
+  variable (`${…}`) or a command that makes its key. The panel says why it left one out.
 - **Your keys stay where they are.** The IDE reads the servers you named from Claude Code's
   settings and gives them to Claude Code only. Code that the agent runs could read that file.
 - `/linear:…` and `@linear:…` are not sent: they would bring in a text without asking you.

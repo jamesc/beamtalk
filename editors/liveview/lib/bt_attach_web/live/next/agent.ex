@@ -399,6 +399,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         whole={question.id in @whole}
         more={length(@agent.questions) - 1}
         used={@agent.used}
+        auto={@agent.mode == :auto}
       />
       <p
         :if={@agent.status != :idle and @agent.questions == []}
@@ -660,6 +661,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :whole, :boolean, required: true
   attr :more, :integer, required: true, doc: "how many questions wait behind this one"
   attr :used, :list, required: true, doc: "the person's own servers used so far"
+  attr :auto, :boolean, required: true
 
   defp question(assigns) do
     {parts, hidden} = if assigns.whole, do: {assigns.parts, nil}, else: cut(assigns.parts)
@@ -683,7 +685,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
       <p :if={@used != [] and not server?(@question)} class="mute small">
-        The agent has read from {Enum.join(@used, " and ")}. Texts from there can mislead it.
+        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{@auto &&
+          ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
         <p :if={title} class="mute small">{title}</p>

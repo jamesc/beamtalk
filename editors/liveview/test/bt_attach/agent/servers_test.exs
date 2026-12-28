@@ -84,22 +84,22 @@ defmodule BtAttach.Agent.ServersTest do
 
   test "a definition that can't be used is left out, with a reason", %{tmp_dir: dir} do
     for {definition, reason} <- [
-          {%{"command" => "npx", "args" => ["x"]}, "only remote servers"},
-          {%{"type" => "stdio", "command" => "x", "url" => @url}, "only remote servers"},
-          {%{"url" => @url}, "only remote servers"},
-          {%{"type" => "ws", "url" => @url}, "only remote servers"},
-          {http(%{"headersHelper" => "/bin/key"}), "headersHelper"},
-          {http(%{"headers" => %{"A" => "${KEY}"}}), "variable"},
-          {http(%{"url" => "https://${HOST}/x"}), "variable"},
-          {http(%{"url" => "file:///etc/passwd"}), "https://"},
-          {http(%{"url" => "http://mcp.example.com/mcp"}), "https://"},
+          {%{"command" => "npx", "args" => ["x"]}, "not a remote server"},
+          {%{"type" => "stdio", "command" => "x", "url" => @url}, "not a remote server"},
+          {%{"url" => @url}, "not a remote server"},
+          {%{"type" => "ws", "url" => @url}, "not a remote server"},
+          {http(%{"headersHelper" => "/bin/key"}), "a command makes its key"},
+          {http(%{"headers" => %{"A" => "${KEY}"}}), "${…}"},
+          {http(%{"url" => "https://${HOST}/x"}), "${…}"},
+          {http(%{"url" => "file:///etc/passwd"}), "https address"},
+          {http(%{"url" => "http://mcp.example.com/mcp"}), "https address"},
           {http(%{"url" => "https://LOCALHOST:8000/mcp"}), "on this machine"},
           {http(%{"url" => "https://a.localhost./mcp"}), "on this machine"},
           {http(%{"url" => "https://127.1.2.3/mcp"}), "on this machine"},
           {http(%{"url" => "https://127.1/mcp"}), "on this machine"},
           {http(%{"url" => "https://[::1]/mcp"}), "on this machine"},
           {http(%{"url" => "https://[::ffff:127.0.0.1]/mcp"}), "on this machine"},
-          {"text", "only remote servers"}
+          {"text", "not a remote server"}
         ] do
       servers = read(["linear"], dir, %{"mcpServers" => %{"linear" => definition}})
       assert Servers.names(servers) == []

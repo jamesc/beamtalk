@@ -54,6 +54,8 @@ defmodule BtAttach.Agent.Conversation do
             servers: nil,
             states: %{},
             used: [],
+            # The notes about them that are shown once in a conversation.
+            told: MapSet.new(),
             choice: Choice.none(),
             default: Choice.none(),
             answered: nil,
@@ -250,7 +252,8 @@ defmodule BtAttach.Agent.Conversation do
       own =
         case Servers.names(configured(state)) do
           [] -> ""
-          names -> " Only the use of #{Enum.join(names, " and ")} is still a question."
+          [name] -> " Only #{name} still asks."
+          names -> " Only #{Enum.join(names, " and ")} still ask."
         end
 
       text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
@@ -258,7 +261,7 @@ defmodule BtAttach.Agent.Conversation do
       # A tool of one of the person's servers asks in Auto, too.
       {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
     else
-      {:reply, :ok, publish(add(state, %{kind: :note, text: "Auto: " <> why_asked(state.used)}))}
+      {:reply, :ok, publish(tell_why(state))}
     end
   end
 
@@ -362,9 +365,6 @@ defmodule BtAttach.Agent.Conversation do
           worker
       end
 
-    # Each is said once, and again after it has changed.
-    new = servers.refused -- state.servers.refused
-
     state = %{
       state
       | status: :running,
@@ -376,7 +376,7 @@ defmodule BtAttach.Agent.Conversation do
         refused?: false
     }
 
-    Enum.reduce(new, state, fn {_name, why}, state -> add(state, %{kind: :note, text: why}) end)
+    Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
   end
 
   # Read each time: a change counts from the next question on.
@@ -418,17 +418,21 @@ defmodule BtAttach.Agent.Conversation do
          false <- server in state.used do
       state = %{state | used: state.used ++ [server], allowed: MapSet.new()}
 
-      if state.mode == :auto,
-        do: add(state, %{kind: :note, text: why_asked(state.used)}),
-        else: state
+      if state.mode == :auto, do: tell_why(state), else: state
     else
       _ -> state
     end
   end
 
-  defp why_asked(used) do
-    "The agent used #{Enum.join(used, " and ")}. Texts from there can mislead it, so it asks " <>
-      "before it runs code or changes something. A new conversation starts without them."
+  defp tell_why(%{used: [first | _]} = state) do
+    text = "#{first}'s texts can mislead, so Auto asks now."
+    tell_once(state, :why, text)
+  end
+
+  defp tell_once(state, key, text) do
+    if key in state.told,
+      do: state,
+      else: add(%{state | told: MapSet.put(state.told, key)}, %{kind: :note, text: text})
   end
 
   defp choose_now(state, choice) do

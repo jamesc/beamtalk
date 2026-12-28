@@ -93,7 +93,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute html =~ "can run without another question"
 
     html = publish(view, status: :running, mode: :auto, used: ["linear"], questions: [code("1")])
-    assert html =~ "The agent has read from linear. Texts from there can mislead it."
+    assert html =~ "linear was used here, so Auto asks."
     assert html =~ "asks until a new conversation"
     refute html =~ "changes everything without asking"
 
@@ -214,7 +214,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "a tab that is opened while the agent works shows it", %{conn: conn} do
     view = open(conn, %{@idle | status: :running, questions: [code("1")]})
-    refute render(view) =~ "can mislead"
+    refute render(view) =~ "used here"
     refute has_element?(view, "#agent-side[hidden]")
     assert view |> element(".work-bar .count") |> render() =~ "1"
     render_patch(view, "/next/changes")

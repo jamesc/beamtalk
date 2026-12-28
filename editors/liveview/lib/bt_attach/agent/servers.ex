@@ -77,7 +77,7 @@ defmodule BtAttach.Agent.Servers do
         refused: for({name, {:error, why}} <- found, do: {name, why})
       }
     else
-      why = "The agent's `mcp` in ide.toml has to be a list of names, like [\"linear\"]."
+      why = "`mcp` in ide.toml has to be a list of names."
       %{none() | refused: [{"mcp", why}]}
     end
   end
@@ -100,30 +100,22 @@ defmodule BtAttach.Agent.Servers do
     end
   end
 
+  # The panel has one line for each.
   defp definition(name, settings, project) do
     cond do
       not name?(name) ->
-        {:error,
-         "#{inspect(name)} can't be used as the name of a server here. A name has letters, digits, " <>
-           "`-` and single `_`, and isn't one that Claude Code or the IDE uses itself."}
+        {:error, "#{inspect(name)} left out: not a name to use here."}
 
       settings == :unreadable ->
-        {:error,
-         "#{name} was left out: the IDE can't read Claude Code's settings (.claude.json)."}
+        {:error, "#{name} left out: can't read .claude.json."}
 
       true ->
         projects = get(settings, "projects")
         own = for dir <- [project, repository(project)], do: get(get(projects, dir), "mcpServers")
 
         case Enum.find_value(own ++ [get(settings, "mcpServers")], &get(&1, name)) do
-          nil ->
-            {:error,
-             "#{name} was left out: your Claude Code has no server of this name for this project. " <>
-               "Add it with `claude mcp add`; one from a project's .mcp.json or from " <>
-               "your claude.ai account doesn't count."}
-
-          definition ->
-            usable(name, definition)
+          nil -> {:error, "#{name} left out: add it with `claude mcp add`."}
+          definition -> usable(name, definition)
         end
     end
   end
@@ -152,30 +144,23 @@ defmodule BtAttach.Agent.Servers do
 
     cond do
       is_map_key(definition, "headersHelper") ->
-        {:error,
-         "#{name} was left out: it gets its key from a command (headersHelper), which the IDE doesn't run."}
+        {:error, "#{name} left out: a command makes its key."}
 
       Enum.any?(texts(kept), &String.contains?(&1, "${")) ->
-        {:error,
-         "#{name} was left out: its settings have a variable (`${…}`), which the IDE doesn't fill in."}
+        {:error, "#{name} left out: its settings have a ${…}."}
 
       address(url) == nil ->
-        {:error, "#{name} was left out: its address has to begin with https://."}
+        {:error, "#{name} left out: it needs an https address."}
 
       here?(URI.parse(url).host) ->
-        {:error,
-         "#{name} was left out: it is on this machine, and only remote servers can be used."}
+        {:error, "#{name} left out: it is on this machine."}
 
       true ->
         {:ok, kept}
     end
   end
 
-  defp usable(name, _definition) do
-    {:error,
-     "#{name} was left out: only remote servers (http or sse) can be used here, and none that is a " <>
-       "program on this machine."}
-  end
+  defp usable(name, _definition), do: {:error, "#{name} left out: not a remote server."}
 
   defp texts(value) when is_binary(value), do: [value]
   defp texts(value) when is_list(value), do: Enum.flat_map(value, &texts/1)
