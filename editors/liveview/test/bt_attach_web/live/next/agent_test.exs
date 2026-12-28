@@ -201,18 +201,47 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#agent-ask-q1") |> render() =~ "Counter » value"
   end
 
-  test "a comment that stays is not shown as lost", %{conn: conn} do
-    Stub.update_compiled_source("Counter", "value", "/// The count.\nvalue => 1")
+  # What the workspace does is in `keep_unmentioned` of `beamtalk-compiler-port`.
+  test "an edit says what stays and shows only what goes", %{conn: conn} do
+    Stub.update_compiled_source(
+      "Counter",
+      "value",
+      "/// The count.\n@expect unused\nvalue -> Integer =>\n  x := 1.\n  x"
+    )
+
     view = open(conn)
-    input = %{"class" => "Counter", "selector" => "value", "body" => "value => 2"}
-    publish(view, status: :running, questions: [asks("save_method", input)])
-    assert view |> element("#agent-ask-q1") |> render() =~ "Its comment and `@expect` are kept"
+
+    shown = fn body, version ->
+      input = %{"class" => "Counter", "selector" => "value", "body" => body}
+      input = if version, do: Map.put(input, "base_version", version), else: input
+      publish(view, status: :running, questions: [asks("save_method", input)])
+      html = view |> element("#agent-ask-q1") |> render()
+      removed = LazyHTML.from_fragment(html) |> LazyHTML.query(".remove") |> LazyHTML.text()
+      publish(view, status: :running, questions: [])
+      {html, removed}
+    end
+
+    {html, removed} = shown.("value -> Integer =>\n  2", nil)
+    assert html =~ "Its comment and `@expect` are kept"
+    refute removed =~ "The count" or removed =~ "@expect"
+    assert removed =~ "x := 1."
+
+    # Its own comment replaces the old one, and only the directive stays.
+    {html, removed} = shown.("/// The number.\nvalue -> Integer =>\n  2", nil)
+    assert html =~ "Its `@expect` is kept"
+    assert removed =~ "The count" and not (removed =~ "@expect")
 
     # With the version it started from, the text replaces all of the method.
-    whole = Map.put(input, "base_version", "abc")
-    publish(view, status: :running, questions: [])
-    publish(view, status: :running, questions: [asks("save_method", whole)])
-    refute view |> element("#agent-ask-q1") |> render() =~ "are kept"
+    {html, removed} = shown.("value -> Integer =>\n  2", "abc")
+    refute html =~ "kept"
+    assert removed =~ "The count" and removed =~ "@expect"
+
+    # A body alone says nothing about the rest, with a version or without.
+    for version <- [nil, "abc"] do
+      {html, removed} = shown.("x := 2.\nx", version)
+      assert html =~ "Its header, comment and `@expect` are kept"
+      assert String.trim(removed) == "Removed: x := 1."
+    end
   end
 
   # These tools work on the instance side only, whatever `side` says.

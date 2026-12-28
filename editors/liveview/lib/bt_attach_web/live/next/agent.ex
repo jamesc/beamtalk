@@ -158,8 +158,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
     case running(input, socket) do
       {:ok, source} ->
-        lines = difference(source, body)
-        [{:diff, diff_title(lines, input), lines} | others]
+        {title, lines} = edit(source, body, input)
+        [{:diff, title, lines} | others]
 
       {:new, title} ->
         [{:code, title, lines(body)} | others]
@@ -176,15 +176,69 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp title("if_absent"), do: "Runs if there is no such method"
   defp title(_name), do: nil
 
-  # Without a `base_version` the workspace keeps what the new text leaves out of these
-  # (`save-method` in beamtalk_repl_ops_edit).
-  defp diff_title(lines, input) do
-    left_out? = Enum.any?(lines, &(&1.kind == :remove and &1.text =~ ~r/^\s*(\/\/\/|@expect\b)/))
+  # The difference an edit makes. The workspace keeps what the text says nothing about
+  # (`save-method` in beamtalk_repl_ops_edit): the comment and the `@expect`, unless there
+  # is a `base_version`, and all of the header if the text is only the body. What is kept
+  # is no part of the difference; the title names it.
+  defp edit(source, body, input) do
+    {above, method} = above(source)
+    {own, _} = above(body)
+    body_only? = not header?(body, bare(input["selector"]))
 
-    cond do
-      Enum.all?(lines, &(&1.kind == :context)) -> "The same as what runs now"
-      left_out? and input["base_version"] == nil -> "Its comment and `@expect` are kept"
-      true -> nil
+    kept =
+      for {name, start} <- [{"comment", "///"}, {"`@expect`", "@expect"}],
+          body_only? or input["base_version"] == nil,
+          Enum.any?(above, &starts?(&1, start)) and not Enum.any?(own, &starts?(&1, start)),
+          do: {name, start}
+
+    above = Enum.reject(above, fn line -> Enum.any?(kept, &starts?(line, elem(&1, 1))) end)
+    method = if body_only?, do: without_header(method), else: method
+    lines = difference(Enum.join(above ++ method, "\n"), body)
+
+    names = if(body_only?, do: ["header"], else: []) ++ Enum.map(kept, &elem(&1, 0))
+    same? = Enum.all?(lines, &(&1.kind == :context))
+    {if(same?, do: "The same as what runs now", else: kept_title(names)), lines}
+  end
+
+  defp kept_title([]), do: nil
+  defp kept_title([name]), do: "Its #{name} is kept"
+
+  defp kept_title(names) do
+    {first, [last]} = Enum.split(names, -1)
+    "Its #{Enum.join(first, ", ")} and #{last} are kept"
+  end
+
+  # The comments and directives over a method, and the rest.
+  defp above(text) do
+    text
+    |> String.replace("\r\n", "\n")
+    |> String.split("\n")
+    |> Enum.split_while(&(String.trim(&1) == "" or starts?(&1, "//") or starts?(&1, "@expect")))
+  end
+
+  defp starts?(line, start), do: String.starts_with?(String.trim_leading(line), start)
+
+  # Only a method without parameters can be given as its body alone. In doubt it counts as
+  # the whole method, and then the difference shows more, not less.
+  defp header?(body, selector) do
+    {_, rest} = above(body)
+    text = Enum.join(rest, "\n")
+
+    not (selector =~ ~r/^\w+$/) or
+      text =~ ~r/^\s*((class|sealed|internal)\s+)*#{Regex.escape(selector)}\s*(->[^=]*)?=>/
+  end
+
+  # The body, moved to the left edge.
+  defp without_header(lines) do
+    body = lines |> Enum.join("\n") |> String.split("=>", parts: 2) |> List.last()
+
+    case body |> String.trim() |> String.split("\n") do
+      [line] ->
+        [line]
+
+      [first | rest] ->
+        indents = for line <- rest, String.trim(line) != "", do: SourceLines.indent(line)
+        [first | Enum.map(rest, &String.slice(&1, Enum.min(indents)..-1//1))]
     end
   end
 

@@ -224,6 +224,22 @@ defmodule BtAttachWeb.NextBrowserTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
     end
 
+    # The first question starts the runtime, the agent and `beamtalk-mcp`. When it takes too
+    # long, the page alone doesn't say what it waits for.
+    defp is_asked(conn, code) do
+      conn = assert_has(conn, ".said.question")
+
+      try do
+        assert_has(conn, ".may .bt-code", text: code, timeout: 40_000)
+      rescue
+        error ->
+          %{worker: worker} = :sys.get_state(BtAttach.Agent.Conversation)
+          at = with {pid, _, _} <- worker, do: Process.info(pid, :current_stacktrace)
+          snapshot = BtAttach.Agent.Conversation.snapshot()
+          flunk("#{Exception.message(error)}\n#{inspect(snapshot)}\n#{inspect(at)}")
+      end
+    end
+
     test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
       conn
       |> visit("/next")
@@ -231,8 +247,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click(".work-bar .seg button", "Agent")
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
-      # The first question starts the runtime, the agent and `beamtalk-mcp`.
-      |> assert_has(".may .bt-code", text: "6 * 7", timeout: 40_000)
+      |> is_asked("6 * 7")
       |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
       # Another place, and another visit: the question is still there.
       |> visit("/next/changes")
@@ -244,6 +259,40 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has("#agent-send")
       |> click(".said.step summary")
       |> assert_has(".said.step .given", text: "42")
+    end
+
+    # A line's indent is the agent's to choose. It must not move code out of sight while the
+    # question can be allowed.
+    test "shows all the code it asks about, however far it is indented", %{conn: conn} do
+      code = "x := 1.\n" <> String.duplicate(" ", 200) <> "Hidden run"
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> click(".work-bar .seg button", "Agent")
+      |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("x := 1.")
+      |> evaluate(
+        """
+        (() => {
+          const line = [...document.querySelectorAll('.may .ln')].at(-1)
+          const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()
+          const range = document.createRange()
+          range.setStart(text, text.data.indexOf('Hidden'))
+          range.setEnd(text, text.data.length)
+          const code = range.getBoundingClientRect()
+          const box = document.querySelector('.may').getBoundingClientRect()
+          const allow = document.querySelector('.may button').getBoundingClientRect()
+          const scrolls = [...document.querySelectorAll('.may *')].some((element) =>
+            ['auto', 'scroll'].includes(getComputedStyle(element).overflowY))
+          return code.width > 0 && code.left >= box.left && code.right <= box.right &&
+            code.bottom <= allow.top && !scrolls
+        })()
+        """,
+        fn seen -> assert seen end
+      )
+      |> click("#agent-stop")
     end
   end
 end

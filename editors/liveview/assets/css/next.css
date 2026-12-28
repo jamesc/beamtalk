@@ -203,7 +203,6 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 /* A second click must not answer the question that comes after. */
 .may { animation: settle .5s step-end; }
 @keyframes settle { from { pointer-events: none; } }
-.may .bt-code { max-height: 45vh; overflow-y: auto; }
 .may .line { gap: 6px 8px; }
 .may form.line { flex-wrap: nowrap; }
 .may .btn { min-height: 26px; white-space: normal; }
@@ -278,11 +277,13 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .refs .link { display: flex; }
 .refs .all { grid-column: 1 / -1; display: inline-flex; gap: 6px; }
 
-/* Code: one element per line, wrapped under its own indent */
+/* Code: one element per line, wrapped under its own indent. Only up to a limit: a long
+   indent would put the rest of the line outside a narrow panel, where nobody sees it. */
 .bt-code { font-family: var(--mono); font-size: 12.5px; line-height: 20px; font-variant-ligatures: none; tab-size: 2; }
 .ln {
+  --hang: calc((min(var(--i, 0), 16) + 4) * 1ch);
   min-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere;
-  padding-left: calc((var(--i, 0) + 4) * 1ch); text-indent: calc((var(--i, 0) + 4) * -1ch);
+  padding-left: var(--hang); text-indent: calc(var(--hang) * -1);
 }
 .ref { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 .ref:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
