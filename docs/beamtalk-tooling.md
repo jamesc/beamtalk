@@ -425,7 +425,7 @@ beamtalk check path/to/file.bt  # Check a single file
 
 **What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline over every source file. It checks all files instead of stopping at the first failure.
 
-**A path in a package:** For `src`, a directory below it or one file there, `check` reads the whole package, so it knows its other classes, and reports only on the files you named. A path outside the package's sources, such as `test/`, is checked without them.
+**A path in a package:** For `src`, `test`, a directory below them or one file there, `check` reads the whole package, so it knows its other classes, and reports only on the files you named. If another file has syntax errors, a note names it. Without a path, `check` leaves out `test/`, as `build` does.
 
 **What it skips:** No `.core` or `.beam` files are written for Beamtalk sources (the package's own `native/*.erl` is compiled, see below), the post-codegen verifier does not run, and no OTP packaging (`.app` file, corpus) is produced.
 
