@@ -13,7 +13,7 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 
 use super::type_context::TypeCx;
 use super::well_known::WellKnownClass;
-use super::{DynamicReason, InferredType, TypeChecker};
+use super::{InferredType, TypeChecker};
 
 impl TypeChecker {
     /// The type of an `atPath:ifAbsent:` send to a `Dictionary` or `List`, or
@@ -45,18 +45,24 @@ impl TypeChecker {
         {
             return None;
         }
+        // No block with a known answer: the ordinary route checks the argument
+        // against `Block(T)`, and answers the declared `Dynamic`.
+        let absent = Self::block_arg_result_ty(block, block_ty)?;
         let cx = self.cx(hierarchy);
         let mut here = receiver_ty.clone();
         for key in elements {
             let mut found = Vec::new();
             value_types_at(&here, key.unwrap_parens(), &cx, hierarchy, &mut found)?;
-            here = InferredType::union_of(&found);
+            // Nothing can be there: `union_of` of no members is `Dynamic`.
+            here = if found.is_empty() {
+                InferredType::Never
+            } else {
+                InferredType::union_of(&found)
+            };
         }
         if elements.is_empty() {
             return Some(here);
         }
-        let absent = Self::block_arg_result_ty(block, block_ty)
-            .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown));
         Some(InferredType::union_of(&[here, absent]))
     }
 }
@@ -118,8 +124,10 @@ fn value_types_at(
             }
             // Dictionary and List are sealed, so a class that isn't above
             // them (nor one of them, without its type arguments) has no
-            // instance that the walk goes into.
+            // instance that the walk goes into. Either may conform to a
+            // protocol, which the language service registers as a class.
             (name, _) => (hierarchy.has_class(name)
+                && !hierarchy.is_protocol_class(name)
                 && !hierarchy.is_subclass_of("Dictionary", name)
                 && !hierarchy.is_subclass_of("List", name))
             .then_some(()),

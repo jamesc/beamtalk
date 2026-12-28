@@ -74,6 +74,35 @@ fn a_path_that_cannot_exist_has_the_type_of_the_block() {
     );
 }
 
+/// `Dynamic` would be silent too: the wrong use has to warn.
+#[test]
+fn a_path_that_cannot_exist_is_not_dynamic() {
+    for path in ["#(\"a\", \"b\")", "#(\"a\", \"b\", \"c\")"] {
+        expects(
+            &format!(
+                "  m: d :: Dictionary(String, Integer) -> Integer => self takeInteger: (d atPath: {path} ifAbsent: [\"\"])"
+            ),
+            "got String",
+        );
+    }
+    expects(
+        "  m: o :: #{#a => Integer} -> Integer => self takeInteger: (o atPath: #(#b) ifAbsent: [\"\"])",
+        "got String",
+    );
+}
+
+#[test]
+fn an_absent_argument_that_is_no_block_warns() {
+    for path in ["#(\"a\")", "#()"] {
+        expects(
+            &format!(
+                "  m: d :: Dictionary(String, Integer) -> Object => d atPath: {path} ifAbsent: 5"
+            ),
+            "expects Block",
+        );
+    }
+}
+
 #[test]
 fn a_json_value_stays_one_at_any_depth() {
     silent(
@@ -117,5 +146,30 @@ fn an_unknown_path_or_value_is_dynamic() {
     );
     silent(
         "  m: d :: Dictionary(String, Object) -> String => self takeString: (d atPath: #(\"a\", \"b\") ifAbsent: [\"\"])",
+    );
+}
+
+/// The language service registers a protocol as a stand-in class; a value that
+/// conforms to one may still be a Dictionary or a List.
+#[test]
+fn a_protocol_does_not_say_what_it_holds() {
+    let source = "
+Protocol define: Holder
+  size -> Integer
+
+typed Object subclass: Probe
+  takeInteger: n :: Integer -> Integer => n
+  m: d :: Dictionary(String, Holder) -> Integer =>
+    self takeInteger: (d atPath: #(\"a\", \"b\") ifAbsent: [\"\"])
+";
+    let module = parse_source(source);
+    let mut hierarchy = ClassHierarchy::build(&module).0;
+    hierarchy.register_protocol_classes(&module);
+    assert!(hierarchy.is_protocol_class("Holder"));
+    let got = check(&module, &hierarchy).take_diagnostics();
+    assert!(
+        got.iter()
+            .all(|d| d.category != Some(DiagnosticCategory::Type)),
+        "expected no warning, got {got:#?}"
     );
 }
