@@ -51,7 +51,7 @@ pub(crate) fn extract_variable_name(expr: &Expression) -> Option<EnvKey> {
 /// just stored, so the test is one of the variable too. Every narrowing rule
 /// reads its operand through this.
 pub(crate) fn tested_variable(expr: &Expression) -> Option<EnvKey> {
-    match expr.unwrap_parens() {
+    match expr {
         Expression::Assignment { target, .. } => extract_variable_name(target),
         other => extract_variable_name(other),
     }
