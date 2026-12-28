@@ -41,6 +41,7 @@ bindings while sharing access to actors and loaded modules.
     join/2,
     leave/2,
     leave_or_end/2,
+    interrupt_on_disconnect/2,
     connections/2,
     lifecycle_state/2,
     session_idle_seconds/0,
@@ -98,6 +99,9 @@ bindings while sharing access to actors and loaded modules.
 %% BT-5768: the protocol message id of the streaming eval now running (so an
 %% `interrupt` can name it), or `undefined` for one that carries none.
 -define(RUNNING_ID_KEY, beamtalk_session_running_eval_id).
+
+%% The client a synchronous running eval belongs to (`sync_client/1`, BT-7277).
+-define(RUNNING_CLIENT_KEY, beamtalk_session_running_eval_client).
 
 %%% Public API
 
@@ -326,6 +330,19 @@ join(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
     end.
 
 -doc """
+Have the session interrupt what `ClientPid` asked it to run when `ClientPid` goes
+away (BT-7277), however it ends. By default a running eval outlives its connection,
+so that a `resume` finds the result. The agent that the IDE hosts asks for this:
+stopping it has to stop its code, too. The eval of another client that shares the
+session is left alone.
+
+A cast: it is handled before any eval that the caller sends afterwards.
+""".
+-spec interrupt_on_disconnect(pid(), pid()) -> ok.
+interrupt_on_disconnect(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
+    gen_server:cast(SessionPid, {interrupt_on_disconnect, ClientPid}).
+
+-doc """
 Disconnect `ClientPid` from a *joined* session without stopping it (BT-5768): the
 `close` op of a shell that shares a session only leaves it. Returns `left`, or
 `ended` when it was the last connection (the session stops), `not_connected` when
@@ -460,18 +477,26 @@ The error worker `Pid`'s exit `Reason` is reported as. An interrupt
 demonitors the worker before killing it, so a `killed` worker that
 `spawn_eval_worker/1` started under a heap limit was most likely stopped by
 it (BT-5418), and the error says so as a likelihood: a kill arriving through a
-link exits the same way. A worker with no heap limit (a connected `run`)
+link exits the same way. A load that ended the worker, because it still ran
+old code of a class, is known and named (BT-7286). A worker with no heap limit (a connected `run`)
 gets the plain crash error. (The output limit does not end the worker; its
 result carries that error.)
 """.
 -spec worker_down_error(pid(), term()) -> #beamtalk_error{}.
 worker_down_error(Pid, killed) ->
-    case get(?LIMITED_WORKER_KEY) of
-        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
-        _ -> eval_crashed_error(killed)
+    case beamtalk_eval_module_pool:ending(Pid) of
+        {ok, Text} -> beamtalk_error:with_message(beamtalk_error:new(eval_crashed, 'REPL'), Text);
+        none -> killed_error(Pid)
     end;
 worker_down_error(_Pid, Reason) ->
     eval_crashed_error(Reason).
+
+-spec killed_error(pid()) -> #beamtalk_error{}.
+killed_error(Pid) ->
+    case get(?LIMITED_WORKER_KEY) of
+        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
+        _ -> eval_crashed_error(killed)
+    end.
 
 -spec eval_crashed_error(term()) -> #beamtalk_error{}.
 eval_crashed_error(Reason) ->
@@ -640,24 +665,8 @@ handle_call({interrupt, TargetId}, From, {SessionId, State, Worker} = FullState)
         _ ->
             handle_call(interrupt, From, FullState)
     end;
-handle_call(interrupt, _From, {SessionId, State, {WorkerPid, MonRef, EvalFrom}}) ->
-    %% Kill the worker process and reply to the waiting eval caller
-    erlang:demonitor(MonRef, [flush]),
-    %% BT-5928: ask before the kill whether an install the worker waits on has
-    %% committed; one that has not is cancelled and installs nothing.
-    Landed = beamtalk_workspace_install_job:interrupt(WorkerPid) =:= committed,
-    exit(WorkerPid, kill),
-    %% Flush any eval_result message the worker may have sent before dying
-    receive
-        {eval_result, WorkerPid, _} -> ok
-    after 0 -> ok
-    end,
-    Err1 = interrupted_error(Landed),
-    reply_eval(EvalFrom, {eval_error, Err1, <<>>, []}),
-    %% ADR 0081 Phase 2: drain session-local mutations — an
-    %% interrupted eval's issued put/remove/clear edits are not lost.
-    CleanState = drain_pending_mutations(State, SessionId),
-    {reply, ok, drain_queue({SessionId, CleanState, undefined})};
+handle_call(interrupt, _From, {_SessionId, _State, {_Pid, _MonRef, _EvalFrom}} = FullState) ->
+    {reply, ok, interrupt_worker(FullState)};
 handle_call(interrupt, _From, {_SessionId, _State, undefined} = FullState) ->
     %% No eval in progress — nothing to interrupt
     {reply, ok, FullState};
@@ -777,6 +786,10 @@ handle_cast(
     {dispatch_async, _, _, _, _, _} = Req, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     refuse_busy({async, Req}, FullState);
+handle_cast({interrupt_on_disconnect, ClientPid}, FullState) ->
+    #{interrupting := Interrupting} = L = lifecycle(),
+    put(?LIFECYCLE_KEY, L#{interrupting => lists:umerge([ClientPid], Interrupting)}),
+    {noreply, FullState};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -831,8 +844,10 @@ handle_info(
     %% worker's partial mutations are not trustworthy.  Reset the queue to [].
     CleanState = beamtalk_repl_state:clear_pending_mutations(State),
     {noreply, drain_queue({SessionId, CleanState, undefined})};
-%% An attached client went away — start the idle countdown if it was the last.
-handle_info({'DOWN', Ref, process, _Pid, _Reason}, {SessionId, _State, _Worker} = FullState) ->
+%% An attached client went away: end its eval if it asked for that (BT-7277), and
+%% start the idle countdown if it was the last.
+handle_info({'DOWN', Ref, process, Pid, _Reason}, {SessionId, _State, _Worker} = FullState0) ->
+    FullState = client_gone(Pid, FullState0),
     case detach_client(Ref) of
         last_joined_gone ->
             %% BT-5768: a joined session is reference-counted by connection.
@@ -908,6 +923,7 @@ code_change(_OldVsn, State, _Extra) ->
     {noreply, {binary(), beamtalk_repl_state:state(), {pid(), reference(), term()} | undefined}}.
 start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
     put(?RUNNING_ID_KEY, RunningId),
+    put(?RUNNING_CLIENT_KEY, sync_client(Reply)),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
@@ -925,6 +941,20 @@ start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
             reply_eval(Reply, {eval_error, Err, <<>>, []}),
             {noreply, {SessionId, State, undefined}}
     end.
+
+%% The connection a synchronous eval belongs to: its caller, or the connection that
+%% started the caller as a request job (`beamtalk_repl_jobs`, e.g. of the `profile`
+%% op). Asked while the caller waits, as the job may end before its connection does.
+sync_client({Kind, _Subscriber}) when is_atom(Kind) ->
+    undefined;
+sync_client({Caller, _Tag}) when node(Caller) =:= node() ->
+    IsClient = lists:member(Caller, maps:values(maps:get(clients, lifecycle()))),
+    case IsClient orelse erlang:process_info(Caller, parent) of
+        {parent, Connection} -> Connection;
+        _ -> Caller
+    end;
+sync_client({Caller, _Tag}) ->
+    Caller.
 
 %% Refuse a request that arrived while an eval is running, in the shape its
 %% caller expects: `sync` (eval / eval_trace) and `codegen` are `gen_server` calls
@@ -985,7 +1015,8 @@ lifecycle() ->
                 several_clients => false,
                 deadline => undefined,
                 timer => undefined,
-                joined => false
+                joined => false,
+                interrupting => []
             };
         L ->
             L
@@ -1025,10 +1056,49 @@ leave_client(ClientPid, FullState) ->
         [Ref] ->
             erlang:demonitor(Ref, [flush]),
             _ = detach_client(Ref),
-            {reply, left, FullState};
+            {reply, left, client_gone(ClientPid, FullState)};
         [] ->
             {reply, not_connected, FullState}
     end.
+
+%% BT-7277: end the eval of a client that is gone, if it asked for that.
+client_gone(ClientPid, FullState) ->
+    #{interrupting := Interrupting} = L = lifecycle(),
+    put(?LIFECYCLE_KEY, L#{interrupting => lists:delete(ClientPid, Interrupting)}),
+    Asked = lists:member(ClientPid, Interrupting),
+    case FullState of
+        {_, _, {_, _, Reply}} when Asked ->
+            Client =
+                case Reply of
+                    {Kind, Subscriber} when Kind =:= async; Kind =:= async_trace -> Subscriber;
+                    _ -> get(?RUNNING_CLIENT_KEY)
+                end,
+            case Client of
+                ClientPid -> interrupt_worker(FullState);
+                _ -> FullState
+            end;
+        _ ->
+            FullState
+    end.
+
+%% Kill the running eval, answer whoever waits for it and go on with the queue.
+interrupt_worker({SessionId, State, {WorkerPid, MonRef, EvalFrom}}) ->
+    erlang:demonitor(MonRef, [flush]),
+    %% BT-5928: ask before the kill whether an install the worker waits on has
+    %% committed; one that has not is cancelled and installs nothing.
+    Landed = beamtalk_workspace_install_job:interrupt(WorkerPid) =:= committed,
+    exit(WorkerPid, kill),
+    %% Flush any eval_result message the worker may have sent before dying
+    receive
+        {eval_result, WorkerPid, _} -> ok
+    after 0 -> ok
+    end,
+    Err1 = interrupted_error(Landed),
+    reply_eval(EvalFrom, {eval_error, Err1, <<>>, []}),
+    %% ADR 0081 Phase 2: drain session-local mutations — an
+    %% interrupted eval's issued put/remove/clear edits are not lost.
+    CleanState = drain_pending_mutations(State, SessionId),
+    drain_queue({SessionId, CleanState, undefined}).
 
 -spec attach_client(pid()) -> ok.
 attach_client(ClientPid) ->

@@ -9,10 +9,9 @@
 EUnit tests for the stateless `evaluate:` path (`beamtalk_repl_eval:eval_with_self/2`)
 — the Inspector's value `evaluate:`.
 
-Focus: the per-process transient-module lifecycle. A hot `evaluate:` loop must not
-leak a never-reclaimed atom per call, and each evaluation's compiled module must be
-fully unloaded afterwards (the `code:delete`-then-`code:purge` order, not the
-no-op reverse).
+Focus: what happens to the module of an evaluation afterwards. A block of its result
+stays callable and a process that runs its code stays alive. The names of the modules
+come from `beamtalk_eval_module_pool`, whose tests cover their use.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -66,31 +65,8 @@ alias_xref_teardown(true) ->
 alias_xref_teardown(false) ->
     ok = beamtalk_alias_xref:clear().
 
-%% Repeated `evaluate:` calls in one process reuse a single module-name atom
-%% (cached in the process dictionary), so a tight loop cannot exhaust the atom
-%% table, and each transient module is fully unloaded after its call. The test
-%% body runs in a fresh process (`{spawn, ...}`), so the cached name starts
-%% empty here whatever ran earlier in the same EUnit process.
-eval_with_self_reuses_module_and_unloads_test_() ->
-    {setup, fun compiler_setup/0, fun(_) -> ok end,
-        {spawn, ?_test(eval_with_self_reuses_module_and_unloads())}}.
-
-%% White-box: reads the `'$beamtalk_inspector_eval_module'` process-dictionary key to pin that `eval_with_self` reuses one transient module and unloads it.
-eval_with_self_reuses_module_and_unloads() ->
-    ?assertEqual(undefined, get('$beamtalk_inspector_eval_module')),
-    ?assertEqual({ok, 1}, beamtalk_repl_eval:eval_with_self(1, <<"self">>)),
-    Module = get('$beamtalk_inspector_eval_module'),
-    ?assert(is_atom(Module)),
-    %% The transient module is fully unloaded after the call.
-    ?assertEqual(false, code:is_loaded(Module)),
-    %% A second call recycles the same atom — no new module name is minted.
-    ?assertEqual({ok, 2}, beamtalk_repl_eval:eval_with_self(2, <<"self">>)),
-    ?assertEqual(Module, get('$beamtalk_inspector_eval_module')),
-    ?assertEqual(false, code:is_loaded(Module)).
-
 %% BT-5019: a block returned from `evaluate:` is a value the caller may call
-%% later. The transient eval module must therefore stay loaded while the block
-%% can still be called, instead of being hard-purged out from under it.
+%% later, so its code must stay loaded.
 eval_with_self_returned_block_survives_test_() ->
     {setup, fun compiler_setup/0, fun(_) -> ok end,
         {spawn, ?_test(eval_with_self_returned_block_survives())}}.
@@ -118,7 +94,7 @@ eval_with_self_nested_block_survives() ->
     ?assertEqual(3, Block(2)).
 
 %% A process still running eval-module code when `evaluate:` returns must not be
-%% killed by the cleanup.
+%% killed by later ones.
 eval_with_self_running_process_survives_test_() ->
     {setup, fun compiler_setup/0, fun(_) -> ok end,
         {spawn, ?_test(eval_with_self_running_process_survives())}}.
@@ -157,52 +133,3 @@ eval_with_self_captured_block_survives() ->
     {ok, Closure} = beamtalk_repl_eval:eval_with_self(Wrap, <<"self value: [:x | x + 1]">>),
     ?assertEqual({ok, 1}, beamtalk_repl_eval:eval_with_self(1, <<"self">>)),
     ?assertEqual(3, Closure(2)).
-
-%% The result holds no block, but a process spawned by the evaluated source is
-%% still running eval-module code. The cleanup must not kill it; the old code
-%% goes on the pending list and a later `evaluate:` releases it once the process
-%% has finished.
-eval_with_self_pending_old_code_released_test_() ->
-    {setup, fun compiler_setup/0, fun(_) -> ok end,
-        {spawn, ?_test(eval_with_self_pending_old_code_released())}}.
-
-%% White-box: reads the `'$beamtalk_inspector_eval_module'` process-dictionary key to pin that pending old code is released.
-eval_with_self_pending_old_code_released() ->
-    %% `self` is a fun: given a block it runs the block in a new process and
-    %% returns `started`; given anything else it parks until told to go.
-    Parent = self(),
-    Wrap = fun
-        (B) when is_function(B, 0) ->
-            Holder = spawn(fun() ->
-                Parent ! {holder, self()},
-                B(),
-                Parent ! finished
-            end),
-            Holder,
-            %% return only once the holder is parked inside eval-module code
-            receive
-                parked -> started
-            end;
-        (_) ->
-            Parent ! parked,
-            receive
-                go -> ok
-            end
-    end,
-    {ok, started} = beamtalk_repl_eval:eval_with_self(Wrap, <<"self value: [self value: 1. 5]">>),
-    Holder =
-        receive
-            {holder, H} -> H
-        after 2000 -> error(no_holder)
-        end,
-    Module = hd(get('$beamtalk_inspector_eval_pending')),
-    %% The holder still runs the (now old) code: it must be alive, and the
-    %% module is only released by a later call after it has finished.
-    ?assert(erlang:is_process_alive(Holder)),
-    ?assert(erlang:check_old_code(Module)),
-    ?assertEqual(undefined, get('$beamtalk_inspector_eval_module')),
-    Holder ! go,
-    ?awaitMessage(finished, 2000),
-    ?assertEqual({ok, 7}, beamtalk_repl_eval:eval_with_self(7, <<"self">>)),
-    ?assertEqual(false, erlang:check_old_code(Module)),
-    ?assertEqual([], get('$beamtalk_inspector_eval_pending')).

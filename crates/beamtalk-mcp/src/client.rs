@@ -144,12 +144,21 @@ pub struct ReplClient {
     /// Workspace ID for re-reading the port file on reconnect.
     /// `None` when connected via explicit `--port` (no workspace discovery).
     workspace_id: Option<String>,
-    /// The access classes this server holds (`--access`); `None` is every one.
-    /// Asked for again on each reconnect.
-    access: Option<Vec<String>>,
+    /// What this server asks of each connection, again on each reconnect.
+    terms: ConnectionTerms,
     /// Abort handle for the background keepalive task. Uses `std::sync::Mutex`
     /// (not tokio) so it can be aborted in the synchronous `Drop` impl.
     keepalive_abort: std::sync::Mutex<tokio::task::AbortHandle>,
+}
+
+/// What `beamtalk-mcp`'s options ask of its connection to the workspace.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionTerms {
+    /// The access classes to hold (`--access`); `None` is every one.
+    pub access: Option<Vec<String>>,
+    /// The workspace interrupts what a connection still evaluates when the
+    /// connection ends (`--interrupt-on-disconnect`, BT-7277).
+    pub interrupt_on_disconnect: bool,
 }
 
 impl std::fmt::Debug for ReplClient {
@@ -203,7 +212,7 @@ impl ReplClient {
         cookie: &str,
         resume: Option<&str>,
         workspace_id: Option<String>,
-        access: Option<Vec<String>>,
+        terms: ConnectionTerms,
     ) -> Result<Self, String> {
         let url = format!("ws://127.0.0.1:{port}/ws");
         let mut ws = ws_client::connect_with_timeout(&url, CONNECT_TIMEOUT)
@@ -226,7 +235,7 @@ impl ReplClient {
             resume,
             nonce.as_deref(),
             true,
-            access.as_deref(),
+            &terms,
         )
         .await?;
 
@@ -242,7 +251,7 @@ impl ReplClient {
             cookie: std::sync::Mutex::new(cookie.to_string()),
             session: tokio::sync::Mutex::new(session_id),
             workspace_id,
-            access,
+            terms,
             keepalive_abort: std::sync::Mutex::new(keepalive_abort),
         })
     }
@@ -254,7 +263,8 @@ impl ReplClient {
         cookie: &str,
         workspace_id: Option<String>,
     ) -> Result<Self, String> {
-        Self::connect_with_resume(port, cookie, None, workspace_id, None).await
+        Self::connect_with_resume(port, cookie, None, workspace_id, ConnectionTerms::default())
+            .await
     }
 
     /// Gracefully close the WebSocket connection.
@@ -376,7 +386,7 @@ impl ReplClient {
             requested_session.as_deref(),
             nonce.as_deref(),
             true,
-            self.access.as_deref(),
+            &self.terms,
         )
         .await?;
 
@@ -858,7 +868,7 @@ impl ReplClient {
             None,
             nonce.as_deref(),
             false,
-            self.access.as_deref(),
+            &self.terms,
         )
         .await?;
 
@@ -1174,14 +1184,14 @@ async fn authenticate<S>(
     resume: Option<&str>,
     nonce: Option<&str>,
     request_jobs: bool,
-    access: Option<&[String]>,
+    terms: &ConnectionTerms,
 ) -> Result<(Option<String>, bool), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let authenticated = async {
         let granted =
-            perform_auth_handshake(ws, cookie, resume, nonce, request_jobs, access).await?;
+            perform_auth_handshake(ws, cookie, resume, nonce, request_jobs, terms).await?;
         verify_server_versions(ws).await?;
         Ok(granted)
     }
@@ -1206,7 +1216,7 @@ async fn perform_auth_handshake<S>(
     resume: Option<&str>,
     nonce: Option<&str>,
     request_jobs: bool,
-    access: Option<&[String]>,
+    terms: &ConnectionTerms,
 ) -> Result<(Option<String>, bool), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -1238,8 +1248,11 @@ where
     if request_jobs {
         handshake = handshake.with_request_jobs();
     }
-    if let Some(classes) = access {
+    if let Some(classes) = &terms.access {
         handshake = handshake.with_access(classes);
+    }
+    if terms.interrupt_on_disconnect {
+        handshake = handshake.with_interrupt_on_disconnect();
     }
     if let Some(nonce) = nonce {
         handshake = handshake.with_identity_check(nonce, &fresh_challenge());
@@ -1627,6 +1640,73 @@ mod tests {
             "closed clients must not stay registered"
         );
         observer.close().await;
+        Ok(())
+    }
+
+    /// BT-7277: with `interrupt_on_disconnect` a running eval stops when the
+    /// connection goes away without a `close` (as when `beamtalk-mcp` is
+    /// killed); without it the workspace goes on with it.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_a_lost_connection_ends_its_eval_only_when_asked()
+    -> Result<(), Box<dyn std::error::Error>> {
+        async fn count(file: &std::path::Path) -> Option<u32> {
+            tokio::fs::read_to_string(file).await.ok()?.parse().ok()
+        }
+        let (port, cookie) = test_port_and_cookie()?;
+        let dir = tempfile::tempdir()?;
+        // Every way a tool of this server evaluates code: `evaluate`, with a trace,
+        // and `profile`, which the workspace runs in a job of its own.
+        for (how, interrupt_on_disconnect) in [
+            ("eval", true),
+            ("trace", true),
+            ("profile", true),
+            ("eval", false),
+        ] {
+            let case = format!("{how}, interrupt_on_disconnect: {interrupt_on_disconnect}");
+            let file = dir.path().join(format!("{how}-{interrupt_on_disconnect}"));
+            // At most 10 s, so that the eval nobody stops ends by itself.
+            let code = format!(
+                "1 to: 100 do: [:i | Erlang file write_file: {:?} with: i printString. \
+                 Erlang timer sleep: 100]",
+                file.to_string_lossy()
+            );
+            let terms = ConnectionTerms {
+                access: None,
+                interrupt_on_disconnect,
+            };
+            let client =
+                Arc::new(ReplClient::connect_with_resume(port, &cookie, None, None, terms).await?);
+            let evaluating = Arc::clone(&client);
+            let eval = tokio::spawn(async move {
+                match how {
+                    "profile" => evaluating.profile(&code, None).await,
+                    _ => {
+                        evaluating
+                            .evaluate_with_options(&code, how == "trace")
+                            .await
+                    }
+                }
+            });
+            for _ in 0..100 {
+                if count(&file).await.is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(count(&file).await.is_some(), "never started: {case}");
+            // Not `eval.abort()`: a request that is dropped stops itself.
+            client.close().await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let after = count(&file).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(
+                count(&file).await == after,
+                interrupt_on_disconnect,
+                "{case}"
+            );
+            eval.abort();
+        }
         Ok(())
     }
 

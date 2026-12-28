@@ -246,7 +246,12 @@ fn path_from(env: &Env, name: &str) -> Option<PathBuf> {
 /// The `beamtalk` the IDE takes `beamtalk-mcp` and `beamtalk-exec` from: the
 /// one the person names, else this one, whichever comes first in `PATH`.
 fn installation(env: &Env) -> Option<PathBuf> {
-    path_from(env, CLI_PATH_OVERRIDE_ENV).or_else(|| std::env::current_exe().ok())
+    match path_from(env, CLI_PATH_OVERRIDE_ENV) {
+        // The IDE runs in another folder. A bare name is looked up in `PATH`.
+        Some(named) if named.components().count() > 1 => std::path::absolute(named).ok(),
+        Some(named) => Some(named),
+        None => std::env::current_exe().ok(),
+    }
 }
 
 /// The source tree this command runs from, if it does.
@@ -616,8 +621,12 @@ mod tests {
         assert_eq!(installation(&Env::default()), Some(this.clone()));
         let empty = Env::from_pairs([("BEAMTALK_CLI_PATH", "")]);
         assert_eq!(installation(&empty), Some(this));
-        let named = Env::from_pairs([("BEAMTALK_CLI_PATH", "/opt/bt/beamtalk")]);
-        assert_eq!(installation(&named), Some("/opt/bt/beamtalk".into()));
+        let named = |path| installation(&Env::from_pairs([("BEAMTALK_CLI_PATH", path)]));
+        // The IDE doesn't run in this folder.
+        for path in ["/opt/bt/beamtalk", "target/debug/beamtalk"] {
+            assert_eq!(named(path), Some(std::path::absolute(path).unwrap()));
+        }
+        assert_eq!(named("beamtalk"), Some("beamtalk".into()));
     }
 
     #[test]

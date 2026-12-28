@@ -73,7 +73,9 @@ also declares `readOnlyHint` / `destructiveHint` annotations (MCP-only
 metadata). `--access read,change` asks the workspace for fewer access classes
 (ADR 0169 Decision 3; `surface-specific`: the CLI, REPL and LSP act as the user
 and hold every class), and an op of another class is then refused with
-`permission_denied`.
+`permission_denied`. `--interrupt-on-disconnect` has the workspace interrupt what the
+server still evaluates when it ends (BT-7277; `surface-specific`: it is for an
+agent that another program starts and stops).
 
 The IDE's **REPL tab** (BT-2543) also carries a client-side meta-command layer,
 the GUI analogue of the CLI's `handle_repl_command()` (BT-2543 follow-up): a
@@ -133,6 +135,8 @@ requests or renders results. "Covered by" says whether an operation in
 process navigation onto operations (below), so the allowlist holds only
 `permanent` rows, and BT-5206 closed out the epic: the test enforces that every
 entry is permanent and names the operation layer or the subscription facade.
+The Beamtalk runtime that the front starts in its own node for the agent (ADR 0169
+Decision 2) is no remote target: the test lists the calls of it by file.
 
 | Target | Class | What it does | Covered by | Migrating issue |
 |--------|-------|--------------|------------|-----------------|

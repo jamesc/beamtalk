@@ -387,8 +387,8 @@ fn remove_leftovers(home: &Path) {
 /// alone what `beamtalk ide` has running and everything that is no download.
 /// Only under the download lock.
 fn remove_old_downloads(home: &Path, current: &str) {
-    // Without knowing what runs, nothing is removed.
-    let Ok(running) = reap::load_all_records(&home.join("running")) else {
+    // Without knowing all that runs, nothing is removed.
+    let Ok((running, true)) = reap::load_records(&home.join("running")) else {
         return;
     };
     let in_use = |version: &str| {
@@ -699,11 +699,20 @@ mod tests {
             instance_id: "i".to_string(),
             owner: Some(reap::FrontOwner::this_process("0.9.0")),
         };
-        reap::save_record(&ide_home.join("running"), &front).unwrap();
+        let running = ide_home.join("running");
+        reap::save_record(&running, &front).unwrap();
+        // What this one says about a running IDE can't be read.
+        let unreadable = running.join("half-written.json");
+        write(&unreadable, "{");
 
         let archive = packed("nightly", NIGHTLY);
-        let (ide, _) = install(&paths, &archive, &sha256_line(&archive, ASSET));
-        ide.unwrap();
+        let checksum = sha256_line(&archive, ASSET);
+        install(&paths, &archive, &checksum).0.unwrap();
+        assert!(ide_home.join("0.8.0").exists());
+
+        std::fs::remove_file(unreadable).unwrap();
+        std::fs::remove_dir_all(ide_home.join(NIGHTLY)).unwrap();
+        install(&paths, &archive, &checksum).0.unwrap();
         assert_eq!(
             entries(&ide_home),
             ["0.11.0", NIGHTLY, "0.9.0", "mine", "running"]

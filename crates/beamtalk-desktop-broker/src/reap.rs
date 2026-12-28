@@ -514,28 +514,45 @@ fn remove_release_tmp_dir_with_retry(workspace_id: &str, instance_id: &str) {
 /// Returns an error if listing `dir` fails for a reason other than "does
 /// not exist".
 pub fn load_all_records(dir: &Path) -> Result<Vec<FrontRecord>> {
+    Ok(load_records(dir)?.0)
+}
+
+/// Every front record on disk that can be read, and whether that is all of them.
+/// For a caller to whom a front it doesn't know of matters.
+///
+/// # Errors
+///
+/// As [`load_all_records`].
+pub fn load_records(dir: &Path) -> Result<(Vec<FrontRecord>, bool)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Vec::new(), true)),
         Err(e) => return Err(e.into()),
     };
     let mut records = Vec::new();
-    for entry in entries.flatten() {
+    let mut complete = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&path) else {
+            complete = false;
             continue;
         };
         match serde_json::from_str::<FrontRecord>(&content) {
             Ok(record) => records.push(record),
             Err(e) => {
+                complete = false;
                 tracing::warn!(path = %path.display(), error = %e, "skipping unparsable front record");
             }
         }
     }
-    Ok(records)
+    Ok((records, complete))
 }
 
 /// Disposition of one record, decided *before* any signal is sent — pure so

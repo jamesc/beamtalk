@@ -83,4 +83,5 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_value_print_tests.erl	
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	3 raises: each boots a +fnl or +fnu peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_call_arguments_tests.erl	3 raises: boots a peer BEAM node and waits on distributed calls and a partition (BT-6770)
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_send_fallback_tests.erl	1 raise: boots a peer BEAM node that sends to a class of this one
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_module_activation_tests.erl	1 raise: boots a peer node and the whole runtime and stdlib in it
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_process_limit_tests.erl	1 raise: boots two peer BEAM nodes with a low process limit, which can exceed 5 s on a loaded runner (BT-6884, BT-6917)

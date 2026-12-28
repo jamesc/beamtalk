@@ -1362,8 +1362,19 @@ t_load_over_running_old_code_names_the_ended() ->
         {'DOWN', Finishing, process, _, Reason} -> ?assertEqual({answered, 42}, Reason)
     end,
     Stuck = WaitInOldCode(),
+    Pool = beamtalk_test_boot:ensure_server(beamtalk_eval_module_pool),
     {{ok, _}, [Warning]} = Reload("3"),
     ?assertNot(is_process_alive(ActorPid)),
+    %% BT-7286: were the actor an evaluation, its session would say this, and not that it
+    %% was most likely the heap limit.
+    ?assertEqual(
+        {ok, <<
+            "Evaluation was ended by a load of OldCodeWaiter: it still ran code from before "
+            "the previous load"
+        >>},
+        beamtalk_eval_module_pool:ending(ActorPid)
+    ),
+    ok = beamtalk_test_boot:stop_server(Pool),
     ?assertEqual(
         iolist_to_binary([
             "Loading OldCodeWaiter ended 1 process(es) that still ran its code from before "

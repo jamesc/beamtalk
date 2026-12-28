@@ -42,6 +42,8 @@ defmodule BtAttach.Application do
       BtAttachWeb.Endpoint
     ]
 
+    children = agent_children(BtAttach.Agent.status()) ++ children
+
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: BtAttach.Supervisor]
@@ -60,6 +62,17 @@ defmodule BtAttach.Application do
           {:error, reason}
       end
     end
+  end
+
+  # The agent's one process, and only while the agent is switched on (BT-7277).
+  defp agent_children({:on, _provider}), do: [BtAttach.Agent.Runtime]
+
+  defp agent_children({:off, reason}) do
+    if sentence = BtAttach.Agent.describe_off(reason) do
+      Logger.warning(sentence, domain: [:beamtalk, :liveview])
+    end
+
+    []
   end
 
   # Tell Phoenix to update the endpoint configuration
