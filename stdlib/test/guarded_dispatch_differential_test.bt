@@ -634,6 +634,152 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       dynamic: [:r | r isAlive]
       on: 42
 
+  // BT-7327: what a `String` guard must reject: no tuple, a tuple of another
+  // size with the `String` head, a pair with another head, a proxy that answers
+  // every selector. A `Binary` guard has the `String` guard inside it.
+  testStringGuardMisses =>
+    self
+      send: #nilTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: nil
+    self
+      send: #falseTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: false
+    self
+      send: #trueTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: true
+    self
+      send: #integerTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: 42
+    self
+      send: #listTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: #(1, 2)
+    self
+      send: #emptyTupleTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: (self tupleOf: #())
+    self
+      send: #stringHeadAloneTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: (self tupleOf: #(#beamtalk_string))
+    self
+      send: #stringHeadTripleTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: (self tupleOf: #(#beamtalk_string, 1, 2))
+    self
+      send: #otherHeadPairTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: (self tupleOf: #(#other, 1))
+    self
+      send: #supervisorTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: self supervisorHandle
+    self
+      send: #dictionaryTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: #{#a => 1}
+    self
+      send: #proxyTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: GuardedDiffProxy new
+    self
+      send: #valueTypedString
+      typed: [:r :: String | r includesSubstring: "b"]
+      dynamic: [:r | r includesSubstring: "b"]
+      on: self point
+
+  testBinaryGuardMisses =>
+    self
+      send: #nilTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: nil
+    self
+      send: #falseTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: false
+    self
+      send: #trueTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: true
+    self
+      send: #integerTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: 42
+    self
+      send: #listTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: #(1, 2)
+    self
+      send: #emptyTupleTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: (self tupleOf: #())
+    self
+      send: #stringHeadAloneTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: (self tupleOf: #(#beamtalk_string))
+    self
+      send: #stringHeadTripleTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: (self tupleOf: #(#beamtalk_string, 1, 2))
+    self
+      send: #otherHeadPairTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: (self tupleOf: #(#other, 1))
+    self
+      send: #supervisorTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: self supervisorHandle
+    self
+      send: #dictionaryTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: #{#a => 1}
+    self
+      send: #proxyTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: GuardedDiffProxy new
+    self
+      send: #valueTypedBinary
+      typed: [:r :: Binary | r asString]
+      dynamic: [:r | r asString]
+      on: self point
+    c := Counter spawn
+    [
+      self
+        send: #actorTypedString
+        typed: [:r :: String | r includesSubstring: "b"]
+        dynamic: [:r | r includesSubstring: "b"]
+        on: c
+    ]
+      ensure: [c stop]
+
   // An actor reference (a reserved `beamtalk_object` tuple) typed as a
   // Tuple, as the open Value class, and as a Pid (BT-4390).
   testActorReceiverMisses =>

@@ -502,7 +502,7 @@ mod tests {
                 trace_source: Some("x".to_string()),
             },
         );
-        let expected = docvec!["{[{", leaf::binary_lit("x"), ", V}], S}"].to_pretty_string();
+        let expected = docvec!["{[{", leaf::embedded_text("x"), ", V}], S}"].to_pretty_string();
         assert_eq!(doc.to_pretty_string(), expected);
     }
 

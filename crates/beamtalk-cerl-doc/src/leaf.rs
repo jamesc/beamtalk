@@ -32,7 +32,7 @@
 //! | [`fname`]        | `'escaped_name'/arity`     | `docvec!["'", Document::String(f), "'/", …]` |
 //! | [`binary_lit`]   | `#{#<…>(…), …}#`            | `Document::String(Self::binary_string_literal(s))` |
 //! | [`embedded_text`] | `call 'erlang':'list_to_binary'("…")` | [`binary_lit`] of a source, doc or signature |
-//! | [`expression_binary_lit`] | [`binary_lit`] or [`embedded_text`], by size | [`binary_lit`] of user text in an expression |
+//! | [`expression_binary_lit`] | [`embedded_text`] (`#{}#` when empty) | [`binary_lit`] of user text in an expression |
 //! | [`annotated`]    | `( Expr -\| [Line, {'file', F}] )` | hand-rolled `-\|` annotation docvecs |
 
 use crate::Document;
@@ -286,26 +286,28 @@ pub fn embedded_bytes(bytes: &[u8]) -> Document<'static> {
     ]
 }
 
-/// The size from which a user's text is written as one string
-/// ([`expression_binary_lit`]) rather than a segment per byte (BT-6786). Below
-/// it the difference in compile cost is too small to matter.
+/// The size from which a text is too large for a place that holds it a segment
+/// per byte (BT-6786): the module's metadata, a guard, the literal parts of an
+/// interpolation or a binary construction. An expression that is a string has
+/// no such limit ([`expression_binary_lit`]).
 pub const LARGE_TEXT_BYTES: usize = 256;
 
 /// The binary of a user's text in an **expression**: a string literal, a REPL
-/// input's source. [`binary_lit`] up to [`LARGE_TEXT_BYTES`], [`embedded_text`]
-/// from there on. erlc folds both to the same BEAM literal.
+/// input's source. [`embedded_text`], whatever the size (BT-7327); erlc folds it
+/// to the same BEAM literal as [`binary_lit`], which is about ten times as much
+/// `.core` to scan and parse. The empty text is the shorter `#{}#`.
 ///
-/// The large form is a call until erlc folds it, so a pattern, a map-pattern
+/// It is a call until erlc folds it, so a pattern, a map-pattern
 /// key and `'__beamtalk_meta'/0` take [`binary_lit`] at every size, and a guard
-/// names a variable bound to it.
+/// takes [`binary_lit`] or names a variable bound to this.
 ///
 /// ```text
-/// expression_binary_lit("hi") => #{#<104>(…),#<105>(…)}#
-/// expression_binary_lit(long) => call 'erlang':'list_to_binary'("…")
+/// expression_binary_lit("hi") => call 'erlang':'list_to_binary'("hi")
+/// expression_binary_lit("")   => #{}#
 /// ```
 #[must_use]
 pub fn expression_binary_lit(s: impl AsRef<str>) -> Document<'static> {
-    if s.as_ref().len() < LARGE_TEXT_BYTES {
+    if s.as_ref().is_empty() {
         binary_lit(s)
     } else {
         embedded_text(s)
@@ -665,17 +667,18 @@ mod tests {
     }
 
     #[test]
-    fn expression_binary_lit_switches_form_at_the_threshold() {
-        let short = "a".repeat(LARGE_TEXT_BYTES - 1);
-        let long = "a".repeat(LARGE_TEXT_BYTES);
-        assert_eq!(
-            expression_binary_lit(&short).to_pretty_string(),
-            binary_lit(&short).to_pretty_string()
-        );
-        assert_eq!(
-            expression_binary_lit(&long).to_pretty_string(),
-            embedded_text(&long).to_pretty_string()
-        );
+    fn expression_binary_lit_is_one_string_at_every_size() {
+        for text in [
+            "a".to_string(),
+            "é\"\\".to_string(),
+            "a".repeat(LARGE_TEXT_BYTES),
+        ] {
+            assert_eq!(
+                expression_binary_lit(&text).to_pretty_string(),
+                embedded_text(&text).to_pretty_string()
+            );
+        }
+        assert_eq!(expression_binary_lit("").to_pretty_string(), "#{}#");
     }
 
     #[test]

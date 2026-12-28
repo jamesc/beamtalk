@@ -923,9 +923,10 @@ impl CoreErlangGenerator {
     }
 
     /// Tests whether the scrutinee is exactly a `String` —
-    /// `{'beamtalk_string', bytes}` (BT-4173). `element/2` raises on an
-    /// out-of-range index, so `is_tuple` and `tuple_size` are checked first and
-    /// any other value falls through to `rest` instead of crashing.
+    /// `{'beamtalk_string', bytes}` (BT-4173). One tuple pattern, which any other
+    /// value (no tuple, another size, another tag) fails without raising, so
+    /// `rest` is written once (BT-7327: a typed send's `rest` is the dynamic send
+    /// with its arguments, and three copies of it cost compile time).
     /// A bare binary never matches: it is a `Binary`, tested by the
     /// `is_binary` BIF entry.
     fn wrap_string_test(
@@ -934,23 +935,24 @@ impl CoreErlangGenerator {
         success: Document<'static>,
         rest: &Document<'static>,
     ) -> Document<'static> {
-        let bytes = self.fresh_temp_var("StringBytes");
-        let other = self.fresh_temp_var("NoMatch");
-        docvec![
-            "case ",
+        let elements: Vec<Document<'static>> = (1..string_tag_size())
+            .map(|_| leaf::var(self.fresh_temp_var("StringPart")))
+            .collect();
+        let no_match = self.fresh_temp_var("NoMatch");
+        let string_pattern = form::tuple(std::iter::once(leaf::atom(STRING_TAG)).chain(elements));
+        form::case_of(
             leaf::var(match_var.to_string()),
-            " of <{",
-            leaf::atom(STRING_TAG),
-            ", ",
-            leaf::var(bytes),
-            "}> when 'true' -> ",
-            success,
-            " <",
-            leaf::var(other),
-            "> when 'true' -> ",
-            rest.clone(),
-            " end"
-        ]
+            [
+                form::clause([string_pattern], None, success, form::Layout::Flat),
+                form::clause(
+                    [leaf::var(no_match)],
+                    None,
+                    rest.clone(),
+                    form::Layout::Flat,
+                ),
+            ],
+            form::Layout::Flat,
+        )
     }
 
     /// Subclass-aware `Binary` test (BT-4228): `is_binary(X)`, else the

@@ -590,7 +590,20 @@ scan and parse fit in, which is what a live reload's install job is limited on (
 | 200 KB | 14.1 MB | 3.1 MB | 2–2.5 GB | 208 MB | refused | 9.2 s |
 
 `beamtalk build --force` of the three went from 8.1 s to 5.0 s (median of 3). Every `.beam` file, the
-stdlib's 135 included, is byte-identical. String literals in user code are still one segment per byte.
+stdlib's 135 included, is byte-identical. String literals in user code were still one segment per byte
+(until BT-7327).
+
+**Done in BT-7327.** A test for a `String` is one tuple pattern instead of three nested tests, each with
+its own copy of the dynamic send, and a string in an expression is written as one string at every
+size. Modules compiled one after another in one process, median of 3 (factory) or 5 runs:
+
+| package | `.core` before | after | scan and parse before | after | compile before | after |
+|---|---|---|---|---|---|---|
+| beamtalk-factory, 329 classes | 57.0 MB | 50.0 MB | 7.7 s | 6.3 s | 55.7 s | 51.0 s |
+| exdura, 65 classes | 7.9 MB | 7.6 MB | 1.06 s | 0.99 s | 8.13 s | 7.76 s |
+| stdlib, 139 modules | 9.3 MB | 9.1 MB | 0.86 s | 0.81 s | 3.89 s | 3.82 s |
+
+The string literals alone leave every `.beam` file's code byte-identical.
 
 ## What was not measured
 

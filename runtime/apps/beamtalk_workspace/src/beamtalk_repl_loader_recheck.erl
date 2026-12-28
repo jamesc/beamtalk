@@ -799,7 +799,7 @@ this same class registered, so `direct_subclasses/1` already finds it
 non-empty on every later reload and this never re-fires for it.
 
 `Classes` entries' `superclass` value is a `string()` on the
-`compile_file_core/3` path but already a `binary()` on others (e.g. the
+`compile_file_core/5` path but already a `binary()` on others (e.g. the
 `load_class_module/3` path this same function is called from) —
 `unicode:characters_to_binary/1` (not `list_to_binary/1`, which badargs on
 an already-binary input) normalises either shape.
