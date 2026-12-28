@@ -56,7 +56,7 @@ not change op output:
   (`surface-specific`). See [`docs/security/threat-model.md`](../security/threat-model.md).
 
 The app has two screens over that one facade: the original at `/`, and `/next`
-(Phase 1 of ADR 0169: Code, Inspector and Changes, no agent), which is to replace
+(Phase 1 of ADR 0169: Code, Inspector and Changes), which is to replace
 it. `/next` adds no op and no access rule; it dispatches a subset of the same
 `@ops`, so nothing below differs between the two. What only `/` offers so far
 includes editing native Erlang source and type aliases; the full list
@@ -77,6 +77,12 @@ and hold every class), and an op of another class is then refused with
 server still evaluates when it ends (BT-7277; `surface-specific`: it is for an
 agent that another program starts and stops). `--print-read-only-tools` lists the
 tools that need no more than `read`, for the same program (`surface-specific`).
+
+`/next` can host a **coding agent** beside its Workspace (ADR 0169 Phase 3a, BT-7277;
+off by default, [guide](../beamtalk-ide-agent.md); `surface-specific`: elsewhere the
+agent is the program in front of the user and connects through `beamtalk-mcp`
+itself). It adds no operation: the agent works through `beamtalk-mcp --access
+read,change`, and asking, answering and stopping it stay inside the front.
 
 The IDE's **REPL tab** (BT-2543) also carries a client-side meta-command layer,
 the GUI analogue of the CLI's `handle_repl_command()` (BT-2543 follow-up): a

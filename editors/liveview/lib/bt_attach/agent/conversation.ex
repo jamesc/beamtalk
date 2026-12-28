@@ -92,7 +92,8 @@ defmodule BtAttach.Agent.Conversation do
   def init(opts) do
     # So that `terminate/2` runs when the front stops.
     Process.flag(:trap_exit, true)
-    {:ok, %__MODULE__{opts: opts}}
+    # After a crash, the pages that show the lost conversation show the new one.
+    {:ok, publish(%__MODULE__{opts: opts})}
   end
 
   @impl true

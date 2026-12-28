@@ -576,7 +576,13 @@ undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
     Result =
         case {Later, ?REVERT:check_name_not_taken(First, Edits ++ Covered)} of
             {[_ | _], _} ->
-                {left, <<"it was edited after that">>};
+                %% A save writes no try, but still writes the edit under it.
+                IsTry = fun(E) -> ?LOG:entry_intent(E) =:= ephemeral end,
+                Newest = lists:last(by_seq(Edits ++ Later)),
+                case lists:all(IsTry, Later) andalso lists:member(Newest, Later) of
+                    true -> {left, <<"a later try of it runs in its place; undo that first">>};
+                    false -> {left, <<"it was edited after that">>}
+                end;
             {[], {error, _} = Taken} ->
                 Taken;
             {[], ok} ->

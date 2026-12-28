@@ -389,8 +389,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
           %{branch: status.branch, files: rows, cut: Map.get(status, :truncated) == true}
 
+        {:error, reason} when elem(reason, 1) == :file_not_found ->
+          {:none, "This project isn't a Git repository, so there's nothing to commit to."}
+
         other ->
-          {:none, Code.error_text(other)}
+          {:none, "No commit from here: #{Code.error_text(other)}"}
       end
 
     socket |> assign(:git, git) |> Files.again()

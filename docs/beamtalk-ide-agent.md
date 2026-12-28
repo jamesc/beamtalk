@@ -1,0 +1,101 @@
+# The Agent in the IDE
+
+The LiveView IDE can run a coding agent beside the Workspace, at `/next`. You ask it
+something, it looks at the running program, changes methods and tries them, and you
+watch, answer and stop it. The first one is Claude Code, with your own account.
+
+It is new and off by default. It is for one person on their own machine.
+
+## Switch it on
+
+You need:
+
+- **Claude Code**, installed and signed in. Run `claude` in a terminal once to check.
+- **Beamtalk**, in the same version as the IDE. The IDE starts `beamtalk-mcp` and
+  `beamtalk-exec` from it.
+
+Then put this into `~/.beamtalk/ide.toml` and start the IDE again:
+
+```toml
+[agent]
+provider = "claude"
+```
+
+For one start, `BT_IDE_AGENT=claude` does the same, and `BT_IDE_AGENT=off` switches it
+off. In `/next`, the panel on the right now has two sides, *Workspace* and *Agent*.
+
+It stays off if the IDE has a sign-in (OIDC) or listens beyond your own machine. The
+IDE's log then says so when it starts.
+
+## Work with it
+
+- **Enter sends**, Shift+Enter makes a new line. While the agent works, the round button
+  stops it.
+- **Each step is one line.** Click it to see what came back.
+- **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
+  also with an open question. Stopping the IDE ends the agent and forgets the
+  conversation.
+- **What it changed is under *Changes***, marked *Agent*. A change is live at once and
+  not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
+  What you edited or tried out afterwards stays, and the page lists what it left and why.
+  Only a try of what the file says anyway is taken back too. While your try of something
+  else runs, saving still writes the agent's edit under it. If you don't want that edit,
+  undo your try first, then the agent's changes. If you switched autoflush on, it waits
+  until the agent's changes are saved or undone.
+
+## Ask and Auto
+
+The switch in the input box says what the agent may do on its own:
+
+| | Reads | Changes the program, runs code | Saves to disk with its tools |
+|---|---|---|---|
+| **Ask** (normal) | yes | you decide each time | no |
+| **Auto** | yes | yes | no |
+
+In *Ask* the agent stops and shows what it wants to do: the code, or an edit as a
+difference to the method that runs now. You can
+
+- **allow it once**;
+- **allow it for this turn**: the same tool, or for code *all* code, until the agent is
+  done with your question;
+- say **don't**, and tell it why or what to do instead.
+
+If the code is long, you have to open all of it before you can allow it. A question
+waits as long as you like. Switching to Auto also allows what is being asked at that
+moment.
+
+A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
+with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
+
+## This is no wall
+
+The agent can't save with its tools, and it has no shell. That keeps it on the path you
+want, but **it doesn't protect your machine**. Code it runs in your program can do
+everything you can: write and delete files, start programs, use the network. So:
+
+- In **Auto**, let it work only where you would let it run any command as you.
+- In **Ask**, read the code before you allow it. A method you allow as a change runs
+  later without another question, whenever something calls it.
+- What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
+  of your Claude account. Keep real secrets out of the program, or
+  [declare them secret](beamtalk-language-features.md#secret-state-and-selectors-bt-4567).
+- Text in your program or its data can mislead it.
+
+Undo takes back changes to methods and classes. It doesn't take back what code did
+when it ran: a deleted file stays deleted. Commit your work first.
+
+Claude Code keeps a transcript of its own under `~/.claude/projects`.
+
+More: [threat model](security/threat-model.md#the-coding-agent-in-the-front-adr-0169-bt-7277),
+[ADR 0169](ADR/0169-agent-centred-ide.md).
+
+## When it doesn't work
+
+The panel says what to do. The common cases:
+
+| It says | Do this |
+|---|---|
+| Claude Code isn't installed | Install it, then ask again. The message lists where the IDE looked. |
+| Claude Code isn't signed in | Run `claude` in a terminal and sign in with `/login`. |
+| Your Claude account's limit is used up | Wait until it is reset. |
+| The agent needs Beamtalk installed, or another version | Install or update Beamtalk so that both have the same version, or set `BEAMTALK_CLI_PATH` to the right `beamtalk`. |

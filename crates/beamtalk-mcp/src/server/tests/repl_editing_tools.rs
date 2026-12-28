@@ -1319,7 +1319,14 @@ fn the_instance_side_tools_refuse_a_side() {
         "{error}"
     );
     args["new_selector"] = serde_json::json!("clear");
-    let error = serde_json::from_value::<RenameMethodParams>(args).unwrap_err();
+    let error = serde_json::from_value::<RenameMethodParams>(args.clone()).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `side`"),
+        "{error}"
+    );
+    args.as_object_mut().unwrap().remove("new_selector");
+    args["body"] = serde_json::json!("0");
+    let error = serde_json::from_value::<PrecheckMethodParams>(args).unwrap_err();
     assert!(
         error.to_string().contains("unknown field `side`"),
         "{error}"
