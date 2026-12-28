@@ -827,7 +827,8 @@ one of the protocol-reload fan-out's own (class `'Protocol'`) refusals, keeps
 its message. A `selector` or a
 `receiver` / `method` detail already on the error is kept, never overwritten.
 """.
--spec raise_in_context(#beamtalk_error{}, atom(), atom(), atom() | undefined) -> no_return().
+-spec raise_in_context(#beamtalk_error{}, atom(), atom(), atom() | binary() | undefined) ->
+    no_return().
 raise_in_context(#beamtalk_error{class = ErrClass} = Err0, ClassName, Operation, Method) ->
     Err1 =
         %% Errors on the receiver, and the protocol-reload fan-out's own

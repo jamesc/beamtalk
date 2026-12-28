@@ -32,6 +32,12 @@ const MCP_SAVE_METHOD_AUTHOR: Author<'static> = Author {
     kind: AuthorKind::Agent,
 };
 
+/// The `ChangeLog` author of an MCP `try_method`.
+const MCP_TRY_METHOD_AUTHOR: Author<'static> = Author {
+    name: "mcp:try_method",
+    kind: AuthorKind::Agent,
+};
+
 /// The `ChangeLog` author of an MCP `save_class`.
 const MCP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
     name: "mcp:save_class",
@@ -677,6 +683,85 @@ impl ReplClient {
             class, selector, class_side,
         ))
         .await
+    }
+
+    /// Send a `try-method` operation: install a method that `flush` never
+    /// writes. Recorded as an agent's, like [`save_method`](Self::save_method).
+    pub async fn try_method(
+        &self,
+        class: &str,
+        selector: &str,
+        source: &str,
+        class_side: bool,
+    ) -> Result<ReplResponse, String> {
+        let mut request =
+            RequestBuilder::try_method_by(class, selector, source, MCP_TRY_METHOD_AUTHOR);
+        if class_side {
+            request = RequestBuilder::on_class_side(request);
+        }
+        self.send_with_timeout(&request, eval_io_timeout()).await
+    }
+
+    /// Send a `precheck-method` operation: what an edit would make stale.
+    pub async fn precheck_method(
+        &self,
+        class: &str,
+        selector: &str,
+        source: &str,
+    ) -> Result<ReplResponse, String> {
+        self.send_with_timeout(
+            &RequestBuilder::precheck_method(class, selector, source),
+            eval_io_timeout(),
+        )
+        .await
+    }
+
+    /// Send a `recheck-image` operation: check every live class again.
+    pub async fn recheck_image(&self) -> Result<ReplResponse, String> {
+        self.send_with_timeout(&RequestBuilder::recheck_image(), eval_io_timeout())
+            .await
+    }
+
+    /// Send a `reload-class` operation: compile a class's file again.
+    pub async fn reload_class(&self, class: &str) -> Result<ReplResponse, String> {
+        self.send_with_timeout(&RequestBuilder::reload_class(class), eval_io_timeout())
+            .await
+    }
+
+    /// Send a `load-path` operation: load a `.bt` file.
+    pub async fn load_path(&self, path: &str) -> Result<ReplResponse, String> {
+        self.send_with_timeout(&RequestBuilder::load_path(path), eval_io_timeout())
+            .await
+    }
+
+    /// Send a `help` operation for a Beamtalk class, or one selector of it.
+    pub async fn class_help(
+        &self,
+        class: &str,
+        selector: Option<&str>,
+    ) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::class_help(class, selector))
+            .await
+    }
+
+    /// Send a `help` operation for an Erlang module, or one function of it.
+    pub async fn module_help(
+        &self,
+        module: &str,
+        function: Option<&str>,
+    ) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::module_help(module, function))
+            .await
+    }
+
+    /// Send a `packages` operation: the loaded packages and their details.
+    pub async fn packages(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::packages()).await
+    }
+
+    /// Send a `package-classes` operation.
+    pub async fn package_classes(&self, package: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::package_classes(package)).await
     }
 
     /// Send a `save-class` operation: create a class from source at a path

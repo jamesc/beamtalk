@@ -58,6 +58,8 @@ module loading to beamtalk_repl_loader.
 %% whose shell gen_server process does not carry `beamtalk_session_id` in its
 %% process dictionary (that is seeded only in eval workers).
 -export([announce_binding_changed/3]).
+%% Used by beamtalk_repl_ops_tools (the `help` op).
+-export([alias_help/2]).
 
 %% Exported for testing (only in test builds)
 -ifdef(TEST).
@@ -370,13 +372,22 @@ maybe_help_for_alias(Expression, State) ->
         )
     of
         {match, [Wrapper, Name]} ->
-            case lookup_alias(Name, State) of
-                {ok, Entry} when Wrapper =:= <<>> -> {ok, format_alias_help(Name, Entry)};
-                {ok, Entry} -> {transcript, format_alias_help(Name, Entry)};
+            case alias_help(Name, beamtalk_repl_state:get_alias_table(State)) of
+                {ok, Text} when Wrapper =:= <<>> -> {ok, Text};
+                {ok, Text} -> {transcript, Text};
                 error -> not_found
             end;
         _ ->
             not_found
+    end.
+
+-doc "The help text of the type alias `Name`, for a session with `AliasTable`.".
+-spec alias_help(binary(), #{binary() => beamtalk_repl_state:alias_entry()}) ->
+    {ok, binary()} | error.
+alias_help(Name, AliasTable) ->
+    case lookup_alias(Name, AliasTable) of
+        {ok, Entry} -> {ok, format_alias_help(Name, Entry)};
+        error -> error
     end.
 
 -doc """
@@ -392,10 +403,10 @@ a session alias nor a loaded class. A session alias wins over a project alias of
 the same name. No project, or a scan that fails, is just `error`: `:help` then
 reports the name as unknown, as before.
 """.
--spec lookup_alias(binary(), beamtalk_repl_state:state()) ->
+-spec lookup_alias(binary(), #{binary() => beamtalk_repl_state:alias_entry()}) ->
     {ok, beamtalk_repl_state:alias_entry()} | error.
-lookup_alias(Name, State) ->
-    case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
+lookup_alias(Name, AliasTable) ->
+    case maps:find(Name, AliasTable) of
         {ok, _} = Found ->
             Found;
         error ->

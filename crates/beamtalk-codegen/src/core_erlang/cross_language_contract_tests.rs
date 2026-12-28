@@ -434,9 +434,10 @@ fn every_selector_the_mcp_cli_and_lsp_send_is_declared_in_the_stdlib() {
     // The selectors the issue names; each must be found by the scan, so a
     // changed template style cannot silently empty the check.
     for needle in [
-        // MCP's `try_method` template; `save_method` sends the `save-method` op
-        // now (BT-5203), so nothing builds a `compile:source:` send any more.
-        "tryCompile:source:",
+        // The LSP's precheck. `compile:source:` and `tryCompile:source:` are no
+        // longer sent by any template: MCP's `save_method` and `try_method`
+        // send the `save-method` and `try-method` ops (BT-5203, BT-7274).
+        "precheckCompile:source:",
         // `flush:` and `flush:confirmDestructive:` are no longer sent by any
         // template: every surface sends the `flush` op (BT-5204, BT-5206).
         "recheckImage",
@@ -445,8 +446,8 @@ fn every_selector_the_mcp_cli_and_lsp_send_is_declared_in_the_stdlib() {
         // sends the `remove-class`, `rename-class`, `rename-method` and
         // `remove-method` ops (BT-5728, BT-5802).
         "help:",
+        // `classes:` is no longer sent either: MCP's tools send ops (BT-7274).
         "help:selector:",
-        "classes:",
     ] {
         assert!(
             sent.iter().any(|(s, _)| s == needle),
