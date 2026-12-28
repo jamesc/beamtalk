@@ -452,6 +452,7 @@ do_sync_project_clean(
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
     BatchInfos = ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled],
     SortedChanged = sort_bt_infos(BatchInfos),
+    Plan = load_plan(SortedChanged, BatchInfos),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
     %% Loads in a session answer their warnings, those in this process queue them.
     {
@@ -463,14 +464,7 @@ do_sync_project_clean(
         QueuedWarnings
     } =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            Loaded =
-                case SessionPid of
-                    undefined ->
-                        {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
-                        {Cs, Es, []};
-                    _ ->
-                        load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
-                end,
+            Loaded = load_files(SortedChanged, Plan, LiveSources, SessionPid, LoadWait),
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
@@ -625,6 +619,9 @@ launcher_project_path() ->
         _ -> undefined
     end.
 
+%% The kind of the error of a file that is left out for a new class or protocol that can't be loaded.
+-define(NEEDS_MISSING, <<"needs_missing">>).
+
 -type definition() :: binary() | {protocol, binary()}.
 %% The compile options of one load.
 -type project_batch() :: #{
@@ -634,16 +631,22 @@ launcher_project_path() ->
     users_later := true,
     report_warnings := true
 }.
--type bt_file_info() :: #{path := string(), defined := [definition()], needs := [definition()]}.
+-type bt_file_info() :: #{
+    path := string(),
+    defined := [definition()],
+    needs := [definition()],
+    %% The classes that its code refers to when it runs.
+    refers := [binary()]
+}.
 
 %% What the file defines and what it needs from other files. A protocol that it had when
 %% it was last loaded (`Tracked`) goes when it is loaded, so that is before its users too.
 -spec bt_file_info(string(), #{string() => [binary()]}) -> bt_file_info().
 bt_file_info(Path, Tracked) ->
-    {Classes, Declared} =
+    {Classes, Declared, Refers} =
         case beamtalk_workspace_project_files:scan_bt_file(Path) of
-            {ok, #{classes := Cs, protocols := Ps}} -> {Cs, Ps};
-            error -> {[], []}
+            {ok, #{classes := Cs, protocols := Ps, class_refs := Rs}} -> {Cs, Ps, Rs};
+            error -> {[], [], []}
         end,
     Defined =
         [Name || #{name := Name} <- Classes] ++
@@ -651,7 +654,7 @@ bt_file_info(Path, Tracked) ->
     Needs =
         [Superclass || #{superclass := Superclass} <- Classes] ++
             [{protocol, Name} || #{uses := Uses} <- Classes, Name <- Uses],
-    #{path => Path, defined => Defined, needs => lists:usort(Needs) -- Defined}.
+    #{path => Path, defined => Defined, needs => lists:usort(Needs) -- Defined, refers => Refers}.
 
 -ifdef(TEST).
 -spec sort_bt_files_by_deps([string()]) -> [string()].
@@ -671,6 +674,13 @@ original order.
 """.
 -spec sort_bt_infos([bt_file_info()]) -> [string()].
 sort_bt_infos(Infos) ->
+    {Sortable, Here} = with_needs_here(Infos),
+    topo_sort_loop(Sortable, Here, sets:new(), []).
+
+%% The files with the names that their classes have now, and with the needs that are in one of
+%% them; and all that they define.
+-spec with_needs_here([bt_file_info()]) -> {[bt_file_info()], sets:set(definition())}.
+with_needs_here(Infos) ->
     %% A file can have the old name of a renamed class, and a loaded class has the new one.
     Current = [Info#{defined := lists:map(fun now_named/1, D)} || #{defined := D} = Info <- Infos],
     Here = sets:from_list([D || #{defined := Defined} <- Current, D <- Defined]),
@@ -678,7 +688,94 @@ sort_bt_infos(Infos) ->
         Info#{needs := lists:usort([nearest_in(now_named(N), Here) || N <- Needs]) -- Defined}
      || #{defined := Defined, needs := Needs} = Info <- Current
     ],
-    topo_sort_loop(Sortable, Here, sets:new(), []).
+    {Sortable, Here}.
+
+%% One step of a load: a file, the classes and protocols in it that are not loaded yet, whether it
+%% replaces what is loaded, and the names that it needs. Code names a protocol as it does a class.
+-type load_step() :: #{
+    path := string(), new := [binary()], replaces := boolean(), refers := [binary()]
+}.
+
+%% The order in which the files are loaded. Between two loads the actors run, those of a changed
+%% class with its new code. So what is new comes first: nothing runs it yet, and what needs it finds
+%% it (BT-7303). A superclass, and a protocol that is used, are always before the class. So the new
+%% ones that need a changed one are next, each right after that. One that needs another new one,
+%% itself or because of the changed class above it, comes after that, unless they need each other.
+%% The rest is last. Otherwise `Sorted` decides.
+-spec load_plan([string()], [bt_file_info()]) -> [load_step()].
+load_plan(Sorted, Infos) ->
+    {Files, _Here} = with_needs_here(Infos),
+    FileOf = #{D => Path || #{path := Path, defined := Defined} <- Files, D <- Defined},
+    NeededBy =
+        #{
+            Path => [maps:get(N, FileOf) || N <- Needs, is_map_key(N, FileOf)]
+         || #{path := Path, needs := Needs} <- Files
+        },
+    Steps =
+        #{
+            Path => #{
+                path => Path,
+                new => lists:map(fun name_of/1, New),
+                replaces => New =:= [] orelse New =/= Defined,
+                refers => lists:usort(Refers ++ lists:map(fun name_of/1, Needs))
+            }
+         || #{path := Path, defined := Defined, needs := Needs, refers := Refers} <- Files,
+            New <- [[D || D <- Defined, not is_loaded(D)]]
+        },
+    InOrder = [maps:get(Path, Steps) || Path <- Sorted],
+    IsNew = #{Path => true || #{path := Path, replaces := false} <- InOrder},
+    WithNeeds = fun(Path) -> (add_needed(NeededBy))(Path, #{}) end,
+    IsAlone = fun(Path) ->
+        lists:all(fun(P) -> is_map_key(P, IsNew) end, maps:keys(WithNeeds(Path)))
+    end,
+    {NewAlone, WithNew} = lists:partition(
+        IsAlone, [Path || #{path := Path, new := [_ | _]} <- InOrder]
+    ),
+    NewIn = #{Name => Path || #{path := Path, new := New} <- InOrder, Name <- New},
+    AllNeeded =
+        #{
+            Path => maps:get(Path, NeededBy) ++
+                [maps:get(Name, NewIn) || Name <- Refers, is_map_key(Name, NewIn)]
+         || #{path := Path, refers := Refers} <- InOrder
+        },
+    %% What a file needs has fewer needs than the file itself, unless they need each other.
+    ByNeeds = lists:keysort(1, [
+        {map_size((add_needed(AllNeeded))(Path, #{})), Path}
+     || Path <- WithNew
+    ]),
+    Ordered = lists:foldl(
+        fun(Path, Before) ->
+            Now = WithNeeds(Path),
+            Before ++ [P || P <- Sorted, is_map_key(P, Now), not lists:member(P, Before)]
+        end,
+        NewAlone,
+        [Path || {_, Path} <- ByNeeds]
+    ),
+    [maps:get(Path, Steps) || Path <- Ordered ++ (Sorted -- Ordered)].
+
+%% Adds a file to a set of files, with all that it needs.
+-spec add_needed(#{string() => [string()]}) -> fun((string(), Set) -> Set) when
+    Set :: #{string() => true}.
+add_needed(NeededBy) ->
+    fun Add(Path, Set) ->
+        case Set of
+            #{Path := true} -> Set;
+            #{} -> lists:foldl(Add, Set#{Path => true}, maps:get(Path, NeededBy))
+        end
+    end.
+
+-spec name_of(definition()) -> binary().
+name_of({protocol, Name}) -> Name;
+name_of(Name) -> Name.
+
+-spec is_loaded(definition()) -> boolean().
+is_loaded({protocol, Name}) ->
+    beamtalk_repl_loader_protocol:is_protocol_name(Name);
+is_loaded(Name) ->
+    case beamtalk_text:to_existing_atom(Name) of
+        {ok, Class} -> beamtalk_class_registry:class_exists(Class);
+        _ -> false
+    end.
 
 -spec now_named(definition()) -> definition().
 now_named(Name) when is_binary(Name) ->
@@ -816,7 +913,8 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
     Error#{<<"message">> := iolist_to_binary([Message, Notes])}.
 
 %% Say in the first error of a file that the old version of its class stays loaded, when another file
-%% that was loaded names the class: that file was checked against the version with the error.
+%% that was loaded names the class: that file was checked against the version with the error. A file
+%% that was left out has nothing to fix.
 -spec name_old_versions(
     [map()], [bt_file_info()], #{string() => string()}
 ) -> [map()].
@@ -857,6 +955,14 @@ is_file_class(Name) ->
     beamtalk_repl_loader_changelog_entries:class_source_file(Name) =/= nil.
 
 -spec name_old_version(map(), [binary()]) -> map().
+name_old_version(#{<<"message">> := Message, <<"kind">> := ?NEEDS_MISSING} = Error, Names) ->
+    Error#{
+        <<"message">> := iolist_to_binary([
+            Message,
+            "\nThe other files were checked against the new version of ",
+            lists:join(" and ", Names)
+        ])
+    };
 name_old_version(#{<<"message">> := Message} = Error, Names) ->
     Error#{
         <<"message">> := iolist_to_binary([
@@ -1004,119 +1110,150 @@ topo_sort_loop(Pending, ProjectClasses, Loaded, Acc) ->
     end.
 
 -doc """
-Load files one by one, accumulating class maps and per-file error maps.
-Accumulates in reverse to avoid quadratic ++ and reverses at the end.
-Per-file errors are returned as structured maps with path, kind, and message
-so callers can handle partial failures programmatically. The third element is
-the loads' own warnings, such as a protocol recheck that left classes on the
-old provisions (BT-5776).
+Load the files of `Plan` one by one, in a session, or without one for `undefined`. Answers the
+class maps, the errors and the loads' own warnings, such as a protocol recheck that left classes
+on the old provisions (BT-5776): in the order of `Sorted`, whatever the order of the loads.
 
-Class indexes are rebuilt after each successful file load so that
-later files in the batch can reference classes loaded earlier (e.g. test
-files referencing fixture classes). The original optimisation of
-building indexes once caused "Undefined function" errors when test files
-were compiled before their fixture dependencies were visible in the index.
+Per-file errors are returned as structured maps with path, kind, and message
+so callers can handle partial failures programmatically.
+
+A new class or protocol that can't be loaded leaves the classes that need it as they are (`missing_for/3`).
 """.
--spec load_files_sequential(
-    [string()], #{string() => string()}, pid(), beamtalk_repl_loader_support:load_wait()
+-spec load_files(
+    [string()],
+    [load_step()],
+    #{string() => string()},
+    pid() | undefined,
+    beamtalk_repl_loader_support:load_wait()
 ) ->
     {[map()], [map()], [binary()]}.
-load_files_sequential(Files, LiveSources, SessionPid, LoadWait) ->
+load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
-    %% compiler port verifies the project scope once per load, not per file.
-    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
-    Indexes0 = beamtalk_repl_compiler:build_class_indexes(),
-    {RevClasses, RevErrors, RevWarnings, _, _} =
-        lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes, Batch}) ->
-                Loaded =
-                    case LiveSources of
-                        #{Path := Source} ->
-                            load_live_source(Source, Path, Batch);
-                        _ ->
-                            beamtalk_repl_shell:load_file(
-                                SessionPid, Path, maps:merge(Indexes, Batch)
-                            )
-                    end,
+    %% compiler port verifies the project scope once per load, not per file
+    %% or per fan-out recompile (BT-4394).
+    Batch0 = new_project_batch(Sorted, LiveSources, LoadWait),
+    Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
+    {Done, _, Missing} = lists:foldl(
+        fun(#{path := Path, new := New} = Step, {DoneAcc, Batch, MissingAcc}) ->
+            {Loaded, Warnings} =
+                case {Step, missing_for(Step, Refers, MissingAcc)} of
+                    {#{replaces := true}, [_ | _] = Needed} ->
+                        {{needs_missing, Needed}, []};
+                    _ ->
+                        load_file(SessionPid, Path, LiveSources, Batch)
+                end,
+            {Classes, Errors, Missing1} =
                 case Loaded of
-                    {ok, Classes, Warnings} ->
+                    {ok, Cs} ->
+                        {Cs, [], MissingAcc};
+                    {needs_missing, Roots} ->
                         {
-                            lists:reverse(Classes, ClassesAcc),
-                            ErrorsAcc,
-                            lists:reverse(Warnings, WarningsAcc),
-                            beamtalk_repl_compiler:build_class_indexes(),
-                            Batch
+                            [],
+                            [needs_missing_error(Path, Roots)],
+                            maps:merge(MissingAcc, maps:from_keys(New, Roots))
                         };
                     {error, Reason} ->
-                        ErrMaps = structured_file_errors(Path, Reason),
                         {
-                            ClassesAcc,
-                            lists:reverse(ErrMaps, ErrorsAcc),
-                            WarningsAcc,
-                            Indexes,
-                            failed_in_batch(Path, Batch)
+                            [],
+                            structured_file_errors(Path, Reason),
+                            maps:merge(MissingAcc, #{Class => [Class] || Class <- New})
                         }
-                end
-            end,
-            {[], [], [], Indexes0, Batch0},
-            Files
-        ),
-    {lists:reverse(RevClasses), lists:reverse(RevErrors), lists:reverse(RevWarnings)}.
+                end,
+            Batch1 =
+                case Errors of
+                    [] -> Batch;
+                    _ -> failed_in_batch(Path, Batch)
+                end,
+            {DoneAcc#{Path => {Classes, Errors, Warnings}}, Batch1, Missing1}
+        end,
+        {#{}, Batch0, #{}},
+        Plan
+    ),
+    %% A superclass is loaded before a new class below it, also when it refers to that.
+    TooSoon = [
+        {Class, Root}
+     || #{path := Path, replaces := true} = Step <- Plan,
+        {[_ | _] = Classes, _, _} <- [maps:get(Path, Done)],
+        Root <- missing_for(Step, Refers, Missing),
+        #{name := Class} <- Classes
+    ],
+    StepOf = #{Path => Step || #{path := Path} = Step <- Plan},
+    {Classes, Errors, Warnings} = lists:unzip3([
+        name_too_soon(Step, TooSoon, maps:get(Path, Done))
+     || Path <- Sorted, #{Path := Step} <- [StepOf]
+    ]),
+    {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
 
--doc """
-Load files without a session.
-Uses beamtalk_repl_loader_reload:reload_class_file/3 for stateless compilation.
-Called by sync_project when no SessionPid is available (e.g., from
-the Workspace sync primitive).
+%% The new classes and protocols that could not be loaded, each with those to fix for it: itself, or
+%% the ones that it was left out for.
+-type missing() :: #{binary() => [binary()]}.
 
-Like `load_files_sequential/4', every compile of the load — each file's own
-and any protocol-reload fan-out recompile it triggers — carries one
-`project_batch' token (BT-4394), so the compiler port verifies the project
-scope once per load rather than after every fan-out.
-""".
--spec load_files_stateless(
-    [string()], #{string() => string()}, beamtalk_repl_loader_support:load_wait()
-) ->
-    {[map()], [map()]}.
-load_files_stateless(Files, LiveSources, LoadWait) ->
-    Batch0 = new_project_batch(Files, LiveSources, LoadWait),
-    {RevClasses, RevErrors, _} =
-        lists:foldl(
-            fun(Path, {ClassesAcc, ErrorsAcc, Batch}) ->
-                Loaded =
-                    case LiveSources of
-                        #{Path := Source} ->
-                            beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch);
-                        _ ->
-                            beamtalk_repl_loader_reload:reload_class_file(Path, undefined, Batch)
-                    end,
-                case Loaded of
-                    {ok, Classes} ->
-                        {lists:reverse(Classes, ClassesAcc), ErrorsAcc, Batch};
-                    {error, Reason} ->
-                        ErrMaps = structured_file_errors(Path, Reason),
-                        {
-                            ClassesAcc,
-                            lists:reverse(ErrMaps, ErrorsAcc),
-                            failed_in_batch(Path, Batch)
-                        }
-                end
-            end,
-            {[], [], Batch0},
-            Files
-        ),
-    {lists:reverse(RevClasses), lists:reverse(RevErrors)}.
+%% The missing ones that the file needs, itself or through other new ones (`Refers`).
+-spec missing_for(load_step(), #{binary() => [binary()]}, missing()) -> [binary()].
+missing_for(_Step, _Refers, Missing) when map_size(Missing) =:= 0 ->
+    [];
+missing_for(#{refers := Refs}, Refers, Missing) ->
+    Reach = fun Reach(Class, Seen) ->
+        case Seen of
+            #{Class := true} -> Seen;
+            #{} -> lists:foldl(Reach, Seen#{Class => true}, maps:get(Class, Refers, []))
+        end
+    end,
+    Reached = lists:foldl(Reach, #{}, Refs),
+    lists:usort(lists:append(maps:values(maps:with(maps:keys(Reached), Missing)))).
 
-%% `beamtalk_repl_loader_reload:reload_class_source/3` in the shape of a session's load.
--spec load_live_source(string(), string(), map()) -> {ok, [map()], [binary()]} | {error, term()}.
-load_live_source(Source, Path, Batch) ->
-    Reloaded = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-        beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch)
-    end),
-    case Reloaded of
-        {{ok, Classes}, Warnings} -> {ok, Classes, Warnings};
-        {{error, _} = Error, _Warnings} -> Error
+%% Say in the first error of a new class which changed ones run already and need it.
+-spec name_too_soon(load_step(), [{string() | binary(), binary()}], Done) -> Done when
+    Done :: {[map()], [map()], [binary()]}.
+name_too_soon(#{new := New}, TooSoon, {Classes, [Error | Errors], Warnings}) ->
+    #{<<"message">> := Message} = Error,
+    Notes = [
+        ["\n", Class, " is loaded and needs ", Root, "; fix it and sync again"]
+     || {Class, Root} <- TooSoon, lists:member(Root, New)
+    ],
+    {Classes, [Error#{<<"message">> := iolist_to_binary([Message, Notes])} | Errors], Warnings};
+name_too_soon(_Step, _TooSoon, Done) ->
+    Done.
+
+%% The class that runs goes on as it is: its new code would fail as soon as it needs the class.
+-spec needs_missing_error(string(), [binary()]) -> map().
+needs_missing_error(Path, Needed) ->
+    #{
+        <<"path">> => beamtalk_native_text:from_native(Path),
+        <<"kind">> => ?NEEDS_MISSING,
+        <<"message">> => iolist_to_binary([
+            "Not loaded: it needs ",
+            lists:join(" and ", Needed),
+            ", which could not be loaded. What was loaded before stays; fix ",
+            lists:join(" and ", Needed),
+            " and sync again"
+        ])
+    }.
+
+%% Class indexes are built for each file of a session, so that later files can refer to
+%% classes loaded earlier (such as test files to their fixtures).
+-spec load_file(pid() | undefined, string(), #{string() => string()}, project_batch()) ->
+    {{ok, [map()]} | {error, term()}, [binary()]}.
+load_file(undefined, Path, LiveSources, Batch) ->
+    beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        case LiveSources of
+            #{Path := Source} ->
+                beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch);
+            #{} ->
+                beamtalk_repl_loader_reload:reload_class_file(Path, undefined, Batch)
+        end
+    end);
+load_file(SessionPid, Path, LiveSources, Batch) when not is_map_key(Path, LiveSources) ->
+    Indexes = beamtalk_repl_compiler:build_class_indexes(),
+    case beamtalk_repl_shell:load_file(SessionPid, Path, maps:merge(Indexes, Batch)) of
+        {ok, Classes, Warnings} -> {{ok, Classes}, Warnings};
+        {error, _} = Error -> {Error, []}
+    end;
+load_file(_SessionPid, Path, LiveSources, Batch) ->
+    case load_file(undefined, Path, LiveSources, Batch) of
+        {{ok, _}, _} = Loaded -> Loaded;
+        {{error, _} = Error, _Warnings} -> {Error, []}
     end.
 
 %% The live source of each file with a class or protocol that was edited in the

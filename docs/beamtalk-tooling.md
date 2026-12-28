@@ -653,6 +653,11 @@ Reloaded 0 of 2 files (2 unchanged)
 
 The files are loaded one by one, but each is checked against the new version of all the others, as `beamtalk build` checks them. So the warnings of a sync are those of the build. When a file does not compile, its old version stays loaded while the other files are checked against the new one; the error says so when another file that was loaded uses it. Fix the file and sync again.
 
+Actors go on running during a sync, those of a changed class with its new code as soon as that is loaded. So files with new classes are loaded first: when the new code of a running actor needs a new class, it is there. A new class or protocol that does not compile keeps out the changed files whose code refers to it, directly or through other new ones. Their old versions stay loaded, and an error for each names what to fix. Two cases are not covered:
+
+- A changed class can run before another changed class whose new method it calls. The call raises `does_not_understand` until that one is loaded too, which can end an actor.
+- A new class whose superclass changed is loaded after that superclass. If the superclass refers to the new class, its code runs without it for a moment. If the new class does not compile, the error says that the superclass is loaded and needs it.
+
 A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:
