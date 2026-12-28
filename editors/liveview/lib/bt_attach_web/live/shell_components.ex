@@ -15,7 +15,7 @@ defmodule BtAttachWeb.Live.ShellComponents do
   attr :class, :string, required: true
 
   @doc """
-  Log out (BT-5108), on `/` and `/next`: only when an auth gate is active. A real form
+  Log out (BT-5108), on `/classic` and `/next`: only when an auth gate is active. A real form
   so the CSRF token rides a DELETE (`/logout`); a plain link cannot.
   """
   def logout(assigns) do

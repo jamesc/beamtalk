@@ -104,7 +104,7 @@ defmodule BtAttachWeb.WorkspaceChangesSideTest do
         diff: class_diff
       })
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time class-tree/changes load before reading
       # the Changes pane — otherwise this races start_async(:mount_load, …)
@@ -193,7 +193,7 @@ defmodule BtAttachWeb.WorkspaceChangesSideTest do
         diff: nil
       })
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time class-tree/changes load before reading
       # the Changes pane — otherwise this races start_async(:mount_load, …)
@@ -233,7 +233,7 @@ defmodule BtAttachWeb.WorkspaceChangesSideTest do
         hidden_with: [4, 5]
       })
 
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       render_async(view, 2_000)
       assert render_click(view, "dock_tab", %{"tab" => "changes"}) =~ "hidden by a try"
       {:ok, view: view}

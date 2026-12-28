@@ -195,7 +195,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
 | [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Implemented (2026-12-27; amended by 0170, 2026-12-24) | 2026-12-21 |
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
-| [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, revised 2026-12-27, parts provisional) | 2026-12-22 |
+| [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, revised 2026-12-27 and 2026-12-28, parts provisional) | 2026-12-22 |
 | [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24); part (a) implemented (BT-7079) | 2026-12-23 |
 | [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Implemented (2026-12-26) | 2026-12-26 |
 | [0172](0172-messages-between-actors-arrive-at-methods.md) | Every Message Between Actors Arrives at a Method | Accepted (2026-12-28) | 2026-12-27 |

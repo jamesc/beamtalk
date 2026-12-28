@@ -158,6 +158,7 @@ defmodule BtAttach.Agent.ConversationTest do
       # It waits: no answer comes from anywhere else.
       Process.sleep(1_500)
       assert %{status: :running, questions: [^first]} = Conversation.snapshot(server)
+      assert Conversation.working?(server)
 
       assert :ok = Conversation.answer(server, first.id, :once)
       assert Conversation.answer(server, first.id, :once) == {:error, :gone}
@@ -180,6 +181,7 @@ defmodule BtAttach.Agent.ConversationTest do
       assert [_] = asked()
       :ok = Conversation.stop(server)
       assert until(&(&1.status == :idle)).questions == []
+      refute Conversation.working?(server)
     end
 
     test "reading needs no question, and Auto answers the one that is open", %{server: server} do
@@ -258,6 +260,43 @@ defmodule BtAttach.Agent.ConversationTest do
     snapshot = until(&(&1.status == :idle and length(&1.entries) == 2))
     assert last(snapshot).text =~ "the rules for files with keys are missing"
     refute File.exists?(Path.join(dir, "started.json"))
+  end
+
+  test "another model goes on with the conversation, and a refused one gives way",
+       %{server: server, tmp_dir: dir} do
+    named = fn ->
+      args = started(dir)["argv"]
+
+      for flag <- ~w(--resume --model --effort),
+          i = Enum.find_index(args, &(&1 == flag)),
+          into: %{},
+          do: {flag, Enum.at(args, i + 1)}
+    end
+
+    assert answer(server, "Hello").answered == "claude-default-9-20990101"
+    assert named.() == %{"--model" => "default"}
+
+    :ok = Conversation.choose(server, %{model: "opus", effort: "high"})
+    first = started(dir)["pid"]
+    assert answer(server, "Go on").answered == "claude-opus-9-20990101"
+    assert named.() == %{"--resume" => "session-1", "--model" => "opus", "--effort" => "high"}
+    refute alive?(first)
+
+    File.write!(Path.join(dir, "refused"), "haiku")
+    :ok = Conversation.choose(server, %{model: "haiku", effort: "high"})
+    snapshot = answer(server, "And now?")
+    assert snapshot.choice == %{model: "opus", effort: "high"}
+
+    assert [%{kind: :question}, %{kind: :error, text: error}, %{kind: :note}] =
+             Enum.take(snapshot.entries, -3)
+
+    assert error =~ "can't use it"
+    assert answer(server, "Again").answered == "claude-opus-9-20990101"
+
+    # A resumed session would keep the model, so Default is said, too.
+    :ok = Conversation.choose(server, %{model: nil, effort: nil})
+    assert answer(server, "Last").answered == "claude-default-9-20990101"
+    assert named.() == %{"--resume" => "session-1", "--model" => "default"}
   end
 
   test "a turn has a longest time, and waiting for the person is not part of it",

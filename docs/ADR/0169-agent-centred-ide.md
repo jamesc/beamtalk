@@ -1,14 +1,16 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
 - **Firm:** Decisions 1, 3, 4, 5, 7 and 8, except the parts marked *provisional*, and now Decision 2 and the first version in Decisions 3, 5 and 6.
-- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app is still open), the token (Decision 3), the turn and the person on a ChangeLog entry (Decision 4), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
+- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app on a Mac is still open), the token (Decision 3), the turn and the person on a ChangeLog entry (Decision 4), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
 
 **What changed on 2026-12-27.** Decision 2 said that the front speaks the Agent Client Protocol (ACP) to any agent the person has. Now the front runs Claude Code through the Beamtalk package `beamtalk-agents`, and Codex is to follow. It works in one of two modes: in **Ask**, the normal one, the person is asked before anything is changed or run; in **Auto** nobody is. The owner decided both on that day, after a second review of this text ([evidence](0169-agent-trial-evidence.md) §10).
+
+**What changed on 2026-12-28.** The new screens become the start page before the old ones are deleted, instead of both at once (Decision 8).
 
 Builds on [ADR 0082](0082-method-level-edit-save-and-changelog.md) (live edits and the ChangeLog), [ADR 0091](0091-remote-workspace-access-phoenix-authenticated-front.md) (the Phoenix front), [ADR 0097](0097-desktop-attach-client-node-per-workspace.md) (one front node per workspace), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (releases) and [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (one owner for live edits). It **revises ADR 0082 Amendment 1** for the new screen (Decision 4), which the owner's acceptance includes.
 
@@ -238,20 +240,28 @@ Reading code is most of what this IDE is for, so this is a requirement on every 
 - **Links come from the compiler, not from colour.** A regular expression cannot tell that `at:put:` is one selector. Link ranges come with the source from the index that answers senders and implementors; on a deployed system only what the stored index resolves is a link, and the rest is plain code.
 - **Diffs are code.** Their links work like those on a class page. Added and removed lines keep their colouring, and carry a `+` or `-` as well as a background colour.
 
-### 8. Built inside the existing app, then the old screen is deleted
+### 8. Built inside the existing app; it replaces the old screens first, and they are deleted later
 
-The new screen lives in `editors/liveview` at its own address (`/next`), with its own components and stylesheet. It shares the connection, session, sign-in and facade code. There is no `liveview-v2` directory. While both exist, the old screen gets bug fixes only.
+*Amended on 2026-12-28 by the owner (BT-7339). The first version wanted the switch and the deletion in one change, once six conditions held.*
 
-The new screen replaces the old one when all of these hold:
+The new screens live in `editors/liveview` at their own address (`/next`), with their own components and stylesheet. They share the connection, session, sign-in and facade code with the old ones. There is no `liveview-v2` directory.
 
-1. Every operation in the facade's `@ops` list is reachable from the new screen, or is listed as dropped with a reason.
-2. An Observer can use it, and sees nothing they cannot do.
-3. It works with no agent installed.
-4. It works with only a browser, from edit to commit, and to push once that exists.
-5. The behaviour the old screen's tests cover is covered for the new one, or listed as dropped.
-6. The owner has used it for daily work and says so.
+**Step 1, now: the switch.** `/` leads to the new screens, and the old ones move to `/classic`, with a link each way. The old ones get bug fixes only. Waiting for the last of the six conditions kept the better screens from people who open the IDE without knowing about `/next`, and nothing is lost by switching while the old screens are one click away.
 
-Then it moves to `/`, and the old screens, their tests and their styles are deleted in the same change. The desktop app loads the same page; its only addition is the question when a window closes during a turn (Phase 3c).
+- **`/next` is the address that stays in the browser's bar; `/` is a redirect to it**, which carries a query along. Every place in the new screens has an address under `/next`, and these are in use: in links people copied, in bookmarks, in open tabs and in what `beamtalk ide` opens. Moving them all to `/` would need a redirect for each, in return for a shorter address, and would mix the names of places with `/classic`, `/oidc`, `/readiness` and the files of the page. One redirect in the other direction does the same for people.
+- **The redirect is a temporary one (302).** Browsers keep a permanent one, and tomorrow an IDE of an older version may answer at the same `localhost:4000`, with the old screens at `/`.
+- What `/next` still lacks and people need is added next. It is for browsing, trying and reviewing, with an agent for the edits, so it does not get every editing feature of the old screens.
+
+**Step 2, later: the deletion,** a decision of its own. The old screens, their tests and their styles are deleted when:
+
+1. Every operation in the facade's `@ops` list is reachable from the new screens, or is listed as dropped with a reason.
+2. An Observer can use them, and sees nothing they cannot do.
+3. They work with no agent installed.
+4. They work with only a browser, from edit to commit, and to push once that exists.
+5. The behaviour the old screens' tests cover is covered for the new ones, or listed as dropped.
+6. The owner no longer needs the old ones and says so.
+
+The desktop app loads the same page; its only addition is the question when a window closes during a turn (Phase 3c).
 
 ### What the trial answered
 
@@ -373,7 +383,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 - **In Auto nothing is asked.** A wrong change is live at once and undone afterwards, and what the changed code did to objects stays done.
 - A hosted agent costs memory, tokens and test runs, and can loop. Limits are the operator's.
 - The front's packages grow by the runtime, the standard library and `agents`, about 8.5 MB unpacked. In a release, the IDE's archives and the desktop app wait for the Linux build that compiles them, about 12 minutes.
-- Two screens exist until the switch. If the list in Decision 8 is not kept to, both stay.
+- Two sets of screens exist until the old ones are deleted. If the list in Decision 8 is not kept to, both stay.
 - Fewer things are visible at once than today.
 - People who turned autoflush on will find that a hosted agent's edits wait for a save, and that their own wait too until those are saved or undone.
 
@@ -395,13 +405,13 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **3c. More than the first version** | Conversations kept, limits, what the person is looking at goes along with a turn, the desktop app's question before a window closes during a turn, Codex. | LiveView, desktop | LiveView suite | L |
 | **3b. Review** | A large change sorted by thought needed. | LiveView | LiveView suite | M |
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
-| **5. Switch** | The checklist in Decision 8, then delete the old screens. | LiveView | Whole suite | M |
+| **5. Switch** | `/` leads to `/next`, the old screens are at `/classic` (BT-7339). Later, after the checklist in Decision 8, they are deleted. | LiveView | Whole suite | M |
 
-**Where it stands** (2026-12-28): Phase 0 is done for Claude Code, and 1, 2a, 2b and 3a are built (BT-7274 was the last part of 2a, BT-7277 is 3a). Of the gate in Decision 2, whole sessions in a built release on Linux and on macOS and the reload in the workspace are done ([evidence](0169-agent-trial-evidence.md) §12); a whole session in the desktop app is not. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
+**Where it stands** (2026-12-28): Phase 0 is done for Claude Code, and 1, 2a, 2b and 3a are built (BT-7274 was the last part of 2a, BT-7277 is 3a). Of the gate in Decision 2, whole sessions in a built release on Linux and on macOS and the reload in the workspace are done ([evidence](0169-agent-trial-evidence.md) §12), and a whole session in the desktop app is done on Linux with a stand-in for Claude Code (§13 there), not yet on a Mac. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
 
 ## Migration Path
 
-- **People using the IDE:** nothing changes until the switch. `/next` is opt-in. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
+- **People using the IDE:** since the switch the IDE opens with the new screens, and every address under `/next` stays as it was. A bookmark of `/` leads to them too; the old screens are at `/classic`. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
 - **Protocol clients:** a grant of `execute` keeps its meaning. A client that reads access classes from the operation table must accept `change` and `save`; the protocol documentation and its generated table change in the same commit.
 - **ChangeLogs on disk:** entries without a turn or person stay valid and show as "unknown".
 

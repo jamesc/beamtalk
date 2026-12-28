@@ -213,6 +213,16 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .box textarea { display: block; width: 100%; max-height: 40vh; padding: 7px 10px 2px; border: 0; outline: none; background: none; resize: none; overflow-y: auto; }
 .box-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 4px 4px; }
 .box-row .seg { border: 0; padding: 0; }
+.choice { position: relative; margin-left: auto; min-width: 0; }
+.choice summary { display: block; padding: 2px 8px; border-radius: 5px; cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.choice summary::-webkit-details-marker { display: none; }
+.choice:is([open], :hover) summary { background: var(--pick); color: var(--ink); }
+.choice .pop {
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5; width: 290px; display: grid; gap: 8px; padding: 10px;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--bg); font-size: 12.5px;
+}
+.choice .seg { flex-wrap: wrap; }
+.choice p { margin: 0; overflow-wrap: anywhere; }
 .box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
 .box:has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 .round:disabled { opacity: .5; }

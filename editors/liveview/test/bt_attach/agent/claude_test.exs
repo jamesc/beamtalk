@@ -20,8 +20,10 @@ defmodule BtAttach.Agent.ClaudeTest do
     "permissionMode" => "default"
   }
 
-  defp config(env \\ %{}, session \\ nil),
-    do: Claude.config("/c/claude", @installation, @target, session, ["Read(.env)"], env)
+  defp config(env \\ %{}, session \\ nil, given \\ %{model: "default", effort: nil}) do
+    closed = ["Read(.env)"]
+    Claude.config("/c/claude", @installation, @target, session, closed, given, env)
+  end
 
   test "limits the agent to reading and to beamtalk-mcp with read and change" do
     config = config()
@@ -48,6 +50,38 @@ defmodule BtAttach.Agent.ClaudeTest do
     refute Map.has_key?(config, "allowedTools")
     refute Map.has_key?(config, "resumeSessionId")
     assert config(%{}, "s")["resumeSessionId"] == "s"
+  end
+
+  test "names the model and, if there is one, the effort" do
+    assert %{"model" => "default"} = config()
+    refute Map.has_key?(config(), "reasoning")
+
+    assert %{"model" => "opus", "reasoning" => "low"} =
+             config(%{}, nil, %{model: "opus", effort: "low"})
+  end
+
+  test "which model answered, and that one was refused" do
+    said = "There's an issue with the selected model (opus). It may not exist."
+
+    message = fn model, text ->
+      content = [%{"type" => "text", "text" => text}]
+      %{"type" => "assistant", "message" => %{"model" => model, "content" => content}}
+    end
+
+    assert Claude.answered_by(message.("claude-opus-9-1", "Hi")) == "claude-opus-9-1"
+    assert Claude.answered_by(message.("<synthetic>", "Hi")) == nil
+    assert Claude.answered_by(%{"type" => "result"}) == nil
+
+    # The panel says the refusal once, and an agent may still write about one.
+    assert Claude.entries(message.("<synthetic>", said)) == []
+    assert Claude.entries(message.("claude-opus-9-1", said)) == [{:text, said}]
+    assert Claude.model_refused?(said)
+    refute Claude.model_refused?("You've hit your limit")
+    refute Claude.model_refused?(nil)
+
+    error = %{kind: "turn_failed", text: "", stderr: nil}
+    assert Claude.sentence(error, said) =~ "your account can't use it"
+    refute Claude.sentence(error, said <> " Run --model to pick another.") =~ "Run"
   end
 
   test "hands over no variable that is not needed" do

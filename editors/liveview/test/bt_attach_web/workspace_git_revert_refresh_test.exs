@@ -87,7 +87,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "AC1: subscribe_classes wired at mount" do
     test "the cockpit subscribes to the classes push stream on connect", %{conn: conn} do
-      {:ok, _view, _html} = live(owner_conn(conn), "/")
+      {:ok, _view, _html} = live(owner_conn(conn), "/classic")
 
       assert eventually(fn ->
                Enum.any?(StubWorkspaceClient.calls(), &(elem(&1, 0) == :subscribe_classes))
@@ -97,7 +97,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "AC2/AC3: git revert reloads the image and refreshes open windows" do
     test "a revert invokes reload_file for the reverted path", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       StubWorkspaceClient.clear_calls()
 
       render_hook(view, "git_revert", %{"path" => "src/counter.bt"})
@@ -117,7 +117,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "an open clean method tab is re-read after a revert (no manual refresh)", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open the increment tab — clean, image == disk, so no "unflushed" badge.
       html = open_increment_tab(view)
@@ -145,7 +145,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "a revert whose reload fails still reverts and surfaces a note", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The working tree reverts, but reloading the file into the image fails
       # (e.g. the reverted HEAD body has a compile error). The git op still ran;
@@ -166,7 +166,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "BT-5776: reload warnings" do
     test "a revert whose reload warns surfaces the warning", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       StubWorkspaceClient.set_reload_file(
         {:ok, ["Counter"],
@@ -186,7 +186,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "AC4: pending-edit guard" do
     test "a revert is blocked when the file has unflushed in-memory edits", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # `PendingFile.touched?/3` (Dock) maps the pending class to a file via
       # `browser_classes`, so this guard needs the mount-load class tree too.
@@ -213,7 +213,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "a revert of a clean (no pending edits) file proceeds", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       StubWorkspaceClient.clear_calls()
 
       # No pending edits for subprocess → the revert runs.
@@ -227,7 +227,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "BT-2655: revert updates the open editor BODY in place (no reopen)" do
     test "an open method tab's editor body reflects the reverted source", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The in-image method body diverges from disk (a `>>` recompile / external
       # edit reloaded into the image). Use `seed_disk_differs/2` (not `seed_change`)
@@ -255,7 +255,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "an open class-definition tab's editor body reflects the reverted header", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # The in-image class skeleton diverges from the on-disk skeleton (a header
       # recompile: a renamed superclass / changed state). Seed it BEFORE opening so
@@ -280,7 +280,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "an unrelated open tab is NOT disturbed by a revert of a different file", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open Counter#increment and keep it focused.
       html = open_increment_tab(view)
@@ -313,7 +313,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     # synchronously by the very next `git_revert` event, well within the real
     # `:do_source_refresh` debounce window.
     test "reverting an unrelated file does not wipe a just-shown save banner", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       html = open_increment_tab(view)
       refute html =~ "unflushed"
@@ -337,7 +337,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
   describe "AC5: class-change push refreshes open windows + browser" do
     test "a ClassLoaded push re-reads an open clean method tab", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # Open the tab while the image matches disk — no badge.
       html = open_increment_tab(view)
@@ -356,7 +356,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
 
     test "a save's own push keeps its message and warnings, though the text comes back formatted",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
       open_increment_tab(view)
 
       StubWorkspaceClient.put_save_warnings(["Unused variable `n`"])
@@ -389,7 +389,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
 
     test "a ClassRemoved push is handled without crashing the LiveView", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/")
+      {:ok, view, _html} = live(owner_conn(conn), "/classic")
 
       # BT-3315: await the mount-time start_async(:mount_load, …) — otherwise this
       # races the class-tree/browser-classes load under scheduler load or --cover.

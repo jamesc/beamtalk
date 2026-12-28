@@ -39,17 +39,18 @@ use tauri::{
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 use beamtalk_desktop_broker::monitor::{self, Monitor};
 use beamtalk_desktop_broker::readiness::{self, ProbeTimeouts, ReadinessState};
 use beamtalk_desktop_broker::spawn::{LaunchConfig, page_url};
-use beamtalk_desktop_broker::{cli_ops, discovery, reap};
+use beamtalk_desktop_broker::{cli_ops, discovery, ide_release, reap};
 use beamtalk_desktop_shell::attach::{AttachDecision, AttachedFront, window_label};
 
 use crate::dto::{
     AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, EmptyStateView, PickerView,
-    WorkspaceView,
+    missing_programs, workspace_views,
 };
 use crate::state::{AppState, StopsInFlight};
 use crate::{links, menu};
@@ -100,17 +101,26 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String> {
     let summaries = discovery::discover_workspaces().map_err(|e| e.to_string())?;
     let attach = locked(&state.attach);
-    let workspaces: Vec<WorkspaceView> = summaries
-        .iter()
-        .map(|s| WorkspaceView::from_summary(s, attach.is_attached(&s.id)))
-        .collect();
-    let empty_state = beamtalk_desktop_shell::empty_state::classify_empty_state(
-        workspaces.len(),
-        cli_ops::resolve_cli_path,
+    let notes = locked(&state.notes);
+    let workspaces = workspace_views(
+        &summaries,
+        dirs::home_dir().as_deref(),
+        |id| attach.is_attached(id),
+        |id| notes.get(id).cloned(),
     );
+    drop((attach, notes));
+    let empty_state =
+        beamtalk_desktop_shell::empty_state::classify_empty_state(workspaces.len(), || {
+            cli_ops::resolve_cli_path(state.search_path())
+        });
+    // Not waited for: a list that is there must not take as long as the shell.
+    let missing = state
+        .known_search_path()
+        .and_then(|path| missing_programs(path, cli_ops::resolve_cli_path(path).is_ok()));
     Ok(PickerView {
         workspaces,
         empty_state: EmptyStateView::from(&empty_state),
+        missing,
     })
 }
 
@@ -174,7 +184,11 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, "spawning front");
 
     let launcher = state.launcher.clone();
-    let launch_config = LaunchConfig::new(launcher, workspace_id.to_string());
+    let mut launch_config = LaunchConfig::new(launcher.clone(), workspace_id.to_string());
+    let search_path = state.search_path();
+    launch_config.path = search_path.to_str().map(str::to_string);
+    launch_config.cli_path = cli_ops::resolve_cli_path(search_path).ok();
+    locked(&state.notes).remove(workspace_id);
     let (child, port) = match beamtalk_desktop_broker::spawn::launch_front(&launch_config) {
         Ok(result) => result,
         Err(err) => {
@@ -225,7 +239,12 @@ fn attach_and_open_window(
     tracing::info!(workspace_id, ?final_state, "readiness wait finished");
 
     match final_state {
-        ReadinessState::Ready(_version) => {
+        ReadinessState::Ready(version) => {
+            if let Some(note) =
+                ide_release::mismatch_note(&launcher, &version.runtime_version, workspace_id)
+            {
+                locked(&state.notes).insert(workspace_id.to_string(), note);
+            }
             // BT-3045: the front has now actually distributed
             // (`ensure_distributed/0` runs lazily on the first `/readiness`
             // call, which just resolved above), so a real epmd-resolved
@@ -265,21 +284,20 @@ fn attach_and_open_window(
             tracing::error!(workspace_id, ?reason, "readiness failed");
             kill_and_untrack(state, workspace_id, port);
             return Err(match &reason {
-                readiness::FailureReason::ProtocolMismatch { .. } => format!(
-                    "workspace '{workspace_id}' was refused: {}",
-                    reason.describe()
+                readiness::FailureReason::ProtocolMismatch { .. }
+                | readiness::FailureReason::WorkspaceTooOld => format!(
+                    "Refused: {}. Or use {}.",
+                    reason.describe(),
+                    ide_release::own_ide(workspace_id)
                 ),
-                _ => format!(
-                    "workspace '{workspace_id}' is unreachable: {}",
-                    reason.describe()
-                ),
+                _ => format!("Unreachable: {}", reason.describe()),
             });
         }
         ReadinessState::TimedOut(timed_out_stage) => {
             tracing::error!(workspace_id, ?timed_out_stage, "readiness timed out");
             kill_and_untrack(state, workspace_id, port);
             return Err(format!(
-                "timed out waiting for workspace '{workspace_id}' ({timed_out_stage:?})"
+                "Timed out waiting for the workspace ({timed_out_stage:?})"
             ));
         }
         // `wait_ready` only ever returns one of the three arms above — but
@@ -318,9 +336,16 @@ fn attach_and_open_window(
         let app_for_close = app.clone();
         let workspace_id_for_close = workspace_id.to_string();
         window.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                let state = app_for_close.state::<AppState>();
-                let _ = detach_internal(&app_for_close, &state, &workspace_id_for_close);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let app = app_for_close.clone();
+                let id = workspace_id_for_close.clone();
+                std::thread::spawn(move || {
+                    let state = app.state::<AppState>();
+                    if may_close(&app, &state, &id, std::slice::from_ref(&id)) {
+                        let _ = detach_internal(&app, &state, &id);
+                    }
+                });
             }
         });
     }
@@ -472,7 +497,86 @@ pub fn detach(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    if !may_close(
+        &app,
+        &state,
+        &workspace_id,
+        std::slice::from_ref(&workspace_id),
+    ) {
+        return Ok(());
+    }
     detach_internal(&app, &state, &workspace_id)
+}
+
+/// Stands for the whole app where a workspace's id stands for its window; no
+/// id has a space.
+pub const QUIT: &str = "the app";
+
+/// Whether what `what` stands for (a workspace's window, or [`QUIT`]) may
+/// close, which ends the fronts of `workspace_ids`: asks the person if the
+/// coding agent is in the middle of a turn in one of them.
+///
+/// Waits for the answer, so never call it on the main thread, which shows the
+/// question. `false` also while the same question is already on the screen.
+fn may_close(app: &AppHandle, state: &AppState, what: &str, workspace_ids: &[String]) -> bool {
+    if !locked(&state.closing).insert(what.to_string()) {
+        return false;
+    }
+    let working: Vec<String> = workspace_ids
+        .iter()
+        .filter(|id| {
+            let port = locked(&state.attach).get(id).map(|front| front.port);
+            port.is_some_and(readiness::agent_working)
+        })
+        .map(|id| discovery::workspace_name(id))
+        .collect();
+    let may = working.is_empty() || ask_to_close(app, what, workspace_ids, &working);
+    locked(&state.closing).remove(what);
+    may
+}
+
+fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: &[String]) -> bool {
+    let (verb, window) = match workspace_ids {
+        [id] if what != QUIT => ("Close", app.get_webview_window(&window_label(id))),
+        _ => ("Quit", app.get_webview_window("picker")),
+    };
+    let mut question = app
+        .dialog()
+        .message(format!(
+            "The agent is still working in {}. Closing stops it; what it changed so far stays.",
+            working.join(" and ")
+        ))
+        .title("Stop the agent?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            verb.to_string(),
+            "Cancel".to_string(),
+        ));
+    if let Some(window) = window {
+        question = question.parent(&window);
+    }
+    question.blocking_show()
+}
+
+/// Quit, after asking if an agent is at work ([`may_close`]). Returns at once:
+/// for the main thread.
+pub fn ask_and_quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        quit_if_allowed(&app, &state);
+    });
+}
+
+fn quit_if_allowed(app: &AppHandle, state: &AppState) {
+    let ids: Vec<String> = locked(&state.attach)
+        .attached_ids()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if may_close(app, state, QUIT, &ids) {
+        quit_app(app, state);
+    }
 }
 
 /// Shared by the `detach` command, "quit" (detach-all), and a workspace
@@ -546,10 +650,11 @@ pub fn detach_internal<R: tauri::Runtime>(
 /// reaches a CLI subprocess invocation without having passed through
 /// `list_workspaces` first.
 #[tauri::command(async)]
-pub fn create_workspace(workspace_id: String) -> Result<(), String> {
+pub fn create_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
     beamtalk_desktop_shell::empty_state::validate_new_workspace_id(&workspace_id)?;
-    let cli_path = cli_ops::resolve_cli_path().map_err(|e| e.to_string())?;
-    cli_ops::create_workspace(&cli_path, &workspace_id).map_err(|e| e.to_string())
+    let path = state.search_path();
+    let cli_path = cli_ops::resolve_cli_path(path).map_err(|e| e.to_string())?;
+    cli_ops::create_workspace(&cli_path, &workspace_id, path).map_err(|e| e.to_string())
 }
 
 /// Tail of the launcher's rotating log under `~/.beamtalk/` (BT-3229), for
@@ -561,26 +666,20 @@ pub fn get_launcher_logs(limit: Option<usize>) -> Result<Vec<String>, String> {
     Ok(crate::logging::read_recent_logs(limit.unwrap_or(500)))
 }
 
-/// Quit: detach every tracked workspace (kills every front process, not
-/// just the picker), then exit the app. Thin wrapper around [`quit_app`] —
-/// see its doc comment for why the two are split.
+/// Quit: ask if an agent is at work, then [`quit_app`].
 #[tauri::command(async)]
 pub fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    quit_app(&app, &state);
+    quit_if_allowed(&app, &state);
     Ok(())
 }
 
 /// Shared body of "quit the app": detach every tracked workspace (killing
 /// every front process, not just the picker), flush logs, then exit.
 ///
-/// Split out from the `quit` command (rather than left inline there) so
-/// [`quit`] and the picker window's own `CloseRequested` handler
-/// (`main.rs`, BT-3252 — closing the picker is treated as equivalent to
-/// quitting the whole app, since it's the app's only always-present window
-/// and there is no tray icon or other affordance to bring it back once
-/// closed) can both run the exact same path without going through Tauri's
-/// IPC command dispatch, which `#[tauri::command]`-wrapped `quit` is not
-/// otherwise callable outside of.
+/// The Quit button, the menu's Quit and closing the picker all end here
+/// ([`quit_if_allowed`]). Closing the picker (BT-3252) counts as quitting,
+/// since it's the app's only always-present window and there is no tray icon or
+/// other affordance to bring it back once closed.
 pub fn quit_app<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     remember_windows(app);
     quit_cleanup(app, state);

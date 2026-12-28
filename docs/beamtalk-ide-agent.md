@@ -34,7 +34,8 @@ IDE's log then says so when it starts.
 - **Each step is one line.** Click it to see what came back.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent and forgets the
-  conversation.
+  conversation. In the desktop app closing the window stops the IDE, so
+  the app asks first if the agent is at work.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.
@@ -67,6 +68,34 @@ moment.
 A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
+## Model and effort
+
+Beside Ask and Auto the box says which model answers, and how hard it thinks. Click it to
+choose: *Opus*, *Sonnet* or *Haiku*, and an effort from *Low* to *Max*. *Default* is what
+your account uses. The change counts from your next message on, and the conversation goes
+on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.json`.
+
+- **Before the first answer the box names what you chose, afterwards the model that
+  answered**, as Claude Code reports it. The names follow Claude Code: *Opus* is the newest
+  Opus that your Claude Code knows, so keep it up to date.
+- **If your account can't use a model**, the panel says so and goes back to the one before.
+  That question was not answered: send it again.
+- **An effort that a model doesn't have** becomes the next lower one it has. Claude Code
+  doesn't report that, so the box still names what you chose.
+
+What *Default* stands for can be set in `ide.toml`, also as a full name that isn't in the
+list:
+
+```toml
+[agent]
+provider = "claude"
+model = "sonnet"
+effort = "high"
+```
+
+For one start there are `BT_IDE_AGENT_MODEL` and `BT_IDE_AGENT_EFFORT`. The settings you
+made for Claude Code in the terminal don't count here: the IDE doesn't read them.
+
 ## This is no wall
 
 The agent can't save with its tools, and it has no shell. That keeps it on the path you
@@ -86,14 +115,14 @@ everything you can: write and delete files, start programs, use the network. So:
 The agent reads files of your project without asking. A few stay closed to it, in every
 folder of the project and in both modes:
 
-- `.env` and its variants, such as `.env.local`. The examples `.env.example`,
+- `.env` and its variants, such as `.env.local` and `prod.env`, and `.envrc`. The examples `.env.example`,
   `.env.sample` and `.env.template` can be read;
 - private keys and certificates: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
   `id_ed25519` and the like;
 - files with sign-ins: `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`.
 
 The step then says *not allowed*. Close more of them in `ide.toml`, one pattern each as
-in a `.gitignore`, without commas and parentheses:
+in a `.gitignore`, without commas and parentheses, and the whole list on one line:
 
 ```toml
 [agent]

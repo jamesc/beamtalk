@@ -346,6 +346,17 @@ defmodule BtAttach.IdeConfigTest do
       assert IdeConfig.agent_deny_read(path) == ["secrets/**", "*.sqlite"]
       assert IdeConfig.agent_deny_read(write!(tmp, "[agent]\n")) == nil
     end
+
+    test "the model and the effort", %{tmp: tmp} do
+      on_exit(fn -> for n <- ~w(MODEL EFFORT), do: System.delete_env("BT_IDE_AGENT_#{n}") end)
+      path = write!(tmp, ~s([agent]\nmodel = "sonnet"\neffort = "low"\n))
+      assert {IdeConfig.agent_model(path), IdeConfig.agent_effort(path)} == {"sonnet", "low"}
+
+      System.put_env("BT_IDE_AGENT_MODEL", "claude-opus-9-1")
+      System.put_env("BT_IDE_AGENT_EFFORT", "max")
+      assert IdeConfig.agent_model(path) == "claude-opus-9-1"
+      assert IdeConfig.agent_effort(path) == "max"
+    end
   end
 
   describe "read_file/1 further error branches (BT-3311)" do

@@ -188,6 +188,9 @@ pub struct SpawnConfig {
     /// The `beamtalk` whose installation the front takes programs from; `None`
     /// leaves the front to find one ([`CLI_PATH_OVERRIDE_ENV`], then `PATH`).
     pub cli_path: Option<PathBuf>,
+    /// The front's `PATH`, on which it finds the coding agent and Erlang;
+    /// `None` leaves it this process's own.
+    pub path: Option<String>,
 }
 
 impl SpawnConfig {
@@ -203,6 +206,7 @@ impl SpawnConfig {
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
             cli_path: None,
+            path: None,
         }
     }
 }
@@ -264,6 +268,9 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
     ];
     if let Some(cli) = &config.cli_path {
         env.push((CLI_PATH_OVERRIDE_ENV.to_string(), cli.display().to_string()));
+    }
+    if let Some(path) = &config.path {
+        env.push(("PATH".to_string(), path.clone()));
     }
     env
 }
@@ -876,6 +883,8 @@ pub struct LaunchConfig {
     pub ide_toml_path: PathBuf,
     /// See [`SpawnConfig::cli_path`].
     pub cli_path: Option<PathBuf>,
+    /// See [`SpawnConfig::path`].
+    pub path: Option<String>,
     /// Upper bound on waiting for a still-running front to report its bound
     /// port — see [`crate::port::wait_for_reported_port`].
     pub port_report_timeout: Duration,
@@ -893,6 +902,7 @@ impl LaunchConfig {
             bind_ip: "127.0.0.1".to_string(),
             ide_toml_path: default_ide_config_path(),
             cli_path: None,
+            path: None,
             port_report_timeout: port::DEFAULT_PORT_REPORT_TIMEOUT,
         }
     }
@@ -927,6 +937,7 @@ pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
         bind_ip: config.bind_ip.clone(),
         ide_toml_path: config.ide_toml_path.clone(),
         cli_path: config.cli_path.clone(),
+        path: config.path.clone(),
     };
     let mut front = spawn_front(&spawn_config)?;
     let port_file = front.port_file().to_path_buf();
@@ -1171,6 +1182,18 @@ mod tests {
             "BEAMTALK_CLI_PATH".to_string(),
             "/opt/bt/bin/beamtalk".to_string()
         )));
+    }
+
+    #[test]
+    fn build_env_passes_on_a_path_only_if_there_is_one() {
+        let mut config = SpawnConfig::new(PathBuf::from("/bin/true"), "abc123");
+        let path = |config: &SpawnConfig| {
+            let env = build_env(config, Path::new("front.port"));
+            env.into_iter().find(|(name, _)| name == "PATH")
+        };
+        assert_eq!(path(&config), None);
+        config.path = Some("/a:/b".to_string());
+        assert_eq!(path(&config).unwrap().1, "/a:/b");
     }
 
     #[test]
