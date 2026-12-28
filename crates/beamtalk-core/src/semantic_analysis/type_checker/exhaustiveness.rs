@@ -853,10 +853,7 @@ impl TypeChecker {
         // always matches too, so it counts the same. A *guarded* catch-all
         // (`_ when: [cond] -> ...`) does NOT guarantee coverage of the
         // remaining cases.
-        if arms.iter().any(|arm| {
-            arm.guard.is_none()
-                && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-        }) {
+        if arms.iter().any(MatchArm::matches_every_value) {
             return None;
         }
 

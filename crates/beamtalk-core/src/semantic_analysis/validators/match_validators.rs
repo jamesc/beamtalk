@@ -109,9 +109,7 @@ pub(crate) fn sealed_type_all_constructors(class: &str) -> Option<&'static [&'st
 /// body`) is conditional and does NOT guarantee coverage of the remaining
 /// cases. Shared by every exhaustiveness check (pattern- and type-based).
 pub(crate) fn has_unguarded_catch_all(arms: &[MatchArm]) -> bool {
-    arms.iter().any(|arm| {
-        arm.guard.is_none() && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-    })
+    arms.iter().any(MatchArm::matches_every_value)
 }
 
 /// How far a sealed-constructor arm (`Result ok: <sub-pattern>`) covers its

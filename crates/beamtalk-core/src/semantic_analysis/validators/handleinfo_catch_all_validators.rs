@@ -41,7 +41,7 @@
 //! `@expect all` still acknowledges it where a fixture triggers it on
 //! purpose.
 
-use crate::ast::{Expression, MatchArm, MethodDefinition, Module, Pattern};
+use crate::ast::{Expression, MatchArm, MethodDefinition, Module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use crate::unparse::unparse_expression;
@@ -89,16 +89,10 @@ fn check_method_body(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic
         else {
             continue;
         };
-        if !arms.iter().any(is_catch_all_arm) {
+        if !arms.iter().any(MatchArm::matches_every_value) {
             diagnostics.push(build_diagnostic(value, *span));
         }
     }
-}
-
-/// An arm that matches every value: unguarded, with a wildcard or a bare
-/// variable pattern.
-fn is_catch_all_arm(arm: &MatchArm) -> bool {
-    arm.guard.is_none() && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
 }
 
 /// Unwraps any number of `Parenthesized` wrappers, `^` returns and

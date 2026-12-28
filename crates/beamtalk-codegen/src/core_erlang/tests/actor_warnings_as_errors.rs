@@ -272,3 +272,52 @@ fn a_known_string_receiver_raises_no_erlc_warning() {
     }
     assert!(known > 0, "no statement has a receiver that erlc knows");
 }
+
+/// BT-7330: a `match:` with an arm that matches every value has no closing clause,
+/// so erlc reports none that cannot match where it knows the value.
+#[test]
+fn a_match_with_a_catch_all_arm_raises_no_erlc_warning() {
+    let subject = "\"n: {(self.k := self.k + 1)}\"";
+    let arms = [
+        "s :: String -> 1; _ -> 2",
+        "s :: Binary -> 1; _ -> 2",
+        "s :: String -> 1; other -> other",
+        "s :: Integer -> 1; #a -> 2; _ -> 3",
+        "#[a] -> a; _ -> 2",
+        "s :: String when: [s > \"o\"] -> 1; _ -> 2",
+        "other -> other; s :: String -> 2",
+    ];
+    for (i, arms) in arms.iter().enumerate() {
+        let src = format!(
+            "Actor subclass: Looper\n  state: k :: Integer = 0\n  run => {subject} match: [{arms}]\n"
+        );
+        let module = format!("bt7330_match_{i}");
+        let code = core_of(&src, &module);
+        assert!(
+            !code.contains("raise_pattern_mismatch"),
+            "`{arms}` always finds an arm:\n{code}"
+        );
+        if let Some(w) = warnings_of(&src, &module) {
+            assert!(w.trim().is_empty(), "erlc warned on `{arms}`:\n{w}");
+        }
+    }
+}
+
+/// BT-7330: only `_` or a variable without a guard matches every value. A guarded
+/// one can fail, and which values a class covers can change in a running system.
+#[test]
+fn a_match_without_a_certain_catch_all_keeps_the_closing_clause() {
+    for arms in [
+        "s :: String -> 1; _ when: [x > 1] -> 2",
+        "s :: String -> 1; other when: [other > 1] -> 2",
+        "s :: String -> 1; s :: Object -> 2",
+        "s :: Integer -> 1; s :: Number -> 2",
+    ] {
+        let src = format!("Object subclass: Looper\n  run: x => x match: [{arms}]\n");
+        let code = core_of(&src, "bt7330_kept");
+        assert!(
+            code.contains("raise_pattern_mismatch"),
+            "`{arms}` can miss:\n{code}"
+        );
+    }
+}
