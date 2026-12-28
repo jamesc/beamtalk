@@ -396,8 +396,9 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
-  def handle_event("panel", %{"side" => side}, socket) when side in ["workspace", "agent"],
-    do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
+  def handle_event("panel", %{"side" => side}, socket)
+      when side == "workspace" or (side == "agent" and socket.assigns.agent != nil),
+      do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
 
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}

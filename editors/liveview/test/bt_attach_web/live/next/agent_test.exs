@@ -80,6 +80,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       publish(view, entries: [%{id: 1, kind: :text, text: "Secret"}])
       refute render(view) =~ "Secret"
       render_click(view, "agent_ask", %{"prompt" => "hi"})
+      render_click(view, "panel", %{"side" => "agent"})
       refute_receive {:asked, _}, 50
     end
 
