@@ -18,7 +18,7 @@
 //!
 //! The scan needs what every project and dependency source declares
 //! ([`crate::file_declarations`]), so the verdict is
-//! memoized per root on the files' `(mtime, length)` fingerprints; a
+//! memoized per root on the files' stamps; a
 //! `project_batch` token (REPL `load_project`) lets later requests of the same
 //! batch skip even the re-stat, as the compiler port's project scope does.
 
@@ -536,6 +536,24 @@ mod tests {
                 "{file}"
             );
         }
+    }
+
+    /// The unsaved text of an editor decides where an error is shown, not what the file declares.
+    #[test]
+    fn an_unsaved_buffer_does_not_change_what_the_file_declares() {
+        let (_temp, root) = temp_root();
+        package(&root, "json", &[], &[("parser.bt", PARSER)], &[]);
+        let app = package(&root, "app", &["json"], &[("a.bt", PARSER)], &[]);
+        let file = app.join("src/a.bt");
+        let shown = |text: &str| {
+            let tokens = beamtalk_core::source_analysis::lex_with_eof(text);
+            let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+            diagnostics_for_file(&app, &file, &module, None).len()
+        };
+        assert_eq!(shown("Object subclass: Renamed\n"), 0);
+        let on_disk = file_declarations::of_file(&file).expect("readable");
+        assert_eq!(on_disk.classes, ["Parser"]);
+        assert_eq!(shown(PARSER), 1);
     }
 
     /// BT-5800 point 2: a `test/` class counts too.

@@ -41,7 +41,7 @@
 //!   (BT-4394).
 //!
 //! The alias scan and the registry are memoized per project root (exact
-//! path→(mtime, length) fingerprints, so any source, stub, manifest or cache
+//! path→stamp fingerprints, so any source, stub, manifest or cache
 //! change re-resolves — including a same-mtime edit that changes the size,
 //! BT-4365). A `compile` request carrying a `project_batch` token — one
 //! per workspace `load_project` — verifies those fingerprints only on the
@@ -369,7 +369,7 @@ impl RequestScope {
     }
 }
 
-/// Memoized per-root scope. Fingerprints are exact path→(mtime, length)
+/// Memoized per-root scope. Fingerprints are exact path→stamp
 /// maps, so any added/removed/modified file re-resolves on the next verified
 /// compile.
 struct CachedProject {
@@ -390,15 +390,8 @@ struct CachedProject {
 /// a rescan.
 const MAX_CACHED_PROJECTS: usize = 64;
 
-/// One file's memo key: its path plus `(mtime, length)`, or `None` when the
-/// file is missing or unstatable.
-///
-/// The length is free (the same `metadata()` call returns it) and catches an
-/// edit that keeps the mtime — two writes within one coarse filesystem tick
-/// (NTFS stamps from a ~15.6 ms clock), or `cp -p`/`rsync -t` — as long as
-/// the size changes (BT-4365). A same-size, same-mtime edit is the accepted
-/// residual: hashing contents would read every source on every verified
-/// compile, which is the cost this memo exists to avoid.
+/// One file's memo key: its path plus its [`Stamp`], or `None` when the file is missing or
+/// unstatable.
 pub(crate) type Fingerprint = (PathBuf, Option<Stamp>);
 
 /// Fingerprint of a single file (a missing file fingerprints as absent, so
@@ -598,7 +591,7 @@ impl Declarations {
     }
 }
 
-/// Exact path→(mtime, length) fingerprint of a file set (sorted, so
+/// Exact path→stamp fingerprint of a file set (sorted, so
 /// comparison is a single `==`). Any add/remove/modify changes it.
 /// Unstatable files are carried as `None` rather than dropped, so a file
 /// flipping between readable and unreadable still re-resolves.
@@ -612,7 +605,7 @@ pub(crate) fn fingerprint(files: &[Utf8PathBuf]) -> Vec<Fingerprint> {
 }
 
 /// Fingerprint of a directory's immediate entries: paths plus
-/// `(mtime, length)`, with an unstatable entry carried as `None` (see
+/// stamps, with an unstatable entry carried as `None` (see
 /// [`fingerprint`]).
 fn dir_file_fingerprint(dir: &Path) -> Vec<Fingerprint> {
     let Ok(entries) = std::fs::read_dir(dir) else {
