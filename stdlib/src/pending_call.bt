@@ -102,7 +102,8 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   ///
   /// `Result ok:` holds the value. `Result error:` holds the exception an ordinary
   /// send would have raised: the receiver's own error, `does_not_understand`,
-  /// `actor_dead`, `no_such_process` or `node_down`.
+  /// `actor_dead`, `no_such_process` or `node_down`. The last three are
+  /// `ConcurrencyError`s: the receiver is gone.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -124,7 +125,7 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
 
   /// The `timeout` error an ordinary send to this receiver would raise now, for the
   /// message of a call that took too long. If a failed migration has suspended the
-  /// receiver, its `hint` says so.
+  /// receiver, its `hint` says so. It is a `ConcurrencyError`.
   ///
   /// Asks the receiver's node for 200 ms at most. Does not cancel the call.
   ///

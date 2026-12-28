@@ -203,6 +203,8 @@ c getValue           // => ERROR: actor_dead
 - **To have it restarted**, make it a child of a supervisor: list the class in a
   supervisor's `childSpecs` and start the tree with `supervise` (see
   [OTP Supervisors](17-otp-supervisors.md)).
+- **To carry on without it**, catch `ConcurrencyError` around the send, not `Error`
+  (see [Error Handling](12-error-handling.md#when-the-other-actor-may-be-gone)).
 - **To be told when it stops**, use `c monitor`, or `Counter spawnMonitored`.
   The `DOWN` message reaches the `handleInfo:` of the actor or server that
   created the monitor.

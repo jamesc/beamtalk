@@ -94,4 +94,33 @@ defmodule BtAttach.Agent.RuntimeTest do
                       {:error, {:not_installed, "Install Beamtalk."}}
            end) =~ "The agent can't start (not_installed)"
   end
+
+  @tag :tmp_dir
+  test "a start that failed halfway leaves no program behind that a later one would keep",
+       %{server: server, tmp_dir: dir} do
+    assert {:ok, %{exec: exec} = installation} = Runtime.ensure_started(server)
+    assert System.get_env("BEAMTALK_EXEC_PORT_BIN") == exec
+
+    # The old installation, with a package that can't be loaded.
+    File.write!(Path.join(dir, "bt@agents@broken.beam"), "no beam")
+    {:ok, files} = BtAttach.Agent.Files.find()
+
+    opts = [
+      name: :halfway_runtime,
+      find: fn -> {:ok, %{installation | exec: "/old/beamtalk-exec"}} end,
+      files: fn -> {:ok, %{files | agents: dir}} end
+    ]
+
+    halfway = start_supervised!({Runtime, opts}, id: :halfway)
+
+    capture_log(fn ->
+      assert {:error, {:start_failed, _}} = Runtime.ensure_started(halfway)
+    end)
+
+    assert System.get_env("BEAMTALK_EXEC_PORT_BIN") == "/old/beamtalk-exec"
+
+    next = [name: :next_runtime, find: fn -> {:ok, installation} end]
+    assert {:ok, _} = Runtime.ensure_started(start_supervised!({Runtime, next}, id: :next))
+    assert System.get_env("BEAMTALK_EXEC_PORT_BIN") == exec
+  end
 end

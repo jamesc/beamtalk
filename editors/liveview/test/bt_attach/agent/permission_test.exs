@@ -24,7 +24,9 @@ defmodule BtAttach.Agent.PermissionTest do
   test "its own tools ask only for what is outside the project, and others do not exist" do
     for mode <- [:ask, :auto],
         tool <- ["Read", "Grep", "Glob", "Bash", "mcp__mail__send", "mcp__beamtalk", nil] do
-      assert {:deny, _} = decide(tool, mode, [:code])
+      assert {:deny, reason} = decide(tool, mode, [:code])
+      # The step then says "not allowed", as after the person's no.
+      assert Permission.refused?(reason)
     end
   end
 

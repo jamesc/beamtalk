@@ -1,0 +1,133 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7308: ConcurrencyError, "the actor is gone or didn't answer".
+//
+// Fixtures: stdlib/test/fixtures/pending_call_server.bt
+//           stdlib/test/fixtures/pending_call_worker.bt
+//
+// Other nodes: beamtalk_dist_failure_class_tests.erl and
+// beamtalk_dist_pending_call_tests.erl.
+
+TestCase subclass: ConcurrencyErrorTest
+
+  // The kind of what `block` raises, if ConcurrencyError catches it.
+  kindFrom: block => block on: ConcurrencyError do: [:e | e kind]
+
+  // Which of the two handlers gets the error of `block`.
+  handlerFor: block =>
+    [block on: ConcurrencyError do: [:_ | #concurrency]] on: Error do: [:_ | #error]
+
+  // The error of `sel` sent to `actor` as a pending call.
+  pendingErrorOf: sel to: actor =>
+    server := PendingCallServer spawn
+    server ask: #it send: sel to: actor
+    Wait until: [server count =/= 0]
+    error := (server answer: #it) error
+    server stop
+    error
+
+  // === What it catches ===
+  testDeadActor =>
+    worker := PendingCallWorker spawn
+    worker stop
+    self assert: (self kindFrom: [worker value]) equals: #actor_dead
+
+  testActorKilledBeforeItAnswers =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    worker kill
+    Wait until: [server count =/= 0]
+    error := (server answer: #it) error
+    self assert: error kind equals: #actor_dead
+    self assert: (error isKindOf: ConcurrencyError)
+
+  testNameNobodyHolds =>
+    worker := (PendingCallWorker spawnAs: #concurrencyErrorGone) unwrap
+    named := (PendingCallWorker named: #concurrencyErrorGone) unwrap
+    worker stop
+    self assert: (self kindFrom: [named value]) equals: #no_such_process
+
+  testNameNotRegistered =>
+    self
+      assert: (self kindFrom: [(PendingCallWorker named: #concurrencyErrorNever) unwrap])
+      equals: #name_not_registered
+
+  testNoAnswerInTime =>
+    worker := PendingCallWorker spawn
+    self
+      assert: (self kindFrom: [(worker withTimeout: 20) park])
+      equals: #timeout
+    self
+      assert: (self kindFrom: [worker perform: #park withArguments: #() timeout: 20])
+      equals: #timeout
+    worker kill
+
+  testNodeThatIsDown =>
+    self
+      assert: (self kindFrom: [(Node named: #'bt7308_ghost@localhost') unwrap actors unwrap])
+      equals: #node_down
+
+  // === Pending calls ===
+  testPendingCallToADeadActor =>
+    worker := PendingCallWorker spawn
+    worker stop
+    self assert: (self pendingErrorOf: #value to: worker) class equals: ConcurrencyError
+
+  testPendingCallTimeoutError =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    self assert: (server call: #it) timeoutError class equals: ConcurrencyError
+    worker kill
+    server stop
+
+  testPendingCallUnknownMessage =>
+    error := self pendingErrorOf: #noSuchThing to: PendingCallWorker spawn
+    self assert: error kind equals: #does_not_understand
+    self deny: (error isKindOf: ConcurrencyError)
+
+  // === What it lets through ===
+  testMisspeltMessage =>
+    worker := PendingCallWorker spawn
+    self assert: (self handlerFor: [worker perform: #valeu]) equals: #error
+    self
+      should: [[worker perform: #valeu] on: ConcurrencyError do: [:_ | nil]]
+      raise: #does_not_understand
+
+  testErrorOfTheReceiver =>
+    worker := PendingCallWorker spawn
+    self assert: (self handlerFor: [worker fail]) equals: #error
+
+  testTimeoutsThatAreNotAboutAnActor =>
+    self
+      assert: (self handlerFor: [(Parallel all: #([Timer sleep: 2000]) timeout: 20) first unwrap])
+      equals: #error
+
+  // === The receiver's own error about a third actor ===
+  testErrorPassesThroughAnActor =>
+    gone := PendingCallServer spawn
+    gone stop
+    asker := PendingCallWorker spawn
+    self assert: (self kindFrom: [asker ask: gone]) equals: #actor_dead
+    self assert: asker isAlive
+
+  // === Compatibility ===
+  testStillARuntimeErrorAndAnError =>
+    worker := PendingCallWorker spawn
+    worker stop
+    self assert: ([worker value] on: RuntimeError do: [:e | e kind]) equals: #actor_dead
+    self assert: ([worker value] on: Error do: [:e | e kind]) equals: #actor_dead
+    self assert: ConcurrencyError superclass equals: RuntimeError
+
+  testTimeoutDetailsShowNoMark =>
+    worker := PendingCallWorker spawn
+    details := [(worker withTimeout: 20) park] on: ConcurrencyError do: [:e | e details]
+    self assert: details equals: #{}
+    worker kill
+
+  testSignalledByHand =>
+    self
+      assert: ([ConcurrencyError signal: "gone"] on: RuntimeError do: [:e | e message])
+      equals: "gone"

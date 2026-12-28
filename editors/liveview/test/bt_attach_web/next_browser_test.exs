@@ -208,4 +208,111 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".title .good", text: "1 test passed.")
     |> refute_has(".trouble")
   end
+
+  describe "the agent" do
+    @describetag :tmp_dir
+
+    # Only `claude` is a stand-in; it is told by the question what to do.
+    setup %{tmp_dir: dir} do
+      BtAttach.AgentSetup.files!()
+      claude = Path.join(dir, "claude")
+      File.cp!(Path.expand("../support/agent/claude", __DIR__), claude)
+
+      start_supervised!({BtAttach.Agent.Runtime, find: &BtAttach.AgentSetup.find/0})
+      start_supervised!({BtAttach.Agent.Conversation, claude: fn -> {:ok, claude} end})
+      Application.put_env(:bt_attach, :agent, "claude")
+      on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
+    end
+
+    # The box is shown once the server has answered. Text typed before that goes nowhere.
+    defp to_agent(conn) do
+      conn
+      |> click(".work-bar .seg button", "Agent")
+      |> assert_has(".work-bar .seg button.on", text: "Agent")
+    end
+
+    # The first question starts the runtime, the agent and `beamtalk-mcp`. When nothing
+    # comes of it, a missing element doesn't say why.
+    defp is_asked(conn, code) do
+      conn
+      |> assert_has(".said.question")
+      |> assert_has(".may .bt-code", text: code, timeout: 40_000)
+    rescue
+      error ->
+        evaluate(
+          conn,
+          """
+          JSON.stringify({
+            panel: document.querySelector('.work')?.innerText,
+            box: document.getElementById('agent-in')?.value,
+            focus: document.activeElement?.outerHTML.slice(0, 200),
+            touch: matchMedia('(pointer: coarse)').matches,
+            connected: document.querySelector('.phx-connected') != null,
+          })
+          """,
+          &send(self(), {:page, &1})
+        )
+
+        assert_received {:page, page}
+        %{worker: worker} = :sys.get_state(BtAttach.Agent.Conversation)
+        at = with {pid, _, _} <- worker, do: Process.info(pid, :current_stacktrace)
+        snapshot = BtAttach.Agent.Conversation.snapshot()
+        flunk("#{Exception.message(error)}\n#{page}\n#{inspect(snapshot)}\n#{inspect(at)}")
+    end
+
+    test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      # Another place, and another visit: the question is still there.
+      |> visit("/next/changes")
+      |> assert_has(".phx-connected .may .bt-code", text: "6 * 7")
+      # A click right after it came would count for the question before it.
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+      |> assert_has("#agent-send")
+      |> click(".said.step summary")
+      |> assert_has(".said.step .given", text: "42")
+    end
+
+    # A line's indent is the agent's to choose. It must not move code out of sight while the
+    # question can be allowed.
+    test "shows all the code it asks about, however far it is indented", %{conn: conn} do
+      code = "x := 1.\n" <> String.duplicate(" ", 200) <> "Hidden run"
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> to_agent()
+      |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("x := 1.")
+      |> evaluate(
+        """
+        (() => {
+          const line = [...document.querySelectorAll('.may .ln')].at(-1)
+          const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()
+          const range = document.createRange()
+          range.setStart(text, text.data.indexOf('Hidden'))
+          range.setEnd(text, text.data.length)
+          const code = range.getBoundingClientRect()
+          const box = document.querySelector('.may').getBoundingClientRect()
+          const allow = document.querySelector('.may button').getBoundingClientRect()
+          const scrolls = [...document.querySelectorAll('.may *')].some((element) =>
+            ['auto', 'scroll'].includes(getComputedStyle(element).overflowY))
+          return code.width > 0 && code.left >= box.left && code.right <= box.right &&
+            code.bottom <= allow.top && !scrolls
+        })()
+        """,
+        fn seen -> assert seen end
+      )
+      |> click("#agent-stop")
+    end
+  end
 end

@@ -354,6 +354,4 @@ from_migration_text(true) ->
 
 -spec explained(atom(), atom(), iodata(), map()) -> #beamtalk_error{}.
 explained(Selector, Class, Hint, Details) ->
-    beamtalk_error:with_details(
-        beamtalk_error:timeout(Class, Selector, unicode:characters_to_binary(Hint)), Details
-    ).
+    beamtalk_error:timeout(Class, Selector, unicode:characters_to_binary(Hint), Details).

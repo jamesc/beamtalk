@@ -3837,13 +3837,31 @@ t_reload_method_definition_caller_author(Proj) ->
     end.
 
 t_reload_method_definition_no_source() ->
-    %% No class source recorded for this name → compile_error, empty binary.
+    %% A name that no class has → class_not_found, empty binary (BT-7298).
     MethodInfo = #{class_name => <<"NoSuchClassForReload9999">>, selector => <<"foo">>},
     State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_loader:reload_method_definition(
         MethodInfo, [<<"w">>], "foo => 1", State
     ),
-    ?assertMatch({error, {compile_error, _}, <<>>, [<<"w">>], _}, Result).
+    ?assertMatch(
+        {error, #beamtalk_error{kind = class_not_found}, <<>>, [<<"w">>], _}, Result
+    ),
+    %% A class that is there, without a recorded source → compile_error.
+    ok = beamtalk_test_class_row:insert(
+        'ReloadNoSource9999', lists, undefined, undefined, undefined
+    ),
+    try
+        ?assertMatch(
+            {error,
+                {compile_error, <<"Class source not available for ReloadNoSource9999", _/binary>>},
+                <<>>, [<<"w">>], _},
+            beamtalk_repl_loader:reload_method_definition(
+                MethodInfo#{class_name => <<"ReloadNoSource9999">>}, [<<"w">>], "foo => 1", State
+            )
+        )
+    after
+        ok = beamtalk_test_class_row:delete('ReloadNoSource9999')
+    end.
 
 t_reload_method_definition_compile_error(Proj) ->
     %% A class with recorded source, but a method body that fails to recompile,

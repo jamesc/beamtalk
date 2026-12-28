@@ -209,7 +209,7 @@ defmodule BtAttach.Agent.ConversationTest do
     for mode <- [:ask, :auto], tool <- ~w(Read Bash) do
       :ok = Conversation.set_mode(server, mode)
       entries = answer(server, "tool #{tool} {}").entries
-      assert %{state: :failed} = entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+      assert %{state: :refused} = entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
     end
   end
 

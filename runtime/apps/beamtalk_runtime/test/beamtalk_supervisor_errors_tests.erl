@@ -91,7 +91,10 @@ stop_timeout_test() ->
         ?HINT(<<"Supervisor did not stop within 50 ms; it keeps shutting down in the background">>),
         E#beamtalk_error.hint
     ),
-    ?assertEqual(#{timeout_ms => 50}, E#beamtalk_error.details).
+    %% The mark makes it a `ConcurrencyError` (BT-7308); `Exception>>details` hides it.
+    ?assertEqual(
+        #{timeout_ms => 50, ?BT_UNANSWERED_KEY => true}, E#beamtalk_error.details
+    ).
 
 check_stop_timeout_test() ->
     {error, E} = beamtalk_supervisor:check_stop_timeout('S', -1),

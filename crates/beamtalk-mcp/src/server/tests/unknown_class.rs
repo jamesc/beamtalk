@@ -35,10 +35,9 @@ fn hint(tool: &str) -> &'static str {
 }
 
 /// Whether `tool` can be asked about an unknown class together with `parameter`. The
-/// tracing tools refuse the unknown selector first, and a `flush` narrowed to a selector
-/// answers that nothing matched.
+/// tracing tools refuse the unknown selector first.
 fn combines(tool: &str, parameter: &str) -> bool {
-    !(parameter == "selector" && matches!(tool, "get_traces" | "export_traces" | "flush"))
+    !(parameter == "selector" && matches!(tool, "get_traces" | "export_traces"))
 }
 
 /// The calls of `tool` that name an unknown class: one with only what it requires, and
