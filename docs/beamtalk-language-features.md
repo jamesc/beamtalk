@@ -2884,7 +2884,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 
 ### Names a Variable Cannot Have
 
-`nil`, `true`, `false`, `self` and `super` have one meaning wherever they are read, so a variable of that name could never be read back. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322):
+`nil`, `true`, `false`, `self` and `super` have a fixed meaning. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322). A variable named `nil`, `true`, `false` or `super` could never be read back. One named `self` could, but only in part: `self name` would go to the variable, while `self.name` would still read a field of the method's receiver.
 
 ```beamtalk
 nil := 5
@@ -2893,7 +2893,7 @@ nil := 5
 // => ERROR: `true` cannot be the name of a block parameter
 ```
 
-A block parameter may be `self`: a method given to a [`ClassBuilder`](#programmatic-class-creation-classbuilder-adr-0038--adr-0084) as a block takes its receiver that way (`[:self | self name]`). A field may have any of the five names, because it is always read through its receiver (`self.nil`).
+A block parameter may be `self`: a method given to a [`ClassBuilder`](#programmatic-class-creation-classbuilder-adr-0038--adr-0084) as a block takes its receiver that way (`[:self | self name]`). In any other block, use another name, because of that same split. A field may have any of the five names, because it is always read through its receiver (`self.nil`).
 
 ### Local Variable Type Annotations
 

@@ -20,13 +20,16 @@
 //! names at compile time so the collision is impossible by construction.
 //!
 //! The same sites reject `nil`, `true`, `false`, `self` and `super`
-//! (BT-7322). Each has a fixed meaning wherever it is read, so a binding of
-//! that name is lost: `p: true => true` answers `true`, not the argument.
+//! (BT-7322, [`fixed_word_error`]): `p: true => true` answers `true`, not the
+//! argument. Two uses stay legal. A field may have any of these names, because
+//! it is read only as `self.nil`, never bare. A block parameter may be `self`,
+//! which is how a method given to a `ClassBuilder` as a block receives its
+//! receiver (`[:self | self name]`).
 
 use crate::ast::{Expression, Identifier, Module};
 use crate::ast_walker::walk_module;
 use crate::semantic_analysis::{extract_match_arm_bindings, extract_pattern_bindings};
-use crate::source_analysis::{Diagnostic, Span};
+use crate::source_analysis::{Diagnostic, Span, fixed_word_error};
 
 /// The reserved-namespace prefix. Codegen-internal state keys
 /// (`__local__<name>`, `__methods__`, `__class_mod__`) all begin with a double
@@ -44,27 +47,9 @@ fn is_reserved_internal_name(name: &str) -> bool {
     name.starts_with(RESERVED_PREFIX)
 }
 
-/// What the word `name` always stands for, if a binding of a `kind` can't take
-/// it as its name.
-///
-/// A field may have any of these names: it is read only as `self.nil`, never
-/// bare. A block parameter may be `self`, which is how a method given to a
-/// `ClassBuilder` as a block receives its receiver (`[:self | self name]`).
-fn fixed_meaning(name: &str, kind: &str) -> Option<&'static str> {
-    match name {
-        _ if kind == "field" => None,
-        "nil" => Some("the absent value"),
-        "true" | "false" => Some("the Boolean"),
-        "self" if kind == "block parameter" => None,
-        "self" => Some("the receiver of the method"),
-        "super" => Some("the inherited behaviour of the receiver"),
-        _ => None,
-    }
-}
-
 /// Reject user-chosen names that collide with the compiler's reserved
 /// internal state-key namespace (the `__` prefix), or that are a word with a
-/// fixed meaning ([`fixed_meaning`]).
+/// fixed meaning ([`fixed_word_error`]).
 ///
 /// Covers every site where a user names a binding: instance fields, method
 /// parameters (protocol signatures included), block parameters, local `:=`
@@ -108,8 +93,8 @@ pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut V
     }
 
     // Block parameters, local `:=` assignment targets and `match:` arm
-    // bindings, everywhere a body
-    // appears (module-level expressions, class methods, standalone methods).
+    // bindings, everywhere a body appears (module-level expressions, class
+    // methods, standalone methods).
     walk_module(module, &mut |expr| match expr {
         Expression::Block(block) => {
             for param in &block.parameters {
@@ -151,13 +136,9 @@ fn check_declared_name(id: &Identifier, kind: &str, diagnostics: &mut Vec<Diagno
 
 /// Emits a diagnostic if `name` is reserved, anchored at `span`.
 fn check_raw_name(name: &str, span: Span, kind: &str, diagnostics: &mut Vec<Diagnostic>) {
-    if let Some(meaning) = fixed_meaning(name, kind) {
-        diagnostics.push(
-            Diagnostic::error(format!("`{name}` cannot be the name of a {kind}"), span)
-                .with_hint(format!(
-                    "`{name}` always means {meaning}, so the {kind} could not be read. Use another name"
-                )),
-        );
+    let allowed = kind == "field" || (kind == "block parameter" && name == "self");
+    if !allowed {
+        diagnostics.extend(fixed_word_error(name, kind, span));
     }
     if is_reserved_internal_name(name) {
         // The hazard depends on where the name appears. Fields land as keys
@@ -324,7 +305,7 @@ mod tests {
                 "block parameter",
             );
         }
-        // `super := 1` is refused by the parser.
+        // The parser refuses `super := 1`, with the same message.
         for word in ["nil", "true", "false", "self"] {
             assert_fixed_word(&format!("{word} := 1"), word, "local variable");
             assert_fixed_word(&format!("{word} :: Integer := 1"), word, "local variable");
@@ -341,6 +322,54 @@ mod tests {
                     "pattern variable",
                 );
             }
+        }
+    }
+
+    /// The error is the only diagnostic: no "unused" or "shadows" warning
+    /// about the same name beside it.
+    #[test]
+    fn a_fixed_word_is_reported_once() {
+        for (source, message) in [
+            (
+                "Object subclass: K\n  m: nil => 1\n",
+                "`nil` cannot be the name of a parameter",
+            ),
+            (
+                "Object subclass: K\n  m => [:true | 1] value: 2\n",
+                "`true` cannot be the name of a block parameter",
+            ),
+            (
+                "Object subclass: K\n  m: x => {super, b} := x. b\n",
+                "`super` cannot be the name of a local variable",
+            ),
+            (
+                "Protocol define: P\n  m => 1\n  n: false => 1\n",
+                "`false` cannot be the name of a parameter",
+            ),
+        ] {
+            let module = parse_bt(source);
+            let messages: Vec<String> = crate::semantic_analysis::analyse(&module)
+                .result
+                .diagnostics
+                .iter()
+                .map(|d| d.message.to_string())
+                .collect();
+            assert_eq!(messages, [message], "{source}");
+        }
+    }
+
+    /// Only `nil`, `true`, `false` and `super` are lost; a variable named
+    /// `self` could be read, so its hint gives another reason.
+    #[test]
+    fn hint_gives_the_reason_of_the_word() {
+        for (word, reason) in [
+            ("nil", "could never be read"),
+            ("true", "the Boolean true"),
+            ("self", "two different objects"),
+        ] {
+            let diagnostics = diagnostics_for(&format!("{word} := 1"));
+            let hint = diagnostics[0].hint.as_deref().expect("a hint");
+            assert!(hint.contains(reason), "{word}: {hint}");
         }
     }
 
