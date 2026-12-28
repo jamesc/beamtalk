@@ -54,6 +54,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
 | `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
 | `undo_module`          | string, or absent                                           | `"class-def"`-only: the class's module before it was redefined, for `revert:` |
+| `without_save`         | `true`, or absent                                           | ADR 0169: the edit was made on a connection without `save` access; autoflush waits while it is pending |
 | `cancelled_at`         | integer, or absent                                          | the `seq` the next entry was to get when this one was undone or dropped (`cancelled`) |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
@@ -108,6 +109,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     durable_pending/0,
     is_durable_pending/1,
     flushable_pending/0,
+    waiting_for_save/0,
     unflushable_pending/0,
     current_source/1,
     pending_new_class_source/1,
@@ -244,6 +246,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     source => binary() | undefined,
     prev_source => binary() | undefined,
     prev_absent => true | undefined,
+    without_save => true,
     %% A ref from `store_site_body/1`, not a body.
     undo_source_ref => binary() | undefined,
     undo_source_file => binary() | undefined,
@@ -304,7 +307,16 @@ interleave sequence numbers or partial writes.
 """.
 -spec append(append_input()) -> {ok, non_neg_integer()} | {error, #beamtalk_error{}}.
 append(Input) when is_map(Input) ->
-    record({append, Input}).
+    record({append, with_save_mark(Input)}).
+
+%% Whether the edit was made without `save` access (ADR 0169 Decision 4): read here, in the
+%% process that makes the edit, not in the server.
+-spec with_save_mark(append_input()) -> append_input().
+with_save_mark(Input) ->
+    case beamtalk_refactor_support:may_save() of
+        true -> Input;
+        false -> Input#{without_save => true}
+    end.
 
 -doc """
 Return all entries (including prior-epoch and orphan), oldest first.
@@ -377,6 +389,21 @@ flushable_pending() ->
         E#entry.flushable,
         E#entry.seq > maps:get(Key, Superseded, -1)
     ].
+
+-doc """
+The edits that autoflush waits for (ADR 0169 Decision 4): made on a connection without `save`
+access, and what a flush would write now. An edit that a newer one of the same target replaced
+is not among them, since a flush writes the newer one; nor is one that says what the file says.
+""".
+-spec waiting_for_save() -> [entry()].
+waiting_for_save() ->
+    Newest = maps:from_list(with_shadow_keys(flushable_pending())),
+    lists:keysort(#entry.seq, [
+        E
+     || E <- maps:values(Newest),
+        E#entry.without_save =:= true,
+        not beamtalk_workspace_changelog_views:is_clean(E)
+    ]).
 
 -doc """
 The durable entries that no flush can write: live edits of a class without a
@@ -523,7 +550,11 @@ retire cannot leave a `'new-class'` pending without a `'remove-class'`.
 -spec retire_new_class_or_append(binary(), append_input()) ->
     {ok, cancelled | {appended, non_neg_integer()}} | {error, #beamtalk_error{}}.
 retire_new_class_or_append(ClassNameBin, Input) when is_binary(ClassNameBin), is_map(Input) ->
-    gen_server:call(?MODULE, {retire_new_class_or_append, ClassNameBin, Input}, call_timeout()).
+    gen_server:call(
+        ?MODULE,
+        {retire_new_class_or_append, ClassNameBin, with_save_mark(Input)},
+        call_timeout()
+    ).
 
 -doc """
 Record the removal of a method that is not in its file. When the method was
@@ -536,7 +567,7 @@ removal itself is appended. One server call decides and acts, as in
 -spec retire_added_method_or_append(append_input()) ->
     {ok, cancelled} | {ok, {appended, non_neg_integer()}} | {error, term()}.
 retire_added_method_or_append(#{class := _, selector := _, side := _} = Input) ->
-    record({retire_added_method_or_append, Input}).
+    record({retire_added_method_or_append, with_save_mark(Input)}).
 
 %% Ask the server to record one change, answering a timeout as an error.
 -spec record(term()) -> term().
@@ -1966,6 +1997,7 @@ do_append(RawInput, State) ->
         source_ref = SourceRef,
         prev_source_ref = PrevSourceRef,
         prev_absent = maps:get(prev_absent, Input, undefined),
+        without_save = maps:get(without_save, Input, undefined),
         undo_source_ref = maps:get(undo_source_ref, Input, undefined),
         undo_source_file = maps:get(undo_source_file, Input, undefined),
         undo_module = maps:get(undo_module, Input, undefined),

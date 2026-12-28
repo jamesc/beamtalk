@@ -1521,6 +1521,12 @@ local_session_context() ->
 session_meta_with_author() ->
     case {beamtalk_refactor_support:session_author(), get(beamtalk_session_meta)} of
         {undefined, Meta} -> Meta;
+        %% ADR 0169: a request that may not save. The mark goes along next to the author.
+        {{no_save, undefined}, Meta} when is_map(Meta) -> Meta#{may_save => false};
+        {{no_save, undefined}, _NoMeta} -> #{may_save => false};
+        {{no_save, _}, #{kind := <<"mcp">>} = Meta} -> Meta#{may_save => false};
+        {{no_save, Author}, Meta} when is_map(Meta) -> Meta#{author => Author, may_save => false};
+        {{no_save, Author}, _NoMeta} -> #{author => Author, may_save => false};
         %% Its kind says already that it is an agent's (ADR 0169).
         {_Author, #{kind := <<"mcp">>} = Meta} -> Meta;
         {Author, Meta} when is_map(Meta) -> Meta#{author => Author};

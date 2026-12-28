@@ -256,7 +256,7 @@ fn rpc_scan_reads_arity_wrappers_and_skips_otp_and_definitions() {
 
 /// Sources whose Rust builds Beamtalk expressions for the workspace: the MCP,
 /// CLI and LSP crates, and `tool_expr.rs`, the builder (`precheck_method_expr`)
-/// that the MCP server and the LSP share.
+/// that the LSP uses.
 const TEMPLATE_SOURCES: [&str; 4] = [
     "crates/beamtalk-mcp/src",
     "crates/beamtalk-cli/src",

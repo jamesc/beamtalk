@@ -888,7 +888,9 @@ hand and retry `:flush`.
 
 For write-through editor semantics: `Workspace autoflush: true` flips a
 per-workspace setting so every successful durable patch flushes immediately.
-The setting persists across restarts.
+The setting persists across restarts. It waits while an edit from a connection
+without `save` access is pending (see
+[`autoflush`](beamtalk-language-features.md#autoflush)).
 
 #### Session Control
 

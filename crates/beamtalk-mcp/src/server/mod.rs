@@ -412,6 +412,7 @@ impl ServerHandler for BeamtalkMcp {
                  'show_codegen' to inspect generated Core Erlang (use class+selector for loaded classes), \
                  'list_packages' to see loaded packages with metadata, \
                  'package_classes' to list classes in a package, \
+                 'read_method' to read a method and its version (pass it to 'save_method' as 'base_version'), \
                  'save_method' / 'try_method' to durably or ephemerally patch a class method (ADR 0082), \
                  'remove_method' to remove a class method (ADR 0112), \
                  'save_class' to create a new class file pending flush, \

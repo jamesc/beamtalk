@@ -1046,6 +1046,10 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
     %% Every process the case starts inherits this group leader, which is how
     %% `after_case/2` knows them (BT-6930).
     Mark = beamtalk_property_cleanup:new_mark(),
+    Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
+    Case = beamtalk_refactor_support:keep_save_mark(fun() ->
+        evaluate(G, Check, Source0, Notify)
+    end),
     {Worker, Mon} = spawn_monitor(fun() ->
         true = group_leader(Mark, self()),
         %% The watcher starts before any user code, so there is no gap in which
@@ -1053,11 +1057,10 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
         %% its own deadline leaves no hung worker behind.
         Self = self(),
         _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Self) end),
-        Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
         %% The limit counts from here: on a busy machine the worker can wait
         %% longer than that for its first turn, and has then hung nowhere.
         Parent ! {Ref, started},
-        Parent ! {Ref, done, evaluate(G, Check, Source0, Notify)},
+        Parent ! {Ref, done, Case()},
         %% Wait to be killed rather than exit: a normal exit would not take the
         %% processes the case linked to the worker down with it.
         receive
