@@ -158,7 +158,7 @@ of it exists and no code of it is loaded.
 
 | | |
 |---|---|
-| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project |
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, refused outside the project by Claude Code itself, or by the front when Claude Code asks it. A read that Claude Code allows without asking never reaches the front |
 | Its settings | None of the person's or the project's: no hooks, no other MCP servers, no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
