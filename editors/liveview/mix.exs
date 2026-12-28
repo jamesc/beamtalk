@@ -245,7 +245,7 @@ defmodule BtAttach.MixProject do
 
   # `tailwind.install` can't download from GitHub on macOS: Erlang rejects the certificate
   # chain (`max_path_length_reached`). `esbuild.install` downloads in the same way. curl has
-  # no such limit. Without curl or a checksum the tasks still do it.
+  # no such limit. Without curl or a checksum, or if curl fails, the tasks still do it.
   defp fetch_programs(_args) do
     Mix.Task.run("loadpaths")
     curl = System.find_executable("curl")
@@ -256,14 +256,17 @@ defmodule BtAttach.MixProject do
       base = "https://github.com/tailwindlabs/tailwindcss/releases/download"
       version = apply(Tailwind, :configured_version, [])
       url = "#{base}/v#{version}/tailwindcss-#{target}"
-      fetch_program(curl, :tailwind, version, target, url, tailwind, & &1)
+      installed = apply(Tailwind, :bin_version, [])
+      fetch_program(curl, :tailwind, installed, version, target, url, tailwind, & &1)
 
       esbuild = apply(Esbuild, :bin_path, [])
       target = esbuild |> Path.basename() |> String.replace_prefix("esbuild-", "")
       version = apply(Esbuild, :configured_version, [])
       url = "https://registry.npmjs.org/@esbuild/#{target}/-/#{target}-#{version}.tgz"
 
-      fetch_program(curl, :esbuild, version, target, url, esbuild, fn archive ->
+      installed = apply(Esbuild, :bin_version, [])
+
+      fetch_program(curl, :esbuild, installed, version, target, url, esbuild, fn archive ->
         member = ~c"package/bin/esbuild"
 
         {:ok, [{^member, program}]} =
@@ -274,32 +277,36 @@ defmodule BtAttach.MixProject do
     end
   end
 
-  defp fetch_program(curl, name, version, target, url, path, unpack) do
+  defp fetch_program(curl, name, installed, version, target, url, path, unpack) do
     {known, algorithm, sums} = programs()[name]
 
-    if version == known && sums[target] && not File.exists?(path) do
+    if version == known && sums[target] && installed != {:ok, version} do
       part = path <> ".part"
       File.mkdir_p!(Path.dirname(path))
       Mix.shell().info("Downloading #{url}")
 
       args =
-        ~w(-fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o) ++
+        ~w(-fsSL --retry 5 --retry-delay 2 --connect-timeout 20 -o) ++
           [part, url]
 
-      {_, status} = System.cmd(curl, args, into: IO.stream())
-      if status != 0, do: Mix.raise("Couldn't download #{url} (curl: #{status})")
-
-      content = File.read!(part)
-      got = Base.encode64(:crypto.hash(algorithm, content))
-
-      if got != sums[target] do
-        File.rm!(part)
-        Mix.raise("#{url} has the checksum #{got}, not #{sums[target]}")
+      case System.cmd(curl, args, into: IO.stream()) do
+        {_, 0} -> install_program(part, url, algorithm, sums[target], path, unpack)
+        {_, status} -> Mix.shell().error("curl couldn't download #{url} (#{status})")
       end
-
-      File.write!(part, unpack.(content))
-      File.chmod!(part, 0o755)
-      File.rename!(part, path)
     end
+  end
+
+  defp install_program(part, url, algorithm, sum, path, unpack) do
+    content = File.read!(part)
+    got = Base.encode64(:crypto.hash(algorithm, content))
+
+    if got != sum do
+      File.rm!(part)
+      Mix.raise("#{url} has the checksum #{got}, not #{sum}")
+    end
+
+    File.write!(part, unpack.(content))
+    File.chmod!(part, 0o755)
+    File.rename!(part, path)
   end
 end
