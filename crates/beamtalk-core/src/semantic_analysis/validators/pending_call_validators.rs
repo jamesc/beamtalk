@@ -77,8 +77,9 @@ impl Unseen {
     }
 }
 
-/// Why an instance of `class_name` never sees a plain message; `None` when it does or
-/// a subclass of an abstract class may, or when the class is not an actor.
+/// Why an instance of `class_name` never sees a plain message; `None` when it does,
+/// when an instance of a subclass may (a known one has a `handleInfo:`, or the class
+/// is abstract), or when the class is not an actor.
 pub(super) fn sees_no_raw_message(
     class_name: &str,
     module: &Module,
@@ -90,16 +91,24 @@ pub(super) fn sees_no_raw_message(
     if !hierarchy.is_server_subclass(class_name) {
         return Some(Unseen::NotAServer);
     }
-    // The hierarchy does not hold this file's standalone definitions.
-    let own_handler = hierarchy
-        .find_method(class_name, HANDLE_INFO_SELECTOR)
-        .is_some_and(|method| method.defined_in != SERVER_CLASS)
-        || module.method_definitions.iter().any(|def| {
-            !def.is_class_method
-                && def.method.selector.name() == HANDLE_INFO_SELECTOR
-                && hierarchy.is_subclass_of(class_name, def.class_name.name.as_str())
-        });
-    (!own_handler && !hierarchy.is_abstract(class_name)).then_some(Unseen::NoHandler)
+    let has_handler = |name: &str| {
+        // The hierarchy does not hold this file's standalone definitions.
+        hierarchy
+            .find_method(name, HANDLE_INFO_SELECTOR)
+            .is_some_and(|method| method.defined_in != SERVER_CLASS)
+            || module.method_definitions.iter().any(|def| {
+                !def.is_class_method
+                    && def.method.selector.name() == HANDLE_INFO_SELECTOR
+                    && hierarchy.is_subclass_of(name, def.class_name.name.as_str())
+            })
+    };
+    let may_see_it = hierarchy.is_abstract(class_name)
+        || has_handler(class_name)
+        || hierarchy
+            .all_subclasses(class_name)
+            .iter()
+            .any(|subclass| has_handler(subclass));
+    (!may_see_it).then_some(Unseen::NoHandler)
 }
 
 fn check_method_body(
@@ -223,6 +232,18 @@ mod tests {
     fn inherited_handle_info_is_silent() {
         let src = format!("Server subclass: Base\n{HANDLER}\nBase subclass: Asker\n{ASK}");
         assert!(findings(&src).is_empty());
+    }
+
+    #[test]
+    fn server_with_a_subclass_that_has_a_handler_is_silent() {
+        let base = format!("Server subclass: Asker\n{ASK}\n");
+        for heir in [
+            format!("Asker subclass: Heir\n{HANDLER}"),
+            "Asker subclass: Heir\n\nHeir >> handleInfo: msg => nil".to_string(),
+        ] {
+            assert!(findings(&format!("{base}{heir}")).is_empty(), "{heir}");
+        }
+        assert_eq!(findings(&format!("{base}Asker subclass: Heir")).len(), 1);
     }
 
     #[test]

@@ -62,26 +62,34 @@ selectors(ProcDict) ->
 -doc """
 The actors of `Pids`, all of class `ClassName`, that wait for a message which the
 class has no method for, each with those selectors. For a reload that removed the
-method: the message will only be logged. Reads one entry of each actor's
-dictionary, and asks no actor.
+method: the message will only be logged. None, if the class has a
+`doesNotUnderstand:args:` of its own that gets it: an actor's dispatch runs no
+inherited one. Reads one entry of each actor's dictionary, and asks no actor.
 """.
 -spec without_method(beamtalk_object_class:class_name(), [pid()]) -> [{pid(), [atom(), ...]}].
 without_method(ClassName, Pids) ->
-    [
+    Waiting = [
         {Pid, Missing}
      || Pid <- Pids,
-        {{dictionary, _}, Counts} <- [
-            erlang:process_info(Pid, {dictionary, ?BT_WAITED_SELECTORS_KEY})
+        {ok, Counts} <- [beamtalk_process_dictionary:read(Pid, ?BT_WAITED_SELECTORS_KEY)],
+        Missing <- [
+            [
+                Selector
+             || Selector <- selectors_of(Counts),
+                not beamtalk_dispatch:responds_to(Selector, ClassName)
+            ]
         ],
-        (Missing = [
-            Selector
-         || Selector <- selectors_of(Counts),
-            not beamtalk_dispatch:responds_to(Selector, ClassName)
-        ]) =/= []
-    ].
+        Missing =/= []
+    ],
+    case
+        Waiting =/= [] andalso
+            beamtalk_object_class:has_method_local(ClassName, 'doesNotUnderstand:args:')
+    of
+        true -> [];
+        false -> Waiting
+    end.
 
--spec selectors_of(#{atom() => pos_integer()} | undefined) -> [atom()].
-selectors_of(undefined) -> [];
+-spec selectors_of(#{atom() => pos_integer()}) -> [atom()].
 selectors_of(Counts) -> lists:sort(maps:keys(Counts)).
 
 -doc """

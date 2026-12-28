@@ -696,6 +696,50 @@ instances_waiting_test_() ->
                 Finding = find_finding(instances_waiting, maps:get(findings, Event)),
                 ?assertEqual(warning, maps:get(severity, Finding)),
                 ?assertEqual([Waiting#beamtalk_object.pid], maps:get(pids, Finding))
+            end),
+            %% A class that answers what it has no method for gets the message, so there is
+            %% nothing to warn about. An actor's dispatch runs no inherited
+            %% `doesNotUnderstand:args:`, so an heir is named. The cast shows what holds.
+            ?_test(begin
+                Load = fun(Source, State) ->
+                    Path = filename:join(
+                        beamtalk_test_fs:base_dir(),
+                        "loader_shape_proxy_" ++ beamtalk_test_unique:id() ++ ".bt"
+                    ),
+                    ok = file:write_file(Path, Source),
+                    {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                        Path, State, beamtalk_repl_compiler:build_class_indexes()
+                    ),
+                    Next
+                end,
+                Loaded = Load(
+                    [
+                        "Actor subclass: LoaderShapeProxy\n",
+                        "  state: seen = nil\n",
+                        "  seen => self.seen\n",
+                        "  start: name => (self after: 60000) perform: name\n",
+                        "  doesNotUnderstand: selector args: _args =>\n",
+                        "    self.seen := selector\n",
+                        "    nil\n"
+                    ],
+                    state0()
+                ),
+                _ = Load("LoaderShapeProxy subclass: LoaderShapeProxyHeir\n", Loaded),
+                [
+                    begin
+                        Actor = beamtalk_class_dispatch:class_send(Class, spawn, []),
+                        Pid = Actor#beamtalk_object.pid,
+                        _ = beamtalk_message_dispatch:send(Actor, 'start:', [refresh]),
+                        ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                        Seen = beamtalk_message_dispatch:send(Actor, seen, []),
+                        Lost = beamtalk_actor_waits:without_method(Class, [Pid]),
+                        ?assertEqual({Class, Outcome}, {Class, {Seen, [S || {_, S} <- Lost]}})
+                    end
+                 || {Class, Outcome} <- [
+                        {'LoaderShapeProxy', {refresh, []}},
+                        {'LoaderShapeProxyHeir', {nil, [[refresh]]}}
+                    ]
+                ]
             end)
         ]}}.
 

@@ -11,11 +11,12 @@
 //!
 //! **What warns**, where the actor that would get the message is one of those:
 //!
-//! 1. `anActor pid send: x`, when the type of `anActor` is known;
+//! 1. `anActor pid send: x`, when the type of `anActor` is known, in any method;
 //! 2. `Timer send: x to: self after: ms`, or `every:`, in an instance method;
 //! 3. `anActor monitor` in an instance method: the notice comes to `self`.
 //!
-//! A `Server` that has a `handleInfo:` may use all three.
+//! A `Server` that has a `handleInfo:`, or a known subclass with one, may use all
+//! three.
 //!
 //! **What it can't see.** A `Pid` in a slot or variable, a receiver of unknown
 //! type, and one typed as `Actor`, which may be a `Server`.
@@ -24,7 +25,7 @@
 //! `[diagnostics]` as `raw-message-unseen`. `@expect all` acknowledges it.
 
 use crate::ast::{Expression, Module};
-use crate::ast_walker::{SendRef, instance_methods, walk_sends};
+use crate::ast_walker::{SendRef, methods, walk_sends};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::type_checker::TypeMap;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
@@ -40,8 +41,11 @@ pub(crate) fn check_raw_messages(
     type_map: &TypeMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for (class_name, method) in instance_methods(module) {
-        let own = sees_no_raw_message(class_name, module, hierarchy);
+    for (class_name, method, class_side) in methods(module) {
+        // A class method runs in its caller, which may see it.
+        let own = (!class_side)
+            .then(|| sees_no_raw_message(class_name, module, hierarchy))
+            .flatten();
         for stmt in &method.body {
             walk_sends(&stmt.expression, &mut |send| {
                 let found = to_a_pid(&send, module, hierarchy, type_map).or_else(|| {
@@ -161,6 +165,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A class method runs in its caller: what it sends to another actor is lost
+    /// all the same, and what it sends to `self` isn't an actor's own message.
+    #[test]
+    fn a_class_method_warns_about_another_actor_only() {
+        for (body, count) in [("p pid send: 1", 1), ("h pid send: 1", 0), ("p monitor", 0)] {
+            let method = format!("class poke: p :: Plain h: h :: Hears => {body}");
+            for head in [
+                format!("{PLAIN}\n  {method}\n"),
+                format!(
+                    "{PLAIN}\n\nMine {}\n\nObject subclass: Next",
+                    method.replacen("class", "class >>", 1)
+                ),
+            ] {
+                let found = findings(&head, "1");
+                assert_eq!(found.len(), count, "{head}: {found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_subclass_that_has_a_handler_may_see_it() {
+        let head = "Silent subclass: Loud\n  handleInfo: msg => nil\n\nObject subclass: Mine";
+        assert!(findings(head, "s pid send: 1").is_empty());
+        assert_eq!(findings(head, "p pid send: 1").len(), 1);
     }
 
     #[test]
