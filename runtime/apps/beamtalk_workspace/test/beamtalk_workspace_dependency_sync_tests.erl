@@ -607,8 +607,9 @@ a_method_is_changed_in_the_source_that_runs(Dir) ->
     ok = write_base(Dir, "3"),
     Kept = beamtalk_workspace_class_source:find(<<"Bt6888Base">>),
     ?assertNotEqual(nomatch, string:find(Kept, "=> 1")),
-    %% White-box: a release has no such table, so there only the file says it.
-    true = ets:delete(beamtalk_workspace_dependency_code, ?BASE),
+    %% A release does not hold the loaded files, so there only the file on disk says it.
+    meck:new(beamtalk_workspace_dependency_sync, [passthrough]),
+    meck:expect(beamtalk_workspace_dependency_sync, loaded_binary, fun(_) -> error end),
     ?assertEqual(undefined, beamtalk_workspace_class_source:find(<<"Bt6888Base">>)),
     ok = write_base(Dir, "1"),
     ?assertEqual(Kept, beamtalk_workspace_class_source:find(<<"Bt6888Base">>)),
