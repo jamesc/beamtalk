@@ -140,6 +140,7 @@ mod bt7114_protocols_in_more_places;
 mod bt7116_context_knows_protocols;
 mod bt7149_stub_types_in_scope;
 mod bt7306_new_map_values;
+mod bt7306_new_through_class;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
