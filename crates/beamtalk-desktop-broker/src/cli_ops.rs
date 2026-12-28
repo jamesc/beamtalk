@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Create workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5,
-//! ADR constraint 1).
+//! Create, start and stop workspaces via the installed `beamtalk` CLI (ADR 0097
+//! Broker §5, ADR constraint 1).
 //!
 //! The desktop broker **never bundles or supervises** the Rust toolchain —
 //! workspace lifecycle happens by shelling out to whatever `beamtalk` binary
-//! the user already has installed (`workspace create … --background
-//! --persistent` daemonizes it; no supervision follows). This module also
+//! the user already has installed (`workspace start` daemonizes it; no
+//! supervision follows). This module also
 //! resolves *where* that binary is: GUI apps launched from a dock/Finder do
 //! not inherit the user's shell `PATH` (ADR 0097 Broker §1a), so `PATH`
 //! alone is not a reliable resolution strategy — an explicit override env
@@ -17,11 +17,15 @@
 //! **DDD Context:** Desktop Shell
 
 use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::error::{BrokerError, Result};
 use crate::search_path::usual_dirs;
+use crate::spawn::SpawnedFront;
 
 /// Env var that overrides CLI path resolution entirely, for configurations
 /// where neither `PATH` nor the standard install locations apply (ADR 0097
@@ -105,59 +109,171 @@ fn resolve_cli_path_with(
         .ok_or(BrokerError::CliNotFound)
 }
 
-/// Args for `beamtalk workspace create <id> --background --persistent`
-/// (ADR 0097 Broker §5) — daemonizes the workspace; no broker supervision
-/// follows.
-#[must_use]
-pub fn create_workspace_args(workspace_id: &str) -> Vec<String> {
-    vec![
-        "workspace".to_string(),
-        "create".to_string(),
-        workspace_id.to_string(),
-        "--background".to_string(),
-        "--persistent".to_string(),
-    ]
-}
-
-/// Run the installed CLI with `args`, waiting for it to exit.
-///
-/// Returns `Ok(())` on a zero exit status, or [`BrokerError::CliFailed`]
-/// with stderr (falling back to stdout if stderr is empty) on a non-zero
-/// exit — `workspace create --background` is a short-lived, synchronous
-/// invocation (the daemonization happens inside the CLI process before it
-/// exits), so waiting for completion is correct
-/// here, unlike `spawn_front` in [`crate::spawn`], which intentionally does
-/// not wait.
-fn run_cli(cli_path: &Path, args: &[String], path: &OsStr) -> Result<()> {
-    let output = Command::new(cli_path)
-        .args(args)
-        .env("PATH", path)
-        .output()?;
-    if output.status.success() {
-        return Ok(());
+/// The arguments that start the workspace `id` of the project in whose folder
+/// they are run. The id is named only if a person chose it: a CLI from before
+/// `--workspace` still starts all others.
+fn start_workspace_args(id: &str, project: &Path) -> Vec<String> {
+    let mut args = vec!["workspace".to_string(), "start".to_string()];
+    if beamtalk_workspace::generate_workspace_id(project).is_ok_and(|own| own != id) {
+        args.extend(["--workspace".to_string(), id.to_string()]);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let message = if stderr.trim().is_empty() {
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    } else {
-        stderr.into_owned()
-    };
-    Err(BrokerError::CliFailed(
-        args.join(" "),
-        output.status.code().unwrap_or(-1),
-        message,
-    ))
+    args
 }
 
-/// `beamtalk workspace create <id> --background --persistent`, with `path` as
-/// its `PATH`: it needs `erl`, which the app's own may lack.
-///
-/// # Errors
-///
-/// Returns [`BrokerError::CliFailed`] if the CLI exits non-zero, or
-/// [`BrokerError::Io`] if it can't be spawned at all.
-pub fn create_workspace(cli_path: &Path, workspace_id: &str, path: &OsStr) -> Result<()> {
-    run_cli(cli_path, &create_workspace_args(workspace_id), path)
+/// The installed CLI and the `PATH` it runs with: it needs `erl`, which the
+/// app's own may lack.
+#[derive(Debug, Clone, Copy)]
+pub struct Cli<'a> {
+    pub program: &'a Path,
+    pub path: &'a OsStr,
+}
+
+impl Cli<'_> {
+    /// Start the workspace `id` of the project in the folder `project`, or do
+    /// nothing if it runs. It goes on after the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BrokerError::CliFailed`] with what the CLI says if it fails,
+    /// or [`BrokerError::Io`] if it can't be run in that folder.
+    pub fn start_workspace(&self, id: &str, project: &Path) -> Result<()> {
+        self.run(&start_workspace_args(id, project), Some(project))
+    }
+
+    /// Stop the workspace `id`. The CLI doesn't ask about unsaved edits here,
+    /// so the caller has to.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_workspace`].
+    pub fn stop_workspace(&self, id: &str) -> Result<()> {
+        self.run(&["workspace".into(), "stop".into(), id.into()], None)
+    }
+
+    /// Create the project `name` in the folder `parent`: an application, which
+    /// has something to start.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_workspace`].
+    pub fn new_project(&self, name: &str, parent: &Path) -> Result<()> {
+        // After `--`, a name is never an option.
+        let args = ["new", "--app", "--", name].map(str::to_string);
+        self.run(&args, Some(parent))
+    }
+
+    /// Open the IDE of the installed Beamtalk on the workspace `id` in the
+    /// browser, and wait until it is there.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_workspace`].
+    pub fn open_ide(&self, id: &str) -> Result<BrowserIde> {
+        let args = ["ide", "--workspace", id].map(str::to_string);
+        let mut command = self.command(&args, None);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let mut process = SpawnedFront::from_child(child)?;
+        // Read to the end on threads of their own: a full pipe would stop it.
+        let (found, address) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in lines(stdout) {
+                if let Some(port) = port_in(&line) {
+                    let _ = found.send(port);
+                }
+            }
+        });
+        let complaint = std::thread::spawn(move || lines(stderr).collect::<Vec<_>>().join("\n"));
+        // Without an address the CLI has closed its output: it ended.
+        if let Ok(port) = address.recv() {
+            return Ok(BrowserIde { process, port });
+        }
+        let status = process.wait()?;
+        Err(BrokerError::CliFailed(
+            args.join(" "),
+            status.code().unwrap_or(-1),
+            message_of(&complaint.join().unwrap_or_default()),
+        ))
+    }
+
+    fn command(&self, args: &[String], folder: Option<&Path>) -> Command {
+        let mut command = Command::new(self.program);
+        command.args(args).env("PATH", self.path);
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
+        command
+    }
+
+    /// Run the CLI and wait for its end. A workspace it starts goes on by
+    /// itself.
+    fn run(&self, args: &[String], folder: Option<&Path>) -> Result<()> {
+        // No terminal for its input, so it never asks anything.
+        let output = self.command(args, folder).output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let said = if stderr.trim().is_empty() {
+            String::from_utf8_lossy(&output.stdout)
+        } else {
+            stderr
+        };
+        Err(BrokerError::CliFailed(
+            args.join(" "),
+            output.status.code().unwrap_or(-1),
+            message_of(&said),
+        ))
+    }
+}
+
+/// The IDE that `beamtalk ide` runs for a page in the browser.
+#[derive(Debug)]
+pub struct BrowserIde {
+    process: SpawnedFront,
+    /// The port of its page on this machine.
+    pub port: u16,
+}
+
+impl BrowserIde {
+    /// End it. One that somebody else started goes on: the CLI only opened its
+    /// page, and has ended.
+    pub fn stop(&mut self, grace: Duration) {
+        self.process.stop(grace);
+    }
+}
+
+fn lines(from: Option<impl Read>) -> impl Iterator<Item = String> {
+    from.into_iter()
+        .flat_map(|from| BufReader::new(from).lines().map_while(std::io::Result::ok))
+}
+
+/// The port in a line with the address of an IDE's page on this machine.
+fn port_in(line: &str) -> Option<u16> {
+    let (_, rest) = line.split_once("http://localhost:")?;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// What the CLI complains about, without what it reported before that and
+/// without the marks for a terminal.
+fn message_of(said: &str) -> String {
+    let complaint = said.split_once('×').map_or(said, |(_, after)| after);
+    complaint
+        .lines()
+        .map(|line| {
+            line.trim_start_matches([' ', '│', '╰', '─', '▶', '├'])
+                .trim_end()
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -165,17 +281,94 @@ mod tests {
     use super::*;
 
     #[test]
-    fn create_workspace_args_shape() {
+    fn an_id_is_named_only_if_it_is_not_the_folders_own() {
+        let project = tempfile::TempDir::new().unwrap();
+        let own = beamtalk_workspace::generate_workspace_id(project.path()).unwrap();
         assert_eq!(
-            create_workspace_args("abc123"),
-            vec![
-                "workspace",
-                "create",
-                "abc123",
-                "--background",
-                "--persistent"
-            ]
+            start_workspace_args(&own, project.path()),
+            ["workspace", "start"]
         );
+        assert_eq!(
+            start_workspace_args("staging", project.path()),
+            ["workspace", "start", "--workspace", "staging"]
+        );
+    }
+
+    #[test]
+    fn the_port_is_in_the_address() {
+        assert_eq!(
+            port_in("Beamtalk IDE: http://localhost:4000/next"),
+            Some(4000)
+        );
+        assert_eq!(port_in("on http://localhost:51234"), Some(51234));
+        assert_eq!(port_in("Port 4000 is taken"), None);
+    }
+
+    #[test]
+    fn a_message_is_what_the_cli_complains_about() {
+        assert_eq!(
+            message_of(
+                "Compiling...\n  × there is no workspace 'x'\n  │ on this machine\n  help: list them\n"
+            ),
+            "there is no workspace 'x'\non this machine\nhelp: list them"
+        );
+        assert_eq!(message_of("Compiling failed\n"), "Compiling failed");
+    }
+
+    #[cfg(unix)]
+    fn stand_in(script: &str) -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().unwrap();
+        let program = dir.path().join("beamtalk");
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_is_created_and_started_in_its_folder() {
+        let (dir, program) = stand_in("echo \"$(pwd -P) $*\" >> \"$(dirname \"$0\")/ran\"");
+        let folder = tempfile::TempDir::new().unwrap();
+        let cli = Cli {
+            program: &program,
+            path: "/usr/bin:/bin".as_ref(),
+        };
+        cli.new_project("shop", folder.path()).unwrap();
+        cli.start_workspace("staging", folder.path()).unwrap();
+        let at = folder.path().canonicalize().unwrap().display().to_string();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("ran")).unwrap(),
+            format!("{at} new --app -- shop\n{at} workspace start --workspace staging\n")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ide_in_the_browser_runs_until_it_is_stopped() {
+        let (_dir, program) =
+            stand_in("echo 'Beamtalk IDE: http://localhost:4321/next'; exec sleep 60");
+        let cli = Cli {
+            program: &program,
+            path: "/usr/bin:/bin".as_ref(),
+        };
+        let mut ide = cli.open_ide("w1").unwrap();
+        assert_eq!(ide.port, 4321);
+        assert!(ide.process.try_wait().unwrap().is_none());
+        ide.stop(Duration::from_secs(3));
+        assert!(ide.process.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ide_that_does_not_start_says_why() {
+        let (_dir, program) = stand_in("echo '  × no IDE yet' >&2; exit 1");
+        let cli = Cli {
+            program: &program,
+            path: "/usr/bin:/bin".as_ref(),
+        };
+        let error = cli.open_ide("w1").unwrap_err();
+        assert!(matches!(error, BrokerError::CliFailed(_, 1, ref why) if why == "no IDE yet"));
     }
 
     #[test]
@@ -286,26 +479,5 @@ mod tests {
             result.is_ok() || matches!(result, Err(BrokerError::CliNotFound)),
             "resolve_cli_path() should either resolve a path or report CliNotFound, got {result:?}"
         );
-    }
-
-    #[test]
-    fn run_cli_reports_failure_with_stderr() {
-        // `false` (POSIX) always exits 1 with no output — exercise the
-        // non-zero-exit path without depending on the real beamtalk binary.
-        // /usr/bin/false, not /bin/false: macOS only ships the former (/bin
-        // is a much smaller BSD set there); Linux has both (/bin is usually
-        // a symlink into /usr/bin on merged-usr distros).
-        if cfg!(unix) {
-            let result = run_cli(Path::new("/usr/bin/false"), &[], "/usr/bin".as_ref());
-            assert!(matches!(result, Err(BrokerError::CliFailed(_, code, _)) if code != 0));
-        }
-    }
-
-    #[test]
-    fn run_cli_succeeds_on_zero_exit() {
-        if cfg!(unix) {
-            let result = run_cli(Path::new("/usr/bin/true"), &[], "/usr/bin".as_ref());
-            assert!(result.is_ok());
-        }
     }
 }

@@ -37,7 +37,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use super::OutputFormat;
 use super::dir_lock::lock_file_announcing;
-use super::workspace::{self, cli::start_project_workspace};
+use super::workspace::cli::{resolve_target, start_project_workspace};
 use crate::diagnostic::with_help;
 use source::{Archive, Ide};
 
@@ -76,14 +76,6 @@ pub struct IdeArgs {
     /// Download the IDE for this version without asking, if there is none yet
     #[arg(long)]
     download: bool,
-}
-
-/// The workspace to open the IDE on.
-struct Target {
-    workspace_id: String,
-    project_root: PathBuf,
-    /// The name to start it by, if the person gave one.
-    name: Option<String>,
 }
 
 /// Run `beamtalk ide` until it is interrupted.
@@ -177,30 +169,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         target.workspace_id
     );
     Ok(())
-}
-
-fn resolve_target(paths: &BeamtalkPaths, name: Option<&str>) -> Result<Target> {
-    let Some(name) = name else {
-        let project_root = super::repl::startup_project_root()?;
-        return Ok(Target {
-            workspace_id: beamtalk_workspace::generate_workspace_id(&project_root)?,
-            project_root,
-            name: None,
-        });
-    };
-    let workspace_id = workspace::lifecycle::resolve_workspace_id(name)?;
-    if !workspace::workspace_exists(paths, &workspace_id)? {
-        return Err(with_help(
-            miette!("there is no workspace '{workspace_id}'"),
-            "`beamtalk workspace list` shows the workspaces; without `--workspace`, \
-             `beamtalk ide` uses the one of the current project",
-        ));
-    }
-    Ok(Target {
-        project_root: workspace::get_workspace_metadata(paths, &workspace_id)?.project_path,
-        name: Some(workspace_id.clone()),
-        workspace_id,
-    })
 }
 
 /// The IDE to start, downloaded first if there is none and the person agrees.

@@ -1,8 +1,8 @@
 # Beamtalk desktop picker
 
 A Tauri (Rust) shell over `beamtalk-desktop-broker` (ADR 0097, BT-2985) and
-`beamtalk-desktop-shell` (BT-2986): a native picker window listing live
-workspaces, attach/detach, a first-run empty state, and window-per-workspace.
+`beamtalk-desktop-shell` (BT-2986): a native window listing the
+person's projects, and a window per open one.
 
 See `docs/ADR/0097-desktop-attach-client-node-per-workspace.md` and
 `docs/research/desktop-shell-spike.md` for the design and the spike that
@@ -19,10 +19,13 @@ desktop/
                          detach-all cleanup when the system quits the app, and
                          (BT-3252) the picker window's own `CloseRequested`
                          handler — see "Closing the picker" below
-      commands.rs       Tauri commands: list_workspaces, attach, detach,
-                         create_workspace, quit (a thin wrapper around
-                         `quit_app`, the detach-all-then-exit path BT-3252's
-                         picker close handler shares with it)
+      commands.rs       Tauri commands around the workspace windows:
+                         list_workspaces and attach; `quit_app`, the
+                         detach-all-then-exit path of the menu's Quit and of
+                         closing the list (BT-3252)
+      projects.rs        The list's other commands (BT-7347): choose a folder,
+                         new project, start, stop, show the folder or the log,
+                         open in the browser, hide
       menu.rs            App-wide menu (BT-3244): swaps the native ⌘/Ctrl+W
                            "Close Window" item for a plain ⇧⌘W one, freeing
                            ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
@@ -65,6 +68,11 @@ desktop/
                            the one thing `src/menu.rs`'s own `#[cfg(test)]`
                            unit tests can't do — see its doc comment
   ui/                  Frontend: plain HTML/CSS/JS, no build step
+    list.js            The list: grouping, search, keys, drawing. It knows
+                         neither Tauri nor the app's commands, so that another
+                         page can use it (BT-7347)
+    main.js            Feeds it from the commands and carries out what it asks
+    test/              `node --test`, part of `just test-desktop`
   e2e/                 BT-2989 E2E validation scripts (attach-cycle.sh +
                          eval-roundtrip.mjs) — see e2e/README.md for what
                          they cover and why, absent a working Tauri
@@ -296,7 +304,7 @@ root/sudo access to install them). What that means concretely:
   route the window-mutating calls through `AppHandle::run_on_main_thread`
   instead.
 - **Fully verified**: the shell-agnostic decision logic
-  (`beamtalk-desktop-shell`'s `attach`/`empty_state` modules) — that crate has
+  (`beamtalk-desktop-shell`'s `attach` module) — that crate has
   no GUI dependency, is a normal workspace member, and its full test suite
   passes under `just test`.
 - **A second adversarial review pass found, and this crate's source now
@@ -314,10 +322,8 @@ root/sudo access to install them). What that means concretely:
   concurrent `quit` clears mid-attach can no longer produce a permanently
   stuck ghost `AttachManager` entry (`AttachManager::record_attached_if_claiming`);
   OS-level quit (`Cmd-Q`, `SIGTERM`, …) now runs the same detach-all cleanup
-  as the in-app Quit button via a `RunEvent::ExitRequested` handler in
-  `main.rs`; and the picker's free-text "create a workspace" field is
-  validated (`empty_state::validate_new_workspace_id`) before the typed
-  string ever reaches the CLI subprocess as a positional argument. None of
+  as the menu's Quit via a `RunEvent::ExitRequested` handler in
+  `main.rs`. None of
   this is a substitute for actually building and running the app — see
   "Before this ships" below — but it closes the gaps a real compiler and a
   real webview would otherwise have been the first to catch.
@@ -408,7 +414,7 @@ cargo tauri dev
 Workspace windows (label `ws-<id>`) load the attached front's own
 `http://localhost:<port>/` LiveView page, which shows workspace- and
 user-authored content. That content must not reach this app's Tauri commands
-(`quit`, `attach`, `detach`, `create_workspace`, `get_launcher_logs`, …), and
+(`attach`, `stop`, `new_project`, `open_in_browser`, …), and
 three things make sure of it (BT-5194):
 
 - **An app manifest.** `build.rs` declares every command
@@ -449,8 +455,7 @@ process from a terminal.
 **Decision: closing the picker is treated as equivalent to quitting the whole
 app.** `main.rs`'s `.setup()` registers a `CloseRequested` handler on the
 picker window that calls `commands::quit_app` — the exact same
-detach-every-tracked-workspace-then-exit path the in-app "Quit" button
-(`commands::quit`) and the OS-level-quit `RunEvent::ExitRequested` handler
+detach-every-tracked-workspace-then-exit path the menu's Quit and the OS-level-quit `RunEvent::ExitRequested` handler
 already used, not a separate/duplicated implementation. Considered and
 rejected:
 

@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Launcher-side structured logging (BT-3225): every real stage of the
-//! attach/spawn/readiness flow gets a `tracing` event. Two sinks:
+//! attach/spawn/readiness flow gets a `tracing` event, written to
 //! `~/.beamtalk/launcher.log.<date>` (persisted across restarts, `tail
 //! -f`-able, rotated daily and pruned after a week — BT-3229 — mirrors
 //! `~/.beamtalk/workspaces/<id>/workspace.log`'s own convention on the
-//! workspace-node side otherwise), and a channel drained by
-//! [`spawn_log_relay`] once an [`AppHandle`] exists, forwarding each line
-//! to the picker UI's log panel as a [`LOG_LINE_EVENT`].
+//! workspace-node side otherwise).
 //!
 //! Without this, `beamtalk-desktop-broker`'s own `tracing::info!/warn!`
 //! calls (`discovery.rs`, `reap.rs`) went nowhere — no subscriber was ever
@@ -20,18 +18,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 
-use tauri::{AppHandle, Emitter};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// Frontend event name carrying one formatted log line — see
-/// [`spawn_log_relay`].
-pub const LOG_LINE_EVENT: &str = "launcher-log-line";
-
-/// File prefix under `~/.beamtalk/` — shared between [`init_logging`]
-/// (writes) and [`read_recent_logs`] (reads), so the two can't drift apart.
+/// File prefix under `~/.beamtalk/`.
 /// With `Rotation::DAILY` (see [`init_logging`]), the file actually written
 /// to on a given day is `{LOG_FILE_NAME}.<date>`, not this bare name — a
 /// bare `launcher.log` only exists as a leftover from before rotation
@@ -57,17 +48,6 @@ const LOG_FILE_NAME: &str = "launcher.log";
 /// avoid it.
 const MAX_LOG_FILES: usize = 7;
 
-/// Bounds how much log content [`read_recent_logs`] reads from disk in
-/// total, across however many rotated files it takes to fill `limit` lines.
-/// Even with daily rotation capping any single file to a day's worth of
-/// writes, a very chatty day (or a `limit` requesting more history than one
-/// file holds) can still mean reading across several files — this caps the
-/// combined read the same way it capped the single unrotated file before
-/// BT-3229. Generous enough that a realistic `limit` (the picker UI caps
-/// its own display at 2000 lines) almost never needs the "there weren't
-/// enough lines in this window" retry this function's implementation does.
-const MAX_TAIL_READ_BYTES: u64 = 2 * 1024 * 1024;
-
 /// Keeps `tracing-appender`'s background flush thread alive; dropping this
 /// stops file writes. `None` means file logging is disabled — either
 /// `launcher.log` couldn't be opened (see [`init_logging`]'s doc comment),
@@ -92,31 +72,6 @@ impl LoggingGuard {
     /// point it reliably knows shutdown is starting.
     pub fn flush(&mut self) {
         self.file_guard.take();
-    }
-}
-
-/// A line-buffering [`io::Write`] that forwards each complete line to `tx`
-/// — the picker UI's log panel wants whole lines, not arbitrary byte
-/// chunks, and `tracing_subscriber`'s `fmt` layer does not guarantee one
-/// `write` call per event.
-#[derive(Clone)]
-struct ChannelWriter {
-    tx: mpsc::Sender<String>,
-}
-
-impl io::Write for ChannelWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        for line in String::from_utf8_lossy(buf).lines() {
-            // Best-effort: a closed receiver (log panel never opened, or
-            // the app is mid-shutdown) just means no one is listening right
-            // now — not a reason to fail a tracing write over.
-            let _ = self.tx.send(line.to_string());
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 
@@ -266,10 +221,8 @@ fn days_since_unix_epoch() -> i64 {
 
 /// Initialize the launcher's `tracing` subscriber: a file layer rotating
 /// daily under `~/.beamtalk/` (append, across restarts, [`MAX_LOG_FILES`]
-/// days kept — BT-3229) plus a channel layer whose receiver
-/// [`spawn_log_relay`] later drains. Falls back to the OS temp dir if
-/// `~/.beamtalk` can't be resolved, and degrades to channel-only logging
-/// (no crash) if today's log file itself can't be opened — e.g.
+/// days kept — BT-3229). Falls back to the OS temp dir if
+/// `~/.beamtalk` can't be resolved, and logs nothing (no crash) if today's log file itself can't be opened — e.g.
 /// `~/.beamtalk` owned by another user from a prior `sudo` invocation, or a
 /// full/read-only home directory. This function runs as the very first
 /// thing in `main()`, before any window exists; a hard `.expect()` here
@@ -287,7 +240,7 @@ fn days_since_unix_epoch() -> i64 {
 /// makes — including `beamtalk-desktop-broker`'s `discovery`/`reap` calls
 /// `main()`'s own `.setup()` triggers.
 #[must_use]
-pub fn init_logging() -> (LoggingGuard, mpsc::Receiver<String>) {
+pub fn init_logging() -> LoggingGuard {
     let root_dir = beamtalk_workspace::beamtalk_root_dir().unwrap_or_else(|_| std::env::temp_dir());
 
     let file_appender = tracing_appender::rolling::Builder::new()
@@ -298,7 +251,7 @@ pub fn init_logging() -> (LoggingGuard, mpsc::Receiver<String>) {
         .map_err(|err| {
             eprintln!(
                 "beamtalk-desktop: could not open a {LOG_FILE_NAME} file under {}: {err} — \
-                 file logging disabled, in-app log panel still works",
+                 file logging disabled",
                 root_dir.display()
             );
         })
@@ -326,53 +279,15 @@ pub fn init_logging() -> (LoggingGuard, mpsc::Receiver<String>) {
         None => (None, None),
     };
 
-    let (tx, rx) = mpsc::channel();
-    let channel_layer = tracing_subscriber::fmt::layer()
-        .with_writer(move || ChannelWriter { tx: tx.clone() })
-        .with_ansi(false);
-
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
 
     tracing_subscriber::registry()
         .with(filter)
         .with(file_layer)
-        .with(channel_layer)
         .init();
 
-    (LoggingGuard { file_guard }, rx)
-}
-
-/// Spawn the background thread that drains `rx` (fed by [`init_logging`]'s
-/// channel layer) and forwards each line to the frontend as a
-/// [`LOG_LINE_EVENT`]. Split out from `init_logging` because an
-/// [`AppHandle`] only exists once the Tauri app is built — `init_logging`
-/// itself must run earlier, before any other `tracing::` call in `main()`'s
-/// own `.setup()`.
-pub fn spawn_log_relay(app: AppHandle, rx: mpsc::Receiver<String>) {
-    std::thread::spawn(move || {
-        for line in rx {
-            let _ = app.emit(LOG_LINE_EVENT, line);
-        }
-    });
-}
-
-/// Read the tail of the launcher log — up to `limit` lines, newest content
-/// last — to seed the picker UI's log panel with recent history on open,
-/// before any live [`LOG_LINE_EVENT`] has fired. Returns an empty vec (not
-/// an error) if no log file exists yet — nothing has logged since the log
-/// directory was created, not a failure worth surfacing to the UI.
-///
-/// Since [`init_logging`]'s appender rotates daily (BT-3229), "the log" is
-/// no longer one fixed file: this discovers the current file plus however
-/// many of the recent rotations it takes to fill `limit` (see
-/// [`list_rotated_log_files`] and [`read_recent_lines_from_files`]).
-#[must_use]
-pub fn read_recent_logs(limit: usize) -> Vec<String> {
-    let Ok(root_dir) = beamtalk_workspace::beamtalk_root_dir() else {
-        return Vec::new();
-    };
-    read_recent_lines_from_files(&list_rotated_log_files(&root_dir), limit)
+    LoggingGuard { file_guard }
 }
 
 /// Every on-disk file belonging to the launcher log under `root_dir`,
@@ -400,12 +315,11 @@ fn list_rotated_log_files(root_dir: &Path) -> Vec<PathBuf> {
             let entry = entry.ok()?;
             // `DirEntry::metadata` is an `lstat`, not a `stat` — it does not
             // follow symlinks — so this excludes both directories and
-            // symlinks, not just directories. Matters for both callers:
+            // symlinks, not just directories. Matters because
             // [`ensure_owner_only`] must never chmod through a symlink onto
             // an arbitrary target file (relevant mainly under
             // [`init_logging`]'s `std::env::temp_dir()` fallback, a
-            // world-writable directory on Unix), and the read side has no
-            // business trying to tail a directory.
+            // world-writable directory on Unix).
             if !entry.metadata().ok()?.is_file() {
                 return None;
             }
@@ -439,147 +353,9 @@ fn is_daily_rotation_date_suffix(suffix: &str) -> bool {
             .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
 }
 
-/// [`read_recent_logs`]'s actual logic, parameterized over the candidate
-/// files (newest first, as returned by [`list_rotated_log_files`]) so it's
-/// testable against temp files instead of the real rotated logs under
-/// `~/.beamtalk/`.
-///
-/// Reads each file's tail starting from the newest, stopping once `limit`
-/// lines have been collected or the combined read across however many
-/// files that took has hit [`MAX_TAIL_READ_BYTES`] — daily rotation caps
-/// any single file to roughly a day's writes, so a `limit`-sized window can
-/// legitimately need to reach into one or more earlier files to fill.
-fn read_recent_lines_from_files(files: &[PathBuf], limit: usize) -> Vec<String> {
-    let mut chunks_newest_first: Vec<Vec<String>> = Vec::new();
-    let mut lines_so_far = 0usize;
-    let mut bytes_budget = MAX_TAIL_READ_BYTES;
-
-    for path in files {
-        if lines_so_far >= limit || bytes_budget == 0 {
-            break;
-        }
-        let (lines, bytes_read) = read_tail(path, limit - lines_so_far, bytes_budget);
-        bytes_budget = bytes_budget.saturating_sub(bytes_read);
-        if lines.is_empty() {
-            continue;
-        }
-        lines_so_far += lines.len();
-        chunks_newest_first.push(lines);
-    }
-
-    // Each chunk is already in on-disk (chronological) order internally;
-    // reversing the chunk order — not each chunk's contents — puts the
-    // oldest file's lines first overall.
-    chunks_newest_first.into_iter().rev().flatten().collect()
-}
-
-/// Read up to `limit` lines from the tail of `path`, bounded to at most
-/// `max_bytes` read from disk. Returns the matched lines in on-disk
-/// (chronological) order, plus how many bytes were actually read so
-/// [`read_recent_lines_from_files`] can track a shared budget across
-/// several files. Returns `(vec![], 0)` for a missing or unreadable file.
-fn read_tail(path: &Path, limit: usize, max_bytes: u64) -> (Vec<String>, u64) {
-    use std::io::{Read, Seek, SeekFrom};
-
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return (Vec::new(), 0);
-    };
-    let Ok(len) = file.metadata().map(|m| m.len()) else {
-        return (Vec::new(), 0);
-    };
-
-    let seek_start = len.saturating_sub(max_bytes);
-    let truncated = seek_start > 0;
-    if truncated && file.seek(SeekFrom::Start(seek_start)).is_err() {
-        return (Vec::new(), 0);
-    }
-
-    let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
-        return (Vec::new(), 0);
-    }
-    let bytes_read = buf.len() as u64;
-
-    // `from_utf8_lossy`, not `String::from_utf8` — a seek into the middle
-    // of the file can land mid-character, and lossy conversion turns that
-    // into a replacement character at the start instead of failing the
-    // whole read.
-    let text = String::from_utf8_lossy(&buf);
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    if truncated && !lines.is_empty() {
-        // The seek can also land mid-*line* (not just mid-character); the
-        // fragment before the first real newline is a partial line, not a
-        // full one — drop it rather than show a truncated log line.
-        lines.remove(0);
-    }
-
-    let start = lines.len().saturating_sub(limit);
-    (lines[start..].to_vec(), bytes_read)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn read_recent_lines_from(path: &Path, limit: usize) -> Vec<String> {
-        read_tail(path, limit, MAX_TAIL_READ_BYTES).0
-    }
-
-    #[test]
-    fn read_recent_lines_from_returns_empty_for_a_missing_file() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let path = tmp.path().join("nonexistent.log");
-        assert_eq!(read_recent_lines_from(&path, 100), Vec::<String>::new());
-    }
-
-    #[test]
-    fn read_recent_lines_from_returns_the_last_n_lines() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let path = tmp.path().join("launcher.log");
-        std::fs::write(&path, "one\ntwo\nthree\nfour\nfive\n").unwrap();
-
-        assert_eq!(read_recent_lines_from(&path, 2), vec!["four", "five"]);
-        assert_eq!(
-            read_recent_lines_from(&path, 100),
-            vec!["one", "two", "three", "four", "five"]
-        );
-    }
-
-    #[test]
-    fn read_recent_lines_from_bounds_the_read_and_drops_the_partial_leading_line() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let path = tmp.path().join("launcher.log");
-
-        // Bigger than MAX_TAIL_READ_BYTES, so the read must seek — one
-        // filler line long enough that a handful of them safely exceeds the
-        // bound, followed by a handful of short, distinctly-markered lines
-        // at the very end.
-        let filler_line = "x".repeat(1024);
-        let filler_lines_needed = (MAX_TAIL_READ_BYTES / filler_line.len() as u64) + 10;
-        let mut content = String::new();
-        for _ in 0..filler_lines_needed {
-            content.push_str(&filler_line);
-            content.push('\n');
-        }
-        content.push_str("tail-marker-1\ntail-marker-2\ntail-marker-3\n");
-        std::fs::write(&path, &content).unwrap();
-
-        // `limit: 3` — exactly the three tail markers, none of the filler.
-        // A `limit` large enough to also request filler lines would
-        // legitimately return some (they're real lines within the bounded
-        // 2MB window) — this asserts the seek reached near the true end of
-        // a much larger file and the partial leading line landed on a
-        // filler line's boundary was dropped cleanly, not that filler can
-        // never appear in a result.
-        let result = read_recent_lines_from(&path, 3);
-
-        assert_eq!(
-            result,
-            vec!["tail-marker-1", "tail-marker-2", "tail-marker-3"],
-            "expected exactly the three tail markers, in order, with no \
-             truncated filler fragment ahead of them"
-        );
-    }
 
     #[test]
     fn list_rotated_log_files_sorts_dated_files_newest_first() {
@@ -630,57 +406,6 @@ mod tests {
         assert_eq!(
             list_rotated_log_files(&tmp.path().join("does-not-exist")),
             Vec::<PathBuf>::new()
-        );
-    }
-
-    #[test]
-    fn read_recent_lines_from_files_returns_empty_for_no_files() {
-        assert_eq!(read_recent_lines_from_files(&[], 100), Vec::<String>::new());
-    }
-
-    #[test]
-    fn read_recent_lines_from_files_reads_a_single_newest_file_first() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let newer = tmp.path().join("launcher.log.2026-08-22");
-        let older = tmp.path().join("launcher.log.2026-08-21");
-        std::fs::write(&newer, "c\nd\n").unwrap();
-        std::fs::write(&older, "a\nb\n").unwrap();
-
-        // `limit: 2` is fully satisfied by the newest file alone — the
-        // older file must not be touched at all.
-        assert_eq!(
-            read_recent_lines_from_files(&[newer.clone(), older.clone()], 2),
-            vec!["c", "d"]
-        );
-    }
-
-    #[test]
-    fn read_recent_lines_from_files_spans_into_older_files_to_fill_the_limit() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let newer = tmp.path().join("launcher.log.2026-08-22");
-        let older = tmp.path().join("launcher.log.2026-08-21");
-        std::fs::write(&newer, "c\nd\n").unwrap();
-        std::fs::write(&older, "a\nb\n").unwrap();
-
-        // `limit: 3` can't be filled by the 2-line newest file alone, so
-        // this must reach into the older file for one more line — and the
-        // overall result stays chronological (oldest first).
-        assert_eq!(
-            read_recent_lines_from_files(&[newer, older], 3),
-            vec!["b", "c", "d"]
-        );
-    }
-
-    #[test]
-    fn read_recent_lines_from_files_skips_an_unreadable_file_and_keeps_going() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let missing = tmp.path().join("launcher.log.2026-08-22");
-        let older = tmp.path().join("launcher.log.2026-08-21");
-        std::fs::write(&older, "a\nb\n").unwrap();
-
-        assert_eq!(
-            read_recent_lines_from_files(&[missing, older], 100),
-            vec!["a", "b"]
         );
     }
 

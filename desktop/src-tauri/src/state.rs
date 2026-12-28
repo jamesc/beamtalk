@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use beamtalk_desktop_broker::cli_ops::BrowserIde;
+use beamtalk_desktop_broker::projects::Projects;
 use beamtalk_desktop_broker::search_path;
 use beamtalk_desktop_broker::spawn::SpawnedFront;
 use beamtalk_desktop_shell::attach::AttachManager;
@@ -40,9 +42,17 @@ pub struct AppState {
     /// `bin/server` on Unix, `bin\bt_attach.bat` on Windows (BT-2988).
     /// Resolved once at startup (see `crate::launcher`).
     pub launcher: PathBuf,
-    /// What to tell in the list about a workspace whose version is not that
-    /// of the app's IDE, by workspace id. Known once it was attached to.
-    pub notes: Mutex<HashMap<String, String>>,
+    /// The version of Beamtalk that a workspace runs, by workspace id, once
+    /// this app has reached it: one too old doesn't write it down.
+    pub versions: Mutex<HashMap<String, String>>,
+    /// Folders of projects chosen here whose workspace was not created yet.
+    pub chosen: Mutex<HashMap<String, PathBuf>>,
+    /// The IDEs this app started for the browser, by workspace id.
+    pub browser_ides: Mutex<HashMap<String, BrowserIde>>,
+    /// When projects were last open and which are off the list.
+    pub projects: Mutex<Projects>,
+    /// Where `projects` is written down.
+    pub projects_file: Option<PathBuf>,
     /// The windows a person is being asked about ([`crate::commands::QUIT`] for the
     /// app), so that a second click doesn't ask again.
     pub closing: Mutex<HashSet<String>>,
@@ -57,10 +67,22 @@ impl AppState {
             children: Mutex::new(HashMap::new()),
             stops_in_flight: StopsInFlight::default(),
             launcher,
-            notes: Mutex::default(),
+            versions: Mutex::default(),
+            chosen: Mutex::default(),
+            browser_ides: Mutex::default(),
+            projects: Mutex::default(),
+            projects_file: None,
             closing: Mutex::default(),
             search_path: OnceLock::new(),
         }
+    }
+
+    /// Remember in `file` when projects were last open, and what it says already.
+    #[must_use]
+    pub fn remembering(mut self, file: PathBuf) -> Self {
+        self.projects = Mutex::new(Projects::load(&file));
+        self.projects_file = Some(file);
+        self
     }
 
     /// The `PATH` for the person's programs. The first call finds it out, which

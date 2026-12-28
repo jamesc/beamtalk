@@ -13,29 +13,104 @@ use std::path::Path;
 use serde::Serialize;
 
 use beamtalk_desktop_broker::discovery::WorkspaceSummary;
+use beamtalk_desktop_broker::ide_release::same_build;
 use beamtalk_desktop_broker::monitor::ConnectionState;
 use beamtalk_desktop_broker::readiness::FailureReason;
 use beamtalk_desktop_broker::search_path;
-use beamtalk_desktop_shell::empty_state::PickerEmptyState;
 
+/// A row of the list. `ui/list.js` draws it, and says what it needs of it.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceView {
     pub id: String,
     pub name: String,
-    pub project_path: Option<String>,
-    pub alive: bool,
-    pub attached: bool,
+    pub path: Option<String>,
+    pub running: bool,
+    /// Whether it is open in a window of this app.
+    pub open: bool,
     /// Whether the id tells a person something the name doesn't.
     pub shows_id: bool,
-    pub note: Option<String>,
+    /// The version it runs, if it runs and says so.
+    pub version: Option<VersionView>,
+    /// When it was last open, in seconds since 1970.
+    pub last_open: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VersionView {
+    /// `0.12.0-dev`, or all of it where only the rest tells it from the app's.
+    pub short: String,
+    pub full: String,
+    /// Whether it is another one than the app's IDE.
+    pub differs: bool,
+}
+
+impl VersionView {
+    /// The version `runs` of a workspace, seen from the app's IDE of version
+    /// `ide`. An IDE that doesn't say its version differs from none.
+    pub fn new(runs: &str, ide: Option<&str>) -> Self {
+        let differs = ide.is_some_and(|ide| !same_build(ide, runs));
+        let short = if differs && ide.is_some_and(|ide| release(ide) == release(runs)) {
+            runs
+        } else {
+            release(runs)
+        };
+        Self {
+            short: short.to_string(),
+            full: runs.to_string(),
+            differs,
+        }
+    }
+}
+
+/// A version without its commit: `0.12.0-dev` of `0.12.0-dev+abc1234`.
+fn release(version: &str) -> &str {
+    version
+        .split_once('+')
+        .map_or(version, |(before, _)| before)
+}
+
+/// Why a workspace of another version did not open.
+pub fn refusal(runs: Option<&str>, ide: Option<&str>) -> String {
+    let runs = runs.map_or_else(
+        || "an older Beamtalk".to_string(),
+        |runs| format!("Beamtalk {}", VersionView::new(runs, ide).short),
+    );
+    let needs = ide.map_or("another one", release);
+    format!("Did not open: it runs {runs}, this app needs {needs}.")
+}
+
+/// What the list can offer in a row when something failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Help {
+    Browser,
+    Restart,
+    Log,
+}
+
+/// What failed in a row: a sentence, and what may help.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Failure {
+    pub message: String,
+    pub helps: Vec<Help>,
+}
+
+impl Failure {
+    pub fn new(message: String, helps: &[Help]) -> Self {
+        Self {
+            message,
+            helps: helps.to_vec(),
+        }
+    }
 }
 
 /// The rows of the list, by name.
 pub fn workspace_views(
     summaries: &[WorkspaceSummary],
     home: Option<&Path>,
-    attached: impl Fn(&str) -> bool,
-    note: impl Fn(&str) -> Option<String>,
+    open: impl Fn(&str) -> bool,
+    version: impl Fn(&WorkspaceSummary) -> Option<VersionView>,
+    last_open: impl Fn(&WorkspaceSummary) -> Option<u64>,
 ) -> Vec<WorkspaceView> {
     let mut views: Vec<_> = summaries
         .iter()
@@ -48,13 +123,14 @@ pub fn workspace_views(
                 > 1;
             WorkspaceView {
                 shows_id: name != summary.id && (same_name || !is_generated_id(&summary.id)),
-                project_path: summary
+                path: summary
                     .project_path
                     .as_deref()
                     .map(|path| short(path, home)),
-                alive: summary.alive,
-                attached: attached(&summary.id),
-                note: note(&summary.id),
+                running: summary.alive,
+                open: open(&summary.id),
+                version: version(summary).filter(|_| summary.alive),
+                last_open: last_open(summary),
                 id: summary.id.clone(),
                 name,
             }
@@ -71,7 +147,7 @@ fn is_generated_id(id: &str) -> bool {
 }
 
 /// `path` with `~` for the person's home.
-fn short(path: &Path, home: Option<&Path>) -> String {
+pub fn short(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(below) => Path::new("~").join(below).display().to_string(),
         None => path.display().to_string(),
@@ -79,29 +155,8 @@ fn short(path: &Path, home: Option<&Path>) -> String {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum EmptyStateView {
-    NotEmpty,
-    CliFound { cli_path: String },
-    CliMissing,
-}
-
-impl From<&PickerEmptyState> for EmptyStateView {
-    fn from(state: &PickerEmptyState) -> Self {
-        match state {
-            PickerEmptyState::NotEmpty => Self::NotEmpty,
-            PickerEmptyState::NoWorkspacesCliFound { cli_path } => Self::CliFound {
-                cli_path: cli_path.display().to_string(),
-            },
-            PickerEmptyState::NoWorkspacesCliMissing => Self::CliMissing,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct PickerView {
     pub workspaces: Vec<WorkspaceView>,
-    pub empty_state: EmptyStateView,
     /// What to tell about programs that were not found.
     pub missing: Option<String>,
 }
@@ -114,7 +169,7 @@ pub fn missing_programs(path: &OsStr, beamtalk_found: bool) -> Option<String> {
     let names: Vec<_> = beamtalk.into_iter().chain(erl).collect();
     (!names.is_empty()).then(|| {
         format!(
-            "{} not found: new workspaces and the coding agent need it. The app looks on your \
+            "{} not found: starting a project and the coding agent need it. The app looks on your \
              login shell's PATH and in the usual places, once when it starts.",
             names.join(" and ")
         )
@@ -224,12 +279,14 @@ mod list_tests {
                 project_path: Some(PathBuf::from(path)),
                 node_name: String::new(),
                 alive: true,
+                version: None,
+                last_active: None,
             })
             .collect();
         let home = Path::new("/Users/ada");
-        workspace_views(&summaries, Some(home), |_| false, |_| None)
+        workspace_views(&summaries, Some(home), |_| false, |_| None, |_| None)
             .into_iter()
-            .map(|view| (view.name, view.shows_id, view.project_path.unwrap()))
+            .map(|view| (view.name, view.shows_id, view.path.unwrap()))
             .collect()
     }
 
@@ -254,6 +311,38 @@ mod list_tests {
         assert_eq!(
             rows(&[("22df94a2ed03", "/a/shop"), ("b700c9da4da8", "/b/shop")]),
             [row("shop", true, "/a/shop"), row("shop", true, "/b/shop")]
+        );
+    }
+
+    #[test]
+    fn a_version_is_short_unless_that_hides_the_difference() {
+        let view = |runs, ide| {
+            let view = VersionView::new(runs, ide);
+            (view.short, view.differs)
+        };
+        let ide = Some("0.12.0");
+        assert_eq!(view("0.12.0", ide), ("0.12.0".into(), false));
+        assert_eq!(
+            view("0.12.0-dev+abc1234", ide),
+            ("0.12.0-dev".into(), false)
+        );
+        assert_eq!(view("0.11.0", ide), ("0.11.0".into(), true));
+        assert_eq!(view("0.11.0", None), ("0.11.0".into(), false));
+        assert_eq!(
+            view("0.12.0-dev+abc1234", Some("0.12.0-dev+def5678")),
+            ("0.12.0-dev+abc1234".into(), true)
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_both_versions() {
+        assert_eq!(
+            refusal(Some("0.11.0"), Some("0.12.0")),
+            "Did not open: it runs Beamtalk 0.11.0, this app needs 0.12.0."
+        );
+        assert_eq!(
+            refusal(None, Some("0.12.0")),
+            "Did not open: it runs an older Beamtalk, this app needs 0.12.0."
         );
     }
 

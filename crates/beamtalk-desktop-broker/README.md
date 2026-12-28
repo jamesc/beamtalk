@@ -29,7 +29,8 @@ validated it.
 | `readiness` | Two-stage probe: HTTP up, then `/readiness` |
 | `monitor` | Post-attach periodic `/readiness` re-poll |
 | `reap` | PID-file orphan sweep, hardened against PID reuse |
-| `cli_ops` | Create workspaces via the installed `beamtalk` CLI |
+| `cli_ops` | Start and stop workspaces, make projects and open the IDE in the browser via the installed `beamtalk` CLI |
+| `projects` | What the app's list remembers: when a project was last open, and which are hidden |
 
 ## What this crate does not do
 

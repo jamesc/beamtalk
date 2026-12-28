@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Open an address in the person's own browser: `beamtalk ide` opens the IDE
-//! there, the desktop app the links that lead out of it.
+//! there, the desktop app the links that lead out of it. Also a folder in the
+//! file manager and a log in the program for text.
 //!
 //! **DDD Context:** Desktop Shell
 
 use std::io;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use beamtalk_process::erl::Env;
@@ -36,9 +38,66 @@ pub fn open_browser(env: &Env, address: &str) -> io::Result<()> {
         return Ok(());
     };
     let mut command = Command::new(program);
+    command.args(args).arg(address);
+    start(command, program)
+}
+
+/// Show `folder` in the system's file manager; does nothing where there is no
+/// screen.
+///
+/// # Errors
+///
+/// If `folder` is not there, or the program can't be started.
+pub fn open_folder(env: &Env, folder: &Path) -> io::Result<()> {
+    if !folder.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("there is no folder {}", folder.display()),
+        ));
+    }
+    let os = std::env::consts::OS;
+    let Some((program, _)) = browser_command(os, env) else {
+        return Ok(());
+    };
+    let mut command = folder_command(os, program);
+    command.arg(folder);
+    start(command, program)
+}
+
+/// The command that shows a folder. It names the file manager where it can:
+/// macOS starts a folder called `x.app` as a program otherwise.
+fn folder_command(os: &str, browser: &str) -> Command {
+    match os {
+        "macos" => {
+            let mut open = Command::new("open");
+            open.args(["-a", "Finder"]);
+            open
+        }
+        "windows" => Command::new("explorer"),
+        _ => Command::new(browser),
+    }
+}
+
+/// Open the log `file` in the program for text; does nothing where there is no
+/// screen.
+///
+/// # Errors
+///
+/// If the program can't be started.
+pub fn open_log(env: &Env, file: &Path) -> io::Result<()> {
+    let os = std::env::consts::OS;
+    let Some((program, args)) = browser_command(os, env) else {
+        return Ok(());
+    };
+    let mut command = Command::new(program);
     command
-        .args(args)
-        .arg(address)
+        .args(if os == "macos" { &["-t"] } else { args })
+        .arg(file);
+    start(command, program)
+}
+
+fn start(mut command: Command, program: &str) -> io::Result<()> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -55,6 +114,21 @@ pub fn open_browser(env: &Env, address: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_never_started_as_a_program() {
+        let mac = folder_command("macos", "open");
+        assert_eq!(mac.get_args().collect::<Vec<_>>(), ["-a", "Finder"]);
+        assert_eq!(
+            folder_command("windows", "rundll32").get_program(),
+            "explorer"
+        );
+        assert_eq!(
+            folder_command("linux", "xdg-open").get_program(),
+            "xdg-open"
+        );
+        assert!(open_folder(&Env::default(), Path::new("/no/such/folder")).is_err());
+    }
 
     #[test]
     fn the_browser_is_opened_only_where_there_is_a_screen() {
