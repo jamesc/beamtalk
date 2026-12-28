@@ -136,6 +136,11 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     test "only what is offered", %{server: server} do
       assert Conversation.choose(server, %{model: "--x", effort: nil}) == {:error, :not_offered}
+      # Each names one of the two, and none undoes the one before.
+      assert Conversation.choose(server, %{model: "haiku"}) == :ok
+      assert Conversation.choose(server, %{effort: "max"}) == :ok
+      assert %{choice: %{model: "haiku", effort: "max"}} = Conversation.snapshot(server)
+      assert Conversation.choose(server, %{model: nil, effort: nil}) == :ok
       assert %{choice: %{model: nil}} = Conversation.snapshot(server)
     end
 

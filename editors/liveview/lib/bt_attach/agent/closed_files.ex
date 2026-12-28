@@ -19,7 +19,7 @@ defmodule BtAttach.Agent.ClosedFiles do
   # Names match in every folder of the project. `!` makes an exception from what is before
   # it, so the order counts.
   @patterns ~w(
-    .env .env.* *.env .envrc !.env.example !.env.sample !.env.template
+    .env .env.* *.env *.env.* .envrc !*.env.example !*.env.sample !*.env.template
     *.pem *.key *.p12 *.pfx
     id_rsa id_dsa id_ecdsa id_ecdsa_sk id_ed25519 id_ed25519_sk
     .netrc .npmrc .pypirc .git-credentials

@@ -88,10 +88,13 @@ defmodule BtAttach.Agent.Conversation do
 
   @doc """
   Choose the model and the effort from the next question on, also while the agent works.
-  The conversation goes on with it.
+  The conversation goes on with it. What `change` doesn't name stays as it is.
   """
-  @spec choose(GenServer.server(), Choice.t()) :: :ok | {:error, :not_offered}
-  def choose(server \\ __MODULE__, choice), do: GenServer.call(server, {:choose, choice})
+  @spec choose(GenServer.server(), %{
+          optional(:model) => String.t() | nil,
+          optional(:effort) => String.t() | nil
+        }) :: :ok | {:error, :not_offered}
+  def choose(server \\ __MODULE__, change), do: GenServer.call(server, {:choose, change})
 
   @doc "Forget the conversation; the next question starts another one."
   @spec clear(GenServer.server()) :: :ok | {:error, :busy}
@@ -211,7 +214,9 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
-  def handle_call({:choose, choice}, _from, state) do
+  def handle_call({:choose, change}, _from, state) do
+    choice = Map.merge(state.choice, change)
+
     if Choice.offered?(choice),
       do: {:reply, :ok, publish(choose_now(state, choice))},
       else: {:reply, {:error, :not_offered}, state}

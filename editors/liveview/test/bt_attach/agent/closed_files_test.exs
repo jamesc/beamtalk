@@ -21,14 +21,15 @@ defmodule BtAttach.Agent.ClosedFilesTest do
     end
 
     for name <-
-          ~w(.env .env.local .env.production prod.env .envrc server.pem server.key a.p12 a.pfx id_rsa
+          ~w(.env .env.local .env.production prod.env prod.env.local .envrc server.pem server.key a.p12 a.pfx id_rsa
                    id_ed25519 .netrc .npmrc .pypirc .git-credentials),
         path <- [name, "deep/down/" <> name],
         do: assert(closed?.(path), path)
 
     assert closed?.("secrets/a/b.txt")
 
-    for path <- ~w(.env.example deep/.env.sample .env.template id_rsa.pub src/env.bt
+    for path <-
+          ~w(.env.example deep/.env.sample .env.template prod.env.example id_rsa.pub src/env.bt
                    src/key.bt beamtalk.toml),
         do: refute(closed?.(path), path)
   end

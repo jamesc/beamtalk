@@ -120,11 +120,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
     do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
 
-  # One of the two: the other stays. An empty value is *Default*.
+  # Only what was clicked: this page may not have seen the last change of the other one
+  # yet. An empty value is *Default*.
   defp handle(socket, "choose", %{"what" => what, "name" => name})
        when what in ["model", "effort"] and is_binary(name) do
-    choice = Map.put(socket.assigns.agent.choice, String.to_existing_atom(what), present(name))
-    done(socket, fn -> Conversation.choose(choice) end)
+    change = %{String.to_existing_atom(what) => present(name)}
+    done(socket, fn -> Conversation.choose(change) end)
   end
 
   defp handle(socket, "whole", %{"id" => id}) when is_binary(id),
@@ -551,8 +552,10 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp default(name), do: "Default (#{named(name)})"
 
   defp named("xhigh"), do: "Extra high"
-  defp named("claude-" <> _ = full), do: full
-  defp named(name), do: String.capitalize(name)
+
+  # A full name stays as it is.
+  defp named(name),
+    do: if(name in (Choice.models() ++ Choice.efforts()), do: String.capitalize(name), else: name)
 
   # The model that answered, as soon as one has, and else the one that is asked for.
   defp chosen(%{choice: choice, default: default, answered: answered}) do

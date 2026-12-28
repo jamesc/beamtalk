@@ -95,7 +95,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
             {"claude-sonnet-9", "Sonnet 9 ·"},
             {"claude-haiku-9-20990101", "Haiku 9 ·"},
             {"claude-9-old", "claude-9-old ·"},
-            {"other/model", "Other/model ·"}
+            {"other/model", "other/model ·"}
           ] do
         publish(view, choice: opus, answered: full)
         assert named(view) =~ short
@@ -111,11 +111,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     test "each is chosen without the other", %{conn: conn} do
       view = open(conn, %{@idle | choice: %{model: "opus", effort: "low"}})
       view |> option("Sonnet") |> render_click()
-      assert_receive {:asked, {:choose, %{model: "sonnet", effort: "low"}}}
+      assert_receive {:asked, {:choose, change}}
+      assert change == %{model: "sonnet"}
       view |> option("Max") |> render_click()
-      assert_receive {:asked, {:choose, %{model: "opus", effort: "max"}}}
+      assert_receive {:asked, {:choose, change}}
+      assert change == %{effort: "max"}
       view |> element("#agent-choice [aria-label=Model] button", "Default") |> render_click()
-      assert_receive {:asked, {:choose, %{model: nil, effort: "low"}}}
+      assert_receive {:asked, {:choose, change}}
+      assert change == %{model: nil}
 
       render_hook(view, "agent_choose", %{"what" => "mode", "name" => "auto"})
       refute_received {:asked, _}
