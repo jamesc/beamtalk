@@ -41,9 +41,9 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_MCP_EVAL_TIMEOUT` | MCP server: timeout for `eval`, in seconds; default 30. The `evaluate` tool's `timeout_secs` overrides it per call. |
 | `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
 | `BEAMTALK_REPL_STARTUP_TIMEOUT_MS` | MCP client: how long to wait for a shared REPL to start, in milliseconds. |
-| `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. A workspace whose compiler can't start does not start and says why. |
+| `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. A workspace whose compiler can't start does not start and says why. `beamtalk release` with `include-compiler` packs the binary beside the running `beamtalk`, and the one named here only when there is none. |
 | `BEAMTALK_CLI_BIN` | Path of the `beamtalk` command a workspace runs to build changed dependencies. Every node the CLI starts with a compiler gets it set to the running `beamtalk`, or to the caller's own value if set; checked before the build directories and `PATH`. |
-| `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary (`beamtalk-exec`); checked before the build directories and `PATH`, but after the helper that a release holds itself (`beamtalk_exec_port.erl`, BT-7278). Every node the CLI starts (`run`, `test`, REPL, workspace) gets it set to the helper beside the running `beamtalk`, or to the caller's own value if set (`beamtalk_process::erl::pin_exec_helper`, BT-6159), so an install never depends on `PATH` to find it. |
+| `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary (`beamtalk-exec`); checked before the build directories and `PATH`, but after the helper that a release holds itself (`beamtalk_exec_port.erl`, BT-7278). Every node the CLI starts (`run`, `test`, REPL, workspace) gets it set to the helper beside the running `beamtalk`, or to the caller's own value if set (`beamtalk_process::erl::pin_exec_helper`, BT-6159), so an install never depends on `PATH` to find it. `beamtalk release` ignores the variable and packs the helper beside the running `beamtalk`. |
 | `BEAMTALK_RUNTIME_DIR` | Explicit runtime directory; an invalid directory is a hard error (`crates/beamtalk-core/src/ffi_type_specs.rs`). |
 | `BENCH_TMP` | Benchmarks only (`benchmarks/edit-critical-section/`). Directory for the throwaway `HOME` the benchmark workspace uses; default `/tmp`. `run.sh` sets it to its output directory. |
 | `BEAMTALK_STUBS_DIR` | Overrides the sysroot-derived directory of distribution stubs; an invalid value only logs a warning. |
@@ -75,7 +75,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
 | `BEAMTALK_CORE_SNAPSHOT_ONLY` | Opt-in for snapshot-only output (`crates/beamtalk-cli/src/commands/util.rs`). |
 | `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node (with its method kind: actor method, actor closure, class method, value type, REPL) every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
-| `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. The LiveView front looks for `beamtalk-exec` and `beamtalk-mcp` beside it, too, when the agent is first used (`BtAttach.Agent.Installation`). |
+| `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. The LiveView front looks for `beamtalk-exec` and `beamtalk-mcp` beside it, too, when the agent is first used (`BtAttach.Agent.Installation`). `beamtalk ide` sets it to itself for the IDE it starts, unless it is set already. |
 | `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it and runs the bundled launcher (BT-5194). |
 | `BEAMTALK_BUILD_CHANNEL` | Distribution channel (`edge`, `nightly`) of a CI build; set by `edge.yml` and `nightly.yml`. |
 | `BEAMTALK_BUILD_COMMIT` | Commit being built when there is no `.git` directory; otherwise `git rev-parse` is used. |
@@ -106,6 +106,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `NO_COLOR` | Disables the colour output of the REPL and of `beamtalk test`. |
 | `TERM` | `dumb` disables the colour output of the REPL and of `beamtalk test`. |
 | `HOME` | Home directory for `~/.beamtalk` on every platform, Windows included (then `USERPROFILE`). Also forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
+| `TZ` | Time zone of `DateTime toLocal`. The CLI forwards it to the detached workspace node (`crates/beamtalk-process/src/erl/mod.rs`, BT-7267). |
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
@@ -133,6 +134,7 @@ Read by `config/runtime.exs` and the `bt_attach` application.
 | `BT_IDE_DEV_AUTH` | `1`, `true` or `yes` enables development authentication. |
 | `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`), read by the front and the desktop broker. |
 | `BT_IDE_AGENT` | `claude` switches the coding agent on, `off` switches it off; wins over `provider` in the `[agent]` table of `ide.toml`. Unset and with no such table, it is off. It stays off with OIDC and on a non-loopback bind (`BtAttach.Agent`). |
+| `BT_IDE_AGENT_TURN_MINUTES` | Longest time one turn of the coding agent may work, 1 to 1440 minutes; waiting for an answer does not count. Wins over `turn_minutes` in the `[agent]` table of `ide.toml`; default 30. With another value and the agent on, the front does not start. |
 | `BT_WORKSPACE_NODE` | Workspace node to attach to; default `beamtalk_workspace_spike@localhost`. |
 | `BT_WORKSPACE_COOKIE_FILE` | LiveView front: path of a file holding the workspace node's cookie (normally `~/.beamtalk/workspaces/<id>/cookie`, or a mounted secret). Preferred over `BT_WORKSPACE_COOKIE`. |
 | `BT_WORKSPACE_COOKIE` | LiveView front: the workspace node's cookie itself. Still accepted; the front moves it out of its OS environment when the application starts, so the processes it starts after that do not inherit it (ones started earlier, such as the release scripts, do). Prefer `BT_WORKSPACE_COOKIE_FILE`. |

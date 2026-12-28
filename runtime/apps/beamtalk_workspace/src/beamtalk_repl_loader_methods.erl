@@ -971,6 +971,10 @@ changelog_warnings({warning, Text}) -> [Text].
 %%     already live in memory.
 %%   - The flush is best-effort. A conflict / I/O failure leaves the entry
 %%     pending in the log; the user can re-flush manually after reconciling.
+%%   - It waits while an edit made without `save' access is pending (ADR 0169
+%%     Decision 4): a flush writes all that is pending, so it would write that one
+%%     too. An edit made without `save' never starts one. Edits run one at a time
+%%     (ADR 0157), so none can be recorded between the check and the flush.
 %%
 %% A successful flush returns a `FlushResult' summary; we log a warning when
 %% the summary reports conflicts so an autoflush failure is observable in the
@@ -983,7 +987,9 @@ maybe_autoflush(durable) ->
     %% was built with `include_compiler` and so can install a live patch.
     case
         beamtalk_capability:available(autoflush) andalso
-            beamtalk_workspace_meta:get_setting(autoflush, false) =:= true
+            beamtalk_workspace_meta:get_setting(autoflush, false) =:= true andalso
+            beamtalk_refactor_support:may_save() andalso
+            beamtalk_workspace_changelog:waiting_for_save() =:= []
     of
         true -> do_autoflush();
         false -> ok

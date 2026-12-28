@@ -28,7 +28,7 @@
 // Write through `beamtalk_process::console` instead.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
-use beamtalk_process::errln;
+use beamtalk_process::{errln, outln};
 
 /// Async TCP client for communicating with a running beamtalk REPL.
 mod client;
@@ -48,6 +48,7 @@ use tracing_subscriber::{self, EnvFilter, reload};
 
 /// Beamtalk MCP server — interact with live beamtalk objects.
 #[derive(Parser, Debug)]
+#[allow(clippy::struct_excessive_bools)] // Independent command-line switches.
 #[command(
     name = "beamtalk-mcp",
     about = "MCP server for beamtalk REPL — agent interaction with live objects",
@@ -107,6 +108,12 @@ struct Args {
     #[arg(long, value_name = "CLASSES", value_delimiter = ',', value_enum)]
     access: Vec<AccessClass>,
 
+    /// Print the names of the tools that only read, one per line, and exit
+    /// without connecting. A program that asks a person before an agent's call
+    /// takes from here which calls need no question.
+    #[arg(long, conflicts_with = "remote")]
+    print_read_only_tools: bool,
+
     /// Stop what this server is still evaluating when it ends, even when it is
     /// killed. Without the option the workspace goes on with the evaluation.
     #[arg(long)]
@@ -158,6 +165,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // client's pipes, and hold them open after us.
     beamtalk_process::std_handles::disinherit_startup_handles();
     let args = Args::parse();
+    if args.print_read_only_tools {
+        for name in server::read_only_tools() {
+            outln!("{name}");
+        }
+        return Ok(());
+    }
     if let Some(address) = args.remote.as_deref() {
         // ADR 0165: hand stdio to ssh explicitly (the startup handles are no
         // longer inheritable) and exit with its status.
@@ -979,6 +992,7 @@ mod tests {
             start: false,
             allow_outside_project: false,
             access: Vec::new(),
+            print_read_only_tools: false,
             interrupt_on_disconnect: false,
         };
         let result = resolve_port_and_cookie(&args).await;

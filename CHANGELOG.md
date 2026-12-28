@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Standard Library
+
+- **`System findExecutable: "git"` answers the absolute path of a program in `PATH`, or `nil` (BT-7267, #7397).** Unlike Erlang's `os:find_executable/1`, it doesn't look in the current directory on Windows.
+- **`Random secureBytes: 32` answers random bytes for keys and tokens, as a `Binary` (BT-7267, #7397).** Nothing else in `Random` is safe for secrets.
+- **`File size: path` answers a `Result` with the size of a file in bytes (BT-7267, #7397).** It follows a symbolic link, which `File info:` doesn't. A directory is an `io_error`.
+- **`aDateTime toLocal` answers the same instant in the machine's time zone (BT-7267, #7397)**, with the offset the zone has at that instant.
+- **`aPid mailboxSize`, `aPid memory` and `aPid stackTrace` show what a process is doing (BT-7267, #7397):** how many messages wait for it, how many bytes it uses, and where it is now, as a list of `StackFrame`s. All three answer `nil` if it has ended.
+- **`System processorCount`, `System memory` and `System processCount` describe the node (BT-7267, #7397):** the processors that Beamtalk can use, the bytes in use and the processes running. On Linux a container's CPU limit counts for `processorCount`.
+- **Fix: `File rename:to:` over an existing file takes one step on Windows too (BT-6379, #7393).** A node killed at that moment could leave no file, with the old one beside it as `erl-<hex>-<hex>.tmp`.
+
+### Tooling
+
+- **`beamtalk ide` opens the browser IDE on the current project with one command (BT-7276, BT-7277, #7413, #7428).** It starts the workspace, gets the IDE for your version (it asks before downloading) and opens the page. Ctrl+C stops the IDE and leaves the workspace running. A new download removes older ones, except the newest other one and any that `beamtalk ide` has running. See [LiveView IDE](docs/beamtalk-tooling.md#liveview-ide).
+- **`beamtalk release` includes `beamtalk-exec`, the helper that starts programs (BT-7278, #7416, #7436).** `Subprocess` and `ReactiveSubprocess` now work in a release on a machine without Beamtalk, and you no longer need to copy the helper there yourself. A release that starts programs must be built on the platform it runs on, also with `--no-include-erts`; elsewhere the error names both platforms. The build warns when `beamtalk` and Erlang on the build machine are for different platforms. See [Starting programs](docs/development/deploying.md#starting-programs).
+- **`beamtalk release` with `include-compiler` packs the compiler port of its own installation (BT-7278, #7436).** It uses `BEAMTALK_COMPILER_PORT_BIN` only when it has none.
+- **MCP has a `read_method` tool that answers a method's source and version, and `save_method` takes that version as `base_version` (BT-7274, #7409).** So an agent can't replace a change that somebody made meanwhile without noticing. A save without `base_version` still goes through, and says so when it replaced a method.
+- **Every read-only MCP tool works on a server started with `beamtalk-mcp --access read` (BT-7274, #7418).** `docs`, `list_packages`, `package_classes`, `precheck_method` and `recheck_image` used to need `change`. Only `supervision_tree` with `scope: "system"` still does. New protocol operations: `help`, `packages`, `package-classes`, `precheck-method`, `recheck-image`, `try-method`, `reload-class` and `load-path`.
+- **`beamtalk-mcp --interrupt-on-disconnect` makes the workspace stop what the server is still evaluating when the server ends (BT-7277, #7419)**, also when it is killed.
+- **In the LiveView IDE's `/next`, a test class runs from its own page, and the new Tests page lists every test class with its last result (BT-7275, #7408).** A failure links to its method. Tests run in the system the IDE is attached to, so a run asks first when the project's application is running there. A load says how many test classes there are, and its warnings are folded.
+- **In the LiveView IDE's `/next`, Changes is sorted for reading a large change (BT-7275, #7420):** by class, then each edit that several methods have in common shown once, then the tests. A renamed method or class shows its old name.
+- **`:sync` and `Workspace sync` are faster when little has changed (BT-7291, #7427).** They ask the file system one question for an unchanged file instead of about twenty. On a project of 316 files a sync without changes takes about 60 ms instead of 380 ms, and it no longer takes seconds or minutes when the machine is busy.
+- **Saving many changed files is faster on Windows (BT-6379, #7393):** 100 files take about 0.15 s instead of 2.8 s.
+- **`:sync` warns of an `erl-*.tmp` in the project's source folders that may hold the only copy of a file's previous text (BT-6379, #7393).** Before, only the workspace's log named it.
+- **A workspace started by the REPL gets your `TZ` (BT-7267, #7397)**, so local times there are in the zone you set.
+- **Fix: `beamtalk deps`, and builds that resolve registry dependencies, work where git is set to `safe.bareRepository=explicit` (#7415).**
+- **Fix: `beamtalk deps` no longer changes your repository when it runs in a git hook (#7415).** The git commands of `beamtalk`, `publish` included, now ignore `GIT_DIR` and use the repository of the directory. A project whose repository is named only by `GIT_DIR` can't be published that way any more.
+
+### Runtime
+
+- **Autoflush (`Workspace autoflush: true`) waits while an edit is pending that was made on a connection without `save` access (BT-7274, #7424)**, such as an agent's on `beamtalk-mcp --access read,change`. Your own edits wait with it until it is saved, undone or replaced. On such a connection, `Workspace flush` and `Workspace autoflush: true` are refused. See [`autoflush`](docs/beamtalk-language-features.md#autoflush).
+- **Fix: evaluations in different sessions of one workspace no longer end each other or answer with each other's result when they run at the same time (BT-7286, #7422).**
+- **A block made by a REPL input stops working once about 10,000 later inputs with blocks were evaluated in the workspace, and says so (BT-7286, #7422, #7435).** To keep a block for good, put its code in a method of a class. See [Known Limitations](docs/known-limitations.md#a-block-of-an-old-repl-input-stops-working-in-the-end).
+- **An evaluation that ends because a class whose old code it still ran was loaded again says so (BT-7286, #7422)**, instead of naming the heap limit.
+- **Fix: three faults around loading a class, which 0.10.0 and 0.11.0 have (#7392).** Unloading a class module just after loading it, or reloading the same code, could turn the runtime's caches off for 5 seconds, which made message sends slower. The caches could stay off until the node restarted if a runtime module was replaced during a load. And if the Erlang code server was held up for more than 5 seconds during a load, an answer from the replaced code, such as whether a class conforms to a protocol, could stay cached until the next class change.
+
 ## 0.11.0 — 2026-12-27
 
 Upgrading from 0.10? See the [upgrade guide](docs/beamtalk-upgrading.md).

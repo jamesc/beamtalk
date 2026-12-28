@@ -1,0 +1,76 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.Permission do
+  @moduledoc """
+  What the front answers when Claude Code asks if it may use a tool (ADR 0169
+  Decision 3). The agent is started the same way in both modes, and everything that is
+  not a read in its project reaches this module.
+
+  | | `:ask` | `:auto` |
+  |---|---|---|
+  | a tool of `beamtalk-mcp` that only reads | yes | yes |
+  | any other tool of `beamtalk-mcp` | the person decides | yes |
+  | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no |
+  | everything else, which it should not have | no | no |
+
+  Which tools only read says `beamtalk-mcp` itself (`Installation.reading_tools/1`).
+  This is consent and no wall: code that was allowed can do whatever the person can.
+  """
+
+  @prefix "mcp__beamtalk__"
+
+  # Tools that edit, load, test or undo, for the wording of a question only. What they
+  # change or test can run code later. A tool that is not here counts as running code.
+  @known ~w(save_method try_method save_class remove_method remove_class rename_class
+            rename_method reload_class load_file load_project unload test interrupt
+            enable_tracing disable_tracing enable_stats disable_stats supervision_tree)
+
+  @type mode :: :ask | :auto
+
+  @typedoc "What *allow this kind* covers: one tool, or everything that runs code."
+  @type kind :: :code | String.t()
+
+  @typedoc "What Claude Code asks, as `agents` hands it over."
+  @type request :: %{String.t() => term()}
+
+  @doc "The answer, or `{:ask, kind}`: the person has to decide."
+  @spec decide(request(), mode(), MapSet.t(kind()), [String.t()]) ::
+          :allow | {:deny, String.t()} | {:ask, kind()}
+  def decide(%{"tool_name" => @prefix <> tool} = request, mode, allowed, reading) do
+    kind = kind(tool, request["tool_input"])
+
+    cond do
+      tool in reading or mode == :auto or MapSet.member?(allowed, kind) -> :allow
+      true -> {:ask, kind}
+    end
+  end
+
+  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading) when tool in ~w(Read Grep Glob) do
+    {:deny, "Only files of this project can be read here. Go on without this one."}
+  end
+
+  def decide(_request, _mode, _allowed, _reading),
+    do: {:deny, "The IDE doesn't offer this tool. Use those of the `beamtalk` server."}
+
+  # `if_absent` is code that runs when there is no such method.
+  defp kind("remove_method", %{"if_absent" => code}) when code not in [nil, ""], do: :code
+  defp kind(tool, _input) when tool in @known, do: tool
+  defp kind(_tool, _input), do: :code
+
+  @no "The person said no to this. Don't try the same in another way."
+
+  @doc "Whether a step failed because the person said no."
+  @spec refused?(String.t()) :: boolean()
+  def refused?(result), do: String.starts_with?(result, @no)
+
+  @doc "What the agent reads when the person said no, with their sentence if there is one."
+  @spec refusal(String.t() | nil) :: String.t()
+  def refusal(sentence) do
+    @no <>
+      case String.trim(sentence || "") do
+        "" -> " Say what you need it for, or go on without it."
+        said -> " They say: " <> said
+      end
+  end
+end

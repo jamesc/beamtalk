@@ -47,6 +47,26 @@ defmodule BtAttach.Agent do
     end
   end
 
+  @turn_minutes 30
+
+  @doc """
+  The longest time that one turn may work, in milliseconds; waiting for the person does
+  not count. `{:error, sentence}` for a setting that is no number of minutes.
+  """
+  @spec turn_ms(String.t() | nil) :: {:ok, pos_integer()} | {:error, String.t()}
+  def turn_ms(setting \\ Application.get_env(:bt_attach, :agent_turn_minutes)) do
+    case setting && Integer.parse(setting) do
+      nil ->
+        {:ok, @turn_minutes * 60_000}
+
+      {minutes, ""} when minutes in 1..1440 ->
+        {:ok, minutes * 60_000}
+
+      _ ->
+        {:error, "The agent's longest turn has to be 1 to 1440 minutes, not #{inspect(setting)}."}
+    end
+  end
+
   @doc "Why a configured agent is off, as a sentence for the log; `nil` if nobody asked for one."
   @spec describe_off(off_reason()) :: String.t() | nil
   def describe_off(:not_configured), do: nil

@@ -309,6 +309,7 @@ the call site.
 -spec flush() -> flush_result().
 flush() ->
     ok = beamtalk_capability:require(flush, 'Workspace', <<"Workspace flush">>),
+    ok = beamtalk_repl_ops:require_save(flush, <<"Workspace flush">>),
     flush_result(beamtalk_workspace_flush:flush()).
 
 -doc """
@@ -322,6 +323,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) flush: filter`.
 -spec flush(term()) -> flush_result().
 flush(Filter) ->
     ok = beamtalk_capability:require('flush:', 'Workspace', <<"Workspace flush:">>),
+    ok = beamtalk_repl_ops:require_save('flush:', <<"Workspace flush:">>),
     ok = check_flush_class(Filter),
     flush_result(beamtalk_workspace_flush:flush(Filter)).
 
@@ -339,6 +341,9 @@ never read from a workspace setting.
 flush(Filter, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'flush:confirmDestructive:', 'Workspace', <<"Workspace flush:confirmDestructive:">>
+    ),
+    ok = beamtalk_repl_ops:require_save(
+        'flush:confirmDestructive:', <<"Workspace flush:confirmDestructive:">>
     ),
     ok = check_flush_class(Filter),
     flush_result(beamtalk_workspace_flush:flush(Filter, ConfirmDestructive)).
@@ -374,6 +379,9 @@ flushIncludingDestructive` bare-unary selector.
 flushIncludingDestructive() ->
     ok = beamtalk_capability:require(
         flushIncludingDestructive, 'Workspace', <<"Workspace flushIncludingDestructive">>
+    ),
+    ok = beamtalk_repl_ops:require_save(
+        flushIncludingDestructive, <<"Workspace flushIncludingDestructive">>
     ),
     flush_result(beamtalk_workspace_flush:flush_including_destructive()).
 
@@ -486,6 +494,7 @@ changeLogFlushKinds(KindsSet, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'changes flushKinds:', 'Workspace', <<"Workspace changes flushKinds:">>
     ),
+    ok = beamtalk_repl_ops:require_save('changes flushKinds:', <<"Workspace changes flushKinds:">>),
     case kinds_to_list(KindsSet) of
         {ok, Kinds} ->
             flush_result(beamtalk_workspace_flush:flush_kinds(Kinds, ConfirmDestructive));
@@ -540,6 +549,12 @@ Returns the new value so the caller sees the effective state.
 """.
 -spec setAutoflush(term()) -> boolean().
 setAutoflush(Value) when is_boolean(Value) ->
+    %% To turn it on writes the edits of others from then on; off writes nothing.
+    ok =
+        case Value of
+            true -> beamtalk_repl_ops:require_save('autoflush:', <<"Workspace autoflush: true">>);
+            false -> ok
+        end,
     ok = beamtalk_workspace_meta:set_setting(autoflush, Value),
     Value;
 setAutoflush(Other) ->

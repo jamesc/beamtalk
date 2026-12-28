@@ -319,7 +319,7 @@ pub fn pin_exec_helper(cmd: &mut Command, env: &Env) {
 
 /// The `beamtalk-exec` of this install, by the rule of [`pin_exec_helper`].
 #[must_use]
-pub fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
+pub(crate) fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
     exec_helper_for(env, std::env::current_exe().ok().as_deref())
 }
 

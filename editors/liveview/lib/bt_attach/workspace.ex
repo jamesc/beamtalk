@@ -2443,7 +2443,8 @@ defmodule BtAttach.Workspace do
   # Keys are mapped by name from a fixed list, so remote text never makes an atom.
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
-                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files),
+                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
+                   holdsAutoflush),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2736,10 +2737,17 @@ defmodule BtAttach.Workspace do
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
 
+    # Autoflush is on and waits (ADR 0169 Decision 4). Read from all entries: the one it
+    # waits for may have no row, because a later try of the same method hides it.
+    holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
+
     entries
     |> Enum.filter(&pending_entry?/1)
     |> Enum.map(fn entry ->
-      Map.put(entry_to_row(entry), :agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      entry
+      |> entry_to_row()
+      |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      |> Map.put(:holds_autoflush, holds_autoflush)
     end)
     |> Enum.reverse()
     |> mark_buried()

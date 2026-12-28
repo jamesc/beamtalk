@@ -1053,7 +1053,7 @@ spawn_class_worker(ClassName, Parent, Ref) ->
 spawn_class_worker_process(ClassName, Parent, Ref) ->
     %% The run's property options (ADR 0163 decision 3) belong to the worker too.
     PropertyOptions = beamtalk_test_case:property_options(),
-    spawn_monitor(fun() ->
+    Run = beamtalk_refactor_support:keep_save_mark(fun() ->
         Result =
             try
                 beamtalk_test_case:with_property_options(PropertyOptions, fun() ->
@@ -1076,7 +1076,8 @@ spawn_class_worker_process(ClassName, Parent, Ref) ->
                     )
             end,
         Parent ! {Ref, Result}
-    end).
+    end),
+    spawn_monitor(Run).
 
 -doc "Split a list at position N, clamping to list length.".
 -spec safe_split(non_neg_integer(), [T]) -> {[T], [T]} when T :: term().

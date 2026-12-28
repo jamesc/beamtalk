@@ -763,6 +763,9 @@
             closed={@closed_changes}
             role={@role}
           />
+          <p :if={Enum.any?(@changes, & &1.holds_autoflush)} class="mute">
+            Autoflush is on, but writes nothing until the agent's changes are saved or undone.
+          </p>
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
           <.drafts drafts={Code.open_drafts(@drafts)} />

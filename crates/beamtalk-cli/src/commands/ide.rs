@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_core::ffi_type_specs::RuntimeLayout;
+use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
@@ -40,6 +41,7 @@ use crate::diagnostic::with_help;
 use source::{Archive, Ide};
 
 const DEFAULT_PORT: u16 = 4000;
+const IDE_DIR_VAR: &str = "BEAMTALK_IDE_DIR";
 /// How long a started IDE may take until it reaches the workspace.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(200);
@@ -56,10 +58,10 @@ pub struct IdeArgs {
     #[arg(long, value_name = "WORKSPACE")]
     workspace: Option<String>,
 
-    /// Port of the IDE's page. If it is taken, a free one is used; 0 always
-    /// takes a free one
-    #[arg(long, default_value_t = DEFAULT_PORT)]
-    port: u16,
+    /// Port of the IDE's page (default 4000). If it is taken, a free one is
+    /// used; 0 always takes a free one
+    #[arg(long)]
+    port: Option<u16>,
 
     /// Print the address, but don't open the browser
     #[arg(long)]
@@ -142,14 +144,21 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
 
     // From here on an interrupt must stop the IDE first.
     let interrupted = interrupt_flag();
-    let mut front = start_ide(paths, &running_dir, &target.workspace_id, &ide, args.port)?;
+    let port = args.port.unwrap_or(DEFAULT_PORT);
+    let mut front = start_ide(
+        paths,
+        &running_dir,
+        &target.workspace_id,
+        &ide,
+        port,
+        installation(env),
+    )?;
     let ready = front.wait_until_ready(paths, &interrupted)?;
     drop(starting);
     if ready {
-        if args.port != 0 && front.port != args.port {
+        if port != 0 && front.port != port {
             outln!(
-                "Port {} is taken, so the IDE is on port {}.",
-                args.port,
+                "Port {port} is taken, so the IDE is on port {}.",
                 front.port
             );
         }
@@ -203,11 +212,7 @@ fn resolve_target(paths: &BeamtalkPaths, name: Option<&str>) -> Result<Target> {
 fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<Ide> {
     let version = beamtalk_version();
     let source_tree = source_tree();
-    let named = args.ide_dir.clone().or_else(|| {
-        env.var_os("BEAMTALK_IDE_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-    });
+    let named = args.ide_dir.clone().or_else(|| path_from(env, IDE_DIR_VAR));
     if let Some(ide) = source::find(paths, named.as_deref(), source_tree.as_deref(), version)? {
         return Ok(ide);
     }
@@ -229,6 +234,24 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
     }
     outln!("Downloading the IDE...");
     archive.install(env, paths, version, source::fetch)
+}
+
+/// The path in the variable `name`; an empty one counts as unset.
+fn path_from(env: &Env, name: &str) -> Option<PathBuf> {
+    env.var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The `beamtalk` the IDE takes `beamtalk-mcp` and `beamtalk-exec` from: the
+/// one the person names, else this one, whichever comes first in `PATH`.
+fn installation(env: &Env) -> Option<PathBuf> {
+    match path_from(env, CLI_PATH_OVERRIDE_ENV) {
+        // The IDE runs in another folder. A bare name is looked up in `PATH`.
+        Some(named) if named.components().count() > 1 => std::path::absolute(named).ok(),
+        Some(named) => Some(named),
+        None => std::env::current_exe().ok(),
+    }
 }
 
 /// The source tree this command runs from, if it does.
@@ -292,7 +315,7 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
     }
     let address = address(front.port);
     outln!("The IDE for this workspace runs already: {address}");
-    let unused = unused_options(args, front.port);
+    let unused = unused_options(env, args, front.port);
     if !unused.is_empty() {
         errln!(
             "⚠️  {} had no effect on it. Stop that IDE first to start one with other options.",
@@ -306,12 +329,17 @@ fn open_running(env: &Env, args: &IdeArgs, front: &FrontRecord) -> Result<()> {
 }
 
 /// The options that ask for another IDE than the one that runs on `port`.
-fn unused_options(args: &IdeArgs, port: u16) -> Vec<&'static str> {
+fn unused_options(env: &Env, args: &IdeArgs, port: u16) -> Vec<&'static str> {
     let mut unused = Vec::new();
     if args.ide_dir.is_some() {
         unused.push("`--ide-dir`");
+    } else if path_from(env, IDE_DIR_VAR).is_some() {
+        unused.push("`BEAMTALK_IDE_DIR`");
     }
-    if ![DEFAULT_PORT, 0, port].contains(&args.port) {
+    if args
+        .port
+        .is_some_and(|wanted| wanted != 0 && wanted != port)
+    {
         unused.push("`--port`");
     }
     unused
@@ -425,8 +453,10 @@ fn start_ide(
     workspace_id: &str,
     ide: &Ide,
     wanted_port: u16,
+    installation: Option<PathBuf>,
 ) -> Result<RunningIde> {
     let mut config = LaunchConfig::new(ide.launcher(), workspace_id.to_string());
+    config.cli_path = installation;
     config.port = if is_free(wanted_port) { wanted_port } else { 0 };
     let launched = match launch_front(&config) {
         // Somebody took the port between the look and the start.
@@ -569,12 +599,34 @@ mod tests {
             ide_dir: ide_dir.map(PathBuf::from),
             download: false,
         };
-        assert!(unused_options(&args(DEFAULT_PORT, None), 5000).is_empty());
-        assert!(unused_options(&args(5000, None), 5000).is_empty());
+        let unset = Env::default();
+        assert!(unused_options(&unset, &args(None, None), 5000).is_empty());
+        assert!(unused_options(&unset, &args(Some(0), None), 5000).is_empty());
+        assert!(unused_options(&unset, &args(Some(5000), None), 5000).is_empty());
+        // Also the default port, when the person asks for it.
         assert_eq!(
-            unused_options(&args(6000, Some("ide")), 5000),
+            unused_options(&unset, &args(Some(DEFAULT_PORT), Some("ide")), 5000),
             ["`--ide-dir`", "`--port`"]
         );
+        let named = Env::from_pairs([("BEAMTALK_IDE_DIR", "ide")]);
+        assert_eq!(
+            unused_options(&named, &args(None, None), 5000),
+            ["`BEAMTALK_IDE_DIR`"]
+        );
+    }
+
+    #[test]
+    fn the_ide_is_told_which_installation_starts_it() {
+        let this = std::env::current_exe().unwrap();
+        assert_eq!(installation(&Env::default()), Some(this.clone()));
+        let empty = Env::from_pairs([("BEAMTALK_CLI_PATH", "")]);
+        assert_eq!(installation(&empty), Some(this));
+        let named = |path| installation(&Env::from_pairs([("BEAMTALK_CLI_PATH", path)]));
+        // The IDE doesn't run in this folder.
+        for path in ["/opt/bt/beamtalk", "target/debug/beamtalk"] {
+            assert_eq!(named(path), Some(std::path::absolute(path).unwrap()));
+        }
+        assert_eq!(named("beamtalk"), Some("beamtalk".into()));
     }
 
     #[test]

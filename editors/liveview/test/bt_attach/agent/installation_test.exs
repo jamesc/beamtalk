@@ -53,7 +53,12 @@ defmodule BtAttach.Agent.InstallationTest do
       assert expected.version =~ @own
       assert expected.mcp == Path.join(dir, "bin/beamtalk-mcp")
       assert expected.exec == Path.join(dir, "bin/beamtalk-exec")
-      assert Installation.find(%{"PATH" => "#{dir}/bin:/usr/bin:/bin"}) == {:ok, expected}
+
+      path = "#{dir}/bin:/usr/bin:/bin"
+      assert Installation.find(%{"PATH" => path}) == {:ok, expected}
+
+      assert Installation.find(%{"PATH" => path, "BEAMTALK_CLI_PATH" => "beamtalk"}) ==
+               {:ok, expected}
     end
 
     test "a source checkout", %{tmp_dir: dir} do
