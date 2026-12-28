@@ -27,6 +27,8 @@
 //!   (ADR 0070)
 //! - `later_send_validators` — `(self after: ms) look` without a message, with
 //!   `!`, or with a message that can't be sent later (ADR 0172)
+//! - `raw_message_validators` — a raw message to an actor that never sees it
+//!   (ADR 0172)
 //! - `pending_call_validators` — a pending call in an actor that never sees its
 //!   answer (ADR 0168 § 5)
 //! - `reserved_name_validators` — reserved internal-namespace name checks
@@ -54,6 +56,7 @@ mod native_validators;
 mod operator_validators;
 pub(crate) mod package_validators;
 mod pending_call_validators;
+mod raw_message_validators;
 mod reserved_name_validators;
 mod sendability_validators;
 mod structural_validators;
@@ -109,6 +112,7 @@ pub(crate) use operator_validators::{
 };
 pub(crate) use package_validators::{check_package_qualifiers, check_superclass_packages};
 pub(crate) use pending_call_validators::check_pending_call_receiver;
+pub(crate) use raw_message_validators::check_raw_messages;
 pub(crate) use reserved_name_validators::check_reserved_internal_names;
 pub(crate) use sendability_validators::{
     check_block_capture_sendability, check_undeclared_handle_class,

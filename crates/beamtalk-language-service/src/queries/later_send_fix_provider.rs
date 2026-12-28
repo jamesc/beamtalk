@@ -12,7 +12,7 @@
 
 use beamtalk_core::actor_send_forms::{WATCH_SELECTOR, delay_of_self_after};
 use beamtalk_core::ast::{Expression, Module};
-use beamtalk_core::ast_walker::walk_expression;
+use beamtalk_core::ast_walker::{instance_methods, walk_expression};
 use beamtalk_core::semantic_analysis::ClassHierarchy;
 use beamtalk_core::source_analysis::Span;
 
@@ -29,11 +29,11 @@ pub fn compute_later_send_actions(
     end: u32,
 ) -> Vec<CodeAction> {
     let mut actions = Vec::new();
-    for class in &module.classes {
-        if !hierarchy.is_actor_subclass(&class.name.name) {
+    for (class_name, method) in instance_methods(module) {
+        if !hierarchy.is_actor_subclass(class_name) {
             continue;
         }
-        for stmt in class.methods.iter().flat_map(|method| &method.body) {
+        for stmt in &method.body {
             walk_expression(&stmt.expression, &mut |expr| {
                 if let Expression::MessageSend {
                     receiver,

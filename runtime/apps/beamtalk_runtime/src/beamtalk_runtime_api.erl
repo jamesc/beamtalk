@@ -130,6 +130,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     is_not_an_actor/1,
     failures_still_busy/1,
     failures_not_upgraded/1,
+    waiting_without_method/2,
     migration_failure_text/1
 ]).
 
@@ -465,6 +466,11 @@ failures_still_busy(Failures) ->
 -spec failures_not_upgraded([{pid(), term()}]) -> [{pid(), term()}].
 failures_not_upgraded(Failures) ->
     beamtalk_hot_reload:failures_not_upgraded(Failures).
+
+-spec waiting_without_method(beamtalk_object_class:class_name(), [pid()]) ->
+    [{pid(), [atom(), ...]}].
+waiting_without_method(ClassName, Pids) ->
+    beamtalk_actor_waits:without_method(ClassName, Pids).
 
 -spec migration_failure_text(term()) -> binary().
 migration_failure_text(Reason) ->

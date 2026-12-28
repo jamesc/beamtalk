@@ -421,7 +421,13 @@ is_answered_without_mailbox(_Self, Selector, _Args) when
 ->
     false;
 is_answered_without_mailbox(_Self, Selector, _Args) when
-    Selector =:= deferReply; Selector =:= 'after:'; Selector =:= 'watch:then:'
+    Selector =:= deferReply;
+    Selector =:= 'after:';
+    Selector =:= 'watch:then:';
+    %% Compiled in place at a direct send, so no actor is asked either.
+    Selector =:= 'ifNotNil:';
+    Selector =:= 'ifNil:ifNotNil:';
+    Selector =:= 'ifNotNil:ifNil:'
 ->
     true;
 is_answered_without_mailbox(Self, Selector, Args) ->

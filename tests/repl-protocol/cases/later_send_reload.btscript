@@ -57,14 +57,14 @@ lrWatch pid =:= lrPid
 // => true
 
 // ---------------------------------------------------------------------------
-// A reload that removes the method: the message is logged and has no effect.
+// A reload that removes the method warns. The message is logged and has no effect.
 // ---------------------------------------------------------------------------
 
 lrWatch start: 60000
 // => nil
 
 :load tests/repl-protocol/fixtures/later_reload_watch_v4.bt
-// => Loaded: LaterReloadWatch
+// => WARNING: 1 instance(s) of LaterReloadWatch wait for a message that the class has no method for any more: `look:`
 
 lrArrive value: #look:
 // => _

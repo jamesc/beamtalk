@@ -905,8 +905,13 @@ killed_workers_are_replaced_test() ->
         {monitors, Monitored} = process_info(Reloader, monitors),
         Workers = [Worker || {process, Worker} <- Monitored],
         ?assertEqual(2, length(Workers)),
+        %% The reloader stands still until both are dead. Otherwise it can give the turn
+        %% of the first to the second before that one is killed, and the second actor
+        %% is changed once more than this test releases it.
+        true = erlang:suspend_process(Reloader),
         lists:foreach(fun(Worker) -> exit(Worker, kill) end, Workers),
         lists:foreach(fun beamtalk_test_wait:dead/1, Workers),
+        true = erlang:resume_process(Reloader),
         %% The first actor's change ends without a worker, and then is made again. Either
         %% new worker can get the one turn first.
         First ! release,

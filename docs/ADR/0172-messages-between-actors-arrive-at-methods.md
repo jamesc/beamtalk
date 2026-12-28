@@ -1,7 +1,7 @@
 # ADR 0172: Every Message Between Actors Arrives at a Method
 
 ## Status
-Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317, except for step 2's lints (§6) and its warning at a reload (§5). Step 3 is built with BT-7318; step 4 is not.
+Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317, step 3 with BT-7318; step 4 is not.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
@@ -298,6 +298,8 @@ It stays, as the lower level for Erlang processes. For an actor it is the wrong 
 
 - `anActor pid send: …`: *"send a message: `anActor news: x!`"*.
 - `Timer send: … to: self` and `x monitor` in an `Actor`: points to `after:` and `watch:then:`. In a plain actor these do nothing at all today, silently.
+
+Built (BT-7317), it warns only where the actor never sees a raw message: in a plain `Actor`, or a `Server` that isn't abstract and has no `handleInfo:` of its own, inherited, or in a known subclass. A `Server` with `handleInfo:` is the place for raw messages and may use all three.
 
 It can't see a `Pid` that came in a slot. A class that means an actor should hold the actor, not its `Pid`.
 

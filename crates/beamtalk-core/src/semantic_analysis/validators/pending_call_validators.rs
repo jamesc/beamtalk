@@ -27,7 +27,7 @@
 //! no `@expect` category of its own; `@expect all` acknowledges it.
 
 use crate::ast::{Expression, MethodDefinition, Module};
-use crate::ast_walker::walk_sends;
+use crate::ast_walker::{instance_methods, walk_sends};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 
@@ -35,6 +35,7 @@ const PENDING_CALL_CLASS: &str = "PendingCall";
 const SEND_SELECTORS: [&str; 2] = ["send:to:", "send:to:withArguments:"];
 const HANDLE_INFO_SELECTOR: &str = "handleInfo:";
 const SERVER_CLASS: &str = "Server";
+const ACTOR_CLASS: &str = "Actor";
 
 /// Runs the ADR 0168 § 5 check over every instance method in `module`: those
 /// declared in a class body and standalone `Foo >> bar => ...` definitions.
@@ -43,59 +44,76 @@ pub(crate) fn check_pending_call_receiver(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let class_methods = module.classes.iter().flat_map(|class| {
-        class
-            .methods
-            .iter()
-            .map(|method| (class.name.name.as_str(), method))
-    });
-    let standalone_methods = module
-        .method_definitions
-        .iter()
-        .filter(|def| !def.is_class_method)
-        .map(|def| (def.class_name.name.as_str(), &def.method));
-    for (class_name, method) in class_methods.chain(standalone_methods) {
-        if method.is_class_method {
-            continue;
-        }
-        if let Some((message, hint)) = never_answered(class_name, module, hierarchy) {
+    for (class_name, method) in instance_methods(module) {
+        if let Some(unseen) = sees_no_raw_message(class_name, module, hierarchy) {
+            let message = format!(
+                "{}, so it never sees the answer of this call",
+                unseen.reason(class_name)
+            );
+            let hint = match unseen {
+                Unseen::NotAServer => "Subclass Server and define `handleInfo:`",
+                Unseen::NoHandler => {
+                    "Define `handleInfo:` and send the call `answerIn:` with each message"
+                }
+            };
             check_method_body(method, &message, hint, hierarchy, diagnostics);
         }
     }
 }
 
-/// Why an instance of `class_name` never sees the answer of its pending calls, and
-/// the fix; `None` when it does, or when the class is not an actor.
-fn never_answered(
+/// Why an actor never sees a plain message.
+#[derive(Clone, Copy)]
+pub(super) enum Unseen {
+    NotAServer,
+    NoHandler,
+}
+
+impl Unseen {
+    /// The first half of a diagnostic about an instance of `class_name`.
+    pub(super) fn reason(self, class_name: &str) -> String {
+        match self {
+            Self::NotAServer => format!("`{class_name}` is not a Server"),
+            Self::NoHandler => format!("`{class_name}` has no `handleInfo:`"),
+        }
+    }
+}
+
+/// Why an instance of `class_name` never sees a plain message; `None` when it does,
+/// when an instance of a subclass may (`Actor` itself, an abstract `Server`, or one
+/// with a known subclass that has a `handleInfo:`), or when the class is not an actor.
+pub(super) fn sees_no_raw_message(
     class_name: &str,
     module: &Module,
     hierarchy: &ClassHierarchy,
-) -> Option<(String, &'static str)> {
-    if !hierarchy.is_actor_subclass(class_name) || hierarchy.is_native(class_name) {
+) -> Option<Unseen> {
+    // `Server` is a subclass of `Actor`, so a method of `Actor` also runs in one.
+    if class_name == ACTOR_CLASS
+        || !hierarchy.is_actor_subclass(class_name)
+        || hierarchy.is_native(class_name)
+    {
         return None;
     }
     if !hierarchy.is_server_subclass(class_name) {
-        return Some((
-            format!("`{class_name}` is not a Server, so it never sees the answer of this call"),
-            "Subclass Server and define `handleInfo:`",
-        ));
+        return Some(Unseen::NotAServer);
     }
-    // The hierarchy does not hold this file's standalone definitions.
-    let own_handler = hierarchy
-        .find_method(class_name, HANDLE_INFO_SELECTOR)
-        .is_some_and(|method| method.defined_in != SERVER_CLASS)
-        || module.method_definitions.iter().any(|def| {
-            !def.is_class_method
-                && def.method.selector.name() == HANDLE_INFO_SELECTOR
-                && hierarchy.is_subclass_of(class_name, def.class_name.name.as_str())
-        });
-    if own_handler || hierarchy.is_abstract(class_name) {
-        return None;
-    }
-    Some((
-        format!("`{class_name}` has no `handleInfo:`, so it never sees the answer of this call"),
-        "Define `handleInfo:` and send the call `answerIn:` with each message",
-    ))
+    let has_handler = |name: &str| {
+        // The hierarchy does not hold this file's standalone definitions.
+        hierarchy
+            .find_method(name, HANDLE_INFO_SELECTOR)
+            .is_some_and(|method| method.defined_in != SERVER_CLASS)
+            || module.method_definitions.iter().any(|def| {
+                !def.is_class_method
+                    && def.method.selector.name() == HANDLE_INFO_SELECTOR
+                    && hierarchy.is_subclass_of(name, def.class_name.name.as_str())
+            })
+    };
+    let may_see_it = hierarchy.is_abstract(class_name)
+        || has_handler(class_name)
+        || hierarchy
+            .all_subclasses(class_name)
+            .iter()
+            .any(|subclass| has_handler(subclass));
+    (!may_see_it).then_some(Unseen::NoHandler)
 }
 
 fn check_method_body(
@@ -219,6 +237,23 @@ mod tests {
     fn inherited_handle_info_is_silent() {
         let src = format!("Server subclass: Base\n{HANDLER}\nBase subclass: Asker\n{ASK}");
         assert!(findings(&src).is_empty());
+    }
+
+    #[test]
+    fn server_with_a_subclass_that_has_a_handler_is_silent() {
+        let base = format!("Server subclass: Asker\n{ASK}\n");
+        for heir in [
+            format!("Asker subclass: Heir\n{HANDLER}"),
+            "Asker subclass: Heir\n\nHeir >> handleInfo: msg => nil".to_string(),
+        ] {
+            assert!(findings(&format!("{base}{heir}")).is_empty(), "{heir}");
+        }
+        assert_eq!(findings(&format!("{base}Asker subclass: Heir")).len(), 1);
+    }
+
+    #[test]
+    fn method_of_actor_itself_is_silent() {
+        assert!(findings("Actor >> ask: a => PendingCall send: #run to: a").is_empty());
     }
 
     #[test]

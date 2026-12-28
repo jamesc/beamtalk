@@ -53,6 +53,21 @@ the_table_is_gone_when_nothing_waits_test() ->
     true = beamtalk_actor_waits:cancel(Second),
     ?assertEqual(undefined, get(?BT_WAITS_KEY)).
 
+%% What another process may read: the selectors, and no argument.
+the_selectors_are_kept_apart_test() ->
+    Selectors = fun() -> beamtalk_actor_waits:selectors(get()) end,
+    ?assertEqual([], Selectors()),
+    {First, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Second, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Third, _} = beamtalk_actor_waits:later(60000, add, []),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(First),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(Second),
+    ?assertEqual([add], Selectors()),
+    true = beamtalk_actor_waits:cancel(Third),
+    ?assertEqual([], Selectors()).
+
 other_messages_pass_test() ->
     [
         ?assertEqual(pass, beamtalk_actor_waits:intercept(Message, state(), 'Watch'))
@@ -67,6 +82,8 @@ the_end_of_an_actor_arrives_with_it_and_the_reason_test() ->
     Job = job(),
     Ref = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Job, 'ended:reason:') end),
     ?assert(beamtalk_actor_waits:is_waiting(Ref)),
+    %% A reload that removes the method finds it here.
+    ?assertEqual(['ended:reason:'], beamtalk_actor_waits:selectors(get())),
     Pid = element(4, Job),
     exit(Pid, broken),
     Notice = ended_notice(),
@@ -78,6 +95,7 @@ the_end_of_an_actor_arrives_with_it_and_the_reason_test() ->
         beamtalk_actor_waits:intercept(Notice, state(), 'Watch')
     ),
     ?assertNot(beamtalk_actor_waits:is_waiting(Ref)),
+    ?assertEqual([], beamtalk_actor_waits:selectors(get())),
     ?assertEqual(cast, beamtalk_actor_waits:arriving()),
     ?assertEqual({noreply, state()}, beamtalk_actor_waits:intercept(Notice, state(), 'Watch')).
 

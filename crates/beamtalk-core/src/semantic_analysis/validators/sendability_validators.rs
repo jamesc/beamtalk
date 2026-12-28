@@ -152,13 +152,13 @@ fn send_crosses_process_boundary(
 }
 
 /// The `Timer` class reference (`Timer every:do:` etc.).
-fn is_timer_receiver(receiver: &Expression, hierarchy: &ClassHierarchy) -> bool {
+pub(super) fn is_timer_receiver(receiver: &Expression, hierarchy: &ClassHierarchy) -> bool {
     matches!(receiver, Expression::ClassReference { name, package, .. } if name.name == "Timer"
         && hierarchy.describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str())))
 }
 
 /// The receiver's inferred class name, if known.
-fn receiver_actor_class(receiver: &Expression, type_map: &TypeMap) -> Option<EcoString> {
+pub(super) fn receiver_actor_class(receiver: &Expression, type_map: &TypeMap) -> Option<EcoString> {
     type_map
         .get(receiver.span())
         .and_then(|ty| ty.as_known())
