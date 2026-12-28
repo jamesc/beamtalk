@@ -32,8 +32,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # Arguments that are code. All others are shown as `name: value`.
   @code ~w(code source body if_absent expression)
-  # Shown in the heading.
-  @named ~w(class selector)
 
   def init_assigns,
     do: %{
@@ -195,9 +193,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # A `side` that the tool ignores is no part of the heading, so it is listed.
+  # Everything that is not in the heading or shown as code.
   defp others(tool, input, shown) do
-    named = if Claude.class_side?(tool, input), do: ["side" | @named], else: @named
+    named = heading(tool, input)
 
     lines =
       for {name, value} <- Enum.sort(Map.drop(input, named ++ shown)),
@@ -553,11 +551,29 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp subject(%{tool: tool, input: %{"class" => class} = input}) when is_binary(class) do
-    side = if Claude.class_side?(tool, input), do: " class"
-    selector = if is_binary(input["selector"]), do: " » #{bare(input["selector"])}"
-    visible("#{class}#{side}#{selector}")
+  defp subject(%{tool: tool, input: input}) when is_map(input) do
+    named = heading(tool, input)
+
+    if "class" in named do
+      side = if "side" in named, do: " class"
+      selector = if "selector" in named, do: " » #{bare(input["selector"])}"
+      visible("#{input["class"]}#{side}#{selector}")
+    end
   end
 
   defp subject(_question), do: nil
+
+  # The inputs that the heading shows: only what the tool reads. An agent can send others,
+  # which `beamtalk-mcp` ignores.
+  defp heading(tool, input) do
+    names = for name <- Claude.subject(tool), name in ~w(class selector), do: name
+
+    cond do
+      not is_binary(input["class"]) or "class" not in names -> []
+      Claude.class_side?(tool, input) -> ["side" | texts(names, input)]
+      true -> texts(names, input)
+    end
+  end
+
+  defp texts(names, input), do: Enum.filter(names, &is_binary(input[&1]))
 end

@@ -234,6 +234,21 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute html =~ "side: class"
   end
 
+  test "an input that the tool doesn't read is no part of the heading", %{conn: conn} do
+    view = open(conn)
+
+    for {tool, reads} <- [{"evaluate", "code"}, {"load_file", "path"}] do
+      input = %{reads => "File delete", "class" => "Counter", "selector" => "reset"}
+      publish(view, status: :running, questions: [asks(tool, input)])
+      html = view |> element("#agent-ask-q1") |> render()
+      refute html =~ "Counter »"
+      assert html =~ "File delete"
+      assert html =~ "class: Counter"
+      assert html =~ "selector: reset"
+      publish(view, status: :running, questions: [])
+    end
+  end
+
   test "an error that the code gave, and a no, are told apart in words", %{conn: conn} do
     view = open(conn)
     step = %{kind: :step, tool: "evaluate", label: "evaluate", what: "1/0", result: "x"}
