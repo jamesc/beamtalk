@@ -1609,11 +1609,10 @@ Actor subclass: Counter
         assert!(d.is_empty(), "{d:?}");
     }
 
-    // ---- Shape C: a class method that runs in the caller -------------------
+    // ---- a class method runs in the caller ----------------------------------
     //
-    // ADR 0153: classes declare no class variables, so no class method but a
-    // constructor leaves the caller for this lint to flag; a block passed to one
-    // stays in the caller.
+    // ADR 0153, ADR 0167 §4: every class method does, constructors included, so
+    // a block passed to one stays home.
 
     /// `body` appended to `Counter`, linted against this module's hierarchy
     /// with `shadowed` declared by more than one package in scope.
@@ -1628,25 +1627,19 @@ Actor subclass: Counter
     }
 
     #[test]
-    fn shadowed_stateless_class_method_warns() {
+    fn shadowed_class_method_quiet() {
         // BT-4283: a name another package in scope also declares is one
-        // last-wins runtime class, sent dynamically; the stateless `OpenLib`
-        // this module declares need not be the class that answers, qualified
-        // or not. The unshadowed control is `open_stateless_class_method_quiet`.
+        // last-wins runtime class. Whichever answers, its class method runs in
+        // the caller.
         for send in ["OpenLib", "dep@OpenLib"] {
-            let d = only_with_shadowed(
-                &format!("  viaOpen => {send} each: [self.n := 1]\n"),
-                &["OpenLib"],
-            );
-            assert_eq!(d.len(), 1, "{send}: {d:?}");
-            assert!(
-                d[0].message.contains("passed to 'OpenLib each:'"),
-                "{}",
-                d[0].message
-            );
+            for selector in ["each:", "new:", "startLink:"] {
+                for shadowed in [&["OpenLib"][..], &[]] {
+                    let body = format!("  viaOpen => {send} {selector} [self.n := 1]\n");
+                    let d = only_with_shadowed(&body, shadowed);
+                    assert!(d.is_empty(), "{send} {selector} {shadowed:?}: {d:?}");
+                }
+            }
         }
-        let d = only_with_shadowed("  viaOpen => dep@OpenLib each: [self.n := 1]\n", &[]);
-        assert!(d.is_empty(), "unshadowed qualified control: {d:?}");
     }
 
     #[test]
