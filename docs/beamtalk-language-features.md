@@ -2884,7 +2884,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 
 ### Names a Variable Cannot Have
 
-`nil`, `true`, `false`, `self` and `super` have a fixed meaning. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322). A variable named `nil`, `true`, `false` or `super` could never be read back. One named `self` could, but only in part: `self name` would go to the variable, while `self.name` would still read a field of the method's receiver.
+`nil`, `true`, `false`, `self` and `super` have a fixed meaning. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322); only `nil` may stand in a `match:` arm, where it tests for `nil`. A variable named `nil`, `true`, `false` or `super` could never be read back. One named `self` could, but only in part: `self name` would go to the variable, while `self.name` would still read a field of the method's receiver.
 
 ```beamtalk
 nil := 5

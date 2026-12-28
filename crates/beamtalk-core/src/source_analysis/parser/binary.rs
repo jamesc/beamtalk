@@ -17,8 +17,8 @@ use crate::source_analysis::{Span, Token, TokenKind};
 use ecow::EcoString;
 
 use super::expressions::parse_integer_literal;
-use super::patterns::is_value_word;
 use super::{Diagnostic, Parser};
+use crate::source_analysis::is_value_word;
 
 /// Converts a literal binary segment value parsed by the match side's
 /// literal parsers into a construction value (ADR 0143), so a literal reads

@@ -11,9 +11,15 @@
 
 use crate::source_analysis::{Diagnostic, Span};
 
+/// Whether `name` is `nil`, `true` or `false`, a word for one value. A pattern
+/// that bound one as a variable would match any value (BT-2883, BT-7319).
+pub(crate) fn is_value_word(name: &str) -> bool {
+    matches!(name, "nil" | "true" | "false")
+}
+
 /// Whether `name` is `nil`, `true`, `false`, `self` or `super`.
 pub(crate) fn is_fixed_word(name: &str) -> bool {
-    matches!(name, "nil" | "true" | "false" | "self" | "super")
+    is_value_word(name) || matches!(name, "self" | "super")
 }
 
 /// The error for a `kind` of variable (`"local variable"`) named `name`, if

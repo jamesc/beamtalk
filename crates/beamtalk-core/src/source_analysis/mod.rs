@@ -71,7 +71,7 @@ pub use class_span::{
     resolve_method_insertion,
 };
 pub use colour::{ColourClass, ColourSpan, colour_spans};
-pub(crate) use fixed_words::{fixed_word_error, is_fixed_word};
+pub(crate) use fixed_words::{fixed_word_error, is_fixed_word, is_value_word};
 pub(crate) use lexer::BYTE_ORDER_MARK;
 pub use lexer::{Lexer, entry_line, leaves_string_open, lex, lex_with_eof};
 pub use method_category::{
