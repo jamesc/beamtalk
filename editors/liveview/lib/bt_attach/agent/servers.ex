@@ -248,19 +248,29 @@ defmodule BtAttach.Agent.Servers do
 
   defp without(value, _secrets), do: value
 
+  # Headers that say what is wanted. Hiding their values would take words like
+  # "pull_requests" out of what the agent says.
+  @open_headers ~w(accept accept-language content-type user-agent
+                   x-mcp-toolsets x-mcp-tools x-mcp-readonly x-mcp-lockdown)
+
   # A header's value and its words ("Bearer KEY" can come back as the key alone), and of the
   # address whatever is long enough for a key. Short words would take holes out of any text.
   defp secrets(definition) do
     uri = URI.parse(definition["url"])
 
     headers =
-      for text <- texts(Map.values(headers(definition))),
+      for {name, value} <- headers(definition),
+          String.downcase(name) not in @open_headers,
+          text <- texts(value),
           part <- [text | String.split(text)],
           byte_size(part) >= 8,
           do: part
 
+    # A key can have a `=` in it, so only the first one ends the name; or it has no name.
     asked =
-      for pair <- String.split(uri.query || "", "&"), do: pair |> String.split("=") |> List.last()
+      for pair <- String.split(uri.query || "", "&"),
+          part <- [pair, pair |> String.split("=", parts: 2) |> List.last()],
+          do: part
 
     address =
       for part <-
@@ -269,14 +279,16 @@ defmodule BtAttach.Agent.Servers do
           byte_size(text) >= 12,
           do: text
 
-    headers ++ address
+    # The `=` at the end only fill it up, and can be missing where the key comes back.
+    bare = Enum.map(headers ++ address, &String.trim_trailing(&1, "="))
+    bare ++ Enum.map(bare, &URI.encode_www_form/1)
   end
 
   defp headers(%{"headers" => %{} = headers}), do: headers
   defp headers(_definition), do: %{}
 
   defp decoded(text) do
-    URI.decode(text)
+    URI.decode_www_form(text)
   rescue
     ArgumentError -> text
   end

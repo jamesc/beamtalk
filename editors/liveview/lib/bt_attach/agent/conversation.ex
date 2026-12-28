@@ -348,10 +348,10 @@ defmodule BtAttach.Agent.Conversation do
     given = Choice.given(state.choice, state.default)
 
     # A running Claude Code keeps its model and its servers, and one that isn't signed in
-    # to a server stays so. Another one resumes the same conversation.
+    # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
     same? =
       given == state.given and Servers.same?(servers, state.servers) and
-        "needs-auth" not in Map.values(state.states)
+        not Enum.any?(Map.values(state.states), &(&1 in ["needs-auth", "failed"]))
 
     if not same?, do: end_worker(state.worker)
 

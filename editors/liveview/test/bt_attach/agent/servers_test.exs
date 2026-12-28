@@ -167,6 +167,38 @@ defmodule BtAttach.Agent.ServersTest do
     refute Servers.brings_in?(Servers.none(), "/mcp__linear__triage")
   end
 
+  test "a key with `=` in it is hidden, however it comes back", %{tmp_dir: dir} do
+    for key <- ["QWxhZGRpbjpvcGVuc2VzYW1lMQ==", "abcdefgh=ijklmnop", "ab+cdefghijk/lm="] do
+      for url <- [
+            "#{@url}?key=#{key}",
+            "#{@url}?a=1&#{key}",
+            "#{@url}?key=#{URI.encode_www_form(key)}"
+          ] do
+        servers = read(["linear"], dir, %{"mcpServers" => %{"linear" => http(%{"url" => url})}})
+        bare = String.trim_trailing(key, "=")
+
+        for text <- [url, key, bare, URI.encode_www_form(bare)],
+            do: refute(Servers.hide(servers, "no answer from #{text}.") =~ text, url)
+
+        refute Servers.hide(servers, "at #{url}") =~ bare
+      end
+    end
+  end
+
+  test "headers that hold no key leave the texts alone", %{tmp_dir: dir} do
+    headers = %{
+      "X-MCP-Toolsets" => "pull_requests",
+      "accept" => "application/json",
+      "X-Api-Key" => @key
+    }
+
+    servers =
+      read(["github"], dir, %{"mcpServers" => %{"github" => http(%{"headers" => headers})}})
+
+    said = "pull_requests as application/json with "
+    assert Servers.hide(servers, said <> @key) == said <> "[hidden]"
+  end
+
   test "the keys go out of a text, and nothing else", %{tmp_dir: dir} do
     in_address = "another/made up key 42"
 

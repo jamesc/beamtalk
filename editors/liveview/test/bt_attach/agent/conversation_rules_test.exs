@@ -238,6 +238,17 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
 
     @tag servers: ["linear"]
+    test "one that failed at the start is tried again with the next question", context do
+      %{server: server} = context
+      worker = ask(server)
+      failed = [%{"name" => "linear", "status" => "failed"}]
+      says(server, worker, %{"type" => "system", "subtype" => "init", "mcp_servers" => failed})
+      assert last(server).text == "linear (https://linear.example.com) can't be reached now."
+      send(server, {:agent_turn, worker, :ok})
+      assert ask(server, "And now?") != worker
+    end
+
+    @tag servers: ["linear"]
     test "it says who has to sign in, and tries again with the next question", context do
       %{server: server} = context
       worker = ask(server)

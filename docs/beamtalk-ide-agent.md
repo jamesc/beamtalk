@@ -116,8 +116,8 @@ claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
 claude mcp login linear
 ```
 
-- **Each use is a question,** in Ask and in Auto. It names the server and the tool and shows
-  all that is sent.
+- **Each use is a question,** in Ask and in Auto, unless you allowed that tool for the turn.
+  It names the server and the tool and shows all that is sent.
 - **After the first use the agent asks in Auto, too,** before it runs code or changes
   something, until you start a new conversation. Anyone who can write an issue or a comment
   can put instructions into it, and the agent might follow them. What you allowed for the
