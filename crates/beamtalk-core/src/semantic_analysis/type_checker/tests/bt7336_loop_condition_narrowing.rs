@@ -305,6 +305,37 @@ fn a_slot_written_by_a_block_that_runs_again() {
     );
 }
 
+/// A nested block that ends in `^` leaves the method, so what it writes is
+/// seen neither by a later run nor by the code after it.
+#[test]
+fn a_write_in_a_block_that_leaves_the_method() {
+    for leave in [
+        "p ifTrue: [self.f := nil. ^0]",
+        "p match: [true -> [self.f := nil. ^0] value; _ -> 1]",
+        // A raise after the write restores the slot.
+        "[p ifTrue: [self.f := nil. ^0]] on: Error do: [:e | nil]",
+    ] {
+        assert_clean(&format!(
+            "    self.f isNil ifTrue: [^0]\n    items do: [:e | {leave}. self need: self.f]"
+        ));
+        assert_clean(&format!(
+            "    self.f isNil ifTrue: [^0]\n    items do: [:e | {leave}]\n    self need: self.f"
+        ));
+    }
+    // The `^` belongs to another block than the write, or may not run.
+    for stay in [
+        "p ifTrue: [self.f := nil. p ifTrue: [^0]]",
+        "p ifTrue: [self.f := nil]. p ifTrue: [^0]",
+    ] {
+        assert_rejected(&format!(
+            "    self.f isNil ifTrue: [^0]\n    items do: [:e | {stay}. self need: self.f]"
+        ));
+        assert_rejected(&format!(
+            "    self.f isNil ifTrue: [^0]\n    items do: [:e | {stay}]\n    self need: self.f"
+        ));
+    }
+}
+
 #[test]
 fn a_slot_after_the_loop() {
     assert_clean("    [self.f isNil] whileTrue: [self.f := self next]\n    self need: self.f");

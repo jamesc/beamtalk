@@ -224,9 +224,7 @@ impl TypeChecker {
         let siblings = self.loop_siblings.get(&block.span);
         let written: Vec<EnvKey> = std::iter::once(block)
             .chain(siblings.into_iter().flatten())
-            // One with a top-level `^` never hands its writes to a later run.
-            .filter(|member| !block_has_return(member))
-            .flat_map(crate::semantic_analysis::block_facts::outer_state_writes)
+            .flat_map(crate::semantic_analysis::block_facts::lasting_state_writes)
             .map(|write| EnvKey::self_field(write.name))
             .filter(|key| env.get(key).is_some())
             .collect();

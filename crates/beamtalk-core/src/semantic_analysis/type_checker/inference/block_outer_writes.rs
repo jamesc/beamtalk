@@ -9,7 +9,7 @@
 
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::block_facts::{
-    OuterLocalWrite, WriteKind, outer_local_writes, outer_state_writes,
+    OuterLocalWrite, WriteKind, lasting_state_writes, outer_local_writes,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
@@ -114,7 +114,7 @@ impl TypeChecker {
         }
         let writes = outer_local_writes(block, &|name| env.get_local(name).is_some())
             .into_iter()
-            .chain(outer_state_writes(block))
+            .chain(lasting_state_writes(block))
             .filter_map(|write| DeferredBlockWrite::of(write, block_env));
         if deferring {
             self.deferred_block_widenings.extend(writes);

@@ -36,23 +36,12 @@
 
 use crate::ast::visitor::{Visitor, walk_block, walk_expr};
 use crate::ast::{Block, Expression};
+pub(crate) use crate::semantic_analysis::block_facts::block_has_return;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::types::is_generic_type_param;
 use crate::semantic_analysis::type_checker::{EnvKey, InferredType, TypeMap};
 
 use super::extract::extract_variable_name;
-
-/// Does `block`'s body contain a top-level `^` return statement?
-///
-/// Only inspects direct children — does **not** recurse into sub-expressions
-/// or nested blocks. Callers that need the deeper check use
-/// [`block_has_any_return`].
-pub(crate) fn block_has_return(block: &Block) -> bool {
-    block
-        .body
-        .iter()
-        .any(|stmt| matches!(stmt.expression, Expression::Return { .. }))
-}
 
 /// Does `block`'s body contain a `^` anywhere — including buried inside
 /// arguments, cascades, or assignments — but **not** inside nested `Block`
