@@ -36,7 +36,33 @@ fn main() {
     let mut seen: BTreeMap<String, u64> = BTreeMap::new();
     let secs = Duration::from_secs(a.last().unwrap().parse().unwrap());
     let start = Instant::now();
-    if a[1] == "write" {
+    if a[1] == "build" {
+        // As `native_beams::publish`: stage in a sibling directory, read the target, rename.
+        // `erlc` in place of `write`: a process of its own writes the staged file.
+        let dir = Path::new(&a[3]);
+        let stage = dir.join("stage");
+        let to = dir.join("m.beam");
+        let (x, y) = (fs::read(dir.join("a.bin")).unwrap(), fs::read(dir.join("b.bin")).unwrap());
+        let mut n = 0u64;
+        while start.elapsed() < secs {
+            fs::create_dir_all(&stage).unwrap();
+            let staged = stage.join("m.beam");
+            if a[2] == "erlc" {
+                let src = dir.join(if n % 2 == 0 { "a/m.erl" } else { "b/m.erl" });
+                let s = std::process::Command::new("erlc").arg("-o").arg(&stage).arg(&src).status().unwrap();
+                assert!(s.success());
+            } else {
+                fs::write(&staged, if n % 2 == 0 { &x } else { &y }).unwrap();
+            }
+            let new = fs::read(&staged).unwrap();
+            let k = match fs::read(&to) { Ok(old) => if old == new { "same" } else { "ok" }.to_string(), Err(e) => format!("own read {e:?}") };
+            *seen.entry(k).or_default() += 1;
+            if let Err(e) = fs::rename(&staged, &to) { *seen.entry(format!("rename {e:?}")).or_default() += 1; }
+            if let Err(e) = fs::remove_dir_all(&stage) { *seen.entry(format!("rmdir {e:?}")).or_default() += 1; }
+            n += 1;
+        }
+        println!("  builder {} {}: {seen:?}", a[2], a[3]);
+    } else if a[1] == "write" {
         let dir = Path::new(&a[3]);
         let (x, y) = (fs::read(dir.join("a.bin")).unwrap(), fs::read(dir.join("b.bin")).unwrap());
         let (tmp, to) = (dir.join("m.tmp"), dir.join("m.beam"));
@@ -49,17 +75,17 @@ fn main() {
         }
         println!("  writer {}: {seen:?}", a[2]);
     } else {
-        let (x, y) = (fs::read(&a[3]).unwrap(), fs::read(&a[4]).unwrap());
+        let whole = |b: &[u8]| b.len() > 8 && &b[..4] == b"FOR1" && u32::from_be_bytes(b[4..8].try_into().unwrap()) as usize + 8 == b.len();
         let mut longest = Duration::ZERO;
         let mut gap: Option<Instant> = None;
         while start.elapsed() < secs {
             let k = match fs::read(&a[2]) {
-                Ok(b) if b == x || b == y => { if let Some(g) = gap.take() { longest = longest.max(g.elapsed()); } "whole".into() }
+                Ok(b) if whole(&b) => { if let Some(g) = gap.take() { longest = longest.max(g.elapsed()); } "whole".into() }
                 Ok(b) => format!("NOT WHOLE, {} bytes", b.len()),
-                Err(e) => { gap.get_or_insert_with(Instant::now); format!("os {:?}", e.raw_os_error()) }
+                Err(e) => { gap.get_or_insert_with(Instant::now); format!("{e:?} at {} ms", start.elapsed().as_millis()) }
             };
             *seen.entry(k).or_default() += 1;
         }
-        println!("  rust reader: {seen:?}, longest gap {longest:?}");
+        println!("  rust reader {}: {} kinds; {:?}; longest gap {longest:?}", a[2], seen.len(), seen.iter().rev().take(8).collect::<Vec<_>>());
     }
 }

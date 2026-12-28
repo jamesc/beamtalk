@@ -9,6 +9,11 @@ main(["prepare", Dir]) ->
         {ok, m, B} = compile:forms(Forms, []),
         ok = file:write_file(filename:join(Dir, N), B)
      end || {N,C,L} <- [{"a.bin",$a,2000},{"b.bin",$b,9000}]],
+    [begin
+        F = filename:join([Dir, D, "m.erl"]),
+        ok = filelib:ensure_dir(F),
+        ok = file:write_file(F, ["-module(m).\n-export([v/0]).\nv() -> \"", lists:duplicate(L, C), "\".\n"])
+     end || {D,C,L} <- [{"a",$a,2000},{"b",$b,9000}]],
     {ok, _} = file:copy(filename:join(Dir,"a.bin"), filename:join(Dir,"m.beam"));
 main(["write", Dir, S]) ->
     Secs = list_to_integer(S),
