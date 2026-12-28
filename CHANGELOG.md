@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.11.1 — 2026-12-28
+
+Only fixes for 0.11.0. Your code needs no change, and packages compiled with 0.11.0 still load (`module_abi` is still 9). As before every update, [save your live edits and stop your workspaces](docs/beamtalk-upgrading.md#before-you-install) before you install.
+
+### Tooling
+
+- **Fix: `beamtalk deps`, and builds that resolve registry dependencies, work where git is set to `safe.bareRepository=explicit` (#7415).** They failed with "cannot use bare repository".
+- **Fix: `beamtalk deps` no longer changes your repository when it runs in a git hook (#7415).** The git commands of `beamtalk`, `publish` included, now ignore `GIT_DIR` and use the repository of the directory. A project whose repository is named only by `GIT_DIR` can't be published that way any more.
+- **Fix: programs start in a release on a machine without Beamtalk (BT-7278, #7416, #7436).** `beamtalk release` now includes `beamtalk-exec`, the helper that `Subprocess` and `ReactiveSubprocess` need, and you no longer need to copy it there yourself. A release that starts programs must be built on the platform it runs on, also with `--no-include-erts`; elsewhere the error names both platforms. The build warns when `beamtalk` and Erlang on the build machine are for different platforms. Build your release again to get the fix. See [Starting programs](docs/development/deploying.md#starting-programs).
+- **Fix: `beamtalk release` with `include-compiler` packs the compiler port of its own installation (BT-7278, #7436).** It uses `BEAMTALK_COMPILER_PORT_BIN` only when it has none.
+
+### Runtime
+
+- **Fix: evaluations in different sessions of one workspace no longer end each other or answer with each other's result when they run at the same time (BT-7286, #7422).** Every earlier release has this fault.
+- **A block made by a REPL input stops working once about 10,000 later inputs with blocks were evaluated in the workspace, and says so (BT-7286, #7422, #7435).** To keep a block for good, put its code in a method of a class. See [Known Limitations](docs/known-limitations.md#a-block-of-an-old-repl-input-stops-working-in-the-end).
+- **An evaluation that ends because a class whose old code it still ran was loaded again says so (BT-7286, #7422)**, instead of naming the heap limit.
+
 ## 0.11.0 — 2026-12-27
 
 Upgrading from 0.10? See the [upgrade guide](docs/beamtalk-upgrading.md).
