@@ -6031,6 +6031,14 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 ]
 // => "click"
 
+// `nil` as a map value matches only nil; test for a boolean with `_ :: True`
+#{#name => "Ada", #left => nil, #admin => true} match: [
+  #{#left => nil, #admin => _ :: True} -> "active admin";
+  #{#left => nil} -> "active";
+  _ -> "left"
+]
+// => "active admin"
+
 // Nested array patterns
 #[#[1, 2], 3] match: [
   #[#[a, b], c] -> a + b + c;
@@ -6249,6 +6257,8 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 - **A `Symbol` type pattern excludes `nil` and booleans.** `nil`, `true`/`false`, and symbols are all plain Erlang atoms with no distinguishing runtime tag, so `nil match: [s :: Symbol -> ...]` does **not** match, and a `Symbol` arm can never accidentally shadow a `nil ->` or `b :: Boolean` arm regardless of arm order.
 - **Bare `true`/`false` are not valid patterns.** Unlike `nil`, `true`/`false` are not reserved pattern keywords — a bare `true ->` arm would otherwise silently parse as a variable binding (`Pattern::Variable`) that matches *any* value, not a boolean-literal test, and — tried first in arm order — would always win. This is rejected with a compile-time diagnostic (BT-2883); use `x :: True` / `x :: False` (exact literal) or `x :: Boolean` (either) instead.
 - **Constructor pattern keyword bindings (`Result ok: v`) apply the same `nil`/`true`/`false` rules, but the `true`/`false` fix-it differs.** `Result ok: nil` tests the wrapped value is nil (`Pattern::Nil`), same as top-level `nil`. `Result ok: true`/`Result ok: false` are rejected with a compile-time diagnostic (BT-2884), same as top-level bare `true`/`false` — and the diagnostic points at binding a variable and testing it in a guard clause: `Result ok: v when: [v =:= true]` / `Result ok: v when: [v =:= false]` (the type pattern `Result ok: b :: True` works too, BT-5294).
+- **The same rules hold inside a pattern (BT-7319).** As the value of a map pattern, or as an element of a tuple, array or list pattern, `nil` matches only `nil`, and a bare `true`/`false` is the same compile error as for a whole arm: write `#{#open => _ :: True}` or `#{#open => x :: True}`. A binary segment is never `nil` or a boolean, so all three are an error there.
+- **A destructuring assignment does not test for `nil` or a boolean.** `nil`, `true` or `false` as a map value, an element or a `...rest` name on the left of `:=` is a compile error (`'nil' cannot be a variable in a destructuring assignment`), and `x :: True` there is a trusted annotation, not a test (BT-5284). Bind a variable and compare it, or use a `match:` arm. The one exception is `nil` anywhere in a list pattern with a tail, such as `#(nil | t) := xs` or `#({nil, x} | t) := xs`, which matches as an arm does.
 
 **Supported pattern types:**
 
@@ -6266,7 +6276,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
-| Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
+| Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A value is a variable, `_`, `x :: T`, or in an arm a literal or `nil`. A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
 | Constructor | `Result ok: v` | Match sealed type by constructor (Phase 1: Result only) |
 | Binary | `<<n:8, payload:n/binary>>` | Match bytes/bits; sizes may name earlier segments, params/locals, or parenthesized exprs; `bits` for unaligned tails; `utf8`/`utf16`/`utf32` and `unit:N`; integer, float, character and string literal values; a misfit literal warns (BT-663, BT-4096, BT-4097, BT-4143, BT-4376) |
 | Nil | `nil` | Matches `nil` exactly; narrows subsequent arms to exclude `Nil` (BT-2854, ADR 0107) |
@@ -6439,7 +6449,7 @@ path
   character, `nil`, `true`, `false`, `#()` or `#{}`. For a computed default,
   bind the key without one and use `ifNil:`.
 - **The value of an optional key** is a variable, `x :: T` or `_ :: T`. A literal
-  value is a compile error, and `?#k => _` warns that it has no effect.
+  or `nil` value is a compile error, and `?#k => _` warns that it has no effect.
 - **Top level only.** An optional key may appear only in a map pattern that is
   the whole arm pattern or the whole destructuring target. In a map nested
   inside a tuple, list or `Result ok:` pattern it is a compile error.

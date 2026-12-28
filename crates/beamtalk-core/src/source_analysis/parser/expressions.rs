@@ -24,6 +24,7 @@ use crate::ast::{
 use crate::source_analysis::{Span, Token, TokenKind, fixed_word_error};
 use ecow::EcoString;
 
+use super::patterns::PatternPosition;
 use super::{Diagnostic, MAX_EXPRESSION_DEPTH, Parser, binary_binding_power};
 
 /// Helper function for parsing integers with radix notation.
@@ -250,8 +251,7 @@ impl Parser {
     /// or `#{`, through the pattern grammar (so elements may be `x :: T`).
     fn parse_pattern_destructure(&mut self) -> Expression {
         let start = self.current_token().span();
-        let pattern = self.parse_pattern();
-        self.reject_nested_optional_keys(&pattern);
+        let pattern = self.parse_destructure_target(Self::parse_pattern);
         self.expect(
             &TokenKind::Assign,
             "Expected ':=' after destructuring pattern",
@@ -280,25 +280,26 @@ impl Parser {
     /// to keep a prefix.
     fn parse_list_destructure(&mut self) -> Expression {
         let start = self.current_token().span();
-        // The nesting guard `parse_pattern` puts around every pattern.
-        let pattern = match self.with_nesting(
-            start,
-            |p| Pattern::Wildcard(start.merge(p.skip_bracketed_group())),
-            Self::parse_list_destructure_pattern,
-        ) {
-            Pattern::List {
-                elements,
-                tail: None,
-                span,
-            } if !elements.is_empty() => Pattern::Array {
-                elements,
-                rest: None,
-                list_syntax: true,
-                span,
-            },
-            other => other,
-        };
-        self.reject_nested_optional_keys(&pattern);
+        let pattern = self.parse_destructure_target(|parser| {
+            // The nesting guard `parse_pattern` puts around every pattern.
+            match parser.with_nesting(
+                start,
+                |p| Pattern::Wildcard(start.merge(p.skip_bracketed_group())),
+                Self::parse_list_destructure_pattern,
+            ) {
+                Pattern::List {
+                    elements,
+                    tail: None,
+                    span,
+                } if !elements.is_empty() => Pattern::Array {
+                    elements,
+                    rest: None,
+                    list_syntax: true,
+                    span,
+                },
+                other => other,
+            }
+        });
         self.expect(
             &TokenKind::Assign,
             "Expected ':=' after destructuring pattern",
@@ -320,8 +321,7 @@ impl Parser {
     /// after the matching `}`, so the `:=` is expected here.
     fn parse_tuple_destructure(&mut self) -> Expression {
         let start = self.current_token().span();
-        let pattern = self.parse_tuple_pattern();
-        self.reject_nested_optional_keys(&pattern);
+        let pattern = self.parse_destructure_target(Self::parse_tuple_pattern);
         self.expect(&TokenKind::Assign, "Expected ':=' after tuple pattern");
         let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
             p.with_expression_nesting(start, Self::parse_assignment)
@@ -376,7 +376,8 @@ impl Parser {
         list_syntax: bool,
     ) -> Expression {
         match Self::collection_elements_to_pattern(elements, lhs_span, list_syntax) {
-            Ok(pattern) => {
+            Ok(mut pattern) => {
+                self.reject_value_words_in_destructure(&mut pattern);
                 let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
                     p.with_expression_nesting(lhs_span, Self::parse_assignment)
                 }));
@@ -403,7 +404,8 @@ impl Parser {
     /// Parses a map destructuring assignment.
     fn parse_map_destructure(&mut self, pairs: &[MapPair], lhs_span: Span) -> Expression {
         match Self::map_pairs_to_pattern(pairs, lhs_span) {
-            Ok(pattern) => {
+            Ok(mut pattern) => {
+                self.reject_value_words_in_destructure(&mut pattern);
                 let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
                     p.with_expression_nesting(lhs_span, Self::parse_assignment)
                 }));
@@ -2052,8 +2054,7 @@ impl Parser {
     /// Parses a single match arm: `pattern -> body` or `pattern when: [guard] -> body`
     fn parse_match_arm(&mut self) -> MatchArm {
         let comments = self.collect_comment_attachment();
-        let pattern = self.parse_pattern();
-        self.reject_nested_optional_keys(&pattern);
+        let pattern = self.parse_pattern_at(PatternPosition::Arm, Self::parse_pattern);
         let pat_span = pattern.span();
 
         // Comments between the pattern, `when:`, `->` and the body are filed
