@@ -489,6 +489,9 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute_push_event(view, "agent_text", %{})
     render_hook(view, "agent_send", %{"id" => "x"})
     assert_receive {:asked, {:release, nil}}
+
+    Application.put_env(:bt_attach, :played_reply, {:error, :brings_in})
+    assert render_hook(view, "agent_send", %{"id" => "7"}) =~ "Ask for it in words instead."
   end
 
   test "a conversation that is gone does not take the page down", %{conn: conn} do

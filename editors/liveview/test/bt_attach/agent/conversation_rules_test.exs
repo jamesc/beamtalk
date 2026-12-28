@@ -346,8 +346,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       send(server, {:agent_turn, worker, :ok})
       assert %{status: :idle, waiting: [%{id: id, held: true}]} = Conversation.snapshot(server)
       assert %{kind: :error, text: "A waiting message was not sent" <> _} = last(server)
-      :ok = Conversation.release(server, id)
-      assert %{status: :idle, waiting: [%{held: true}]} = Conversation.snapshot(server)
+      before = Conversation.snapshot(server)
+      assert Conversation.release(server, id) == {:error, :brings_in}
+      assert Conversation.snapshot(server) == before
       refute_receive {:told, {:ask, _}}, 50
     end
 

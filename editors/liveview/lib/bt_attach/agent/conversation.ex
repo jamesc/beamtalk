@@ -97,7 +97,7 @@ defmodule BtAttach.Agent.Conversation do
   def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
 
   @doc "Send a held message after all: now, or when the turn that runs has ended."
-  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone}
+  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone | :brings_in}
   def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id})
 
   @doc """
@@ -206,12 +206,19 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   def handle_call({:release, id}, _from, state) do
-    if Enum.any?(state.waiting, &(&1.id == id)) do
-      waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
-      state = %{state | waiting: waiting}
-      {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
-    else
-      {:reply, {:error, :gone}, state}
+    message = Enum.find(state.waiting, &(&1.id == id))
+
+    cond do
+      message == nil ->
+        {:reply, {:error, :gone}, state}
+
+      Servers.brings_in?(configured(state), message.text) ->
+        {:reply, {:error, :brings_in}, state}
+
+      true ->
+        waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
+        state = %{state | waiting: waiting}
+        {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
     end
   end
 

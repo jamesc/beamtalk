@@ -142,8 +142,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "drop", %{"id" => id}),
     do: done(socket, fn -> Conversation.take_back(number(id)) end)
 
-  defp handle(socket, "send", %{"id" => id}),
-    do: done(socket, fn -> Conversation.release(number(id)) end)
+  defp handle(socket, "send", %{"id" => id}) do
+    case call(fn -> Conversation.release(number(id)) end) do
+      {:error, :brings_in} -> trouble(socket, @brings_in)
+      :gone -> gone(socket)
+      _ -> socket
+    end
+  end
 
   defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
   defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
