@@ -16,7 +16,9 @@ Each file is compiled for what will be loaded when its turn comes (`batch_ahead`
 it, and not those that did not compile. That is a prediction, and nothing here installs anything. The
 load of the file uses the result only while the prediction holds (`fits/5`): the same source, the
 same files that failed, the same type aliases of the REPL (which are no edits), and no edit in
-between but the loads of this sync, none of which took a protocol away. Otherwise it compiles the file, as if there was no result.
+between but the loads of this sync. Each of those has to do what was predicted: it puts its classes
+into the module that the file gives them (`arrived/1`), and takes no protocol away. Otherwise the
+load compiles the file, as if there was no result.
 
 Our own compiler is one process and takes one file at a time. The Erlang compiler, which takes
 longer, runs in a few processes side by side. They are linked to the sync and end with it, and
@@ -24,7 +26,7 @@ run at low priority, so that the actors of the workspace go first. For few files
 itself. With many that is slow: all results are in its heap, which each compile makes it walk through.
 """.
 
--export([start/2, compile/3, finish/1, workers/2, fits/5, beam/2]).
+-export([start/2, compile/3, finish/1, workers/2, fits/5, arrived/1, beam/2]).
 %% Spawned.
 -export([work/3]).
 
@@ -126,6 +128,24 @@ fits(
     asked(Options) =:= Asked;
 fits(_Compiled, _Source, _Options, _Edits, _Aliases) ->
     false.
+
+-doc """
+Whether the classes of this file, which was loaded, are in the module that the files after it were
+compiled for. A class with a new name in its file is not: the old one stays, and has that module
+(`beamtalk_repl_module_owner`). Nor is one whose actors keep it in the module that it had.
+""".
+-spec arrived(compiled()) -> boolean().
+arrived(#{answer := Answer}) ->
+    {Module, Classes} =
+        case Answer of
+            {ok, #{module_name := M, classes := Cs}} -> {M, Cs};
+            {ok, class_definition, #{module_name := M, classes := Cs}} -> {M, Cs};
+            _ -> {none, []}
+        end,
+    lists:all(
+        fun(Class) -> beamtalk_repl_module_owner:is_in(Class, Module) end,
+        beamtalk_repl_loader_support:class_keys(Classes)
+    ).
 
 -doc "What the Erlang compiler made of `CoreErlang`, if that is the text of this file.".
 -spec beam(compiled() | none, binary()) -> beamtalk_compiler_server:compiled_ahead() | none.

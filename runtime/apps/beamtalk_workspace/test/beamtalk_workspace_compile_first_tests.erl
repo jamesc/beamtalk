@@ -21,6 +21,7 @@ sync_test_() ->
     Cases = [
         fun as_at_its_turn/1,
         fun classes_that_need_each_other/1,
+        fun a_class_with_a_new_name_in_its_file/1,
         fun a_protocol_that_goes/1,
         fun a_file_that_does_not_compile/1,
         fun a_load_that_fails/1,
@@ -55,10 +56,13 @@ suite_setup() ->
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Value'),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    %% As the command that starts a workspace does: a module has the name of its file.
+    ok = application:set_env(beamtalk_runtime, root_package, <<"bt7297">>),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl).
 
 suite_teardown(_) ->
     ok = beamtalk_workspace_callback:unregister(),
+    ok = application:unset_env(beamtalk_runtime, root_package),
     ok = beamtalk_capability:clear().
 
 case_setup() ->
@@ -105,8 +109,7 @@ project(2) ->
             "typed Base subclass: Child\n  field: b :: Integer = 3\n",
             "  sum -> Integer => self.b + self.z + self size\n"
         ],
-        %% The class of this file has another name now.
-        "Gone" => "typed Value subclass: Fresh\n  uses: Sized\n  one -> Integer => 40\n",
+        "Fresh" => "typed Value subclass: Fresh\n  uses: Sized\n  one -> Integer => 40\n",
         "Sized" =>
             "Protocol define: Sized\n  one -> Integer\n\n  size -> Integer => self one + 1\n",
         "Tool" =>
@@ -140,6 +143,38 @@ a_protocol_that_goes(Ctx) ->
         sync(Ctx, Old#{"Tool" => "Protocol define: Tool\n  tool -> Integer\n"})
     end),
     ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]).
+
+%% The old class stays loaded, in the module of the file, so the new one gets another module. What
+%% was compiled ahead calls the one of the file.
+a_class_with_a_new_name_in_its_file(Ctx) ->
+    Old = maps:with(["Tool", "Base", "Child"], project(1)),
+    ?assertEqual([], sync(Ctx, Old)),
+    New = fun(N) ->
+        #{
+            "Base" => ["typed Value subclass: Fresh\n  field: a :: Integer = ", N, "\n"],
+            "Child" => [
+                "typed Fresh subclass: Child\n  field: b :: Integer = ",
+                N,
+                "\n  sum -> Integer => self.a + self.b\n"
+            ],
+            "User" => [
+                "typed Object subclass: User\n",
+                "  class all -> Integer => Fresh new a + Child new sum + ",
+                N,
+                "\n"
+            ]
+        }
+    end,
+    %% The second time the class has its module already, and it is still not that of the file.
+    [
+        begin
+            {Errors, Uses} = compared(fun() -> sync(Ctx, New(integer_to_list(N))) end),
+            ?assertEqual([], Errors),
+            ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]),
+            ?assertEqual(4 * N, eval(Ctx, "User all"))
+        end
+     || N <- [10, 20]
+    ].
 
 %% Neither can be loaded after the other. The first one looks the second one up.
 classes_that_need_each_other(Ctx) ->

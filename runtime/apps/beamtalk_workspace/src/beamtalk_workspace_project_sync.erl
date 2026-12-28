@@ -1167,12 +1167,19 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
                 #{} -> FileBatch
             end,
         {Loaded, _} = Result = load_unedited(SessionPid, Path, Sources, FileBatch1),
-        %% The files were compiled ahead with all protocols that were there. When a load takes one
-        %% away, as its file declares it no more, those after it are compiled again.
+        %% The files were compiled ahead for the module that the path of each file gives, and with all
+        %% protocols that were there. When a load uses another module, or takes a protocol away, as
+        %% its file declares it no more, those after it are compiled again.
+        AsPredicted =
+            Next =/= none andalso Protocols -- loaded_protocols() =:= [] andalso
+                case Compiled of
+                    #{Path := This} -> beamtalk_workspace_compile_first:arrived(This);
+                    #{} -> true
+                end,
         Edits1 =
-            case Next =/= none andalso Protocols -- loaded_protocols() of
-                [] -> own_edits(Loaded, Next);
-                _ -> none
+            case AsPredicted of
+                true -> own_edits(Loaded, Next);
+                false -> none
             end,
         {Result, Edits1}
     end,
@@ -1374,8 +1381,6 @@ needs_missing_error(Path, Needed) ->
         ])
     }.
 
-%% Class indexes are built for each file of a session, so that later files can refer to
-%% classes loaded earlier (such as test files to their fixtures).
 %% Somebody can edit a class of the file while the sync compiles or loads others (BT-7305). An edit
 %% from before the sync gives way to a file that changed, and is kept when only another file did.
 %% So does this one, and the answer says which. A load that finds an edit loads nothing, so it is
@@ -1431,6 +1436,8 @@ load_unedited(SessionPid, Path, Sources, Batch) ->
             Loaded
     end.
 
+%% Class indexes are built for each file of a session, so that later files can refer to
+%% classes loaded earlier (such as test files to their fixtures).
 -spec load_file(pid() | undefined, string(), #{string() => string()}, project_batch()) ->
     {{ok, [map()]} | {error, term()}, [binary()]}.
 load_file(undefined, Path, LiveSources, Batch) ->
