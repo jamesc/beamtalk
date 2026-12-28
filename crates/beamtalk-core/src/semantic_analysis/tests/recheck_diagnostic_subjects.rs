@@ -17,7 +17,7 @@
 //! |----------------------------------------------|---------------------------------|-------------------------------------|
 //! | `Dnu` (no receiver understands a selector)   | `UnknownSelector`               | `relevant_diagnostic/4`, `_shape/3` |
 //! | `spawnWith:` unknown key / value mismatch    | `StateKey`                      | `relevant_diagnostic_shape/3`       |
-//! | `new:` value mismatch                        | `StateKey`                      | `relevant_diagnostic_shape/3`       |
+//! | `new:` unknown key / value mismatch          | `StateKey`                      | `relevant_diagnostic_shape/3`       |
 //! | match exhaustiveness over a scrutinee type   | `MatchScrutinee`                | `relevant_diagnostic_leaf_change/2` |
 
 use super::*;

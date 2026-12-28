@@ -925,9 +925,9 @@ pub enum DiagnosticSubject {
         /// send (`"foo"`, `"at:put:"`).
         selector: EcoString,
     },
-    /// A `spawnWith:` state-key diagnostic (`Type` category): an unknown key
-    /// or a value that does not match the slot's declared type; or such a value
-    /// in `new: #{...}`. Recheck attributes it to a changed field by this
+    /// A `spawnWith:` or `new:` state-key diagnostic (`Type` category): an
+    /// unknown key or a value that does not match the slot's declared type.
+    /// Recheck attributes it to a changed field by this
     /// subject.
     StateKey {
         /// The class being spawned or made.

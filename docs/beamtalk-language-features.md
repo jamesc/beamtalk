@@ -699,7 +699,7 @@ p := Point x: 3 y: 4                 // => Point(3, 4)
 
 The keyword constructor form (`Point x: 3 y: 4`) is preferred for readability. The argument order follows the order the slots were declared.
 
-The compiler checks a literal map given to `new:` like the keyword form: a key that names no field, a missing field without a default, and a value that doesn't fit the field's declared type are reported. A map that comes in through a variable is not checked.
+The compiler checks a literal map given to `new:` like the keyword form: a key that names no field, a missing field without a default, and a value that doesn't fit the field's declared type are reported. A map that comes in through a variable is not checked. A key that names no field is reported only when the class is written by name (`Mouse new: ...`, not `self new: ...`) and has fields.
 
 ```beamtalk
 Value subclass: Mouse
