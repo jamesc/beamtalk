@@ -35,6 +35,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.Next.Tests
@@ -115,6 +116,7 @@ defmodule BtAttachWeb.NextLive do
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
       |> TestRunner.stop_for_rebind()
+      |> Tests.forget()
       |> Work.resume()
       |> Code.load_rows()
       |> Changes.load()
@@ -472,6 +474,11 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("save_confirmed", %{"key" => key}, socket),
     do: {:noreply, Changes.save_confirmed(socket, key)}
+
+  def handle_event("fold_changes", _params, %{assigns: assigns} = socket) do
+    keys = assigns.changes |> Review.sort(assigns.rows) |> Review.keys()
+    {:noreply, Changes.fold_all(socket, keys)}
+  end
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
@@ -1089,14 +1096,6 @@ defmodule BtAttachWeb.NextLive do
       <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
       <span :if={@outcome[:warnings]} class="amber">{@outcome.warnings}</span>
     </div>
-    """
-  end
-
-  defp chevron(assigns) do
-    ~H"""
-    <svg class="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-      <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" />
-    </svg>
     """
   end
 

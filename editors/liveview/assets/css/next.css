@@ -318,6 +318,18 @@ a.slot:hover { background: var(--side); }
 .block { padding-top: 6px; margin-top: 10px; border-top: 1px solid var(--line); }
 .block .part { padding-top: 2px; }
 .block > .link { display: flex; }
+.about { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.sort { margin: 0; font: inherit; }
+.sort .name { width: 100%; font-weight: 600; }
+.sort .small { font-weight: 400; }
+.within { padding-left: 18px; }
+.within .change:first-child { border-top: 0; }
+.within .change { padding-bottom: 4px; }
+.tests-part { border-top: 1px solid var(--line); padding: 6px 0 2px; }
+.places { display: flex; flex-wrap: wrap; gap: 0 28px; }
+.place { display: flex; align-items: center; gap: 0 8px; min-width: 0; }
+.place .mono { color: inherit; overflow-wrap: anywhere; }
+
 .file { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 26px; overflow-wrap: anywhere; }
 .file input { width: 16px; height: 16px; accent-color: var(--amberink); }
 .line > .file { flex: 1; min-width: 200px; }

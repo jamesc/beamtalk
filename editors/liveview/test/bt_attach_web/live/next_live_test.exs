@@ -1929,6 +1929,142 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".diff", "src/counter.bt")
     end
 
+    # Three methods with one edit, one more in each of two classes, a test, a rename.
+    defp seed_review do
+      Stub.set_browse_classes(
+        for {class, super} <- [Counter: "Object", Account: "Object", CounterTest: "TestCase"] do
+          %{
+            "name" => to_string(class),
+            "superclass" => super,
+            "source_origin" => "project",
+            "source_file" => "src/a.bt"
+          }
+        end
+      )
+
+      added = "--- a/f\n+++ b/f\n@@ -0,0 +1,1 @@\n+ "
+
+      for row <- [
+            row(author_kind: "agent"),
+            row(class: "Account", author_kind: "agent"),
+            row(selector: "next", side: "class"),
+            row(selector: "reset", diff: added <> "reset => 0"),
+            row(selector: "limit", kind: "rename-method", was: "max", diff: nil),
+            row(class: "Account", selector: "close", diff: added <> "close => 1"),
+            row(class: "CounterTest", selector: "testReset", diff: added <> "testReset => 2")
+          ],
+          do: Stub.seed_change_row(row)
+    end
+
+    test "a large change is read by class, the same edit once, and tests last", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".page .mute", "7 changes in 3 classes")
+
+      # A class with several has a heading, and says that it has another edit below.
+      assert has_element?(view, "h2 .name", ~r/Counter\s.*2 changes.*2 more below/s)
+      assert has_element?(view, ".within .name", "Renamed from max")
+      assert has_element?(view, ".change .name", ~r/Account » close.*1 more below/s)
+
+      # The one edit, and where it was made.
+      assert has_element?(view, ".same .name", "The same edit in 3 methods")
+      # In the file of the renamed method.
+      refute has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      assert has_element?(view, ".same .name", "A rename changes their files too")
+      # Once in the heading, as the methods have different names, and once in the diff.
+      assert length(Regex.scan(~r/increment =&gt; 2/, page_text(view))) == 2
+
+      for name <- ["Counter » increment", "Account » increment", "Counter class » next"],
+          do: assert(has_element?(view, ".same .place a", name))
+
+      text = page_text(view)
+      assert [_, tests] = String.split(text, "tests-part")
+      assert tests =~ "CounterTest » testReset"
+      refute tests =~ "The same edit"
+    end
+
+    test "an edit in several methods, and nothing renamed, is all that changed in them",
+         %{conn: conn} do
+      for class <- ["Counter", "Account"], do: Stub.seed_change_row(row(class: class))
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .name", "Checked: nothing else changed in them")
+      refute has_element?(view, ".same .name", "A rename")
+
+      # A change that is not in the list can be of one of them.
+      Stub.set_changes_truncated(true)
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .name", "The same edit in 2 methods")
+      assert has_element?(view, ".page .mute", "the list is cut")
+      refute has_element?(view, ".same .name", "Checked")
+    end
+
+    test "an edit made in several methods is undone in one of them", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      assert has_element?(view, "[role=status]", "Undone: Account » increment.")
+      assert {:revert, "Account", "increment", "instance"} in Stub.calls()
+    end
+
+    test "all changes fold to a line each, and open again", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      fold = "button[phx-click=fold_changes]"
+      view |> element(fold, "Fold all") |> render_click()
+      refute has_element?(view, ".diff")
+      assert has_element?(view, "h2 .name[aria-expanded=false]", "The same edit in 3 methods")
+      assert has_element?(view, ".change .name", "CounterTest » testReset")
+
+      view |> element("h2 .name", "2 changes") |> render_click()
+      assert has_element?(view, ".within .diff", "reset => 0")
+
+      view |> element(fold, "Fold all") |> render_click()
+      view |> element(fold, "Open all") |> render_click()
+      assert has_element?(view, ".same .diff")
+
+      view |> element(".tests-part button") |> render_click()
+      assert has_element?(view, ".tests-part", "1 change")
+      refute has_element?(view, ".name", "CounterTest » testReset")
+
+      view |> element(fold, "Fold all") |> render_click()
+      refute has_element?(view, ".name", "CounterTest » testReset")
+    end
+
+    test "the changes are not sorted and sent again for something else on the page",
+         %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      sort = {BtAttachWeb.Live.Next.Review, :sort, 2}
+      :erlang.trace_pattern(sort, true, [:local, :call_count])
+      on_exit(fn -> :erlang.trace_pattern(sort, false, [:local, :call_count]) end)
+
+      send(view.pid, {:transcript_output, "a line"})
+      render(view)
+      assert {:call_count, 0} = :erlang.trace_info(sort, :call_count)
+
+      view |> element("button[phx-click=fold_changes]") |> render_click()
+      assert {:call_count, n} = :erlang.trace_info(sort, :call_count)
+      assert n > 0
+    end
+
+    test "a single change has no heading and nothing to fold but itself", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".change .name", "Counter » increment")
+      refute has_element?(view, ".page h2", "Counter")
+      refute has_element?(view, "button[phx-click=fold_changes]")
+      assert has_element?(view, ".page .mute", "1 change running, not on disk yet.")
+    end
+
+    test "an Observer reads and folds the changes, and undoes none", %{observer: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      assert has_element?(view, ".same .place a", "Account » increment")
+      refute has_element?(view, "button", "Undo")
+      view |> element("button[phx-click=fold_changes]") |> render_click()
+      refute has_element?(view, ".diff")
+    end
+
     test "Save writes, and leaves out what deletes a file until that is confirmed",
          %{conn: conn} do
       Stub.seed_change_row(row([]))
@@ -2726,6 +2862,21 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".banner button") |> render_click()
       refute has_element?(view, ".banner")
       assert has_element?(view, @all <> "[aria-label^='Run all tests']:not([disabled])")
+    end
+
+    test "results and a question do not outlast a lost session", %{conn: conn} do
+      results([{"StubDemoTest", "testOne", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".title .good", "1 test passed.")
+      app_runs()
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, "#ask-tests")
+      refute has_element?(view, ".good")
     end
 
     test "an Observer sees which there are, and runs none", %{observer: conn} do

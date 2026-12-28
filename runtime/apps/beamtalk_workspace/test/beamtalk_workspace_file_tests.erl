@@ -96,6 +96,101 @@ path_inside_symlink_test_() ->
         ] ++ windows_case_cases(RootLink, Root)
     end}.
 
+%% BT-7291: a sync asks about all of a project's files at once. The answer is that of
+%% `path_inside/2` for each, whatever was looked at for the paths before it.
+paths_inside_agrees_with_path_inside_test_() ->
+    {setup, fun make_link_fixture/0, fun beamtalk_test_fs:rm_rf/1, fun(Dir) ->
+        Root = long_root(Dir),
+        Outside = filename:join(filename:dirname(Root), "outside"),
+        RootLink = filename:join(Dir, "rootlink"),
+        ok = file:write_file(filename:join(Root, "src/a.bt"), "a"),
+        ok = file:write_file(filename:join(Outside, "b.bt"), "b"),
+        ok = file:make_symlink(Outside, filename:join(Root, "src/sub")),
+        ok = file:make_symlink(Root, filename:join(Outside, "back")),
+        ok = file:make_symlink(filename:join(Outside, "b.bt"), filename:join(Root, "src/out.bt")),
+        ok = file:make_symlink(filename:join(Root, "src/a.bt"), filename:join(Root, "src/in.bt")),
+        ok = file:make_symlink(filename:join(Outside, "c.bt"), filename:join(Root, "src/gone.bt")),
+        Escaping = [
+            filename:join(Root, Name)
+         || Name <- [
+                "link/b.bt",
+                "src/sub/b.bt",
+                "src/out.bt",
+                "src/gone.bt",
+                "inner/sub/b.bt",
+                "inner/out.bt",
+                "src/../../outside/b.bt",
+                "src/sub"
+            ]
+        ],
+        Inside = [
+            filename:join(Root, Name)
+         || Name <- ["src/a.bt", "src/in.bt", "src/new.bt", "inner/a.bt", "src/sub/back/src/a.bt"]
+        ],
+        Others = [
+            Root,
+            Root ++ "-other/a.bt",
+            filename:join(Outside, "b.bt"),
+            filename:join(Outside, "back/src/a.bt"),
+            filename:join(RootLink, "src/a.bt"),
+            filename:join(RootLink, "src/out.bt"),
+            "src/a.bt",
+            unicode:characters_to_binary(filename:join(Root, "src/a.bt")),
+            <<(unicode:characters_to_binary(Root))/binary, "/", 255, ".bt">>
+        ],
+        Paths = Escaping ++ Inside ++ Others,
+        %% What a listing of the folder has just told a sync.
+        IsPlain = fun(Path) ->
+            case file:read_link_info(Path) of
+                {ok, Info} -> element(3, Info) =:= regular;
+                {error, _} -> false
+            end
+        end,
+        Never = fun(_) -> false end,
+        [
+            ?_assertEqual([], beamtalk_workspace_file:paths_inside(Root, Escaping, IsPlain)),
+            ?_assertEqual(Inside, beamtalk_workspace_file:paths_inside(Root, Inside, IsPlain)),
+            ?_assertEqual(
+                [], beamtalk_workspace_file:paths_inside(Root ++ "/../proj", Paths, Never)
+            )
+        ] ++
+            [
+                ?_assertEqual(
+                    [P || P <- Order, beamtalk_workspace_file:path_inside(R, P)],
+                    beamtalk_workspace_file:paths_inside(R, Order, Known)
+                )
+             || R <- [
+                    Root, RootLink, Outside, filename:join(Root, "src"), filename:join(Root, "no")
+                ],
+                Order <- [Paths, lists:reverse(Paths)],
+                Known <- [IsPlain, Never]
+            ]
+    end}.
+
+%% BT-7291: each directory is listed once for all paths; the answers are those of one by one.
+listed_paths_agrees_with_listed_path_test() ->
+    Dir = make_link_fixture(),
+    try
+        Root = long_root(Dir),
+        ok = file:write_file(filename:join(Root, "src/a.bt"), "a"),
+        Paths =
+            [
+                filename:join(Root, Name)
+             || Name <- ["src/a.bt", "SRC/A.bt", "src/A.bt", "src/new.bt", "no/a.bt", "inner/a.bt"]
+            ] ++ [Root, "/elsewhere/a.bt"],
+        ?assertEqual(
+            [beamtalk_workspace_file:listed_path(Root, P) || P <- Paths],
+            beamtalk_workspace_file:listed_paths(Root, Paths)
+        ),
+        {_, Ops} = beamtalk_test_trace:file_operations(fun() ->
+            beamtalk_workspace_file:listed_paths(Root, Paths)
+        end),
+        Src = filename:join(Root, "src"),
+        ?assertMatch([_], [Op || {list_dir, Path, _} = Op <- Ops, Path =:= Src])
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
 %% BT-6823: a link to something that does not exist yet is judged by where it
 %% points: a write through it creates the file there. On Windows OTP cannot
 %% read such a link, so it passed for a plain name.
