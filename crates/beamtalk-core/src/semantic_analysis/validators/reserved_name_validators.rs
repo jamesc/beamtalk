@@ -18,10 +18,14 @@
 //! bare atom `'__local__balance'` and then **silently stripped from persisted
 //! state on every commit** — silent data loss. This validator rejects such
 //! names at compile time so the collision is impossible by construction.
+//!
+//! The same sites reject `nil`, `true`, `false`, `self` and `super`
+//! (BT-7322). Each has a fixed meaning wherever it is read, so a binding of
+//! that name is lost: `p: true => true` answers `true`, not the argument.
 
 use crate::ast::{Expression, Identifier, Module};
 use crate::ast_walker::walk_module;
-use crate::semantic_analysis::extract_pattern_bindings;
+use crate::semantic_analysis::{extract_match_arm_bindings, extract_pattern_bindings};
 use crate::source_analysis::{Diagnostic, Span};
 
 /// The reserved-namespace prefix. Codegen-internal state keys
@@ -40,13 +44,31 @@ fn is_reserved_internal_name(name: &str) -> bool {
     name.starts_with(RESERVED_PREFIX)
 }
 
-/// Reject user-chosen names that collide with the compiler's reserved
-/// internal state-key namespace (the `__` prefix).
+/// What the word `name` always stands for, if a binding of a `kind` can't take
+/// it as its name.
 ///
-/// Covers every site where a user names a binding that could be packed into
-/// actor/object state or a control-flow-threaded local: instance fields,
-/// method parameters, block parameters, and local `:=` assignment
-/// targets (including destructuring binds).
+/// A field may have any of these names: it is read only as `self.nil`, never
+/// bare. A block parameter may be `self`, which is how a method given to a
+/// `ClassBuilder` as a block receives its receiver (`[:self | self name]`).
+fn fixed_meaning(name: &str, kind: &str) -> Option<&'static str> {
+    match name {
+        _ if kind == "field" => None,
+        "nil" => Some("the absent value"),
+        "true" | "false" => Some("the Boolean"),
+        "self" if kind == "block parameter" => None,
+        "self" => Some("the receiver of the method"),
+        "super" => Some("the inherited behaviour of the receiver"),
+        _ => None,
+    }
+}
+
+/// Reject user-chosen names that collide with the compiler's reserved
+/// internal state-key namespace (the `__` prefix), or that are a word with a
+/// fixed meaning ([`fixed_meaning`]).
+///
+/// Covers every site where a user names a binding: instance fields, method
+/// parameters (protocol signatures included), block parameters, local `:=`
+/// assignment targets (including destructuring binds) and `match:` arms.
 pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
     for class in &module.classes {
         // Instance fields (`state:` / `field:`).
@@ -68,7 +90,25 @@ pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut V
         }
     }
 
-    // Block parameters and local `:=` assignment targets, everywhere a body
+    for protocol in &module.protocols {
+        for signature in protocol
+            .method_signatures
+            .iter()
+            .chain(&protocol.class_method_signatures)
+        {
+            for param in &signature.parameters {
+                check_declared_name(&param.name, "parameter", diagnostics);
+            }
+        }
+        for method in &protocol.provided_methods {
+            for param in &method.parameters {
+                check_declared_name(&param.name, "parameter", diagnostics);
+            }
+        }
+    }
+
+    // Block parameters, local `:=` assignment targets and `match:` arm
+    // bindings, everywhere a body
     // appears (module-level expressions, class methods, standalone methods).
     walk_module(module, &mut |expr| match expr {
         Expression::Block(block) => {
@@ -92,17 +132,33 @@ pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut V
                 check_declared_name(id, "local variable", diagnostics);
             }
         }
+        Expression::Match { arms, .. } => {
+            for arm in arms {
+                let (bindings, _) = extract_match_arm_bindings(&arm.pattern);
+                for id in &bindings {
+                    check_declared_name(id, "pattern variable", diagnostics);
+                }
+            }
+        }
         _ => {}
     });
 }
 
-/// Emits a diagnostic if `id`'s name is in the reserved namespace.
+/// Emits a diagnostic if `id`'s name is reserved.
 fn check_declared_name(id: &Identifier, kind: &str, diagnostics: &mut Vec<Diagnostic>) {
     check_raw_name(id.name.as_str(), id.span, kind, diagnostics);
 }
 
-/// Emits a diagnostic if `name` is in the reserved namespace, anchored at `span`.
+/// Emits a diagnostic if `name` is reserved, anchored at `span`.
 fn check_raw_name(name: &str, span: Span, kind: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some(meaning) = fixed_meaning(name, kind) {
+        diagnostics.push(
+            Diagnostic::error(format!("`{name}` cannot be the name of a {kind}"), span)
+                .with_hint(format!(
+                    "`{name}` always means {meaning}, so the {kind} could not be read. Use another name"
+                )),
+        );
+    }
     if is_reserved_internal_name(name) {
         // The hazard depends on where the name appears. Fields land as keys
         // in the actor/object state map; parameters,
@@ -116,7 +172,7 @@ fn check_raw_name(name: &str, span: Span, kind: &str, diagnostics: &mut Vec<Diag
                  a `__methods__` or `__class_mod__` collision would overwrite the \
                  runtime's dispatch metadata and corrupt method lookup."
             }
-            "parameter" | "block parameter" | "local variable" => {
+            "parameter" | "block parameter" | "local variable" | "pattern variable" => {
                 "Rename it. A parameter, block parameter, or local beginning with `__` \
                  (double underscore) collides with the names the compiler generates for \
                  control-flow temporaries."
@@ -226,6 +282,81 @@ mod tests {
             diagnostics.is_empty(),
             "unexpected diagnostics: {diagnostics:?}"
         );
+    }
+
+    /// The one diagnostic for `source`, which must be about the name `word`.
+    #[track_caller]
+    fn assert_fixed_word(source: &str, word: &str, kind: &str) {
+        let diagnostics = diagnostics_for(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].message,
+            format!("`{word}` cannot be the name of a {kind}"),
+            "{source}"
+        );
+        let span = diagnostics[0].span;
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            word,
+            "{source}"
+        );
+    }
+
+    /// BT-7322: a word with a fixed meaning is no name for a binding.
+    #[test]
+    fn rejects_words_with_a_fixed_meaning() {
+        for word in ["nil", "true", "false", "self", "super"] {
+            for source in [
+                format!("Object subclass: K\n  m: {word} => 1\n"),
+                format!("Object subclass: K\n  m: {word} :: Integer => 1\n"),
+                format!("Object subclass: K\n  + {word} => 1\n"),
+                format!("Object subclass: K\n  class m: {word} => 1\n"),
+                format!("Protocol define: P\n  m: {word} :: Integer -> Integer\n"),
+            ] {
+                assert_fixed_word(&source, word, "parameter");
+            }
+        }
+        for word in ["nil", "true", "false", "super"] {
+            assert_fixed_word(&format!("[:{word} | 1]"), word, "block parameter");
+            assert_fixed_word(
+                &format!("[:{word} :: Integer | 1]"),
+                word,
+                "block parameter",
+            );
+        }
+        // `super := 1` is refused by the parser.
+        for word in ["nil", "true", "false", "self"] {
+            assert_fixed_word(&format!("{word} := 1"), word, "local variable");
+            assert_fixed_word(&format!("{word} :: Integer := 1"), word, "local variable");
+        }
+        // The parser reads `nil`, `true` and `false` in a pattern (BT-7319).
+        assert_fixed_word("{self, b} := x", "self", "local variable");
+        assert_fixed_word("#{#h => self} := x", "self", "local variable");
+        for word in ["self", "super"] {
+            for pattern in ["W", "W :: Integer", "{W, 1}", "#{#h => W}", "Result ok: W"] {
+                let pattern = pattern.replace('W', word);
+                assert_fixed_word(
+                    &format!("x match: [{pattern} -> 1; _ -> 2]"),
+                    word,
+                    "pattern variable",
+                );
+            }
+        }
+    }
+
+    /// A field is read as `self.nil`, never bare, and a `ClassBuilder` method
+    /// block takes its receiver as `:self`.
+    #[test]
+    fn allows_fixed_words_where_they_can_be_read() {
+        for source in [
+            "Value subclass: K\n  field: nil = 1\n  field: self = 2\n  m => self.nil + self.self\n",
+            "Actor subclass: K\n  state: true = 1\n",
+            "[:self | self name]",
+            "[:self :n | n * 2]",
+        ] {
+            let diagnostics = diagnostics_for(source);
+            assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        }
     }
 
     /// ADR 0153 decision 7 (BT-5155): a class method named `fieldAt:` (or

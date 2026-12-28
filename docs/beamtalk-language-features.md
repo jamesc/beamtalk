@@ -2882,6 +2882,19 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 - Override and protocol-conformance return types are checked: a subclass method whose return type is incompatible with the parent's declared return type now warns, and a `uses:` provision whose return type is incompatible with the protocol's declaration now warns (BT-4175). Parameter types were already checked. An override's parameter may be wider than the parent's and its return type narrower, never the other way round. A class and a protocol compare by conformance: a parent's `Circle` parameter may become `Drawable` when `Circle` conforms, and a parent's `-> Drawable` may become `-> Circle`.
 - `Self` in return position resolves to the static receiver class. Using `Self` as a parameter type is an error (unsound with subclassing).
 
+### Names a Variable Cannot Have
+
+`nil`, `true`, `false`, `self` and `super` have one meaning wherever they are read, so a variable of that name could never be read back. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322):
+
+```beamtalk
+nil := 5
+// => ERROR: `nil` cannot be the name of a local variable
+[:true | true] value: 5
+// => ERROR: `true` cannot be the name of a block parameter
+```
+
+A block parameter may be `self`: a method given to a [`ClassBuilder`](#programmatic-class-creation-classbuilder-adr-0038--adr-0084) as a block takes its receiver that way (`[:self | self name]`). A field may have any of the five names, because it is always read through its receiver (`self.nil`).
+
 ### Local Variable Type Annotations
 
 Local variables can carry a type annotation using `name :: Type := expr`. The declared type overrides the inferred type of the right-hand side, which is useful at type-erasure boundaries (FFI returns, deserialization, untyped APIs). The annotation is erased at codegen — there is no runtime effect.
