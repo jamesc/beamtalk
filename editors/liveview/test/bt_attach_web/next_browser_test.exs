@@ -224,6 +224,13 @@ defmodule BtAttachWeb.NextBrowserTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
     end
 
+    # The box is shown once the server has answered. Text typed before that goes nowhere.
+    defp to_agent(conn) do
+      conn
+      |> click(".work-bar .seg button", "Agent")
+      |> assert_has(".work-bar .seg button.on", text: "Agent")
+    end
+
     # The first question starts the runtime, the agent and `beamtalk-mcp`. When nothing
     # comes of it, a missing element doesn't say why.
     defp is_asked(conn, code) do
@@ -257,7 +264,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn
       |> visit("/next")
       |> assert_has(".phx-connected .work-bar .seg")
-      |> click(".work-bar .seg button", "Agent")
+      |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
       |> is_asked("6 * 7")
@@ -282,7 +289,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn
       |> visit("/next")
       |> assert_has(".phx-connected .work-bar .seg")
-      |> click(".work-bar .seg button", "Agent")
+      |> to_agent()
       |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
       |> press("#agent-in", "Enter")
       |> is_asked("x := 1.")
