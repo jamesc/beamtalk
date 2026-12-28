@@ -310,9 +310,23 @@ flush_selector_scope(#{proj_dir := ProjDir}) ->
     %% Another selector, or the same selector in another class: nothing flushed.
     {value, S1} = request(<<"flush">>, #{<<"selector">> => <<"other">>}),
     ?assertEqual(0, maps:get(<<"flushed">>, S1)),
+    ok = beamtalk_test_class_row:insert('Elsewhere', lists, undefined, undefined, undefined),
     {value, S2} = request(<<"flush">>, #{
         <<"selector">> => <<"value">>, <<"class">> => <<"Elsewhere">>
     }),
+    ok = beamtalk_test_class_row:delete('Elsewhere'),
+    %% A class that is not there is refused, as it is without a selector (BT-7298).
+    ?assertMatch(
+        {error, #beamtalk_error{kind = class_not_found}},
+        request(<<"flush">>, #{
+            <<"selector">> => <<"value">>, <<"class">> => <<"Bt7298NoSuchClass">>
+        })
+    ),
+    %% One with only pending entries is flushed: its other method is no match.
+    {value, S2b} = request(<<"flush">>, #{
+        <<"selector">> => <<"other">>, <<"class">> => <<"Counter">>
+    }),
+    ?assertEqual(0, maps:get(<<"flushed">>, S2b)),
     ?assertEqual(0, maps:get(<<"flushed">>, S2)),
     {ok, Before} = file:read_file(File),
     ?assertNotEqual(nomatch, binary:match(Before, <<"value => 0">>)),

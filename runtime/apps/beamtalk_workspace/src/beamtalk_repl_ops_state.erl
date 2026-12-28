@@ -200,16 +200,26 @@ run_flush(none, false) ->
 run_flush(none, true) ->
     beamtalk_workspace_flush:flush_including_destructive();
 run_flush({class, Class}, Confirm) ->
-    case beamtalk_workspace_changelog_views:class_or_entries_exist(Class) of
-        true -> beamtalk_workspace_flush:flush(Class, Confirm);
-        false -> {error, no_class_to_flush(Class)}
-    end;
+    flush_class(Class, fun() -> beamtalk_workspace_flush:flush(Class, Confirm) end);
+run_flush({method, any, Selector}, Confirm) ->
+    beamtalk_workspace_flush:flush_method(any, Selector, Confirm);
 run_flush({method, Class, Selector}, Confirm) ->
-    beamtalk_workspace_flush:flush_method(Class, Selector, Confirm);
+    flush_class(Class, fun() ->
+        beamtalk_workspace_flush:flush_method(Class, Selector, Confirm)
+    end);
 run_flush({file, File}, Confirm) ->
     beamtalk_workspace_flush:flush(#{file => File}, Confirm);
 run_flush({kind, Kind}, Confirm) ->
     beamtalk_workspace_flush:flush(Kind, Confirm).
+
+%% `Flush` for a class that is there or has pending entries, `class_not_found` for any other.
+-spec flush_class(binary(), fun(() -> {ok, map()} | {error, term()})) ->
+    {ok, map()} | {error, term()}.
+flush_class(Class, Flush) ->
+    case beamtalk_workspace_changelog_views:class_or_entries_exist(Class) of
+        true -> Flush();
+        false -> {error, no_class_to_flush(Class)}
+    end.
 
 %% After a rename the error names the new name, under which the rename itself is recorded.
 -spec no_class_to_flush(binary()) -> #beamtalk_error{}.
