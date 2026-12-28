@@ -984,6 +984,10 @@ defmodule BtAttachWeb.WorkspaceLive do
   # an unrecognised future kind falls back to the raw value rather than
   # crashing, matching the ChangeLog's own `kind() :: … | unknown` fallback
   # (`beamtalk_workspace_changelog.erl`).
+  # An edit that a later try of the same method hides (BT-7274): the try is what runs.
+  defp change_kind_label(%{hidden_with: [_ | _]} = c),
+    do: change_kind_label(%{c | hidden_with: nil}) <> ", hidden by a try"
+
   defp change_kind_label(%{kind: "remove-method"} = c), do: "remove (#{c[:side] || "?"})"
   defp change_kind_label(%{kind: "new-class"}), do: "new class"
   # ADR 0082 extension (BT-3248): redefining an *existing* class's whole

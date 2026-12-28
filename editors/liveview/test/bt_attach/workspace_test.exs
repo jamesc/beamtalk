@@ -267,7 +267,7 @@ defmodule BtAttach.WorkspaceTest do
     end
 
     test "an edit that a save writes has a row also when a later try hides it" do
-      hidden = Map.put(entry(1, :increment, shadowed: true), :hiddenByTry, true)
+      hidden = Map.put(entry(1, :increment, shadowed: true), :hiddenByTries, [4])
       before = entry(0, :increment, shadowed: true)
       others = [entry(2, :reset, clean: true), entry(3, :increment, side: :class, clean: true)]
       clean = entry(4, :increment, clean: true)

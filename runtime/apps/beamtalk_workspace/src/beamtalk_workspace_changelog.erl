@@ -409,14 +409,16 @@ waiting_for_save() ->
 The edits that a flush would write although something else runs: a later try of the same method,
 which no flush writes. The view of the active entries leaves them out as shadowed, so without
 this nobody sees that they are not saved. An edit that says what the file says is not among them.
+
+Each comes with the sequence numbers of the tries that hide it, oldest first.
 """.
--spec hidden_by_tries() -> [entry()].
+-spec hidden_by_tries() -> [{entry(), [non_neg_integer()]}].
 hidden_by_tries() ->
-    Survivors = maps:values(survivor_seqs(entries())),
+    Active = with_shadow_keys(active_entries()),
     [
-        E
-     || E <- written_by_a_flush(),
-        not lists:member(E#entry.seq, Survivors),
+        {E, Tries}
+     || {Key, E} <- with_shadow_keys(written_by_a_flush()),
+        [_ | _] = Tries <- [[S || {K, #entry{seq = S}} <- Active, K =:= Key, S > E#entry.seq]],
         not beamtalk_workspace_changelog_views:is_clean(E)
     ].
 

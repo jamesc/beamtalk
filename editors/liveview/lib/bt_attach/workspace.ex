@@ -2057,6 +2057,12 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc "What `revert_entries/1` left alone, and why, as a line of text."
+  def left_text(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
+
+  def left_text(%{class: class, selector: selector, reason: reason}),
+    do: "#{class} » #{selector}: #{reason}"
+
   @doc """
   What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
   of change that has no undo here.
@@ -2068,6 +2074,9 @@ defmodule BtAttach.Workspace do
   A method's changes share its selector, and `revert/3` undoes the newest. So a row
   with a newer one above it (`buried`, see `mark_buried/1`), such as a rename and
   then an edit of the renamed method, has no undo until that one is undone.
+
+  A row with `hidden_with` is undone with `revert_entries/1` and those numbers instead:
+  `revert/3` would only drop the try that hides it.
   """
   def revert_selector(%{buried: true}), do: nil
 
@@ -2444,7 +2453,7 @@ defmodule BtAttach.Workspace do
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
                    orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
-                   holdsAutoflush hiddenByTry),
+                   holdsAutoflush hiddenByTries),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2747,7 +2756,7 @@ defmodule BtAttach.Workspace do
       |> entry_to_row()
       |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
       |> Map.put(:holds_autoflush, holds_autoflush)
-      |> Map.put(:hidden_with, hidden_with(entry, entries))
+      |> Map.put(:hidden_with, hidden_with(entry))
     end)
     |> Enum.reverse()
     |> mark_buried()
@@ -2773,18 +2782,11 @@ defmodule BtAttach.Workspace do
       (a[:side] == b[:side] or nil in [a[:side], b[:side]])
   end
 
-  # For an edit that a later try of the same method hides: its `seq` and those of the
-  # tries, which are undone together. Undoing the newest alone would bring the edit back.
-  # `nil` for any other entry.
-  defp hidden_with(%{hiddenByTry: true, seq: seq} = entry, entries) do
-    target = &{&1[:className], &1[:selector], &1[:side]}
-
-    for %{active: true, seq: later} = other <- entries,
-        later == seq or (later > seq and target.(other) == target.(entry)),
-        do: later
-  end
-
-  defp hidden_with(_entry, _entries), do: nil
+  # For an edit that later tries of the same method hide: its `seq` and theirs, which are
+  # undone together. Undoing the newest alone would bring the edit back. `nil` for any
+  # other entry.
+  defp hidden_with(%{hiddenByTries: [_ | _] = tries, seq: seq}), do: [seq | tries]
+  defp hidden_with(_entry), do: nil
 
   # What agents changed in each class and is not saved. That includes edits with no
   # row of their own, because a later edit replaced them or the method is back to
@@ -2809,7 +2811,7 @@ defmodule BtAttach.Workspace do
   # An edit that only a later try shadows stays in the view: a save writes the edit, not
   # the try.
   defp pending_entry?(%{active: true} = entry) do
-    Map.get(entry, :hiddenByTry, false) == true or
+    hidden_with(entry) != nil or
       (Map.get(entry, :shadowed, false) != true and Map.get(entry, :clean, false) != true)
   end
 

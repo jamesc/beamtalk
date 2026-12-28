@@ -186,7 +186,7 @@ false or true). A `class` that is neither loaded nor in the ChangeLog is refused
 as `class_not_found`, as `Workspace flush: aClass` refuses it (BT-6713); a
 Symbol, `Workspace flush: #Foo`, and a `selector` scope are filters and match
 nothing. `changes` lists the ChangeLog entries as wire-shaped maps for the
-Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728); the pane says the list is incomplete when the cut kept only pending entries, i.e. pending ones were lost (BT-5791). An entry's `holdsAutoflush` says that autoflush waits because of it, and `hiddenByTry` that a flush writes it although a later try of the method shadows it: `/next` lists such an edit, `Workspace changes` and `list_changes` do not (BT-7274). `info` answers version, node, workspace id and the `autoflush`
+Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728); the pane says the list is incomplete when the cut kept only pending entries, i.e. pending ones were lost (BT-5791). An entry's `holdsAutoflush` says that autoflush waits because of it, and `hiddenByTries` which later tries of the method shadow it although a flush writes it: `/next` and `/` list such an edit and undo it with them, `Workspace changes` and `list_changes` do not (BT-7274). `info` answers version, node, workspace id and the `autoflush`
 setting; LiveView's readiness probe and its autoflush read both use it, so
 `beamtalk_version:get` and `get_setting` are no longer called. The findings
 snapshot is the existing `reload-findings` op. LiveView no longer evaluates a

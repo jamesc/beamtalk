@@ -338,7 +338,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
           saved: nil,
           save_error: nil,
           undone: if(reverted > 0, do: undone),
-          left: Enum.map(left, &left/1)
+          left: Enum.map(left, &Workspace.left_text/1)
         )
         |> Code.load_rows()
         |> load()
@@ -347,11 +347,6 @@ defmodule BtAttachWeb.Live.Next.Changes do
         assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
     end
   end
-
-  defp left(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
-
-  defp left(%{class: class, selector: selector, reason: reason}),
-    do: "#{class} » #{selector}: #{reason}"
 
   # Files, not changes: the workspace also counts edits that a later one replaced.
   defp saved_text(summary) do

@@ -421,7 +421,7 @@ examples() ->
                         <<"shadowed">> => false,
                         <<"clean">> => false,
                         <<"holdsAutoflush">> => false,
-                        <<"hiddenByTry">> => false,
+                        <<"hiddenByTries">> => [],
                         <<"diff">> => <<"-  increment => 1\n+  increment => 2\n">>,
                         <<"oldClass">> => null,
                         <<"oldSelector">> => null,

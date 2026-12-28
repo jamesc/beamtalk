@@ -255,19 +255,48 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
            RequestContext.build(socket)
          ) do
       {:ok, reverted_class} ->
-        socket
-        |> assign(
-          save_result: "Reverted #{selector} on #{reverted_class}",
-          save_error: nil,
-          flush_result: nil,
-          flush_error: nil,
-          reload_warning: nil
-        )
-        |> WorkspaceLive.assign_changes()
+        reverted(socket, "Reverted #{selector} on #{reverted_class}", nil)
 
       {:error, reason} ->
         WorkspaceLive.status_error(socket, FacadeError.render(reason))
     end
+  end
+
+  # Undo an edit together with the later tries that hide it. `seqs` is their sequence
+  # numbers as the row carries them, "4,5"; the facade refuses anything but numbers.
+  @doc false
+  def revert_hidden(socket, seqs, selector) do
+    seqs =
+      for seq <- String.split(seqs, ",") do
+        case Integer.parse(seq) do
+          {number, ""} -> number
+          _ -> seq
+        end
+      end
+
+    case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
+      {:ok, count, left} ->
+        reverted(
+          socket,
+          if(count > 0, do: "Reverted #{selector}"),
+          if(left != [], do: Enum.map_join(left, "; ", &Workspace.left_text/1))
+        )
+
+      {:error, reason} ->
+        WorkspaceLive.status_error(socket, FacadeError.render(reason))
+    end
+  end
+
+  defp reverted(socket, result, error) do
+    socket
+    |> assign(
+      save_result: result,
+      save_error: error,
+      flush_result: nil,
+      flush_error: nil,
+      reload_warning: nil
+    )
+    |> WorkspaceLive.assign_changes()
   end
 
   # Drive the write-surface flush and render its summary, then refresh

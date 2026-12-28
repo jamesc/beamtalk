@@ -55,12 +55,14 @@ whether any were left out, and only the kept entries are built.
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
-`holdsAutoflush`, `hiddenByTry`.
+`holdsAutoflush`, `hiddenByTries`.
 `files` lists every file the entry still has to change on disk: for a rename, also those
 of the other classes it rewrote. `holdsAutoflush` is whether autoflush is on and waits because of
 the entry: it is not saved, and was made on a connection without `save` access (ADR 0169 Decision 4).
-`hiddenByTry` is whether a flush writes the entry although it is `shadowed`: only later tries of the
-same method came after it. Such an entry has its `diff`; other shadowed ones have none.
+`hiddenByTries` lists the `seq`s of later tries of the same method that hide the entry although a
+flush still writes it, and is empty for any other. Such an entry is `shadowed` and has its `diff`;
+other shadowed ones have none. Undo it together with them (`revert-entries`): undoing the newest
+alone brings the entry back.
 
 ## `info`
 
@@ -124,19 +126,19 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
 
 %% The edits that a save writes although a later try hides them, each with its diff, which a
 %% shadowed entry does not have otherwise: somebody has to save or undo it and should see it.
--spec hidden_by_tries() -> #{non_neg_integer() => binary() | null}.
+-spec hidden_by_tries() -> #{non_neg_integer() => {[non_neg_integer()], binary() | null}}.
 hidden_by_tries() ->
     #{
         beamtalk_workspace_changelog:entry_seq(E) =>
-            wire(beamtalk_workspace_changelog_views:diff(E))
-     || E <- beamtalk_workspace_changelog:hidden_by_tries()
+            {Tries, wire(beamtalk_workspace_changelog_views:diff(E))}
+     || {E, Tries} <- beamtalk_workspace_changelog:hidden_by_tries()
     }.
 
--spec with_hidden(map(), #{non_neg_integer() => binary() | null}) -> map().
+-spec with_hidden(map(), #{non_neg_integer() => {[non_neg_integer()], binary() | null}}) -> map().
 with_hidden(#{<<"seq">> := Seq} = Entry, Hidden) ->
     case Hidden of
-        #{Seq := Diff} -> Entry#{<<"hiddenByTry">> => true, <<"diff">> => Diff};
-        #{} -> Entry#{<<"hiddenByTry">> => false}
+        #{Seq := {Tries, Diff}} -> Entry#{<<"hiddenByTries">> => Tries, <<"diff">> => Diff};
+        #{} -> Entry#{<<"hiddenByTries">> => []}
     end.
 
 %% Nothing waits where autoflush is off.

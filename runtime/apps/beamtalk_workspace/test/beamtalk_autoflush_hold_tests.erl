@@ -43,6 +43,7 @@ autoflush_hold_test_() ->
                 {"an edit that a later try hides is shown and undone", fun hidden_by_a_try/1},
                 {"and saved", fun saved_though_hidden_by_a_try/1},
                 {"an edit that a later edit replaces is not hidden", fun only_a_try_hides/1},
+                {"every try that hides an edit is named", fun every_try_is_named/1},
                 {"nothing holds while autoflush is off", fun off_holds_nothing/1}
             ]
         ]
@@ -430,11 +431,10 @@ hidden_by_a_try(Grant, Holds, #{shell := Shell} = Ctx) ->
     try_method(Ctx, <<"m1 => 1">>),
     {value, #{<<"entries">> := Entries}} = request([read], Shell, <<"changes">>, #{}),
     [Edit, Try] = [E || #{<<"active">> := true} = E <- Entries],
-    ?assertMatch(
-        #{<<"shadowed">> := true, <<"hiddenByTry">> := true, <<"holdsAutoflush">> := Holds}, Edit
-    ),
+    ?assertMatch(#{<<"shadowed">> := true, <<"holdsAutoflush">> := Holds}, Edit),
+    ?assertEqual([maps:get(<<"seq">>, Try)], maps:get(<<"hiddenByTries">>, Edit)),
     ?assertNotEqual(nomatch, binary:match(maps:get(<<"diff">>, Edit), <<"m1 => 10">>)),
-    ?assertMatch(#{<<"clean">> := true, <<"hiddenByTry">> := false}, Try),
+    ?assertMatch(#{<<"clean">> := true, <<"hiddenByTries">> := []}, Try),
     %% Undoing both at once takes the edit back; undoing the method alone would bring it back.
     {value, #{<<"reverted">> := 2, <<"left">> := []}} =
         request(?PERSON, Shell, <<"revert-entries">>, #{
@@ -452,6 +452,16 @@ saved_though_hidden_by_a_try(Ctx) ->
     ?assertEqual([], beamtalk_workspace_changelog:hidden_by_tries()),
     ?assert(is_written(Ctx, <<"HoldMine">>, <<"m1 => 10">>)).
 
+%% Every try of that method is named, and none of another.
+every_try_is_named(Ctx) ->
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
+    try_method(Ctx, <<"m1 => 11">>),
+    try_method(Ctx, <<"m2">>, <<"m2 => 3">>),
+    try_method(Ctx, <<"m1 => 1">>),
+    [{Edit, Tries}] = beamtalk_workspace_changelog:hidden_by_tries(),
+    Seq = beamtalk_workspace_changelog:entry_seq(Edit),
+    ?assertEqual([Seq + 1, Seq + 3], Tries).
+
 %% A later edit replaces the one before it, so a save does not write that one.
 only_a_try_hides(Ctx) ->
     ok = beamtalk_workspace_meta:set_setting(autoflush, false),
@@ -459,9 +469,12 @@ only_a_try_hides(Ctx) ->
     save_method(?PERSON, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 11">>),
     ?assertEqual([], beamtalk_workspace_changelog:hidden_by_tries()).
 
-try_method(#{shell := Shell}, Source) ->
+try_method(Ctx, Source) ->
+    try_method(Ctx, <<"m1">>, Source).
+
+try_method(#{shell := Shell}, Selector, Source) ->
     {ok, _, _, _} = request(?PERSON, Shell, <<"try-method">>, #{
-        class => <<"HoldMine">>, selector => <<"m1">>, source => Source
+        class => <<"HoldMine">>, selector => Selector, source => Source
     }).
 
 off_holds_nothing(#{shell := Shell} = Ctx) ->
