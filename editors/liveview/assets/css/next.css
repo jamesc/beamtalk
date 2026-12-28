@@ -230,6 +230,15 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .box:has(textarea:placeholder-shown) .round.later { display: none; }
 /* ... and the one to stop stays where it is. */
 .box-row .stop { order: 1; }
+/* The agent's to-do list */
+.todo { margin-bottom: 4px; font-size: 12.5px; }
+.todo summary, .todo li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px 0 10px; }
+.todo summary { cursor: pointer; list-style: none; border-radius: 6px; white-space: nowrap; }
+.todo summary::-webkit-details-marker { display: none; }
+.todo summary:hover { background: var(--pick); }
+.todo .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.todo ol { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; }
+.todo li { min-height: 24px; overflow-wrap: anywhere; }
 /* What is sent when the turn has ended */
 .next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow-y: auto; }
 .next-up li { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 10px; font-size: 12.5px; }

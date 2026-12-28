@@ -15,7 +15,7 @@ defmodule BtAttach.Agent.ClaudeTest do
   @target %Target{id: "abc", project: "/p"}
 
   @init %{
-    "tools" => ["Read", "Grep", "Glob", "mcp__beamtalk__evaluate"],
+    "tools" => ["Read", "Grep", "Glob", "TaskCreate", "mcp__beamtalk__evaluate"],
     "mcp_servers" => [%{"name" => "beamtalk", "status" => "connected"}],
     "permissionMode" => "default"
   }
@@ -27,11 +27,11 @@ defmodule BtAttach.Agent.ClaudeTest do
     Claude.config("/c/claude", @installation, @target, session, closed, given, servers, env)
   end
 
-  test "limits the agent to reading and to beamtalk-mcp with read and change" do
+  test "limits the agent to reading, its list and beamtalk-mcp with read and change" do
     config = config()
 
     assert %{
-             "tools" => ["Read", "Grep", "Glob"],
+             "tools" => ~w(Read Grep Glob TaskCreate TaskGet TaskList TaskUpdate),
              "disallowedTools" => ["Read(.env)"],
              "askPermission" => true,
              "permissionMode" => "default",
@@ -131,6 +131,7 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     for {change, problem} <- [
           {%{"tools" => ["Read", "Bash"]}, "it has the tool Bash"},
+          {%{"tools" => ["TaskCreate", "Task"]}, "it has the tool Task"},
           {%{"tools" => ["mcp__mail__send"]}, "it has the tool mcp__mail__send"},
           {%{"mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "mail"}]},
            "it has the MCP server mail"},
@@ -269,5 +270,6 @@ defmodule BtAttach.Agent.ClaudeTest do
            }) == [{:step_done, "1", :failed, "no"}]
 
     assert Claude.entries(%{"type" => "rate_limit_event"}) == []
+    assert Claude.entries(use.("TaskCreate", %{"subject" => "Write a test"})) == []
   end
 end

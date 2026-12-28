@@ -7,17 +7,19 @@ defmodule BtAttach.Agent.Claude do
   Decision 2). Nothing here starts a process.
 
   The agent has `beamtalk-mcp` with the access classes `read` and `change`, and
-  Claude Code's own `Read`, `Grep` and `Glob`: no shell, no writing, no network, no
-  settings files, and no MCP server of the project or of the person's account, unless the
-  person named one of their own (`BtAttach.Agent.Servers`).
+  Claude Code's own `Read`, `Grep` and `Glob`, and the tools for its to-do list: no shell,
+  no writing, no network, no settings files, and no MCP server of the project or of the
+  person's account, unless the person named one of their own (`BtAttach.Agent.Servers`).
   What it may do with them, `BtAttach.Agent.Permission` answers call by call.
   `problem_in_settings/2` and `problem_in_init/2` check that it got exactly this, as
   every default of Claude Code is an agent with more.
   """
 
-  alias BtAttach.Agent.{Environment, Installation, Servers, Target}
+  alias BtAttach.Agent.{Environment, Installation, Servers, Target, Todo}
 
-  @own_tools ~w(Read Grep Glob)
+  # Newer models have the tools for the list only if they are named.
+  @list_tools Todo.tools()
+  @own_tools ~w(Read Grep Glob) ++ @list_tools
   @server "beamtalk"
   @access "read,change"
   @mode "default"
@@ -253,6 +255,10 @@ defmodule BtAttach.Agent.Claude do
     Enum.flat_map(content, fn
       %{"type" => "text", "text" => text} when is_binary(text) ->
         if String.trim(text) == "", do: [], else: [{:text, text}]
+
+      # The list has a place of its own (`BtAttach.Agent.Todo`).
+      %{"type" => "tool_use", "name" => name} when name in @list_tools ->
+        []
 
       %{"type" => "tool_use", "id" => id, "name" => name} = use ->
         [{:step, id, step(name, use["input"])}]

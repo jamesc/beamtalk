@@ -175,6 +175,22 @@ defmodule BtAttach.Agent.ConversationTest do
     refute log =~ @key
   end
 
+  test "its to-do list is kept without a question and is no step", %{server: server} do
+    :ok = Conversation.ask(server, "todo completed in_progress pending")
+    assert %{questions: []} = snapshot = until(&(length(&1.todo) == 3))
+    assert [%{state: :done}, now, %{state: :open, text: "Task 3"}] = snapshot.todo
+
+    now =
+      if now.state == :now,
+        do: now,
+        else: Enum.at(until(&Enum.any?(&1.todo, fn t -> t.state == :now end)).todo, 1)
+
+    assert %{state: :now, text: "Task 2", doing: "Doing 2"} = now
+
+    assert %{entries: [%{kind: :question}, %{kind: :text}], todo: [_, _, _]} =
+             until(&(&1.status == :idle))
+  end
+
   @tag idle_ms: 500
   test "a question asked while the idle agent leaves is answered", %{server: server} do
     answer(server, "one")

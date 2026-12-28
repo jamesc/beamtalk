@@ -27,6 +27,8 @@ defmodule BtAttach.Agent.Conversation do
     * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
       held}`. Each is sent when the turn before it has ended well. One that is `held`
       waits for the person: the turn was stopped or failed after it was written;
+    * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
+      once the turn is over and all is done;
     * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
       `:result`).
@@ -34,7 +36,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Worker}
+  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Todo, Worker}
 
   require Logger
 
@@ -52,6 +54,7 @@ defmodule BtAttach.Agent.Conversation do
             mode: :ask,
             questions: [],
             waiting: [],
+            todo: %Todo{},
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
             # The person's own MCP servers that Claude Code has, what it says of each, and
@@ -142,6 +145,7 @@ defmodule BtAttach.Agent.Conversation do
           used: [String.t()],
           questions: [map()],
           waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
+          todo: [Todo.task()],
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -318,6 +322,7 @@ defmodule BtAttach.Agent.Conversation do
     state = if id = message["session_id"], do: %{state | session: id}, else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
     state = if message["subtype"] == "init", do: connected(state, message), else: state
+    state = %{state | todo: Todo.take(state.todo, message)}
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -326,7 +331,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, %{state | session: nil}}
+    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
@@ -569,9 +574,9 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its
-  # question is gone, too.
+  # question is gone, too, and a to-do list that is done.
   defp finish_steps(state) do
-    %{state | questions: []}
+    %{state | questions: [], todo: Todo.settle(state.todo)}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
@@ -610,6 +615,7 @@ defmodule BtAttach.Agent.Conversation do
       used: state.used,
       questions: state.questions,
       waiting: state.waiting,
+      todo: state.todo.tasks,
       entries: Enum.reverse(state.entries)
     }
   end

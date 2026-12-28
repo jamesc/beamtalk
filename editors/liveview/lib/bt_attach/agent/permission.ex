@@ -13,6 +13,7 @@ defmodule BtAttach.Agent.Permission do
   | any other tool of `beamtalk-mcp` | the person decides | yes |
   | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no |
   | a tool of a server that the person named (`BtAttach.Agent.Servers`) | the person decides | the person decides |
+  | the tools for the agent's own to-do list | yes | yes |
   | everything else, which it should not have | no | no |
 
   Such a server brings in what others wrote, and that can mislead the agent. Once one was
@@ -25,7 +26,7 @@ defmodule BtAttach.Agent.Permission do
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
 
-  alias BtAttach.Agent.{Servers, Tools}
+  alias BtAttach.Agent.{Servers, Todo, Tools}
 
   @prefix "mcp__beamtalk__"
 
@@ -37,6 +38,9 @@ defmodule BtAttach.Agent.Permission do
 
   @outside "Only files of this project can be read here. Go on without this one."
   @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
+
+  # They write a list of Claude Code's own, and nothing of the project.
+  @list_tools Todo.tools()
 
   @type mode :: :ask | :auto
 
@@ -74,6 +78,10 @@ defmodule BtAttach.Agent.Permission do
       when tool in ~w(Read Grep Glob) do
     {:deny, @outside}
   end
+
+  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers)
+      when tool in @list_tools,
+      do: :allow
 
   def decide(%{"tool_name" => name} = request, _mode, allowed, _reading, servers) do
     with {server, _tool} <- Servers.tool(name),
