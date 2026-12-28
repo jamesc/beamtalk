@@ -950,9 +950,15 @@ impl Parser {
                         self.check_optional_map_value(&value, default.as_ref(), question);
                     }
                 } else if let Some((_, default_span)) = &default {
+                    // `?` would not help a nested map, which needs a required key.
+                    let hint = if matches!(value, Pattern::Map { .. }) {
+                        "remove the default, and let another arm handle a missing key"
+                    } else {
+                        "mark the key optional with `?`, e.g. `?#k => v = 0`"
+                    };
                     self.diagnostics.push(
                         Diagnostic::error("only an optional key can have a default", *default_span)
-                            .with_hint("mark the key optional with `?`, e.g. `?#k => v = 0`"),
+                            .with_hint(hint),
                     );
                 }
                 // Only push the pair if the key was valid; skip error-recovery pairs
@@ -1097,29 +1103,38 @@ impl Parser {
             || matches!(kind, Some(TokenKind::BinarySelector(s)) if s.as_str() == "," || s.as_str() == ",?")
     }
 
-    /// Skips tokens up to the next top-level `,`, `,?` or `}` of the enclosing
-    /// map pattern, and answers the span skipped (at least `from`).
+    /// Skips a bad value up to the end of its entry in the enclosing map
+    /// pattern, and answers the span skipped (at least `from`).
+    ///
+    /// A group with its closers in order is skipped whole. Of any other only
+    /// the opener is, so a half-typed `(a}` ends at the `}`. The skip also ends
+    /// at what no value has outside a group: the `->` or `;` of the arm, a
+    /// closer, or the next member of the class.
     fn skip_to_map_pattern_entry_end(&mut self, from: Span) -> Span {
         let mut span = from;
-        let mut depth: usize = 0;
+        // After one broken group the later openers are not scanned for their
+        // closers, which would take time quadratic in their number.
+        let mut broken = false;
         loop {
             let kind = self.current_kind();
-            if depth == 0 && Self::ends_map_pattern_entry(Some(kind)) || self.is_at_end() {
+            if Self::ends_map_pattern_entry(Some(kind))
+                || kind.is_closing_bracket()
+                || matches!(kind, TokenKind::Arrow | TokenKind::Semicolon)
+                || self.is_at_end()
+                || self.is_at_next_member_line()
+            {
                 return span;
             }
-            match kind {
-                TokenKind::LeftBrace
-                | TokenKind::MapOpen
-                | TokenKind::ArrayOpen
-                | TokenKind::ListOpen
-                | TokenKind::LeftBracket
-                | TokenKind::LeftParen => depth += 1,
-                TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen => {
-                    depth = depth.saturating_sub(1);
-                }
-                _ => {}
+            let group = if broken || !kind.is_opening_bracket() {
+                None
+            } else {
+                let group = self.balanced_group_len();
+                broken = group.is_none();
+                group
+            };
+            for _ in 0..group.unwrap_or(1) {
+                span = span.merge(self.advance().span());
             }
-            span = span.merge(self.advance().span());
         }
     }
 

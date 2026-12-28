@@ -418,7 +418,7 @@ impl Parser {
             }
             Err(bad_span) => {
                 self.diagnostics.push(Diagnostic::error(
-                    "Map destructuring: keys must be symbols or string literals, values must be identifiers or '_'",
+                    "Map destructuring: keys must be symbols or string literals, values must be identifiers, '_' or 'x :: T'",
                     bad_span,
                 ));
                 Expression::Error {

@@ -1517,5 +1517,46 @@ fn deeply_nested_map_patterns_hit_the_nesting_limit_without_overflow() {
         "}".repeat(depth)
     );
     let (_, diags) = parse_with_diagnostics(&source);
-    assert!(!diags.is_empty());
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("nesting is too deep")),
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn a_half_typed_map_value_does_not_swallow_what_follows() {
+    for value in [
+        "(a", "#(a, b", "[a", "((a", "^", "", "(a]", "#[(a, b]", "{a; b", "<<n",
+    ] {
+        for (open, close) in [("#{\"h\" => ", "}"), ("#{?\"h\" => h = ", "}")] {
+            // `(a}` ends at the `}`: the errors are on the line of the value,
+            // and the later arm and method are still there.
+            let source = format!(
+                "Object subclass: K\n\n  a: m =>\n    m match: [\n      {open}{value}{close} -> 1;\n      _ -> 0\n    ]\n\n  b => 7\n\n  c => 8\n"
+            );
+            let (module, diags) = parse_with_diagnostics(&source);
+            assert!(!diags.is_empty(), "{source}");
+            // A `]` left over may be the one of the `match:`, so the arm after
+            // it can be lost, but not the next method.
+            if !value.contains(']') {
+                let line_end = source.find(" -> 1;").unwrap() + " -> 1;".len();
+                for diag in &diags {
+                    assert!(
+                        (diag.span.start() as usize) < line_end,
+                        "{source}: {diag:?}"
+                    );
+                }
+            }
+            assert_eq!(module.classes[0].methods.len(), 3, "{source}");
+        }
+    }
+}
+
+#[test]
+fn default_on_a_nested_map_is_told_to_go() {
+    let (message, hint) = only_error("m match: [#{\"h\" => #{\"s\" => s} = 1} -> s; _ -> 0]");
+    assert_eq!(message, "only an optional key can have a default");
+    assert!(hint.contains("remove the default"), "{hint}");
 }
