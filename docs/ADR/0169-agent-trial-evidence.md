@@ -213,7 +213,11 @@ The runtime tries to load the class modules when it starts and logs a warning fo
 
 On 2026-12-28 the owner tried the panel on their Mac: the nightly IDE `0.12.0-nightly+7f95ed2` with `agents` v0.3.0, their own installed Claude Code 2.1.353 and their ordinary sign-in, permission mode `default`, the panel in *Ask*. The agent was asked to read a text file in the home folder, outside the project, with its `Read` tool.
 
-The step said *not allowed*, and opened, *Only files of this project can be read here. Go on without this one.* The content did not come back, and the agent answered that reading is limited to the files of the project. That sentence is the front's own, and the panel says *not allowed* on such a step for nothing else; an error of Claude Code, a missing file or a refusal by `agents` says *gave an error*. So Claude Code asked, and the front refused. One run.
+The step said *not allowed*, and opened, *Only files of this project can be read here. Go on without this one.* The content did not come back, and the agent answered that reading is limited to the files of the project. That sentence is the front's own, and the panel says *not allowed* on such a step for nothing else; an error of Claude Code, a missing file or a refusal by `agents` says *gave an error*. So Claude Code asked, and the front refused. One run, with `Read` only: `Grep` and `Glob` were not tried.
+
+**The same build on Linux, with a stand-in for Claude Code.** Whole sessions ran in the built release: a refused read, and evaluations through `beamtalk-mcp`. While the front's runtime was up, a changed file was loaded again in the workspace, and then a class was reloaded. Both changes took effect, the session went on, and a new conversation started after them. One run.
+
+**Still open of the gate in Decision 2:** a whole session in the desktop app.
 
 ## Not covered (BT-6903)
 

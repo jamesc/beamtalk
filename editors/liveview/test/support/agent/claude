@@ -134,8 +134,9 @@ def answer(question, session, config):
         step(tool, json.loads(given), lambda: {"content": "it ran"})
     elif word == "fails":  # fails NAME TEXT: ends in an error, and nobody was asked
         tool, _, text = rest.partition(" ")
-        say({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": tool, "input": {}}]}})
-        say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": text, "is_error": True}]}})
+        use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": tool, "input": {}}
+        say({"type": "assistant", "message": {"content": [use]}})
+        say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": use["id"], "content": text, "is_error": True}]}})
     elif word == "withdraw":
         ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
         say({"type": "control_request", "request_id": "ask-w", "request": ask})
