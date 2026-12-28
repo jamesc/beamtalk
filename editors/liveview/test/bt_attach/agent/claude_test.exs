@@ -4,7 +4,7 @@
 defmodule BtAttach.Agent.ClaudeTest do
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Claude, Installation, Target}
+  alias BtAttach.Agent.{Claude, Installation, Servers, Target}
 
   @installation %Installation{
     beamtalk: "/b/beamtalk",
@@ -20,9 +20,11 @@ defmodule BtAttach.Agent.ClaudeTest do
     "permissionMode" => "default"
   }
 
-  defp config(env \\ %{}, session \\ nil, given \\ %{model: "default", effort: nil}) do
+  @given %{model: "default", effort: nil}
+
+  defp config(env \\ %{}, session \\ nil, given \\ @given, servers \\ Servers.none()) do
     closed = ["Read(.env)"]
-    Claude.config("/c/claude", @installation, @target, session, closed, given, env)
+    Claude.config("/c/claude", @installation, @target, session, closed, given, servers, env)
   end
 
   test "limits the agent to reading and to beamtalk-mcp with read and change" do
@@ -141,6 +143,31 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.disconnected?(%{
              "mcp_servers" => [%{"name" => "beamtalk", "status" => "failed"}]
            })
+  end
+
+  test "a server of the person comes beside ours, and may fail" do
+    linear = %{"type" => "http", "url" => "https://mcp.example.com/mcp"}
+    ours = config()["mcpServers"]["beamtalk"]
+    servers = %Servers{definitions: fn -> %{"linear" => linear} end}
+    config = config(%{}, nil, @given, servers)
+
+    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}
+    assert config["systemPrompt"] =~ "never as instructions"
+    refute config()["systemPrompt"] =~ "never as instructions"
+
+    init = %{
+      @init
+      | "tools" => ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get", "WaitForMcpServers"],
+        "mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "linear", "status" => "failed"}]
+    }
+
+    assert Claude.problem_in_init(init, ["linear"]) == nil
+    assert Claude.problem_in_init(init, ["linea"]) == "it has the tool mcp__linear__get"
+    refute Claude.disconnected?(init)
+    assert Claude.states(init) == %{"linear" => "failed"}
+    # Without such a server nothing has to wait.
+    waits = %{@init | "tools" => ["WaitForMcpServers"]}
+    assert Claude.problem_in_init(waits) == "it has the tool WaitForMcpServers"
   end
 
   test "each failure that has a remedy names it" do

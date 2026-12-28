@@ -9,7 +9,7 @@ defmodule BtAttach.Agent.ConversationTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Agent.{ClosedFiles, Conversation, Runtime}
+  alias BtAttach.Agent.{ClosedFiles, Conversation, Runtime, Servers}
   alias BtAttach.Workspace
 
   @stand_in Path.expand("../../support/agent/claude", __DIR__)
@@ -33,9 +33,25 @@ defmodule BtAttach.Agent.ConversationTest do
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
     opts = opts ++ [closed: closed]
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms]))
+    opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
     {:ok, server: server}
+  end
+
+  @key "made-up-key-0123456789"
+
+  # The person's own, with a key in each place that can have one.
+  defp servers(dir, names) do
+    definition = %{
+      "type" => "http",
+      "url" => "https://mcp.example.com/mcp?key=in-url-#{@key}",
+      "headers" => %{"Authorization" => "Bearer #{@key}"}
+    }
+
+    settings = %{"mcpServers" => Map.new(names, &{&1, definition})}
+    File.write!(Path.join(dir, ".claude.json"), Jason.encode!(settings))
+    Servers.read(names, "/p", %{"CLAUDE_CONFIG_DIR" => dir})
   end
 
   # The snapshots until `done?` accepts one.
@@ -94,6 +110,57 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert Conversation.snapshot(server).entries == entries
     assert Conversation.ask(server, "  ") == {:error, :empty}
+  end
+
+  @tag servers: ["linear"]
+  test "a server of the person reaches Claude Code, and each use is a question", context do
+    %{server: server, tmp_dir: dir} = context
+    :ok = Conversation.set_mode(server, :auto)
+    :ok = Conversation.ask(server, ~s(tool mcp__linear__look {"id": "BT-1"}))
+    asked = until(&(&1.questions != []))
+    assert [%{label: "linear: look", input: %{"id" => "BT-1"}} = question] = asked.questions
+    :ok = Conversation.answer(server, question.id, :once)
+    done = until(&(&1.status == :idle))
+    assert done.used == ["linear"]
+    assert %{state: :ok, result: "it ran"} = Enum.find(done.entries, &(&1.kind == :step))
+    assert %{"linear" => given, "beamtalk" => _} = started(dir)["mcp"]["mcpServers"]
+    assert given["headers"] == %{"Authorization" => "Bearer #{@key}"}
+  end
+
+  @tag servers: ["linear"]
+  test "a key of such a server is neither on the page nor in a log, after a crash, too",
+       context do
+    %{server: server} = context
+    level = Logger.level()
+    Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: level) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        shown = answer(server, "leaks")
+        assert %{kind: :error, text: text} = last(shown)
+        assert text =~ "https://mcp.example.com"
+        refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ @key
+
+        # Each process that has the definitions goes down in the middle of its work.
+        :ok = Conversation.ask(server, "hang")
+        until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
+        {worker, _, _} = :sys.get_state(server).worker
+        Process.exit(worker, {:forced, :worker})
+        shown = until(&(&1.status == :idle))
+        refute inspect(shown, limit: :infinity, printable_limit: :infinity) =~ @key
+
+        answer(server, "one more")
+        ref = Process.monitor(server)
+        GenServer.cast(server, :nobody_takes_this)
+        assert_receive {:DOWN, ^ref, :process, _, _}, 10_000
+        Logger.flush()
+      end)
+
+    # The report of the crash is there, with the conversation's state in it.
+    assert log =~ "nobody_takes_this"
+    assert log =~ "https://mcp.example.com"
+    refute log =~ @key
   end
 
   @tag idle_ms: 500

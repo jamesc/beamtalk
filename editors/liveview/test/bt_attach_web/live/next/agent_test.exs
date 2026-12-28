@@ -41,7 +41,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     entries: [],
     choice: @default,
     default: @default,
-    answered: nil
+    answered: nil,
+    used: []
   }
 
   setup %{conn: conn} do
@@ -78,6 +79,28 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   end
 
   defp code(text), do: asks("evaluate", %{"code" => text}, :code)
+
+  test "a tool of a server of the person, and what follows from its use", %{conn: conn} do
+    view = open(conn)
+    look = "mcp__linear__get_issue"
+    input = %{"id" => "BT-1", "team" => %{"key" => "BT"}}
+    question = %{asks(look, input) | label: "linear: get issue"}
+    html = publish(view, status: :running, questions: [question])
+    assert html =~ "linear: get issue"
+    # All of what is sent.
+    assert html =~ "id: BT-1"
+    assert html =~ "team: {"
+    refute html =~ "can run without another question"
+
+    html = publish(view, status: :running, mode: :auto, used: ["linear"], questions: [code("1")])
+    assert html =~ "The agent has read from linear. Texts from there can mislead it."
+    assert html =~ "asks until a new conversation"
+    refute html =~ "changes everything without asking"
+
+    publish(view, status: :idle)
+    Application.put_env(:bt_attach, :played_reply, {:error, :brings_in})
+    assert view |> form("#agent-form", %{prompt: "/linear:x"}) |> render_submit() =~ "Not sent"
+  end
 
   describe "the model and the effort" do
     defp named(view), do: view |> element("#agent-choice summary") |> render()
@@ -191,6 +214,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "a tab that is opened while the agent works shows it", %{conn: conn} do
     view = open(conn, %{@idle | status: :running, questions: [code("1")]})
+    refute render(view) =~ "can mislead"
     refute has_element?(view, "#agent-side[hidden]")
     assert view |> element(".work-bar .count") |> render() =~ "1"
     render_patch(view, "/next/changes")

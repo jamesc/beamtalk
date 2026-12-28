@@ -73,7 +73,8 @@ defmodule BtAttach.Application do
         turn_ms: ms,
         closed: closed,
         default: default,
-        choice_file: BtAttach.Agent.Choice.path()
+        choice_file: BtAttach.Agent.Choice.path(),
+        servers: &BtAttach.Agent.Servers.configured/0
       ]
 
       [BtAttach.Agent.Runtime, {BtAttach.Agent.Conversation, opts}]
