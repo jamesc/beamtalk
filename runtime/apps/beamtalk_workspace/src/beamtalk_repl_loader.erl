@@ -287,7 +287,7 @@ reload_class_method_definition(
     ExistingSource = beamtalk_workspace_meta:get_class_source(ClassNameBin),
     case ExistingSource of
         undefined ->
-            {error, beamtalk_repl_errors:class_source_not_available(ClassNameBin), <<>>, Warnings,
+            {error, beamtalk_repl_loader_methods:no_source_error(ClassNameBin), <<>>, Warnings,
                 State};
         ClassSource ->
             %% BT-4721: a typed `Class >> sel => ...` is an explicit
