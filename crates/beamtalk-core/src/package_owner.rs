@@ -12,6 +12,9 @@
 //! A git clone or worktree below a package is a project of its own, unless it
 //! lies in one of the package's [`SOURCE_DIRS`]: the package is built from
 //! everything there. A submodule is part of the repository that holds it.
+//! The same exception keeps `beamtalk test` and `beamtalk doc` walking a
+//! package with its own `beamtalk.toml` inside those directories
+//! ([`is_in_source_dir`], BT-7268).
 //!
 //! The runtime has the same walk up (`beamtalk_source_path:find_package_root/1`);
 //! both are pinned to
@@ -40,18 +43,25 @@ pub fn nearest_package_root(dir: &Path) -> Option<&Path> {
 /// repository of its own that is not part of the package.
 #[must_use]
 pub fn is_in_other_repository(package_root: &Path, dir: &Path) -> bool {
-    let Ok(relative) = dir.strip_prefix(package_root) else {
-        return false;
-    };
-    let in_source_dir = relative
-        .components()
-        .next()
-        .is_some_and(|first| SOURCE_DIRS.iter().any(|name| first.as_os_str() == *name));
-    !in_source_dir
+    dir.starts_with(package_root)
+        && !is_in_source_dir(package_root, dir)
         && dir
             .ancestors()
             .take_while(|dir| *dir != package_root)
             .any(is_repository_root)
+}
+
+/// Whether `path`, spelled like `package_root`, lies in one of the package's
+/// source directories (`src`, `test`, `native`, `stubs`): everything there is
+/// the package's own, whatever else it holds (a `.git`, a `beamtalk.toml`).
+#[must_use]
+pub fn is_in_source_dir(package_root: &Path, path: &Path) -> bool {
+    path.strip_prefix(package_root).is_ok_and(|relative| {
+        relative
+            .components()
+            .next()
+            .is_some_and(|first| SOURCE_DIRS.iter().any(|name| first.as_os_str() == *name))
+    })
 }
 
 /// Whether `dir` is the root of a git repository of its own: a clone (`.git` is
