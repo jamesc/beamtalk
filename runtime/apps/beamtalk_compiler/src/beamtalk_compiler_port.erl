@@ -1443,7 +1443,10 @@ handle_replace_class_definition_response(Other) ->
 
 -doc "What `scan_source_dependencies/2` reports of a source file.".
 -type source_scan() :: #{
-    classes := [map()], protocols := [binary()], native_refs := [binary()]
+    classes := [map()],
+    protocols := [binary()],
+    native_refs := [binary()],
+    class_refs := [binary()]
 }.
 
 -doc """
@@ -1478,9 +1481,20 @@ scan_source_dependencies(_Port, _Source) ->
 -spec handle_scan_source_dependencies_response(term()) ->
     {ok, source_scan()} | {error, atom(), binary()}.
 handle_scan_source_dependencies_response(
-    #{status := ok, classes := Classes, protocols := Protocols, native_refs := NativeRefs}
-) when is_list(Classes), is_list(Protocols), is_list(NativeRefs) ->
-    {ok, #{classes => Classes, protocols => Protocols, native_refs => NativeRefs}};
+    #{
+        status := ok,
+        classes := Classes,
+        protocols := Protocols,
+        native_refs := NativeRefs,
+        class_refs := ClassRefs
+    }
+) when is_list(Classes), is_list(Protocols), is_list(NativeRefs), is_list(ClassRefs) ->
+    {ok, #{
+        classes => Classes,
+        protocols => Protocols,
+        native_refs => NativeRefs,
+        class_refs => ClassRefs
+    }};
 handle_scan_source_dependencies_response(#{status := error, reason := Reason} = Resp) ->
     Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
     {error, Reason, Message};
@@ -1759,6 +1773,7 @@ reply_atoms() ->
         class_definition,
         class_name,
         class_not_found,
+        class_refs,
         classes,
         core_erlang,
         current,
