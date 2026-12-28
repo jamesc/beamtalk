@@ -172,7 +172,7 @@ edit_source(ClassName, Fun) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [ClassName],
         fun() ->
-            case beamtalk_workspace_meta:get_class_source(ClassName) of
+            case beamtalk_workspace_class_source:find(ClassName) of
                 undefined ->
                     {error, beamtalk_repl_errors:class_source_not_available(ClassName)};
                 Source ->

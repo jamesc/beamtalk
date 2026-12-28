@@ -924,15 +924,12 @@ add_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         end
     ).
 
-%% Reason for a class with no backing `.bt' sourceFile (`class_source_file/1'
-%% returned nil). Distinguishes a stdlib class — whose module is compiled to a
-%% `.beam' on disk (`code:which/1' returns a path) — from a dynamically-created
-%% / live-only class whose module exists only in memory (`code:which/1' returns
-%% a non-path atom such as `non_existing', `cover_compiled', or `preloaded').
+%% Reason for a class with no backing `.bt' sourceFile (`class_source_file/1' returned nil).
+%% "stdlib" for one of the standard library, "dynamic" for one that was made live, whose
+%% module is in no file, and "no-source-file" for one from a `.beam' whose source is not here:
+%% each class of a release (BT-5166).
 %% A protocol is never read from the path of the module it runs in, which all protocols
 %% share: only one of the standard library is "stdlib" (BT-6993).
-%% Matches the ChangeLog schema's documented "stdlib" / "dynamic" reasons so flush
-%% summaries can tell the two apart.
 -spec no_source_reason(binary()) -> binary().
 no_source_reason(ClassNameBin) ->
     case class_module(ClassNameBin) of
@@ -948,11 +945,9 @@ no_source_reason(ClassNameBin) ->
             <<"dynamic">>
     end.
 
-%% A non-EMPTY path means a real `.beam' on disk → a precompiled class. `code:which/1'
-%% returns `[]' (an empty list, so `is_list/1' is still true) for a module loaded from
-%% binary with no file — that is a live-only / dynamic class, NOT stdlib.
+%% `code:which/1' answers `[]' for a module that was loaded from a binary without a file.
 -spec reason_of_path(file:filename() | atom()) -> binary().
-reason_of_path([_ | _]) -> <<"stdlib">>;
+reason_of_path([_ | _]) -> <<"no-source-file">>;
 reason_of_path(_) -> <<"dynamic">>.
 
 %% Resolve a class name binary to its loaded BEAM module name, if the class is
@@ -1431,14 +1426,11 @@ is_protocol(NameBin) ->
     beamtalk_repl_loader_protocol:is_protocol_name(NameBin) orelse
         class_module(NameBin) =:= {ok, beamtalk_protocol_object}.
 
-%% The class's current tracked source text (whole-file, per `set_class_source/2`),
-%% or `undefined` when nothing has been recorded for it (mirrors
-%% `beamtalk_workspace_meta:get_class_source/1`'s own `undefined` degrade for
-%% an untracked class). `get_class_source/1` always returns a plain list
-%% (`string()`) or `undefined` per its own spec, never a binary.
+%% The class's current source text (whole-file, per `set_class_source/2`), or
+%% `undefined` when it is nowhere.
 -spec current_class_source(binary()) -> binary() | undefined.
 current_class_source(ClassNameBin) ->
-    case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+    case beamtalk_workspace_class_source:find(ClassNameBin) of
         Source when is_list(Source) -> unicode:characters_to_binary(Source);
         undefined -> undefined
     end.

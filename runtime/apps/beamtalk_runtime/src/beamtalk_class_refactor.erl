@@ -668,6 +668,9 @@ ensure_class_renamable(ClassName, #{not_flushable_reason := <<"stdlib">>}) ->
     beamtalk_error:raise(stdlib_rename_refusal_error(ClassName));
 ensure_class_renamable(ClassName, #{not_flushable_reason := <<"dependency:", _/binary>> = Reason}) ->
     beamtalk_error:raise(dependency_rename_refusal_error(ClassName, Reason));
+%% Compiled elsewhere, and its source is not here: there is nothing to rewrite.
+ensure_class_renamable(ClassName, #{not_flushable_reason := <<"no-source-file">> = Reason}) ->
+    beamtalk_error:raise(dependency_rename_refusal_error(ClassName, Reason));
 ensure_class_renamable(ClassName, _Classification) ->
     beamtalk_refactor_support:require_not_a_protocol(ClassName, 'renameTo:').
 

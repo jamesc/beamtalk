@@ -345,7 +345,7 @@ defmodule BtAttachWeb.Live.Next.Review do
         A later try of this method runs in its place. Saving writes this change.
       </p>
       <p :if={not @change.savable and @change.confirm == nil} class="mute small">
-        It has no file, so saving leaves it out.
+        No file of this project has it, so saving leaves it out.
       </p>
     </div>
     """

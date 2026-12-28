@@ -288,7 +288,7 @@ reload_class_method_definition(
     MethodInfo, Warnings, _Expression, State, {DefaultAuthor, DefaultKind}
 ) ->
     #{class_name := ClassNameBin} = MethodInfo,
-    ExistingSource = beamtalk_workspace_meta:get_class_source(ClassNameBin),
+    ExistingSource = beamtalk_workspace_class_source:find(ClassNameBin),
     case ExistingSource of
         undefined ->
             {error, beamtalk_repl_loader_methods:no_source_error(ClassNameBin), <<>>, Warnings,
@@ -549,7 +549,7 @@ store_class_sources(Classes, ClassModName, Expression, State) ->
 snapshot_class_def_prev_sources(Classes) ->
     maps:from_list([
         {NameBin, {
-            beamtalk_workspace_meta:get_class_source(NameBin),
+            beamtalk_workspace_class_source:find(NameBin),
             ?ENTRIES:class_source_file(NameBin),
             case ?ENTRIES:class_module(NameBin) of
                 {ok, Module} -> atom_to_binary(Module, utf8);

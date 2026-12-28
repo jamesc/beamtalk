@@ -252,7 +252,8 @@ fn assemble_release(
         "Staging {} application(s)...",
         app_closure.staged_apps.len()
     );
-    let staged_ebins = assembly::stage_apps(&release_dir, &app_closure)?;
+    let staged_ebins =
+        assembly::stage_apps(&release_dir, &app_closure, release_cfg.include_compiler)?;
 
     let exec_helper = assembly::stage_exec_helper(&release_dir, &app_closure)?;
 
