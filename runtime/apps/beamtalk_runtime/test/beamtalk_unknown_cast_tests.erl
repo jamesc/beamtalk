@@ -61,6 +61,32 @@ one_that_a_timer_sent_says_so() ->
         "Worker does not understand 'lok', which a timer sent (after:). It had no effect", Text
     ).
 
+one_about_the_end_of_an_actor_says_so_test() ->
+    watched(fun one_about_the_end_of_an_actor_says_so/0).
+
+one_about_the_end_of_an_actor_says_so() ->
+    State = (state())#{?BT_CLASS_MOD_KEY => ?MODULE},
+    Job = #beamtalk_object{
+        class = 'Job', class_mod = ?MODULE, pid = {registered, beamtalk_test_unique:atom("nobody")}
+    },
+    Me = #beamtalk_object{class = 'Worker', class_mod = ?MODULE, pid = self()},
+    %% White-box: a method of the actor runs while its state is installed.
+    Saved = beamtalk_actor_state:install(State),
+    Ref = beamtalk_actor_waits:watch(Me, Job, 'lok:reason:'),
+    _ = beamtalk_actor_state:uninstall(Saved),
+    {noreply, _} = beamtalk_actor_waits:ended(Ref, noproc, State),
+    {Text, #{source := {ended, 'Job'}}} = logged(),
+    ?assertEqual(
+        "Worker does not understand 'lok:reason:', "
+        "sent because a watched Job ended (watch:then:). It had no effect",
+        Text
+    ),
+    %% The notice itself is still in this process's mailbox.
+    receive
+        {{?BT_ENDED_TAG, _}, Ref, process, _, noproc} -> ok
+    after 0 -> error(no_message)
+    end.
+
 a_cast_to_a_pid_is_logged_test() ->
     watched(fun a_cast_to_a_pid_is_logged/0).
 

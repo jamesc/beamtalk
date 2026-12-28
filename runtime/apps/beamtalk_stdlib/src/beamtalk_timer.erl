@@ -252,12 +252,7 @@ later(Self, #{?BT_CLASS_TAG_KEY := 'Duration'} = D, Selector, Args) ->
 later(#beamtalk_object{pid = Pid} = Self, Ms, Selector0, Args0) when
     is_integer(Ms), Ms >= 0, Ms =< ?MAX_TIMEOUT_MS
 ->
-    %% `self` in a block names the actor that wrote it, but the block may run in
-    %% another process, whose table and mailbox are not the actor's.
-    case Pid =:= self() andalso beamtalk_actor_state:installed() of
-        true -> ok;
-        false -> raise_not_self()
-    end,
+    ok = beamtalk_actor_waits:check_self(Self, 'after:'),
     {Selector, Args} = beamtalk_actor:performed_send(Selector0, Args0),
     ok = check_later(Self, Selector, Args),
     {Ref, TRef} = beamtalk_actor_waits:later(Ms, Selector, Args),
@@ -271,7 +266,7 @@ another actor, through `perform:`, or from a script.
 """.
 -spec 'afterOnlyForSelf'(term()) -> no_return().
 'afterOnlyForSelf'(_Ms) ->
-    raise_not_self().
+    beamtalk_error:raise(beamtalk_actor_waits:only_for_self_error('after:')).
 
 -doc """
 Block the current process for the given delay.
@@ -428,6 +423,7 @@ is_answered_without_mailbox(_Self, Selector, _Args) when
 is_answered_without_mailbox(_Self, Selector, _Args) when
     Selector =:= deferReply;
     Selector =:= 'after:';
+    Selector =:= 'watch:then:';
     %% Compiled in place at a direct send, so no actor is asked either.
     Selector =:= 'ifNotNil:';
     Selector =:= 'ifNil:ifNotNil:';
@@ -446,21 +442,6 @@ after_error(Kind, Message) ->
 raise_after_delay() ->
     beamtalk_error:raise_type_error(
         'Actor', 'after:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
-    ).
-
--spec raise_not_self() -> no_return().
-raise_not_self() ->
-    beamtalk_error:raise(
-        beamtalk_error:with_hint(
-            after_error(
-                unsupported_operation,
-                <<"'after:' is only for `self`, in a method of the actor itself">>
-            ),
-            <<
-                "In an actor write `(self after: 500) look`. Elsewhere use "
-                "`Timer after: 500 do: [...]`"
-            >>
-        )
     ).
 
 %% Only the actor can reach its own table.

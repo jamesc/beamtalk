@@ -1,0 +1,203 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 §3: `self watch: job then: #ended:reason:`, a message that an actor
+// gets when another one has ended.
+//
+// Fixtures: stdlib/test/fixtures/watch_actor.bt
+//           stdlib/test/fixtures/watch_server.bt
+//           stdlib/test/fixtures/watched_job.bt
+//           stdlib/test/fixtures/pending_call_worker.bt
+//
+// Reloads and a migration: tests/repl-protocol/cases/watch_reload.btscript.
+// What only Erlang sees, other nodes included: beamtalk_actor_waits_tests.erl.
+
+TestCase subclass: WatchTest
+
+  // What `actor` has seen, once that is `count` messages.
+  seen: count in: actor =>
+    self waitUntil: [actor seen size >= count]
+    actor seen
+
+  // The ExitReason of a job that `block` brings to its end.
+  reasonAfter: block =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor explain: job
+    block value: job
+    (self seen: 1 in: actor) first
+
+  // === It arrives, with the actor and the reason ===
+  testTheMethodGetsTheSameReference =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    self assert: (actor watch: job) class equals: Reference
+    job stop
+    self assert: (self seen: 1 in: actor) equals: #({job, #normal})
+
+  testSeveralJobsShareAMethod =>
+    first := WatchedJob spawn
+    second := WatchedJob spawn
+    actor := WatchActor spawn
+    actor watchEach: #(first, second)
+    first stop
+    second kill
+    seen := (self seen: 2 in: actor) asSet
+    self assert: seen equals: #({first, #normal}, {second, #killed}) asSet
+
+  testWatchedTwiceGivesTwoMessages =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor watchEach: #(job, job)
+    job stop
+    self assert: (self seen: 2 in: actor) equals: #({job, #normal}, {job, #normal})
+
+  testItsLastMessageComesFirst =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor watch: job
+    job tell: actor!
+    self assert: (self seen: 2 in: actor) equals: #(#lastWord, {job, #normal})
+
+  testANamedActorKeepsItsName =>
+    job := (WatchedJob spawnAs: #watchTestJob) unwrap
+    named := (WatchedJob named: #watchTestJob) unwrap
+    actor := WatchActor spawn
+    actor watch: named
+    job stop
+    self assert: (self seen: 1 in: actor) equals: #({named, #normal})
+    // Nobody has the name any more.
+    actor watch: named
+    self assert: (self seen: 2 in: actor) last equals: {named, #gone}
+
+  // === Why it ended ===
+  testNormal =>
+    reason := self reasonAfter: [:job | job stop]
+    self assert: reason class equals: ExitReason
+    self assert: reason kind equals: #normal
+    self assert: reason raw equals: #normal
+    self assert: reason error equals: nil
+
+  testShutdown =>
+    self assert: (self reasonAfter: [:job | job stopWith: #shutdown]) kind equals: #shutdown
+    reason := self reasonAfter: [:job | job endWith: {#shutdown, #peerClosed}]
+    self assert: reason kind equals: #shutdown
+    self assert: reason raw equals: {#shutdown, #peerClosed}
+    self assert: reason error equals: nil
+
+  testCrashed =>
+    reason := self reasonAfter: [:job | job fail!]
+    self assert: reason kind equals: #crashed
+    self assert: reason error message equals: "no luck"
+
+  testCrashedByAnErlangError =>
+    reason := self reasonAfter: [:job | job divide: 0!]
+    self assert: reason kind equals: #crashed
+    self assert: (reason error isKindOf: Exception)
+
+  testCrashedByAnyOtherReason =>
+    reason := self reasonAfter: [:job | job endWith: #broken]
+    self assert: reason kind equals: #crashed
+    self assert: reason raw equals: #broken
+    self assert: (reason error isKindOf: Exception)
+
+  testKilled =>
+    reason := self reasonAfter: [:job | job kill]
+    self assert: reason kind equals: #killed
+    self assert: reason error equals: nil
+
+  testGone =>
+    job := WatchedJob spawn
+    job stop
+    actor := WatchActor spawn
+    actor watch: job
+    self assert: (self seen: 1 in: actor) equals: #({job, #gone})
+
+  // === Stopping to watch ===
+  testDemonitor =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor watch: job
+    self assert: actor forget
+    job stop
+    self assert: actor seen equals: #()
+
+  testDemonitorIsFinalWithTheNoticeInTheMailbox =>
+    actor := WatchActor spawn
+    self assert: (actor forgetInTheMailbox: WatchedJob spawn)
+    // This message is behind the notice.
+    self assert: actor seen equals: #()
+
+  testOnlyTheActorCanStopToWatch =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    ref := actor watch: job
+    [ref demonitor] on: Exception do: [:_e | nil]
+    job stop
+    self assert: (self seen: 1 in: actor) equals: #({job, #normal})
+
+  // === It runs as a cast does ===
+  testAnErrorInTheMethodStopsTheActor =>
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor failOn: job
+    job stop
+    self waitUntil: [actor isAlive not]
+
+  testAnUnknownMethodHasNoEffect =>
+    self allowUnknownCast: #nobody:knows:
+    job := WatchedJob spawn
+    actor := WatchActor spawn
+    actor watch: job by: #nobody:knows:
+    actor watch: job
+    job stop
+    self assert: (self seen: 1 in: actor) equals: #({job, #normal})
+
+  testStatusShowsWhatItWaitsFor =>
+    actor := WatchActor spawn
+    actor watch: WatchedJob spawn
+    status := (Erlang beamtalk_process_navigation) status: actor pid
+    self assert: (status at: #waitsFor) equals: #(#ended:reason:)
+
+  // === What is refused ===
+  testOnlyAnActorCanBeWatched =>
+    actor := WatchActor spawn
+    pid := WatchedJob spawn pid
+    self should: [actor watch: pid by: #ended:reason:] raise: #type_error
+    self should: [actor watch: WatchedJob by: #ended:reason:] raise: #type_error
+    self should: [actor watch: nil by: #ended:reason:] raise: #type_error
+    self should: [actor watchMyself] raise: #unsupported_operation
+
+  testTheNameIsChecked =>
+    actor := WatchActor spawn
+    job := WatchedJob spawn
+    self should: [actor watch: job by: "ended"] raise: #type_error
+    self should: [actor watch: job by: #seen] raise: #arity_mismatch
+    self should: [actor watch: job by: #perform:withArguments:] raise: #unsupported_operation
+    self should: [actor watch: job by: #watch:then:] raise: #unsupported_operation
+    job stop
+    self assert: actor seen equals: #()
+
+  testAnotherActorIsRefused =>
+    actor := WatchActor spawn
+    job := WatchedJob spawn
+    self should: [actor watch: job then: #ended:reason:] raise: #unsupported_operation
+    // Nobody hears of it, and the actor carries on.
+    actor watch: job then: #ended:reason:!
+    job stop
+    self assert: actor seen equals: #()
+
+  testABlockInAnotherProcessIsRefused =>
+    actor := WatchActor spawn
+    actor watchFromATimer: WatchedJob spawn
+    message := (self seen: 1 in: actor) first
+    self assert: (message includesSubstring: "only for `self`")
+
+  // === Beside a Server's own messages ===
+  testAServerKeepsItsMonitorTimerAndPendingCall =>
+    server := WatchServer spawn
+    job := WatchedJob spawn
+    server start: PendingCallWorker spawn watch: job
+    job stop
+    seen := (self seen: 4 in: server) asSet
+    self assert: seen equals: #({#ended, #normal}, #tick, {#answer, "value"}, #down) asSet

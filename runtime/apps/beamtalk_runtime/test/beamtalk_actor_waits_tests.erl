@@ -5,10 +5,13 @@
 
 -moduledoc """
 EUnit tests for beamtalk_actor_waits (ADR 0172 §7): the table of messages that an
-actor sent to itself. This module stands in for the actor's compiled module.
+actor sent to itself or gets when another one has ended. This module stands in for
+the actor's compiled module. What an actor sees of it is tested in
+`stdlib/test/later_send_test.bt` and `watch_test.bt`.
 """.
 -include("beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -export([handle_cast/2]).
 
@@ -72,6 +75,89 @@ other_messages_pass_test() ->
     ].
 
 %%====================================================================
+%% watch:then:
+%%====================================================================
+
+the_end_of_an_actor_arrives_with_it_and_the_reason_test() ->
+    Job = job(),
+    Ref = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Job, 'ended:reason:') end),
+    ?assert(beamtalk_actor_waits:is_waiting(Ref)),
+    %% A reload that removes the method finds it here.
+    ?assertEqual(['ended:reason:'], beamtalk_actor_waits:selectors(get())),
+    Pid = element(4, Job),
+    exit(Pid, broken),
+    Notice = ended_notice(),
+    %% The mark names the selector, and nothing in it is code.
+    ?assertEqual({{?BT_ENDED_TAG, 'ended:reason:'}, Ref, process, Pid, broken}, Notice),
+    Args = [Job, beamtalk_exit_reason:from_term(broken)],
+    ?assertEqual(
+        {noreply, {handled, 'ended:reason:', Args, #{}, {ended, 'Job'}}},
+        beamtalk_actor_waits:intercept(Notice, state(), 'Watch')
+    ),
+    ?assertNot(beamtalk_actor_waits:is_waiting(Ref)),
+    ?assertEqual([], beamtalk_actor_waits:selectors(get())),
+    ?assertEqual(cast, beamtalk_actor_waits:arriving()),
+    ?assertEqual({noreply, state()}, beamtalk_actor_waits:intercept(Notice, state(), 'Watch')).
+
+%% The same notice in an actor that is no `Server`.
+an_actor_handles_the_notice_test() ->
+    Job = job(),
+    _ = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Job, 'ended:reason:') end),
+    exit(element(4, Job), kill),
+    ?assertMatch(
+        {noreply, {handled, 'ended:reason:', [Job, #{kind := killed}], #{}, _}},
+        beamtalk_actor:handle_info(ended_notice(), state())
+    ).
+
+demonitor_is_final_with_the_notice_in_the_mailbox_test() ->
+    Job = job(),
+    Ref = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Job, 'ended:reason:') end),
+    exit(element(4, Job), broken),
+    Notice = ended_notice(),
+    self() ! Notice,
+    ?assertEqual(true, beamtalk_actor_waits:demonitor(Ref)),
+    ?assertNot(beamtalk_actor_waits:is_waiting(Ref)),
+    ?assertEqual(none, ended_notice(0)).
+
+%% A plain monitor is as before: what has arrived still comes.
+demonitor_of_a_plain_monitor_keeps_what_has_arrived_test() ->
+    Pid = element(4, job()),
+    Ref = erlang:monitor(process, Pid),
+    exit(Pid, broken),
+    receive
+        {'DOWN', Ref, process, Pid, broken} = Down -> self() ! Down
+    end,
+    ?assertEqual(true, beamtalk_actor_waits:demonitor(Ref)),
+    receive
+        {'DOWN', Ref, process, Pid, broken} -> ok
+    after 0 -> error(no_message)
+    end.
+
+nobody_with_the_name_is_gone_test() ->
+    Named = #beamtalk_object{
+        class = 'Job',
+        class_mod = ?MODULE,
+        pid = {registered, beamtalk_test_unique:atom("nobody")}
+    },
+    Ref = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Named, 'ended:reason:') end),
+    {_, Ref, process, _, noproc} = Notice = ended_notice(),
+    ?assertMatch(
+        {noreply, {handled, _, [Named, #{kind := gone}], _, _}},
+        beamtalk_actor_waits:intercept(Notice, state(), 'Watch')
+    ).
+
+only_in_a_method_of_the_actor_test() ->
+    Job = job(),
+    Watch = fun(Self) -> beamtalk_actor_waits:watch(Self, Job, 'ended:reason:') end,
+    ?assertBtError(unsupported_operation, Watch(me())),
+    ?assertBtError(unsupported_operation, in_actor(fun() -> Watch(Job) end)),
+    ?assertBtError(
+        unsupported_operation,
+        in_actor(fun() -> beamtalk_actor_waits:watch(me(), me(), 'ended:reason:') end)
+    ),
+    exit(element(4, Job), kill).
+
+%%====================================================================
 %% Helpers
 %%====================================================================
 
@@ -82,6 +168,38 @@ arrival() ->
     receive
         {?BT_LATER_TAG, _, _} = Message -> Message
     after 1000 -> error(no_message)
+    end.
+
+%% An actor that does nothing.
+job() ->
+    Pid = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    #beamtalk_object{class = 'Job', class_mod = ?MODULE, pid = Pid}.
+
+me() -> #beamtalk_object{class = 'Watch', class_mod = ?MODULE, pid = self()}.
+
+%% White-box: a method of the actor runs while its state is installed.
+in_actor(Fun) ->
+    Saved = beamtalk_actor_state:install(state()),
+    try
+        Fun()
+    after
+        beamtalk_actor_state:uninstall(Saved)
+    end.
+
+ended_notice() ->
+    case ended_notice(1000) of
+        none -> error(no_message);
+        Notice -> Notice
+    end.
+
+ended_notice(Ms) ->
+    receive
+        {{?BT_ENDED_TAG, _}, _, process, _, _} = Notice -> Notice
+    after Ms -> none
     end.
 
 state() -> #{?BT_CLASS_TAG_KEY => 'Watch', ?BT_CLASS_MOD_KEY => ?MODULE}.

@@ -362,8 +362,9 @@ impl SimpleLanguageService {
         ))
     }
 
-    /// `receiver` as it is in a method of `owner`: `self after: ms` is `self` in
-    /// an instance method of an actor, and any other receiver elsewhere.
+    /// `receiver` as it is in a method of `owner`: `self after: ms` (or `self`
+    /// by the name in `watch:then:`) is `self` in an instance method of an actor,
+    /// and any other receiver elsewhere.
     fn in_class(&self, receiver: SendReceiver, owner: Option<(&str, MethodSide)>) -> SendReceiver {
         if receiver != SendReceiver::SelfAfterReceiver {
             return receiver;
@@ -823,8 +824,12 @@ impl SimpleLanguageService {
                 }
             }
         }
-        plan.candidates
-            .extend(self.symbol_literal_candidates(old, new));
+        // A symbol that names a message to `self` is among the sends already.
+        for symbol in self.symbol_literal_candidates(old, new) {
+            if !plan.confirmed.contains(&symbol[0]) && !plan.candidates.contains(&symbol) {
+                plan.candidates.push(symbol);
+            }
+        }
         plan.confirmed
             .sort_by(|a, b| (&a.file, a.span.start()).cmp(&(&b.file, b.span.start())));
         plan.candidates

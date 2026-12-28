@@ -1,0 +1,37 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a Server that uses `self watch:then:` beside its own monitor,
+// its own raw timer and its own pending call. Used by watch_test.bt.
+
+Server subclass: WatchServer
+  state: seen :: List = #()
+  state: call :: PendingCall | Nil = nil
+  state: watched :: Reference | Nil = nil
+
+  seen -> List => self.seen
+
+  ended: _job :: Actor reason: reason :: ExitReason -> Nil =>
+    self.seen := self.seen add: {#ended, reason kind}
+    nil
+
+  start: worker :: Actor watch: job :: Actor -> Nil =>
+    self.watched := job monitor
+    self watch: job then: #ended:reason:
+    self.call := PendingCall send: #value to: worker
+    Timer send: #tick to: self after: 0
+    nil
+
+  handleInfo: msg -> Nil =>
+    answer := self.call isNil ifTrue: [nil] ifFalse: [self.call answerIn: msg]
+    answer notNil
+      ifTrue: [self.seen := self.seen add: {#answer, answer unwrap}]
+      ifFalse: [
+        watched := self.watched
+        msg match: [
+          #tick -> self.seen := self.seen add: #tick;
+          {#DOWN, ref, _, _, _} when: [ref =:= watched] -> self.seen := self.seen add: #down;
+          _ -> self.seen := self.seen add: #other
+        ]
+      ]
+    nil

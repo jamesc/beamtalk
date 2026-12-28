@@ -49,7 +49,7 @@ blueprint:
                 closed in Linear as a duplicate of the other. If you say no, the work goes on.
               outputs: Yes, or no and what is different.
               # A button in the inbox. There is none for no, as that needs the reason.
-              x-beamtalk:
+              x-willow:
                 answers: ["Yes, it is a duplicate."]
             clarify:
               when: >-
@@ -70,7 +70,7 @@ blueprint:
         record:
           worker: clerk
           prompt: Set the status and the labels that look proposed, or mark the duplicate.
-          x-beamtalk:
+          x-willow:
             issue:
               proposal: look
               duplicate: duplicate
@@ -118,7 +118,7 @@ blueprint:
         note:
           worker: clerk
           prompt: Write the plan to the task's issue.
-          x-beamtalk:
+          x-willow:
             issue:
               plan: plan
           to: code
@@ -139,7 +139,7 @@ blueprint:
           # machine or `main` is the cause, and the task is held. They are what `just ci-changed` begins
           # with, and here the workspace is built for the first time. `just ci-changed` runs on what was
           # committed, and nothing is pushed before it passes.
-          x-beamtalk:
+          x-willow:
             entryChecks:
               - run: just check-tools
                 in: beamtalk
@@ -178,7 +178,7 @@ blueprint:
       outputs: Each mistake with file, line and how it fails, the serious ones first. Or that there are none.
       # After that the service waits for CI, the review on GitHub and conflicts. What isn't green goes back
       # to build at once. The limit covers a long queue, or a comment that a person has to resolve.
-      x-beamtalk:
+      x-willow:
         exitChecks:
           - pullRequest: green
             otherwise: build
@@ -204,7 +204,7 @@ blueprint:
           outputs: That it was merged or dropped, or what has to change.
           # The service looks once a minute whether it is merged. The answer is a button in the inbox. What
           # has to change is said in words.
-          x-beamtalk:
+          x-willow:
             whenMerged: end
             answers: ["The pull request is dropped."]
       to:

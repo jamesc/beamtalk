@@ -291,8 +291,9 @@ this is always evaluated, never gated on `reload_findings/4`'s
   each is upgraded once it is free.
 - `instances_not_upgraded` (BT-6961), an **error**: the node had no room for the
   reload's processes. The instances are left as they were, with their old state.
-- `instances_waiting` (BT-7317), a **warning**: a message that these sent
-  themselves later, `(self after: ms) look`, has no method any more.
+- `instances_waiting` (BT-7317), a **warning**: a message that these wait for,
+  by `(self after: ms) look` or `self watch: job then: #ended:reason:`, has no
+  method any more.
 """.
 -spec instance_findings(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 instance_findings(ClassNameBin, ToVersion, Outcome) ->

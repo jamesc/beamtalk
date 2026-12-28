@@ -4071,6 +4071,21 @@ bt3968_mailbox_continuation_check_test() ->
         )
     ).
 
+%% ADR 0172: `after:` and `watch:then:` are for `self` in the actor's own process.
+sends_only_for_self_are_refused_from_the_mailbox_test_() ->
+    [
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = unsupported_operation, selector = Refused}},
+            beamtalk_actor:mailbox_continuation_check(Selector, Args)
+        )
+     || {Refused, Selector, Args} <- [
+            {'after:', 'after:', [5]},
+            {'after:', 'perform:withArguments:', ['after:', [5]]},
+            {'watch:then:', 'watch:then:', [x, 'a:b:']},
+            {'watch:then:', 'perform:withArguments:', ['watch:then:', [x, 'a:b:']]}
+        ]
+    ].
+
 %%% ====================================================================
 %%% BT-4090: deferred reply (`self deferReply` / `ReplyTo`)
 %%% ====================================================================

@@ -220,6 +220,10 @@ decode/encode helpers and the pending-action helpers.
     (S =:= 'continueWith:' orelse S =:= 'continueWith:withArguments:')
 ).
 
+%% ADR 0172: sent to `self` in the actor's own process only, where no message is
+%% involved.
+-define(IS_ONLY_FOR_SELF_SELECTOR(S), (S =:= 'after:' orelse S =:= 'watch:then:')).
+
 %% The `perform:` forms restricted_target/2 unwraps, and (BT-4265) every
 %% selector restricted_target/2 can answer other than `none` for — the
 %% continuation selectors, `deferReply`, and a `perform:` naming either.
@@ -228,7 +232,8 @@ decode/encode helpers and the pending-action helpers.
         S =:= 'perform:withArguments:timeout:')
 ).
 -define(IS_RESTRICTED_OR_PERFORM_SELECTOR(S),
-    (?IS_CONTINUATION_SELECTOR(S) orelse S =:= deferReply orelse ?IS_PERFORM_SELECTOR(S))
+    (?IS_CONTINUATION_SELECTOR(S) orelse S =:= deferReply orelse
+        ?IS_ONLY_FOR_SELF_SELECTOR(S) orelse ?IS_PERFORM_SELECTOR(S))
 ).
 
 %% BT-4265: the helper a received message (actor side) runs every time is
@@ -321,6 +326,7 @@ decode/encode helpers and the pending-action helpers.
 %% continuation — called by every compiled actor's
 %% generated handle_call/handle_cast (see mailbox_continuation_check/2).
 -export([mailbox_continuation_check/2, performed_selector/2, performed_send/2]).
+-export([is_restricted_or_perform/1]).
 %% Pdict cleanup after a callback; used by generated-shape hosts (and tests).
 -export([restore_dispatch_pdict/1]).
 %% BT-5842: called first by generated message callbacks and terminate/2.
@@ -1214,19 +1220,30 @@ mailbox_continuation_check(Selector, Args) ->
     case restricted_target(Selector, Args) of
         none -> ok;
         deferReply -> rejected_mailbox_defer();
+        Target when ?IS_ONLY_FOR_SELF_SELECTOR(Target) -> rejected_only_for_self(Target);
         Target -> rejected_mailbox_continuation(Target)
     end.
 
-%% The restricted selector a message requests — a continuation selector or
-%% BT-4090's `deferReply` — unwrapping nested `perform:` forms
+-doc """
+Whether `Selector` is one that an actor only sends to itself (`continueWith:`,
+`deferReply`, `after:`, `watch:then:`), or a `perform:`.
+""".
+-spec is_restricted_or_perform(atom()) -> boolean().
+is_restricted_or_perform(Selector) ->
+    ?IS_RESTRICTED_OR_PERFORM_SELECTOR(Selector).
+
+%% The restricted selector a message requests — a continuation selector,
+%% BT-4090's `deferReply` or ADR 0172's `after:` and `watch:then:` — unwrapping
+%% nested `perform:` forms
 %% (`perform: #perform:withArguments: withArguments: #(#continueWith:, ...)`),
-%% or `none`. Both are in-process-only sends (`self continueWith:`,
+%% or `none`. All are in-process-only sends (`self continueWith:`,
 %% `self deferReply`), so one arriving through the mailbox came from another
 %% process.
 -spec restricted_target(term(), term()) -> atom() | none.
 restricted_target(Selector, Args) ->
     case performed_selector(Selector, Args) of
         Target when ?IS_CONTINUATION_SELECTOR(Target) -> Target;
+        Target when ?IS_ONLY_FOR_SELF_SELECTOR(Target) -> Target;
         deferReply -> deferReply;
         _ -> none
     end.
@@ -1267,6 +1284,14 @@ performed_send(Selector, Args) ->
 rejected_mailbox_continuation(Selector) ->
     Error = invalid_continuation_error(external, Selector),
     ?LOG_WARNING("Rejected continuation request from another process", #{
+        selector => Selector, domain => [beamtalk, runtime]
+    }),
+    {error, Error}.
+
+-spec rejected_only_for_self(atom()) -> {error, #beamtalk_error{}}.
+rejected_only_for_self(Selector) ->
+    Error = beamtalk_actor_waits:only_for_self_error(Selector),
+    ?LOG_WARNING("Rejected ~ts from another process", [Selector], #{
         selector => Selector, domain => [beamtalk, runtime]
     }),
     {error, Error}.
@@ -1848,6 +1873,9 @@ Generated actors can override this to handle custom messages.
 handle_info({?BT_LATER_TAG, Ref, _Selector}, State) when is_reference(Ref) ->
     %% ADR 0172: a message that the actor sent to itself with `(self after: ms) ...`.
     beamtalk_actor_waits:arrived(Ref, State);
+handle_info({{?BT_ENDED_TAG, _Selector}, Ref, process, _, Reason}, State) when is_reference(Ref) ->
+    %% ... and one about an actor that it watched with `watch:then:`.
+    beamtalk_actor_waits:ended(Ref, Reason, State);
 handle_info(Msg, State) ->
     case handle_linked_exit(Msg, State) of
         pass ->

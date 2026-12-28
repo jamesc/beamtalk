@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 4 of watch_reload.bt: `ended:reason:` is gone. See
+// cases/watch_reload.btscript.
+
+typed Actor subclass: WatchReload
+  shapeVersion: 2
+  state: seen :: List = #()
+  state: migrated :: Boolean = false
+
+  seen -> List => self.seen
+
+  version -> Integer => 4

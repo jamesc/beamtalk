@@ -29,6 +29,7 @@
 //! - LSP specification: Language Server Protocol textDocument/references
 
 use crate::Location;
+use beamtalk_core::actor_send_forms::message_named_to_self;
 use beamtalk_core::ast::{
     ClassDefinition, Expression, Identifier, MethodDefinition, Module, ParameterDefinition,
     Pattern, ProtocolDefinition, ProtocolMethodSignature, StateDeclaration, TypeAliasDefinition,
@@ -745,6 +746,13 @@ fn collect_selector_refs(
         if send.selector.name() == selector_name {
             let ref_span = selector_reference_span(send.selector).unwrap_or(send.span);
             results.push(Location::new(file_path.clone(), ref_span));
+        }
+        // `self watch: job then: #ended:reason:` sends `ended:reason:`.
+        if let Some((name, span)) =
+            message_named_to_self(send.receiver, send.selector, send.arguments)
+            && name == selector_name
+        {
+            results.push(Location::new(file_path.clone(), span));
         }
     });
     // `walk_sends` reports a cascade's messages together, ahead of the sends

@@ -198,9 +198,10 @@ impl TypeChecker {
                 hierarchy,
                 in_abstract_method,
             },
-            receiver_ty,
+            receiver_ty.clone(),
             env,
         );
+        self.check_watch_method(receiver, &receiver_ty, selector, arguments, hierarchy, env);
         // Inferred as any loop first, for its blocks' facts and diagnostics.
         let ty = if is_endless_loop(receiver, selector) {
             InferredType::Never

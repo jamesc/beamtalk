@@ -725,6 +725,38 @@ Object subclass: Actor
   sealed after: ms :: Integer | Duration -> Self =>
     (Erlang beamtalk_timer) afterOnlyForSelf: ms
 
+  // === When another actor has ended ===
+
+  /// Send `selector` to this actor when `actor` has ended:
+  /// `self watch: job then: #ended:reason:`. The method gets the actor, the same
+  /// reference that was given here, and an `ExitReason`.
+  ///
+  /// The method runs as for a cast: it waits its turn, its answer is dropped
+  /// and an error in it crashes this actor. What `actor` sent to this actor
+  /// comes before it. The message names a selector and holds no code, so after
+  /// a hot reload the newest method runs.
+  ///
+  /// The watch is on the process: if a named actor is started again, watch the
+  /// new one. An actor that had ended before gives the message at once, with
+  /// the kind `#gone`. Watching twice gives two messages. The Reference is only
+  /// needed to stop watching, with `demonitor`, which is final.
+  ///
+  /// Only for `self`, in the actor's own process. Sent to another actor, or
+  /// from a block that runs elsewhere, it raises.
+  ///
+  /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
+  /// ```beamtalk
+  /// job := Job spawn
+  /// self watch: job then: #ended:reason:
+  /// job run!                  // watched before it works: its reason is sure to come
+  ///
+  /// ended: job :: Job reason: reason :: ExitReason =>
+  ///   reason kind             // => #normal
+  /// ```
+  sealed watch: actor :: Actor then: selector :: Symbol -> Reference =>
+    (Erlang beamtalk_actor_waits) watch: self actor: actor selector: selector
+
   // === Lifecycle hooks ===
 
   /// Optional lifecycle hook called automatically after spawn.

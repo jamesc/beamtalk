@@ -114,7 +114,7 @@ fn to_itself(
             hierarchy.is_actor_subclass(&class_name).then(|| {
                 (
                     format!("{reason}, so it never sees that the other actor ended"),
-                    "Subclass Server and define `handleInfo:`",
+                    "Name a method that is told: `self watch: job then: #ended:reason:`",
                 )
             })
         }

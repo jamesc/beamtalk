@@ -213,6 +213,22 @@ defmodule BtAttach.Agent.ConversationTest do
     end
   end
 
+  # The page says "not allowed" for `:refused`. That is the proof that Claude Code asked
+  # before it read outside the project, so nothing else may look the same.
+  test "a read that fails without a question is not a refused one", %{server: server} do
+    for text <- [
+          "File does not exist.",
+          "Permission to use Read has been denied.",
+          "Denied by policy.",
+          "EACCES: permission denied, open 'x'"
+        ] do
+      entries = answer(server, "fails Read #{text}").entries
+
+      assert %{state: :failed, label: "read", result: ^text} =
+               entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+    end
+  end
+
   test "a turn has a longest time, and waiting for the person is not part of it",
        %{tmp_dir: dir} do
     stop_supervised!(Conversation)

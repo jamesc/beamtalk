@@ -1,0 +1,78 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! Links that lead out of the IDE, such as one in a class comment, open in the
+//! person's browser. A workspace window has no address bar and no way back, and
+//! what it shows can reach the workspace's page, so it stays on that page.
+
+use beamtalk_desktop_broker::browser::open_browser;
+use beamtalk_process::erl::Env;
+use tauri::Url;
+
+/// Whether the window whose page is `home` may go to `to` itself. If not, it is
+/// opened outside.
+pub fn stays_or_opens_outside(home: &Url, to: &Url) -> bool {
+    let stays = to.origin() == home.origin();
+    if !stays {
+        open_outside(to);
+    }
+    stays
+}
+
+/// Open `to` in the browser or, for a mail address, in the mail program.
+pub fn open_outside(to: &Url) {
+    if !may_open(to) {
+        tracing::warn!(scheme = to.scheme(), "a link was not opened");
+        return;
+    }
+    if let Err(e) = open_browser(&Env::from_process(), to.as_str()) {
+        tracing::warn!(error = %e, "could not open a link in the browser");
+    }
+}
+
+/// The addresses the IDE makes links of (`BtAttach.DocFormat.Inline`). The
+/// operating system would start a program for others, a `file:` one included,
+/// and the text of a link is whatever a workspace shows.
+fn may_open(to: &Url) -> bool {
+    matches!(to.scheme(), "http" | "https" | "mailto")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(text: &str) -> Url {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn only_web_and_mail_addresses_are_opened() {
+        for yes in [
+            "https://beamtalk.dev/",
+            "http://a.example/",
+            "mailto:a@b.example",
+        ] {
+            assert!(may_open(&url(yes)), "{yes}");
+        }
+        for no in [
+            "file:///etc/passwd",
+            "ssh://host/",
+            "javascript:alert(1)",
+            "x-app://y",
+        ] {
+            assert!(!may_open(&url(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_window_stays_on_its_own_front() {
+        let home = url("http://localhost:4000/next");
+        assert!(stays_or_opens_outside(
+            &home,
+            &url("http://localhost:4000/")
+        ));
+        // Refused, and of a kind that is not opened either.
+        assert!(!stays_or_opens_outside(&home, &url("file:///etc/passwd")));
+        assert!(!stays_or_opens_outside(&home, &url("about:blank")));
+    }
+}

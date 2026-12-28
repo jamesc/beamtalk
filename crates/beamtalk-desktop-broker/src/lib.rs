@@ -47,6 +47,7 @@
 //! **DDD Context:** Desktop Shell
 
 /// Create/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
+pub mod browser;
 pub mod cli_ops;
 /// Workspace discovery: enumerate `metadata.json`, check epmd liveness.
 pub mod discovery;

@@ -136,7 +136,7 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 
 `pending-call-unanswered` ([ADR 0168](ADR/0168-pending-calls.md)) warns on a `PendingCall send:to:` in an instance method of an actor that never sees the answer: a plain `Actor`, or a `Server` with no `handleInfo:` in it, an ancestor or a known subclass. The answer arrives as a message, which only a `Server`'s `handleInfo:` receives. It has no site-level `@expect` category of its own; `@expect all` covers a deliberate site.
 
-`raw-message-unseen` ([ADR 0172](ADR/0172-messages-between-actors-arrive-at-methods.md)) warns on a raw message to an actor that never sees one, by the same rule: in any method `anActor pid send: x` when the class of `anActor` is known, and in an actor's own instance method `Timer send:to:after:` or `send:to:every:` with `self`, and `anActor monitor`. Send a message to a method instead: `anActor news: x!`, `(self after: 500) look`. `@expect all` covers a deliberate site.
+`raw-message-unseen` ([ADR 0172](ADR/0172-messages-between-actors-arrive-at-methods.md)) warns on a raw message to an actor that never sees one, by the same rule: in any method `anActor pid send: x` when the class of `anActor` is known, and in an actor's own instance method `Timer send:to:after:` or `send:to:every:` with `self`, and `anActor monitor`. Send a message to a method instead: `anActor news: x!`, `(self after: 500) look`, `self watch: job then: #ended:reason:`. `@expect all` covers a deliberate site.
 
 **Precedence (most-specific wins):**
 

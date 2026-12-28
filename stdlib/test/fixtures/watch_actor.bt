@@ -1,0 +1,60 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a plain actor that watches others. Used by watch_test.bt.
+
+Actor subclass: WatchActor
+  state: seen :: List = #()
+  state: ref :: Reference | Nil = nil
+
+  seen -> List => self.seen
+
+  note: x :: Object -> Nil =>
+    self.seen := self.seen add: x
+    nil
+
+  // === The messages ===
+  ended: job :: Actor reason: reason :: ExitReason -> Nil =>
+    self note: {job, reason kind}
+
+  explain: _job :: Actor reason: reason :: ExitReason -> Nil =>
+    self note: reason
+
+  failOn: _job :: Actor reason: _reason :: ExitReason -> Nil =>
+    self error: "from a message about an end"
+
+  // === Watching ===
+  watch: job :: Actor -> Reference =>
+    self.ref := self watch: job then: #ended:reason:
+
+  explain: job :: Actor -> Reference => self watch: job then: #explain:reason:
+
+  failOn: job :: Actor -> Reference => self watch: job then: #failOn:reason:
+
+  watch: job :: Object by: name :: Object -> Reference =>
+    @expect type
+    self watch: job then: name
+
+  watchEach: jobs :: List(Actor) -> Nil =>
+    jobs do: [:job | self watch: job then: #ended:reason:]
+
+  watchMyself -> Reference => self watch: self then: #ended:reason:
+
+  // From a block that runs in another process.
+  watchFromATimer: job :: Actor -> Timer =>
+    Timer
+      after: 0
+      do: [
+        result := [self watch: job then: #ended:reason:] on: Exception do: [:e | e message]
+        self note: result
+      ]
+
+  // === Stopping to watch ===
+  forget -> Boolean => self.ref demonitor
+
+  // The notice is in the mailbox when the watch ends: the actor is busy.
+  forgetInTheMailbox: job :: Actor -> Boolean =>
+    ref := self watch: job then: #ended:reason:
+    job stop
+    Timer sleep: 20
+    ref demonitor
