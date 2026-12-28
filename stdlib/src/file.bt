@@ -463,8 +463,8 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// On Windows the separator in the answer is `/`, a leading `\\?\` in front of
   /// a drive or a network share is left out, and the link is read by the
-  /// `beamtalk-exec` helper that every Beamtalk install has. A `beamtalk
-  /// release` or an escript does not contain it: there, put it on `PATH` or
+  /// `beamtalk-exec` helper that every Beamtalk install and every `beamtalk
+  /// release` has. An escript does not contain it: there, put it on `PATH` or
   /// name it in `BEAMTALK_EXEC_PORT_BIN`, or the answer is an `io_error` with
   /// reason `#enotsup`.
   ///
@@ -505,6 +505,25 @@ sealed typed Object subclass: File native: beamtalk_file
   /// (File info: "no/such/path") isError     // => true
   /// ```
   class info: path :: String -> Result(FileInfo, Error) => self delegate
+
+  /// Return the size in bytes of the file at a path, following a symbolic link
+  /// (class method).
+  ///
+  /// Returns `Result ok:` with an Integer, or `Result error: err` if the path is
+  /// missing or cannot be examined. A link answers for the file it points at, so
+  /// a link to nothing is an error; `info:` has the size of the link itself. A
+  /// directory is an error too (`#io_error`): it has no size that means the same
+  /// everywhere. A device, a pipe or a file in `/proc` can answer 0 and still
+  /// have something to read.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File writeAll: "target/doc-size.txt" contents: "héllo") unwrap
+  /// (File size: "target/doc-size.txt") unwrap    // => 6
+  /// (File delete: "target/doc-size.txt") unwrap
+  /// (File size: "no/such/path") isError          // => true
+  /// ```
+  class size: path :: String -> Result(Integer, Error) => self delegate
 
   /// Set the permissions of a file or directory (class method).
   ///

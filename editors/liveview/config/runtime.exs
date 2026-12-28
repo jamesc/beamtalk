@@ -37,6 +37,9 @@ oidc =
     # Decision 4): RBAC must never default to a privileged or silent fallback.
     if oidc, do: BtAttach.Rbac.validate!(oidc)
     config :bt_attach, :oidc, oidc
+    # The coding agent (ADR 0169 Decision 2): off unless ide.toml or BT_IDE_AGENT
+    # asks for it, and never with OIDC (`BtAttach.Agent.status/0`).
+    config :bt_attach, :agent, BtAttach.IdeConfig.agent()
     oidc
   end
 

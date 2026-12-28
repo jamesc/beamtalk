@@ -98,7 +98,14 @@ compiler_ops_refused_without_compiler_test_() ->
             {<<"save-class">>, #{
                 <<"source">> => <<"Object subclass: Foo">>, <<"path">> => <<"src/Foo.bt">>
             }},
-            {<<"reload-file">>, #{<<"path">> => <<"src/Foo.bt">>}}
+            {<<"reload-file">>, #{<<"path">> => <<"src/Foo.bt">>}},
+            {<<"try-method">>, #{
+                <<"class">> => <<"Counter">>,
+                <<"selector">> => <<"increment">>,
+                <<"source">> => <<"self.value := 1">>
+            }},
+            {<<"reload-class">>, #{<<"class">> => <<"Counter">>}},
+            {<<"load-path">>, #{<<"path">> => <<"src/Foo.bt">>}}
         ]
     ].
 

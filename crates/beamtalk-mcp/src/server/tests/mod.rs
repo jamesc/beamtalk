@@ -15,6 +15,7 @@
 //!   / `validate_selector`
 //! - [`tool_registration`] — tool-router registration checks and the small
 //!   offline handlers
+//! - [`read_access`] — every read-only tool works on a connection with `read` only
 //! - [`repl_query_tools`] — MCP tool handlers that query a live REPL,
 //!   driven through the [`fake_mcp`] harness below
 //! - [`repl_offline_tools`] — the offline (no-REPL) lint/search paths,
@@ -150,22 +151,6 @@ pub(crate) fn respond_error(message: &'static str) -> FakeReplResponder {
     Box::new(move |_req| serde_json::json!({"status": ["done", "error"], "error": message}))
 }
 
-/// A responder that dispatches on the request's `code` field (the
-/// `evaluate` payload) — for handlers like `list_packages` that issue
-/// more than one distinct `evaluate` call per tool invocation.
-pub(crate) fn respond_by_code(cases: Vec<(&'static str, serde_json::Value)>) -> FakeReplResponder {
-    Box::new(move |req| {
-        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
-        cases
-            .iter()
-            .find(|(prefix, _)| code.starts_with(prefix))
-            .map_or_else(
-                || serde_json::json!({"value": serde_json::Value::Null}),
-                |(_, v)| v.clone(),
-            )
-    })
-}
-
 /// A fake REPL that answers only the exact request `expected` (compared on
 /// every field but the per-request `id`): any other request, such as an `eval`
 /// carrying a spliced expression, gets an error reply.
@@ -217,6 +202,7 @@ pub(crate) fn call_text(result: &CallToolResult) -> String {
 
 mod lint_dependency_fixtures;
 mod lint_diagnostics;
+mod read_access;
 mod repl_editing_tools;
 mod repl_offline_tools;
 mod repl_query_tools;

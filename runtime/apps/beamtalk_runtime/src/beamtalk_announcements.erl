@@ -795,11 +795,11 @@ is at its process limit counts as one that crashed: it is logged, and the others
 spawn_handler(EventClass, Event, Handler, SubscriberPid, Pending) ->
     Caller = self(),
     ReplyRef = make_ref(),
-    Run = fun() ->
+    Run = beamtalk_refactor_support:keep_save_mark(fun() ->
         ok = run_handler(Handler, Event),
         Caller ! {handler_ack, ReplyRef},
         ok
-    end,
+    end),
     case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Run) end) of
         {ok, {HandlerPid, MonRef}} ->
             Pending#{MonRef => {ReplyRef, HandlerPid, SubscriberPid}};
@@ -1715,9 +1715,10 @@ its process limit the bus takes the event and delivers it when there is room
 """.
 -spec dispatch_one_veneer(sub_ref(), announcement_class(), term(), pid(), handler(), boolean()) ->
     ok.
-dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
-    case is_runnable_handler(Handler) of
+dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler0, Once) ->
+    case is_runnable_handler(Handler0) of
         true ->
+            Handler = handler_for_announcer(Handler0, Event),
             case ets:lookup(?DELIVERY_TABLE, SubRef) of
                 [{SubRef, DeliveryPid}] ->
                     DeliveryPid !
@@ -1746,8 +1747,19 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
                     end
             end;
         false ->
-            SubscriberPid ! {beamtalk_announcement, SubRef, EventClass, Handler, Event},
+            SubscriberPid ! {beamtalk_announcement, SubRef, EventClass, Handler0, Event},
             ok
+    end.
+
+%% The handler as the process that runs it gets it. What it does is done for the announcer, so
+%% an announcer that may not save (ADR 0169 Decision 4) hands its mark on with it.
+-spec handler_for_announcer(handler(), term()) -> handler().
+handler_for_announcer(Handler, Event) ->
+    case beamtalk_refactor_support:may_save() of
+        true ->
+            Handler;
+        false ->
+            beamtalk_refactor_support:keep_save_mark(fun() -> run_handler(Handler, Event) end)
     end.
 
 %%====================================================================

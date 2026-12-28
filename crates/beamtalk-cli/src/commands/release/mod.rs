@@ -254,6 +254,8 @@ fn assemble_release(
     );
     let staged_ebins = assembly::stage_apps(&release_dir, &app_closure)?;
 
+    let exec_helper = assembly::stage_exec_helper(&release_dir, &app_closure)?;
+
     // Every staged app's own lib dir — the shape extractor needs the whole
     // closure *loaded* for ancestor resolution, but only classifies the
     // non-runtime-closure subset as `emit_dirs` (`closure::is_runtime_app`,
@@ -266,6 +268,10 @@ fn assemble_release(
         } else {
             emit_dirs.push(ebin.clone());
         }
+    }
+
+    if let Some(mismatch) = assembly::exec_helper_mismatch(env, &runtime_dirs)? {
+        errln!("warning: {mismatch}");
     }
 
     errln!("Discovering ERTS...");
@@ -338,6 +344,7 @@ fn assemble_release(
         include_erts,
         &erts_version,
         &provenance::current_platform(),
+        &exec_helper,
         &app_closure,
     )?;
     assembly::write_shapes_json(
@@ -521,7 +528,9 @@ fn release_summary(s: &ReleaseSummary<'_>) -> String {
         )
     } else {
         format!(
-            "This release ships no ERTS — requires a host Erlang/OTP {min}, {mid} or {max}.",
+            "This release ships no ERTS — requires a host Erlang/OTP {min}, {mid} or {max}.\n\
+             It starts programs with a helper for {platform}: build it on the target platform \
+             if it does that.",
             min = otp_release_major_or_unknown(otp_release),
             mid = otp_release_major_or_unknown(otp_release) + 1,
             max = otp_release_major_or_unknown(otp_release) + 2,

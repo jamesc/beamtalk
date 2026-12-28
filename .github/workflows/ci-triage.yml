@@ -29,9 +29,9 @@ on:
     # in BT-6049 and is triaged the same way. "CI Budget" (ci-budget.yml, BT-6273) is the daily
     # PR-time report that used to be a Nightly job; its scheduled main run fails when the
     # medians are over target and is triaged the same way. "Lint on macOS" (lint-macos.yml, BT-7256)
-    # runs once a week. If any of these workflows is renamed,
+    # and "Dev Image" (dev-image.yml, BT-7273) run once a week. If any of these workflows is renamed,
     # update this list.
-    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier", "Full-environment tier", "CI Budget", "Lint on macOS"]
+    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier", "Full-environment tier", "CI Budget", "Lint on macOS", "Dev Image"]
     types: [completed]
   workflow_dispatch:
     inputs:

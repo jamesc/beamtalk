@@ -713,6 +713,57 @@ fn release_no_include_erts_skips_erts_and_still_boots_test() {
     );
 }
 
+/// BT-7278: `BEAMTALK_EXEC_PORT_BIN` and `BEAMTALK_COMPILER_PORT_BIN` are set in
+/// every node the CLI starts, so a `beamtalk release` run from one can inherit
+/// another installation's binaries. The release takes its own, and does not warn
+/// where its helper can be used.
+#[test]
+fn release_packs_its_own_binaries_test() {
+    let project = cli_common::fixture_project();
+    make_releasable(project.path());
+    let manifest_path = project.path().join("beamtalk.toml");
+    let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str("\n[release]\ninclude-compiler = true\n");
+    std::fs::write(&manifest_path, manifest).unwrap();
+    let port_name = beamtalk_cli::compiler_port::compiler_port_file_name();
+    let own_port = cli_common::beamtalk_binary().with_file_name(&port_name);
+    let other_port = project.path().join(&port_name);
+    std::fs::write(&other_port, "another installation's").unwrap();
+    let other = project.path().join("other-exec");
+    std::fs::write(&other, "another installation's").unwrap();
+
+    let output_dir = project.path().join("dist");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("BEAMTALK_EXEC_PORT_BIN", &other)
+        .env("BEAMTALK_COMPILER_PORT_BIN", &other_port)
+        .args(["release", "--no-include-erts", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success()
+        .stderr(contains("different platforms").not());
+
+    let provenance: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(output_dir.join("releases/0.1.0/beamtalk-provenance.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let packed = output_dir.join(provenance["exec_helper"].as_str().expect("exec_helper"));
+    let own = cli_common::beamtalk_binary().with_file_name(packed.file_name().unwrap());
+    for (packed, own) in [
+        (packed, own),
+        (output_dir.join("bin").join(&port_name), own_port),
+    ] {
+        assert!(
+            std::fs::read(&packed).unwrap() == std::fs::read(&own).unwrap(),
+            "{} is not {}",
+            packed.display(),
+            own.display()
+        );
+    }
+}
+
 /// ADR 0125 §1.3/§3.3: `strip-beams = true` drops `debug_info` from staged
 /// beams but leaves `__beamtalk_meta/0` callable.
 #[test]
@@ -929,6 +980,7 @@ fn release_tarball_unpacks_to_the_whole_startable_release_test() {
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
     add_exiter_class(project.path());
+    add_starter_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -991,6 +1043,97 @@ fn release_tarball_unpacks_to_the_whole_startable_release_test() {
         "eval from the unpacked tarball: stdout={} stderr={}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+    assert_unpacked_release_starts_a_program(&unpacked);
+}
+
+/// Add a `Starter` entry class that starts the program `$BT7278_PROGRAM` with
+/// `--version` and prints its first line, or why it did not start.
+fn add_starter_class(project: &std::path::Path) {
+    std::fs::write(
+        project.join("src/Starter.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         /// Starts a program through `beamtalk-exec` (BT-7278).\n\
+         Object subclass: Starter\n\
+         \x20\x20/// Print the program's first line.\n\
+         \x20\x20class go =>\n\
+         \x20\x20\x20\x20program := System getEnv: \"BT7278_PROGRAM\"\n\
+         \x20\x20\x20\x20result := Subprocess open: program args: #(\"--version\")\n\
+         \x20\x20\x20\x20result isOk\n\
+         \x20\x20\x20\x20\x20\x20ifTrue: [Console printLine: \"started: \" ++ result unwrap readLine printString]\n\
+         \x20\x20\x20\x20\x20\x20ifFalse: [Console printLine: \"failed: \" ++ result error message]\n",
+    )
+    .expect("write src/Starter.bt");
+}
+
+/// BT-7278: a release holds `beamtalk-exec`, so it starts programs where there
+/// is no Beamtalk: none on `PATH`, none above the directory (no Cargo project
+/// root in a temp dir), and `BEAMTALK_EXEC_PORT_BIN` names a file that is no
+/// helper, which the release's own comes before. Without its own helper it
+/// says what is missing, and for one of another platform it names both.
+fn assert_unpacked_release_starts_a_program(unpacked: &std::path::Path) {
+    let provenance: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(unpacked.join("releases/0.1.0/beamtalk-provenance.json")).unwrap(),
+    )
+    .unwrap();
+    let helper = unpacked.join(provenance["exec_helper"].as_str().expect("exec_helper"));
+    assert!(helper.is_file(), "no helper at {}", helper.display());
+
+    // The directories of the system only.
+    let path = if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+        std::env::join_paths([std::path::Path::new(&root).join("System32"), root.into()]).unwrap()
+    } else {
+        std::ffi::OsString::from("/usr/bin:/bin")
+    };
+    let helper_name = helper.file_name().unwrap();
+    let on_path = std::env::split_paths(&path).any(|dir| dir.join(helper_name).is_file());
+    let start = |exec_bin: Option<&std::path::Path>| {
+        let mut cmd = isolated_launcher(unpacked, "cli_subprocess_fixture", "t7278");
+        cmd.current_dir(unpacked)
+            .env("PATH", &path)
+            .env("BT7278_PROGRAM", cli_common::beamtalk_binary())
+            .env_remove("BEAMTALK_EXEC_PORT_BIN");
+        if let Some(bin) = exec_bin {
+            cmd.env("BEAMTALK_EXEC_PORT_BIN", bin);
+        }
+        let out = cmd
+            .args(["eval", "Starter go"])
+            .output()
+            .expect("spawn the unpacked bin/<name> eval");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let no_helper = unpacked.join("releases/0.1.0/vm.args");
+    let printed = start(Some(&no_helper));
+    assert!(printed.contains("started: \"beamtalk"), "{printed}");
+
+    // A machine that has a helper on the system's own `PATH` starts it below.
+    if on_path {
+        return;
+    }
+    let platform_dir = helper.parent().unwrap();
+    let foreign = platform_dir.with_file_name("plan9-mips");
+    std::fs::rename(platform_dir, &foreign).unwrap();
+    let printed = start(None);
+    assert!(
+        printed
+            .contains("the 'beamtalk-exec' in this release is for plan9-mips, and this machine is")
+            && printed.contains(std::env::consts::OS),
+        "{printed}"
+    );
+
+    std::fs::remove_dir_all(foreign.parent().unwrap()).unwrap();
+    let printed = start(None);
+    assert!(
+        printed.contains("its helper 'beamtalk-exec' was not found"),
+        "{printed}"
     );
 }
 

@@ -2443,7 +2443,8 @@ defmodule BtAttach.Workspace do
   # Keys are mapped by name from a fixed list, so remote text never makes an atom.
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
-                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files),
+                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
+                   holdsAutoflush),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2736,10 +2737,17 @@ defmodule BtAttach.Workspace do
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
 
+    # Autoflush is on and waits (ADR 0169 Decision 4). Read from all entries: the one it
+    # waits for may have no row, because a later try of the same method hides it.
+    holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
+
     entries
     |> Enum.filter(&pending_entry?/1)
     |> Enum.map(fn entry ->
-      Map.put(entry_to_row(entry), :agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      entry
+      |> entry_to_row()
+      |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      |> Map.put(:holds_autoflush, holds_autoflush)
     end)
     |> Enum.reverse()
     |> mark_buried()
@@ -2896,6 +2904,8 @@ defmodule BtAttach.Workspace do
       files: Map.get(entry, :files) || [],
       # `Workspace moveClass:to:` is logged as a rename that keeps the name.
       moved: moved?(entry),
+      # What a renamed method or class was called.
+      was: was(entry),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless
       # (new-class) entry. Threaded back into `revert/3` by the ChangeLog
       # viewer's per-row revert button so a same-selector instance-side/
@@ -2903,6 +2913,17 @@ defmodule BtAttach.Workspace do
       side: present_side(Map.get(entry, :side))
     }
   end
+
+  defp was(%{kind: kind} = entry) do
+    case to_string(kind) do
+      "rename-method" -> entry[:oldSelector]
+      "rename-class" -> entry[:oldClass]
+      _ -> nil
+    end
+    |> then(&if(&1, do: to_string(&1)))
+  end
+
+  defp was(_entry), do: nil
 
   defp moved?(entry) do
     to_string(entry[:kind]) == "rename-class" and entry[:oldClass] != nil and

@@ -81,8 +81,8 @@ If you delete the comment, the task doesn't write it again.
 - **No agent is given the key that can write to Linear.** Only the service has it, and it can only do what is said
   above. But text in an issue can reach the triager and the planner, and with that the labels that are proposed and the
   plan in the comment. In the comment nobody is mentioned, and the secrets that the service knows are masked.
-- **Workspaces compile as CI does**, without cargo's incremental compilation. `factory/runners/checkout.yaml`
-  writes that into a `.cargo/config.toml` next to each clone, so your own checkouts keep yours. With incremental
+- **Workspaces compile as CI does**, without cargo's incremental compilation. `scripts/setup-workspace.sh`,
+  which runs when a workspace is made, writes that into a `.cargo/config.toml` next to each clone, so your own checkouts keep yours. With incremental
   compilation, a build after a merge of `main` ended with a linker error on macOS (`Undefined symbols`, names like
   `_anon.….llvm.…`). The coder's builds and the service's checks have the same setting, or each would compile again
   what the other has built. The price: after a change in `beamtalk-core` or `beamtalk-codegen` a build takes about
@@ -110,7 +110,7 @@ If you delete the comment, the task doesn't write it again.
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
    that installs it. The service runs it in every task before the coder starts, and holds the task without them. If you use
-   `mise`, each new workspace is trusted when it is made (`factory/runners/checkout.yaml`). One from
+   `mise`, each new workspace is trusted when it is made (`scripts/setup-workspace.sh`). One from
    before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a
@@ -275,6 +275,11 @@ Your answer at a gate reaches the next stage and each later one that has `inputs
 foreman, so keep the `inputs` of a stage that needs it. Two kinds don't get out of the stage they are
 inside: those in `triage`, and what you say when asked about a push, which only reaches `code`. That is
 why the outputs of `triage`, `code` and `build` repeat them.
+
+**The definition knows none of Beamtalk's tools**, only commands of this repository: `scripts/setup-workspace.sh`
+gets a fresh clone ready, and `just` recipes are the checks. Another project would do the same, with a script
+of its own for the setup and commands of its own for the checks. To fix the tools themselves, the spec has an image, `dockerImage`
+in `runners/checkout.yaml`: `none` here, as the tools are those of your machine, and for later, with containers.
 
 No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It prints nothing if all is well:
 

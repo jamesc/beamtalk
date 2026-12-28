@@ -23,6 +23,16 @@ You'll see a prompt:
 
 Type an expression and press Enter. The REPL evaluates it and prints the result.
 
+If you prefer a browser, run this in your project's folder:
+
+```
+beamtalk ide
+```
+
+It opens the IDE, where you can browse and edit classes and run code in the
+Workspace panel. The first time, it asks whether to download the IDE. Ctrl+C in
+the terminal stops it.
+
 ## Your first expressions
 
 Arithmetic works as you'd expect, with standard math precedence:

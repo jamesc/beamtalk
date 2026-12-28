@@ -191,6 +191,8 @@ impl ErlCommand {
         for var in ["LANG", "LC_ALL"] {
             forward_var(&mut cmd, env, var);
         }
+        // The time zone the caller chose, for `DateTime toLocal` (BT-7267).
+        forward_var(&mut cmd, env, "TZ");
         // Terminal type (for erl console compatibility).
         forward_var(&mut cmd, env, "TERM");
         // Temp directory (used by Erlang's file module and System.getEnv:).
@@ -293,7 +295,7 @@ pub fn utf8_boot_flags() -> String {
 pub const HALT_FLUSH_ARGS: [&str; 2] = ["+zhft", "5000"];
 
 /// Environment variable naming the `beamtalk-exec` helper
-/// (`beamtalk_exec_port:find_exec_binary/0` reads it first).
+/// (`beamtalk_exec_port:find_exec_binary/0` reads it after a release's own).
 pub const EXEC_PORT_BIN_ENV: &str = "BEAMTALK_EXEC_PORT_BIN";
 
 /// Hand a node the `beamtalk-exec` helper of this install (BT-6159).
@@ -316,6 +318,7 @@ pub fn pin_exec_helper(cmd: &mut Command, env: &Env) {
 }
 
 /// The `beamtalk-exec` of this install, by the rule of [`pin_exec_helper`].
+#[must_use]
 pub(crate) fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
     exec_helper_for(env, std::env::current_exe().ok().as_deref())
 }
@@ -656,6 +659,7 @@ mod tests {
             "ERL_CRASH_DUMP_SECONDS",
             "LANG",
             "LC_ALL",
+            "TZ",
             "TERM",
             "TMPDIR",
             "TEMP",
@@ -691,6 +695,13 @@ mod tests {
             let args: Vec<_> = cmd.get_args().collect();
             assert_eq!(args[..2], ["-detached", "-noshell"]);
         }
+    }
+
+    #[test]
+    fn a_detached_node_has_the_callers_time_zone() {
+        let env = test_env().with("TZ", "Europe/London");
+        let cmd = ErlCommand::detached_workspace_node(&env, None, None).into_command();
+        assert_eq!(env_of(&cmd, "TZ"), Some(Some("Europe/London".to_string())));
     }
 
     #[test]

@@ -29,6 +29,8 @@ journal_test_() ->
                 fun a_newer_edit_supersedes_the_entry/0},
             {"a removed class that was defined again meanwhile is not called removed",
                 fun a_define_during_a_removal/0},
+            {"recovery logs for a request that may not save, as the job would have",
+                fun recovery_keeps_the_save_mark/0},
             {"mark and close accept an undefined id", fun undefined_id_is_noop/0}
         ]}.
 
@@ -92,6 +94,34 @@ a_define_during_a_removal() ->
     },
     _ = insert_as(self(), journaled, Step),
     ?assertEqual([superseded], beamtalk_workspace_install_journal:recover(self())).
+
+recovery_keeps_the_save_mark() ->
+    Test = self(),
+    Step = #{
+        module => 'Bt7274NoSuchClass',
+        classes => [],
+        sources => [],
+        removes => 'Bt7274NoSuchClass',
+        finish => fun(_) ->
+            Test ! {may_save, beamtalk_refactor_support:may_save()},
+            retry
+        end,
+        logged_before => []
+    },
+    [
+        begin
+            _ = insert_as(self(), journaled, maps:merge(Step, Mark)),
+            _ = beamtalk_workspace_install_journal:recover(self()),
+            ?assertEqual(MaySave, receive_may_save())
+        end
+     || {Mark, MaySave} <- [{#{may_save => false}, false}, {#{may_save => true}, true}, {#{}, true}]
+    ].
+
+receive_may_save() ->
+    receive
+        {may_save, MaySave} -> MaySave
+    after 0 -> none
+    end.
 
 live(Module) ->
     erlang:get_module_info(Module, md5).

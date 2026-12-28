@@ -472,6 +472,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 |-----------|----------|
 | `lib/<app>-<vsn>/ebin/` | Compiled `.beam` files for each app in the closure |
 | `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links, and again when a file in it changed), so `code:priv_dir/1` resolves |
+| `lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/` | `beamtalk-exec`, the helper that starts programs (`Subprocess`, `ReactiveSubprocess`), for the platform of the build. The target machine needs no Beamtalk, but [must be of that platform](development/deploying.md#starting-programs), also with `--no-include-erts` |
 | `erts-<vsn>/` | Bundled Erlang runtime (when `include-erts = true`) |
 | `releases/<vsn>/` | `.rel`, `start.boot`, `sys.config`, `vm.args` |
 | `releases/<vsn>/beamtalk-provenance.json` | OTP/beamtalk versions, `required_otp` range |
@@ -887,7 +888,9 @@ hand and retry `:flush`.
 
 For write-through editor semantics: `Workspace autoflush: true` flips a
 per-workspace setting so every successful durable patch flushes immediately.
-The setting persists across restarts.
+The setting persists across restarts. It waits while an edit from a connection
+without `save` access is pending (see
+[`autoflush`](beamtalk-language-features.md#autoflush)).
 
 #### Session Control
 
@@ -1377,7 +1380,7 @@ The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that 
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
-Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`.
+Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. `--interrupt-on-disconnect` makes the workspace stop what the server is still evaluating as soon as the server ends, also when it is killed; processes that the evaluated code started, and a method already running in an actor, go on. Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`.
 
 | MCP Tool | Description |
 |----------|-------------|
@@ -1391,9 +1394,9 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
 | `unload` | Unload a class from the workspace (running actors are unaffected) |
 | `list_classes` | List loaded Beamtalk classes (optional `superclass` filter, optional `scope`: `stdlib` or `user`) |
-| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies) |
-| `package_classes` | List the classes belonging to a named package |
-| `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
+| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). Runs no code, so `read` access is enough |
+| `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |
+| `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
 | `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
@@ -1402,7 +1405,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103) |
+| `read_method` | One method's source as it runs now, with its `version` (`class`, `selector`, optional `side`). Runs no code, so `read` access is enough |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103). With `base_version`, the version `read_method` or the last save answered, the save is refused when somebody has changed the method since, and a whole method is taken as it is: a comment left out is deleted. Without it the save replaces whatever runs and says so (BT-7274) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |
@@ -1420,11 +1424,13 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `get_traces` | Retrieve trace events with optional filters (actor, selector, class, outcome, duration) |
 | `export_traces` | Export trace events to a JSON file |
 | `actor_stats` | Get aggregate per-class (and, while tracing, per-actor), per-method statistics (call counts, durations, error rates). Says so when stats are off instead of answering an empty map |
-| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it |
-| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures |
+| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it. Runs no code, so `read` access is enough |
+| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures. Runs no code, so `read` access is enough |
 | `diagnostic_summary` | Aggregated diagnostic counts by category/severity plus type-coverage stats (offline) |
 
-All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](beamtalk-language-features.md#actor-observability-and-tracing-adr-0069)). The live-edit save tools (`save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](beamtalk-language-features.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
+Every read-only tool works on a server started with `--access read` (BT-7274); `supervision_tree` with `scope: "system"`, which shows every process on the node, needs `change`. `evaluate`, and `remove_method` with `if_absent`, run code.
+
+All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](beamtalk-language-features.md#actor-observability-and-tracing-adr-0069)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](beamtalk-language-features.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
 
 ## VS Code Extension
 
@@ -1444,9 +1450,28 @@ The extension connects to the same workspace as the REPL and MCP server. Changes
 The [LiveView IDE](https://github.com/jamesc/beamtalk/tree/main/editors/liveview/) is a Phoenix LiveView client that connects to the workspace over **Erlang distribution** (the Attach topology), bypassing the WebSocket JSON protocol entirely. It consumes native `op_result()` terms end-to-end via `beamtalk_repl_ops:dispatch/4`.
 
 ```bash
-just web-setup    # mix deps.get (then run `mix assets.setup` once in editors/liveview)
-just web <name>   # Start the LiveView IDE, connecting to workspace <name>
+beamtalk ide      # in your project's folder
 ```
+
+`beamtalk ide` starts the project's workspace, or uses the running one, starts the IDE for it on this machine only, and opens the browser at `/next` once the page answers. It also prints the address. Ctrl+C stops the IDE; the workspace goes on. If the IDE for that workspace runs already, its page is opened. If port 4000 is taken, the IDE takes a free one and says so.
+
+| Option | Meaning |
+|---|---|
+| `--port <PORT>` | Port of the page (default 4000; `0` always takes a free one) |
+| `--no-browser` | Print the address, but don't open the browser |
+| `--workspace <WORKSPACE>` | Open the IDE on this workspace (name or id) instead of the current project's |
+| `--ide-dir <DIR>` | Use the built IDE in this folder; the variable `BEAMTALK_IDE_DIR` does the same |
+| `--download` | Download the IDE without asking, if there is none yet |
+
+The IDE comes from the first of these places that has one:
+
+1. the folder you name with `--ide-dir` or `BEAMTALK_IDE_DIR`;
+2. `dist-liveview` in Beamtalk's source tree, if you run `beamtalk` from there. `just dist-liveview` builds it; the command says when it is older than its sources;
+3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
+
+If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
+
+`beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 
 **Current capabilities (Cockpit UI):**
 
@@ -1467,7 +1492,7 @@ just web <name>   # Start the LiveView IDE, connecting to workspace <name>
 - **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error
 - **Hot-reload coherence** — a method saved in one tab is immediately visible to evals in all tabs (inherent to the shared workspace node in the Attach topology)
 
-**Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). Three installation paths:
+**Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). `beamtalk ide` gets it for you; the other paths:
 
 - **From source** (contributors): `just web-setup && just web <name>` — requires Elixir ≥ 1.17 on a supported OTP (28–29; see `.tool-versions`)
 - **Release archive**: self-contained, ERTS-embedded `beamtalk-ide-<version>-<platform>.tar.gz` for `linux-x86_64`, `macos-arm64`, `macos-x86_64` — extract and run `bin/server <workspace-id>` (resolves node + cookie from `~/.beamtalk/workspaces/`) or `bin/bt_attach start` with explicit env

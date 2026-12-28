@@ -371,6 +371,17 @@ examples() ->
                     }
                 ]
             }}},
+        {<<"packages">>, <<"packages">>,
+            {value, #{
+                <<"packages">> => [
+                    #{
+                        <<"name">> => <<"stdlib">>,
+                        <<"version">> => <<"0.4.0">>,
+                        <<"class_count">> => 120,
+                        <<"dependencies">> => []
+                    }
+                ]
+            }}},
         {<<"reload-file">>, <<"reload-file">>,
             {value, #{<<"classes">> => [<<"Counter">>, <<"Greeter">>]}}},
         %% BT-5204: workspace state. Each `{value, Map}` is the wire projection
@@ -409,6 +420,7 @@ examples() ->
                         <<"active">> => true,
                         <<"shadowed">> => false,
                         <<"clean">> => false,
+                        <<"holdsAutoflush">> => false,
                         <<"diff">> => <<"-  increment => 1\n+  increment => 2\n">>,
                         <<"oldClass">> => null,
                         <<"oldSelector">> => null,
