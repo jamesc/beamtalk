@@ -184,9 +184,12 @@ impl Interfaces {
     /// code should be what it would be with each file compiled at its turn: it relies on the
     /// classes that are loaded by then. The runtime compares that itself when it loads the module,
     /// so a file that fails to load after all makes calls slower, not wrong.
-    pub(crate) fn arrive_before(&self, path: &str, image: &mut Image<'_>) {
+    ///
+    /// Answers whether the file is one of the load. If not, the image is as it was.
+    #[must_use]
+    pub(crate) fn arrive_before(&self, path: &str, image: &mut Image<'_>) -> bool {
         let Some(place) = self.places.get(path) else {
-            return;
+            return false;
         };
         let arrived: HashMap<&str, &BatchClass> = self
             .classes
@@ -223,6 +226,7 @@ impl Interfaces {
             image.class_modules.insert(name, class.module_name.clone());
             image.classes.push(ClassInfo::clone(&class.info));
         }
+        true
     }
 }
 
@@ -619,7 +623,7 @@ mod tests {
                 ))
             })
             .collect();
-        batch(new).read_interfaces(&failed, &[]).arrive_before(
+        let known = batch(new).read_interfaces(&failed, &[]).arrive_before(
             path,
             &mut Image {
                 classes: &mut classes,
@@ -627,6 +631,7 @@ mod tests {
                 superclasses: &mut superclasses,
             },
         );
+        assert_eq!(known, new.iter().any(|(file, _)| *file == path));
         let mut names: Vec<_> = classes
             .iter()
             .map(|class| {
@@ -713,14 +718,14 @@ mod tests {
             let mut classes = vec![ClassInfo::clone(&image.classes[0].info)];
             let mut class_modules = HashMap::from([("A".to_string(), "bt@pkg@a".to_string())]);
             let mut superclasses = HashMap::new();
-            interfaces.arrive_before(
+            assert!(interfaces.arrive_before(
                 path,
                 &mut Image {
                     classes: &mut classes,
                     class_modules: &mut class_modules,
                     superclasses: &mut superclasses,
                 },
-            );
+            ));
             overlay(
                 &interfaces,
                 &parse(lex_with_eof("")).0,

@@ -92,10 +92,11 @@ compile(Path, Ask, #pool{aliases = Aliases} = Pool) ->
             Compiled = #{
                 source => Source, asked => asked(Options), aliases => Aliases, answer => Answer
             },
-            Pool1 = add(Path, Compiled, Pool),
             case Answer of
-                {error, _} = Error -> {Error, Pool1};
-                _ -> {ok, core_compile(Path, core_erlang(Answer), Pool1)}
+                %% Not kept: it can be one of the compiler and not of the file, such as when its
+                %% port ended. The load asks again.
+                {error, _} = Error -> {Error, Pool};
+                _ -> {ok, core_compile(Path, core_erlang(Answer), add(Path, Compiled, Pool))}
             end;
         {error, _} = Error ->
             {Error, Pool}

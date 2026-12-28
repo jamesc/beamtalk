@@ -39,7 +39,8 @@ sync_test_() ->
         fun two_files_need_no_process/1,
         fun a_killed_compile/1,
         fun a_killed_sync/1,
-        fun a_compiler_that_does_not_answer/1
+        fun a_compiler_that_does_not_answer/1,
+        fun a_compiler_that_forgets_the_load/1
     ],
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
@@ -178,7 +179,8 @@ a_file_that_does_not_compile(Ctx) ->
     },
     {[Error | _], Uses} = compared(fun() -> sync(Ctx, Broken) end),
     ?assertMatch({_, _}, binary:match(Error, <<"missing">>)),
-    ?assertEqual(#{"Base" => same, "User" => same, "Tool" => same, "Gone" => same}, Uses),
+    %% The error is that of the compile at its turn.
+    ?assertEqual(#{"User" => same, "Tool" => same, "Gone" => same}, Uses),
     ?assertEqual(107, eval(Ctx, "User all")).
 
 %% It compiled, so the files after it were compiled for its new version, which never arrives.
@@ -401,6 +403,27 @@ a_compiler_that_does_not_answer(Ctx) ->
     %% The files after it were compiled for a load without it.
     ?assertEqual([not_used], lists:usort(maps:values(Uses))),
     ?assertEqual(7, eval(Ctx, "User all")).
+
+%% The compiler port ended after the first file, and the new one knows nothing of the files. Without
+%% them it would make an actor of a value whose superclass is new.
+a_compiler_that_forgets_the_load(Ctx) ->
+    Compile = fun(Source, Options) ->
+        case maps:is_key(batch_ahead, Options) andalso put(asked, true) =:= true of
+            true -> ok = beamtalk_compiler:batch_interfaces(<<"another load">>, []);
+            false -> ok
+        end,
+        meck:passthrough([Source, Options])
+    end,
+    Files = #{
+        "Base" => "typed Value subclass: Base\n  field: a :: Integer = 1\n",
+        "Child" => "typed Base subclass: Child\n  field: b :: Integer = 2\n",
+        "Tool" => "typed Child subclass: Tool\n  sum -> Integer => self.a + self.b\n"
+    },
+    {_, Uses} = mocked(beamtalk_compiler, [{compile, Compile}], fun() ->
+        compared(fun() -> sync(Ctx, Files) end)
+    end),
+    ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]),
+    ?assertEqual(3, eval(Ctx, "Tool new sum")).
 
 %%% Support
 
