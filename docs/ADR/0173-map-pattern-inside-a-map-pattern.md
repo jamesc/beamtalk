@@ -1,7 +1,11 @@
 # ADR 0173: A Map Pattern Inside a Map Pattern
 
 ## Status
-Proposed (2026-12-28)
+Accepted (2026-12-28), BT-7309. Proposed the same day.
+
+The owner agreed to the four recommendations under "Open Questions": only maps
+as a value, `?` only at the top level, `:=` stays as it is, and the library gets
+a path reader. The path reader (BT-7323) comes first, then this ADR (BT-7324).
 
 A follow-up to [ADR 0155](0155-optional-keys-in-map-patterns.md), which named
 nested map patterns as a separate gap. Nothing is built yet.
@@ -477,6 +481,8 @@ None. Every program that compiles today means the same. (BT-7319 does change arm
 with `=> true`, `=> false` or `=> nil`; that is its own fix.)
 
 ## Open Questions for the Owner
+
+Answered on 2026-12-28, each as recommended; see Status.
 
 1. **Only maps as a value, or also lists, tuples and `Result ok:`?** Recommended:
    only maps, until real code needs more.
