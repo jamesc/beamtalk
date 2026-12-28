@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>Beamtalk</title>
+<link rel="stylesheet" href="look.css" />
+<style>
+  body { display: flex; flex-direction: column; }
+  header { flex: none; display: flex; gap: 8px; padding: 10px 12px; background: var(--side); border-bottom: 1px solid var(--line); }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; }
+  .none { padding: 44px 28px; display: grid; gap: 12px; }
+  .none h1 { font-size: 20px; font-weight: 600; }
+</style>
+<header>
+  <input class="field" id="find" placeholder="Find a project" aria-label="Find a project" />
+  <button class="btn">Open a folder… <kbd>⌘O</kbd></button>
+</header>
+<main>
+  <ul class="rows" id="rows"></ul>
+  <div class="none" id="none" hidden>
+    <h1>No projects yet</h1>
+    <p>Open the folder of a Beamtalk project. The app starts it and shows its code and its live objects.</p>
+    <div class="acts"><button class="btn go">Open a folder…</button><button class="btn">New project…</button></div>
+    <p class="mute">A program that you start with <code>beamtalk run .</code> appears here by itself.</p>
+  </div>
+</main>
+<script src="list.js"></script>
+<script>
+  if (state === "none") {
+    document.querySelector("header").hidden = true
+    document.querySelector("header").style.display = "none"
+    document.getElementById("rows").hidden = true
+    document.getElementById("none").hidden = false
+  } else {
+    if (state === "failed") picked = 1
+    keys(document.getElementById("find"), document.getElementById("rows"), () => {})
+  }
+</script>
+</html>

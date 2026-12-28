@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>beamtalk-factory — Beamtalk</title>
+<link rel="stylesheet" href="look.css" />
+<style>
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  .bar { flex: none; min-height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px; background: var(--side); border-bottom: 1px solid var(--line); }
+  .now { font-weight: 600; min-height: 28px; padding: 0 8px; border-radius: 7px; }
+  .now.on, .now:hover { background: var(--pick); }
+  .tab { min-height: 28px; padding: 0 10px; border-radius: 7px; color: var(--mute); }
+  .tab.on { background: var(--pick); color: var(--ink); font-weight: 600; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 230px 1fr 320px; }
+  .list, .work { background: var(--side); padding: 12px; color: var(--mute); }
+  .list { border-right: 1px solid var(--line); } .work { border-left: 1px solid var(--line); }
+  .list p { padding: 3px 8px; } .list .sel { color: var(--ink); font-weight: 600; background: var(--pick); border-radius: 7px; }
+  .page { padding: 14px 22px; } .page h1 { font-size: 26px; font-weight: 600; }
+  .panel { position: absolute; top: 38px; left: 12px; width: 500px; max-height: 470px; display: flex; flex-direction: column; background: var(--lift); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px var(--shade); }
+  .panel .top { padding: 10px 10px 4px; } .panel ul { padding: 0 8px 8px; overflow-y: auto; }
+  .panel .foot { border-top: 1px solid var(--line); padding: 8px 18px; display: flex; gap: 16px; }
+  .whole { flex: 1; display: grid; place-content: center; }
+  .whole > div { width: 460px; display: grid; gap: 12px; }
+  .whole h1 { font-size: 22px; font-weight: 600; }
+</style>
+<div class="bar">
+  <button class="now" id="now">beamtalk-factory ▾</button>
+  <span id="tabs"><button class="tab on">Code</button><button class="tab">Inspector</button><button class="tab">Changes</button></span>
+</div>
+<div class="body" id="ide">
+  <div class="list"><p>Recent</p><p class="sel">FactoryLine</p><p>This project</p><p>FactoryLine</p><p>Order</p><p>Station</p><p>StationSup</p></div>
+  <div class="page"><p class="mute">Object / Actor /</p><h1>FactoryLine</h1><p>Moves an order from station to station.</p></div>
+  <div class="work">Workspace</div>
+</div>
+<div class="whole" id="whole" hidden><div></div></div>
+<div class="panel" id="panel" hidden>
+  <div class="top"><input class="field" id="find" placeholder="Go to a project" aria-label="Go to a project" /></div>
+  <ul class="rows" id="rows"></ul>
+  <div class="foot"><button class="link">Open a folder… <kbd>⌘O</kbd></button><button class="link">New project…</button></div>
+</div>
+<script src="list.js"></script>
+<script>
+  const by = (id) => document.getElementById(id)
+  const page = (html) => {
+    by("ide").style.display = "none"
+    by("tabs").hidden = true
+    by("whole").hidden = false
+    by("whole").firstElementChild.innerHTML = html
+  }
+  if (state === "none") {
+    by("now").textContent = "No project ▾"
+    page(`<h1>No projects yet</h1><p>Open the folder of a Beamtalk project. The app starts it and shows its code and its live objects.</p>
+      <div class="acts"><button class="btn go">Open a folder…</button><button class="btn">New project…</button></div>
+      <p class="mute">A program that you start with <code>beamtalk run .</code> appears by itself.</p>`)
+  } else if (state === "failed") {
+    by("now").textContent = "counterapp ▾"
+    page(`<h1>counterapp did not open</h1><p class="bad">It runs Beamtalk 0.11.0, this app needs 0.12.0.</p>
+      <div class="acts"><button class="btn go">Open in the browser</button><button class="btn">Stop and start again</button><button class="link">Show the log</button></div>
+      <p class="mute">Another project: click its name at the top left, or press <kbd>⌘P</kbd>.</p>`)
+  } else if (state !== "closed") {
+    by("now").classList.add("on")
+    by("panel").hidden = false
+    keys(by("find"), by("rows"), () => {})
+  }
+  by("now").onclick = () => { by("panel").hidden = !by("panel").hidden; if (!by("panel").hidden) keys(by("find"), by("rows"), () => {}) }
+</script>
+</html>
