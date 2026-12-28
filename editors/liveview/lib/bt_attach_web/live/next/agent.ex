@@ -100,7 +100,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       socket |> assign(:agent_error, nil) |> handle(event, params)
     else
       Rbac.audit(user, :agent, role, :deny)
-      socket
+      if event == "ask", do: not_asked(socket), else: socket
     end
   end
 

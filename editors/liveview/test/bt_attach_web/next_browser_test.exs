@@ -322,7 +322,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
       |> is_asked("6 * 7")
-      # An empty one is answered, too, and the next one is sent.
+      # An empty box sends nothing, and holds nothing up.
       |> press("#agent-in", "Enter")
       |> type("#agent-in", "one")
       |> evaluate("""
@@ -347,6 +347,17 @@ defmodule BtAttachWeb.NextBrowserTest do
         end
       )
       |> evaluate("document.getElementById('agent-in').value", fn left -> assert left == "" end)
+      # Without a connection nothing is sent, and afterwards it can be sent again.
+      |> type("#agent-in", "four")
+      |> evaluate("""
+      new Promise((resolve) => liveSocket.disconnect(resolve)).then(() =>
+        document.getElementById("agent-in").form.requestSubmit())
+      """)
+      |> refute_has(".phx-connected .work-bar")
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected .work-bar .seg")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".next-up li", count: 4)
       |> click("#agent-stop")
     end
 

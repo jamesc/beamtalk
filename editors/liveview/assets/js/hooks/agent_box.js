@@ -25,11 +25,12 @@ export const AgentBox = {
     this.sent = null
     this.again = false
     this.el.form.addEventListener("submit", (event) => {
-      if (this.sent === null) {
+      const empty = this.el.value.trim() === ""
+      if (this.sent === null && !empty) {
         this.sent = this.el.value
         return
       }
-      this.again = true
+      if (!empty) this.again = true
       event.preventDefault()
       event.stopPropagation()
     })
@@ -53,6 +54,10 @@ export const AgentBox = {
   },
   // No answer comes any more. What was sent is still in the box, to look at.
   disconnected() {
+    this.forget()
+  },
+  // What was sent in between went nowhere.
+  reconnected() {
     this.forget()
   },
   forget() {
