@@ -17,6 +17,13 @@ use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::{Diagnostic, Parser};
 
+/// Whether `name` is `nil`, `true` or `false`. The lexer answers a plain
+/// identifier for them, but a pattern that bound one as a variable would match
+/// any value (BT-2883, BT-7319).
+pub(super) fn is_value_word(name: &str) -> bool {
+    matches!(name, "nil" | "true" | "false")
+}
+
 impl Parser {
     /// Parses a pattern for match arms.
     ///
@@ -87,7 +94,8 @@ impl Parser {
 
     /// A bare `true`/`false`, which would otherwise bind a variable of that
     /// name and match anything. Rejected with the diagnostic `message` builds
-    /// from the word; a trailing `:: ClassName` is consumed with it.
+    /// from the word; a trailing `:: ClassName` is consumed with it. In a `:=`
+    /// target the message is [`Self::value_word_in_destructure`] instead.
     fn parse_bare_boolean_pattern(&mut self, message: impl FnOnce(&str) -> String) -> Pattern {
         let TokenKind::Identifier(name) = self.current_kind().clone() else {
             unreachable!()
@@ -98,8 +106,11 @@ impl Parser {
             let tail_span = self.consume_type_pattern_tail();
             bad_span = bad_span.merge(tail_span.unwrap_or(double_colon_span));
         }
-        self.diagnostics
-            .push(Diagnostic::error(message(&name), bad_span));
+        self.diagnostics.push(if self.in_destructure_target {
+            Self::value_word_in_destructure(&name, bad_span)
+        } else {
+            Diagnostic::error(message(&name), bad_span)
+        });
         Pattern::Wildcard(bad_span)
     }
 
@@ -659,11 +670,15 @@ impl Parser {
 
     /// Parses the value in a map pattern pair.
     ///
-    /// Accepts a variable identifier, `_` wildcard, or a literal (for equality matching).
+    /// Accepts a variable identifier, `_` wildcard, or a literal or `nil` (for
+    /// equality matching).
     fn parse_map_pattern_value(&mut self) -> Pattern {
         let value_span = self.current_token().span();
         match self.current_kind() {
             TokenKind::Identifier(name) if name.as_str() == "_" => self.parse_discard_pattern(),
+            // The same rule as for a whole arm: `nil` is a test, a bare
+            // `true` / `false` an error (BT-7319).
+            TokenKind::Identifier(name) if is_value_word(name) => self.parse_pattern(),
             TokenKind::Identifier(_) => self.parse_binding_pattern(),
             TokenKind::String(_)
             | TokenKind::Integer(_)
@@ -687,6 +702,80 @@ impl Parser {
                 Pattern::Wildcard(value_span)
             }
         }
+    }
+
+    /// Parses the target of a destructuring assignment with `parse`, and
+    /// reports what a pattern allows in a `match:` arm but not here.
+    pub(super) fn parse_destructure_target(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Pattern,
+    ) -> Pattern {
+        let enclosing = std::mem::replace(&mut self.in_destructure_target, true);
+        let pattern = parse(self);
+        self.in_destructure_target = enclosing;
+        self.reject_nested_optional_keys(&pattern);
+        self.reject_value_words_in_destructure(&pattern);
+        pattern
+    }
+
+    /// Reports `nil`, `true` or `false` as an element, map value or rest name
+    /// of a destructuring target (BT-7319), whether it was parsed as
+    /// [`Pattern::Nil`] or converted from a literal's elements to a variable.
+    ///
+    /// A list pattern (`#(h | t) := xs`) is lowered as a `match:` arm is, so
+    /// `nil` is a test in it and stays legal.
+    pub(super) fn reject_value_words_in_destructure(&mut self, pattern: &Pattern) {
+        match pattern {
+            Pattern::Nil(span) => {
+                self.diagnostics
+                    .push(Self::value_word_in_destructure("nil", *span));
+            }
+            Pattern::Variable(id) if is_value_word(&id.name) => {
+                self.diagnostics
+                    .push(Self::value_word_in_destructure(&id.name, id.span));
+            }
+            Pattern::Tuple { elements, .. } => {
+                for element in elements {
+                    self.reject_value_words_in_destructure(element);
+                }
+            }
+            Pattern::Array { elements, rest, .. } => {
+                for element in elements.iter().chain(rest.as_deref()) {
+                    self.reject_value_words_in_destructure(element);
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                for pair in pairs {
+                    // `check_optional_map_value` has reported `?k => nil`.
+                    if !(pair.is_optional() && matches!(pair.value, Pattern::Nil(_))) {
+                        self.reject_value_words_in_destructure(&pair.value);
+                    }
+                }
+            }
+            Pattern::List { .. }
+            | Pattern::Constructor { .. }
+            | Pattern::Binary { .. }
+            | Pattern::Type { .. }
+            | Pattern::Wildcard(_)
+            | Pattern::Literal(..)
+            | Pattern::Variable(_) => {}
+        }
+    }
+
+    /// The diagnostic for `nil`, `true` or `false` in a destructuring target.
+    fn value_word_in_destructure(name: &str, span: Span) -> Diagnostic {
+        let arm = match name {
+            "true" => "_ :: True",
+            "false" => "_ :: False",
+            _ => "nil",
+        };
+        Diagnostic::error(
+            format!("'{name}' cannot be a variable in a destructuring assignment"),
+            span,
+        )
+        .with_hint(format!(
+            "to test for {name}, bind a variable and compare it, or use a `match:` arm with `{arm}` there"
+        ))
     }
 
     /// Reports an optional map key (ADR 0155) anywhere below the top of a
@@ -776,10 +865,16 @@ impl Parser {
                 }
                 self.advance(); // consume '=>'
 
+                let diagnostics_before = self.diagnostics.len();
                 let value = self.parse_map_pattern_value();
+                let value_is_valid = self.diagnostics.len() == diagnostics_before;
                 let default = self.parse_map_pattern_default();
                 if let Some(question) = optional {
-                    self.check_optional_map_value(&value, default.as_ref(), question);
+                    // A rejected value is recovered as `_`, which this check
+                    // would report a second time.
+                    if value_is_valid {
+                        self.check_optional_map_value(&value, default.as_ref(), question);
+                    }
                 } else if let Some((_, default_span)) = &default {
                     self.diagnostics.push(
                         Diagnostic::error("only an optional key can have a default", *default_span)
