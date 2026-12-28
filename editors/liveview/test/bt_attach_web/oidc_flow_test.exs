@@ -168,6 +168,9 @@ defmodule BtAttachWeb.OidcFlowTest do
              "/next/code/Collection/instance/inject%3Ainto%3A?a=1&amp;b=%22%3E"},
             {"/next?a[][b]=1&a[][c]=/%09x\\",
              "/next?a%5B%5D%5Bb%5D=1&amp;a%5B%5D%5Bc%5D=%2F%09x%5C"},
+            # Nothing in it ends the attribute or the tag it is written into.
+            {~s(/next?q="><script>alert\('1'\)</script>),
+             "/next?q=%22%3E%3Cscript%3Ealert%28%271%27%29%3C%2Fscript%3E"},
             # No other host, and no cookie that a browser would drop.
             {"//next", "/"},
             {"/next?q=" <> String.duplicate("x", 3000), "/"}
