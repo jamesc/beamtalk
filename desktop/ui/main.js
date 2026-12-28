@@ -102,6 +102,8 @@ function show(view, before) {
   if (empty !== wasEmpty) (empty ? byId("folder-first") : field).focus();
   wasEmpty = empty;
   draw();
+  const { wanted } = view;
+  if (wanted) run(wanted, "opening", () => open(wanted));
 }
 
 // Do something with the project `id`, one thing at a time; `what` it is stands
@@ -197,6 +199,9 @@ document.addEventListener("keydown", (event) => {
 
 // The menu's *Open a Folder…*, on macOS.
 listen("open-a-folder", chooseFolder);
+
+// `beamtalk ide --app`, while the app runs: the list says which project.
+listen("open-the-wanted", refresh);
 
 listen("attach-progress", ({ payload }) => {
   if (!busy.has(payload.workspace_id)) return;

@@ -377,6 +377,16 @@ pub fn remember(
     }
 }
 
+/// Note the workspace that `args` ask to open: `--workspace <id>`, which
+/// `beamtalk ide --app` starts the app with. The list opens it, as if clicked.
+pub fn wanted_by(state: &AppState, args: &[String]) {
+    let mut args = args.iter().skip_while(|arg| *arg != "--workspace");
+    if let Some(id) = args.nth(1) {
+        tracing::info!(workspace_id = %id, "asked to open a workspace");
+        *locked(&state.wanted) = Some(id.clone());
+    }
+}
+
 /// The menu's *Open a Folder…*: the list asks, so that it shows what comes of it.
 pub fn ask_for_folder(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("picker") {
@@ -433,6 +443,20 @@ mod tests {
         assert_eq!(version_in(&state, &shop).as_deref(), Some("0.11.0"));
         shop.version = Some("0.12.0".to_string());
         assert_eq!(version_in(&state, &shop).as_deref(), Some("0.12.0"));
+    }
+
+    #[test]
+    fn the_app_is_asked_for_a_workspace_by_its_arguments() {
+        let state = AppState::new(Launcher::Named(PathBuf::new()));
+        let asked = |args: &[&str]| {
+            let args: Vec<_> = args.iter().map(ToString::to_string).collect();
+            wanted_by(&state, &args);
+            locked(&state.wanted).take()
+        };
+        assert_eq!(asked(&["beamtalk-desktop"]), None);
+        assert_eq!(asked(&["beamtalk-desktop", "--workspace"]), None);
+        let id = asked(&["beamtalk-desktop", "--workspace", "3440f4509825"]);
+        assert_eq!(id.as_deref(), Some("3440f4509825"));
     }
 
     #[test]

@@ -66,6 +66,8 @@ pub mod oidc_guard;
 pub mod port;
 /// When projects were last open, and which ones the list leaves out.
 pub mod projects;
+/// What a release publishes, fetched and checked.
+pub mod published;
 /// Two-stage readiness probe (HTTP up, then `/readiness`).
 pub mod readiness;
 /// Orphan reaping: PID-file sweep hardened against PID reuse.

@@ -11,6 +11,8 @@
 //!
 //! **DDD Context:** CLI
 
+mod app;
+
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +26,7 @@ use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::ide_release::same_build;
 use beamtalk_desktop_broker::ide_source::{self, Archive, IDE_DIR_VAR, Ide};
+use beamtalk_desktop_broker::published;
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
 };
@@ -70,9 +73,15 @@ pub struct IdeArgs {
     #[arg(long, value_name = "DIR")]
     ide_dir: Option<PathBuf>,
 
-    /// Download the IDE for this version without asking, if there is none yet
+    /// Download the IDE for this version without asking, if there is none yet;
+    /// with `--app`, the app
     #[arg(long)]
     download: bool,
+
+    /// Open the project in the desktop app instead of the browser. On macOS this
+    /// also installs the app into `~/Applications`, and updates it
+    #[arg(long, conflicts_with_all = ["port", "no_browser", "ide_dir"])]
+    app: bool,
 }
 
 /// Run `beamtalk ide` until it is interrupted.
@@ -91,6 +100,24 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         ));
     }
     let target = resolve_target(paths, args.workspace.as_deref())?;
+    let start_workspace = || {
+        start_project_workspace(
+            env,
+            paths,
+            &target.project_root,
+            target.name.as_deref(),
+            OutputFormat::Text,
+            None,
+        )
+    };
+    if args.app {
+        // Before the workspace: without the app nothing gets started.
+        let app = app::ready(env, paths, beamtalk_version(), args.download)?;
+        start_workspace()?;
+        app::open(&app, &target.workspace_id)?;
+        outln!("Opened the project in the Beamtalk app.");
+        return Ok(());
+    }
     let running_dir = ide_source::ide_home(paths.root()?).join("running");
     std::fs::create_dir_all(&running_dir).into_diagnostic()?;
     // Held until this IDE answers, so that two calls at once start one IDE.
@@ -104,16 +131,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         tracing::warn!(error = %e, "could not clean up after an earlier `beamtalk ide`");
     }
 
-    let start_workspace = || {
-        start_project_workspace(
-            env,
-            paths,
-            &target.project_root,
-            target.name.as_deref(),
-            OutputFormat::Text,
-            None,
-        )
-    };
     if let Some(front) = running_ide(&running_dir, &target.workspace_id)? {
         // The workspace may have been stopped since; the IDE connects again.
         start_workspace()?;
@@ -181,7 +198,7 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
     )? {
         return Ok(ide);
     }
-    let archive = Archive::published_for(version, &ide_source::platform(), source_tree.as_deref())?;
+    let archive = Archive::published_for(version, &published::platform(), source_tree.as_deref())?;
     if !args.download {
         let url = archive.url();
         if !is_interactive() {
@@ -195,7 +212,7 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
         }
     }
     outln!("Downloading the IDE...");
-    archive.install(env, paths.root()?, version, ide_source::fetch, || {
+    archive.install(env, paths.root()?, version, published::fetch, || {
         errln!("Waiting for another program that downloads the IDE...");
     })
 }
@@ -523,6 +540,7 @@ mod tests {
             no_browser: true,
             ide_dir: ide_dir.map(PathBuf::from),
             download: false,
+            app: false,
         };
         let unset = Env::default();
         assert!(unused_options(&unset, &args(None, None), 5000).is_empty());

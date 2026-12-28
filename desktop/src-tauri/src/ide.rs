@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use beamtalk_desktop_broker::ide_release::launcher_version;
 use beamtalk_desktop_broker::ide_source::{self, Archive, Choice, Ide};
-use beamtalk_desktop_broker::{cli_ops, discovery};
+use beamtalk_desktop_broker::{cli_ops, discovery, published};
 use beamtalk_process::erl::Env;
 use tauri::AppHandle;
 use tauri_plugin_dialog::MessageDialogKind;
@@ -100,7 +100,7 @@ pub fn ready_for_browser(app: &AppHandle, state: &AppState, id: &str) -> Result<
         return Ok(true);
     }
     // What isn't published `beamtalk ide` says itself, and what to do then.
-    match Archive::published_for(&version, &ide_source::platform(), tree.as_deref()) {
+    match Archive::published_for(&version, &published::platform(), tree.as_deref()) {
         Ok(archive) => {
             let title = "Download the IDE?";
             Ok(offer(app, id, title, "Cancel", &archive, &version)?.is_some())
@@ -129,7 +129,7 @@ pub fn seen(state: &AppState, runs: &str) -> VersionView {
 fn choice(state: &AppState, bundled: &Path, version: &str) -> Choice {
     beamtalk_workspace::beamtalk_root_dir().map_or(Choice::None, |root| {
         let tree = source_tree(state);
-        let platform = ide_source::platform();
+        let platform = published::platform();
         ide_source::choose(&root, tree.as_deref(), bundled, version, &platform)
     })
 }
@@ -171,7 +171,7 @@ fn offer(
             &Env::from_process(),
             &root,
             version,
-            ide_source::fetch,
+            published::fetch,
             || tracing::info!("waiting for another download of an IDE"),
         )
         .map(Some)

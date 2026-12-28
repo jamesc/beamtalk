@@ -159,6 +159,8 @@ pub struct PickerView {
     pub workspaces: Vec<WorkspaceView>,
     /// What to tell about programs that were not found.
     pub missing: Option<String>,
+    /// The id of a project to open now, told once.
+    pub wanted: Option<String>,
 }
 
 /// The sentence about programs that are not on `path`. The coding agent is not
