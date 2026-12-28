@@ -109,6 +109,9 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert says.("Invalid API key") =~ "sign in"
     assert says.("You've hit your session limit · resets 3pm") =~ ~r/limit is used up.*resets 3pm/
 
+    assert says.("Claude AI usage limit reached") =~ "limit is used up"
+    assert says.("Prompt exceeds the context limit") =~ "ended with an error: Prompt"
+
     assert says.("Internal server error") ==
              "Claude Code ended with an error: Internal server error"
 
@@ -153,6 +156,14 @@ defmodule BtAttach.Agent.ClaudeTest do
            %{"class" => "Account", "selector" => "open", "side" => "class"}, "remove method",
            "Account>>open"},
           {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
+          # Neither reads a class: the line says what is done.
+          {"mcp__beamtalk__evaluate",
+           %{"code" => "File delete", "class" => "Account", "selector" => "open"}, "evaluate",
+           "File delete"},
+          {"mcp__beamtalk__load_file", %{"path" => "x.bt", "class" => "Account"}, "load file",
+           "x.bt"},
+          {"mcp__beamtalk__test", %{"class" => "ATest", "file" => "b.bt"}, "test", "ATest, b.bt"},
+          {"mcp__beamtalk__new_tool", %{"class" => "Account"}, "new tool", ""},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
           {"Glob", nil, "glob", ""}
         ] do

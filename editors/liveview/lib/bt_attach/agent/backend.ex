@@ -11,6 +11,8 @@ defmodule BtAttach.Agent.Backend do
   converted here, and everything that comes out is converted back.
   """
 
+  require Logger
+
   # Modules of the installed Beamtalk, on the code path only once it is started.
   @compile {:no_warn_undefined, [:beamtalk_class_dispatch, :beamtalk_message_dispatch]}
 
@@ -59,7 +61,10 @@ defmodule BtAttach.Agent.Backend do
     end
   end
 
-  @doc "Answer a permission question. One that is no longer open is not worth a word."
+  @doc """
+  Answer a permission question. An answer that comes too late is no failure of its own: the
+  question is no longer open, or the program ended, which `step/1` reports.
+  """
   @spec answer(t(), String.t(), :allow | {:deny, String.t()}) :: :ok
   def answer(backend, id, :allow), do: say(backend, :"allowPermission:", [id])
   def answer(backend, id, {:deny, why}), do: say(backend, :"denyPermission:message:", [id, why])
@@ -68,6 +73,7 @@ defmodule BtAttach.Agent.Backend do
     case result(patiently(backend, 15_000, selector, Enum.map(arguments, &to_beamtalk/1))) do
       :ok -> :ok
       {:error, %{kind: "unknown_request"}} -> :ok
+      {:error, %{kind: kind}} -> Logger.warning("The agent did not get an answer: #{kind}")
     end
   end
 
