@@ -80,7 +80,7 @@ defmodule BtAttach.Agent.ConversationTest do
                CLAUDE_CODE_DISABLE_AUTO_MEMORY) ==
              []
 
-    assert File.regular?(Path.join(cwd, "beamtalk.toml"))
+    assert {:ok, %{project: ^cwd}} = BtAttach.Agent.Target.find()
 
     assert %{entries: entries} = answer(server, "again")
     assert length(entries) == 4
