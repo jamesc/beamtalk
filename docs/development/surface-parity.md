@@ -243,7 +243,7 @@ IDE page the "LiveView IDE" section above already covers (ADR 0097 Decision:
 wire protocol"). Every row's LiveView-IDE column applies unchanged to a
 workspace window opened this way. What the desktop app adds sits entirely
 outside the op vocabulary this table tracks: a **picker** UI (discovery,
-attach/detach, first-run empty state) that talks to the local filesystem and
+attach/detach, first-run empty state, a note on a version that differs) that talks to the local filesystem and
 spawns/kills OS processes, never the REPL-op wire protocol — see
 [`docs/deployment/desktop-attach-client.md`](../deployment/desktop-attach-client.md)
 for that surface. `check-surface-drift` has nothing to enforce here because

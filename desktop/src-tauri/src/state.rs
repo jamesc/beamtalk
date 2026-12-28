@@ -3,13 +3,16 @@
 
 //! Tauri-managed application state (ADR 0097, BT-2986).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use beamtalk_desktop_broker::search_path;
 use beamtalk_desktop_broker::spawn::SpawnedFront;
 use beamtalk_desktop_shell::attach::AttachManager;
+use beamtalk_process::erl::Env;
 
 /// Shared state behind `app.manage(...)`.
 pub struct AppState {
@@ -37,6 +40,13 @@ pub struct AppState {
     /// `bin/server` on Unix, `bin\bt_attach.bat` on Windows (BT-2988).
     /// Resolved once at startup (see `crate::launcher`).
     pub launcher: PathBuf,
+    /// What to tell in the list about a workspace whose version is not that
+    /// of the app's IDE, by workspace id. Known once it was attached to.
+    pub notes: Mutex<HashMap<String, String>>,
+    /// The windows a person is being asked about ([`crate::commands::QUIT`] for the
+    /// app), so that a second click doesn't ask again.
+    pub closing: Mutex<HashSet<String>>,
+    search_path: OnceLock<OsString>,
 }
 
 impl AppState {
@@ -47,7 +57,22 @@ impl AppState {
             children: Mutex::new(HashMap::new()),
             stops_in_flight: StopsInFlight::default(),
             launcher,
+            notes: Mutex::default(),
+            closing: Mutex::default(),
+            search_path: OnceLock::new(),
         }
+    }
+
+    /// The `PATH` for the person's programs. The first call finds it out, which
+    /// can take seconds; others wait for it.
+    pub fn search_path(&self) -> &OsStr {
+        self.search_path
+            .get_or_init(|| search_path::resolve(&Env::from_process(), dirs::home_dir().as_deref()))
+    }
+
+    /// [`Self::search_path`] if it is known already.
+    pub fn known_search_path(&self) -> Option<&OsStr> {
+        self.search_path.get().map(OsString::as_os_str)
     }
 }
 

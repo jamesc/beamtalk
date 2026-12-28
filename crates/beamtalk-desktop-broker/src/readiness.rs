@@ -387,6 +387,24 @@ struct ErrBody {
     reason: String,
 }
 
+/// What the front adds to either body of `/readiness`.
+#[derive(Debug, Deserialize)]
+struct AgentBody {
+    #[serde(default)]
+    agent_working: bool,
+}
+
+/// Whether the coding agent in the front on `port` is in the middle of a turn,
+/// which would end with the front. `false` if the front doesn't say so within
+/// a moment: a front that hangs must not keep its window open.
+#[must_use]
+pub fn agent_working(port: u16) -> bool {
+    http_get("127.0.0.1", port, "/readiness", Duration::from_secs(1))
+        .ok()
+        .and_then(|(_, body)| serde_json::from_str::<AgentBody>(&body).ok())
+        .is_some_and(|body| body.agent_working)
+}
+
 /// Timeouts for the two probe stages — deliberately **separate**, not one
 /// shared duration, because the stages have very different latency profiles.
 ///
@@ -517,6 +535,31 @@ mod tests {
     }
 
     // ── pure state machine ──────────────────────────────────────────────
+
+    /// A front that answers one request with `status` and `body`.
+    fn front(status: &'static str, body: &'static str) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = write!(stream, "HTTP/1.1 {status}\r\n\r\n{body}");
+        });
+        port
+    }
+
+    #[test]
+    fn a_front_says_whether_its_agent_works() {
+        let working = r#"{"status":"error","reason":"dead_workspace","agent_working":true}"#;
+        assert!(agent_working(front("503 Service Unavailable", working)));
+        assert!(!agent_working(front(
+            "200 OK",
+            r#"{"agent_working":false}"#
+        )));
+        // An IDE from before it said so, and one that is gone.
+        assert!(!agent_working(front("200 OK", r#"{"status":"ok"}"#)));
+        assert!(!agent_working(closed_port()));
+    }
 
     #[test]
     fn spawning_to_waiting_http_on_http_down() {

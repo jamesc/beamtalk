@@ -86,6 +86,14 @@ defmodule BtAttach.Agent.Conversation do
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
 
+  @doc "Whether the agent is in the middle of a turn; `false` where there is no agent."
+  @spec working?(GenServer.server()) :: boolean()
+  def working?(server \\ __MODULE__) do
+    GenServer.call(server, :working?, 1_000)
+  catch
+    :exit, _ -> false
+  end
+
   def subscribe, do: Phoenix.PubSub.subscribe(BtAttach.PubSub, @topic)
 
   @impl true
@@ -98,6 +106,8 @@ defmodule BtAttach.Agent.Conversation do
 
   @impl true
   def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
+
+  def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
   def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
 

@@ -16,7 +16,7 @@ desktop/
   src-tauri/          Rust backend (NOT a Cargo workspace member — see below)
     src/
       main.rs          App setup: single-instance plugin, orphan-sweep, state,
-                         OS-level-quit (Cmd-Q/SIGTERM) detach-all cleanup, and
+                         detach-all cleanup when the system quits the app, and
                          (BT-3252) the picker window's own `CloseRequested`
                          handler — see "Closing the picker" below
       commands.rs       Tauri commands: list_workspaces, attach, detach,
@@ -27,8 +27,12 @@ desktop/
                            "Close Window" item for a plain ⇧⌘W one, freeing
                            ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
                            binding can close the focused editor tab instead;
-                           at `/next`, which has no tabs, ⌘W closes the window
-      state.rs          AppState: AttachManager + spawned Child handles
+                           at `/next`, which has no tabs, ⌘W closes the window;
+                           ⌘Q is an own item too, so that it can ask first
+                           while an agent works
+      state.rs          AppState: AttachManager + spawned Child handles, and
+                         the PATH for the person's programs, which the broker's
+                         `search_path` gets from the login shell
       launcher.rs        Resolves the bundled bt_attach launcher path
                            (`bin/server` on Unix, `bin\bt_attach.bat` on
                            Windows — BT-2988)
