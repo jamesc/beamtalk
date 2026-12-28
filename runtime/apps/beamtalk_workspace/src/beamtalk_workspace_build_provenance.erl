@@ -94,7 +94,7 @@ project_stamp_path(AbsPath) ->
 
 -spec read_provenance_stamp(string()) -> {ok, map()} | {error, binary()}.
 read_provenance_stamp(StampPath) ->
-    case file:read_file(StampPath) of
+    case file:read_file(StampPath, [raw]) of
         {ok, Bin} ->
             try json:decode(Bin) of
                 Map when is_map(Map) -> {ok, Map};
@@ -188,7 +188,7 @@ collect_stale_dep_provenance(AbsPath) ->
 stale_dep_entry(DepsDir, Name) ->
     DepDir = filename:join(DepsDir, Name),
     StampPath = filename:join(DepDir, ".beamtalk-stamp.json"),
-    case filelib:is_dir(DepDir) andalso read_provenance_stamp(StampPath) of
+    case read_provenance_stamp(StampPath) of
         {ok, Stamp} ->
             case stamp_matches_current(Stamp) of
                 fresh -> false;
