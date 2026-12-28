@@ -104,8 +104,8 @@ If you delete the comment, the task doesn't write it again.
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#154](https://github.com/jamesc/beamtalk-factory/pull/154), with which the service writes to
-   Linear: an older one refuses this definition, or if it is running, goes on with the one it had. The machine
+   has to include [#177](https://github.com/jamesc/beamtalk-factory/pull/177), with which it knows the key `x-willow`
+   of this definition. **An older one says nothing and runs without all the checks**, or refuses the definition. The machine
    also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
@@ -131,9 +131,9 @@ If you delete the comment, the task doesn't write it again.
 
    The definition loads only if they let the service run `just check-tools`, `just build`, `just lint` and
    `just ci-changed` for the coder. In the example `just *` does. If you want to allow the coder less, keep an entry for
-   each of the four. A factory from
-   before there were such checks says nothing and leaves them out, also the one for the pull request, so
-   update it first.
+   each of the four. Once the service runs, `factory check` has a line such as `x-willow, 3 entry checks, 2 exit checks` below
+   the one for the definition. Without it the factory is too old, and leaves out the checks, also the one for the pull
+   request.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
@@ -169,11 +169,13 @@ If you delete the comment, the task doesn't write it again.
    export FACTORY_DATA=~/beamtalk-factory-data
    export FACTORY_MAX_RUNS=2
    beamtalk run .
+   factory check
    factory start "BT-1234"
    factory watch
    ```
 
-   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself.
+   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself. Start a task only once
+   `factory check` has the line with the checks (step 3) and names nothing as missing.
 
 `factory status` shows the questions and which command answers them. The dashboard has buttons for some
 answers. If the issue that triage calls a duplicate isn't one, say in words what is different. Before you agree to a push, look at
@@ -223,7 +225,8 @@ In this order, as a new definition can need a newer factory:
    build and goes on, with its tasks. Restart it instead (below) if `:sync` says so, or if you change a key, a variable or
    the permissions. The factory's README has
    [the other cases](https://github.com/jamesc/beamtalk-factory#running) under "When a new build needs a restart".
-2. **The definition:** `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
+2. **The definition.** If the one you have still says `x-beamtalk`, first do the check described below. Then
+   `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
    ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
 3. **Your permissions.** They don't change with the definition. See what differs, and take over what changed in the example, also
    lines that are gone:
@@ -233,6 +236,10 @@ In this order, as a new definition can need a newer factory:
    ```
 
    The service reads that file only when it starts, so restart it if you changed something.
+
+**From `x-beamtalk` to `x-willow`**, once: the key got the factory's name. Update the factory first, as above, and look that
+`factory check` has a line with `x-beamtalk` and its numbers of checks. Only then pull the definition. The line then says
+`x-willow`, with the same numbers. A factory without that line knows neither, and would go on without any check.
 
 **From a definition whose clerk was an agent** to this one, once: update the factory first, as above. The old definition and
 open tasks go on with it. Then stop the service. Pull the definition, and in your permissions take out `clerk` below `workers`
