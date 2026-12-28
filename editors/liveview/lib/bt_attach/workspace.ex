@@ -2791,12 +2791,21 @@ defmodule BtAttach.Workspace do
   # What agents changed in each class and is not saved. That includes edits with no
   # row of their own, because a later edit replaced them or the method is back to
   # what the file says: undoing the agent's work undoes those too.
+  #
+  # Somebody's later tries of the same method go with it when the last one says what the
+  # file says. Such a try has no row, and with it left in place the workspace would leave
+  # the agent's edit too, for the next save to write. A try that says something else is
+  # that person's work and stays.
   defp agent_seqs(entries) do
-    for(
-      %{active: true, authorKind: "agent", className: class, seq: seq} <- entries,
-      do: {class, seq}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    as_in_file = for %{clean: true, seq: seq} <- entries, into: MapSet.new(), do: seq
+
+    entries
+    |> Enum.filter(&match?(%{active: true, authorKind: "agent"}, &1))
+    |> Enum.group_by(& &1.className, fn %{seq: seq} = entry ->
+      tries = Map.get(entry, :hiddenByTries) || []
+      if List.last(tries) in as_in_file, do: [seq | tries], else: [seq]
+    end)
+    |> Map.new(fn {class, seqs} -> {class, seqs |> List.flatten() |> Enum.uniq()} end)
   end
 
   # A change entry belongs in the pending view when it is active (current epoch,

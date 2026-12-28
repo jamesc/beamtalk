@@ -44,6 +44,7 @@
     'ClassRemoved',
     'Collection',
     'CompiledMethod',
+    'ConcurrencyError',
     'Console',
     'DateTime',
     'Dictionary',

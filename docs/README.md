@@ -42,6 +42,7 @@ Welcome to the Beamtalk documentation! This guide will help you navigate the des
 | Document | Description |
 |----------|-------------|
 | [Agent-Native Development](beamtalk-agent-native-development.md) | AI agents as developers and live actor systems |
+| [The Agent in the IDE](beamtalk-ide-agent.md) | Switch on Claude Code in the LiveView IDE, and what it may do |
 
 ---
 

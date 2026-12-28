@@ -14,9 +14,14 @@ defmodule BtAttach.Agent.Permission do
   | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no |
   | everything else, which it should not have | no | no |
 
+  A call with an input that its tool doesn't have is refused in both modes: the tool would
+  ignore it, and a question could show something else than what is done.
+
   Which tools only read says `beamtalk-mcp` itself (`Installation.reading_tools/1`).
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
+
+  alias BtAttach.Agent.Tools
 
   @prefix "mcp__beamtalk__"
 
@@ -25,6 +30,9 @@ defmodule BtAttach.Agent.Permission do
   @known ~w(save_method try_method save_class remove_method remove_class rename_class
             rename_method reload_class load_file load_project unload test interrupt
             enable_tracing disable_tracing enable_stats disable_stats supervision_tree)
+
+  @outside "Only files of this project can be read here. Go on without this one."
+  @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
 
   @type mode :: :ask | :auto
 
@@ -38,20 +46,31 @@ defmodule BtAttach.Agent.Permission do
   @spec decide(request(), mode(), MapSet.t(kind()), [String.t()]) ::
           :allow | {:deny, String.t()} | {:ask, kind()}
   def decide(%{"tool_name" => @prefix <> tool} = request, mode, allowed, reading) do
-    kind = kind(tool, request["tool_input"])
+    input = request["tool_input"] || %{}
+    kind = kind(tool, input)
 
     cond do
-      tool in reading or mode == :auto or MapSet.member?(allowed, kind) -> :allow
+      tool in reading -> :allow
+      not is_map(input) -> {:deny, "The input of `#{tool}` has to be an object."}
+      (unknown = Tools.unknown(tool, input)) != [] -> {:deny, no_input(tool, unknown)}
+      mode == :auto or MapSet.member?(allowed, kind) -> :allow
       true -> {:ask, kind}
     end
   end
 
   def decide(%{"tool_name" => tool}, _mode, _allowed, _reading) when tool in ~w(Read Grep Glob) do
-    {:deny, "Only files of this project can be read here. Go on without this one."}
+    {:deny, @outside}
   end
 
   def decide(_request, _mode, _allowed, _reading),
-    do: {:deny, "The IDE doesn't offer this tool. Use those of the `beamtalk` server."}
+    do: {:deny, @not_offered}
+
+  defp no_input(tool, unknown) do
+    known = Enum.map_join(Tools.inputs()[tool], ", ", &"`#{&1}`")
+
+    "Nothing was done: `#{tool}` has no input #{Enum.map_join(unknown, ", ", &inspect/1)}. " <>
+      if(known == "", do: "It takes none.", else: "It takes #{known}.")
+  end
 
   # `if_absent` is code that runs when there is no such method.
   defp kind("remove_method", %{"if_absent" => code}) when code not in [nil, ""], do: :code
@@ -60,9 +79,12 @@ defmodule BtAttach.Agent.Permission do
 
   @no "The person said no to this. Don't try the same in another way."
 
-  @doc "Whether a step failed because the person said no."
+  @doc """
+  Whether a step failed because the person said no, or the front did. A call with a wrong
+  input is not among them: that is the agent's mistake, which it can put right.
+  """
   @spec refused?(String.t()) :: boolean()
-  def refused?(result), do: String.starts_with?(result, @no)
+  def refused?(result), do: String.starts_with?(result, [@no, @outside, @not_offered])
 
   @doc "What the agent reads when the person said no, with their sentence if there is one."
   @spec refusal(String.t() | nil) :: String.t()

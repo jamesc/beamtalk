@@ -1,0 +1,630 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Agent do
+  @moduledoc """
+  The conversation with the coding agent in the panel of `/next` (ADR 0169, BT-7277):
+  ask, watch the steps, answer what it wants to do, stop.
+
+  Only an Owner of a front where the agent is switched on gets it; for everyone else
+  `:agent` stays `nil` and the page has no trace of it. The conversation itself
+  belongs to the front (`BtAttach.Agent.Conversation`), so every tab shows the same
+  one and closing a tab ends nothing.
+  """
+
+  use BtAttachWeb, :html
+
+  import BtAttachWeb.Live.Next.Components, only: [code: 1, diff: 1, doc: 1, trouble: 1]
+  import Phoenix.LiveView, only: [push_event: 3]
+
+  alias BtAttach.Agent, as: Setting
+  alias BtAttach.Agent.Claude
+  alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Tools
+  alias BtAttach.Facade
+  alias BtAttach.Rbac
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
+
+  # What a question shows before *Show all*: lines as wide as the panel.
+  @shown_lines 16
+  @panel_width 56
+
+  def init_assigns,
+    do: %{
+      # The conversation's latest snapshot; `nil` without an agent.
+      agent: nil,
+      # What each open question shows, by its id.
+      agent_parts: %{},
+      # The questions shown in full.
+      agent_whole: MapSet.new(),
+      agent_error: nil,
+      panel: :workspace
+    }
+
+  @doc "Follow the conversation, if this page may have one."
+  def follow(socket) do
+    if allowed?(socket) do
+      Conversation.subscribe()
+
+      case call(fn -> Conversation.snapshot() end) do
+        %{} = snapshot ->
+          socket = take(socket, snapshot)
+          # Someone who comes back to a working agent sees it at once.
+          if snapshot.status == :idle, do: socket, else: assign(socket, :panel, :agent)
+
+        _ ->
+          socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp allowed?(%{assigns: assigns}),
+    do: assigns[:role] == :owner and match?({:on, _}, Setting.status())
+
+  @doc "Take over a new snapshot."
+  def take(socket, snapshot) do
+    if allowed?(socket) do
+      parts =
+        Map.new(snapshot.questions, fn question ->
+          {question.id, socket.assigns.agent_parts[question.id] || parts(question, socket)}
+        end)
+
+      socket
+      |> assign(agent: snapshot, agent_parts: parts)
+      |> update(:agent_whole, &MapSet.filter(&1, fn id -> is_map_key(parts, id) end))
+    else
+      socket
+    end
+  end
+
+  @doc "Compare what is asked with the code that runs now, after that has changed."
+  def compare_again(%{assigns: %{agent: %{questions: [_ | _]} = snapshot}} = socket),
+    do: socket |> assign(:agent_parts, %{}) |> take(snapshot)
+
+  def compare_again(socket), do: socket
+
+  # ── Events ──────────────────────────────────────────────────────────────────
+
+  @doc "What the person did in the panel. Refused, and logged, for anyone who has no agent."
+  def event(socket, event, params) do
+    %{user: user, role: role} = RequestContext.build(socket)
+
+    if allowed?(socket) do
+      # Not the text: a question to the agent is nobody else's business.
+      Rbac.audit(user, :agent, role, :allow)
+      socket |> assign(:agent_error, nil) |> handle(event, params)
+    else
+      Rbac.audit(user, :agent, role, :deny)
+      socket
+    end
+  end
+
+  defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
+    case call(fn -> Conversation.ask(prompt) end) do
+      :ok -> push_event(socket, "agent_asked", %{})
+      {:error, :empty} -> socket
+      {:error, :too_long} -> trouble(socket, "This is too long to send.")
+      {:error, :busy} -> trouble(socket, "The agent still works. Stop it, or wait.")
+      :gone -> gone(socket)
+    end
+  end
+
+  defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
+  defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
+
+  defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
+    do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
+
+  defp handle(socket, "whole", %{"id" => id}) when is_binary(id),
+    do: update(socket, :agent_whole, &if(known?(socket, id), do: MapSet.put(&1, id), else: &1))
+
+  # Only for a question that was shown in full.
+  defp handle(socket, "allow", %{"id" => id, "for" => how}) when how in ["once", "kind"] do
+    if known?(socket, id) and whole?(socket.assigns, id),
+      do: done(socket, fn -> Conversation.answer(id, String.to_existing_atom(how)) end),
+      else: socket
+  end
+
+  defp handle(socket, "refuse", %{"question" => id} = params) when is_binary(id) do
+    said = if is_binary(params["said"]), do: params["said"]
+    done(socket, fn -> Conversation.answer(id, {:no, said}) end)
+  end
+
+  defp handle(socket, _event, _params), do: socket
+
+  defp known?(socket, id), do: is_map_key(socket.assigns.agent_parts, id)
+
+  defp done(socket, fun), do: if(call(fun) == :gone, do: gone(socket), else: socket)
+  defp gone(socket), do: trouble(socket, "The agent doesn't answer. Try again in a moment.")
+  defp trouble(socket, text), do: assign(socket, :agent_error, text)
+
+  # The conversation restarts on its own; the page must not go down with it.
+  defp call(fun) do
+    fun.()
+  catch
+    :exit, _ -> :gone
+  end
+
+  # ── What a question shows ───────────────────────────────────────────────────
+
+  # All that the tool would get, in parts: `{:code | :diff | :text, title, lines}`.
+  defp parts(%{tool: "save_method" = tool, input: %{"body" => body} = input}, socket)
+       when is_binary(body) do
+    others = others(tool, Map.delete(input, "base_version"), ["body"])
+
+    case running(input, socket) do
+      {:ok, source} ->
+        {title, lines} = edit(source, body, input)
+        [{:diff, title, lines} | others]
+
+      {:new, title} ->
+        [{:code, title, lines(body)} | others]
+    end
+  end
+
+  defp parts(%{tool: tool, input: input}, _socket) when is_map(input) do
+    code = Enum.filter(Tools.code(tool), &is_binary(input[&1]))
+    Enum.map(code, &{:code, title(&1), lines(input[&1])}) ++ others(tool, input, code)
+  end
+
+  defp parts(_question, _socket), do: []
+
+  defp title("if_absent"), do: "Runs if there is no such method"
+  defp title(_name), do: nil
+
+  # The difference an edit makes. The workspace keeps what the text says nothing about
+  # (`save-method` in beamtalk_repl_ops_edit): the comment and the `@expect`, unless there
+  # is a `base_version`, and all of the header if the text is only the body. What is kept
+  # is no part of the difference; the title names it.
+  defp edit(source, body, input) do
+    {above, method} = above(source)
+    {own, _} = above(body)
+    body_only? = not header?(body, bare(input["selector"]))
+
+    kept =
+      for {name, start} <- [{"comment", "///"}, {"`@expect`", "@expect"}],
+          body_only? or input["base_version"] == nil,
+          Enum.any?(above, &starts?(&1, start)),
+          # On top of a body alone, a directive belongs to its first statement.
+          (body_only? and start == "@expect") or not Enum.any?(own, &starts?(&1, start)),
+          do: {name, start}
+
+    above = Enum.reject(above, fn line -> Enum.any?(kept, &starts?(line, elem(&1, 1))) end)
+    method = if body_only?, do: without_header(method), else: method
+    lines = difference(Enum.join(above ++ method, "\n"), body)
+
+    names = if(body_only?, do: ["header"], else: []) ++ Enum.map(kept, &elem(&1, 0))
+    same? = Enum.all?(lines, &(&1.kind == :context))
+    {if(same?, do: "The same as what runs now", else: kept_title(names)), lines}
+  end
+
+  defp kept_title([]), do: nil
+  defp kept_title([name]), do: "Its #{name} is kept"
+
+  defp kept_title(names) do
+    {first, [last]} = Enum.split(names, -1)
+    "Its #{Enum.join(first, ", ")} and #{last} are kept"
+  end
+
+  # The comments and directives over a method, and the rest.
+  defp above(text) do
+    text
+    |> String.replace("\r\n", "\n")
+    |> String.split("\n")
+    |> Enum.split_while(&(String.trim(&1) == "" or starts?(&1, "//") or starts?(&1, "@expect")))
+  end
+
+  defp starts?(line, start), do: String.starts_with?(String.trim_leading(line), start)
+
+  # Only a method without parameters can be given as its body alone. In doubt it counts as
+  # the whole method, and then the difference shows more, not less.
+  defp header?(body, selector) do
+    {_, rest} = above(body)
+    text = Enum.join(rest, "\n")
+
+    not (selector =~ ~r/^\w+$/) or
+      text =~ ~r/^\s*((class|sealed|internal)\s+)*#{Regex.escape(selector)}\s*(->[^=]*)?=>/
+  end
+
+  # The body, moved to the left edge as far as its first line is indented. A string over
+  # several lines stays as it is: its spaces are part of the value.
+  defp without_header(lines) do
+    body = lines |> Enum.join("\n") |> String.split("=>", parts: 2) |> List.last()
+    lines = body |> String.split("\n") |> Enum.drop_while(&(String.trim(&1) == ""))
+    indent = lines |> List.first("") |> SourceLines.indent()
+    string? = Enum.any?(lines, &(rem(length(String.split(&1, "\"")), 2) == 0))
+
+    if string? do
+      lines
+    else
+      for line <- lines,
+          do: String.slice(line, min(indent, SourceLines.indent(line))..-1//1)
+    end
+  end
+
+  # Everything that is not in the heading or shown as code.
+  defp others(tool, input, shown) do
+    named = heading(tool, input)
+
+    lines =
+      for {name, value} <- Enum.sort(Map.drop(input, named ++ shown)),
+          line <- lines("#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"),
+          do: line
+
+    if lines == [], do: [], else: [{:text, nil, lines}]
+  end
+
+  defp running(%{"class" => class, "selector" => selector} = input, socket)
+       when is_binary(class) and is_binary(selector) do
+    side = if input["side"] == "class", do: "class", else: "instance"
+    params = %{class: class, side: side, selector: bare(selector)}
+
+    case Facade.dispatch(:browse_method_source, params, RequestContext.build(socket)) do
+      {:value, %{"version" => "none"}} -> {:new, "New method"}
+      {:value, %{"source" => source}} when is_binary(source) -> {:ok, source}
+      _ -> {:new, "What runs now can't be read, so this is not compared with it"}
+    end
+  end
+
+  defp running(_input, _socket), do: {:new, nil}
+
+  # `beamtalk-mcp` takes a selector with or without a leading `#`.
+  defp bare(selector), do: String.replace_prefix(selector, "#", "")
+
+  @doc false
+  def difference(before, now) do
+    for {kind, lines} <- List.myers_difference(lines(before), lines(now)), line <- lines do
+      {kind, marker} =
+        case kind do
+          :eq -> {:context, " "}
+          :ins -> {:add, "+"}
+          :del -> {:remove, "-"}
+        end
+
+      %{kind: kind, marker: marker, text: line, indent: SourceLines.indent(line)}
+    end
+  end
+
+  # Characters that don't show, or that turn the text after them around, would let a
+  # question show something else than what runs.
+  @hidden ~r/[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{061C}\x{180E}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}\x{E0000}-\x{E0FFF}]/u
+
+  defp visible(text) do
+    Regex.replace(@hidden, text, fn <<char::utf8>> ->
+      "⟨U+#{char |> Integer.to_string(16) |> String.pad_leading(4, "0")}⟩"
+    end)
+  end
+
+  defp lines(text) do
+    text
+    |> String.replace("\r\n", "\n")
+    |> String.trim_trailing("\n")
+    |> visible()
+    |> String.split("\n")
+  end
+
+  @doc "Whether all of a question is on the page. Nothing can be allowed before."
+  def whole?(assigns, id) do
+    id in assigns.agent_whole or elem(cut(assigns.agent_parts[id] || []), 1) == nil
+  end
+
+  @doc false
+  # The first lines of `parts`, and what is left out: `nil`, or a sentence.
+  def cut(parts) do
+    {shown, {_room, left, clipped?}} =
+      Enum.map_reduce(parts, {@shown_lines, 0, false}, fn {kind, title, lines}, acc ->
+        {lines, acc} = Enum.flat_map_reduce(lines, acc, &cut_line/2)
+        {{kind, title, lines}, acc}
+      end)
+
+    hidden =
+      cond do
+        left == 1 -> "1 more line is hidden."
+        left > 1 -> "#{left} more lines are hidden."
+        clipped? -> "The rest of a long line is hidden."
+        true -> nil
+      end
+
+    {Enum.reject(shown, &match?({_, _, []}, &1)), hidden}
+  end
+
+  defp cut_line(_line, {0, left, clipped?}), do: {[], {0, left + 1, clipped?}}
+
+  defp cut_line(line, {room, left, clipped?}) do
+    text = if is_map(line), do: line.text, else: line
+    rows = max(1, ceil(String.length(text) / @panel_width))
+
+    if rows <= room do
+      {[line], {room - rows, left, clipped?}}
+    else
+      text = String.slice(text, 0, room * @panel_width) <> "…"
+      {[if(is_map(line), do: %{line | text: text}, else: text)], {0, left, clipped? or true}}
+    end
+  end
+
+  # ── The panel ───────────────────────────────────────────────────────────────
+
+  attr :agent, :map, required: true
+  attr :parts, :map, required: true
+  attr :whole, :any, required: true
+  attr :error, :string, required: true
+  attr :open, :boolean, required: true, doc: "whether this side of the panel is shown"
+  attr :rows, :list, required: true
+  attr :changed, :integer, required: true, doc: "how many unsaved changes are the agent's"
+
+  def conversation(assigns) do
+    ~H"""
+    <div
+      class="work-log talk"
+      id="agent-log"
+      phx-hook="WorkLog"
+      data-shown={to_string(@open)}
+      role="log"
+      aria-label="Conversation with the agent"
+    >
+      <div :if={@agent.entries == []} class="mute">
+        <p>
+          Claude Code, with your own account. It works on the running program: what it changes is
+          live at once, and you find it under Changes, to keep or to undo. It can't save.
+        </p>
+      </div>
+      <div :for={entry <- @agent.entries} id={"agent-#{entry.id}"} class={["said", entry.kind]}>
+        <.entry entry={entry} rows={@rows} />
+      </div>
+      <.question
+        :for={question <- Enum.take(@agent.questions, 1)}
+        question={question}
+        parts={@parts[question.id] || []}
+        whole={question.id in @whole}
+        more={length(@agent.questions) - 1}
+      />
+      <p
+        :if={@agent.status != :idle and @agent.questions == []}
+        id="agent-now"
+        class="note mute"
+        data-end
+      >
+        {if @agent.status == :stopping, do: "Stopping…", else: "Working…"}
+      </p>
+      <p :if={@agent.status == :idle and @changed > 0} id="agent-changed" class="note">
+        <.link patch={Paths.changes()} class="link">{changed(@changed)}</.link>
+      </p>
+    </div>
+    <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask">
+      <.trouble :if={@error}>{@error}</.trouble>
+      <div class="box">
+        <label class="sr" for="agent-in">Ask the agent</label>
+        <textarea
+          id="agent-in"
+          name="prompt"
+          rows="1"
+          placeholder="Ask the agent"
+          title="Enter sends. New line: Shift+Enter"
+          phx-hook="AgentBox"
+          phx-update="ignore"
+        ></textarea>
+        <div class="box-row">
+          <div class="seg" role="group" aria-label="What the agent may do without asking">
+            <button
+              :for={{mode, label, title} <- modes()}
+              type="button"
+              class={@agent.mode == mode && "on"}
+              aria-pressed={to_string(@agent.mode == mode)}
+              phx-click="agent_mode"
+              phx-value-mode={mode}
+              title={title}
+            >
+              {label}
+            </button>
+          </div>
+          <button
+            :if={@agent.status == :idle}
+            id="agent-send"
+            type="submit"
+            class="round"
+            title="Send (Enter)"
+            aria-label="Send"
+          >
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+              <path
+                d="M7 12V2.5M3 6.3l4-4 4 4"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button
+            :if={@agent.status != :idle}
+            id="agent-stop"
+            type="button"
+            class="round stop"
+            phx-click="agent_stop"
+            disabled={@agent.status == :stopping}
+            title="Stop the agent"
+            aria-label="Stop the agent"
+          >
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+              <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <span class="sr" role="status">{status(@agent)}</span>
+    </form>
+    """
+  end
+
+  defp modes,
+    do: [
+      {:ask, "Ask", "Before it changes something or runs code, the agent asks you"},
+      {:auto, "Auto", "The agent runs and changes everything without asking"}
+    ]
+
+  defp status(%{questions: [_ | _]}), do: "The agent asks for permission"
+  defp status(%{status: :idle}), do: ""
+  defp status(_agent), do: "The agent works"
+
+  defp changed(1), do: "1 unsaved change is the agent's"
+  defp changed(count), do: "#{count} unsaved changes are the agent's"
+
+  attr :entry, :map, required: true
+  attr :rows, :list, required: true
+
+  defp entry(%{entry: %{kind: :step}} = assigns) do
+    ~H"""
+    <details
+      :if={@entry.result != ""}
+      id={"step-#{@entry.id}"}
+      phx-mounted={JS.ignore_attributes(["open"])}
+    >
+      <summary><.step entry={@entry} /></summary>
+      <p class="given mono" phx-no-format>{@entry.result}</p>
+    </details>
+    <p :if={@entry.result == ""}><.step entry={@entry} /></p>
+    """
+  end
+
+  defp entry(%{entry: %{kind: :text}} = assigns),
+    do: ~H|<.doc text={@entry.text} try={true} rows={@rows} />|
+
+  defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
+  defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
+
+  attr :entry, :map, required: true
+
+  defp step(assigns) do
+    ~H"""
+    <span class="step">
+      <span class={["dot", @entry.state]} title={state(@entry.state)}></span><span class="sr">{state(
+        @entry.state
+      )}: </span>
+      <span>{@entry.label}</span>
+      <span class="mono mute">{@entry.what}</span>
+      <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
+    </span>
+    """
+  end
+
+  defp state(:running), do: "Running"
+  defp state(:ok), do: "Done"
+  defp state(:failed), do: "Failed"
+  defp state(:refused), do: "Not allowed"
+  defp state(:stopped), do: "Stopped"
+
+  # An error is often what the agent wanted to see, so this says whose it is.
+  defp word(:failed), do: "gave an error"
+  defp word(:refused), do: "not allowed"
+  defp word(:stopped), do: "stopped"
+  defp word(_), do: nil
+
+  attr :question, :map, required: true
+  attr :parts, :list, required: true
+  attr :whole, :boolean, required: true
+  attr :more, :integer, required: true, doc: "how many questions wait behind this one"
+
+  defp question(assigns) do
+    {parts, hidden} = if assigns.whole, do: {assigns.parts, nil}, else: cut(assigns.parts)
+    # Not as `:parts`: showing all of them would then count as no change to the page,
+    # which would go on showing the first lines, now with the buttons that allow.
+    assigns = assign(assigns, shown: parts, hidden: hidden)
+
+    ~H"""
+    <div
+      id={"agent-ask-" <> @question.id}
+      class="ask may"
+      role="group"
+      aria-label="The agent asks for permission"
+      data-end
+    >
+      <p>
+        <strong>{if @question.tool == "evaluate",
+          do: "Run code",
+          else: String.capitalize(@question.label)}</strong>
+        <span :if={subject = subject(@question)} class="mono">{subject}</span>
+        <span :if={@more > 0} class="mute small">{@more} more after this</span>
+      </p>
+      <div :for={{kind, title, lines} <- @shown}>
+        <p :if={title} class="mute small">{title}</p>
+        <.diff :if={kind == :diff} lines={lines} label="What would change" />
+        <.code :if={kind == :code} lines={SourceLines.split(Enum.join(lines, "\n"))} />
+        <p :if={kind == :text} class="mono lines" phx-no-format>{Enum.join(lines, "\n")}</p>
+      </div>
+      <p :if={@hidden} class="line">
+        <span class="amber">{@hidden}</span>
+        <button type="button" class="link" phx-click="agent_whole" phx-value-id={@question.id}>
+          Show all to decide
+        </button>
+      </p>
+      <p :if={@hidden == nil} class="line">
+        <button
+          type="button"
+          class="btn"
+          phx-click="agent_allow"
+          phx-value-id={@question.id}
+          phx-value-for="once"
+        >
+          Allow once
+        </button>
+        <button
+          type="button"
+          class="btn"
+          phx-click="agent_allow"
+          phx-value-id={@question.id}
+          phx-value-for="kind"
+          title={
+            @question.kind != :code &&
+              "What it edits or tests this way can run without another question"
+          }
+        >
+          {if @question.kind == :code,
+            do: "Allow all code for this turn",
+            else: "Allow “#{@question.label}” for this turn"}
+        </button>
+      </p>
+      <form id={"agent-no-" <> @question.id} class="line" phx-submit="agent_refuse">
+        <input type="hidden" name="question" value={@question.id} />
+        <input
+          class="field"
+          name="said"
+          aria-label="What to tell the agent"
+          placeholder="Tell it why, or what to do instead"
+          autocomplete="off"
+        />
+        <button type="submit" class="btn">Don’t</button>
+      </form>
+    </div>
+    """
+  end
+
+  defp subject(%{tool: tool, input: input}) when is_map(input) do
+    named = heading(tool, input)
+
+    if "class" in named do
+      side = if "side" in named, do: " class"
+      selector = if "selector" in named, do: " » #{bare(input["selector"])}"
+      visible("#{input["class"]}#{side}#{selector}")
+    end
+  end
+
+  defp subject(_question), do: nil
+
+  # The inputs that the heading shows. Whatever isn't among them is shown below it.
+  defp heading(tool, input) do
+    names = Tools.heading(tool) -- ["side"]
+
+    cond do
+      "class" not in texts(names, input) -> []
+      Claude.class_side?(tool, input) -> ["side" | texts(names, input)]
+      true -> texts(names, input)
+    end
+  end
+
+  defp texts(names, input), do: Enum.filter(names, &(is_binary(input[&1]) and input[&1] != ""))
+end

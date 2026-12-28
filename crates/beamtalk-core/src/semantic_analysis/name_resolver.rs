@@ -22,7 +22,7 @@ use crate::ast::{
 use crate::ast_walker::cascade_shared_receiver;
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::scope::{BindingKind, Scope};
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, is_fixed_word};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 
@@ -846,6 +846,11 @@ impl NameResolver {
         if name.starts_with('_') {
             return;
         }
+        // `nil`, `true` and `false` are predefined names, not outer variables,
+        // and are refused as a parameter (BT-7322). `[:self | …]` is legal.
+        if is_fixed_word(name) && name != "self" {
+            return;
+        }
 
         // Check if this name exists in an outer scope (different depth)
         if let Some(outer) = self.scope.lookup_immut(name) {
@@ -967,6 +972,8 @@ impl NameResolver {
             .scope
             .unused_locals()
             .iter()
+            // Refused as a name (BT-7322), so "unused" is no news.
+            .filter(|b| !is_fixed_word(&b.name))
             .map(|b| (b.name.clone(), b.defined_at))
             .collect();
         for (name, span) in unused {
@@ -991,6 +998,8 @@ impl NameResolver {
             .scope
             .unused_params()
             .iter()
+            // Refused as a name (BT-7322), so "unused" is no news.
+            .filter(|b| !is_fixed_word(&b.name))
             .map(|b| (b.name.clone(), b.defined_at))
             .collect();
         for (name, span) in unused {

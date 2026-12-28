@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-10-21). Accepted 2026-10-19. Amends ADR 0065 § "Error contract" for `handleInfo:`; decides cast error semantics, which ADR 0054 left undecided.
 
+> **To be amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, not built yet), a cast that the actor doesn't know.** It will be logged as an error, and the actor carries on. An error raised inside a method that a cast reached still crashes the actor, as decided here.
+
 ## Context
 
 ### The problem
