@@ -233,3 +233,7 @@ UndefinedClassXyz123 new
 // comparing characters with it is a parse error rather than a codepoint.
 $A = $A
 // => ERROR: expected expression, found =
+
+// Defining a method on a class that is not there (BT-7298)
+UndefinedClassXyz123 >> foo => 1
+// => ERROR: Unknown class: UndefinedClassXyz123
