@@ -514,11 +514,11 @@ request(Method, Url, Headers, TimeoutMs) ->
 
 ### Where a class-side send runs
 
-A class-side send from Erlang follows the same rule as one from Beamtalk (ADR 0142). It runs **in the caller**, the native code's own process, unless the selector is process-bound (`new`, `new:`, `startLink`, `startLink:`). There is no hop to another process and no timeout: a 30 s HTTP request takes 30 s.
+A class-side send from Erlang follows the same rule as one from Beamtalk (ADR 0142, [ADR 0167](ADR/0167-remove-the-per-class-process.md)). It runs **in the caller**, the native code's own process, constructors (`new`, `new:`, `startLink`, `startLink:`) included. There is no hop to another process and no timeout: a 30 s HTTP request takes 30 s.
 
-A constructor that is not proven to run in the caller runs **in the class's constructor owner** ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §4) and the caller waits for the answer. `send/3` waits up to 7 seconds for `new` and `new:`, and 60 seconds for `startLink` and `startLink:`. For a constructor that may take longer, use `send/4`: its `Timeout` (milliseconds or `infinity`) replaces the default. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/4`'s `Timeout` also bounds the wait for an actor instance's answer. It does not limit a send that runs in the caller, or a send to a value: there is no other process to wait for.
+The same holds the other way round. When a class method calls your Erlang function, `self()` is the process that sent the class method. An ETS table, a port, a link, a monitor or a timer that the function creates belongs to that process and ends with it. If it must live longer, create it in a process of your own, or call the function from an Actor's `initialize`.
 
-If a long call must not time out, pass a `send/4` timeout either way.
+`send/4` takes a `Timeout` (milliseconds or `infinity`). It bounds the wait for an actor's answer, for the start of an actor (`spawn` and its relatives), for a `TestCase` run and for a class that is still loading. It does not limit any other class method, or a send to a value. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/3` uses the default of each wait.
 
 ### Values at the boundary
 

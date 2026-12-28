@@ -1348,7 +1348,7 @@ frames(_) ->
 The stacktrace to show for a caught exception: the raise-site stack the
 exception carries when it has one, else the stack of the catch (BT-4850).
 
-An exception that crossed a process (an actor reply, a constructor-owner relay)
+An exception that crossed a process (an actor reply)
 keeps the callee's stack, which is the one that names where it
 happened; the catch stack of the process that finally caught it only shows the
 caller. A bare Erlang reason carries nothing, so its catch stack is the only

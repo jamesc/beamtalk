@@ -18,8 +18,7 @@
 /// It doesn't catch:
 ///
 /// - any other `timeout`, which is a plain `Error`: a program that ran too long
-///   (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading
-///   or whose `new` takes too long.
+///   (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading.
 /// - `deadlock_detected`: two actors that wait for each other are a bug.
 /// - `stale_handle`: a supervisor that isn't running any more.
 /// - what a call into Erlang raises by itself, such as an `ExitError`.

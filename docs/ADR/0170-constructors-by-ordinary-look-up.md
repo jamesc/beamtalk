@@ -3,6 +3,8 @@
 ## Status
 Accepted (2026-12-24), BT-7018. Implemented: part (a), §1 and §2, by BT-7080 to BT-7084; part (b), §3, by BT-7085, with `module_abi` 9. The owner's answers are under [Decided questions](#decided-questions).
 
+> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) stage 3 (BT-7200, BT-7201, 2026-12-27).** Owners are gone, so every constructor runs in the caller and nothing is proven. The published `direct_constructors` is gone too: a send of `new` calls the module directly when the look-up ends at the generated constructor, or at a compiled `class new` of the class itself (`beamtalk_class_dispatch:lookup_direct_constructor/3`). Where the text below asks whether a constructor is proven safe, the answer no longer matters.
+
 Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
 
 ## Context

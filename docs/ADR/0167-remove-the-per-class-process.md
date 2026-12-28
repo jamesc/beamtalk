@@ -1,7 +1,9 @@
 # ADR 0167: Remove the Per-Class Process
 
 ## Status
-Implemented (2026-12-25), stages 1 and 2 — Epic BT-6705. Accepted 2026-12-21. Stage 3 is decided (2026-12-26, BT-6716): constructor owners go, once a release contains the lint that warns about it (BT-7199). See [Implementation Tracking](#implementation-tracking).
+Implemented, all three stages (2026-12-27) — Epic BT-6705. Accepted 2026-12-21. See [Implementation Tracking](#implementation-tracking).
+
+> **Amended (2026-12-27, stage 3), §4: every constructor runs in the caller.** The owners, the allow-list and the published proof are deleted (BT-7200, BT-7201). A class-side `new`, `new:`, `startLink` or `startLink:` runs in the process that sends it, like every other class method, without a time limit, and what it creates ends with that process. The lint (BT-7199), the development check and the CI sweep (BT-7202) cover all constructors. Around a `startLink` or `startLink:` the check also looks at the tables that the caller owns before it runs, because the process that it starts often makes one of its own. The owner decided this on 2026-12-26 (BT-6716). §4 below describes the rule before that.
 
 > **Amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (2026-12-24), §4.** The special case for `new` / `new:` (the `instantiate` kind) is gone: they need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
 
@@ -286,8 +288,8 @@ Rejected by ADR 0158 §2: it cannot cover `on_load` registration (BT-5850).
 
 ### Neutral
 - The wire format does not change.
-- `new` / `new:` keep a special case until stage 3.
-- Removing a class stops its constructor owner, as it stops the class process today.
+- `new` / `new:` kept a special case until stage 3.
+- Removing a class stopped its constructor owner until stage 3.
 
 ## Implementation
 
@@ -303,9 +305,9 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 ## Implementation Tracking
 
 **Epic:** BT-6705
-**Status:** Implemented (2026-12-25), stages 1 and 2. Stage 3 is decided (BT-6716) and waits for the lint's release.
+**Status:** Implemented, stages 1 and 2 on 2026-12-25, stage 3 on 2026-12-27, for 0.12.
 
-**Stage 3 (decided 2026-12-26).** The owners' counters showed no use outside this repository's own test fixtures and a few stdlib constructors that only raise: none in the examples, Catalina, Buccaneer, exdura or symphony. So every constructor is going to run in its caller, and the owners, the allow-list and the proof are going to be deleted. The lint comes first (BT-7199): it reports constructors that create a resource, following helpers of the same package. Owners stay until a release contains it, so that code outside this repository is warned before it changes. There is no opt-in annotation: nothing measured needs one, and an Actor already does that job. The data is in a comment on BT-6716.
+**Stage 3 (decided 2026-12-26).** The owners' counters showed no use outside this repository's own test fixtures and a few stdlib constructors that only raise: none in the examples, Catalina, Buccaneer, exdura or symphony. So every constructor runs in its caller, and the owners, the allow-list and the proof are deleted. The lint came first (BT-7199, in 0.11): it reports constructors that create a resource, following helpers of the same package, so that code outside this repository is warned before it changes with 0.12. There is no opt-in annotation: nothing measured needs one, and an Actor already does that job. The data is in a comment on BT-6716.
 
 | Issue | Stage | What | Blocked by |
 |---|---|---|---|
@@ -321,7 +323,7 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 | BT-6714 | 2 | Delete the per-class process | BT-6713, BT-6709, BT-6706 |
 | BT-6715 | 2 | Gate: benchmarks (rows c5 and 3e: §2), REPL end-to-end tests, docs | BT-6714 |
 | BT-6716 | 3 | Decision on dropping owners: yes, lint first | BT-6709, BT-6710 |
-| BT-7199 | 3 | Lint for constructors, following helpers | - |
+| BT-7199 | 3 | Lint for constructors, following helpers (in 0.11) | - |
 | BT-7200 | 3 | Every constructor in the caller, owners deleted | BT-7199 and a release that contains it |
 | BT-7201 | 3 | Delete the allow-list and the published proof | BT-7200 |
 | BT-7202 | 3 | Development check and CI sweep cover every constructor | BT-7200 |
@@ -348,7 +350,7 @@ Rows c5 and 3e are below the first figures of §2 (27.1 and 25 reductions), and 
 
 ## Migration Path
 
-No source changes. A class-side constructor that relies on the class process owning what it creates keeps working through its class's owner. One behaviour moves: today a class-side `new` that is a plain forward to an FFI call outside the process-sensitive table runs in the caller (`plain_ffi_forward`); under the allow-list, an FFI call not on the safe list sends it to the owner, so what it creates now outlives the caller, as it would have before BT-4464. The safe list should start with every FFI call such constructors make in the stdlib and the example packages, so none of them moves. With stage 3 such constructors get the lint warning (BT-7199) and move their resource into an Actor.
+No source changes. A class-side constructor that relies on the class process owning what it creates keeps working through its class's owner. One behaviour moves: today a class-side `new` that is a plain forward to an FFI call outside the process-sensitive table runs in the caller (`plain_ffi_forward`); under the allow-list, an FFI call not on the safe list sends it to the owner, so what it creates now outlives the caller, as it would have before BT-4464. The safe list should start with every FFI call such constructors make in the stdlib and the example packages, so none of them moves. With stage 3 such constructors get the lint warning (BT-7199) and move their resource into an Actor; the [upgrade guide](../beamtalk-upgrading.md#constructors-run-in-their-caller) has the steps.
 
 ## References
 - Related issues: BT-5940, BT-6701, BT-5850, BT-4464, BT-4475, BT-5275, BT-6687
