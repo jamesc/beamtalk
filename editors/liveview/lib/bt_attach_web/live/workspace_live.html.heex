@@ -763,6 +763,7 @@
                               phx-value-class={c.class}
                               phx-value-selector={Workspace.revert_selector(c)}
                               phx-value-entry-side={c[:side] || ""}
+                              phx-value-seqs={c[:hidden_with] && Enum.join(c.hidden_with, ",")}
                               phx-disable-with="Reverting…"
                             >
                               revert
