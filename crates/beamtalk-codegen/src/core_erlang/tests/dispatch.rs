@@ -4658,20 +4658,15 @@ fn test_value_meta_bakes_direct_constructors() {
 /// generated.
 #[test]
 fn test_meta_names_the_selectors_that_are_too_long_for_an_atom() {
-    let long = |name: &str| {
-        (0..30)
-            .map(|n| format!("{name}Part{n}:"))
-            .collect::<String>()
+    let parts = |before: &str, after: &str| {
+        (0..30).fold(String::new(), |all, n| {
+            all + before + &n.to_string() + after
+        })
     };
-    let fields: String = (0..30)
-        .map(|n| format!("  field: aSlotOfSomeLength{n} = 0\n"))
-        .collect();
-    let method = |name: &str| {
-        (0..30)
-            .map(|n| format!("{name}Part{n}: p{n} "))
-            .collect::<String>()
-    };
-    let constructor: String = (0..30).map(|n| format!("aSlotOfSomeLength{n}:")).collect();
+    let long = |name: &str| parts(&format!("{name}Part"), ":");
+    let fields = parts("  field: aSlotOfSomeLength", " = 0\n");
+    let method = |name: &str| parts(&format!("{name}Part"), ": p ");
+    let constructor = parts("aSlotOfSomeLength", ":");
     let code = codegen_source(&format!(
         "Value subclass: Pt\n{fields}  {}=> 1\n  class {}=> 2\n",
         method("own"),
@@ -4689,7 +4684,10 @@ fn test_meta_names_the_selectors_that_are_too_long_for_an_atom() {
         &codegen_source("Value subclass: Pt\n  field: x = 0\n"),
         &["long_selectors"],
     );
-    super::assert_compiles_through_erlc("test", &code);
+    super::assert_compiles_through_erlc(
+        "test",
+        &codegen_source(&format!("Value subclass: Pt\n{fields}")),
+    );
 }
 
 /// BT-4132: an indirect Value subclass (here under the abstract stdlib

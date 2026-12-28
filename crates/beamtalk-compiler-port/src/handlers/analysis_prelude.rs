@@ -27,11 +27,9 @@ use std::sync::Arc;
 use beamtalk_codegen::core_erlang::CodegenOptions;
 use beamtalk_core::ast::{Module, ProtocolDefinition};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
-use beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo;
 use beamtalk_core::semantic_analysis::protocol_source::{
     ProtocolSource, ProtocolSourceMap, insert_protocol_source,
 };
-use beamtalk_core::semantic_analysis::stdlib_protocols::is_reserved_stdlib_protocol_name;
 use beamtalk_core::semantic_analysis::{AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
 use beamtalk_etf::{map_get, term_to_bool, term_to_string};
@@ -107,7 +105,7 @@ pub(super) fn request_package(
     let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
     let protocols = extract_protocol_registry(request);
     Ok(package_context(request, scope, extent)
-        .with_classes(image_classes(request, &protocols))
+        .with_classes(image_classes(request))
         .with_protocols(protocols)
         .with_protocol_defs(defs)
         .with_protocol_sources(sources)
@@ -155,7 +153,7 @@ pub(super) fn request_package_of_file(
     let overlaid = crate::batch::overlay(
         &interfaces,
         module,
-        image_classes(request, &protocols),
+        image_classes(request),
         protocols,
         defs,
         sources,
@@ -174,15 +172,19 @@ pub(super) fn request_package_of_file(
     })
 }
 
-/// The classes of the live image, without the entry that it has for each protocol
-/// as well (`protocols`). `beamtalk build` has no such entries, and analysis drops
-/// them (`inject_cross_file_classes`). To codegen each one was a class that
-/// analysis did not know, so it dropped what analysis had found out about types
-/// and worked it out again with less knowledge (BT-7296).
-fn image_classes(request: &Map, protocols: &[ProtocolInfo]) -> Vec<ClassInfo> {
-    let protocols: HashSet<&str> = protocols.iter().map(|p| p.name.as_str()).collect();
+/// The superclass that the live image gives the entry it has for each protocol
+/// among its classes. `Protocol` is sealed, so nothing else has it.
+const PROTOCOL_CLASS: &str = "Protocol";
+
+/// The classes of the live image, without its protocols. `beamtalk build` has no
+/// such entries, and analysis drops them (`inject_cross_file_classes`). To codegen
+/// each one was a class that analysis did not know, so it dropped what analysis had
+/// found out about types and worked it out again with less knowledge (BT-7296).
+/// It goes by the superclass and not by the names of the request's protocols, which
+/// don't have one that was defined at the prompt.
+fn image_classes(request: &Map) -> Vec<ClassInfo> {
     let mut classes = extract_class_hierarchy(request);
-    classes.retain(|class| !protocols.contains(class.name.as_str()));
+    classes.retain(|class| class.superclass.as_deref() != Some(PROTOCOL_CLASS));
     classes
 }
 
@@ -376,11 +378,7 @@ pub(super) fn codegen_options(
     (class_module_index, mut class_superclass_index): ClassIndexes,
     embedded_path: Option<&str>,
 ) -> CodegenOptions {
-    // The request's protocols are the packages' ones; the compiler has the stdlib's.
-    class_superclass_index.retain(|name, _| !is_reserved_stdlib_protocol_name(name));
-    for protocol in package.protocols() {
-        class_superclass_index.remove(protocol.name.as_str());
-    }
+    class_superclass_index.retain(|_, superclass| superclass != PROTOCOL_CLASS);
     CodegenOptions::new(module_name)
         .with_source(source)
         .with_class_module_index(class_module_index)

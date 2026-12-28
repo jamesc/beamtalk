@@ -75,6 +75,8 @@ NOT_RUN = {
         "the OS only decides whether a script can stand in for the compiler: nightly",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_removal_tests.erl":
         "one link to a project; beamtalk_workspace_file_tests covers names on each platform",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_build_parity_tests.erl":
+        "compares generated code; a subprocess only runs `beamtalk build`",
 }
 
 

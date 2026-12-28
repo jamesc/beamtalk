@@ -1968,10 +1968,10 @@ mod tests {
         let cache = TypeCache::new(layout.type_cache_dir());
         let store = |module: &str, beam: &Utf8Path| {
             let (secs, nanos) = beam_mtime(beam);
-            let specs = format!(
+            let entry = format!(
                 "beamtalk-specs-module:{module}:[#{{name => <<\"size\">>,arity => 0,params => [],return_type => <<\"Integer\">>}}]"
             );
-            cache.store(module, beam, secs, nanos, &specs);
+            cache.store(module, beam, secs, nanos, &entry);
         };
         for (module, ebin) in [
             ("own", layout.native_ebin_dir()),

@@ -16,13 +16,16 @@ What is compared is a sync of classes that are loaded. The first load of a proje
 until a class is loaded, the code for its callers doesn't rely on it
 (`beamtalk_workspace_sync_interfaces_tests:nothing_is_relied_on_too_early/1`). A constructor of a
 class of a dependency differs too, and is not in the project: the metadata of a loaded class does not
-say that its generated constructor may be called directly, so a sync sends the message.
+say that its generated constructor may be called directly, so a sync sends the message. And while the
+image has a class whose metadata the compiler was not given (one of a `ClassBuilder`, the old name of
+a renamed class), codegen works types out again with less knowledge: slower code, that does the same.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -define(NATIVE, bt7296_native).
+-define(PROMPT_PROTOCOL, 'Bt7296AtThePrompt').
 
 parity_test_() ->
     {setup, fun setup/0, fun teardown/1, fun({Ctx, Built, Synced}) ->
@@ -89,7 +92,12 @@ wide_fields() ->
     [lists:concat(["aFieldWithAVeryLongNameIndeed", N]) || N <- lists:seq(10, 19)].
 
 wide_arguments(Last) ->
-    [[[Field, ": 1 "] || Field <- lists:droplast(wide_fields())], lists:last(wide_fields()), ": ", Last].
+    [
+        [[Field, ": 1 "] || Field <- lists:droplast(wide_fields())],
+        lists:last(wide_fields()),
+        ": ",
+        Last
+    ].
 
 native(Answer) ->
     [
@@ -108,6 +116,7 @@ setup() ->
     Cache = os:getenv("BEAMTALK_CACHE_DIR", filename:basedir(user_cache, "")),
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Actor'),
+    ok = classes_have_metadata(),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
     %% As the command that starts a workspace does: the package is in the names of the modules.
@@ -121,12 +130,45 @@ setup() ->
     ok = write_native(Project, plain),
     write(Project, ""),
     Built = build(Project, Cache),
+    %% No file has it, so no compile of the sync is given its text.
+    {ok, _, _, _, _} = do_eval([
+        "Protocol define: ", atom_to_list(?PROMPT_PROTOCOL), "\n  ping -> Integer"
+    ]),
+    ?assert(
+        is_map_key(
+            atom_to_binary(?PROMPT_PROTOCOL), beamtalk_repl_compiler:build_class_superclass_index()
+        )
+    ),
     write(Project, "\n"),
     ?assertEqual(maps:keys(Built), maps:keys(sync(Project))),
     write(Project, ""),
     {Ctx, Built, sync(Project)}.
 
+%% The classes that the modules before this one left behind, and `clear_classes/0` made unknown.
+classes_have_metadata() ->
+    Known = beamtalk_compiler_server:get_classes(),
+    Indexed = [binary_to_atom(Name) || Name <- maps:keys(superclasses())],
+    lists:foreach(
+        fun(Class) ->
+            case beamtalk_class_metadata:read_meta(beamtalk_runtime_api:module_name(Class)) of
+                {ok, Meta} -> beamtalk_compiler_server:register_class(Class, Meta);
+                not_available -> beamtalk_test_class:stop(Class)
+            end
+        end,
+        (Indexed -- maps:keys(Known)) -- beamtalk_class_metadata:all_builtins()
+    ).
+
+%% Without the protocols, which have no metadata of a class.
+superclasses() ->
+    maps:filter(
+        fun(_Class, Superclass) -> Superclass =/= <<"Protocol">> end,
+        beamtalk_repl_compiler:build_class_superclass_index()
+    ).
+
 teardown({Ctx, _Built, _Synced}) ->
+    #{module := AtThePrompt} = beamtalk_protocol_registry:protocol_info(?PROMPT_PROTOCOL),
+    ok = beamtalk_protocol_registry:unregister_protocol(?PROMPT_PROTOCOL, AtThePrompt),
+    ok = beamtalk_test_class:stop(?PROMPT_PROTOCOL),
     ok = beamtalk_test_fs:stop_project_workspace(Ctx),
     ok = application:unset_env(beamtalk_runtime, root_package),
     beamtalk_test_module:unload(?NATIVE),
@@ -197,7 +239,11 @@ first_difference([], [], _N) ->
     [];
 first_difference(Build, Sync, N) ->
     First = fun(Lines) -> hd(Lines ++ [<<"(no more lines)">>]) end,
-    [#{line => N, build => First(Build), sync => First(Sync)}].
+    {InBuild, InSync} = {First(Build), First(Sync)},
+    %% The lines are long, and a report cuts them: start shortly before the difference.
+    Start = max(0, binary:longest_common_prefix([InBuild, InSync]) - 60),
+    From = fun(Line) -> binary:part(Line, Start, min(400, byte_size(Line) - Start)) end,
+    [#{line => N, column => Start, build => From(InBuild), sync => From(InSync)}].
 
 %% Without the toolchain that built the module, which only the build notes.
 lines(Code) ->
