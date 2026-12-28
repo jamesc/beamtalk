@@ -11,8 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, Tool};
+use rmcp::model::CallToolRequestParams;
 
 use super::*;
 
@@ -50,12 +49,6 @@ fn arguments(tool: &str) -> serde_json::Value {
 /// Tools that read files, not the workspace. Running them would lint this crate.
 const OFFLINE: [&str; 2] = ["lint", "diagnostic_summary"];
 
-fn is_read_only(tool: &Tool) -> bool {
-    tool.annotations
-        .as_ref()
-        .is_some_and(|a| a.read_only_hint == Some(true))
-}
-
 #[tokio::test]
 async fn every_read_only_tool_needs_only_read_access() {
     let access = access_classes();
@@ -69,9 +62,7 @@ async fn every_read_only_tool_needs_only_read_access() {
     }))
     .await;
 
-    let (server_io, client_io) = tokio::io::duplex(1 << 20);
-    let server = tokio::spawn(async move { mcp.serve(server_io).await.unwrap().waiting().await });
-    let client = ().serve(client_io).await.expect("MCP handshake");
+    let (client, server) = serve(mcp).await;
 
     let mut problems = Vec::new();
     let mut asked_the_workspace = 0;
@@ -103,4 +94,19 @@ async fn every_read_only_tool_needs_only_read_access() {
     );
     client.cancel().await.unwrap();
     server.abort();
+}
+
+#[test]
+fn the_printed_list_leaves_out_a_tool_that_changes_something() {
+    let names = read_only_tools();
+    assert!(names.contains(&"read_method".to_string()));
+    for name in [
+        "evaluate",
+        "save_method",
+        "test",
+        "flush",
+        "supervision_tree",
+    ] {
+        assert!(!names.contains(&name.to_string()), "{name}");
+    }
 }

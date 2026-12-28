@@ -2047,6 +2047,17 @@ mod tests {
         Ok(())
     }
 
+    /// BT-7298: here and not with the tools' other tests, since the shared workspace
+    /// is this module's.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_every_tool_answers_an_unknown_class_in_the_same_words()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (port, cookie) = test_port_and_cookie()?;
+        let client = ReplClient::connect(port, &cookie, None).await?;
+        crate::server::tests::unknown_class::check_every_tool(client).await
+    }
+
     #[tokio::test]
     #[ignore = "integration test"]
     async fn test_docs() -> Result<(), Box<dyn std::error::Error>> {

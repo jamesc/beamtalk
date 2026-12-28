@@ -566,3 +566,33 @@ make_list_gen([]) ->
     fun() -> done end;
 make_list_gen([H | T]) ->
     fun() -> {H, make_list_gen(T)} end.
+
+%% BT-7290: an error in the finalizer is logged. It replaces neither the result of the
+%% operation nor the error that ended it.
+a_failing_finalizer_is_logged_test_() ->
+    Await = fun(Reason) ->
+        {ok, #{level := warning, meta := Meta}} = beamtalk_test_log:await(
+            fun(#{meta := M}) -> maps:get(error, M, none) =:= Reason end, 1000
+        ),
+        ?assertMatch(#{error_class := error, stacktrace := [_ | _]}, Meta)
+    end,
+    Stream = fun(Reason) ->
+        beamtalk_stream:make_stream(make_list_gen([1, 2]), <<"test">>, fun() -> error(Reason) end)
+    end,
+    [
+        {"after a result", fun() ->
+            beamtalk_test_log:with_capture(fun() ->
+                ?assertEqual([1, 2], beamtalk_stream:asList(Stream(close_failed))),
+                Await(close_failed)
+            end)
+        end},
+        {"after an error", fun() ->
+            beamtalk_test_log:with_capture(fun() ->
+                ?assertError(
+                    in_block,
+                    beamtalk_stream:do(Stream(close_failed_too), fun(_) -> error(in_block) end)
+                ),
+                Await(close_failed_too)
+            end)
+        end}
+    ].

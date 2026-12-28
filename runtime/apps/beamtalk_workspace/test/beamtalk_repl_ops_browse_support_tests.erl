@@ -67,14 +67,14 @@ arg_error_message_includes_op_and_reason_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"No class">>)).
 
 %%% -----------------------------------------------------------------------
-%%% not_found_error/2
+%%% arg_error/2 on a structured error
 %%% -----------------------------------------------------------------------
 
-not_found_error_returns_argument_error_mentioning_class_test() ->
-    {error, Err} = beamtalk_repl_ops_browse_support:not_found_error(<<"list-methods">>, 'Counter'),
-    ?assertEqual(argument_error, Err#beamtalk_error.kind),
-    {beamtalk_string, Msg} = Err#beamtalk_error.message,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"Counter">>)).
+arg_error_keeps_a_structured_error_test() ->
+    Unknown = beamtalk_repl_errors:class_not_found(<<"Counter">>, repl),
+    ?assertEqual(
+        {error, Unknown}, beamtalk_repl_ops_browse_support:arg_error(<<"list-methods">>, Unknown)
+    ).
 
 %%% -----------------------------------------------------------------------
 %%% safe_class_read/1 — noproc path

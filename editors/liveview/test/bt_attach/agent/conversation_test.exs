@@ -1,0 +1,326 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.ConversationTest do
+  @moduledoc """
+  A whole conversation, through the real `agents` package, `beamtalk-exec` and
+  `beamtalk-mcp`, with a real workspace. Only Claude Code is a stand-in
+  (`test/support/agent/claude`), which refuses any other command line than ours.
+  """
+  use ExUnit.Case, async: false
+
+  alias BtAttach.Agent.{Conversation, Runtime}
+  alias BtAttach.Workspace
+
+  @stand_in Path.expand("../../support/agent/claude", __DIR__)
+
+  @moduletag :workspace
+  @moduletag :tmp_dir
+  @moduletag timeout: 120_000
+
+  setup_all do: BtAttach.AgentSetup.files!()
+
+  setup %{tmp_dir: dir} = context do
+    assert :ok = Workspace.connect()
+    claude = Path.join(dir, "claude")
+    File.cp!(@stand_in, claude)
+
+    start_supervised!({Runtime, name: __MODULE__.Runtime, find: &BtAttach.AgentSetup.find/0})
+    opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
+    opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms]))
+    server = start_supervised!({Conversation, opts})
+    Conversation.subscribe()
+    {:ok, server: server}
+  end
+
+  # The snapshots until `done?` accepts one.
+  defp until(done?) do
+    receive do
+      {:agent, snapshot} -> if done?.(snapshot), do: snapshot, else: until(done?)
+    after
+      40_000 -> flunk("the agent did not get there")
+    end
+  end
+
+  defp answer(server, prompt) do
+    assert :ok = Conversation.ask(server, prompt)
+    until(&(&1.status == :running))
+    until(&(&1.status == :idle))
+  end
+
+  defp started(dir), do: dir |> Path.join("started.json") |> File.read!() |> Jason.decode!()
+
+  defp alive?(pid),
+    do: match?({_, 0}, System.cmd("kill", ["-0", "#{pid}"], stderr_to_stdout: true))
+
+  defp wait_until(condition, tries \\ 100) do
+    cond do
+      condition.() -> :ok
+      tries == 0 -> flunk("it did not happen")
+      true -> Process.sleep(50) && wait_until(condition, tries - 1)
+    end
+  end
+
+  defp last(snapshot), do: List.last(snapshot.entries)
+
+  test "questions and answers, one program, a clean environment", %{server: server, tmp_dir: dir} do
+    System.put_env(%{"AGENT_TEST_SECRET" => "s3cret"})
+    on_exit(fn -> System.delete_env("AGENT_TEST_SECRET") end)
+
+    assert %{
+             entries: [%{kind: :question, text: "hëllo"}, %{kind: :text, text: "You said: hëllo"}]
+           } =
+             answer(server, "hëllo")
+
+    %{"pid" => pid, "env" => env, "cwd" => cwd} = started(dir)
+
+    refute Map.values(env) |> Enum.any?(&(&1 =~ "s3cret"))
+    # Python adds LC_CTYPE itself.
+    assert Map.keys(env) --
+             ~w(HOME PATH USER LOGNAME LANG LC_ALL LC_CTYPE TMPDIR TMP TEMP PWD SHLVL _
+               CLAUDE_CODE_DISABLE_AUTO_MEMORY) ==
+             []
+
+    assert {:ok, %{project: ^cwd}} = BtAttach.Agent.Target.find()
+
+    assert %{entries: entries} = answer(server, "again")
+    assert length(entries) == 4
+    assert started(dir)["pid"] == pid
+
+    assert Conversation.snapshot(server).entries == entries
+    assert Conversation.ask(server, "  ") == {:error, :empty}
+  end
+
+  @tag idle_ms: 500
+  test "a question asked while the idle agent leaves is answered", %{server: server} do
+    answer(server, "one")
+    {worker, _, _} = :sys.get_state(server).worker
+
+    # The question is in the conversation's mailbox before the worker says that it leaves.
+    :sys.suspend(server)
+    asked = Task.async(fn -> Conversation.ask(server, "two") end)
+    wait_until(fn -> Process.info(server, :message_queue_len) == {:message_queue_len, 2} end)
+    :sys.resume(server)
+
+    assert Task.await(asked) == :ok
+    snapshot = until(&(&1.status == :idle and length(&1.entries) == 4))
+    assert %{kind: :text, text: "You said: two"} = last(snapshot)
+
+    # Then it leaves, and the next question starts another one.
+    wait_until(fn -> not Process.alive?(worker) end)
+    assert %{entries: entries} = answer(server, "three")
+    assert %{kind: :text, text: "You said: three"} = List.last(entries)
+  end
+
+  test "an edit is made in the workspace and recorded as an agent's, a save is refused",
+       %{server: server} do
+    class = "AgentEdit#{System.unique_integer([:positive])}"
+    source = Jason.encode!(%{code: "Object subclass: #{class}\n  class answer => 42"})
+    :ok = Conversation.set_mode(server, :auto)
+
+    assert %{entries: [_note, _, %{kind: :step, state: :ok, label: "evaluate"} = step, _]} =
+             answer(server, "mcp evaluate #{source}")
+
+    assert step.what == "Object subclass: #{class}"
+
+    session = Workspace.start_session("agent-test-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Workspace.close_session(session) end)
+    assert {:ok, 42, _, _} = Workspace.eval(session, "#{class} answer")
+
+    # A method the agent compiled by evaluating code, not with an editing tool. Changes
+    # lists it as the agent's, and so "Undo what the agent did" finds it.
+    compile = ~s(#{class} compile: #extra source: "extra => 1")
+    answer(server, "mcp evaluate " <> Jason.encode!(%{code: compile}))
+    assert {:ok, rows, false} = Workspace.change_history()
+    assert %{agent_seqs: [_ | _] = seqs} = Enum.find(rows, &(inspect(&1) =~ class))
+    on_exit(fn -> Workspace.revert_entries(seqs) end)
+
+    assert %{entries: entries} = answer(server, "mcp flush {}")
+    assert %{state: :failed, result: result} = Enum.find(entries, &(&1[:label] == "flush"))
+    assert result =~ "needs save access"
+  end
+
+  describe "in Ask" do
+    defp asked, do: until(&(&1.questions != [])).questions
+
+    defp evaluate(code), do: "evaluate " <> Jason.encode!(%{code: code})
+
+    test "nothing runs until the person allows it, and once is once", %{server: server} do
+      assert Conversation.snapshot(server).mode == :ask
+      :ok = Conversation.ask(server, "mcp #{evaluate("6 * 7")} then #{evaluate("6 * 7")}")
+
+      assert [%{tool: "evaluate", kind: :code, input: %{"code" => "6 * 7"}} = first] = asked()
+      # It waits: no answer comes from anywhere else.
+      Process.sleep(1_500)
+      assert %{status: :running, questions: [^first]} = Conversation.snapshot(server)
+
+      assert :ok = Conversation.answer(server, first.id, :once)
+      assert Conversation.answer(server, first.id, :once) == {:error, :gone}
+      second = hd(until(&match?([%{id: id}] when id != first.id, &1.questions)).questions)
+
+      assert :ok = Conversation.answer(server, second.id, {:no, "Not today."})
+      steps = Enum.filter(until(&(&1.status == :idle)).entries, &(&1.kind == :step))
+      assert [%{state: :ok, result: "42" <> _}, %{state: :refused, result: refusal}] = steps
+      assert refusal =~ "They say: Not today."
+    end
+
+    test "all code can be allowed for one turn, and not for the next", %{server: server} do
+      both = "mcp #{evaluate("1 + 1")} then #{evaluate("2 + 2")}"
+      :ok = Conversation.ask(server, both)
+      :ok = Conversation.answer(server, hd(asked()).id, :kind)
+      steps = Enum.filter(until(&(&1.status == :idle)).entries, &(&1.kind == :step))
+      assert [%{state: :ok}, %{state: :ok}] = steps
+
+      :ok = Conversation.ask(server, both)
+      assert [_] = asked()
+      :ok = Conversation.stop(server)
+      assert until(&(&1.status == :idle)).questions == []
+    end
+
+    test "reading needs no question, and Auto answers the one that is open", %{server: server} do
+      read = "list_changes {}"
+      :ok = Conversation.ask(server, "mcp #{read} then #{evaluate("3 + 4")}")
+      assert [%{tool: "evaluate"}] = asked()
+      :ok = Conversation.set_mode(server, :auto)
+      assert %{questions: [], entries: entries} = until(&(&1.status == :idle))
+      assert [%{state: :ok}, %{state: :ok}] = Enum.filter(entries, &(&1.kind == :step))
+      assert Enum.any?(entries, &(&1.kind == :note and &1.text =~ "any command as you"))
+
+      # Back in Ask, the next call is a question again. A new conversation starts there.
+      :ok = Conversation.set_mode(server, :ask)
+      :ok = Conversation.ask(server, "mcp " <> evaluate("1"))
+      assert [%{id: id}] = asked()
+      :ok = Conversation.answer(server, id, {:no, nil})
+      until(&(&1.status == :idle))
+      :ok = Conversation.set_mode(server, :auto)
+      :ok = Conversation.clear(server)
+      assert Conversation.snapshot(server).mode == :ask
+    end
+
+    test "a question that is taken back goes away", %{server: server} do
+      :ok = Conversation.ask(server, "withdraw")
+      assert [%{id: "ask-w"}] = asked()
+      assert %{status: :running} = until(&(&1.questions == []))
+      until(&(&1.status == :idle))
+    end
+  end
+
+  test "its own tools and others are refused in both modes", %{server: server} do
+    for mode <- [:ask, :auto], tool <- ~w(Read Bash) do
+      :ok = Conversation.set_mode(server, mode)
+      entries = answer(server, "tool #{tool} {}").entries
+      assert %{state: :failed} = entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+    end
+  end
+
+  test "a turn has a longest time, and waiting for the person is not part of it",
+       %{tmp_dir: dir} do
+    stop_supervised!(Conversation)
+    claude = Path.join(dir, "claude")
+
+    opts = [
+      name: __MODULE__,
+      runtime: __MODULE__.Runtime,
+      claude: fn -> {:ok, claude} end,
+      turn_ms: 2_000
+    ]
+
+    server = start_supervised!({Conversation, opts})
+    :ok = Conversation.ask(server, "mcp " <> evaluate("1"))
+    [%{id: id}] = asked()
+    Process.sleep(4_000)
+    assert [%{id: ^id}] = Conversation.snapshot(server).questions
+    :ok = Conversation.answer(server, id, :once)
+    assert last(until(&(&1.status == :idle))).kind == :text
+
+    :ok = Conversation.ask(server, "hang")
+    assert last(until(&(&1.status == :idle))).text =~ "it worked for"
+    pid = started(dir)["pid"]
+    wait_until(fn -> not alive?(pid) end)
+  end
+
+  test "a stop ends the program at once, what it evaluates, too, and the session goes on",
+       %{server: server, tmp_dir: dir} do
+    file = Path.join(dir, "count")
+
+    code =
+      "1 to: 200 do: [:i | Erlang file write_file: \"#{file}\" with: i printString. " <>
+        "Erlang timer sleep: 50]"
+
+    :ok = Conversation.set_mode(server, :auto)
+    assert :ok = Conversation.ask(server, "mcp evaluate " <> Jason.encode!(%{code: code}))
+    wait_until(fn -> File.exists?(file) end)
+    assert Conversation.ask(server, "more") == {:error, :busy}
+    pid = started(dir)["pid"]
+
+    assert :ok = Conversation.stop(server)
+    until(&(&1.status == :stopping))
+    assert until(&(&1.status == :idle)) |> last() |> Map.take([:kind]) == %{kind: :note}
+    wait_until(fn -> not alive?(pid) end)
+
+    Process.sleep(200)
+    count = File.read!(file)
+    Process.sleep(400)
+    assert File.read!(file) == count
+
+    assert %{entries: entries} = answer(server, "still there?")
+    assert %{kind: :step, state: :stopped} = Enum.find(entries, &(&1.kind == :step))
+    assert ["--resume", "session-1"] = started(dir)["argv"] |> Enum.drop(10) |> Enum.take(2)
+  end
+
+  test "a session that Claude Code lost is not asked for again", %{server: server, tmp_dir: dir} do
+    answer(server, "one")
+    # Ends the program, so that the next question resumes the session.
+    assert last(answer(server, "exit")).kind == :error
+    File.write!(Path.join(dir, "forgotten"), "")
+    assert last(answer(server, "two")).text =~ "Your next question starts a new one."
+    assert last(answer(server, "three")).text == "You said: three"
+    refute "--resume" in started(dir)["argv"]
+  end
+
+  test "nothing outlives the conversation or the runtime", %{server: server, tmp_dir: dir} do
+    # A program that ignores a polite request to end.
+    assert :ok = Conversation.ask(server, "hang")
+    until(&match?(%{kind: :step}, last(&1)))
+    pid = started(dir)["pid"]
+    ExUnit.CaptureLog.capture_log(fn -> Application.stop(:beamtalk_runtime) end)
+    assert last(until(&(&1.status == :idle))).kind == :error
+    wait_until(fn -> not alive?(pid) end)
+
+    assert :ok = Conversation.ask(server, "hang")
+    until(&match?(%{kind: :step, state: :running}, last(&1)))
+    assert (pid2 = started(dir)["pid"]) != pid
+    stop_supervised!(Conversation)
+    # beamtalk-exec asks first, and then ends the whole process group.
+    wait_until(fn -> not alive?(pid2) end)
+  end
+
+  test "an agent with anything more than it should have is ended", %{server: server, tmp_dir: dir} do
+    for {init, problem} <- [
+          {%{tools: ["Read", "Bash"]}, "it has the tool Bash"},
+          {%{mcp_servers: [%{name: "mail", status: "connected"}]}, "it has the MCP server mail"}
+        ] do
+      entry = last(answer(server, "init " <> Jason.encode!(init)))
+      assert entry.kind == :error and entry.text =~ problem
+      pid = started(dir)["pid"]
+      wait_until(fn -> not alive?(pid) end)
+    end
+
+    failed = %{mcp_servers: [%{name: "beamtalk", status: "failed"}]}
+    entry = last(answer(server, "init " <> Jason.encode!(failed)))
+    assert entry.text =~ "could not connect to the workspace"
+    assert last(answer(server, "noinit")).text =~ "did not say which tools it has"
+  end
+
+  test "failures are sentences, and the next question works", %{server: server, tmp_dir: dir} do
+    assert last(answer(server, "error Not logged in · Please run /login")).text =~ "sign in"
+    assert last(answer(server, "error You've hit your limit · resets 3pm")).text =~ "resets 3pm"
+    assert last(answer(server, "exit")).text =~ "Ask again"
+    assert last(answer(server, "fine")).text == "You said: fine"
+
+    File.rm!(Path.join(dir, "claude"))
+    assert :ok = Conversation.clear(server)
+    until(&(&1.entries == []))
+    assert last(answer(server, "gone")).kind == :error
+  end
+end

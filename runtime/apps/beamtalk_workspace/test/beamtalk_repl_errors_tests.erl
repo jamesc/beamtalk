@@ -338,7 +338,10 @@ class_not_found_contexts_test() ->
         end
      || Ctx <- [repl, tracing, connect, release]
     ],
-    ?assertEqual(<<"Unknown class: Baz">>, beamtalk_repl_errors:class_not_found_message('Baz')).
+    ?assertMatch(
+        #beamtalk_error{message = {beamtalk_string, <<"Unknown class: Baz">>}},
+        beamtalk_repl_errors:class_not_found('Baz', repl)
+    ).
 
 %% DNU rendered only by
 %% beamtalk_error:generate_message/3 — the selector is quoted, and the

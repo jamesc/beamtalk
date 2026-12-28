@@ -2040,12 +2040,46 @@ bt4759_tagged_string_falls_back_and_is_unwrapped_test() ->
 %% Site)` with `Site` read in the calling function's catch.
 bt4485_direct(M, F, Args, Mode) ->
     try
-        erlang:apply(M, F, Args)
+        bt7296_unchanged(M, erlang:apply(M, F, Args), Mode)
     catch
         C:E:S ->
             Site = erlang:process_info(self(), current_stacktrace),
             beamtalk_erlang_proxy:ffi_call_raised(C, E, S, M, F, Args, Mode, Site)
     end.
+
+%% What codegen emits around the call of a function whose spec needs no coercion
+%% (`unchanged_result_doc` in `dispatch_codegen/ffi.rs`, pinned by
+%% `ffi_direct_call.rs`): a hot load can have replaced the module since.
+bt7296_unchanged(M, Raw, Mode) ->
+    case is_tuple(Raw) or is_list(Raw) or (Raw =:= ok) or (Raw =:= error) of
+        true -> beamtalk_erlang_proxy:coerce_ffi_result(M, Raw, Mode);
+        false -> Raw
+    end.
+
+%% Whatever the module that is loaded now answers comes out as the proxy gives it.
+bt7296_unchanged_matches_proxy_for_every_shape_test() ->
+    #{
+        <<"inline_result_samples">> := Inline,
+        <<"raw_result_samples">> := Raw,
+        <<"result_passthrough">> := Passthrough
+    } = bt4485_fixture(),
+    Samples = Inline ++ Raw ++ lists:append([S || #{<<"samples">> := S} <- Passthrough]),
+    lists:foreach(
+        fun({Src, M, Mode}) ->
+            V = bt4485_eval(binary_to_list(Src)),
+            ?assertEqual(
+                {Src,
+                    bt4485_outcome(fun() ->
+                        beamtalk_erlang_proxy:coerce_ffi_result(M, V, Mode)
+                    end)},
+                {Src, bt4485_outcome(fun() -> bt7296_unchanged(M, V, Mode) end)}
+            )
+        end,
+        [
+            {Src, M, Mode}
+         || Src <- Samples, {M, Mode} <- [{lists, stock}, {beamtalk_logging_config, beamtalk}]
+        ]
+    ).
 
 %%% ============================================================================
 %%% BT-4762: inline `Result` construction for {ok, V} / ok / {error, R} specs
@@ -2273,7 +2307,7 @@ bt7108_guard_rejects_funs_only_test() ->
 %% on a raise), anything
 %% else takes `native_call/5`, the call the delegate made before.
 bt4765_delegate(M, F, Args, {_, _} = Ctx, Mode) ->
-    bt4770_delegate(M, F, Args, Ctx, Mode, fun(Raw) -> Raw end).
+    bt4770_delegate(M, F, Args, Ctx, Mode, fun(Raw) -> bt7296_unchanged(M, Raw, Mode) end).
 
 %% BT-4770: `Wrap` is what the call site builds around the raw result inside the
 %% `try` (`bt4762_inline/3` for a spec that proves an inline `Result`).

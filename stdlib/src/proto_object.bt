@@ -88,8 +88,8 @@ abstract nil subclass: ProtoObject
   /// Send a message dynamically with an arguments list.
   ///
   /// Sent to a class, the class method runs in the caller's process, exactly
-  /// as the same send written out would, a constructor (`new`, `startLink`, ...)
-  /// too (ADR 0142, ADR 0153, ADR 0167).
+  /// as the same send written out would, `new` and `startLink` included
+  /// (ADR 0167).
   ///
   /// ## Examples
   /// ```beamtalk

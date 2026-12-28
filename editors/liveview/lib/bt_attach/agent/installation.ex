@@ -45,14 +45,14 @@ defmodule BtAttach.Agent.Installation do
   end
 
   defp program(env) do
-    candidates =
-      case env["BEAMTALK_CLI_PATH"] do
-        path when path in [nil, ""] ->
-          Enum.map(Environment.path_dirs(env), &Path.join(&1, exe("beamtalk")))
+    named = env["BEAMTALK_CLI_PATH"]
+    name = if named in [nil, ""], do: exe("beamtalk"), else: named
 
-        path ->
-          [path]
-      end
+    # A name without a folder is looked up in `PATH`, like a command.
+    candidates =
+      if Path.basename(name) == name,
+        do: Enum.map(Environment.path_dirs(env), &Path.join(&1, name)),
+        else: [name]
 
     case Enum.find(candidates, &File.regular?/1) do
       nil ->
@@ -63,6 +63,22 @@ defmodule BtAttach.Agent.Installation do
 
       path ->
         {:ok, Path.expand(path)}
+    end
+  end
+
+  @doc "The names of the tools of `beamtalk-mcp` that only read, as it says itself."
+  @spec reading_tools(t(), map()) :: {:ok, [String.t()]} | {:error, {atom(), String.t()}}
+  def reading_tools(installation, env \\ System.get_env()) do
+    args = ["--print-read-only-tools"]
+
+    # Lines that are no name are warnings, and only names of this list are allowed.
+    with {:ok, out} <- Tool.run(installation.mcp, args, directory(env), @timeout_ms, env),
+         [_ | _] = names <- Regex.scan(~r/^[a-z_]+$/m, String.replace(out, "\r", "")) do
+      {:ok, List.flatten(names)}
+    else
+      _ ->
+        {:error,
+         unusable(installation.beamtalk, "beamtalk-mcp doesn't say which of its tools only read")}
     end
   end
 
