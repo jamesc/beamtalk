@@ -35,7 +35,10 @@ def say(message):
 
 
 def arguments(args):
-    """The options that vary, or an exit as for a wrong command line."""
+    """The options that vary, or an exit as for a wrong command line.
+
+    Like Claude Code, a resumed session keeps its model unless one is named, so none is a
+    mistake of the IDE."""
     given = list(args)
     resume = None
     if args[: len(FIXED)] != FIXED:
@@ -46,11 +49,16 @@ def arguments(args):
     rest = rest[2:]
     if rest[:1] == ["--resume"]:
         resume, rest = rest[1], rest[2:]
+    if rest[:1] != ["--model"]:
+        sys.exit(f"stand-in: no model in {given}")
+    model, rest = rest[1], rest[2:]
+    if rest[:1] == ["--effort"]:
+        rest = rest[2:]
     if rest[:1] != ["--append-system-prompt"] or rest[2:3] != ["--mcp-config"]:
         sys.exit(f"stand-in: unexpected arguments {given}")
     if rest[4:] != ["--setting-sources=", "--strict-mcp-config"]:
         sys.exit(f"stand-in: unexpected arguments {given}")
-    return resume, rest[3]
+    return resume, model, rest[3]
 
 
 class Mcp:
@@ -106,7 +114,13 @@ def step(name, given, run):
     say({"type": "user", "message": {"content": [done]}})
 
 
-def answer(question, session, config):
+def refused(model):
+    """The models that the account can't use are in a file beside this one."""
+    path = os.path.join(HERE, "refused")
+    return os.path.exists(path) and model in open(path).read().split()
+
+
+def answer(question, session, config, model):
     word, _, rest = question.partition(" ")
     init = {
         "type": "system",
@@ -156,12 +170,20 @@ def answer(question, session, config):
     elif word == "error":
         return result(session, is_error=True, result=rest)
 
-    say({"type": "assistant", "message": {"content": [{"type": "text", "text": f"You said: {question}"}]}})
+    if refused(model):
+        said = f"There's an issue with the selected model ({model}). It may not exist or you may not have access to it. Run --model to pick a different model."
+        text = [{"type": "text", "text": said}]
+        say({"type": "assistant", "message": {"model": "<synthetic>", "content": text}})
+        return result(session, is_error=True, result=said)
+
+    name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
+    text = [{"type": "text", "text": f"You said: {question}"}]
+    say({"type": "assistant", "message": {"model": name, "content": text}})
     result(session, result="done")
 
 
 def main():
-    resume, path = arguments(sys.argv[1:])
+    resume, model, path = arguments(sys.argv[1:])
     with open(path) as file:
         config = json.load(file)
     record("started.json", {"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(), "mcp": config})
@@ -176,7 +198,7 @@ def main():
             response = {"subtype": "success", "request_id": message["request_id"], "response": {}}
             say({"type": "control_response", "response": response})
         elif message["type"] == "user":
-            answer(message["message"]["content"], session, config)
+            answer(message["message"]["content"], session, config, model)
 
 
 main()

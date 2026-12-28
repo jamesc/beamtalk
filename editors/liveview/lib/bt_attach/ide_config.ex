@@ -121,6 +121,19 @@ defmodule BtAttach.IdeConfig do
   @spec agent_deny_read(String.t()) :: term()
   def agent_deny_read(path \\ default_path()), do: agent_table(path)["deny_read"]
 
+  @doc """
+  The model and the effort of the agent, as someone wrote them: `BT_IDE_AGENT_MODEL` and
+  `BT_IDE_AGENT_EFFORT`, else `[agent]` / `model = "..."` and `effort = "..."` in
+  `ide.toml`, else `nil`. `BtAttach.Agent.Choice.default/2` reads them.
+  """
+  @spec agent_model(String.t()) :: String.t() | nil
+  def agent_model(path \\ default_path()),
+    do: lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path))
+
+  @spec agent_effort(String.t()) :: String.t() | nil
+  def agent_effort(path \\ default_path()),
+    do: lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path))
+
   defp agent_table(path),
     do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
 

@@ -67,6 +67,34 @@ moment.
 A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
+## Model and effort
+
+Beside Ask and Auto the box says which model answers, and how hard it thinks. Click it to
+choose: *Opus*, *Sonnet* or *Haiku*, and an effort from *Low* to *Max*. *Default* is what
+your account uses. The change counts from your next message on, and the conversation goes
+on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.json`.
+
+- **Before the first answer the box names what you chose, afterwards the model that
+  answered**, as Claude Code reports it. The names follow Claude Code: *Opus* is the newest
+  Opus that your Claude Code knows, so keep it up to date.
+- **If your account can't use a model**, the panel says so and goes back to the one before.
+  That question was not answered: send it again.
+- **An effort that a model doesn't have** becomes the next lower one it has. Claude Code
+  doesn't report that, so the box still names what you chose.
+
+What *Default* stands for can be set in `ide.toml`, also as a full name that isn't in the
+list:
+
+```toml
+[agent]
+provider = "claude"
+model = "sonnet"
+effort = "high"
+```
+
+For one start there are `BT_IDE_AGENT_MODEL` and `BT_IDE_AGENT_EFFORT`. The settings you
+made for Claude Code in the terminal don't count here: the IDE doesn't read them.
+
 ## This is no wall
 
 The agent can't save with its tools, and it has no shell. That keeps it on the path you

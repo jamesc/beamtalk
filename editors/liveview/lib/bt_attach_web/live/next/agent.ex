@@ -18,6 +18,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias BtAttach.Agent, as: Setting
+  alias BtAttach.Agent.Choice
   alias BtAttach.Agent.Claude
   alias BtAttach.Agent.Conversation
   alias BtAttach.Agent.Tools
@@ -119,6 +120,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
     do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
 
+  # One of the two: the other stays. An empty value is *Default*.
+  defp handle(socket, "choose", %{"what" => what, "name" => name})
+       when what in ["model", "effort"] and is_binary(name) do
+    choice = Map.put(socket.assigns.agent.choice, String.to_existing_atom(what), present(name))
+    done(socket, fn -> Conversation.choose(choice) end)
+  end
+
   defp handle(socket, "whole", %{"id" => id}) when is_binary(id),
     do: update(socket, :agent_whole, &if(known?(socket, id), do: MapSet.put(&1, id), else: &1))
 
@@ -135,6 +143,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp handle(socket, _event, _params), do: socket
+
+  defp present(""), do: nil
+  defp present(name), do: name
 
   defp known?(socket, id), do: is_map_key(socket.assigns.agent_parts, id)
 
@@ -421,6 +432,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
               {label}
             </button>
           </div>
+          <.choice agent={@agent} />
           <button
             :if={@agent.status == :idle}
             id="agent-send"
@@ -466,6 +478,110 @@ defmodule BtAttachWeb.Live.Next.Agent do
       {:ask, "Ask", "Before it changes something or runs code, the agent asks you"},
       {:auto, "Auto", "The agent runs and changes everything without asking"}
     ]
+
+  attr :agent, :map, required: true
+
+  # The model and the effort: closed it names them, open it changes them.
+  defp choice(assigns) do
+    ~H"""
+    <details
+      id="agent-choice"
+      class="choice"
+      phx-mounted={JS.ignore_attributes(["open"])}
+      phx-click-away={close_choice()}
+      phx-window-keydown={close_choice()}
+      phx-key="Escape"
+    >
+      <summary title="Model and effort">
+        <span class="sr">Model and effort: </span>{chosen(@agent)}
+      </summary>
+      <div class="pop">
+        <.options
+          what="model"
+          title="Model"
+          names={Choice.models()}
+          now={@agent.choice.model}
+          default={@agent.default.model}
+        />
+        <.options
+          what="effort"
+          title="Effort"
+          names={Choice.efforts()}
+          now={@agent.choice.effort}
+          default={@agent.default.effort}
+        />
+        <p class="mute">
+          {if @agent.answered, do: "The last answer came from #{@agent.answered}. "}Counts from your next message on.
+        </p>
+      </div>
+    </details>
+    """
+  end
+
+  defp close_choice, do: JS.remove_attribute("open", to: "#agent-choice")
+
+  attr :what, :string, required: true
+  attr :title, :string, required: true
+  attr :names, :list, required: true
+  attr :now, :string, required: true
+  attr :default, :string, required: true
+
+  defp options(assigns) do
+    ~H"""
+    <div role="group" aria-label={@title}>
+      <div class="mute">{@title}</div>
+      <div class="seg">
+        <button
+          :for={name <- [nil | @names]}
+          type="button"
+          class={@now == name && "on"}
+          aria-pressed={to_string(@now == name)}
+          phx-click="agent_choose"
+          phx-value-what={@what}
+          phx-value-name={name || ""}
+        >
+          {if name, do: named(name), else: default(@default)}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp default(nil), do: "Default"
+  defp default(name), do: "Default (#{named(name)})"
+
+  defp named("xhigh"), do: "Extra high"
+  defp named("claude-" <> _ = full), do: full
+  defp named(name), do: String.capitalize(name)
+
+  # The model that answered, as soon as one has, and else the one that is asked for.
+  defp chosen(%{choice: choice, default: default, answered: answered}) do
+    model =
+      cond do
+        answered -> short(answered)
+        name = choice.model || default.model -> short(name)
+        true -> "Default model"
+      end
+
+    case choice.effort || default.effort do
+      nil -> model
+      effort -> "#{model} · #{named(effort)}"
+    end
+  end
+
+  # `claude-opus-9-1-20990101` is `Opus 9.1`. A name of another form stays as it is.
+  defp short("claude-" <> rest = full) do
+    case Regex.run(~r/\A([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?\z/, rest) do
+      [_, name, major | more] ->
+        minor = Enum.at(more, 0, "")
+        String.capitalize(name) <> " " <> major <> if(minor == "", do: "", else: "." <> minor)
+
+      nil ->
+        full
+    end
+  end
+
+  defp short(name), do: named(name)
 
   defp status(%{questions: [_ | _]}), do: "The agent asks for permission"
   defp status(%{status: :idle}), do: ""

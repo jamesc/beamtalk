@@ -33,7 +33,16 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     end
   end
 
-  @idle %{status: :idle, mode: :ask, questions: [], entries: []}
+  @default %{model: nil, effort: nil}
+  @idle %{
+    status: :idle,
+    mode: :ask,
+    questions: [],
+    entries: [],
+    choice: @default,
+    default: @default,
+    answered: nil
+  }
 
   setup %{conn: conn} do
     {:ok, _} = Stub.start_state()
@@ -69,6 +78,49 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   end
 
   defp code(text), do: asks("evaluate", %{"code" => text}, :code)
+
+  describe "the model and the effort" do
+    defp named(view), do: view |> element("#agent-choice summary") |> render()
+    defp option(view, name), do: element(view, "#agent-choice .seg button", name)
+
+    test "it names what is asked for, and then what answered", %{conn: conn} do
+      view = open(conn)
+      assert named(view) =~ "Default model"
+      opus = %{model: "opus", effort: "xhigh"}
+      publish(view, choice: opus)
+      assert named(view) =~ "Opus · Extra high"
+
+      for {full, short} <- [
+            {"claude-opus-9-1-20990101", "Opus 9.1 ·"},
+            {"claude-sonnet-9", "Sonnet 9 ·"},
+            {"claude-haiku-9-20990101", "Haiku 9 ·"},
+            {"claude-9-old", "claude-9-old ·"},
+            {"other/model", "Other/model ·"}
+          ] do
+        publish(view, choice: opus, answered: full)
+        assert named(view) =~ short
+        assert view |> element("#agent-choice .pop") |> render() =~ full
+      end
+
+      publish(view, default: %{model: "claude-opus-9-1", effort: "low"})
+      assert named(view) =~ "Opus 9.1 · Low"
+      assert has_element?(view, "#agent-choice button.on", "Default (claude-opus-9-1)")
+      assert has_element?(view, "#agent-choice button.on", "Default (Low)")
+    end
+
+    test "each is chosen without the other", %{conn: conn} do
+      view = open(conn, %{@idle | choice: %{model: "opus", effort: "low"}})
+      view |> option("Sonnet") |> render_click()
+      assert_receive {:asked, {:choose, %{model: "sonnet", effort: "low"}}}
+      view |> option("Max") |> render_click()
+      assert_receive {:asked, {:choose, %{model: "opus", effort: "max"}}}
+      view |> element("#agent-choice [aria-label=Model] button", "Default") |> render_click()
+      assert_receive {:asked, {:choose, %{model: nil, effort: "low"}}}
+
+      render_hook(view, "agent_choose", %{"what" => "mode", "name" => "auto"})
+      refute_received {:asked, _}
+    end
+  end
 
   describe "who has it" do
     test "without the setting the page has no trace of it", %{conn: conn} do
@@ -333,8 +385,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
     view |> element(".work-bar button", "Agent") |> render_click()
-    assert view |> element(".box .seg .on") |> render() =~ "Ask"
-    view |> element(".box .seg button", "Auto") |> render_click()
+    assert view |> element(".box-row > .seg .on") |> render() =~ "Ask"
+    view |> element(".box-row > .seg button", "Auto") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
     view |> element("button", "New conversation") |> render_click()
     assert_receive {:asked, :clear}

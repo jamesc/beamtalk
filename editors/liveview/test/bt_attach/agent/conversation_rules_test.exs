@@ -104,6 +104,89 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert %{status: :running, entries: [%{text: "Why?"}]} = Conversation.snapshot(server)
   end
 
+  describe "the model" do
+    @opus %{model: "opus", effort: nil}
+
+    defp answers(server, worker, model),
+      do:
+        says(server, worker, %{
+          "type" => "assistant",
+          "message" => %{"model" => model, "content" => []}
+        })
+
+    test "a change starts another program for the next question, no change does not", context do
+      %{server: server} = context
+      worker = ask(server)
+      # Also while it works. This turn goes on as it is.
+      assert Conversation.choose(server, @opus) == :ok
+      answers(server, worker, "claude-sonnet-9")
+      assert %{status: :running, choice: @opus, answered: nil} = Conversation.snapshot(server)
+      send(server, {:agent_turn, worker, :ok})
+
+      next = ask(server, "And now?")
+      assert next != worker
+      answers(server, next, "claude-opus-9")
+      send(server, {:agent_turn, next, :ok})
+      assert %{answered: "claude-opus-9"} = Conversation.snapshot(server)
+
+      assert Conversation.ask(server, "Again") == :ok
+      assert_receive {:told, {:ask, "Again"}}
+      refute_received {:worker, _}
+    end
+
+    test "only what is offered", %{server: server} do
+      assert Conversation.choose(server, %{model: "--x", effort: nil}) == {:error, :not_offered}
+      assert %{choice: %{model: nil}} = Conversation.snapshot(server)
+    end
+
+    test "a refused one gives way to the last that answered", %{server: server} do
+      assert Conversation.choose(server, %{@opus | effort: "low"}) == :ok
+      worker = ask(server)
+      answers(server, worker, "claude-opus-9")
+      send(server, {:agent_turn, worker, :ok})
+      assert Conversation.choose(server, %{model: "haiku", effort: "max"}) == :ok
+      refuse(server, ask(server))
+
+      assert %{choice: %{model: "opus", effort: "max"}, entries: entries, status: :idle} =
+               Conversation.snapshot(server)
+
+      assert [%{kind: :error}, %{kind: :note, text: "The model is Opus again" <> _}] =
+               Enum.take(entries, -2)
+
+      # A new conversation keeps the choice, and what answered before.
+      assert Conversation.clear(server) == :ok
+      assert %{choice: %{model: "opus"}, entries: []} = Conversation.snapshot(server)
+      Conversation.choose(server, %{model: "haiku", effort: nil})
+      refuse(server, ask(server))
+      assert %{choice: %{model: "opus"}} = Conversation.snapshot(server)
+    end
+
+    test "a refused one that the person has already replaced changes nothing", context do
+      %{server: server} = context
+      Conversation.choose(server, @opus)
+      worker = ask(server)
+      Conversation.choose(server, %{model: "haiku", effort: nil})
+      refuse(server, worker)
+      assert %{choice: %{model: "haiku"}, entries: entries} = Conversation.snapshot(server)
+      assert %{kind: :error} = List.last(entries)
+    end
+
+    test "without another one to go back to it is Default, and Default stays", context do
+      %{server: server} = context
+      Conversation.choose(server, @opus)
+      refuse(server, ask(server))
+      assert %{choice: %{model: nil}} = Conversation.snapshot(server)
+      refuse(server, ask(server))
+      assert %{choice: %{model: nil}, entries: entries} = Conversation.snapshot(server)
+      assert %{kind: :error} = List.last(entries)
+    end
+
+    defp refuse(server, worker) do
+      send(server, {:agent_refused_model, worker})
+      send(server, {:agent_turn, worker, {:error, "No such model"}})
+    end
+  end
+
   test "each open question gets its own answer", %{server: server} do
     worker = ask(server)
     assert may(server, worker, "r", "read_method") == :allow
