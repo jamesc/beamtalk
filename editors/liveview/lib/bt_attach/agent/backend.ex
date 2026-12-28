@@ -46,10 +46,20 @@ defmodule BtAttach.Agent.Backend do
   def start_session(backend, timeout_ms),
     do: result(patiently(backend, timeout_ms, :startSession, []))
 
-  @doc "Send a question; `step/1` follows the answer."
-  def ask(backend, prompt) do
-    question = Enum.map(["", prompt, "IDE"], &to_beamtalk/1)
-    result(patiently(backend, 15_000, :"startTurn:prompt:title:", question))
+  @doc "Send a question with its pictures; `step/1` follows the answer."
+  @spec ask(t(), String.t(), [BtAttach.Agent.Picture.t()]) :: :ok | {:error, map()}
+  def ask(backend, prompt, pictures) do
+    # Bytes are a plain binary in Beamtalk, too.
+    pictures =
+      for %{data: data, kind: kind} <- pictures do
+        :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [
+          data,
+          to_beamtalk(kind)
+        ])
+      end
+
+    question = [to_beamtalk(""), to_beamtalk(prompt), pictures, to_beamtalk("IDE")]
+    result(patiently(backend, 15_000, :"startTurn:prompt:pictures:title:", question))
   end
 
   @doc "Wait up to a second for the next message: `:more`, or how the turn ended."

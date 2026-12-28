@@ -10,6 +10,8 @@ config itself, so `mcp ...` goes through the real beamtalk-mcp. It asks for perm
 before each tool.
 """
 
+import base64
+import hashlib
 import json
 import os
 import signal
@@ -142,7 +144,12 @@ def refused(model):
     return os.path.exists(path) and model in open(path).read().split()
 
 
-def answer(question, session, config, model):
+def answer(content, session, config, model):
+    # With pictures it is a list of blocks. The answer names what came of each.
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    question = " ".join(block["text"] for block in blocks if block["type"] == "text")
+    pictures = [block["source"] for block in blocks if block["type"] == "image"]
+    seen = [f"{p['media_type']} {hashlib.md5(base64.b64decode(p['data'])).hexdigest()}" for p in pictures]
     word, _, rest = question.partition(" ")
     init = {
         "type": "system",
@@ -225,7 +232,7 @@ def answer(question, session, config, model):
         return result(session, is_error=True, result=said)
 
     name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
-    text = [{"type": "text", "text": f"You said: {question}"}]
+    text = [{"type": "text", "text": " ".join([f"You said: {question}"] + seen)}]
     say({"type": "assistant", "message": {"model": name, "content": text}})
     result(session, result="done")
 

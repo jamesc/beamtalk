@@ -65,6 +65,31 @@ defmodule BtAttach.Agent.ClosedFiles do
     do: is_binary(pattern) and pattern =~ ~r/\A[^,()\s!#]([^,()\x00-\x1f]*[^,()\s])?\z/
 
   @doc """
+  Whether a file called `name` is closed. The browser gives a chosen file's name without its
+  folder, so a pattern with a folder in it can't tell.
+  """
+  @spec closed_name?(String.t(), term()) :: boolean()
+  def closed_name?(name, more \\ Application.get_env(:bt_attach, :agent_deny_read)) do
+    more = if is_list(more), do: Enum.filter(more, &usable?/1), else: []
+
+    Enum.reduce(@patterns ++ more, false, fn
+      "!" <> pattern, closed -> closed and not matches?(name, pattern)
+      pattern, closed -> closed or matches?(name, pattern)
+    end)
+  end
+
+  defp matches?(name, pattern) do
+    glob =
+      Regex.replace(~r/[*?]|[^*?]+/, pattern, fn
+        "*" -> ".*"
+        "?" -> "."
+        text -> Regex.escape(text)
+      end)
+
+    name =~ Regex.compile!("\\A" <> glob <> "\\z", "isu")
+  end
+
+  @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused
   it. Claude Code mostly reports that in a message of its own as well (`Claude.entries/1`),
   but not always. Should it say it in other words then, the panel shows those.

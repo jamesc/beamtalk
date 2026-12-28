@@ -133,7 +133,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # Back into the box of this page, to change it. Another page may have been faster.
   defp handle(socket, "edit", %{"id" => id}) do
     case call(fn -> Conversation.take_back(number(id)) end) do
-      {:ok, text} -> push_event(socket, "agent_text", %{text: text})
+      {:ok, text, _pictures} -> push_event(socket, "agent_text", %{text: text})
       {:error, :gone} -> socket
       :gone -> gone(socket)
     end

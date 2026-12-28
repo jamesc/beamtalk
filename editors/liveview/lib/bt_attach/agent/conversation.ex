@@ -6,8 +6,10 @@ defmodule BtAttach.Agent.Conversation do
   The one conversation with the agent (ADR 0169 Decision 2, BT-7277).
 
   It belongs to the front and not to a browser tab: closing a tab does not stop the
-  agent, and every tab shows the same conversation. It is kept in memory only.
-  Stopping the front ends it, and the agent with it.
+  agent, and every tab shows the same conversation. Stopping the front ends the agent.
+  With a directory for it (the option `:kept`), the conversation is written down at the
+  start and the end of each turn (`BtAttach.Agent.Kept`), so that it can be opened again.
+  The application gives none until the panel lists older conversations.
 
   `snapshot/0` is all there is to show, `subscribe/0` sends `{:agent, snapshot}`
   whenever that changes. A snapshot is a map:
@@ -26,18 +28,29 @@ defmodule BtAttach.Agent.Conversation do
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
     * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
-      held}`. Each is sent when the turn before it has ended well. One that is `held`
-      waits for the person: the turn was stopped or failed after it was written;
+      held, pictures}`, with the number of the pictures. Each is sent when the turn before
+      it has ended well. One that is `held` waits for the person: the turn was stopped or
+      failed after it was written;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
-      `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
-      `:result`).
+    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question` (`:text`, and
+      `:pictures`, how many went with it), `:text`, `:error` or `:note` (`:text`), or
+      `:step` (`:label`, `:what`, `:state`, `:result`).
   """
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Todo, Worker}
+  alias BtAttach.Agent.{
+    Choice,
+    Claude,
+    ClosedFiles,
+    Kept,
+    Permission,
+    Picture,
+    Servers,
+    Todo,
+    Worker
+  }
 
   require Logger
 
@@ -51,6 +64,9 @@ defmodule BtAttach.Agent.Conversation do
             entries: [],
             next: 1,
             session: nil,
+            # The file it is kept in, and its first words. Nothing is kept before a question.
+            kept: nil,
+            title: nil,
             worker: nil,
             mode: :ask,
             questions: [],
@@ -82,7 +98,8 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   @doc """
-  Ask a question. While the agent works it waits for the end of the turn.
+  Ask a question, with pictures or without. While the agent works it waits for the end of
+  the turn.
 
   Claude Code would take it in the middle of a turn, too, and read it after the tool that
   runs. But then nobody could change it or take it back, or see when it was read.
@@ -90,13 +107,15 @@ defmodule BtAttach.Agent.Conversation do
   `:brings_in` means that it would bring in a text of one of the person's servers with
   nobody asked (`BtAttach.Agent.Servers.brings_in?/2`).
   """
-  @spec ask(GenServer.server(), String.t()) ::
-          :ok | {:error, :empty | :too_long | :too_many | :brings_in}
-  def ask(server \\ __MODULE__, prompt) when is_binary(prompt),
-    do: GenServer.call(server, {:ask, String.trim(prompt)})
+  @spec ask(GenServer.server(), String.t(), [Picture.t()]) ::
+          :ok | {:error, :empty | :too_long | :too_many | :too_many_pictures | :brings_in}
+  def ask(server \\ __MODULE__, prompt, pictures \\ [])
+      when is_binary(prompt) and is_list(pictures),
+      do: GenServer.call(server, {:ask, String.trim(prompt), pictures})
 
-  @doc "Take a waiting message back. The reply has its text."
-  @spec take_back(GenServer.server(), pos_integer()) :: {:ok, String.t()} | {:error, :gone}
+  @doc "Take a waiting message back. The reply has its text and its pictures."
+  @spec take_back(GenServer.server(), pos_integer()) ::
+          {:ok, String.t(), [Picture.t()]} | {:error, :gone}
   def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
 
   @doc "Send a held message after all: now, or when the turn that runs has ended."
@@ -139,6 +158,18 @@ defmodule BtAttach.Agent.Conversation do
   @spec clear(GenServer.server()) :: :ok | {:error, :busy}
   def clear(server \\ __MODULE__), do: GenServer.call(server, :clear)
 
+  @doc "The conversations before this one, the latest first (`BtAttach.Agent.Kept`)."
+  @spec older(GenServer.server()) :: [Kept.head()]
+  def older(server \\ __MODULE__), do: GenServer.call(server, :older)
+
+  @doc "Go on with an older conversation instead of this one, which is kept."
+  @spec open(GenServer.server(), String.t()) :: :ok | {:error, :busy | :gone}
+  def open(server \\ __MODULE__, id), do: GenServer.call(server, {:open, id})
+
+  @doc "Delete an older conversation. Claude Code's own record of it stays with Claude Code."
+  @spec delete(GenServer.server(), String.t()) :: :ok | {:error, :not_deleted}
+  def delete(server \\ __MODULE__, id), do: GenServer.call(server, {:delete, id})
+
   @spec snapshot(GenServer.server()) :: %{
           status: atom(),
           mode: Permission.mode(),
@@ -148,7 +179,9 @@ defmodule BtAttach.Agent.Conversation do
           used: [String.t()],
           servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
-          waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
+          waiting: [
+            %{id: pos_integer(), text: String.t(), held: boolean(), pictures: non_neg_integer()}
+          ],
           todo: [Todo.task()],
           entries: [map()]
         }
@@ -177,26 +210,29 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
-  def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
+  def handle_call({:ask, "", []}, _from, state), do: {:reply, {:error, :empty}, state}
 
-  def handle_call({:ask, prompt}, _from, state) when byte_size(prompt) > @max_prompt,
+  def handle_call({:ask, prompt, _}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt}, _from, state) do
+  def handle_call({:ask, prompt, pictures}, _from, state) do
     servers = configured(state)
 
     cond do
+      length(pictures) > Picture.max_count() ->
+        {:reply, {:error, :too_many_pictures}, state}
+
       Servers.brings_in?(servers, prompt) ->
         {:reply, {:error, :brings_in}, state}
 
       state.status == :idle ->
-        {:reply, :ok, publish(begin(state, prompt, servers))}
+        {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
 
       length(state.waiting) >= @max_waiting ->
         {:reply, {:error, :too_many}, state}
 
       true ->
-        message = %{id: state.next, text: prompt, held: false}
+        message = %{id: state.next, text: prompt, held: false, pictures: pictures}
         state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
         {:reply, :ok, publish(state)}
     end
@@ -204,8 +240,11 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call({:take_back, id}, _from, state) do
     case Enum.split_with(state.waiting, &(&1.id == id)) do
-      {[%{text: text}], rest} -> {:reply, {:ok, text}, publish(%{state | waiting: rest})}
-      {[], _} -> {:reply, {:error, :gone}, state}
+      {[message], rest} ->
+        {:reply, {:ok, message.text, message.pictures}, publish(%{state | waiting: rest})}
+
+      {[], _} ->
+        {:reply, {:error, :gone}, state}
     end
   end
 
@@ -240,6 +279,41 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
+
+  def handle_call(:older, _from, state),
+    do: {:reply, Enum.reject(Kept.list(dir(state)), &(&1.id == state.kept)), state}
+
+  def handle_call({:open, _id}, _from, %{status: status} = state) when status != :idle,
+    do: {:reply, {:error, :busy}, state}
+
+  def handle_call({:open, id}, _from, %{kept: id} = state), do: {:reply, :ok, state}
+
+  def handle_call({:open, id}, _from, state) do
+    case Kept.load(dir(state), id) do
+      {:ok, head, entries} ->
+        end_worker(state.worker)
+        kept = Map.take(state, [:next, :choice, :worked, :waiting])
+        state = struct!(new(state.opts), kept)
+        # Not known counts as used.
+        used = if head.used == :unknown, do: ["a server"], else: head.used
+        state = %{state | kept: id, title: head.title, session: head.session, used: used}
+        {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
+
+      :error ->
+        {:reply, {:error, :gone}, state}
+    end
+  end
+
+  # The one that is open would be written again.
+  def handle_call({:delete, id}, _from, %{kept: id} = state),
+    do: {:reply, {:error, :not_deleted}, state}
+
+  def handle_call({:delete, id}, _from, state) do
+    case Kept.delete(dir(state), id) do
+      :ok -> {:reply, :ok, state}
+      {:error, _reason} -> {:reply, {:error, :not_deleted}, state}
+    end
+  end
 
   # From the worker, which waits for the reply.
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
@@ -348,7 +422,7 @@ defmodule BtAttach.Agent.Conversation do
   @impl true
   def handle_info({:agent_message, pid, message}, %{worker: {pid, _, _}} = state) do
     before = state
-    state = if id = message["session_id"], do: %{state | session: id}, else: state
+    state = if id = message["session_id"], do: in_session(state, id), else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
     state = if states = Claude.states(message), do: connected(state, states), else: state
     state = %{state | todo: Todo.take(state.todo, message)}
@@ -374,12 +448,13 @@ defmodule BtAttach.Agent.Conversation do
         {:error, sentence} -> failed(state, sentence)
       end
 
-    {:noreply, publish(state)}
+    {:noreply, publish(keep(state))}
   end
 
   def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
     Process.demonitor(ref, [:flush])
-    {:noreply, publish(failed(finish_steps(%{s | worker: nil, status: :idle}), sentence))}
+    state = failed(finish_steps(%{s | worker: nil, status: :idle}), sentence)
+    {:noreply, publish(keep(state))}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{worker: {_, ref, _}} = state) do
@@ -402,13 +477,16 @@ defmodule BtAttach.Agent.Conversation do
           failed(state, "The agent ended unexpectedly. Ask again to start it anew.")
       end
 
-    {:noreply, publish(state)}
+    {:noreply, publish(if(status == :idle, do: state, else: keep(state)))}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, state), do: end_worker(state.worker)
+  def terminate(_reason, state) do
+    if state.status != :idle, do: keep(state)
+    end_worker(state.worker)
+  end
 
   defp new(opts) do
     %__MODULE__{
@@ -419,9 +497,37 @@ defmodule BtAttach.Agent.Conversation do
     }
   end
 
-  # Start a turn.
-  defp begin(state, prompt, servers) do
-    state = add(state, %{kind: :question, text: prompt})
+  # Written down at once: without it nobody can go on, whatever ends the front.
+  defp in_session(%{session: id} = state, id), do: state
+  defp in_session(state, id), do: keep(%{state | session: id})
+
+  defp dir(state), do: Keyword.get(state.opts, :kept, fn -> nil end).()
+
+  defp keep(%{kept: nil} = state), do: state
+
+  defp keep(state) do
+    head = %{
+      id: state.kept,
+      at: System.os_time(:second),
+      title: state.title,
+      session: state.session,
+      used: state.used
+    }
+
+    Kept.store(
+      dir(state),
+      head,
+      state.entries |> Enum.reverse() |> Enum.map(&Map.delete(&1, :id))
+    )
+
+    state
+  end
+
+  # Start a turn. The pictures go with it, and only their number stays here.
+  defp begin(state, prompt, pictures, servers) do
+    state = add(state, %{kind: :question, text: prompt, pictures: length(pictures)})
+    title = if prompt == "", do: "A picture", else: Kept.title(prompt)
+    state = %{state | kept: state.kept || Kept.new_id(), title: state.title || title}
     given = Choice.given(state.choice, state.default)
 
     # A running Claude Code keeps its model and its servers, and one that isn't signed in
@@ -435,10 +541,11 @@ defmodule BtAttach.Agent.Conversation do
     worker =
       case if(same?, do: state.worker) do
         nil ->
-          Worker.start(prompt, state.session, [given: given] ++ with_servers(state.opts, servers))
+          opts = [given: given] ++ with_servers(state.opts, servers)
+          Worker.start({prompt, pictures}, state.session, opts)
 
         {pid, _ref, _guard} = worker ->
-          Worker.ask(pid, prompt)
+          Worker.ask(pid, {prompt, pictures})
           worker
       end
 
@@ -454,7 +561,9 @@ defmodule BtAttach.Agent.Conversation do
         refused?: false
     }
 
-    Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
+    keep(
+      Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
+    )
   end
 
   # Read each time: a change counts from the next question on.
@@ -496,7 +605,8 @@ defmodule BtAttach.Agent.Conversation do
     with {server, _tool} <- Servers.tool(question.kind),
          true <- server in Servers.names(state.servers),
          false <- server in state.used do
-      state = %{state | used: state.used ++ [server], allowed: MapSet.new()}
+      # Kept before the call is allowed: opened again, the conversation still has the texts.
+      state = keep(%{state | used: state.used ++ [server], allowed: MapSet.new()})
 
       if state.mode == :auto, do: tell_why(state), else: state
     else
@@ -540,7 +650,8 @@ defmodule BtAttach.Agent.Conversation do
           text = "A waiting message was not sent: it would bring in a server's text by itself."
           state |> add(%{kind: :error, text: text}) |> hold()
         else
-          begin(%{state | waiting: List.delete(state.waiting, message)}, message.text, servers)
+          state = %{state | waiting: List.delete(state.waiting, message)}
+          begin(state, message.text, message.pictures, servers)
         end
     end
   end
@@ -666,7 +777,7 @@ defmodule BtAttach.Agent.Conversation do
       used: state.used,
       servers: servers(state),
       questions: state.questions,
-      waiting: state.waiting,
+      waiting: Enum.map(state.waiting, &%{&1 | pictures: length(&1.pictures)}),
       todo: state.todo.tasks,
       entries: Enum.reverse(state.entries)
     }

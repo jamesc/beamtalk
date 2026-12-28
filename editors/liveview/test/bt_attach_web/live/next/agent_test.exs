@@ -212,7 +212,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute has_element?(view, "#agent-side[hidden]")
 
     view |> form("#agent-form", prompt: "Why is it 3?") |> render_submit()
-    assert_receive {:asked, {:ask, "Why is it 3?"}}
+    assert_receive {:asked, {:ask, "Why is it 3?", []}}
     assert_push_event(view, "agent_asked", %{})
 
     step = %{id: 2, kind: :step, use: "u", tool: "evaluate", label: "evaluate", what: "1 + 2"}
@@ -490,7 +490,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute has_element?(view, "#agent-next-7 [title=Send]")
     # Another one can be written.
     view |> form("#agent-form", prompt: "And save") |> render_submit()
-    assert_receive {:asked, {:ask, "And save"}}
+    assert_receive {:asked, {:ask, "And save", []}}
 
     publish(view, waiting: [%{message | held: true}])
     assert view |> element("#agent-next-7") |> render() =~ "Not sent"
@@ -500,7 +500,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert_receive {:asked, {:take_back, 7}}
     refute_push_event(view, "agent_text", %{})
 
-    Application.put_env(:bt_attach, :played_reply, {:ok, "Then\ntest it"})
+    Application.put_env(:bt_attach, :played_reply, {:ok, "Then\ntest it", []})
     view |> element("#agent-next-7 [title^=Change]") |> render_click()
     assert_push_event(view, "agent_text", %{text: "Then\ntest it"})
 

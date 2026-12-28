@@ -9,7 +9,7 @@ defmodule BtAttach.Agent.ConversationTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Agent.{ClosedFiles, Conversation, Runtime, Servers}
+  alias BtAttach.Agent.{ClosedFiles, Conversation, Picture, Runtime, Servers}
   alias BtAttach.Workspace
 
   @stand_in Path.expand("../../support/agent/claude", __DIR__)
@@ -31,7 +31,7 @@ defmodule BtAttach.Agent.ConversationTest do
     start_supervised!({Runtime, name: __MODULE__.Runtime, find: &BtAttach.AgentSetup.find/0})
     {:ok, closed} = ClosedFiles.rules(@more)
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
-    opts = opts ++ [closed: closed]
+    opts = opts ++ [closed: closed, kept: fn -> Path.join(dir, "kept") end]
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     server = start_supervised!({Conversation, opts})
@@ -160,6 +160,31 @@ defmodule BtAttach.Agent.ConversationTest do
     until(&(&1.status == :idle))
   end
 
+  test "pictures reach Claude Code as they are, in their order", %{server: server} do
+    pictures =
+      for {start, kind} <- [
+            {<<0x89, "PNG\r\n", 0x1A, "\n">>, "png"},
+            {<<"GIF89a", 9, 0, 9, 0>>, "gif"}
+          ] do
+        {:ok, picture} = Picture.read("a." <> kind, start <> :crypto.strong_rand_bytes(300_000))
+        picture
+      end
+
+    seen =
+      Enum.map_join(
+        pictures,
+        " ",
+        &"#{&1.kind} #{Base.encode16(:erlang.md5(&1.data), case: :lower)}"
+      )
+
+    :ok = Conversation.ask(server, "What is this?", pictures)
+    assert last(until(&(&1.status == :idle))).text == "You said: What is this? " <> seen
+
+    # Without a word, and in the program that runs already.
+    :ok = Conversation.ask(server, "", pictures)
+    assert last(until(&(&1.status == :idle))).text == "You said:  " <> seen
+  end
+
   @tag servers: ["linear"], look_ms: 100
   test "a server that connects later is asked for its tools again", %{server: server} do
     :ok = Conversation.set_mode(server, :auto)
@@ -228,6 +253,18 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert %{entries: [%{kind: :question}, %{kind: :text}], todo: [_, _, _]} =
              until(&(&1.status == :idle))
+  end
+
+  test "an older conversation goes on in the session it had", %{server: server, tmp_dir: dir} do
+    answer(server, "one")
+    :ok = Conversation.clear(server)
+    refute "--resume" in (answer(server, "two") && started(dir)["argv"])
+    [%{id: id, session: "session-1"}] = Conversation.older(server)
+    :ok = Conversation.open(server, id)
+    assert [_, _, %{text: "three"}, %{text: "You said: three"}] = answer(server, "three").entries
+
+    assert ["--resume", "session-1" | _] =
+             Enum.drop_while(started(dir)["argv"], &(&1 != "--resume"))
   end
 
   @tag idle_ms: 500

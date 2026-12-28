@@ -1,0 +1,183 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.Kept do
+  @moduledoc """
+  The conversations with the agent, on disk (ADR 0169 Decision 6, BT-7342).
+
+  A file has what the panel showed, and the id of Claude Code's session. What the agent
+  remembers is in Claude Code's own transcript, which has no documented form: it is
+  needed to go on with a conversation, and is not read here.
+
+  The files are in the directory of the workspace, as the drafts are (`BtAttach.Drafts`):
+  outside the project, for their owner only, and gone when the workspace is deleted. The
+  first line of a file is what the list shows, so the list doesn't read the rest.
+  """
+
+  alias BtAttach.AtomicFile
+  alias BtAttach.BeamtalkHome
+
+  require Logger
+
+  @dir_name "ide-conversations"
+  # Claude Code tidies up its own after 30 days, so an old one can only be read.
+  @max_kept 50
+  @max_title 120
+  @max_head 10_000
+
+  @fields %{
+    question: [:text],
+    text: [:text],
+    error: [:text],
+    note: [:text],
+    step: [:tool, :label, :what, :use, :result]
+  }
+  @states %{"ok" => :ok, "failed" => :failed, "refused" => :refused}
+
+  @typedoc """
+  `used` are the person's own MCP servers that the agent has used in it, or `:unknown`, which
+  counts as some (ADR 0169 Amendment 1).
+  """
+  @type head :: %{
+          id: String.t(),
+          at: integer(),
+          title: String.t(),
+          session: String.t() | nil,
+          used: [String.t()] | :unknown
+        }
+
+  @doc "Where the conversations of this workspace are, or nil if it isn't on this machine."
+  @spec dir() :: Path.t() | nil
+  def dir do
+    case BeamtalkHome.dir_of(BtAttach.Workspace.node_name()) do
+      {:ok, _id, dir} -> Path.join(dir, @dir_name)
+      :error -> nil
+    end
+  end
+
+  @spec new_id() :: String.t()
+  def new_id, do: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+
+  @doc "The first words of a conversation, on one line."
+  @spec title(String.t()) :: String.t()
+  def title(text) do
+    text
+    |> String.slice(0, 2 * @max_title)
+    |> String.split()
+    |> Enum.join(" ")
+    |> String.slice(0, @max_title)
+  end
+
+  @doc "All of them, the latest first."
+  @spec list(Path.t() | nil) :: [head()]
+  def list(nil), do: []
+
+  def list(dir) do
+    dir
+    |> Path.join("*.json")
+    |> Path.wildcard()
+    |> Enum.flat_map(fn file ->
+      case head(file) do
+        {:ok, head} -> [head]
+        :error -> []
+      end
+    end)
+    |> Enum.sort_by(& &1.at, :desc)
+  end
+
+  @doc "Write one, and take away the oldest if there are too many."
+  @spec store(Path.t() | nil, head(), [map()]) :: :ok
+  def store(nil, _head, _entries), do: :ok
+
+  def store(dir, head, entries) do
+    with {:ok, first} <- Jason.encode(head),
+         {:ok, rest} <- Jason.encode(entries),
+         :ok <- private(dir),
+         :ok <- AtomicFile.write(file(dir, head.id), [first, "\n", rest], mode: 0o600) do
+      dir |> list() |> Enum.drop(@max_kept) |> Enum.each(&File.rm(file(dir, &1.id)))
+    else
+      # A reason that is no atom has the text in it, which has no place in the log.
+      {:error, reason} ->
+        reason = if is_atom(reason), do: reason, else: :not_text
+        Logger.warning("The agent's conversation can't be kept in #{dir}: #{reason}")
+
+        # What is there from before would say that a server was not used.
+        with {:ok, %{used: used}} when used != head.used <- head(file(dir, head.id)),
+             do: File.rm(file(dir, head.id))
+
+        :ok
+    end
+  end
+
+  @doc "One of them, with its entries, oldest first."
+  @spec load(Path.t() | nil, String.t()) :: {:ok, head(), [map()]} | :error
+  def load(dir, id) do
+    with true <- dir != nil and id?(id),
+         file = file(dir, id),
+         {:ok, head} <- head(file),
+         {:ok, text} <- File.read(file),
+         [_, rest] <- String.split(text, "\n", parts: 2),
+         {:ok, entries} when is_list(entries) <- Jason.decode(rest) do
+      {:ok, head, Enum.flat_map(entries, &entry/1)}
+    else
+      _ -> :error
+    end
+  end
+
+  @spec delete(Path.t() | nil, String.t()) :: :ok | {:error, File.posix()}
+  def delete(dir, id) do
+    case (dir != nil and id?(id)) && File.rm(file(dir, id)) do
+      {:error, reason} when reason != :enoent -> {:error, reason}
+      _ -> :ok
+    end
+  end
+
+  # An id comes from a page, and becomes the name of a file.
+  defp id?(id), do: is_binary(id) and id =~ ~r/\A[0-9a-f]{16}\z/
+
+  defp file(dir, id), do: Path.join(dir, id <> ".json")
+
+  defp private(dir), do: with(:ok <- File.mkdir_p(dir), do: File.chmod(dir, 0o700))
+
+  defp head(file) do
+    with {:ok, line} <- File.open(file, [:read, :binary], &IO.binread(&1, @max_head)),
+         true <- is_binary(line),
+         [first, _] <- String.split(line, "\n", parts: 2),
+         {:ok, %{"id" => id, "at" => at, "title" => title} = head} <- Jason.decode(first),
+         true <- id?(id) and Path.basename(file) == id <> ".json",
+         true <- is_integer(at) and is_binary(title) do
+      session = if is_binary(head["session"]), do: head["session"]
+      {:ok, %{id: id, at: at, title: title, session: session, used: used(head["used"])}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp used(names) do
+    if is_list(names) and Enum.all?(names, &is_binary/1), do: names, else: :unknown
+  end
+
+  defp entry(%{"kind" => kind} = given) do
+    with {kind, fields} <- Enum.find(@fields, fn {name, _} -> to_string(name) == kind end),
+         true <- Enum.all?(fields, &is_binary(given[to_string(&1)])) do
+      entry = Map.new([{:kind, kind} | Enum.map(fields, &{&1, given[to_string(&1)]})])
+      # Not the pictures themselves: they are kept in no file of the front.
+      entry = if kind == :question, do: Map.put(entry, :pictures, count(given)), else: entry
+      [if(kind == :step, do: step(entry, given), else: entry)]
+    else
+      _ -> []
+    end
+  end
+
+  defp entry(_given), do: []
+
+  # A step that ran when the IDE ended doesn't run any more. One that used a server of the
+  # person has all that was sent (`Claude.step/2`).
+  defp step(entry, given) do
+    entry = Map.put(entry, :state, @states[given["state"]] || :stopped)
+    if is_binary(given["sent"]), do: Map.put(entry, :sent, given["sent"]), else: entry
+  end
+
+  defp count(%{"pictures" => count}) when is_integer(count) and count > 0, do: count
+  defp count(_given), do: 0
+end
