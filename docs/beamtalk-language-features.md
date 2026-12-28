@@ -673,6 +673,16 @@ p := Point x: 3 y: 4                 // => Point(3, 4)
 
 The keyword constructor form (`Point x: 3 y: 4`) is preferred for readability. The argument order follows the order the slots were declared.
 
+The compiler checks a literal map given to `new:` like the keyword form: a key that names no field, a missing field without a default, and a value that doesn't fit the field's declared type are reported. A map that comes in through a variable is not checked.
+
+```beamtalk
+Value subclass: Mouse
+  field: name :: String
+
+Mouse new: #{#name => "Tilly"}       // => _
+// Mouse new: #{#name => 5}          // ⚠️ Field 'name' of 'new:' on Mouse expects String, got Integer
+```
+
 #### with*: functional setters
 
 Each slot automatically gets a `with<SlotName>:` method that returns a **new instance** with that slot changed. The original object is unchanged.

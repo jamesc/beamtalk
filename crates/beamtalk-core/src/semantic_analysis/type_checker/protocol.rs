@@ -128,34 +128,49 @@ impl TypeChecker {
                         continue;
                     };
                     let arg_type = arg_type.clone();
-                    // ADR 0068 §Protocol Composition / ADR 0102 §1/§3: a
-                    // parameter declared `:: P1 & P2` requires conformance
-                    // to *every* protocol operand. Each operand is resolved
-                    // through its alias (chain) first, so `Animal & Noisy`
-                    // with `type Noisy = Barker` checks `Barker` (BT-5364),
-                    // and an alias to an intersection (`type Pet = Animal &
-                    // Barker`) is split the same way (BT-5360). A union
-                    // parameter, or an intersection with a union operand
-                    // (which distributes), is judged by the argument check
-                    // instead (`union_accepts`, BT-5363), which also reports
-                    // the protocol operands itself when it reaches no verdict
-                    // (`check_distributed_protocols`).
-                    if self.intersection_has_union_operand(expected_ty) {
-                        continue;
-                    }
-                    for protocol in
-                        self.protocol_operands(expected_ty, hierarchy, protocol_registry)
-                    {
-                        self.check_protocol_argument_conformance(
-                            &arg_type,
-                            &protocol,
-                            arg.span(),
-                            hierarchy,
-                            protocol_registry,
-                        );
-                    }
+                    self.check_declared_protocols(
+                        &arg_type,
+                        expected_ty,
+                        arg.span(),
+                        hierarchy,
+                        protocol_registry,
+                    );
                 }
             }
+        }
+    }
+
+    /// Checks a value of type `value_ty` against the protocols that `declared`
+    /// (a parameter's type, or a field's in `new: #{...}`) names.
+    ///
+    /// ADR 0068 §Protocol Composition / ADR 0102 §1/§3: a parameter declared
+    /// `:: P1 & P2` requires conformance to *every* protocol operand. Each
+    /// operand is resolved through its alias (chain) first, so `Animal & Noisy`
+    /// with `type Noisy = Barker` checks `Barker` (BT-5364), and an alias to an
+    /// intersection (`type Pet = Animal & Barker`) is split the same way
+    /// (BT-5360). A union parameter, or an intersection with a union operand
+    /// (which distributes), is judged by the argument check instead
+    /// (`union_accepts`, BT-5363), which also reports the protocol operands
+    /// itself when it reaches no verdict (`check_distributed_protocols`).
+    pub(super) fn check_declared_protocols(
+        &mut self,
+        value_ty: &InferredType,
+        declared: &DeclaredType,
+        span: crate::source_analysis::Span,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        if self.intersection_has_union_operand(declared) {
+            return;
+        }
+        for protocol in self.protocol_operands(declared, hierarchy, protocol_registry) {
+            self.check_protocol_argument_conformance(
+                value_ty,
+                &protocol,
+                span,
+                hierarchy,
+                protocol_registry,
+            );
         }
     }
 

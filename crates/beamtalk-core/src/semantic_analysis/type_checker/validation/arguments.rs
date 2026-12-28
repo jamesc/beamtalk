@@ -37,6 +37,10 @@ struct ArgSite<'a> {
     selector: &'a str,
     /// Zero-based position of the argument.
     index: usize,
+    /// The field a value of a `new: #{...}` literal is for (BT-7306), judged as
+    /// the argument of the keyword constructor is. `arg_exprs` holds that
+    /// value alone and `index` is 0.
+    field: Option<&'a EcoString>,
     span: Span,
     arg_exprs: Option<&'a [Expression]>,
     env: Option<&'a super::super::TypeEnv>,
@@ -44,6 +48,31 @@ struct ArgSite<'a> {
     /// check then compares its class only, since each element was compared
     /// on its own.
     elementwise: bool,
+}
+
+impl ArgSite<'_> {
+    /// The headline of a wrong-typed argument, or of a wrong-typed field value.
+    fn mismatch_message(
+        &self,
+        expected: &impl std::fmt::Display,
+        actual: &impl std::fmt::Display,
+    ) -> String {
+        let (selector, class_name) = (self.selector, self.class_name);
+        match self.field {
+            None => argument_type_message(self.index + 1, &selector, class_name, expected, actual),
+            Some(field) => format!(
+                "Field '{field}' of '{selector}' on {class_name} expects {expected}, got {actual}"
+            ),
+        }
+    }
+
+    /// The same place in the middle of a sentence ("Element 2 of argument 1").
+    fn label(&self) -> String {
+        match self.field {
+            None => format!("argument {}", self.index + 1),
+            Some(field) => format!("field '{field}'"),
+        }
+    }
 }
 
 /// The one compile-time wording of a wrong-typed argument (ADR 0160 decision
@@ -413,7 +442,6 @@ impl TypeChecker {
     /// protocol metatype `P class` whose `class` requirement supplies
     /// `param_types` (ADR 0144).
     #[allow(clippy::too_many_arguments)] // arg_exprs + env needed for origin tracing
-    #[allow(clippy::too_many_lines)] // one block per kind of argument
     pub(in super::super) fn check_args_against_param_types(
         &mut self,
         class_name: &EcoString,
@@ -430,207 +458,258 @@ impl TypeChecker {
             let Some(expected_declared) = expected else {
                 continue;
             };
-            let elementwise = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|arg| {
-                self.check_list_literal_elements(
-                    class_name,
-                    selector,
-                    i + 1,
-                    arg,
-                    expected_declared,
-                    hierarchy,
-                )
-            });
             let site = ArgSite {
                 class_name,
                 selector,
                 index: i,
+                field: None,
                 span,
                 arg_exprs,
                 env,
-                elementwise,
+                elementwise: false,
             };
-            // Resolve a declared parameter type that names one of
-            // the receiver's own generic type params — bare (`V`) or nested
-            // (`List(E)`, `Dictionary(K, V)`) — to its concrete substituted
-            // type before any of the compatibility checks below. Without
-            // this, `at:put:`/`++`/etc. on a `Dictionary(K, V)`/`List(E)`
-            // instance always passed any element argument: `V`/`E`/`K` are
-            // never registered hierarchy classes, so `assignable`'s
-            // "unknown declared class -> conservatively compatible" escape
-            // hatch (and `assignable`'s generic-placeholder shortcut)
-            // fired unconditionally.
-            //
-            // Only substitutes when `expected_ty` actually references one
-            // of `class_subst`'s keys — every other declared type (plain
-            // classes, unions, and in particular alias names like
-            // `RestartStrategy`, which also aren't registered hierarchy
-            // classes) is left byte-for-byte untouched, so this can't
-            // regress the alias/protocol/union handling below by feeding
-            // `resolve_type_param` an unrelated string it would otherwise
-            // resolve to `Dynamic`.
-            // `declared_references_class_param` and the compatibility
-            // checks below are string-level helpers — render the structured
-            // type once at this boundary (byte-
-            // identical to the old stored string); `resolve_type_param`
-            // itself takes the structured `DeclaredType` directly.
-            // A shape (ADR 0147) or a `\` / `&` type (ADR 0102) is judged
-            // structurally; everything else keeps the string-level nominal
-            // rules below, which know neither.
-            if self.check_structural_arg(&site, arg_ty, expected_declared, class_subst, hierarchy) {
-                continue;
-            }
-            let expected_declared_str = eco_format!("{expected_declared}");
-            // `alias_reference` is what the parameter type names, for the alias
-            // lookup below: the substituted type when a class type parameter
-            // was bound, else the declared type itself.
-            let substituted_resolved;
-            let substituted_expected;
-            let (expected_ty, alias_reference): (&EcoString, AliasReference<'_>) = if !class_subst
-                .is_empty()
-                && Self::declared_references_class_param(expected_declared, class_subst)
-            {
-                substituted_resolved = super::super::TypeChecker::resolve_type_param(
-                    expected_declared,
-                    class_subst,
-                    &HashMap::new(),
-                    hierarchy,
-                );
-                substituted_expected = substituted_resolved.display_name();
-                (
-                    &substituted_expected,
-                    AliasReference::Resolved(&substituted_resolved),
-                )
-            } else {
-                (
-                    &expected_declared_str,
-                    AliasReference::Declared(expected_declared),
-                )
-            };
-            // `method.param_types` predates ADR 0108 and stores a
-            // bare `EcoString` with no alias provenance — unlike an
-            // `InferredType`, which tags via
-            // `TypeProvenance::Aliased` when resolved through
-            // `resolve_type_annotation`. Re-resolve `expected_ty` through
-            // `AliasRegistry::resolve_display_name` when it names a
-            // registered alias so this diagnostic renders `AliasName
-            // (expansion)` just like a mismatched alias-typed local/return
-            // type already does; fall back to the existing `UndefinedObject`
-            // -> `Nil` display otherwise. Computed once here and reused by
-            // every `arg_ty` arm below.
-            let expected_display = self
-                .alias_registry
-                .as_ref()
-                .and_then(|registry| registry.resolve_display_name(expected_ty))
-                .unwrap_or_else(|| InferredType::class_name_for_diagnostic(expected_ty.as_str()));
-            // `expected_display` above only fixes the diagnostic
-            // text (display-only scope). `assignable`
-            // below still has an "unknown declared class → conservatively
-            // compatible" escape hatch that fires on the unresolved bare
-            // alias name, making argument-type checking against an
-            // alias-typed parameter a silent no-op. Resolve to the
-            // structural expansion so the checks below actually validate.
-            // The expected type, structurally: an alias expanded, a declared
-            // type read once through the boundary, a substituted type as
-            // resolved. `expected_structural` is its spelling for the metatype
-            // rules, which still read text (ADR 0161 step 4c).
-            let declared_here = matches!(alias_reference, AliasReference::Declared(_));
-            let expanded = Self::expand_alias_structural(
-                alias_reference,
-                self.alias_registry.as_deref(),
+            self.check_arg_against_param_type(
+                site,
+                arg_ty,
+                expected_declared,
+                class_subst,
                 hierarchy,
             );
-            let (expected_resolved, alias_deps) =
-                expanded.unwrap_or_else(|| match alias_reference {
-                    AliasReference::Resolved(resolved) => (resolved.clone(), Vec::new()),
-                    AliasReference::Declared(declared) => resolve_declared_boundary(
-                        declared,
-                        hierarchy,
-                        self.alias_registry.as_deref(),
-                        self.protocol_registry.as_deref(),
-                        None,
-                    ),
-                });
-            self.referenced_aliases.extend(alias_deps);
-            // A parameter declared as a protocol, or as an alias of one, is
-            // the conformance pass's (`check_protocol_argument_conformance`,
-            // which runs later and words the finding as conformance). It
-            // reads the declaration, so a class type parameter bound to a
-            // protocol (`add:` on a `List(Engine)`) is judged here.
-            if declared_here
-                && matches!(&expected_resolved, InferredType::Known { class_name, .. }
-                    if self.cx(hierarchy).names_protocol(class_name))
-            {
-                continue;
-            }
-            // A class literal and a class-method `self` infer `Meta` and take
-            // the metatype path; this flag is the fallback for a class-literal
-            // expression whose inferred type is still an instance (a caller
-            // that hands in `Known` for it).
-            let is_class_ref_arg = arg_exprs
-                .and_then(|exprs| exprs.get(i))
-                .is_some_and(|e| matches!(e, Expression::ClassReference { .. }));
-            // Complementary to the `expected_structural` resolution
-            // above (which only resolves the *declared/expected*
-            // side) — `arg_ty` itself can be a bare `InferredType::Known`
-            // naming a registered alias on the *actual* side, e.g. a message
-            // send whose callee's `MethodInfo::return_type` is the raw alias
-            // name `RestartStrategy` (send-site resolution expands aliases
-            // only when a registry is threaded through — several
-            // `resolve_declared_type` call sites, e.g. the class-object tower,
-            // pass `None`).
-            // Structural compatibility below (`assignable` and the
-            // `InferredType::Union` arm's `classify_union_members`) only
-            // understands the *expansion*, not the alias name, so re-resolve
-            // `arg_ty` through the same `resolve_type_annotation` entry point
-            // every declared annotation uses when its class name is a known
-            // alias — this reuses the existing, tested `Known`/`Union`
-            // compatibility and diagnostic paths unchanged rather than
-            // special-casing alias names here.
-            let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty, hierarchy);
-            let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
-            match arg_ty {
-                InferredType::Known { .. }
-                | InferredType::Singleton { .. }
-                | InferredType::Negation { .. } => self.check_known_arg(
-                    &site,
+        }
+    }
+
+    /// Check the value given for `field` in `class_name new: #{...}` against
+    /// the field's declared type (BT-7306), by the rules and with the severity
+    /// of an argument of the keyword constructor.
+    pub(super) fn check_new_field_value(
+        &mut self,
+        class_name: &EcoString,
+        field: &EcoString,
+        declared: &DeclaredType,
+        value: &Expression,
+        hierarchy: &ClassHierarchy,
+        env: &super::super::TypeEnv,
+    ) {
+        let Some(value_ty) = self.type_map.get(value.span()).cloned() else {
+            return;
+        };
+        let site = ArgSite {
+            class_name,
+            selector: "new:",
+            index: 0,
+            field: Some(field),
+            span: value.span(),
+            arg_exprs: Some(std::slice::from_ref(value)),
+            env: Some(env),
+            elementwise: false,
+        };
+        self.check_arg_against_param_type(site, &value_ty, declared, &HashMap::new(), hierarchy);
+        // For an argument, the conformance pass judges the protocols a parameter
+        // declares; it walks sends and does not see a value inside a map.
+        if let Some(registry) = self.protocol_registry.clone() {
+            self.check_declared_protocols(&value_ty, declared, value.span(), hierarchy, &registry);
+        }
+    }
+
+    /// One argument of [`Self::check_args_against_param_types`]. Sets
+    /// `site.elementwise` itself.
+    #[allow(clippy::too_many_lines)] // one block per kind of argument
+    fn check_arg_against_param_type(
+        &mut self,
+        mut site: ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) {
+        site.elementwise = site
+            .arg_exprs
+            .and_then(|exprs| exprs.get(site.index))
+            .is_some_and(|arg| {
+                self.check_list_literal_elements(&site, arg, expected_declared, hierarchy)
+            });
+        let site = &site;
+        // Resolve a declared parameter type that names one of
+        // the receiver's own generic type params — bare (`V`) or nested
+        // (`List(E)`, `Dictionary(K, V)`) — to its concrete substituted
+        // type before any of the compatibility checks below. Without
+        // this, `at:put:`/`++`/etc. on a `Dictionary(K, V)`/`List(E)`
+        // instance always passed any element argument: `V`/`E`/`K` are
+        // never registered hierarchy classes, so `assignable`'s
+        // "unknown declared class -> conservatively compatible" escape
+        // hatch (and `assignable`'s generic-placeholder shortcut)
+        // fired unconditionally.
+        //
+        // Only substitutes when `expected_ty` actually references one
+        // of `class_subst`'s keys — every other declared type (plain
+        // classes, unions, and in particular alias names like
+        // `RestartStrategy`, which also aren't registered hierarchy
+        // classes) is left byte-for-byte untouched, so this can't
+        // regress the alias/protocol/union handling below by feeding
+        // `resolve_type_param` an unrelated string it would otherwise
+        // resolve to `Dynamic`.
+        // `declared_references_class_param` and the compatibility
+        // checks below are string-level helpers — render the structured
+        // type once at this boundary (byte-
+        // identical to the old stored string); `resolve_type_param`
+        // itself takes the structured `DeclaredType` directly.
+        // A shape (ADR 0147) or a `\` / `&` type (ADR 0102) is judged
+        // structurally; everything else keeps the string-level nominal
+        // rules below, which know neither.
+        if self.check_structural_arg(site, arg_ty, expected_declared, class_subst, hierarchy) {
+            return;
+        }
+        let expected_declared_str = eco_format!("{expected_declared}");
+        // `alias_reference` is what the parameter type names, for the alias
+        // lookup below: the substituted type when a class type parameter
+        // was bound, else the declared type itself.
+        let substituted_resolved;
+        let substituted_expected;
+        let (expected_ty, alias_reference): (&EcoString, AliasReference<'_>) = if !class_subst
+            .is_empty()
+            && Self::declared_references_class_param(expected_declared, class_subst)
+        {
+            substituted_resolved = super::super::TypeChecker::resolve_type_param(
+                expected_declared,
+                class_subst,
+                &HashMap::new(),
+                hierarchy,
+            );
+            substituted_expected = substituted_resolved.display_name();
+            (
+                &substituted_expected,
+                AliasReference::Resolved(&substituted_resolved),
+            )
+        } else {
+            (
+                &expected_declared_str,
+                AliasReference::Declared(expected_declared),
+            )
+        };
+        // `method.param_types` predates ADR 0108 and stores a
+        // bare `EcoString` with no alias provenance — unlike an
+        // `InferredType`, which tags via
+        // `TypeProvenance::Aliased` when resolved through
+        // `resolve_type_annotation`. Re-resolve `expected_ty` through
+        // `AliasRegistry::resolve_display_name` when it names a
+        // registered alias so this diagnostic renders `AliasName
+        // (expansion)` just like a mismatched alias-typed local/return
+        // type already does; fall back to the existing `UndefinedObject`
+        // -> `Nil` display otherwise. Computed once here and reused by
+        // every `arg_ty` arm below.
+        let expected_display = self
+            .alias_registry
+            .as_ref()
+            .and_then(|registry| registry.resolve_display_name(expected_ty))
+            .unwrap_or_else(|| InferredType::class_name_for_diagnostic(expected_ty.as_str()));
+        // `expected_display` above only fixes the diagnostic
+        // text (display-only scope). `assignable`
+        // below still has an "unknown declared class → conservatively
+        // compatible" escape hatch that fires on the unresolved bare
+        // alias name, making argument-type checking against an
+        // alias-typed parameter a silent no-op. Resolve to the
+        // structural expansion so the checks below actually validate.
+        // The expected type, structurally: an alias expanded, a declared
+        // type read once through the boundary, a substituted type as
+        // resolved. `expected_structural` is its spelling for the metatype
+        // rules, which still read text (ADR 0161 step 4c).
+        let declared_here = matches!(alias_reference, AliasReference::Declared(_));
+        let expanded = Self::expand_alias_structural(
+            alias_reference,
+            self.alias_registry.as_deref(),
+            hierarchy,
+        );
+        let (expected_resolved, alias_deps) = expanded.unwrap_or_else(|| match alias_reference {
+            AliasReference::Resolved(resolved) => (resolved.clone(), Vec::new()),
+            AliasReference::Declared(declared) => resolve_declared_boundary(
+                declared,
+                hierarchy,
+                self.alias_registry.as_deref(),
+                self.protocol_registry.as_deref(),
+                None,
+            ),
+        });
+        self.referenced_aliases.extend(alias_deps);
+        // A parameter declared as a protocol, or as an alias of one, is
+        // the conformance pass's (`check_protocol_argument_conformance`,
+        // which runs later and words the finding as conformance). It
+        // reads the declaration, so a class type parameter bound to a
+        // protocol (`add:` on a `List(Engine)`) is judged here.
+        if declared_here
+            && matches!(&expected_resolved, InferredType::Known { class_name, .. }
+                if self.cx(hierarchy).names_protocol(class_name))
+        {
+            return;
+        }
+        // A class literal and a class-method `self` infer `Meta` and take
+        // the metatype path; this flag is the fallback for a class-literal
+        // expression whose inferred type is still an instance (a caller
+        // that hands in `Known` for it).
+        let is_class_ref_arg = site
+            .arg_exprs
+            .and_then(|exprs| exprs.get(site.index))
+            .is_some_and(|e| matches!(e, Expression::ClassReference { .. }));
+        // Complementary to the `expected_structural` resolution
+        // above (which only resolves the *declared/expected*
+        // side) — `arg_ty` itself can be a bare `InferredType::Known`
+        // naming a registered alias on the *actual* side, e.g. a message
+        // send whose callee's `MethodInfo::return_type` is the raw alias
+        // name `RestartStrategy` (send-site resolution expands aliases
+        // only when a registry is threaded through — several
+        // `resolve_declared_type` call sites, e.g. the class-object tower,
+        // pass `None`).
+        // Structural compatibility below (`assignable` and the
+        // `InferredType::Union` arm's `classify_union_members`) only
+        // understands the *expansion*, not the alias name, so re-resolve
+        // `arg_ty` through the same `resolve_type_annotation` entry point
+        // every declared annotation uses when its class name is a known
+        // alias — this reuses the existing, tested `Known`/`Union`
+        // compatibility and diagnostic paths unchanged rather than
+        // special-casing alias names here.
+        let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty, hierarchy);
+        let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
+        match arg_ty {
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Negation { .. } => self.check_known_arg(
+                site,
+                arg_ty,
+                &expected_resolved,
+                &expected_display,
+                is_class_ref_arg,
+                hierarchy,
+            ),
+            InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => self
+                .check_metatype_arg(
+                    site,
                     arg_ty,
                     &expected_resolved,
                     &expected_display,
-                    is_class_ref_arg,
                     hierarchy,
                 ),
-                InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => self
-                    .check_metatype_arg(
-                        &site,
-                        arg_ty,
-                        &expected_resolved,
-                        &expected_display,
-                        hierarchy,
-                    ),
-                InferredType::Union { members, .. } => self.check_union_arg(
-                    &site,
-                    arg_ty,
-                    members,
-                    &expected_resolved,
-                    &expected_display,
-                    hierarchy,
-                ),
-                // An `Intersection` (`P1 & P2`, ADR 0102) as the
-                // *argument's own* inferred type is likewise skipped — see
-                // `check_protocol_argument_conformance` for the flagship
-                // "parameter declared `P1 & P2`" conformance check.
-                // A shape argument was replaced by the `Dictionary` stand-in
-                // above, so it is unreachable here.
-                // An unbound type variable accepts any argument (BT-6314).
-                // A recursive alias reference (ADR 0164 §4) was head-normalised
-                // by `resolve_alias_named_arg` above, so none reaches here.
-                InferredType::TypeVar { .. }
-                | InferredType::Dynamic(_)
-                | InferredType::Never
-                | InferredType::Intersection { .. }
-                | InferredType::Shape { .. }
-                | InferredType::AliasRef { .. } => {}
-            }
+            InferredType::Union { members, .. } => self.check_union_arg(
+                site,
+                arg_ty,
+                members,
+                &expected_resolved,
+                &expected_display,
+                hierarchy,
+            ),
+            // An `Intersection` (`P1 & P2`, ADR 0102) as the
+            // *argument's own* inferred type is likewise skipped — see
+            // `check_protocol_argument_conformance` for the flagship
+            // "parameter declared `P1 & P2`" conformance check.
+            // A shape argument was replaced by the `Dictionary` stand-in
+            // above, so it is unreachable here.
+            // An unbound type variable accepts any argument (BT-6314).
+            // A recursive alias reference (ADR 0164 §4) was head-normalised
+            // by `resolve_alias_named_arg` above, so none reaches here.
+            InferredType::TypeVar { .. }
+            | InferredType::Dynamic(_)
+            | InferredType::Never
+            | InferredType::Intersection { .. }
+            | InferredType::Shape { .. }
+            | InferredType::AliasRef { .. } => {}
         }
     }
 
@@ -918,25 +997,12 @@ impl TypeChecker {
         arg_ty: &InferredType,
         expected_display: &EcoString,
     ) {
-        let ArgSite {
-            class_name,
-            selector,
-            index: i,
-            span,
-            ..
-        } = *site;
-        let param_pos = i + 1;
+        let ArgSite { span, .. } = *site;
         let actual_display = arg_ty
             .display_for_diagnostic()
             .unwrap_or_else(|| EcoString::from("Dynamic"));
         let diag = Diagnostic::warning(
-            argument_type_message(
-                param_pos,
-                &selector,
-                &class_name,
-                &expected_display,
-                &actual_display,
-            ),
+            site.mismatch_message(&expected_display, &actual_display),
             span,
         )
         .with_hint(format!("Expected {expected_display}, got {actual_display}"));
@@ -997,8 +1063,6 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         let ArgSite {
-            class_name,
-            selector,
             index: i,
             span,
             arg_exprs,
@@ -1019,7 +1083,6 @@ impl TypeChecker {
             _ => Self::shape_assignable(arg_ty, expected_resolved, &cx),
         };
         if let Err(mismatch) = verdict {
-            let param_pos = i + 1;
             let actual_display = arg_ty
                 .display_for_diagnostic()
                 .unwrap_or_else(|| EcoString::from("Dynamic"));
@@ -1027,13 +1090,7 @@ impl TypeChecker {
                 .display_for_diagnostic()
                 .unwrap_or_else(|| EcoString::from("Dynamic"));
             let mut diag = Self::shape_mismatch_diagnostic(
-                argument_type_message(
-                    param_pos,
-                    &selector,
-                    &class_name,
-                    &expected_display,
-                    &actual_display,
-                ),
+                site.mismatch_message(&expected_display, &actual_display),
                 &mismatch,
                 expected_resolved,
                 arg_exprs
@@ -1061,13 +1118,7 @@ impl TypeChecker {
         is_class_ref_arg: bool,
         hierarchy: &ClassHierarchy,
     ) {
-        let ArgSite {
-            class_name,
-            selector,
-            index: i,
-            span,
-            ..
-        } = *site;
+        let ArgSite { index: i, span, .. } = *site;
         // A class literal (e.g. `TestCase`) is a class value whose
         // runtime type flows through the metaclass tower
         // (Metaclass → Class → Behaviour → Object → ProtoObject). When the
@@ -1121,7 +1172,6 @@ impl TypeChecker {
                 Mode::Lenient,
             ));
         if !instance_compat && !class_literal_compat {
-            let param_pos = i + 1;
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let actual_display =
                 InferredType::class_name_for_diagnostic(arg_ty.display_annotation().as_str());
@@ -1141,13 +1191,7 @@ impl TypeChecker {
                 span
             };
             let mut diag = Diagnostic::warning(
-                argument_type_message(
-                    param_pos,
-                    &selector,
-                    &class_name,
-                    &expected_display,
-                    &actual_display,
-                ),
+                site.mismatch_message(&expected_display, &actual_display),
                 span,
             )
             .with_hint(format!(
@@ -1171,13 +1215,7 @@ impl TypeChecker {
         expected_display: &EcoString,
         hierarchy: &ClassHierarchy,
     ) {
-        let ArgSite {
-            class_name,
-            selector,
-            index: i,
-            span,
-            ..
-        } = *site;
+        let ArgSite { span, .. } = *site;
         // ADR 0083: a metatype value `C class` is an instance of the
         // metaclass tower (`Meta{C} <: Class <: Behaviour <: Object`).
         // It satisfies a parameter whose declared type is `Class`,
@@ -1206,20 +1244,13 @@ impl TypeChecker {
                     )
             );
         if !compat {
-            let param_pos = i + 1;
             let expected_display = expected_display.clone();
             let diag = Self::metatype_mismatch_diagnostic(
                 class_object,
                 expected,
                 hierarchy,
                 self.protocol_registry.as_deref(),
-                argument_type_message(
-                    param_pos,
-                    &selector,
-                    &class_name,
-                    &expected_display,
-                    &class_object,
-                ),
+                site.mismatch_message(&expected_display, &class_object),
                 format!("Expected {expected_display} (or a subclass), got {class_object}"),
                 span,
             );
@@ -1239,16 +1270,9 @@ impl TypeChecker {
         expected_display: &EcoString,
         hierarchy: &ClassHierarchy,
     ) {
-        let ArgSite {
-            class_name,
-            selector,
-            index: i,
-            span,
-            ..
-        } = *site;
+        let ArgSite { span, .. } = *site;
         // BT-4454: class-object members are judged by the slot
         // rule, as a bare class object is above.
-        let param_pos = i + 1;
         if let Some(diag) = self.union_class_object_diagnostic(
             members,
             expected,
@@ -1257,13 +1281,7 @@ impl TypeChecker {
             span,
             |class_object| {
                 (
-                    argument_type_message(
-                        param_pos,
-                        &selector,
-                        &class_name,
-                        &expected_display,
-                        &class_object,
-                    ),
+                    site.mismatch_message(&expected_display, &class_object),
                     format!("Expected {expected_display} (or a subclass), got {class_object}"),
                 )
             },
@@ -1295,13 +1313,7 @@ impl TypeChecker {
         let expected_display = expected_display.clone();
         let mut diag = if compat == 0 {
             Diagnostic::warning(
-                argument_type_message(
-                    param_pos,
-                    &selector,
-                    &class_name,
-                    &expected_display,
-                    &union_display,
-                ),
+                site.mismatch_message(&expected_display, &union_display),
                 span,
             )
             .with_hint(format!(
@@ -1314,13 +1326,7 @@ impl TypeChecker {
                 .collect::<Vec<_>>()
                 .join(", ");
             Diagnostic::hint(
-                argument_type_message(
-                    param_pos,
-                    &selector,
-                    &class_name,
-                    &expected_display,
-                    &union_display,
-                ),
+                site.mismatch_message(&expected_display, &union_display),
                 span,
             )
             .with_hint(format!(
@@ -1463,13 +1469,16 @@ impl TypeChecker {
     /// against what, is [`Self::list_literal_element_expectation`].
     fn check_list_literal_elements(
         &mut self,
-        class_name: &EcoString,
-        selector: &str,
-        param_pos: usize,
+        site: &ArgSite<'_>,
         arg: &Expression,
         expected_declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
     ) -> bool {
+        let ArgSite {
+            class_name,
+            selector,
+            ..
+        } = *site;
         let Some(ListLiteralElements {
             elements,
             tail,
@@ -1518,8 +1527,10 @@ impl TypeChecker {
             } else {
                 Diagnostic::warning(
                     format!(
-                        "{label} of argument {param_pos} of '{selector}' on {class_name} expects {}, got {}",
-                        mismatch.declared_display, mismatch.inferred_display
+                        "{label} of {} of '{selector}' on {class_name} expects {}, got {}",
+                        site.label(),
+                        mismatch.declared_display,
+                        mismatch.inferred_display
                     ),
                     span,
                 )

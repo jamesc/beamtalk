@@ -1397,8 +1397,9 @@ Is `Diagnostic` attributable to this shape change, and if so, which
 `field_change()` is it most specifically about — and, when the attribution
 itself is ambiguous, which *other* changes could equally be the true cause?
 
-- **`spawnWith:` key/value diagnostics** (`check_spawn_with_map_keys`/
-  `check_spawn_with_value` in `crates/beamtalk-core`'s type checker) are
+- **`spawnWith:` key/value and `new:` value diagnostics**
+  (`check_spawn_with_map_keys`/`check_spawn_with_value` and
+  `check_new_map_values` in `crates/beamtalk-core`'s type checker) are
   always `Type`-category and carry a `state_key` subject naming the class
   and the slot (`DiagnosticSubject::StateKey`) — matched by
   `match_field_change_by_name/2` against every changed slot's name, added

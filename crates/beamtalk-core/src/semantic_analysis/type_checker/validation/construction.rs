@@ -486,6 +486,48 @@ impl TypeChecker {
         );
     }
 
+    /// Check each value of a literal `C new: #{...}` against the declared type
+    /// of its field (BT-7306), as the keyword constructor's arguments are
+    /// ([`Self::check_new_field_value`]).
+    ///
+    /// Only where `new:` is the auto-generated constructor of a Value subclass:
+    /// the rule of [`Self::check_value_construction_definite_assignment`], which
+    /// reports the missing fields. A key that names no field is
+    /// `check_new_field_names`'s, and a map that is not a literal is not checked.
+    pub(in super::super) fn check_new_map_values(
+        &mut self,
+        class_name: &EcoString,
+        selector: &str,
+        arguments: &[Expression],
+        hierarchy: &ClassHierarchy,
+        env: &TypeEnv,
+    ) {
+        if selector != "new:"
+            || !hierarchy.has_class(class_name)
+            || !hierarchy.is_value_subclass(class_name)
+            || Self::value_new_selector_is_overridden(hierarchy, class_name, selector)
+        {
+            return;
+        }
+        let Some(Expression::MapLiteral { pairs, .. }) = arguments.first() else {
+            return;
+        };
+        for pair in pairs {
+            let Expression::Literal(Literal::Symbol(field), _) = &pair.key else {
+                continue;
+            };
+            let field = EcoString::from(field.as_str());
+            let Some(declared) = hierarchy.state_field_type(class_name, &field) else {
+                continue; // Untyped, or no such field.
+            };
+            let emitted_from = self.diagnostics.len();
+            self.check_new_field_value(class_name, &field, &declared, &pair.value, hierarchy, env);
+            for diag in &mut self.diagnostics[emitted_from..] {
+                diag.subject = Some(Self::state_key_subject(class_name, &field));
+            }
+        }
+    }
+
     /// Definite-assignment check at an Actor construction site (ADR 0124 §6
     /// Implementation A2b, BT-1948): `C spawn` or a literal-map `C
     /// spawnWith: #{...}` that leaves a declared, no-default, non-nilable,
@@ -716,7 +758,7 @@ impl TypeChecker {
             .any(|ancestor| hierarchy.has_own_class_method(ancestor, selector))
     }
 
-    /// The typed subject of a `spawnWith:` state-key diagnostic (BT-6062):
+    /// The typed subject of a `spawnWith:` or `new:` state-key diagnostic (BT-6062):
     /// `beamtalk_recheck` attributes it to a changed slot by this, not by the
     /// message text.
     fn state_key_subject(class_name: &EcoString, key: &EcoString) -> DiagnosticSubject {

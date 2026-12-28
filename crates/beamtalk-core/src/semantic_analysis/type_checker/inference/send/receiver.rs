@@ -1109,6 +1109,7 @@ impl TypeChecker {
             &[],
         );
         self.check_spawn_with_map_keys(class_name, selector_name, arguments, hierarchy);
+        self.check_new_map_values(class_name, selector_name, arguments, hierarchy, env);
         self.check_value_construction_definite_assignment(
             class_name,
             selector_name,
