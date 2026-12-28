@@ -28,6 +28,8 @@ at low priority, so that the actors of the workspace go first.
 
 -export([start/2, reached/3, take/2, stop/1, workers/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
+%% Spawned.
+-export([run_step/1]).
 
 -export_type([ahead/0]).
 
@@ -220,18 +222,18 @@ drop(Indexes, #state{entries = Entries} = State) ->
 %% A process of its own for each step: its garbage goes with it, and it can be killed.
 -spec run(fun(() -> term())) -> pid().
 run(Fun) ->
-    spawn_opt(
-        fun() ->
-            %% What goes wrong here goes wrong again in the load, which reports it.
-            exit(
-                try
-                    {result, Fun()}
-                catch
-                    _:_ -> none
-                end
-            )
-        end,
-        [link, {priority, low}]
+    spawn_opt(?MODULE, run_step, [Fun], [link, {priority, low}]).
+
+-doc false.
+-spec run_step(fun(() -> term())) -> no_return().
+run_step(Fun) ->
+    %% What goes wrong here goes wrong again in the load, which reports it.
+    exit(
+        try
+            {result, Fun()}
+        catch
+            _:_ -> none
+        end
     ).
 
 %% Returns when it is dead.
