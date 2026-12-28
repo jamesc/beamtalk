@@ -37,7 +37,8 @@ IDE's log then says so when it starts.
   conversation.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
-  What you edited later is left alone.
+  What you edited later is left alone. If you switched autoflush on, it waits until the
+  agent's changes are saved or undone.
 
 ## Ask and Auto
 
@@ -67,7 +68,7 @@ with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 The agent can't save with its tools, and it has no shell. That keeps it on the path you
 want, but **it doesn't protect your machine**. Code it runs in your program can do
-everything you can: write and delete files, start programs, use the network, save. So:
+everything you can: write and delete files, start programs, use the network. So:
 
 - In **Auto**, let it work only where you would let it run any command as you.
 - In **Ask**, read the code before you allow it. A method you allow as a change runs
