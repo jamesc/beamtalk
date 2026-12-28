@@ -31,6 +31,9 @@ defmodule BtAttach.Agent.Permission do
             rename_method reload_class load_file load_project unload test interrupt
             enable_tracing disable_tracing enable_stats disable_stats supervision_tree)
 
+  @outside "Only files of this project can be read here. Go on without this one."
+  @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
+
   @type mode :: :ask | :auto
 
   @typedoc "What *allow this kind* covers: one tool, or everything that runs code."
@@ -56,11 +59,11 @@ defmodule BtAttach.Agent.Permission do
   end
 
   def decide(%{"tool_name" => tool}, _mode, _allowed, _reading) when tool in ~w(Read Grep Glob) do
-    {:deny, "Only files of this project can be read here. Go on without this one."}
+    {:deny, @outside}
   end
 
   def decide(_request, _mode, _allowed, _reading),
-    do: {:deny, "The IDE doesn't offer this tool. Use those of the `beamtalk` server."}
+    do: {:deny, @not_offered}
 
   defp no_input(tool, unknown) do
     known = Enum.map_join(Tools.inputs()[tool], ", ", &"`#{&1}`")
@@ -76,9 +79,9 @@ defmodule BtAttach.Agent.Permission do
 
   @no "The person said no to this. Don't try the same in another way."
 
-  @doc "Whether a step failed because the person said no."
+  @doc "Whether a step failed because the person said no, or the front did."
   @spec refused?(String.t()) :: boolean()
-  def refused?(result), do: String.starts_with?(result, @no)
+  def refused?(result), do: String.starts_with?(result, [@no, @outside, @not_offered])
 
   @doc "What the agent reads when the person said no, with their sentence if there is one."
   @spec refusal(String.t() | nil) :: String.t()
