@@ -169,11 +169,13 @@ If you delete the comment, the task doesn't write it again.
    export FACTORY_DATA=~/beamtalk-factory-data
    export FACTORY_MAX_RUNS=2
    beamtalk run .
+   factory check
    factory start "BT-1234"
    factory watch
    ```
 
-   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself.
+   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself. Start a task only once
+   `factory check` has the line with the checks (step 3) and names nothing as missing.
 
 `factory status` shows the questions and which command answers them. The dashboard has buttons for some
 answers. If the issue that triage calls a duplicate isn't one, say in words what is different. Before you agree to a push, look at
@@ -223,7 +225,8 @@ In this order, as a new definition can need a newer factory:
    build and goes on, with its tasks. Restart it instead (below) if `:sync` says so, or if you change a key, a variable or
    the permissions. The factory's README has
    [the other cases](https://github.com/jamesc/beamtalk-factory#running) under "When a new build needs a restart".
-2. **The definition:** `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
+2. **The definition.** If the one you have still says `x-beamtalk`, first do the check described below. Then
+   `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
    ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
 3. **Your permissions.** They don't change with the definition. See what differs, and take over what changed in the example, also
    lines that are gone:
