@@ -749,6 +749,7 @@ fresh as the AST one.
 | `references`    | `class`      | One site per call site that mentions the class name.    |
 | `required_methods` | `class` (a protocol name) | The methods the protocol requires.   |
 | `conforming_classes` | `class` (a protocol name) | The classes that conform to the protocol. |
+| `type_users` | `class` (a type alias or a class) | The methods and fields whose types name it. A row of a field has `field`, and `method` is `null`. |
 | `callers_of_native_module` | `module` | Call sites that call into the native (Erlang) module. |
 | `keyword_selector` | `code`, optional `before`, `suffix` | The keyword selector under the cursor, from the editor context (as for `hover`). |
 

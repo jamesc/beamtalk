@@ -30,25 +30,40 @@ defmodule BtAttachWeb.Live.Next.Aliases do
   def show(socket, name) do
     ctx = RequestContext.build(socket)
 
+    classes = socket.assigns.rows
+
     page =
       case rows(ctx) do
         {:ok, rows} ->
           found =
-            for(%{"name" => ^name} = row <- rows, do: declared(row, ctx))
+            for(%{"name" => ^name} = row <- rows, do: declared(row, classes, ctx))
             |> Enum.sort_by(&Code.place(&1.origin))
 
-          error = if found == [], do: "There is no type alias with this name."
-          %{name: name, declared: found, error: error}
+          if found == [],
+            do: %{name: name, declared: [], error: "There is no type alias with this name."},
+            else: %{name: name, declared: found, error: nil}
 
         {:error, message} ->
           %{name: name, declared: [], error: message}
       end
 
+    {used, used_error} = if page.declared == [], do: {[], nil}, else: used(name, classes, ctx)
+    page = Map.merge(page, %{used: used, used_error: used_error})
+
     assign(socket, alias: page, erlang: nil, page: nil, method: nil, uses: nil)
   end
 
-  defp declared(row, ctx) do
+  # The methods and fields whose types name it, those of the project's classes first.
+  defp used(name, classes, ctx) do
+    {sites, error} = Code.sites(Facade.dispatch(:type_users, %{name: name}, ctx))
+    origins = Map.new(classes, &{&1["name"], Code.origin(&1)})
+    {Enum.sort_by(sites, &{Code.place(origins[&1.class]), &1.class}), error}
+  end
+
+  defp declared(row, classes, ctx) do
     package = text(row, "package")
+    path = SystemBrowser.clean_native_path(row["source_file"])
+    class = class(row, classes)
 
     %{
       package: package,
@@ -56,9 +71,30 @@ defmodule BtAttachWeb.Live.Next.Aliases do
       doc: text(row, "doc"),
       lines:
         SourceLines.split("type #{SystemBrowser.alias_head(row)} = #{text(row, "expansion")}"),
-      path: SystemBrowser.clean_native_path(row["source_file"]),
-      file: file(row["name"], package, ctx)
+      path: path,
+      class: class,
+      # The class shows the rest of the file.
+      file: if(class == nil, do: file(row["name"], package, ctx))
     }
+  end
+
+  # The class in the file of the alias. The path of an alias starts in its package, and
+  # that of a class at the root of the disk.
+  defp class(alias, classes) do
+    file = text(alias, "source_file")
+    origin = Code.origin(alias)
+
+    file &&
+      Enum.find_value(classes, fn row ->
+        path = text(row, "source_file")
+
+        same? =
+          path != nil and (path == file or String.ends_with?(path, "/" <> file)) and
+            Code.origin(row) == origin and
+            (origin == "project" or row["package"] == alias["package"])
+
+        if same?, do: row["name"]
+      end)
   end
 
   # The file it is declared in. The workspace has it for the project's own code only.

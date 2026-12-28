@@ -172,6 +172,8 @@ defmodule BtAttach.Facade do
     # safe for the Observer role, scoped exactly like `senders`/`implementors`.
     required_methods: :read,
     conforming_classes: :read,
+    # Where a type alias is used: the methods and fields whose types name it (BT-7360).
+    type_users: :read,
     # BT-2669: the reverse of "go to native source" — the Beamtalk callers of a
     # native module, backing the "Callers" affordance on the native-module
     # viewer. Same thin `:read` facade over the `nav-query` channel (kind
@@ -307,6 +309,7 @@ defmodule BtAttach.Facade do
     implementors: ["nav-query"],
     required_methods: ["nav-query"],
     conforming_classes: ["nav-query"],
+    type_users: ["nav-query"],
     callers_of_native_module: ["nav-query"],
     keyword_selector: ["nav-query"],
     symbols: ["nav-symbols"],
@@ -574,6 +577,12 @@ defmodule BtAttach.Facade do
   defp invoke(:conforming_classes, %{protocol: protocol}, _ctx) do
     if is_binary(protocol),
       do: client().conforming_classes_of(protocol),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:type_users, %{name: name}, _ctx) do
+    if is_binary(name),
+      do: client().type_users_of(name),
       else: {:error, :invalid_params}
   end
 

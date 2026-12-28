@@ -464,18 +464,17 @@ defmodule BtAttachWeb.Live.Next.Code do
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
   @doc """
-  The methods that a reply about senders, implementors or callers names, each once, as
-  `{sites, error}`: what could not be read is not the same as none.
+  The methods that a reply about senders, implementors, callers or users of a type names,
+  each once, as `{sites, error}`: what could not be read is not the same as none. The site
+  of a field has `field`, and no `selector`.
   """
   def sites(reply) do
     case reply do
       {:value, %{"sites" => sites}} when is_list(sites) ->
         found =
-          for %{"class" => class, "method" => method} = site
-              when is_binary(class) and is_binary(method) <- sites do
-            side = if site["class_side"] == true, do: "class", else: "instance"
-            %{class: class, side: side, selector: method}
-          end
+          for %{"class" => class} = site when is_binary(class) <- sites,
+              site = site(class, site),
+              do: site
 
         {found |> Enum.uniq() |> Enum.sort_by(&{&1.class, &1.side, &1.selector}), nil}
 
@@ -483,6 +482,16 @@ defmodule BtAttachWeb.Live.Next.Code do
         {[], error_text(other)}
     end
   end
+
+  defp site(class, %{"method" => method} = row) when is_binary(method) do
+    side = if row["class_side"] == true, do: "class", else: "instance"
+    %{class: class, side: side, selector: method}
+  end
+
+  defp site(class, %{"field" => field}) when is_binary(field),
+    do: %{class: class, side: "field", selector: nil, field: field}
+
+  defp site(_class, _row), do: nil
 
   @doc "Show everything that has or sends `selector`."
   def show_uses(socket, selector) do

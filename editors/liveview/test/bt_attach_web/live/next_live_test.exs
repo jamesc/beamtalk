@@ -3244,6 +3244,36 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "h1", "Nope")
     end
 
+    test "an alias leads to the class in its file, and to what names it", %{conn: conn} do
+      {:value, rows} = Stub.browse_classes()
+
+      Stub.set_browse_classes(
+        for row <- rows do
+          case row["name"] do
+            "Ledger" -> %{row | "source_file" => "/home/me/my_app/src/restart_strategy.bt"}
+            # Another package has a file of that name.
+            "HttpClient" -> %{row | "source_file" => "/deps/http/src/json_value.bt"}
+            _ -> row
+          end
+        end
+      )
+
+      view = open(conn, "/next/alias/RestartStrategy")
+      assert has_element?(view, ~s(#page p a[title="src/restart_strategy.bt"]), "Ledger")
+      refute has_element?(view, "#page details")
+
+      assert code(view, "#page .own h3") == ["Ledger", "HttpClient"]
+      assert has_element?(view, ~s(#page .own a[href="/next/code/Ledger"]), "strategy")
+      assert has_element?(view, "#page .own a", "class with:")
+      view |> element("#page .own a", "restart:") |> render_click()
+      assert_patch(view, "/next/code/HttpClient/instance/restart%3A")
+
+      view = open(conn, "/next/alias/JsonValue")
+      refute has_element?(view, "#page", "Declared in")
+      assert has_element?(view, "#page .path", "src/json_value.bt")
+      assert has_element?(view, "#page .own", "No method or field names it")
+    end
+
     test "a module shows its file and who calls it", %{observer: conn} do
       view = open(conn, "/next/module/beamtalk_subprocess")
       assert has_element?(view, "h1", "beamtalk_subprocess")

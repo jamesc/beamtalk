@@ -1702,6 +1702,24 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def conforming_classes_of(_protocol), do: {:value, %{"sites" => []}}
 
+  # The methods and fields whose types name an alias. Dependencies stand first here,
+  # as the workspace answers by name.
+  def type_users_of("RestartStrategy") do
+    row = %{"class_side" => false, "method" => nil, "field" => nil, "line" => 3}
+
+    {:value,
+     %{
+       "sites" => [
+         Map.merge(row, %{"class" => "HttpClient", "method" => "restart:"}),
+         Map.merge(row, %{"class" => "Ledger", "field" => "strategy"}),
+         Map.merge(row, %{"class" => "Ledger", "class_side" => true, "method" => "with:"})
+       ]
+     }}
+    |> unless_failing()
+  end
+
+  def type_users_of(_name), do: {:value, %{"sites" => []}}
+
   # BT-2669: the native-module "Callers" view (reverse of "go to native
   # source"). Return canned caller rows for the known `beamtalk_subprocess`
   # module so the UI flow (Callers popover render + navigable rows that open the

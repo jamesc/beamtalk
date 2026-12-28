@@ -20,7 +20,7 @@ both forms and answers the same for them.
 Nothing here creates an atom.
 """.
 
--export([to_binary/1, member_classes/1]).
+-export([to_binary/1, member_classes/1, mentions/2]).
 
 -export_type([repr/0]).
 
@@ -102,6 +102,31 @@ member_classes({difference, Base, _Excluded}) ->
 member_classes(Type) ->
     %% One class, or the flat text of a whole type (before BT-6772).
     text_classes(to_binary(Type)).
+
+-doc """
+Whether `Name`, of a class or a type alias, is written anywhere in the type: also
+as a type argument or behind `\\`. The symbol `#Name` is not the name.
+""".
+-spec mentions(repr() | term(), atom()) -> boolean().
+mentions(none, _Name) ->
+    false;
+mentions(Name, Name) ->
+    true;
+mentions(Type, Name) when is_atom(Type) ->
+    %% The flat text of a whole type (before BT-6772).
+    Words = "#?[[:alnum:]_]+",
+    case re:run(atom_to_binary(Type), Words, [global, unicode, {capture, all, binary}]) of
+        {match, Found} -> lists:member([atom_to_binary(Name)], Found);
+        nomatch -> false
+    end;
+mentions({generic, Base, Params}, Name) when is_list(Params) ->
+    lists:any(fun(Type) -> mentions(Type, Name) end, [Base | Params]);
+mentions({union, Members}, Name) when is_list(Members) ->
+    lists:any(fun(Type) -> mentions(Type, Name) end, Members);
+mentions({Operator, Left, Right}, Name) when Operator =:= intersection; Operator =:= difference ->
+    mentions(Left, Name) orelse mentions(Right, Name);
+mentions(_SingletonOrTypeParam, _Name) ->
+    false.
 
 %% `member_classes/1` for a type's text: `|` and `&` join members, `\` excludes
 %% what follows it, and a whole operand may be parenthesised.

@@ -429,10 +429,24 @@
               phx-mounted={JS.ignore_attributes(["open"])}
               class="def"
             >
-              <summary>Its file, <span class="mono">{a.path}</span></summary>
+              <summary>Source, <span class="mono">{a.path}</span></summary>
               <.code lines={a.file} label={"Source of #{a.path}"} />
             </details>
-            <p :if={a.file == nil and a.path} class="mute small mono path">{a.path}</p>
+            <p :if={a.class} class="mute">
+              Declared in
+              <.link patch={Paths.class(a.class)} class="link mono" title={a.path}>{a.class}</.link>
+            </p>
+            <p :if={a.class == nil and a.file == nil and a.path} class="mute small mono path">
+              {a.path}
+            </p>
+          </div>
+          <div :if={@alias.declared != []} class="own">
+            <h2 class="part">Used in</h2>
+            <.trouble :if={@alias.used_error}>{@alias.used_error}</.trouble>
+            <.by_class sites={@alias.used} />
+            <p :if={@alias.used == [] and @alias.used_error == nil} class="mute">
+              No method or field names it in its types.
+            </p>
           </div>
         </section>
 

@@ -838,6 +838,15 @@ defmodule BtAttach.Workspace do
     do: dispatch_browse("nav-query", %{"kind" => "conforming_classes", "class" => protocol})
 
   @doc """
+  Return the methods and fields that have a type with `name` in it (`nav-query`
+  `kind=type_users`), `name` being that of a type alias or a class. A `"sites"` row of a
+  method is as for `senders_of/1`; a row of a field has `field`, and its `method` is `null`.
+  """
+  @spec type_users_of(String.t()) :: {:value, term()} | {:error, term()}
+  def type_users_of(name) when is_binary(name),
+    do: dispatch_browse("nav-query", %{"kind" => "type_users", "class" => name})
+
+  @doc """
   Return the Beamtalk methods that **call** native (Erlang) module `module`
   (`nav-query` `kind=callers_of_native_module`, BT-2669) — the reverse of
   "go to native source", backing the "Callers" affordance on the native-module

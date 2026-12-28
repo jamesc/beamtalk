@@ -279,6 +279,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `browse_type_aliases`, `browse_alias_source` | Yes: in the list, in the package they are from, and a page for each |
 | `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: in the list, in the package they are from, and a page for each, with its callers |
 | `conforming_classes` | Yes: on the protocol's page |
+| `type_users` | Yes: on the page of a type alias, as the methods and fields whose types name it. Only the new screens have it (BT-7360) |
 | `required_methods` | Not called, not missing: the protocol's page lists them as its methods |
 | `senders`, `implementors`, `keyword_selector`, `hover`, `complete`, `diagnostics` | Yes: beside a method, and in every box that takes code |
 | `save`, `new_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method` | Yes: Code |

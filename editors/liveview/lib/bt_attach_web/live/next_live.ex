@@ -926,9 +926,9 @@ defmodule BtAttachWeb.NextLive do
   defp shown_row(assigns),
     do: with(class when class != nil <- shown_class(assigns), do: Paths.class(class))
 
-  attr :sites, :list, required: true, doc: "methods, those of one class next to each other"
+  attr :sites, :list, required: true, doc: "methods and fields, those of one class together"
 
-  # Methods as links, a row for each class.
+  # Methods as links, a row for each class. A field leads to its class.
   defp by_class(assigns) do
     ~H"""
     <div :for={[%{class: class} | _] = sites <- Enum.chunk_by(@sites, & &1.class)} class="sec">
@@ -936,9 +936,16 @@ defmodule BtAttachWeb.NextLive do
       <div class="flow">
         <.link
           :for={site <- sites}
+          :if={site.selector}
           patch={Paths.method(site.class, site.side, site.selector)}
           class="sel mono"
         >{if site.side == "class", do: "class "}{site.selector}</.link>
+        <.link
+          :for={site <- sites}
+          :if={site.selector == nil}
+          patch={Paths.class(class)}
+          class="sel mono"
+        >{site.field} <span class="mute">field</span></.link>
       </div>
     </div>
     """
