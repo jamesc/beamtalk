@@ -21,13 +21,14 @@ defmodule BtAttach.Agent.ClaudeTest do
   }
 
   defp config(env \\ %{}, session \\ nil),
-    do: Claude.config("/c/claude", @installation, @target, session, env)
+    do: Claude.config("/c/claude", @installation, @target, session, ["Read(.env)"], env)
 
   test "limits the agent to reading and to beamtalk-mcp with read and change" do
     config = config()
 
     assert %{
              "tools" => ["Read", "Grep", "Glob"],
+             "disallowedTools" => ["Read(.env)"],
              "askPermission" => true,
              "permissionMode" => "default",
              "settingSources" => [],
@@ -77,6 +78,13 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.problem_in_settings(config, config) == nil
     assert Claude.problem_in_settings(Map.delete(config, "tools"), config) == "tools"
     assert Claude.problem_in_settings(%{config | "cleanEnv" => false}, config) == "cleanEnv"
+
+    for lost <- [[], ["Read(.env"], nil],
+        do:
+          assert(
+            Claude.problem_in_settings(%{config | "disallowedTools" => lost}, config) ==
+              "disallowedTools"
+          )
 
     assert Claude.problem_in_settings(Map.put(config, "configProblem", "x"), config) ==
              "configProblem"

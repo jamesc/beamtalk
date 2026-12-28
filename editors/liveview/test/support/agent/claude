@@ -41,6 +41,9 @@ def arguments(args):
     if args[: len(FIXED)] != FIXED:
         sys.exit(f"stand-in: unexpected arguments {given}")
     rest = args[len(FIXED) :]
+    if rest[:1] != ["--disallowedTools"] or not rest[1].startswith("Read(.env),"):
+        sys.exit(f"stand-in: no rules for files with keys in {given}")
+    rest = rest[2:]
     if rest[:1] == ["--resume"]:
         resume, rest = rest[1], rest[2:]
     if rest[:1] != ["--append-system-prompt"] or rest[2:3] != ["--mcp-config"]:
