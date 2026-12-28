@@ -43,6 +43,7 @@ autoflush_hold_test_() ->
                 {"an edit that a later try hides is shown and undone", fun hidden_by_a_try/1},
                 {"one under a try of something else stays until that is undone",
                     fun under_somebodys_try/1},
+                {"one that a try came between is not said to be under it", fun edited_over_a_try/1},
                 {"and saved", fun saved_though_hidden_by_a_try/1},
                 {"an edit that a later edit replaces is not hidden", fun only_a_try_hides/1},
                 {"every try that hides an edit is named", fun every_try_is_named/1},
@@ -473,6 +474,20 @@ under_somebodys_try(#{shell := Shell} = Ctx) ->
     ?assertMatch({ok, 10, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)),
     ?assertMatch(#{<<"reverted">> := 1, <<"left">> := []}, Undo()),
     ?assertMatch({ok, 1, _, _}, eval(?PERSON, Ctx, <<"HoldMine new m1">>)).
+
+%% That try is no longer what runs, so nothing asks to undo it.
+edited_over_a_try(#{shell := Shell} = Ctx) ->
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
+    try_method(Ctx, <<"m1 => 11">>),
+    save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 12">>),
+    [First, _Try, Second] = [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ],
+    ?assertMatch(
+        {value, #{<<"left">> := [#{<<"reason">> := <<"it was edited after that">>}]}},
+        request(?PERSON, Shell, <<"revert-entries">>, #{seqs => [First, Second]})
+    ).
 
 saved_though_hidden_by_a_try(Ctx) ->
     save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
