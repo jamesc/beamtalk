@@ -8,10 +8,11 @@
 //! What a class-side constructor creates belongs to the process that calls it.
 //! In a build that is not optimised, the body of a constructor
 //! ([`ClassInfo::is_constructor_selector`]) is bracketed
-//! by `beamtalk_constructor_check:snapshot/0` and `check/4`, which log a warning
+//! by `beamtalk_constructor_check:snapshot/1` and `check/4`, which log a warning
 //! when it left something there. `check/4` is given the constructor's answer: a
-//! `startLink` may answer a process that it linked to its caller. The check is part of the constructor's own
-//! function, so every route to it (static, dynamic, `perform:`) is covered.
+//! `startLink` may answer a process that it linked to its caller. The check is
+//! part of the constructor's own function, so every route to it (static,
+//! dynamic, `perform:`) is covered.
 //!
 //! The constructor a `Value` class gets from the compiler
 //! is checked when one of its field defaults runs code: a literal creates
@@ -85,7 +86,7 @@ impl CoreErlangGenerator {
         );
         let_in(
             before(),
-            call(CHECK_MODULE, "snapshot", []),
+            call(CHECK_MODULE, "snapshot", [leaf::atom(selector.to_string())]),
             let_in(
                 result(),
                 body,

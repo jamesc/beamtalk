@@ -29,15 +29,18 @@ fn checked(source: &str) -> Vec<String> {
     );
     let code = generate(source, true);
     super::assert_compiles_through_erlc("test", &code);
-    let selectors: Vec<_> = code
-        .split(&format!("call '{CHECK_MODULE}':'check'('Tag', '"))
-        .skip(1)
-        .map(|rest| rest.split('\'').next().unwrap().to_string())
-        .collect();
-    let snapshots = code
-        .matches(&format!("call '{CHECK_MODULE}':'snapshot'()"))
-        .count();
-    assert_eq!(snapshots, selectors.len(), "one snapshot per check");
+    let named_after = |call: &str| -> Vec<String> {
+        code.split(&format!("call '{CHECK_MODULE}':{call}"))
+            .skip(1)
+            .map(|rest| rest.split('\'').next().unwrap().to_string())
+            .collect()
+    };
+    let selectors = named_after("'check'('Tag', '");
+    assert_eq!(
+        named_after("'snapshot'('"),
+        selectors,
+        "one snapshot per check, for the same constructor"
+    );
     selectors
 }
 
@@ -84,7 +87,7 @@ fn a_generated_new_calls_its_superclass_outside_the_check() {
         .find("let ParentState =")
         .unwrap_or_else(|| panic!("no superclass call: {code}"));
     let after = &code[parent..];
-    let snapshot = after.find("'snapshot'()").expect("snapshot after it");
+    let snapshot = after.find("'snapshot'(").expect("snapshot after it");
     let check = after.find("'check'('Tag', 'new'").expect("check of Tag");
     assert!(snapshot < check, "{code}");
 }

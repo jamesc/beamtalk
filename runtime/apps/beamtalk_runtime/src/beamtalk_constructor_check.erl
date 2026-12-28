@@ -9,7 +9,7 @@
 The development check of a constructor (ADR 0167 §4).
 
 A class-side constructor runs in the caller, so what it ties to its process ends with the
-caller. In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/0` and
+caller. In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/1` and
 `check/4` around the body of a constructor (`new`, `new:`, `startLink`, `startLink:`), and
 around the generated `new` of a `Value` class whose field defaults run code. When the
 constructor left a link, a monitor or an ETS table with its process, `check/4` logs a warning
@@ -25,9 +25,11 @@ from a development build can still be loaded into a release.
 
 ## Limits
 
-- `ets_count` is of the whole node. When another process creates a table meanwhile, a table
-  that the caller made before, outside a constructor, is reported too; when another process deletes one, a new table
-  is missed.
+- `ets_count` is of the whole node. When another process creates a table while a `new` or `new:`
+  runs, a table that the caller made before, outside a constructor, is reported too. Not so for
+  `startLink` and `startLink:`, whose own process often creates one: they look at the tables that
+  the caller owns before they run.
+- When another process deletes a table meanwhile, a new one is missed.
 - `links` also grows when another process links to the caller meanwhile.
 - A timer is not seen, and nothing is checked when the constructor raises.
 
@@ -38,26 +40,45 @@ without these limits.
 -include_lib("kernel/include/logger.hrl").
 -include("beamtalk.hrl").
 
--export([snapshot/0, check/3, check/4, linked_answer/2, owned_tables/0]).
+-export([snapshot/0, snapshot/1, check/3, check/4, linked_answer/2, owned_tables/0]).
 
 -export_type([snapshot/0]).
 
 -type tie() :: {link | monitor | table, term()}.
 
 -opaque snapshot() ::
-    {Process :: [{links | monitors, list()}], Tables :: non_neg_integer(), Reported :: [tie()]}.
+    {
+        Process :: [{links | monitors, list()}],
+        Tables :: {Count :: non_neg_integer(), Owned :: [tie()]},
+        Reported :: [tie()]
+    }.
 
 %% The resources that a check in this process has reported.
 -define(REPORTED, '$beamtalk_constructor_reported').
 
--doc "What the calling process is tied to now, for `check/4`.".
+-doc "What the calling process is tied to before the constructor `Selector` runs, for `check/4`.".
+-spec snapshot(atom()) -> snapshot().
+snapshot(Selector) when Selector =:= startLink; Selector =:= 'startLink:' ->
+    snapshot_with(table_ties());
+snapshot(_Selector) ->
+    snapshot_with([]).
+
+-doc "`snapshot/1` without the selector, for a class that Beamtalk 0.11 compiled.".
 -spec snapshot() -> snapshot().
 snapshot() ->
-    {process_info(self(), [links, monitors]), erlang:system_info(ets_count), reported()}.
+    snapshot_with([]).
+
+-spec snapshot_with([tie()]) -> snapshot().
+snapshot_with(Owned) ->
+    {
+        process_info(self(), [links, monitors]),
+        {erlang:system_info(ets_count), Owned},
+        reported()
+    }.
 
 -doc """
 Warn when the constructor `Selector` of `ClassName`, which has just run in the calling process
-and answered `Answer`, left something there that `snapshot/0` did not see.
+and answered `Answer`, left something there that `snapshot/1` did not see.
 """.
 -spec check(atom(), atom(), snapshot(), term()) -> ok.
 check(ClassName, Selector, {ProcessBefore, TablesBefore, ReportedBefore}, Answer) ->
@@ -69,7 +90,7 @@ check(ClassName, Selector, {ProcessBefore, TablesBefore, ReportedBefore}, Answer
         New ->
             Reported = reported(),
             %% What a constructor that this one sent has reported, and every table that any did:
-            %% `new_tables/2` names all that the process owns.
+            %% `new_tables/2` can name all that the process owns.
             Known = (Reported -- ReportedBefore) ++ [Tie || {table, _} = Tie <- Reported],
             case (New -- Known) -- linked_answer(Selector, Answer) of
                 [] ->
@@ -135,12 +156,16 @@ new_ties([{links, Links0}, {monitors, Monitors0}], [{links, Links}, {monitors, M
     [{link, Link} || Link <- Links -- Links0] ++
         [{monitor, Monitored} || {_Type, Monitored} <- Monitors -- Monitors0].
 
--spec new_tables(non_neg_integer(), non_neg_integer()) -> [tie()].
-new_tables(Before, Now) when Now > Before ->
-    %% By its id: a named table that is made again after a deletion is another one.
-    [{table, {ets:info(Table, name), ets:info(Table, id)}} || Table <- owned_tables()];
+-spec new_tables({non_neg_integer(), [tie()]}, non_neg_integer()) -> [tie()].
+new_tables({Before, Owned}, Now) when Now > Before ->
+    table_ties() -- Owned;
 new_tables(_Before, _Now) ->
     [].
+
+%% By its id: a named table that is made again after a deletion is another one.
+-spec table_ties() -> [tie()].
+table_ties() ->
+    [{table, {ets:info(Table, name), ets:info(Table, id)}} || Table <- owned_tables()].
 
 -spec warn(atom(), atom(), [tie()]) -> ok.
 warn(ClassName, Selector, Left) ->

@@ -51,7 +51,7 @@ checked(Create) ->
 
 checked(Selector, Create) ->
     warnings(fun() ->
-        Before = beamtalk_constructor_check:snapshot(),
+        Before = beamtalk_constructor_check:snapshot(Selector),
         Answer = Create(),
         beamtalk_constructor_check:check(?CLASS, Selector, Before, Answer)
     end).
@@ -150,6 +150,43 @@ check_test_() ->
                 end)
             ),
             ?assertEqual([], warnings(fun() -> stop(send('CheckedStartLink', startLink, [])) end))
+        end},
+        {"a table that the caller of a startLink owns is not the new process's", fun() ->
+            StartOwner = fun() ->
+                Caller = self(),
+                Pid = spawn_link(fun() ->
+                    _ = ets:new(of_the_new_process, []),
+                    Caller ! {ready, self()},
+                    receive
+                        never -> ok
+                    end
+                end),
+                receive
+                    {ready, Pid} -> Pid
+                end
+            end,
+            ?assertEqual(
+                [],
+                warnings(fun() ->
+                    _ = ets:new(of_the_caller, []),
+                    Before = beamtalk_constructor_check:snapshot(startLink),
+                    Pid = StartOwner(),
+                    ok = beamtalk_constructor_check:check(?CLASS, startLink, Before, Pid),
+                    stop(Pid)
+                end)
+            ),
+            %% The generated code tells the check which constructor it is.
+            ?assertMatch(
+                [{'CheckedStartLink', 'startLink:', [table], <<_/binary>>}],
+                [
+                    Warning
+                 || {_, _, _, Message} = Warning <- warnings(fun() ->
+                        _ = ets:new(of_the_caller, []),
+                        stop(send('CheckedStartLink', 'startLink:', [t]))
+                    end),
+                    binary:match(Message, <<"of_the_caller">>) =:= nomatch
+                ]
+            )
         end},
         {"a startLink: that leaves a table besides the process is caught", fun() ->
             ?assertMatch(
