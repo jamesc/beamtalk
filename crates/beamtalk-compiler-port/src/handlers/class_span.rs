@@ -294,7 +294,8 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// - `source` (binary): the `.bt` file's source text
 ///
 /// Response: `#{status => ok, classes => [#{name => <<"C">>, superclass =>
-/// <<"S">>}, ...], protocols => [<<"P">>, ...], native_refs => [<<"mod">>, ...]}`. Every declared class is
+/// <<"S">>}, ...], protocols => [<<"P">>, ...], native_refs => [<<"mod">>, ...],
+/// class_refs => [<<"C">>, ...]}`. Every declared class is
 /// listed in source order. `superclass` is absent for a root class and for a
 /// package-qualified superclass (`json@Parser subclass: X` names another
 /// package's class, which never orders against this project's files).
@@ -303,9 +304,12 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// `protocols` has the name of every declared protocol (BT-6949).
 /// `native_refs` is the sorted, deduplicated union of `native: module`
 /// class-header backing modules and `Erlang module` FFI receivers.
+/// `class_refs` has the classes that the code refers to when it runs, sorted: not those that
+/// only a type annotation names, and with the same rule for a qualified one (BT-7303).
 /// Parse errors are tolerated: whatever parsed still contributes.
 pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
-    use beamtalk_core::ast_walker::{for_each_expr_seq, walk_expression};
+    use beamtalk_core::ast::{Expression, Pattern};
+    use beamtalk_core::ast_walker::{WalkNode, for_each_root_expr, walk_expression_and_patterns};
     use beamtalk_core::ffi_receiver::erlang_module_of_receiver;
 
     let Some(source) = map_get(request, "source").and_then(term_to_string) else {
@@ -346,15 +350,29 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
             native_refs.insert(backing.name.to_string());
         }
     }
-    for_each_expr_seq(&module, |seq| {
-        for stmt in seq {
-            walk_expression(&stmt.expression, &mut |expr| {
+    let mut class_refs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for_each_root_expr(&module, |root| {
+        walk_expression_and_patterns(root, &mut |node| match node {
+            WalkNode::Expr(expr) => {
                 if let Some(name) = erlang_module_of_receiver(expr) {
                     native_refs.insert(name.to_string());
                 }
-            });
-        }
+                if let Expression::ClassReference {
+                    name,
+                    package: None,
+                    ..
+                } = expr
+                {
+                    class_refs.insert(name.name.to_string());
+                }
+            }
+            WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
+                class_refs.insert(class.name.to_string());
+            }
+            WalkNode::Pattern(_) => {}
+        });
     });
+    let class_refs: Vec<Term> = class_refs.iter().map(|c| binary(c)).collect();
     let protocols: Vec<Term> = module
         .protocols
         .iter()
@@ -367,6 +385,7 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
         (atom("classes"), Term::from(List::from(classes))),
         (atom("protocols"), Term::from(List::from(protocols))),
         (atom("native_refs"), Term::from(List::from(native_refs))),
+        (atom("class_refs"), Term::from(List::from(class_refs))),
     ]))
 }
 

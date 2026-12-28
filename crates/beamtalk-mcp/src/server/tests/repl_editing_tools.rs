@@ -1308,3 +1308,20 @@ fn get_info_advertises_tool_capabilities_and_instructions() {
     );
     drop(fake);
 }
+
+/// With `side` ignored, the instance method of that name would be changed instead.
+#[test]
+fn the_instance_side_tools_refuse_a_side() {
+    let mut args = serde_json::json!({"class": "Foo", "selector": "reset", "side": "class"});
+    let error = serde_json::from_value::<RemoveMethodParams>(args.clone()).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `side`"),
+        "{error}"
+    );
+    args["new_selector"] = serde_json::json!("clear");
+    let error = serde_json::from_value::<RenameMethodParams>(args).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `side`"),
+        "{error}"
+    );
+}

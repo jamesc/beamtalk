@@ -69,7 +69,7 @@ Native-module browsing for the system browser (ADR 0096, ADR 0056): native modul
 browse_native_source(ClassName, ClassSide, Selector) ->
     case beamtalk_runtime_api:class_exists(ClassName) of
         false ->
-            beamtalk_repl_ops_browse_support:not_found_error(<<"browse-native-source">>, ClassName);
+            {error, beamtalk_repl_errors:class_not_found(ClassName, repl)};
         true ->
             ModName = beamtalk_runtime_api:module_name(ClassName),
             NativeMeta = native_meta_of(ModName),

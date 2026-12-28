@@ -1443,7 +1443,10 @@ handle_replace_class_definition_response(Other) ->
 
 -doc "What `scan_source_dependencies/2` reports of a source file.".
 -type source_scan() :: #{
-    classes := [map()], protocols := [binary()], native_refs := [binary()]
+    classes := [map()],
+    protocols := [binary()],
+    native_refs := [binary()],
+    class_refs := [binary()]
 }.
 
 -doc """
@@ -1457,7 +1460,8 @@ doc comment or a string literal is reported, and a file declaring several
 classes reports all of them.
 
 Returns `{ok, #{classes := [#{name := binary(), superclass => binary(), uses => [binary()]}],
-protocols := [binary()], native_refs := [binary()]}}'. `superclass' is absent for a root class and for
+protocols := [binary()], native_refs := [binary()], class_refs := [binary()]}}'.
+`class_refs' are the classes and protocols that the code names, not those of type annotations only. `superclass' is absent for a root class and for
 a package-qualified superclass. Transport failures return
 `{error, port_error, Message}'.
 """.
@@ -1478,9 +1482,20 @@ scan_source_dependencies(_Port, _Source) ->
 -spec handle_scan_source_dependencies_response(term()) ->
     {ok, source_scan()} | {error, atom(), binary()}.
 handle_scan_source_dependencies_response(
-    #{status := ok, classes := Classes, protocols := Protocols, native_refs := NativeRefs}
-) when is_list(Classes), is_list(Protocols), is_list(NativeRefs) ->
-    {ok, #{classes => Classes, protocols => Protocols, native_refs => NativeRefs}};
+    #{
+        status := ok,
+        classes := Classes,
+        protocols := Protocols,
+        native_refs := NativeRefs,
+        class_refs := ClassRefs
+    }
+) when is_list(Classes), is_list(Protocols), is_list(NativeRefs), is_list(ClassRefs) ->
+    {ok, #{
+        classes => Classes,
+        protocols => Protocols,
+        native_refs => NativeRefs,
+        class_refs => ClassRefs
+    }};
 handle_scan_source_dependencies_response(#{status := error, reason := Reason} = Resp) ->
     Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
     {error, Reason, Message};
@@ -1759,6 +1774,7 @@ reply_atoms() ->
         class_definition,
         class_name,
         class_not_found,
+        class_refs,
         classes,
         core_erlang,
         current,

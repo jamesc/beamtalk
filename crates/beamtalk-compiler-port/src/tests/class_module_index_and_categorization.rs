@@ -440,6 +440,27 @@ fn scan_source_dependencies_lists_the_protocols_a_class_uses() {
     );
 }
 
+/// BT-7303: the classes that must be there when the code runs.
+#[test]
+fn scan_source_dependencies_lists_the_classes_the_code_refers_to() {
+    let m = scan_source_dependencies(
+        "/// Commented new\nActor subclass: Foo\n  state: a = InState new\n  \
+         state: b :: InType = nil\n  \
+         bar: x :: InType -> InType => #(1) collect: [:e | InBlock new: \"InString\"]\n  \
+         baz => json@Parser new\n  \
+         class qux => InClass a; b\n",
+    );
+    assert_eq!(
+        map_get(&m, "class_refs").and_then(term_to_string_list),
+        Some(vec![
+            "InBlock".to_string(),
+            "InClass".to_string(),
+            "InState".to_string()
+        ]),
+        "{m:?}"
+    );
+}
+
 #[test]
 fn scan_source_dependencies_native_refs_skip_comments_and_strings() {
     let m = scan_source_dependencies(

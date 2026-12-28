@@ -5033,7 +5033,8 @@ Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the ca
 
 - When the actor dies, linked Timer processes die automatically — no orphaned ticks
 - `cancel` still works for explicit lifecycle control
-- User code errors in Timer blocks are wrapped in `catch` — they do not crash the Timer process
+- An error in a Timer block does not end the Timer. It is logged as a warning with its stack trace; a block that fails at every tick is logged the 1st, 2nd, 4th, 8th time and so on, with the count
+- A block belongs to the version of the class that made it, and only the last two versions are kept. Once its class was loaded again twice, or removed, the block can't run any more, and the log says so. A block that is running at that moment is killed, with its Timer and the process that set it; so is one that is inside a method of another class whose version is dropped. Set the Timer again after a reload, or use a message timer (below), which holds no block
 
 ```beamtalk
 Actor subclass: Ticker
@@ -11191,6 +11192,7 @@ TestCase subclass: DatabaseTest
 - `tearDownOnce` accesses the fixture via `self suiteFixture` for cleanup.
 - `self suiteFixture` answers `nil` inside `setUp`: the runner injects the fixture before each test method, after `setUp` has run. Read it in the test methods and in `tearDownOnce`.
 - `tearDownOnce` runs even if tests fail.
+- An error in `tearDown` or `tearDownOnce` does not change a test's result. It is logged as a warning (`beamtalk test --show-logs`).
 - If `setUpOnce` raises an error, all tests in the class fail with a clear message.
 - Per-test `setUp`/`tearDown` still run for each test, providing both shared and per-test state.
 

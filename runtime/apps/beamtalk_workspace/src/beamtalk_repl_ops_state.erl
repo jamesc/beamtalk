@@ -55,10 +55,14 @@ whether any were left out, and only the kept entries are built.
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
-`holdsAutoflush`.
+`holdsAutoflush`, `hiddenByTries`.
 `files` lists every file the entry still has to change on disk: for a rename, also those
 of the other classes it rewrote. `holdsAutoflush` is whether autoflush is on and waits because of
 the entry: it is not saved, and was made on a connection without `save` access (ADR 0169 Decision 4).
+`hiddenByTries` lists the `seq`s of later tries of the same method that hide the entry although a
+flush still writes it, and is empty for any other. Such an entry is `shadowed` and has its `diff`;
+other shadowed ones have none. Undo it together with them (`revert-entries`): undoing the newest
+alone brings the entry back.
 
 ## `info`
 
@@ -95,8 +99,11 @@ handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
     Holding = holding_autoflush(),
+    Hidden = hidden_by_tries(),
     Wire = [
-        (wire(E))#{<<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)}
+        with_hidden(
+            (wire(E))#{<<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)}, Hidden
+        )
      || E <- Entries
     ],
     {value, #{
@@ -116,6 +123,23 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         },
         <<"project">> => project()
     }}.
+
+%% The edits that a save writes although a later try hides them, each with its diff, which a
+%% shadowed entry does not have otherwise: somebody has to save or undo it and should see it.
+-spec hidden_by_tries() -> #{non_neg_integer() => {[non_neg_integer()], binary() | null}}.
+hidden_by_tries() ->
+    #{
+        beamtalk_workspace_changelog:entry_seq(E) =>
+            {Tries, wire(beamtalk_workspace_changelog_views:diff(E))}
+     || {E, Tries} <- beamtalk_workspace_changelog:hidden_by_tries()
+    }.
+
+-spec with_hidden(map(), #{non_neg_integer() => {[non_neg_integer()], binary() | null}}) -> map().
+with_hidden(#{<<"seq">> := Seq} = Entry, Hidden) ->
+    case Hidden of
+        #{Seq := {Tries, Diff}} -> Entry#{<<"hiddenByTries">> => Tries, <<"diff">> => Diff};
+        #{} -> Entry#{<<"hiddenByTries">> => []}
+    end.
 
 %% Nothing waits where autoflush is off.
 -spec holding_autoflush() -> [non_neg_integer()].

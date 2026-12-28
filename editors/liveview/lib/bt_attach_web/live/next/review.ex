@@ -85,9 +85,10 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   # Only an edit of a method that is all that happened to it. A rename waits as a
   # change of its own beside the edit, under the new name also when the edit has the
-  # old one, and what saving leaves out says so in its row.
+  # old one, and what saving leaves out, or a later try hides, says so in its row.
   defp comparable?(change, all, renames) do
     change.selector != nil and change.what == nil and change.savable and change.lines != [] and
+      change.hidden_with == nil and
       Enum.count(all, &(method(&1) == method(change))) == 1 and
       not Enum.any?(renames, &named_before?(&1, change))
   end
@@ -340,6 +341,9 @@ defmodule BtAttachWeb.Live.Next.Review do
         lines={@change.lines}
         label={"What changed in #{@change.name}"}
       />
+      <p :if={@change.hidden_with} class="mute small">
+        A later try of this method runs in its place. Saving writes this change.
+      </p>
       <p :if={not @change.savable and @change.confirm == nil} class="mute small">
         It has no file, so saving leaves it out.
       </p>

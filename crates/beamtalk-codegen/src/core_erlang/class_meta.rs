@@ -516,6 +516,7 @@ impl CoreErlangGenerator {
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
             Self::meta_slot_getters_entry(class),
+            Self::meta_long_selectors_entry(class),
             match provenance.defines_user_class_new1 {
                 Some(true) => Document::Str(",\n      'defines_user_class_new1' => 'true'"),
                 Some(false) => Document::Str(",\n      'defines_user_class_new1' => 'false'"),
@@ -741,6 +742,35 @@ impl CoreErlangGenerator {
             ",\n      'slot_getters' => ",
             Self::meta_atom_list(&getters)
         ]
+    }
+
+    /// BT-7296: `'long_selectors' => ~{'kw_919a…' => <<"runId:worker:…">>, ...}~`,
+    /// each selector of the class, of either side, that is too long for an atom, by
+    /// the atom that stands for it everywhere else ([`safe_atom_name`]). A
+    /// hash can't be turned back, and a compile that knows the class from its
+    /// metadata alone needs the selector: a source file that sends it has it as
+    /// written. Omitted when the class has none, as most have.
+    fn meta_long_selectors_entry(class: &ClassDefinition) -> Document<'static> {
+        let written = class.methods.iter().chain(&class.class_methods);
+        let generated = compute_auto_slot_methods(class).map_or(Vec::new(), |auto| {
+            auto.setters
+                .iter()
+                .map(|field| beamtalk_core::synthetic_selectors::with_star_selector(field))
+                .chain(auto.keyword_constructor)
+                .collect()
+        });
+        let entries: Vec<_> = written
+            .map(|method| method.selector.name().to_string())
+            .chain(generated)
+            .filter_map(|selector| {
+                let atom = safe_atom_name(&selector);
+                (atom != selector).then(|| (leaf::atom(atom), leaf::binary_lit(&selector)))
+            })
+            .collect();
+        if entries.is_empty() {
+            return Document::Nil;
+        }
+        docvec![",\n      'long_selectors' => ", form::map_literal(entries)]
     }
 
     /// ADR 0098 Phase 3: emit the `beamtalk_version` / `otp_release` provenance

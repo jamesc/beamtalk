@@ -450,15 +450,13 @@ stamped_author(Default) ->
 -spec session_author() -> session_author() | undefined.
 session_author() ->
     Held = propagated_author(),
-    Meta = erlang:get(beamtalk_session_meta),
     Author =
-        case meta_author(Meta) of
+        case meta_author(erlang:get(beamtalk_session_meta)) of
             undefined -> without_mark(Held);
             Named -> Named
         end,
-    case {Held, Meta} of
-        {{no_save, _}, _} -> {no_save, Author};
-        {_, #{may_save := false}} -> {no_save, Author};
+    case Held of
+        {no_save, _} -> {no_save, Author};
         _ -> Author
     end.
 

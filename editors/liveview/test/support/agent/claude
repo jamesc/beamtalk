@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Stand-in for Claude Code in the tests of the agent: no model, no account, no network.
+
+It takes only the command line that the IDE is meant to use, writes down its
+arguments, environment and pid beside itself, and answers a question by what the
+question says (see `answer`). Like Claude Code it starts the MCP servers of its
+config itself, so `mcp ...` goes through the real beamtalk-mcp. It asks for permission
+before each tool.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
+FIXED = [
+    "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--permission-prompt-tool", "stdio", "--permission-mode", "default",
+    "--tools=Read,Grep,Glob",
+]  # fmt: skip
+
+
+def record(name, value):
+    with open(os.path.join(HERE, name), "w") as file:
+        json.dump(value, file)
+
+
+def say(message):
+    print(json.dumps(message), flush=True)
+
+
+def arguments(args):
+    """The options that vary, or an exit as for a wrong command line."""
+    given = list(args)
+    resume = None
+    if args[: len(FIXED)] != FIXED:
+        sys.exit(f"stand-in: unexpected arguments {given}")
+    rest = args[len(FIXED) :]
+    if rest[:1] == ["--resume"]:
+        resume, rest = rest[1], rest[2:]
+    if rest[:1] != ["--append-system-prompt"] or rest[2:3] != ["--mcp-config"]:
+        sys.exit(f"stand-in: unexpected arguments {given}")
+    if rest[4:] != ["--setting-sources=", "--strict-mcp-config"]:
+        sys.exit(f"stand-in: unexpected arguments {given}")
+    return resume, rest[3]
+
+
+class Mcp:
+    def __init__(self, config):
+        server = config["mcpServers"]["beamtalk"]
+        self.process = subprocess.Popen(
+            [server["command"], *server["args"]],
+            env={**os.environ, **server["env"]},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        client = {"name": "stand-in", "version": "0"}
+        self.request("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo=client)
+        self.write({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.tools = [tool["name"] for tool in self.request("tools/list")["tools"]]
+
+    def write(self, message):
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def request(self, method, **params):
+        self.write({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        while True:
+            answer = json.loads(self.process.stdout.readline())
+            if answer.get("id") == 1:
+                return answer.get("result") or {"content": [], "isError": True}
+
+
+def result(session, **fields):
+    say({"type": "result", "subtype": "success", "is_error": False, "session_id": session, **fields})
+
+
+def allowed(name, given, use_id):
+    """Ask for permission as Claude Code does, and wait for the answer."""
+    ask = {"subtype": "can_use_tool", "tool_name": name, "input": given, "tool_use_id": use_id}
+    say({"type": "control_request", "request_id": f"ask-{time.time_ns()}", "request": ask})
+    answer = json.loads(sys.stdin.readline())["response"]["response"]
+    if answer["behavior"] == "allow":
+        assert answer.get("updatedInput", given) == given
+        return None
+    return answer["message"]
+
+
+def step(name, given, run):
+    """One use of a tool: announced, asked about, and run if that is allowed."""
+    use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
+    say({"type": "assistant", "message": {"content": [use]}})
+    refusal = allowed(name, given, use["id"])
+    got = {"content": refusal, "isError": True} if refusal else run()
+    done = {"type": "tool_result", "tool_use_id": use["id"], "content": got["content"], "is_error": got.get("isError", False)}
+    say({"type": "user", "message": {"content": [done]}})
+
+
+def answer(question, session, config):
+    word, _, rest = question.partition(" ")
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "session_id": session,
+        "permissionMode": "default",
+        "tools": ["Glob", "Grep", "Read", "mcp__beamtalk__evaluate"],
+        "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
+    }
+    mcp = None
+    if word == "mcp":  # mcp TOOL {arguments}
+        mcp = Mcp(config)
+        init["tools"] = ["Read"] + ["mcp__beamtalk__" + name for name in mcp.tools]
+    elif word == "init":  # init {fields}
+        init.update(json.loads(rest))
+    if word != "noinit":
+        say(init)
+
+    if word == "mcp":
+        for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
+            tool, _, given = call.partition(" ")
+            given = json.loads(given)
+            step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
+        mcp.process.stdin.close()
+        mcp.process.wait()
+    elif word == "tool":  # tool NAME {arguments}, one of Claude Code's own
+        tool, _, given = rest.partition(" ")
+        step(tool, json.loads(given), lambda: {"content": "it ran"})
+    elif word == "withdraw":
+        ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
+        say({"type": "control_request", "request_id": "ask-w", "request": ask})
+        time.sleep(1)
+        say({"type": "control_cancel_request", "request_id": "ask-w"})
+        time.sleep(1)
+    elif word == "hang":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        say({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.bt"}}]}})
+        while True:
+            time.sleep(1)
+    elif word == "exit":
+        sys.exit(3)
+    elif word == "error":
+        return result(session, is_error=True, result=rest)
+
+    say({"type": "assistant", "message": {"content": [{"type": "text", "text": f"You said: {question}"}]}})
+    result(session, result="done")
+
+
+def main():
+    resume, path = arguments(sys.argv[1:])
+    with open(path) as file:
+        config = json.load(file)
+    record("started.json", {"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(), "mcp": config})
+    if resume and os.path.exists(os.path.join(HERE, "forgotten")):
+        lost = f"No conversation found with session ID: {resume}"
+        say({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": "other", "errors": [lost]})
+        sys.exit(1)
+    session = resume or "session-1"
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["type"] == "control_request":
+            response = {"subtype": "success", "request_id": message["request_id"], "response": {}}
+            say({"type": "control_response", "response": response})
+        elif message["type"] == "user":
+            answer(message["message"]["content"], session, config)
+
+
+main()

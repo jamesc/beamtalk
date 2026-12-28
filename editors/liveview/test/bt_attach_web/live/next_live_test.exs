@@ -2239,6 +2239,38 @@ defmodule BtAttachWeb.NextLiveTest do
              |> has_element?("p", "Autoflush is on, but writes nothing")
     end
 
+    test "an edit of the agent's that a later try hides can be saved and undone", %{conn: conn} do
+      Stub.seed_change_row(row(author_kind: "agent", holds_autoflush: true, hidden_with: [4, 5]))
+      view = open(conn, "/next/changes")
+
+      refute render(view) =~ "Everything that runs is on disk."
+      assert has_element?(view, "button", "Save to disk")
+      assert has_element?(view, ".change", "A later try of this method runs in its place.")
+      view |> element(".change button", "Undo") |> render_click()
+
+      assert {:revert_entries, [4, 5]} in Stub.calls()
+      assert has_element?(view, ".good", "Undone: Counter » increment.")
+      assert render(view) =~ "Everything that runs is on disk."
+    end
+
+    test "a hidden edit and the try that hides it are two changes", %{conn: conn} do
+      Stub.seed_change_row(row(flushable: false))
+      Stub.seed_change_row(row(author_kind: "agent", hidden_with: [4, 5], buried: true))
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ~s(button[phx-value-key="Counter instance increment"]))
+      assert has_element?(view, ~s(button[phx-value-key="Counter instance increment hidden"]))
+    end
+
+    test "a hidden edit keeps its own row beside the same edit elsewhere", %{conn: conn} do
+      Stub.seed_change_row(row(author_kind: "agent", hidden_with: [4, 5]))
+      Stub.seed_change_row(row(class: "Ledger"))
+      view = open(conn, "/next/changes")
+
+      refute render(view) =~ "The same edit in"
+      assert has_element?(view, ".change", "A later try of this method runs in its place.")
+    end
+
     test "a cut list offers no undo of the agent's changes", %{conn: conn} do
       Stub.seed_change_row(row(author_kind: "agent", agent_seqs: [4]))
       Stub.set_changes_truncated(true)

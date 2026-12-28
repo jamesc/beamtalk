@@ -170,10 +170,7 @@ install_class_method(
         fun() ->
             case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
                 undefined ->
-                    ErrorMsg =
-                        <<"Class source not available for ", ClassNameBin/binary,
-                            " (source not recorded or workspace metadata unavailable)">>,
-                    {error, {compile_error, ErrorMsg}, <<>>, Warnings, State};
+                    {error, no_source_error(ClassNameBin), <<>>, Warnings, State};
                 ClassSource ->
                     install_method_with_source(
                         ClassNameBin,
@@ -191,6 +188,19 @@ install_class_method(
         end,
         fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
     ).
+
+%% A class that is not there is `class_not_found`, as for every op that takes a class (BT-7298).
+-spec no_source_error(binary()) -> #beamtalk_error{} | {compile_error, binary()}.
+no_source_error(ClassNameBin) ->
+    Exists =
+        case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
+            {ok, ClassName} -> beamtalk_runtime_api:class_exists(ClassName);
+            {error, badarg} -> false
+        end,
+    case Exists of
+        true -> beamtalk_repl_errors:class_source_not_available(ClassNameBin);
+        false -> beamtalk_repl_errors:class_not_found(ClassNameBin, repl)
+    end.
 
 -spec install_method_with_source(
     binary(),
@@ -367,10 +377,7 @@ compile step is identical.
 precheck_method(ClassNameBin, SelectorBin, MethodSource, IsClassMethod) ->
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
         undefined ->
-            ErrorMsg =
-                <<"Class source not available for ", ClassNameBin/binary,
-                    " (source not recorded or workspace metadata unavailable)">>,
-            {error, {compile_error, ErrorMsg}};
+            {error, beamtalk_repl_errors:class_source_not_available(ClassNameBin)};
         ClassSource ->
             precheck_method_with_source(
                 ClassNameBin, SelectorBin, MethodSource, ClassSource, IsClassMethod
