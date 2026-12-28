@@ -5,7 +5,8 @@
 
 -moduledoc """
 The fixture, the edits and the flushes that `beamtalk_workspace_flush_renamed_edits_tests`,
-`beamtalk_workspace_flush_edit_rename_orders_tests` and
+`beamtalk_workspace_flush_edit_rename_orders_tests`,
+`beamtalk_workspace_flush_conflict_advice_tests` and
 `beamtalk_workspace_flush_two_class_orders_tests` share.
 """.
 
@@ -31,10 +32,33 @@ The fixture, the edits and the flushes that `beamtalk_workspace_flush_renamed_ed
     undo/3
 ]).
 
-%% The test `Cases`, each a function of the context `case_setup/0` returns.
+%% The test `Cases`, each a function of the context `case_setup/0` returns, that answers a named
+%% test, a list of them, or a `setup` fixture of its own.
 fixture(Cases) ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
-        {foreach, fun case_setup/0, fun case_teardown/1, Cases}}.
+        {foreach, fun case_setup/0, fun case_teardown/1, [
+            fun(Ctx) -> cleaned(Case(Ctx), Ctx) end
+         || Case <- Cases
+        ]}}.
+
+%% Each test takes its classes and files away again. A compile, a load and a rename look at
+%% every class there is, so with those of all earlier tests the last of 120 took 1.7 times
+%% as long as the first (BT-7332).
+cleaned(Tests, Ctx) when is_list(Tests) ->
+    [cleaned(Test, Ctx) || Test <- Tests];
+cleaned({Name, Test}, #{project := Project, classes := Classes}) when is_function(Test, 0) ->
+    {Name, fun() ->
+        try
+            Test()
+        after
+            ok = beamtalk_test_class:remove_since(Classes),
+            beamtalk_test_fs:rm_rf(Project),
+            ok = file:make_dir(Project)
+        end
+    end};
+%% A fixture of a case's own: `case_teardown/1` cleans up after it.
+cleaned(Fixture, _Ctx) when element(1, Fixture) =:= setup ->
+    Fixture.
 
 suite_setup() ->
     ok = beamtalk_test_boot:compiler(),
