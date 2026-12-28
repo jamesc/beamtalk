@@ -52,15 +52,7 @@ defmodule BtAttach.PortReport do
   @doc "Atomically write `port` (plus a trailing newline) to `path`."
   @spec write(String.t(), pos_integer()) :: :ok | {:error, term()}
   def write(path, port) when is_integer(port) and port > 0 do
-    tmp = path <> ".tmp"
-
-    with :ok <- File.write(tmp, "#{port}\n"),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      {:error, reason} ->
-        _ = File.rm(tmp)
-        {:error, {:port_file_write_failed, path, reason}}
-    end
+    with {:error, reason} <- BtAttach.AtomicFile.write(path, "#{port}\n"),
+         do: {:error, {:port_file_write_failed, path, reason}}
   end
 end

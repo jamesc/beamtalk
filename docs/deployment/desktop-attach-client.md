@@ -105,6 +105,10 @@ its **next** launch sweeps and reaps any `bt_attach` process left over from
 the previous run — see `desktop/README.md` and
 `crates/beamtalk-desktop-broker/src/reap.rs` for the mechanism.
 
+**Methods you typed and did not accept** are not lost with the window: they are there
+again when you attach the next time, under *Changes*. This holds for `/next`, not for
+the old screens.
+
 A workspace that goes away while attached (stopped from the CLI, or the BEAM
 node crashes) shows as visibly disconnected — a greyed/marked window and a
 status badge in the picker — rather than a wall of connection-error noise or

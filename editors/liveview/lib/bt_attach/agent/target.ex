@@ -21,9 +21,8 @@ defmodule BtAttach.Agent.Target do
         node \\ BtAttach.Workspace.node_name(),
         workspaces \\ BtAttach.BeamtalkHome.workspaces_dir()
       ) do
-    with "beamtalk_workspace_" <> id <- node |> Atom.to_string() |> String.split("@") |> hd(),
-         true <- is_binary(workspaces),
-         {:ok, json} <- File.read(Path.join([workspaces, id, "metadata.json"])),
+    with {:ok, id, dir} <- BtAttach.BeamtalkHome.dir_of(node, workspaces),
+         {:ok, json} <- File.read(Path.join(dir, "metadata.json")),
          {:ok, %{"project_path" => project}} when is_binary(project) <- Jason.decode(json),
          true <- File.dir?(project) do
       {:ok, %__MODULE__{id: id, project: project}}

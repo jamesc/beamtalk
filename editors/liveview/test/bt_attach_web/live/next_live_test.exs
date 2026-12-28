@@ -169,6 +169,22 @@ defmodule BtAttachWeb.NextLiveTest do
     view
   end
 
+  # A workspace that runs on this machine, with its directory below `home`.
+  defp workspace_directory(home) do
+    before = Map.new(["BEAMTALK_HOME", "BT_WORKSPACE_NODE"], &{&1, System.get_env(&1)})
+    on_exit(fn -> System.put_env(before) end)
+
+    System.put_env(%{
+      "BEAMTALK_HOME" => home,
+      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost"
+    })
+
+    dir = Path.join([home, "workspaces", "abc"])
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "metadata.json"), "{}")
+    dir
+  end
+
   # Run `code` in the Workspace panel, to the end of its last statement.
   defp run_code(view, code) do
     view |> form("#print-form", code: code) |> render_submit()
@@ -878,6 +894,40 @@ defmodule BtAttachWeb.NextLiveTest do
 
       refute has_element?(view, ".draft", "increment => 42")
       assert has_element?(view, ".draft", "twice => self")
+    end
+
+    @tag :tmp_dir
+    test "what was typed is there again in the next page of the workspace", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      workspace_directory(home)
+      Application.delete_env(:bt_attach, :oidc)
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      GenServer.stop(view.pid)
+
+      assert has_element?(open(conn, "/next/changes"), ".draft", "increment => 42")
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Go on editing") |> render_click()
+      assert has_element?(view, "#open-method form.edit textarea", "increment => 42")
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+
+      # Accepted, so there is nothing left to go on with.
+      refute has_element?(open(conn, "/next/changes"), ".draft")
+    end
+
+    @tag :tmp_dir
+    test "with sign-in, what was typed is not kept for the next page", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      dir = workspace_directory(home)
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      assert File.ls!(dir) == ["metadata.json"]
     end
 
     test "discarding the text of the open editor closes it", %{conn: conn} do

@@ -103,6 +103,7 @@ defmodule BtAttachWeb.NextLive do
          socket
          |> assign(:token, WorkspaceSession.token(socket))
          |> Work.restore_open()
+         |> Code.restore_drafts()
          |> Agent.follow()
          |> attach()},
       else: {:ok, socket}
