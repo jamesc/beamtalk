@@ -765,6 +765,8 @@ refuse_read_only_overrides([Override | Rest]) ->
             {error, {read_only_override, Override}};
         {ok, #{not_flushable_reason := <<"dependency:", _/binary>>}} ->
             {error, {read_only_override, Override}};
+        {ok, #{not_flushable_reason := <<"no-source-file">>}} ->
+            {error, {read_only_override, Override}};
         {ok, _} ->
             refuse_read_only_overrides(Rest);
         %% No workspace: the override has no tracked source, which the

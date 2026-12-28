@@ -39,6 +39,8 @@ built_from(ClassNameBin) ->
         {ok, Module} ?= beamtalk_repl_loader_changelog_entries:class_module(ClassNameBin),
         true ?= is_atom(Module) andalso Module =/= undefined,
         false ?= beamtalk_class_registry:is_builtin_module(Module),
+        %% A class of `ClassBuilder` can have a module that does not exist.
+        true ?= erlang:module_loaded(Module),
         {ok, Beam} ?= running(Module, erlang:get_module_info(Module, md5)),
         {ok, Source} ?= beamtalk_source_chunk:read(Beam),
         beamtalk_repl_loader_support:source_text(Source)

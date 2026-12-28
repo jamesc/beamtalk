@@ -828,11 +828,8 @@ move_class_ensure_movable(ClassName, #{not_flushable_reason := <<"stdlib">>}) ->
 move_class_ensure_movable(ClassName, #{not_flushable_reason := <<"dependency:", _/binary>> = Reason}) ->
     {error, move_class_dependency_refusal_error(ClassName, Reason)};
 move_class_ensure_movable(ClassName, _Classification) ->
-    %% Defensive: `capture_class_removal_snapshot/1` never produces any other
-    %% shape (its only non-flushable reasons are "dynamic", "stdlib", or a
-    %% "dependency:" prefix — see `no_source_reason/1`/`classify_source_file/1`)
-    %% but fails the same way as the dynamic case rather than crashing on an
-    %% unmatched map, per "never panic on user input".
+    %% "no-source-file" (`no_source_reason/1`). Any other shape fails the same way
+    %% rather than crashing on an unmatched map, per "never panic on user input".
     {error, move_class_no_source_file_error(ClassName)}.
 
 -spec not_a_protocol(atom(), Answer) -> Answer | {error, #beamtalk_error{}}.

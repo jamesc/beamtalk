@@ -693,6 +693,7 @@ a_change_without_a_source_file_is_never_saved(Dir) ->
     {ok, _} = sync(Dir),
     Beam = code:which(?BASE),
     ChangeLog = beamtalk_test_fs:start_changelog_workspace(),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
     try
         ok = change_base("2"),
         ok = change_base("3"),
@@ -705,8 +706,20 @@ a_change_without_a_source_file_is_never_saved(Dir) ->
              || E <- beamtalk_workspace_changelog:entries()
             ]
         ),
-        ?assertEqual([], beamtalk_workspace_changelog:flushable_pending())
+        ?assertEqual([], beamtalk_workspace_changelog:flushable_pending()),
+        %% There is no source of the project to rewrite.
+        Self = beamtalk_class_registry:resolve_class_object('Bt6888Base'),
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    message = {beamtalk_string, <<"Cannot rename dependency class", _/binary>>}
+                }
+            },
+            beamtalk_class_refactor:classRenameTo(Self, 'Bt6888Renamed')
+        ),
+        ?assertNot(beamtalk_class_registry:class_exists('Bt6888Renamed'))
     after
+        ok = beamtalk_workspace_callback:unregister(),
         beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
     end.
 
