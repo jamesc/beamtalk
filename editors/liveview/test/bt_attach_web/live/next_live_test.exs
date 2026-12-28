@@ -516,6 +516,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list", "Nothing matches")
     end
 
+    test "a protocol says when its classes could not be read", %{observer: conn} do
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+      view = open(conn, "/next/code/Printable")
+      assert has_element?(view, ".sec .trouble")
+      refute has_element?(view, ".sec", "No class does.")
+    end
+
     test "a protocol names the classes that conform to it", %{observer: conn} do
       view = open(conn, "/next/code/Printable")
       view |> element("#page .sec a", "Counter") |> render_click()
@@ -3012,6 +3020,33 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".list .item", "beamtalk_http_client") |> render_click()
       assert_patch(view, "/next/module/beamtalk_http_client")
       assert has_element?(view, ".list .item.on", "beamtalk_http_client")
+    end
+
+    test "say when they could not be read, and are read again", %{conn: conn} do
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+      view = open(conn, "/next")
+      view |> element(".fold", "Type aliases") |> render_click()
+      assert has_element?(view, ".list .trouble")
+      refute has_element?(view, ".list", "None.")
+
+      Stub.fail_lists(false)
+      view |> form("#class-filter", q: "restart") |> render_change()
+      assert has_element?(view, ".list .item", "RestartStrategy")
+      view |> form("#class-filter", q: "") |> render_change()
+      refute has_element?(view, ".list .trouble")
+    end
+
+    test "a name that two packages have stands with the project", %{conn: conn} do
+      Stub.shadow_alias(true)
+      on_exit(fn -> Stub.shadow_alias(false) end)
+      view = open(conn, "/next")
+      view |> element(".fold", "Type aliases") |> render_click()
+      assert has_element?(view, ".list .group:not(.below) .item", "Tree")
+
+      view |> element(".list .item", "Tree") |> render_click()
+      assert [first, second] = code(view, ".open .bt-code")
+      assert first =~ "List" and second =~ "Integer"
     end
 
     test "are found by the class filter and by Go to anything", %{conn: conn} do

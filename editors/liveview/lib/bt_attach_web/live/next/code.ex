@@ -86,14 +86,33 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
-  @doc "Read the type aliases and the Erlang modules, unless that was done already."
+  @doc """
+  Read the type aliases and the Erlang modules, unless that was done already. What
+  could not be read is read again.
+  """
   def with_others(%{assigns: %{others: nil}} = socket), do: load_others(socket)
-  def with_others(socket), do: socket
+
+  def with_others(socket) do
+    ctx = RequestContext.build(socket)
+
+    update(socket, :others, fn others ->
+      Map.new(others, fn
+        {key, {:error, _message}} -> {key, listed_others(key, ctx)}
+        read -> read
+      end)
+    end)
+  end
 
   defp load_others(socket) do
     ctx = RequestContext.build(socket)
-    assign(socket, :others, %{"aliases" => Aliases.listed(ctx), "modules" => Native.listed(ctx)})
+    assign(socket, :others, Map.new(["aliases", "modules"], &{&1, listed_others(&1, ctx)}))
   end
+
+  defp listed_others("aliases", ctx), do: Aliases.listed(ctx)
+  defp listed_others("modules", ctx), do: Native.listed(ctx)
+
+  @doc "The rows of all type aliases and Erlang modules that could be read."
+  def other_rows(others), do: for({_key, {:ok, rows}} <- others || %{}, row <- rows, do: row)
 
   @doc """
   A row of a type alias or an Erlang module in the class list: with the name of the
@@ -114,8 +133,6 @@ defmodule BtAttachWeb.Live.Next.Code do
   standard library are folded below it.
   """
   def groups(rows, filter, order, open_groups, others \\ nil) do
-    others = others || %{"aliases" => [], "modules" => []}
-
     case String.trim(filter) do
       "" ->
         by_origin = Enum.group_by(rows, &origin/1)
@@ -142,8 +159,15 @@ defmodule BtAttachWeb.Live.Next.Code do
         classes ++
           Enum.flat_map([{"aliases", "Type aliases"}, {"modules", "Erlang modules"}], fn
             {key, title} ->
-              {library, own} = Enum.split_with(others[key], &(&1.origin == "stdlib"))
-              group = other_group(key, title, own, open_groups)
+              {rows, error} =
+                case others[key] do
+                  {:ok, rows} -> {rows, nil}
+                  {:error, message} -> {[], message}
+                  nil -> {[], nil}
+                end
+
+              {library, own} = Enum.split_with(rows, &(&1.origin == "stdlib"))
+              group = Map.put(other_group(key, title, own, open_groups), :error, error)
               below = other_group("stdlib-" <> key, "Standard library", library, open_groups)
               if group.open and library != [], do: [group, below], else: [group]
           end)
@@ -153,9 +177,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
         found =
           for(row <- rows, do: listed(name(row), 0))
-          |> Enum.concat(
-            for row <- others["aliases"] ++ others["modules"], do: %{row | note: row.kind}
-          )
+          |> Enum.concat(for row <- other_rows(others), do: %{row | note: row.kind})
           |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
           |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
 
@@ -180,9 +202,10 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
 
-  defp place("project"), do: 0
-  defp place("dependency"), do: 1
-  defp place(_stdlib), do: 2
+  @doc "Where an origin stands in a list: the project first."
+  def place("project"), do: 0
+  def place("dependency"), do: 1
+  def place(_stdlib), do: 2
 
   defp name(row), do: to_string(Map.get(row, "name"))
 
@@ -269,7 +292,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       origin: origin(row),
       package: text(row, "package"),
       conforming:
-        if(definition["is_protocol"] == true, do: conforming(rows, class, ctx), else: []),
+        if(definition["is_protocol"] == true, do: conforming(rows, class, ctx), else: {:ok, []}),
       protocol?: definition["is_protocol"] == true,
       sections: sections,
       inherited: []
@@ -282,12 +305,13 @@ defmodule BtAttachWeb.Live.Next.Code do
       {:value, %{"sites" => sites}} when is_list(sites) ->
         origins = Map.new(rows, &{name(&1), origin(&1)})
 
-        for(%{"class" => class} when is_binary(class) <- sites, do: class)
-        |> Enum.uniq()
-        |> Enum.sort_by(&{place(origins[&1]), &1})
+        {:ok,
+         for(%{"class" => class} when is_binary(class) <- sites, do: class)
+         |> Enum.uniq()
+         |> Enum.sort_by(&{place(origins[&1]), &1})}
 
-      _ ->
-        []
+      other ->
+        {:error, error_text(other)}
     end
   end
 

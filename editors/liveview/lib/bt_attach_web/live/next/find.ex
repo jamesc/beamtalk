@@ -24,8 +24,7 @@ defmodule BtAttachWeb.Live.Next.Find do
     socket = Code.with_others(socket)
 
     others =
-      for {_kind, rows} <- socket.assigns.others,
-          row <- rows,
+      for row <- Code.other_rows(socket.assigns.others),
           do: %{label: row.name, note: row.kind, to: row.to}
 
     index =

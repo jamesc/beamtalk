@@ -18,16 +18,17 @@ defmodule BtAttachWeb.Live.Next.Aliases do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
 
-  @doc "Every alias, as `Code.groups/5` lists them; a name that two packages have is one row."
+  @doc """
+  Every alias, as `Code.groups/5` lists them. A name that two packages have is one row,
+  the project's own first.
+  """
   def listed(ctx) do
-    case rows(ctx) do
-      {:ok, rows} ->
-        rows
-        |> Enum.map(&Code.other(&1, &1["name"], Paths.alias(&1["name"]), "Type alias"))
-        |> Enum.uniq_by(& &1.name)
-
-      {:error, _message} ->
-        []
+    with {:ok, rows} <- rows(ctx) do
+      {:ok,
+       rows
+       |> Enum.map(&Code.other(&1, &1["name"], Paths.alias(&1["name"]), "Type alias"))
+       |> Enum.sort_by(&Code.place(&1.origin))
+       |> Enum.uniq_by(& &1.name)}
     end
   end
 
@@ -38,7 +39,10 @@ defmodule BtAttachWeb.Live.Next.Aliases do
     page =
       case rows(ctx) do
         {:ok, rows} ->
-          found = for %{"name" => ^name} = row <- rows, do: declared(row, ctx)
+          found =
+            for(%{"name" => ^name} = row <- rows, do: declared(row, ctx))
+            |> Enum.sort_by(&Code.place(&1.origin))
+
           error = if found == [], do: "There is no type alias with this name."
           %{name: name, declared: found, error: error}
 

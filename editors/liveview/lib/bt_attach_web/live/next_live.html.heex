@@ -118,11 +118,15 @@
         </.link>
         <p :if={group.key == "found" and group.rows == []} class="mute pad">Nothing matches.</p>
         <p
-          :if={group.key in ["aliases", "modules"] and group.open and group.rows == []}
+          :if={
+            group.key in ["aliases", "modules"] and group.open and group.rows == [] and
+              group.error == nil
+          }
           class="mute pad"
         >
           None.
         </p>
+        <p :if={group.open and group[:error]} class="trouble" role="alert">{group.error}</p>
       </div>
     </nav>
 
@@ -327,8 +331,11 @@
 
           <div :if={@page.protocol?} class="sec">
             <h2>Conforming classes</h2>
-            <div>
-              <% {first, more} = Enum.split(@page.conforming, 30) %>
+            <p :if={match?({:error, _}, @page.conforming)} class="trouble" role="alert">
+              {elem(@page.conforming, 1)}
+            </p>
+            <div :if={match?({:ok, _}, @page.conforming)}>
+              <% {first, more} = Enum.split(elem(@page.conforming, 1), 30) %>
               <div class="flow">
                 <.link :for={class <- first} patch={Paths.class(class)} class="sel mono">
                   {class}
@@ -435,7 +442,12 @@
             <div class="open">
               <.code lines={a.lines} label={"Definition of #{@alias.name}"} />
             </div>
-            <details :if={a.file} class="def">
+            <details
+              :if={a.file}
+              id={"alias-file-#{@alias.name}-#{a.package}"}
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="def"
+            >
               <summary>Its file, <span class="mono">{a.path}</span></summary>
               <.code lines={a.file} label={"Source of #{a.path}"} />
             </details>

@@ -119,11 +119,14 @@ defmodule BtAttachWeb.Live.Next.Native do
   def listed(ctx) do
     case Facade.dispatch(:browse_native_modules, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
-        for %{"module" => module} = row when is_binary(module) <- rows,
-            do: Code.other(row, module, Paths.module(module), "Erlang")
+        {:ok,
+         for(
+           %{"module" => module} = row when is_binary(module) <- rows,
+           do: Code.other(row, module, Paths.module(module), "Erlang")
+         )}
 
-      _ ->
-        []
+      other ->
+        {:error, Code.error_text(other)}
     end
   end
 
