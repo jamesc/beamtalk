@@ -46,6 +46,10 @@ they are workspace-global, like the browse ops.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
+%% How an op reads its params, shared with beamtalk_repl_ops_tools.
+-export([
+    author/2, class_object/1, side_receiver/2, blank_param/2, with_fields/3, with_method_side/3
+]).
 
 -doc "WebSocket-edge wrapper: encodes the term result to JSON.".
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().

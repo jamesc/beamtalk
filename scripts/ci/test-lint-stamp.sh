@@ -121,6 +121,39 @@ expect_manifest_changes_stamp rust crates/x/Cargo.toml
 expect_manifest_changes_stamp erlang runtime/rebar.config
 expect_manifest_changes_stamp erlang runtime/rebar.lock
 
+# BT-7277: a lint that starts `git init`, as `mix deps.get` does for a git dependency,
+# makes a repository of its own when the push comes from a worktree.
+HOOKED="$SCRATCH/hooked"
+git init -q "$HOOKED"
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  cd "$HOOKED"
+  mkdir -p .githooks scripts bin
+  cp "$REPO_ROOT/.githooks/pre-push" .githooks/
+  cp "$LINT_STAMP" scripts/
+  printf 'a\n' >a.js
+  # Stands in for every lint.
+  printf '#!/bin/sh\nmkdir -p dep && cd dep && git init -q\n' >bin/just
+  chmod +x bin/just
+  git add -A
+  git -c commit.gpgsign=false commit -qm x
+  git config core.hooksPath .githooks
+  git init -q --bare "$SCRATCH/remote"
+  git worktree add -q "$SCRATCH/tree"
+  cd "$SCRATCH/tree"
+  PATH="$HOOKED/bin:$PATH" git push -q "$SCRATCH/remote" HEAD:refs/heads/x >"$SCRATCH/push.log" 2>&1
+) || {
+  echo "FAIL: push from a worktree" >&2
+  cat "$SCRATCH/push.log" >&2
+  failures=$((failures + 1))
+}
+if [[ "$(git config --file "$HOOKED/.git/config" core.bare)" == false && -d "$SCRATCH/tree/dep/.git" ]]; then
+  echo "ok: a lint's git init leaves the pushed repository alone"
+else
+  echo "FAIL: a lint's git init went to the repository that is pushed" >&2
+  failures=$((failures + 1))
+fi
+
 if ((failures > 0)); then
   echo "❌ test-lint-stamp: $failures case(s) disagree with the repo-root stamp" >&2
   exit 1

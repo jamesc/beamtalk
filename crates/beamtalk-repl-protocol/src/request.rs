@@ -42,7 +42,7 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 42] = [
+pub const READ_ONLY_OPS: [&str; 47] = [
     "complete",
     "hover",
     "diagnostics",
@@ -50,6 +50,11 @@ pub const READ_ONLY_OPS: [&str; 42] = [
     "show-codegen",
     "erlang-help",
     "erlang-complete",
+    "help",
+    "packages",
+    "package-classes",
+    "precheck-method",
+    "recheck-image",
     "list-tests",
     "changes",
     "info",
@@ -762,6 +767,91 @@ impl RequestBuilder {
             req["function"] = serde_json::Value::String(func.to_owned());
         }
         req
+    }
+
+    // --- What a Beamtalk message answers, without evaluating it (BT-7274) ---
+
+    /// Build a `help` request for a Beamtalk class, or one `selector` of it.
+    #[must_use]
+    pub fn class_help(class: &str, selector: Option<&str>) -> serde_json::Value {
+        Self::help("class", class, selector)
+    }
+
+    /// Build a `help` request for an Erlang module, or one function of it.
+    #[must_use]
+    pub fn module_help(module: &str, function: Option<&str>) -> serde_json::Value {
+        Self::help("module", module, function)
+    }
+
+    fn help(subject: &str, name: &str, selector: Option<&str>) -> serde_json::Value {
+        let mut req = serde_json::json!({"op": "help", "id": next_msg_id(), subject: name});
+        if let Some(selector) = selector {
+            req["selector"] = selector.into();
+        }
+        req
+    }
+
+    /// Build a `packages` request: every loaded package with its details.
+    #[must_use]
+    pub fn packages() -> serde_json::Value {
+        Self::no_param("packages")
+    }
+
+    /// Build a `package-classes` request.
+    #[must_use]
+    pub fn package_classes(package: &str) -> serde_json::Value {
+        serde_json::json!({"op": "package-classes", "id": next_msg_id(), "package": package})
+    }
+
+    /// Build a `precheck-method` request: what an edit would make stale.
+    #[must_use]
+    pub fn precheck_method(class: &str, selector: &str, source: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "precheck-method",
+            "id": next_msg_id(),
+            "class": class,
+            "selector": selector,
+            "source": source
+        })
+    }
+
+    /// Build a `recheck-image` request.
+    #[must_use]
+    pub fn recheck_image() -> serde_json::Value {
+        Self::no_param("recheck-image")
+    }
+
+    /// Build a `try-method` request, recorded as `author`: install a method
+    /// that `flush` never writes.
+    #[must_use]
+    pub fn try_method_by(
+        class: &str,
+        selector: &str,
+        source: &str,
+        author: Author<'_>,
+    ) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "try-method",
+                "id": next_msg_id(),
+                "class": class,
+                "selector": selector,
+                "source": source
+            }),
+            author,
+        )
+    }
+
+    /// Build a `reload-class` request.
+    #[must_use]
+    pub fn reload_class(class: &str) -> serde_json::Value {
+        serde_json::json!({"op": "reload-class", "id": next_msg_id(), "class": class})
+    }
+
+    /// Build a `load-path` request: load a `.bt` file or a directory.
+    #[must_use]
+    pub fn load_path(path: &str) -> serde_json::Value {
+        serde_json::json!({"op": "load-path", "id": next_msg_id(), "path": path})
     }
 
     // --- Server / discovery operations ---
@@ -1759,6 +1849,15 @@ mod tests {
                 "v",
             ),
             RequestBuilder::browse_method_source("C", "s", true),
+            RequestBuilder::class_help("C", None),
+            RequestBuilder::module_help("lists", Some("map")),
+            RequestBuilder::packages(),
+            RequestBuilder::package_classes("p"),
+            RequestBuilder::precheck_method("C", "s", "1"),
+            RequestBuilder::recheck_image(),
+            RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
+            RequestBuilder::reload_class("C"),
+            RequestBuilder::load_path("src/c.bt"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),
             RequestBuilder::save_method_by("C", "s", "1", agent),
             RequestBuilder::save_class_by("Object subclass: C", "src/c.bt", agent),

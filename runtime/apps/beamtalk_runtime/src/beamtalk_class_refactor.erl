@@ -85,6 +85,7 @@ which checks the new name before it turns it into an atom (BT-5728), and
     rename_partial_failure_error/3,
     classCompileSource/3,
     classTryCompileSource/3,
+    classTryCompileSource/4,
     classPrecheckCompileSource/3,
     %% Shared with beamtalk_selector_refactor (see moduledoc).
     class_source_file_for/1,
@@ -1504,7 +1505,9 @@ to record a durable ChangeLog entry; returns the receiver class.
 """.
 -spec classCompileSource(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classCompileSource(Self, Selector, Source) ->
-    do_compile_source(Self, Selector, Source, durable).
+    do_compile_source(
+        Self, Selector, Source, durable, beamtalk_refactor_support:current_author_context()
+    ).
 
 -doc """
 Compile a method body String and install it as an **ephemeral** live patch
@@ -1518,7 +1521,20 @@ workspace restart unless promoted via `compile:source:'. Returns the receiver.
 -spec classTryCompileSource(beamtalk_class_object:t(), atom(), binary()) ->
     beamtalk_class_object:t().
 classTryCompileSource(Self, Selector, Source) ->
-    do_compile_source(Self, Selector, Source, ephemeral).
+    classTryCompileSource(
+        Self, Selector, Source, beamtalk_refactor_support:current_author_context()
+    ).
+
+-doc """
+`classTryCompileSource/3` for an author the caller already holds (ADR 0157): the
+REPL `try-method` op names its request's author. That op's selector may have no
+atom yet, so it is also accepted as a binary.
+""".
+-spec classTryCompileSource(
+    beamtalk_class_object:t(), atom() | binary(), binary(), beamtalk_refactor_support:author()
+) -> beamtalk_class_object:t().
+classTryCompileSource(Self, Selector, Source, Author) ->
+    do_compile_source(Self, Selector, Source, ephemeral, Author).
 
 -spec compile_source_op(durable | ephemeral) -> beamtalk_capability:operation().
 compile_source_op(durable) -> 'compile:source:';
@@ -1530,9 +1546,14 @@ compile_source_op(ephemeral) -> 'tryCompile:source:'.
 %% The side follows the receiver (BT-5165): a metaclass object
 %% (`Counter class compile: #sel source: ...`) installs class-side, any other
 %% class object installs instance-side — the same rule as removal_target/1.
--spec do_compile_source(beamtalk_class_object:t(), atom(), binary(), durable | ephemeral) ->
-    beamtalk_class_object:t().
-do_compile_source(Self, Selector, Source, Intent) ->
+-spec do_compile_source(
+    beamtalk_class_object:t(),
+    atom() | binary(),
+    binary(),
+    durable | ephemeral,
+    beamtalk_refactor_support:author()
+) -> beamtalk_class_object:t().
+do_compile_source(Self, Selector, Source, Intent, {Author, AuthorKind}) ->
     {Side, ClassName} = removal_target(Self),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
@@ -1540,7 +1561,6 @@ do_compile_source(Self, Selector, Source, Intent) ->
     ),
     ClassNameBin = atom_to_binary(ClassName, utf8),
     SourceBin = ensure_source_binary(Selector, Source, Intent, ClassName),
-    {Author, AuthorKind} = beamtalk_refactor_support:current_author_context(),
     case
         beamtalk_workspace_callback:compile_method(
             ClassNameBin, Selector, SourceBin, Intent, Author, AuthorKind, Side
@@ -1583,7 +1603,7 @@ Dictionary with keys `#findings` (List of finding Dictionaries: `#owner`,
 to `beamtalk_ws_handler:encode_reload_check_event/1`'s wire encoder for the
 same underlying shape).
 """.
--spec classPrecheckCompileSource(beamtalk_class_object:t(), atom(), binary()) -> map().
+-spec classPrecheckCompileSource(beamtalk_class_object:t(), atom() | binary(), binary()) -> map().
 classPrecheckCompileSource(Self, Selector, Source) ->
     %% By name (BT-6468): the precheck reads no pid of the receiver.
     ClassName = beamtalk_class_object:current_name(Self),

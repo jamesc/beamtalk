@@ -472,6 +472,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 |-----------|----------|
 | `lib/<app>-<vsn>/ebin/` | Compiled `.beam` files for each app in the closure |
 | `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links, and again when a file in it changed), so `code:priv_dir/1` resolves |
+| `lib/beamtalk_stdlib-<vsn>/priv/exec/<os>-<arch>/` | `beamtalk-exec`, the helper that starts programs (`Subprocess`, `ReactiveSubprocess`), for the platform of the build. The target machine needs no Beamtalk, but [must be of that platform](development/deploying.md#starting-programs), also with `--no-include-erts` |
 | `erts-<vsn>/` | Bundled Erlang runtime (when `include-erts = true`) |
 | `releases/<vsn>/` | `.rel`, `start.boot`, `sys.config`, `vm.args` |
 | `releases/<vsn>/beamtalk-provenance.json` | OTP/beamtalk versions, `required_otp` range |
@@ -1391,9 +1392,9 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
 | `unload` | Unload a class from the workspace (running actors are unaffected) |
 | `list_classes` | List loaded Beamtalk classes (optional `superclass` filter, optional `scope`: `stdlib` or `user`) |
-| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies) |
-| `package_classes` | List the classes belonging to a named package |
-| `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
+| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). Runs no code, so `read` access is enough |
+| `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |
+| `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
 | `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
@@ -1421,9 +1422,11 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `get_traces` | Retrieve trace events with optional filters (actor, selector, class, outcome, duration) |
 | `export_traces` | Export trace events to a JSON file |
 | `actor_stats` | Get aggregate per-class (and, while tracing, per-actor), per-method statistics (call counts, durations, error rates). Says so when stats are off instead of answering an empty map |
-| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it |
-| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures |
+| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it. Runs no code, so `read` access is enough |
+| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures. Runs no code, so `read` access is enough |
 | `diagnostic_summary` | Aggregated diagnostic counts by category/severity plus type-coverage stats (offline) |
+
+Every read-only tool works on a server started with `--access read` (BT-7274); `supervision_tree` with `scope: "system"`, which shows every process on the node, needs `change`. `evaluate`, and `remove_method` with `if_absent`, run code.
 
 All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](beamtalk-language-features.md#actor-observability-and-tracing-adr-0069)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](beamtalk-language-features.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
 

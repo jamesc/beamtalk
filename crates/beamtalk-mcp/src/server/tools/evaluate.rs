@@ -9,7 +9,6 @@
 use std::fmt::Write;
 use std::time::Duration;
 
-use beamtalk_core::unparse::escape_string_literal;
 use beamtalk_repl_protocol::format::{self as fmt, Diagnostic as FmtDiagnostic};
 use rmcp::{
     handler::server::wrapper::Parameters,
@@ -302,13 +301,7 @@ impl BeamtalkMcp {
             Ok(p) => p,
             Err(e) => return Ok(e),
         };
-        // Use native Beamtalk API: Workspace load: "path"
-        let expr = format!("Workspace load: \"{}\"", escape_string_literal(&path));
-        let response = self
-            .client
-            .evaluate_with_options(&expr, false)
-            .await
-            .internal_err()?;
+        let response = self.client.load_path(&path).await.internal_err()?;
 
         check_response!(response, "Failed to load file");
 

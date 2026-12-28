@@ -288,7 +288,8 @@ start_crashed(Class, Selector, Prefix, Reason) ->
 
 -doc """
 Open the port to `beamtalk-exec`. A machine without it, where an escript may run
-(BT-6927), is a `runtime_error` that says what is missing.
+(BT-6927), is a `runtime_error` that says what is missing. So is a release that
+was moved to another platform (BT-7278).
 """.
 -spec open_exec(atom()) -> {ok, port()} | {error, #beamtalk_error{}}.
 open_exec(Class) ->
@@ -296,16 +297,22 @@ open_exec(Class) ->
         {ok, beamtalk_exec_port:open()}
     catch
         error:{exec_not_found, _} ->
-            {error, Err} = start_refused(
-                Class,
-                <<"starting a program needs Beamtalk on this machine: its helper 'beamtalk-exec' was not found">>
-            ),
-            {error,
-                beamtalk_error:with_hint(
-                    Err,
-                    <<"An escript does not contain it: use `OS run:`, or install Beamtalk and put its bin directory on PATH.">>
-                )}
+            {Message, Hint} = helper_missing(beamtalk_exec_port:other_platform()),
+            {error, Err} = start_refused(Class, Message),
+            {error, beamtalk_error:with_hint(Err, Hint)}
     end.
+
+-spec helper_missing(none | binary()) -> {binary(), binary()}.
+helper_missing(none) ->
+    {
+        <<"starting a program needs Beamtalk on this machine: its helper 'beamtalk-exec' was not found">>,
+        <<"An escript does not contain it: use `OS run:`, or install Beamtalk and put its bin directory on PATH.">>
+    };
+helper_missing(OtherPlatform) ->
+    {
+        <<"cannot start a program: ", OtherPlatform/binary>>,
+        <<"Build the release on the platform it runs on, or install Beamtalk here and put its bin directory on PATH.">>
+    }.
 
 -doc """
 After `beamtalk_exec_port:start_child/5`, wait for the binary to say whether

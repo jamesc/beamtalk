@@ -267,17 +267,34 @@ fn method_side_deserializes_lowercase_and_defaults_to_instance() {
     assert_eq!(p.side.unwrap_or_default(), MethodSide::Instance);
 }
 
-#[test]
-fn try_method_expr_on_class_side_targets_the_metaclass() {
-    assert_eq!(
-        crate::server::tools::editing::try_method_expr(
-            "Counter",
-            "answer",
-            "42",
-            MethodSide::Class
-        ),
-        "Counter class tryCompile: #answer source: \"42\""
-    );
+/// BT-7274: the tools that used to evaluate a message send their own operation,
+/// with the names and the body as params.
+#[tokio::test]
+async fn try_method_on_the_class_side_sends_try_method() {
+    let body = "\"he said {x}\" \\ ^1";
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "try-method",
+            "class": "Counter",
+            "selector": "answer",
+            "source": body,
+            "side": "class",
+            "author": "mcp:try_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": "Counter class"}),
+    ))
+    .await;
+    let result = mcp
+        .try_method(Parameters(TryMethodParams {
+            class: "Counter".to_string(),
+            selector: "#answer".to_string(),
+            body: body.to_string(),
+            side: Some(MethodSide::Class),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(call_text(&result), "Counter class");
 }
 
 #[tokio::test]

@@ -505,7 +505,8 @@ save_ops() ->
             <<"rename-class">>,
             <<"rename-method">>,
             <<"save-class">>,
-            <<"save-method">>
+            <<"save-method">>,
+            <<"try-method">>
         ],
         Ops
     ),
@@ -523,6 +524,8 @@ recorded_ops() ->
 save_op_params(<<"save-method">>, Name) ->
     define_class(Name),
     #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"source">> => <<"7">>};
+save_op_params(<<"try-method">>, Name) ->
+    save_op_params(<<"save-method">>, Name);
 save_op_params(<<"remove-method">>, Name) ->
     #{<<"class">> => Name, <<"selector">> => <<"v">>};
 save_op_params(<<"remove-class">>, Name) ->

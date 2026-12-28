@@ -10,16 +10,14 @@
 //! `remove_class`, `rename_class` and `rename_method` send the
 //! `remove-method` / `remove-class` / `rename-class` / `rename-method`
 //! operations (BT-5728): the same operations the LiveView editor dispatches,
-//! with the names as params, never spliced into Beamtalk source. `precheck_method`
-//! compiles to a plain Beamtalk expression run through the `evaluate` pathway;
-//! `remove_method`'s `if_absent` fallback is Beamtalk code by design, evaluated
+//! with the names as params, never spliced into Beamtalk source. `try_method`,
+//! `reload_class` and `precheck_method` send the `try-method`, `reload-class` and
+//! `precheck-method` operations (BT-7274). `remove_method`'s `if_absent` fallback is Beamtalk code by design, evaluated
 //! as a block body only when the `remove-method` reply is `selector_not_found`.
 //! Most of these tools mutate memory only
 //! and log a `ChangeLog` entry; writing to disk is a separate, explicit
 //! `server::tools::flush` call.
 
-use beamtalk_core::tool_expr::precheck_method_expr;
-use beamtalk_core::unparse::escape_string_literal;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
 use crate::server::params::{
@@ -31,23 +29,6 @@ use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
     validate_selector,
 };
-
-/// Build the Beamtalk expression for the `try_method` MCP tool — ephemeral
-/// patch path (ADR 0082 Phase 3). Selector is the bare form (no leading `#`).
-/// A class-side patch is sent to the metaclass
-/// (`Counter class tryCompile: ...`, BT-5165).
-pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str, side: MethodSide) -> String {
-    let receiver = match side {
-        MethodSide::Instance => class.to_string(),
-        MethodSide::Class => format!("{class} class"),
-    };
-    format!(
-        "{} tryCompile: #{} source: \"{}\"",
-        receiver,
-        selector,
-        escape_string_literal(body),
-    )
-}
 
 /// Add the warnings an operation reply carries to `text`: the compiler's of the
 /// saved code, and a change whose entry could not be recorded, which is live but
@@ -73,11 +54,9 @@ impl BeamtalkMcp {
         let mut timer = ToolTimer::start_quiet("reload_class");
         tracing::debug!(tool = "reload_class", class = %params.class, "tool invoked");
         validate_class_name(&params.class)?;
-        // Use native Beamtalk API: ClassName reload
-        let expr = format!("{} reload", params.class);
         let response = self
             .client
-            .evaluate_with_options(&expr, false)
+            .reload_class(&params.class)
             .await
             .internal_err()?;
 
@@ -230,7 +209,7 @@ impl BeamtalkMcp {
 
     /// Ephemerally install a method on a Beamtalk class (ADR 0082 Phase 3).
     ///
-    /// Compiles to `aClass tryCompile: #selector source: body`. Installs in
+    /// Sends `try-method` (`aClass tryCompile: #selector source: body`). Installs in
     /// memory and logs an ephemeral `ChangeLog` entry that does not flush and
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
@@ -261,16 +240,10 @@ impl BeamtalkMcp {
             "tool invoked"
         );
 
-        // `aClass tryCompile: #selector source: "body"`.
-        let expr = try_method_expr(
-            &params.class,
-            selector,
-            &params.body,
-            params.side.unwrap_or_default(),
-        );
+        let class_side = params.side.unwrap_or_default() == MethodSide::Class;
         let response = self
             .client
-            .evaluate_with_options(&expr, false)
+            .try_method(&params.class, selector, &params.body, class_side)
             .await
             .internal_err()?;
 
@@ -568,12 +541,12 @@ impl BeamtalkMcp {
 
     /// Pre-save advisory precheck (ADR 0105 Phase 3).
     ///
-    /// Compiles to `aClass precheckCompile: #selector source: body`. Nothing
+    /// Sends `precheck-method` (`aClass precheckCompile: #selector source: body`). Nothing
     /// installs and nothing is recorded to the `ChangeLog` — this is a
     /// read-only "check before save" report of would-be-stale callers.
     #[tool(
         description = concat!(
-            "Compile a pending method edit and report would-be-stale dependents, without installing it. Compiles to 'aClass precheckCompile: #selector source: body' — the editor/LSP pre-save advisory (ADR 0105 Phase 3): non-blocking, the post-reload image check that runs automatically on 'save_method' remains the authority. ",
+            "Compile a pending method edit and report would-be-stale dependents, without installing it. Runs 'aClass precheckCompile: #selector source: body' (the precheck-method operation) — the editor/LSP pre-save advisory (ADR 0105 Phase 3): non-blocking, the post-reload image check that runs automatically on 'save_method' remains the authority. ",
             method_body_rule!(),
             " 'body' is passed as a String value — no escaping required by the caller. Returns a report Dictionary (findings/checked/totalCandidates/notChecked/capNote/checkedOwners); an edit with no type-relevant signature change reports empty. (ADR 0105 Phase 3, BT-2782.)"
         ),
@@ -598,10 +571,9 @@ impl BeamtalkMcp {
             "tool invoked"
         );
 
-        let expr = precheck_method_expr(&params.class, selector, &params.body);
         let response = self
             .client
-            .evaluate_with_options(&expr, false)
+            .precheck_method(&params.class, selector, &params.body)
             .await
             .internal_err()?;
 

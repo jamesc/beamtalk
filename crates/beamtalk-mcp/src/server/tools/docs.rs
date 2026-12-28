@@ -30,13 +30,34 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::client::ReplClient;
 
-/// One line per loaded package: `name vVERSION (N classes) deps: a, b`.
-/// Uses the selectors `Package` defines (`version`, `classes`,
-/// `dependencies`; `stdlib/src/package.bt`), not `at:` (BT-6182).
-const PACKAGE_DETAIL_EXPR: &str = "(Package all collect: [:name | \
-    pkg := Package named: name. \
-    deps := pkg dependencies isEmpty ifTrue: [\"none\"] ifFalse: [pkg dependencies join: \", \"]. \
-    name ++ \" v\" ++ pkg version ++ \" (\" ++ pkg classes size printString ++ \" classes) deps: \" ++ deps]) join: \"\\n\"";
+/// One line per loaded package, from a `packages` reply's rows:
+/// `name vVERSION (N classes) deps: a, b`.
+fn package_details(packages: &[serde_json::Value]) -> String {
+    let line = |package: &serde_json::Value| {
+        let dependencies = str_items(&package["dependencies"]);
+        format!(
+            "{} v{} ({} classes) deps: {}",
+            package["name"].as_str().unwrap_or_default(),
+            package["version"].as_str().unwrap_or_default(),
+            package["class_count"],
+            if dependencies.is_empty() {
+                "none".to_string()
+            } else {
+                dependencies.join(", ")
+            }
+        )
+    };
+    packages.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+fn str_items(value: &serde_json::Value) -> Vec<&str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect()
+}
 
 /// Discover package corpus files from the working directory's project.
 ///
@@ -226,28 +247,20 @@ impl BeamtalkMcp {
         let mut timer = ToolTimer::start_quiet("docs");
         tracing::debug!(tool = "docs", class = ?params.class, erlang_module = ?params.erlang_module, selector = ?params.selector, "tool invoked");
 
-        let expr = match (&params.class, &params.erlang_module) {
+        let selector = params
+            .selector
+            .as_deref()
+            .map(|sel| sel.strip_prefix('#').unwrap_or(sel));
+        let response = match (&params.class, &params.erlang_module) {
             (Some(class), None) => {
                 validate_class_name(class)?;
-                match params.selector.as_deref() {
-                    Some(sel) => {
-                        let sel = sel.strip_prefix('#').unwrap_or(sel);
-                        validate_selector(sel)?;
-                        format!("Beamtalk help: {class} selector: #{sel}")
-                    }
-                    None => format!("Beamtalk help: {class}"),
-                }
+                selector.map(validate_selector).transpose()?;
+                self.client.class_help(class, selector).await
             }
             (None, Some(module)) => {
                 validate_erlang_module_name(module)?;
-                match params.selector.as_deref() {
-                    Some(sel) => {
-                        let sel = sel.strip_prefix('#').unwrap_or(sel);
-                        validate_selector(sel)?;
-                        format!("Beamtalk erlangHelp: \"{module}\" selector: #{sel}")
-                    }
-                    None => format!("Beamtalk erlangHelp: \"{module}\""),
-                }
+                selector.map(validate_selector).transpose()?;
+                self.client.module_help(module, selector).await
             }
             (Some(_), Some(_)) => {
                 return Err(rmcp::ErrorData::invalid_params(
@@ -261,13 +274,8 @@ impl BeamtalkMcp {
                     None,
                 ));
             }
-        };
-
-        let response = self
-            .client
-            .evaluate_with_options(&expr, false)
-            .await
-            .internal_err()?;
+        }
+        .internal_err()?;
 
         check_response!(response, "No documentation found");
 
@@ -508,7 +516,7 @@ impl BeamtalkMcp {
 
     /// List all loaded Beamtalk packages with metadata.
     #[tool(
-        description = "List the loaded Beamtalk packages as a JSON array of package names. Pass detail=true for one text line per package with its version, class count and dependencies (if the detail query fails, the reply is the bare list of names and says so).",
+        description = "List the loaded Beamtalk packages as a JSON array of package names. Pass detail=true for one text line per package with its version, class count and dependencies.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_packages(
@@ -517,51 +525,21 @@ impl BeamtalkMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("list_packages");
 
-        // Get list of package names via Package all
-        let names_response = self
-            .client
-            .evaluate_with_options("Package all", false)
-            .await
-            .internal_err()?;
+        let response = self.client.packages().await.internal_err()?;
 
-        check_response!(names_response, "Failed to list packages");
+        check_response!(response, "Failed to list packages");
 
-        let value = names_response.value_json_string();
-        if value.is_empty() || value == "nil" {
+        let value = response.value.unwrap_or_default();
+        let packages = value["packages"].as_array().cloned().unwrap_or_default();
+        if packages.is_empty() {
             return timer.ok_text("No packages loaded");
         }
 
-        if !params.detail {
-            // The default reply is the JSON array `Package all` evaluates to.
-            return timer.ok_text(value);
+        if params.detail {
+            return timer.ok_text(package_details(&packages));
         }
-
-        let detail_response = self
-            .client
-            .evaluate_with_options(PACKAGE_DETAIL_EXPR, false)
-            .await
-            .internal_err()?;
-
-        let text = if detail_response.is_error() {
-            let why = detail_response
-                .error_message()
-                .unwrap_or("unknown error")
-                .to_string();
-            format!(
-                "Package details unavailable (detail query failed: {why}); \
-                 returning package names only:\n{value}"
-            )
-        } else {
-            // The detail expression yields a String, one line per package. The
-            // REPL displays strings quoted with `\n` escaped (BT-4167).
-            let detail = detail_response.value_json_string();
-            detail
-                .strip_prefix('"')
-                .and_then(|d| d.strip_suffix('"'))
-                .map_or_else(|| detail.clone(), |d| d.replace("\\n", "\n"))
-        };
-
-        timer.ok_text(text)
+        let names: Vec<&serde_json::Value> = packages.iter().map(|p| &p["name"]).collect();
+        timer.ok_text(serde_json::json!(names).to_string())
     }
 
     /// List all classes belonging to a named package.
@@ -577,7 +555,6 @@ impl BeamtalkMcp {
         let pkg = &params.package;
         tracing::debug!(tool = "package_classes", package = %pkg, "tool invoked");
 
-        // Validate package name — no code injection
         if pkg.is_empty()
             || !pkg
                 .chars()
@@ -591,12 +568,7 @@ impl BeamtalkMcp {
             ));
         }
 
-        let expr = format!("Package classes: \"{pkg}\"");
-        let response = self
-            .client
-            .evaluate_with_options(&expr, false)
-            .await
-            .internal_err()?;
+        let response = self.client.package_classes(pkg).await.internal_err()?;
 
         check_response!(response, "Failed to get package classes");
 
