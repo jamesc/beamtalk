@@ -3,8 +3,8 @@
 
 // direct Value construction. `new`, `new:` and the keyword ctor
 // of a stateless Value subclass build in the caller — statically as a
-// direct module call, dynamically via the baked `direct_constructors`
-// verdict — while a custom `new` / `new:` (only `Object` subclasses can
+// direct module call, dynamically through the class's published facts —
+// while a custom `new` / `new:` (only `Object` subclasses can
 // define them; `Value` seals both) wins, and runs in the caller too
 // (ADR 0167 §4).
 //

@@ -227,8 +227,7 @@ package_class(Name, Module, Super, Facts) ->
             module_abi => beamtalk_module_abi:abi(),
             fields => [],
             method_info => #{},
-            class_method_info => maps:from_list([{make, #{arity => 0}} || Super =:= 'Object']),
-            process_bound_class_selectors => [new, spawn]
+            class_method_info => maps:from_list([{make, #{arity => 0}} || Super =:= 'Object'])
         }
     }),
     ok.
@@ -444,7 +443,7 @@ becomes_supervisor() ->
         true = ets:delete(?FACTS, {class_side, ?B}),
         true = ets:insert(?FACTS, {{class_side, ?B}, {supervise, bt6614_side_b, class_supervise}}),
         Next = #{
-            module => bt6614_side_b, selectors => [supervise], funs => [], process_bound => [new]
+            module => bt6614_side_b, selectors => [supervise], funs => [], is_abstract => false
         },
         ok = ?FACTS:class_side_changes(?B, Next#{superclass => 'Object'}),
         ?assertNot(changed()),

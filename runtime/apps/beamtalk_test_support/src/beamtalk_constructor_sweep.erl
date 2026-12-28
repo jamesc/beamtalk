@@ -6,15 +6,14 @@
 %%% **DDD Context:** Object System Context (test support)
 
 -moduledoc """
-The sweep over the class-side constructors that run in the caller (ADR 0167 §4).
+The sweep over the class-side constructors (ADR 0167 §4).
 
-The compiler lets a constructor run in the caller when its allow-list proves that it creates
-nothing tied to the process that runs it. `sweep/1` tests that proof: it runs every such
-constructor of the given classes, each in a fresh process, and answers those that left that
-process with a link (a port is one), a monitor or an ETS table. The process owns nothing
-before, so there are no false positives.
+A constructor runs in the caller, so what it ties to its process ends with the caller. `sweep/1`
+runs every constructor of the given classes, each in a fresh process, and answers those that
+left that process with a link (a port is one), a monitor or an ETS table. The process owns
+nothing before, so there are no false positives.
 
-Which constructors run in the caller is read from what the classes published, so a new one is
+The constructors are read from what the classes published, so a new one is
 swept without a change here. It must be given arguments in `arguments/2`, though, when it takes
 one: a constructor without them is a failure, not a skip.
 
@@ -38,8 +37,7 @@ Used by `beamtalk_constructor_sweep_tests` for the stdlib and by `just test-exam
 -type failure() :: {constructor(), problem()}.
 
 -doc """
-Run every constructor of `Classes` that runs in the caller. Answers how many ran and those that
-failed.
+Run every constructor of `Classes`. Answers how many ran and those that failed.
 """.
 -spec sweep([atom()]) -> {non_neg_integer(), [failure()]}.
 sweep(Classes) ->
@@ -51,10 +49,9 @@ sweep(Classes) ->
     {length(Constructors), Failures}.
 
 -doc """
-The constructor selectors of `Class` that run in the caller: those that the class publishes as
-direct (its own proven `new`, and the `new` and `new:` that the compiler generates for a
-`Value`), and the class methods `new:`, `startLink` and `startLink:` that it leaves out of its
-process-bound selectors.
+The constructor selectors of `Class`: those whose generated function a send calls itself (its
+own `new`, and the `new` and `new:` that the compiler generates for a `Value`), and the class
+methods `new`, `new:`, `startLink` and `startLink:`, its own or inherited.
 """.
 -spec constructors(atom()) -> [atom()].
 constructors(Class) ->
@@ -65,7 +62,7 @@ constructors(Class) ->
     ],
     Methods = [
         Selector
-     || Selector <- ['new:', startLink, 'startLink:'],
+     || Selector <- [new, 'new:', startLink, 'startLink:'],
         beamtalk_class_dispatch:in_caller_owner(Class, Selector) =/= decline
     ],
     lists:usort(Direct ++ Methods).
@@ -83,10 +80,26 @@ arguments(Class, 'new:') when
     Class =:= 'Array'; Class =:= 'List'; Class =:= 'Set'; Class =:= 'Tuple'
 ->
     {ok, [[1, 2]]};
+%% These refuse, whatever the argument.
+arguments(Class, 'new:') when
+    Class =:= 'DateTime';
+    Class =:= 'Duration';
+    Class =:= 'Random';
+    Class =:= 'Regex';
+    Class =:= 'Stream';
+    Class =:= 'Uuid'
+->
+    {ok, [1]};
 arguments(Class, 'new:') ->
     case beamtalk_class_dispatch:lookup_direct_constructor(Class, 'new:', [#{}]) of
-        {ok, _Module} -> {ok, [#{}]};
-        error -> unknown
+        {ok, _Module} ->
+            {ok, [#{}]};
+        error ->
+            %% `Actor` refuses it for all its subclasses.
+            case beamtalk_class_derived_cache:inherits_from(Class, 'Actor') of
+                true -> {ok, [#{}]};
+                false -> unknown
+            end
     end;
 arguments(_Class, _Selector) ->
     unknown.
@@ -120,9 +133,14 @@ construct(Class, Selector, Args) ->
             ok = clean_up(Class, Instance),
             Problem
     catch
-        %% A class that cannot be instantiated (`Integer new`) says so. Its constructor ran.
-        error:#{error := #beamtalk_error{kind = instantiation_error}} -> left_here();
-        _:Reason -> {raised, Reason}
+        %% A class that cannot be instantiated (`Integer new`, `Regex new: 1`) says so. Its
+        %% constructor ran.
+        error:#{error := #beamtalk_error{kind = Kind}} when
+            Kind =:= instantiation_error; Kind =:= user_error
+        ->
+            left_here();
+        _:Reason ->
+            {raised, Reason}
     end.
 
 %% A named counter belongs to the runtime and would outlive the sweep.
@@ -162,7 +180,7 @@ main([EbinDir]) ->
         lists:member(Module, Modules)
     ],
     {Swept, Failures} = sweep(Classes),
-    io:format("constructor sweep: ~p classes, ~p constructors run in the caller~n", [
+    io:format("constructor sweep: ~p classes, ~p constructors~n", [
         length(Classes), Swept
     ]),
     lists:foreach(

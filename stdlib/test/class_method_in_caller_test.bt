@@ -26,7 +26,7 @@ TestCase subclass: ClassMethodInCallerTest
   testConstructorRunsInCaller =>
     self assert: (InCallerProbe startLink: [Erlang erlang self]) equals: Erlang erlang self
 
-  // ADR 0167 §3: the test run selectors are not process-bound any more.
+  // ADR 0167 §3: so do the test run selectors.
   testRunSelectorRunsInCaller =>
     self assert: (InCallerProbe run: [Erlang erlang self]) equals: Erlang erlang self
 

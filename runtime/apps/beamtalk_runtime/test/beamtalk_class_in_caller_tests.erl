@@ -10,7 +10,7 @@ ADR 0142 Phase 1b (BT-4300), ADR 0153 Phase 3a (BT-5158): a dynamic class
 send (`beamtalk_class_dispatch:class_send/3`) to a class that nothing shadows
 runs the class method in the caller, resolved through the
 `[ClassName | Selector]` owner memo. Class variables, in the class
-or its chain, are no input. Where the memo declines (a process-bound selector, a
+or its chain, are no input. Where the memo declines (a generated constructor, a
 class-side extension) the caller looks the method up itself. An error has the same value
 on both paths.
 """.
@@ -34,8 +34,7 @@ on both paths.
     'run:' => #{arity => 1}
 }).
 
-%% The process-bound list a compiled class carries (ADR 0142 §1 rule 3), here as a build
-%% before ADR 0167 §3 wrote it: only `run:` matters, which such a class keeps process-bound.
+%% What a class compiled by 0.11 says of where its class methods run. Nothing reads it.
 -define(META, #{process_bound_class_selectors => ['run:', runAll, new, spawn]}).
 
 setup() ->
@@ -130,17 +129,6 @@ in_caller_test_() ->
                 end
             end)
         end},
-        {"a listed selector has no owner in the memo", fun() ->
-            with_class('Bt4300Bound', none, fun(Receiver) ->
-                Fun = fun() -> self() end,
-                %% The helper does not export 'class_run:'.
-                ?assertMatch({error, _}, outcome_with(Receiver, 'run:', [Fun])),
-                ?assertEqual(
-                    decline,
-                    memo_entry(Receiver, 'run:')
-                )
-            end)
-        end},
         {"an instance-field reflection selector a class does not define is DNU", fun() ->
             with_class('Bt4300Reflect', none, fun(Receiver) ->
                 %% ADR 0153 decision 7 (BT-5155): a class has no fields; no
@@ -173,14 +161,15 @@ errors_match() ->
             testRaise, testSignal, testDnu, testInternalUndef, testScriptExit, testNlrThrow
         ],
         InCaller = [outcome(Receiver, S) || S <- Selectors],
-        %% Listed as process-bound the selectors have no owner in the memo, so the same
-        %% sends take the other route to the method, in the caller too (BT-6714).
-        ok = beamtalk_test_class_row:put_facts('Bt4300Errors', #{
-            process_bound_selectors => [testSelf | Selectors]
-        }),
-        ?assertEqual(self(), send(Receiver, testSelf, [])),
-        ?assertEqual(decline, memo(Receiver, testSelf)),
-        ?assertEqual(InCaller, [outcome(Receiver, S) || S <- Selectors])
+        %% Before the runtime is ready no owner is used, so the same sends take the other
+        %% route to the method, in the caller too (BT-6714).
+        beamtalk_test_boot:while_not_ready(fun() ->
+            ?assertEqual(self(), send(Receiver, testSelf, [])),
+            ?assertEqual(
+                decline, beamtalk_class_dispatch:in_caller_owner('Bt4300Errors', testSelf)
+            ),
+            ?assertEqual(InCaller, [outcome(Receiver, S) || S <- Selectors])
+        end)
     end).
 
 %% ADR 0153 §5 (BT-5161): a class method that is an ADR 0084 runtime fun runs
@@ -212,16 +201,16 @@ runtime_fun_test_() ->
                         {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder'}, 3},
                         send(Receiver, 'echo:', [3])
                     ),
-                    %% So does a constructor's fun, which the owner memo does not take.
+                    %% So does a constructor's fun.
                     ?assertEqual(self(), send(Receiver, 'startLink:', [x])),
-                    ?assertEqual(decline, memo(Receiver, 'startLink:'))
+                    ?assertMatch(
+                        {owner, 'Bt5161Builder', _, 'Bt5161Builder', 'Bt5161Builder', _, _},
+                        memo(Receiver, 'startLink:')
+                    )
                 end
             )
         end},
-        {"a fun that replaces a proven constructor runs in the caller", fun() ->
-            %% The compiled class's list leaves `new:` out because its method is proven to
-            %% create nothing (ADR 0167 §4). The class the builder puts in its place has no
-            %% list of its own and takes its ancestors', which name every constructor.
+        {"a fun that replaces a compiled constructor runs in the caller", fun() ->
             Class = 'CheckedConstructor',
             Module = 'bt@checked_constructor',
             ok = beamtalk_test_class:ensure_fixture_loaded(Class, Module),
@@ -324,31 +313,16 @@ runtime_fun_test_() ->
                 end
             )
         end},
-        {"a module-less class keeps every selector any ancestor lists as process-bound", fun() ->
-            %% BT-4475's own-class `new:` exemption is not inherited: a
-            %% compiled parent whose list leaves `new:` out does not take
-            %% it out for a ClassBuilder subclass, because `Object` lists it.
-            Root = beamtalk_test_class:start('Bt5161NoNew1Root', #{
-                superclass => 'Object',
-                module => ?HELPER,
-                class_methods => #{testSelf => #{arity => 0}},
-                meta => #{process_bound_class_selectors => [new]}
-            }),
-            try
-                with_builder_class(
-                    'Bt5161NoNew1Leaf',
-                    'Bt5161NoNew1Root',
-                    #{'new:' => fun(_Self, _X) -> self() end},
-                    fun(Leaf) ->
-                        ?assertEqual(self(), send(Leaf, 'new:', [#{}])),
-                        ?assertEqual(decline, memo(Leaf, 'new:')),
-                        %% The parent's compiled method runs in the caller.
-                        ?assertEqual(self(), send(Leaf, testSelf, []))
-                    end
-                )
-            after
-                beamtalk_test_class:stop(Root)
-            end
+        {"a constructor of a module-less class has an owner like any class method", fun() ->
+            with_builder_class(
+                'Bt5161BuiltNew',
+                'Object',
+                #{'new:' => fun(_Self, _X) -> self() end},
+                fun(Built) ->
+                    ?assertEqual(self(), send(Built, 'new:', [#{}])),
+                    ?assertMatch({owner, 'Bt5161BuiltNew', _, _, _, _, _}, memo(Built, 'new:'))
+                end
+            )
         end},
         {"re-registering a ClassBuilder class never hides a fun it keeps", fun() ->
             %% The reload seeds the incoming funs before dropping stale ones,
@@ -584,9 +558,7 @@ static_guard_test_() ->
         {"a legacy direct_class_methods meta key is never read", fun() ->
             %% Before BT-4301 a dynamic send consulted the baked
             %% `direct_class_methods` table and called the method in the
-            %% caller with a `nil` class self, bypassing any shadow. A class
-            %% without a process-bound list takes the same route as any other,
-            %% whatever the meta carries.
+            %% caller with a `nil` class self, bypassing any shadow.
             ClassInfo = #{
                 superclass => none,
                 module => ?HELPER,

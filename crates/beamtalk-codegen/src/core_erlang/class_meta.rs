@@ -28,7 +28,7 @@ use beamtalk_core::ast::{
     TypeParamDecl, declared_shape_migrations,
 };
 use beamtalk_core::semantic_analysis::alias_registry::AliasRegistry;
-use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType};
+use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 
 /// The runtime ABI a compiled module declares as `module_abi` in
 /// `__beamtalk_meta/0`. The runtime's load gate
@@ -95,11 +95,6 @@ pub(crate) struct MetaProvenance<'a> {
     /// (`beamtalk_behaviour_intrinsics:selectorProviderFromName/2`) reads it to
     /// classify a flattened provision by its origin rather than its module.
     pub stdlib_trait_methods: &'a [String],
-    /// this class's directly-callable constructors (`new` and/or
-    /// `new:`), emitted as `'direct_constructors'` (omitted when empty).
-    /// Dynamic `class_send` for these selectors builds in the caller via a
-    /// direct module call instead of routing through the class's constructor owner.
-    pub direct_constructors: &'a [String],
     /// BT-3916: the class defines, outside the stdlib, a collection message the
     /// stdlib's collection methods run through; emitted as
     /// `'overrides_collection_selector' => 'true'` (omitted when `false`).
@@ -129,10 +124,6 @@ pub(crate) struct MetaProvenance<'a> {
     /// `'defines_user_class_new0' => 'true' | 'false'`, omitted when unknown.
     /// The runtime reads it as it reads `defines_user_class_new1`.
     pub defines_user_class_new0: Option<bool>,
-    /// This class's constructors that run in the caller
-    /// (`ClassHierarchy::in_caller_constructors_of`), left out of its published
-    /// `process_bound_class_selectors`.
-    pub in_caller_constructors: &'a [ecow::EcoString],
     /// The unit's type aliases, to tell whether a field's declared type admits
     /// `nil` ([`CoreErlangGenerator::meta_required_fields_entry`]).
     pub aliases: Option<&'a AliasRegistry>,
@@ -521,11 +512,9 @@ impl CoreErlangGenerator {
             Self::meta_secret_fields_entry(class, module),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
-            Self::meta_process_bound_class_selectors_entry(provenance.in_caller_constructors),
             Self::meta_caller_safe_class_primitives_entry(class),
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
-            Self::meta_direct_constructors_entry(provenance.direct_constructors),
             Self::meta_slot_getters_entry(class),
             Self::meta_long_selectors_entry(class),
             match provenance.defines_user_class_new1 {
@@ -664,29 +653,6 @@ impl CoreErlangGenerator {
         docvec![",\n      'shape_migrations' => ", map]
     }
 
-    /// ADR 0142 §1 rule 3 (BT-4299): `'process_bound_class_selectors' =>
-    /// ['new', ...]`, including its leading separator — the class-side
-    /// selectors that keep this class's class-process routing, from the one
-    /// Rust list ([`ClassInfo::process_bound_class_selectors`]). Always
-    /// emitted, so the runtime never keeps its own copy and can tell an older
-    /// module (key absent) from a current one. The class's own constructors that
-    /// run in the caller (`ClassHierarchy::in_caller_constructors_of`) are left
-    /// out: a constructor on the list needs a process that outlives the caller
-    /// (ADR 0167 §4).
-    fn meta_process_bound_class_selectors_entry(
-        in_caller_constructors: &[ecow::EcoString],
-    ) -> Document<'static> {
-        let selectors: Vec<String> = ClassInfo::process_bound_class_selectors()
-            .iter()
-            .filter(|s| !in_caller_constructors.iter().any(|own| own.as_str() == **s))
-            .map(|s| (*s).to_string())
-            .collect();
-        docvec![
-            ",\n      'process_bound_class_selectors' => ",
-            Self::meta_atom_list(&selectors)
-        ]
-    }
-
     /// BT-4270: `'caller_safe_class_primitives' => ~{'signal:' =>
     /// 'classSignal:', ...}~`, each class-side selector whose body is exactly
     /// one of `Exception`'s caller-safe signal primitives and compiles to that
@@ -805,19 +771,6 @@ impl CoreErlangGenerator {
             return Document::Nil;
         }
         docvec![",\n      'long_selectors' => ", form::map_literal(entries)]
-    }
-
-    /// emit `'direct_constructors' => ['new', ...]`, the
-    /// constructors dynamic sends may build in the caller. Omitted when
-    /// the class has none, so only eligible classes change.
-    fn meta_direct_constructors_entry(ctors: &[String]) -> Document<'static> {
-        if ctors.is_empty() {
-            return Document::Nil;
-        }
-        docvec![
-            ",\n      'direct_constructors' => ",
-            Self::meta_atom_list(ctors)
-        ]
     }
 
     /// ADR 0098 Phase 3: emit the `beamtalk_version` / `otp_release` provenance

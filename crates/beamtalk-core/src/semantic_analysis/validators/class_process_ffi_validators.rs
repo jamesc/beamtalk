@@ -6,9 +6,8 @@
 //!
 //! **DDD Context:** Semantic Analysis
 //!
-//! A class method runs in the caller's process unless its selector is
-//! process-bound ([`ClassHierarchy::runs_class_method_in_caller`], the one
-//! rule, shared with codegen's direct-call table). The lint fires when such a
+//! A class method runs in the caller's process, a constructor included (ADR
+//! 0167 §4). The lint fires when such a
 //! method creates a resource tied to the calling process (`ets:new`,
 //! `open_port`, `spawn_link`, `link`, `monitor`, `register`,
 //! `erlang:send_after`/`start_timer`, the `timer` interval timers and
@@ -22,9 +21,8 @@
 //! 1. the method is class-side: in `class.class_methods`, or a standalone
 //!    `Sub class >> m` definition (`ClassBuilder classMethods:` blocks are not
 //!    inspected in v1);
-//! 2. the class is known to the hierarchy and the selector is not
-//!    process-bound ([`ClassInfo::is_process_bound_class_selector`]): the four
-//!    constructor selectors have a check of their own that also follows helpers
+//! 2. the class is known to the hierarchy and the selector is not one of the
+//!    four constructors ([`ClassInfo::is_constructor_selector`]), which have a check of their own that also follows helpers
 //!    (`constructor_resource_validators`, BT-7199);
 //! 3. the body contains a direct `(Erlang mod) fn ...` call listed in
 //!    [`CLASS_METHOD_FFI`] with an effect in the caller.
@@ -39,9 +37,6 @@
 //! or that create nothing (`timer:seconds/1`, `timer:tc/1`, `timer:sleep/1`,
 //! ...); and dataflow-sensitive cases such as `process_info(self())` (needs
 //! argument tracking).
-//!
-//! Next to that table sits the allow-list of functions a class-side constructor
-//! may call and still run in the caller, [`RESOURCE_FREE_FFI`] (ADR 0167 §4).
 
 use std::cell::OnceCell;
 
@@ -110,8 +105,7 @@ const IDENTITY: CallerEffect = CallerEffect::Identity;
 /// `class-method-process-resource` lint reports. Modelled on the curated
 /// `ffi_exports` table: a spec-derived attribute is a possible follow-up. See
 /// the module docs for what is deliberately left out. A deny-list, so good
-/// enough for a warning only: what a constructor may do in the caller is
-/// decided by [`RESOURCE_FREE_FFI`].
+/// enough for a warning only.
 const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
     row("erlang", "self", IDENTITY),
     row("erlang", "get", IDENTITY),
@@ -184,51 +178,6 @@ pub(super) fn is_giving_up(module: &str, function: &str, arity: usize) -> bool {
         .any(|row| row.matches(module, function, arity))
 }
 
-/// The functions a class-side constructor may call and still run in the caller
-/// (ADR 0167 §4): each creates nothing tied to the process that runs it (no
-/// ETS table, port, socket, link, monitor, registered name or timer), does not
-/// act on that process, and calls no block it is given. It may call methods of
-/// the argument itself: `List new: aSet` sends `asList` to the set, which then
-/// runs in the caller, as any send to that object does. The only list the
-/// classifier reads (`ClassHierarchy::explicit_class_constructor_shape`),
-/// for a `(Erlang mod) fn` call and for the backing function of a
-/// `self delegate` alike.
-///
-/// An allow-list, unlike [`CLASS_METHOD_FFI`]: a function missing here costs
-/// the constructor a hop to a longer-lived process, never a resource that
-/// dies with whichever caller ran first. Add a function only after reading
-/// everything it calls. A row covers every arity, so a function with an arity
-/// that takes a fun (`lists:sort/2`) does not belong here.
-const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
-    // Backing functions of the stdlib's own constructors.
-    // `Announcer new`: a `make_ref` in a tagged map; the bus keeps nothing
-    // for an announcer until something subscribes to it.
-    ("beamtalk_announcements", "newAnnouncer"),
-    ("beamtalk_array", "new"),
-    // Named counters belong to the runtime, not to their creator (BT-6707).
-    ("beamtalk_atomic_counter", "new"),
-    // `List new:`: checks its argument, and sends `asList` to a collection.
-    ("beamtalk_collection", "listNew"),
-    ("beamtalk_process_ops", "makeRef"),
-    ("beamtalk_queue", "new"),
-    ("beamtalk_random", "new"),
-    ("beamtalk_set", "new"),
-    // Pure OTP functions.
-    ("erlang", "make_ref"),
-    ("erlang", "phash2"),
-    ("lists", "append"),
-    ("lists", "duplicate"),
-    ("lists", "flatten"),
-    ("lists", "reverse"),
-    ("lists", "seq"),
-    ("maps", "from_keys"),
-    ("maps", "from_list"),
-    ("maps", "merge"),
-    ("maps", "new"),
-    ("maps", "put"),
-    ("maps", "remove"),
-];
-
 fn table_row(module: &str, function: &str) -> Option<&'static ClassMethodFfi> {
     CLASS_METHOD_FFI
         .iter()
@@ -243,23 +192,6 @@ pub(super) fn row_for_send(
     let module = erlang_module_of_receiver(receiver)?;
     let function = erlang_function_name(selector)?;
     table_row(module, &function)
-}
-
-/// Whether the Erlang function that `selector` names in `module` is known to
-/// create nothing tied to the process that runs it ([`RESOURCE_FREE_FFI`]).
-pub(crate) fn ffi_call_is_resource_free(module: &str, selector: &MessageSelector) -> bool {
-    erlang_function_name(selector)
-        .is_some_and(|function| RESOURCE_FREE_FFI.contains(&(module, function.as_str())))
-}
-
-/// [`RESOURCE_FREE_FFI`] as text, for a cache that stores verdicts made from it
-/// (`beamtalk build`'s Pass 1 cache): another list means another key.
-pub(crate) fn resource_free_ffi_key() -> String {
-    let rows: Vec<String> = RESOURCE_FREE_FFI
-        .iter()
-        .map(|(module, function)| format!("{module}:{function}"))
-        .collect();
-    rows.join(" ")
 }
 
 /// Runs the `class-method-process-resource` lint over every class-side method
@@ -280,7 +212,7 @@ pub(crate) fn check_class_method_ffi(
     // Made for the first constructor: most files write none.
     let constructors = OnceCell::new();
     let mut check = |class_name: &str, method: &MethodDefinition| {
-        if ClassInfo::is_process_bound_class_selector(&method.selector.name()) {
+        if ClassInfo::is_constructor_selector(&method.selector.name()) {
             if hierarchy.has_class(class_name) {
                 constructors
                     .get_or_init(|| ConstructorCheck::new(module, hierarchy, types, native))
@@ -311,9 +243,7 @@ fn check_method(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let selector = method.selector.name();
-    if !hierarchy.has_class(class_name)
-        || !hierarchy.runs_class_method_in_caller(class_name, &selector)
-    {
+    if !hierarchy.has_class(class_name) {
         return;
     }
 
@@ -509,20 +439,6 @@ mod tests {
             })
             .collect();
         assert_eq!(shared, mine);
-    }
-
-    #[test]
-    fn resource_free_table_is_disjoint_from_the_lint_table_and_has_no_duplicates() {
-        for (i, (module, function)) in RESOURCE_FREE_FFI.iter().enumerate() {
-            assert!(
-                table_row(module, function).is_none(),
-                "{module}:{function} is process-sensitive"
-            );
-            assert!(
-                !RESOURCE_FREE_FFI[i + 1..].contains(&(module, function)),
-                "duplicate row {module}:{function}"
-            );
-        }
     }
 
     // ── class-method-process-resource ────────────────────────────────────

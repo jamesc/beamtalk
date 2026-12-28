@@ -145,7 +145,7 @@ instance variables, which the `declared_fields` memo reads) and
 (re)creation of the metadata table itself — calls `invalidate/0` *after* the
 write has landed. So do the class-side writes the `class_method_owner` memo
 reads: `publish/3` and `publish_update/2` (an ADR 0084 fun's selector, the
-process-bound selectors and the constructor facts, BT-4409 and BT-4479).
+constructor facts, BT-4409 and BT-4479).
 Invalidation is global, not per class: a derived fact about
 class C can depend on any of C's ancestors' rows, and class writes are rare
 (load / reload time), so a global flush is both correct and cheap.

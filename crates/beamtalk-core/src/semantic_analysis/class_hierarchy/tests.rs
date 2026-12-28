@@ -2246,16 +2246,16 @@ fn direct_constructors_table() {
             new1: Some(true),
             keyword: Some(None),
         },
-        // user nullary `new` runs in the class process but does not affect `new:`
+        // the module's `new/0` calls the class's own `new`
         Row {
-            label: "user class-side new blocks new0 only",
+            label: "user class-side new is a direct new0",
             source: "Value subclass: Pt\n  state: x :: Integer = 0\n  class new => Pt x: 1\n",
             class: "Pt",
-            new0: Some(false),
+            new0: Some(true),
             new1: Some(true),
             keyword: None,
         },
-        // user `new:` runs in the class process but does not affect nullary `new`
+        // user `new:` is an ordinary class method; it does not affect nullary `new`
         Row {
             label: "user class-side new: blocks new1 only",
             source: "Value subclass: Pt\n  state: x :: Integer = 0\n  class new: m => Pt x: 1\n",
@@ -2652,7 +2652,7 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
 
 /// BT-4132: the regenerated stdlib builtins anchor indirect Value
 /// subclasses too. `Bag` (`Collection(E) subclass:`) gets verdicts; `Set`
-/// has a `class new` and a `class new:` of its own, so both are false; abstract `Collection`
+/// has a `class new` of its own, which its `new/0` calls, and a `class new:`; abstract `Collection`
 /// keeps `new0 = false`; a user `TestCase` subclass is anchored as well.
 #[test]
 fn builtin_indirect_value_subclasses_get_verdicts() {
@@ -2666,7 +2666,7 @@ fn builtin_indirect_value_subclasses_get_verdicts() {
     let bag = h.direct_constructors("Bag");
     assert!(bag.new0 && bag.new1, "Bag: {bag:?}");
     let set = h.direct_constructors("Set");
-    assert!(!set.new0 && !set.new1, "Set defines both itself: {set:?}");
+    assert!(set.new0 && !set.new1, "Set defines both itself: {set:?}");
     let collection = h.direct_constructors("Collection");
     assert!(
         !collection.new0 && !collection.new1,
@@ -2682,66 +2682,78 @@ fn builtin_indirect_value_subclasses_get_verdicts() {
     );
 }
 
+/// Every class method runs in the caller, a constructor too (ADR 0167 §4), so a
+/// static send may call one directly. `new` goes through the module's `new/0`
+/// instead, and an abstract class refuses `new` and `new:` whoever wrote them.
 #[test]
-fn process_bound_selectors_are_never_direct_call_eligible() {
-    // ADR 0142 §1 rule 3 (BT-4299, BT-4301): every process-bound selector
-    // keeps its routing, so none is direct-call eligible even when the class
-    // defines it.
-    let bound = ClassInfo::process_bound_class_selectors();
-    assert_eq!(bound.len(), 4);
-    let methods: String = bound
-        .iter()
-        .map(|sel| {
-            let parts: Vec<&str> = sel.split_inclusive(':').collect();
-            if sel.ends_with(':') {
-                let header: Vec<String> = parts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, kw)| format!("{kw} a{i}"))
-                    .collect();
-                format!("  class {} => nil\n", header.join(" "))
-            } else {
-                format!("  class {sel} => nil\n")
-            }
-        })
-        .collect();
-    let source = format!("Object subclass: Pb\n{methods}  class plain => nil\n");
-    let hierarchy = bt4099_hierarchy_for_source(&source);
-    for sel in bound {
-        assert!(!hierarchy.is_direct_call_eligible("Pb", sel), "{sel}");
-    }
-    assert!(hierarchy.is_direct_call_eligible("Pb", "plain"));
-}
-
-#[test]
-fn spawn_and_the_test_run_selectors_run_in_the_caller() {
-    // ADR 0167 §3: none needs anything from the class process.
-    let hierarchy = bt4099_hierarchy_for_source("Actor subclass: Worker\n");
-    for sel in [
-        "spawn",
-        "spawnWith:",
-        "spawnAs:",
-        "spawnWith:as:",
-        "supervise",
-        "runAll",
-        "runAll:",
-        "run:",
-        "run:replay:",
-        "run:method:",
-    ] {
-        assert!(!ClassInfo::is_process_bound_class_selector(sel), "{sel}");
-        assert!(
-            hierarchy.runs_class_method_in_caller("Worker", sel),
-            "{sel}"
+fn constructors_are_direct_call_eligible_like_other_class_methods() {
+    let hierarchy = bt4099_hierarchy_for_source(
+        "Object subclass: Made\n  class new => nil\n  class new: x => nil\n  \
+         class startLink => nil\n  class startLink: x => nil\n\n\
+         Made subclass: MadeSub\n\n\
+         abstract Made subclass: Outline\n\n\
+         abstract Object subclass: OwnOutline\n  class new: x => nil\n  class make => nil\n\n\
+         Value subclass: Plain\n",
+    );
+    let eligible = |class: &str, selector: &str| hierarchy.is_direct_call_eligible(class, selector);
+    assert!(!eligible("Made", "new"));
+    for selector in ["new:", "startLink", "startLink:"] {
+        assert!(eligible("Made", selector), "{selector}");
+        assert_eq!(
+            hierarchy.inherited_direct_call_definer("MadeSub", selector),
+            Some("Made"),
+            "{selector}"
         );
     }
+    assert_eq!(
+        hierarchy.inherited_direct_call_definer("MadeSub", "new"),
+        None
+    );
+    assert_eq!(
+        hierarchy.inherited_direct_call_definer("Outline", "new:"),
+        None
+    );
+    assert_eq!(
+        hierarchy.inherited_direct_call_definer("Outline", "startLink"),
+        Some("Made")
+    );
+    assert!(!eligible("OwnOutline", "new:"));
+    assert!(eligible("OwnOutline", "make"));
+    // `Value`'s `new:` is the generated constructor, not a method to call.
+    assert_eq!(
+        hierarchy.inherited_direct_call_definer("Plain", "new:"),
+        None
+    );
+}
+
+/// A concrete class that writes its own class-side `new` has a `new/0` that
+/// calls it, whatever its body does. An actor's `new/0` refuses, and a class
+/// whose superclass is not known may be an actor.
+#[test]
+fn an_own_class_new_is_a_direct_constructor_unless_abstract_or_an_actor() {
+    let new0 = |header: &str| {
+        let source = format!("{header} subclass: Made\n  class new => (Erlang ets) all\n");
+        bt4099_hierarchy_for_source(&source)
+            .direct_constructors("Made")
+            .new0
+    };
+    assert!(new0("Object"));
+    assert!(new0("Value"));
+    assert!(!new0("abstract Object"));
+    assert!(!new0("Actor"));
+    assert!(!new0("Missing"));
+    // One that it inherits is found by the look-up, not in its `new/0`.
+    let heir = bt4099_hierarchy_for_source(
+        "Value subclass: Made\n  class new => nil\n\nMade subclass: Heir\n",
+    );
+    assert!(!heir.direct_constructors("Heir").new0);
 }
 
 #[test]
 fn direct_call_eligibility_is_adr_0142s_rule() {
     // BT-4301: no `sealed`/`class sealed` requirement; the class must define
     // the method itself. ADR 0153 (BT-5154): with no class variables the
-    // chain plays no part; a process-bound selector keeps the class process.
+    // chain plays no part.
     // BT-5155: a class method named after a field-reflection selector is
     // no exception, since the runtime no longer intercepts it.
     let hierarchy = bt4099_hierarchy_for_source(
@@ -2760,8 +2772,6 @@ fn direct_call_eligibility_is_adr_0142s_rule() {
         hierarchy.is_direct_call_eligible("Orphan", "baz"),
         "an unresolved superclass is no longer a doubt"
     );
-    assert!(hierarchy.runs_class_method_in_caller("NoSuchClass", "foo"));
-    assert!(!hierarchy.runs_class_method_in_caller("NoSuchClass", "startLink"));
 }
 
 /// BT-5155: a user class method named `fieldAt:` / `fieldAt:put:` is what a
@@ -2774,392 +2784,6 @@ fn field_at_class_methods_are_direct_call_eligible() {
     );
     assert!(hierarchy.is_direct_call_eligible("Reg", "fieldAt:"));
     assert!(hierarchy.is_direct_call_eligible("Reg", "fieldAt:put:"));
-}
-
-/// BT-4464: `ClassHierarchy::explicit_class_new_builds_in_caller` over the
-/// first class of `source`.
-fn bt4464_explicit_new_verdict(source: &str) -> bool {
-    let tokens = crate::source_analysis::lex_with_eof(source);
-    let (module, _) = crate::source_analysis::parse(tokens);
-    let h = ClassHierarchy::build(&module).0;
-    h.explicit_class_new_builds_in_caller(&module.classes[0])
-}
-
-#[test]
-fn explicit_class_new_ffi_forward_builds_in_caller() {
-    // The `Reference new` shape (stdlib/src/reference.bt).
-    assert!(bt4464_explicit_new_verdict(
-        "sealed Object subclass: Tag\n  class sealed new -> Tag => (Erlang erlang) make_ref\n"
-    ));
-    // Sealing plays no part (ADR 0142); literal arguments are fine.
-    assert!(bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang erlang) phash2: 42\n"
-    ));
-}
-
-#[test]
-fn explicit_class_new_forward_passing_self_builds_in_caller() {
-    // The `Announcer new` shape (stdlib/src/announcer.bt). `self` is the class
-    // object: passing it reads nothing.
-    assert!(bt4464_explicit_new_verdict(
-        "Object subclass: Bus\n  class new -> Self => (Erlang beamtalk_announcements) newAnnouncer: self\n"
-    ));
-    // Passing `self` does not put an unlisted function on the list.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Bus\n  class new => (Erlang my_native) open: self\n"
-    ));
-}
-
-#[test]
-fn explicit_class_new_native_self_delegate_builds_in_caller() {
-    // The `Queue new` / `Random new` shape.
-    assert!(bt4464_explicit_new_verdict(
-        "Value subclass: Q native: beamtalk_queue\n  class sealed new -> Q => self delegate\n"
-    ));
-    // A backing module that is not on the safe table can do anything.
-    assert!(!bt4464_explicit_new_verdict(
-        "Value subclass: Q native: my_queue\n  class sealed new -> Q => self delegate\n"
-    ));
-    // `self delegate` without a backing module is the sentinel error, not a
-    // forward: leave it on the class process.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Q\n  class new => self delegate\n"
-    ));
-}
-
-#[test]
-fn explicit_class_new_reading_class_or_args_stays_on_class_process() {
-    // `self basicNew` reads the class process's dictionary.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => self basicNew\n"
-    ));
-    // A non-literal argument may read `self`.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang erlang) list_to_atom: self name\n"
-    ));
-    // An FFI call with an effect on the calling process keeps the class
-    // process, which owns what it creates (the `class-method-process-resource`
-    // table; that lint never inspects process-bound selectors).
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang ets) new: #tags options: #()\n"
-    ));
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang erlang) self\n"
-    ));
-    // So does any call that is not on the safe table: a socket, a user's own
-    // Erlang module, or a function nobody has looked at.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang my_native) openPort\n"
-    ));
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang calendar) local_time\n"
-    ));
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new => (Erlang gen_udp) open: 0\n"
-    ));
-    // More than one statement is not a plain forward.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  class new =>\n    (Erlang erlang) make_ref.\n    (Erlang erlang) make_ref\n"
-    ));
-    // No explicit class-side `new` at all.
-    assert!(!bt4464_explicit_new_verdict("Object subclass: Tag\n"));
-}
-
-#[test]
-fn explicit_class_new_needs_a_concrete_stateless_class() {
-    assert!(!bt4464_explicit_new_verdict(
-        "abstract Object subclass: Tag\n  class new => (Erlang erlang) make_ref\n"
-    ));
-    assert!(!bt4464_explicit_new_verdict(
-        "Actor subclass: Tag\n  class new => (Erlang erlang) make_ref\n"
-    ));
-}
-
-/// BT-4475: whether `ClassHierarchy::in_caller_constructors_of` names `new:` for the
-/// first class of `source`.
-fn bt4475_explicit_new1_verdict(source: &str) -> bool {
-    let tokens = crate::source_analysis::lex_with_eof(source);
-    let (module, _) = crate::source_analysis::parse(tokens);
-    let h = ClassHierarchy::build(&module).0;
-    h.in_caller_constructors_of(&module.classes[0])
-        .contains(&EcoString::from("new:"))
-}
-
-#[test]
-fn explicit_class_new1_forward_to_own_in_caller_method_runs_in_caller() {
-    // The `List new:` shape (stdlib/src/list.bt).
-    assert!(bt4475_explicit_new1_verdict(
-        "Object subclass: Bag2\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n"
-    ));
-    // An FFI forward of the parameter, on the safe table.
-    assert!(bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class new: xs => (Erlang lists) reverse: xs\n"
-    ));
-    // An instance-side `new:` is another method, and changes nothing (BT-7046).
-    assert!(bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  new: x => x\n  class new: xs => (Erlang lists) reverse: xs\n"
-    ));
-}
-
-#[test]
-fn explicit_class_new1_needing_the_class_process_stays_there() {
-    // An FFI call that is not on the safe table, directly or one hop down.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class new: n => (Erlang my_native) open: n\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class make: n => (Erlang my_native) open: n\n  class new: n => self make: n\n"
-    ));
-    // `self delegate` to a backing module that is not on it either.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Q native: my_counter\n  class new: n => self delegate\n"
-    ));
-    // A process-sensitive FFI row keeps the class process.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class new: n => (Erlang ets) new: n options: #()\n"
-    ));
-    // `self error:` is not one of the class's own class methods.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class new: _ => self error: \"no\"\n"
-    ));
-    // Forwarding to a process-bound selector, or to `basicNew`.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class spawnWith: xs => xs\n  class new: xs => self spawnWith: xs\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class new: xs => self basicNew\n"
-    ));
-    // A non-parameter, non-literal argument may read anything.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: self name\n"
-    ));
-    // The forward target's own body is checked (one hop): a target that is
-    // `self delegate` on a `native:` class, a process-sensitive FFI call, a
-    // body reading anything, or itself a forward keeps the class process.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Q native: my_counter\n  class make: n => self delegate\n  class new: n => self make: n\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class make: n => (Erlang ets) new: n options: #()\n  class new: n => self make: n\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class make: n => self basicNew\n  class new: n => self make: n\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class make: n => n\n  class new: n => self make: n\n"
-    ));
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class a: n => (Erlang lists) reverse: n\n  class make: n => self a: n\n  class new: n => self make: n\n"
-    ));
-    // Two statements are not a plain forward.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs =>\n    self withAll: xs.\n    self withAll: xs\n"
-    ));
-}
-
-#[test]
-fn explicit_new1_delegate_to_a_resource_free_backing_function_runs_in_caller() {
-    // The `AtomicCounter new:` shape.
-    assert!(bt4475_explicit_new1_verdict(
-        "Object subclass: C native: beamtalk_atomic_counter\n  class new: n => self delegate\n"
-    ));
-    // Also as the target of a forward.
-    assert!(bt4475_explicit_new1_verdict(
-        "Object subclass: C native: beamtalk_queue\n  class new => self delegate\n  class make: n => (Erlang lists) reverse: n\n  class new: n => self make: n\n"
-    ));
-}
-
-/// ADR 0167 §4: a user-defined class-side `startLink` / `startLink:` follows
-/// the rule of `new:`.
-#[test]
-fn explicit_start_link_follows_the_constructor_rule() {
-    let in_caller = |source: &str| {
-        let tokens = crate::source_analysis::lex_with_eof(source);
-        let (module, _) = crate::source_analysis::parse(tokens);
-        let h = ClassHierarchy::build(&module).0;
-        h.in_caller_constructors_of(&module.classes[0])
-    };
-    let source = "Object subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n  class startLink: x => self wrap: x\n  class wrap: x => (Erlang lists) reverse: x\n";
-    assert_eq!(in_caller(source), ["startLink", "startLink:"]);
-    for source in [
-        "Object subclass: Tag\n  class startLink => (Erlang my_server) start_link\n",
-        "Object subclass: Tag\n  class startLink => (Erlang erlang) self\n",
-        "Object subclass: Tag native: my_server\n  class startLink => self delegate\n",
-        "Actor subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n",
-        "abstract Object subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n",
-        // Not one of the class's own process-bound constructors.
-        "Object subclass: Tag\n  class spawn => (Erlang erlang) make_ref\n",
-    ] {
-        assert!(in_caller(source).is_empty(), "{source}");
-    }
-}
-
-/// Every class-side constructor written in `stdlib/src` and `examples`, with
-/// where it runs: a body change that enters or leaves the rule, and a new
-/// constructor, are caught here. `true` for all that ran in the caller before
-/// ADR 0167 §4 as well, but `AtomicCounter new:`, whose counters stopped
-/// belonging to the process that creates them (BT-6707).
-#[test]
-fn explicit_constructors_of_stdlib_and_examples_audit() {
-    fn bt_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-            let path = entry.expect("dir entry").path();
-            // Build output holds copies of sources (`_build/deps`).
-            if path.is_dir() {
-                if path.file_name().is_none_or(|n| n != "_build") {
-                    bt_files(&path, out);
-                }
-            } else if path.extension().is_some_and(|e| e == "bt") {
-                out.push(path);
-            }
-        }
-    }
-    let root = beamtalk_workspace::cargo_workspace_root!();
-    let mut files = Vec::new();
-    bt_files(&root.join("stdlib/src"), &mut files);
-    bt_files(&root.join("examples"), &mut files);
-    assert!(files.len() > 150, "found only {} files", files.len());
-
-    let mut verdicts = Vec::new();
-    for path in files {
-        let source = std::fs::read_to_string(&path).expect("read source");
-        let tokens = crate::source_analysis::lex_with_eof(&source);
-        let (module, _) = crate::source_analysis::parse(tokens);
-        let h = if path.starts_with(root.join("stdlib")) {
-            ClassHierarchy::with_builtins()
-        } else {
-            ClassHierarchy::build(&module).0
-        };
-        for class in &module.classes {
-            for selector in ["new", "new:", "startLink", "startLink:"] {
-                if class
-                    .class_methods
-                    .iter()
-                    .any(|m| m.selector.name() == selector)
-                {
-                    verdicts.push((
-                        format!("{} {selector}", class.name.name),
-                        h.explicit_class_constructor_builds_in_caller(class, selector),
-                    ));
-                }
-            }
-        }
-    }
-    verdicts.sort();
-    let verdicts: Vec<(&str, bool)> = verdicts.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-    assert_eq!(
-        verdicts,
-        [
-            // Bodies that only raise (`self error: ...`), unless noted.
-            ("Actor new", false),
-            ("Actor new:", false),
-            // BT-4479: passes `self`, so a subclass's instances carry its name.
-            ("Announcer new", true),
-            ("Arbitrary new", false),
-            ("Array new", true),
-            ("Array new:", true),
-            ("AtomicCounter new:", true),
-            ("DateTime new:", false),
-            ("Duration new:", false),
-            ("List new:", true),
-            // `@primitive "metaclassNew"` builds a metaclass.
-            ("Metaclass new", false),
-            ("Queue new", true),
-            ("Random new", true),
-            ("Random new:", false),
-            ("Reference new", true),
-            ("Regex new:", false),
-            ("Set new", true),
-            ("Set new:", true),
-            ("Stream new:", false),
-            ("SystemAnnouncer new", false),
-            ("Tuple new:", true),
-            ("Uuid new:", false),
-            // Intrinsics: `Value`'s own, not an explicit constructor.
-            ("Value new", false),
-            ("Value new:", false),
-        ]
-    );
-}
-
-/// BT-4501: `ClassHierarchy::build` publishes the explicit-`new:` verdict on
-/// the class's `ClassInfo`, and `runs_class_method_in_caller` answers `new:`
-/// from it; a `new:` that needs the class process, and a subclass inheriting
-/// a forwarding `new:`, stay process-bound.
-#[test]
-fn runs_class_method_in_caller_follows_published_explicit_new1_verdict() {
-    let src = "Object subclass: Fwd\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n\nFwd subclass: FwdChild\n\nObject subclass: Basic\n  class new: xs => self basicNew\n";
-    let tokens = crate::source_analysis::lex_with_eof(src);
-    let (module, _) = crate::source_analysis::parse(tokens);
-    let (h, _) = ClassHierarchy::build(&module);
-    assert_eq!(h.get_class("Fwd").unwrap().in_caller_constructors, ["new:"]);
-    assert!(h.runs_class_method_in_caller("Fwd", "new:"));
-    assert!(
-        h.get_class("FwdChild")
-            .unwrap()
-            .in_caller_constructors
-            .is_empty()
-    );
-    assert!(!h.runs_class_method_in_caller("FwdChild", "new:"));
-    assert!(
-        h.get_class("Basic")
-            .unwrap()
-            .in_caller_constructors
-            .is_empty()
-    );
-    assert!(!h.runs_class_method_in_caller("Basic", "new:"));
-    // The ordinary rule is unchanged for other selectors.
-    assert!(h.runs_class_method_in_caller("Fwd", "withAll:"));
-    assert!(!h.runs_class_method_in_caller("Fwd", "new"));
-}
-
-/// BT-4625 / BT-4640: the published `in_caller_constructors` is the chain-independent
-/// body shape, so Pass 1's `extract_class_infos` carries it and a caller file
-/// that only has the sibling's `ClassInfo` answers like the defining module:
-/// `true` for a forwarding `new:` whose parent is another file, and `false`
-/// for an actor parent (the class-variable case went with ADR 0153).
-#[test]
-fn explicit_new1_verdict_survives_pass1_extraction_across_files() {
-    let parse = |src: &str| {
-        let tokens = crate::source_analysis::lex_with_eof(src);
-        crate::source_analysis::parse(tokens).0
-    };
-    let fwd_src = "Base subclass: Fwd\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n";
-    let fwd = parse(fwd_src);
-    let caller = parse("Object subclass: Caller\n");
-    let fwd_infos = ClassHierarchy::extract_class_infos(&fwd);
-    assert_eq!(fwd_infos[0].in_caller_constructors, ["new:"]);
-
-    for (base_src, expected) in [
-        ("Object subclass: Base\n", true),
-        ("Actor subclass: Base\n", false),
-        ("Value subclass: Base\n", true),
-    ] {
-        let base = parse(base_src);
-        // Caller's view: only Pass 1 infos of both sibling files.
-        let (mut h, _) = ClassHierarchy::build(&caller);
-        let mut injected = ClassHierarchy::extract_class_infos(&base);
-        injected.extend(fwd_infos.clone());
-        assert!(h.add_from_beam_meta(injected));
-        // Defining module's view (codegen).
-        let (mut hd, _) = ClassHierarchy::build(&fwd);
-        assert!(hd.add_from_beam_meta(ClassHierarchy::extract_class_infos(&base)));
-        assert_eq!(
-            !hd.in_caller_constructors_of(&fwd.classes[0]).is_empty(),
-            expected,
-            "{base_src}"
-        );
-        assert_eq!(
-            h.runs_class_method_in_caller("Fwd", "new:"),
-            expected,
-            "{base_src}"
-        );
-        assert_eq!(
-            hd.runs_class_method_in_caller("Fwd", "new:"),
-            expected,
-            "{base_src}"
-        );
-    }
 }
 
 /// BT-4663: the `ClassInfo`/state producer (cross-file and REPL classes) types the

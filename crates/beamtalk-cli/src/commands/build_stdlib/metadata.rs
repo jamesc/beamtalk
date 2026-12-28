@@ -12,7 +12,6 @@
 use beamtalk_core::semantic_analysis::alias_registry::AliasRegistry;
 use beamtalk_core::semantic_analysis::class_hierarchy::{DeclaredType, MethodInfo};
 use camino::{Utf8Path, Utf8PathBuf};
-use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
 
@@ -159,12 +158,6 @@ pub(super) struct ClassMeta {
     /// `Value subclass:`). Set by [`mark_value_subclasses`] once every file's
     /// metadata is collected; it gates the `auto_ctors` anchor.
     pub(super) is_value_subclass: bool,
-    /// The explicit constructors of this class whose body may run in the caller
-    /// (`ClassHierarchy::explicit_class_constructor_shape`), published as
-    /// `ClassInfo::in_caller_constructors`. `runs_class_method_in_caller` adds the
-    /// chain half, so a module that only references the class reads the same
-    /// answer codegen acted on.
-    pub(super) in_caller_constructors: Vec<EcoString>,
 }
 
 /// Sort class metadata by class name — every generated-artifact writer
@@ -688,19 +681,17 @@ pub(super) fn extract_class_metadata(
     // — `compile_stdlib_file`'s own real compile of this same file already
     // reports them once; this pass exists purely to keep this metadata
     // snapshot in sync with what that compile actually produces.
-    // The same flatten → build → stamp sequence `analyse_full` runs; the
-    // hierarchy is only read for `in_caller_constructors` below (BT-4501).
-    let flattened =
-        beamtalk_core::semantic_analysis::flattened_hierarchy::flatten_and_build_hierarchy(
-            &mut module,
-            beamtalk_core::semantic_analysis::flattened_hierarchy::FlattenSpec {
-                external_protocols,
-                package: None,
-                stdlib_mode: true,
-                peel: false,
-            },
-        );
-    let hierarchy = flattened.hierarchy;
+    // The same flatten → build → stamp sequence `analyse_full` runs, for what it
+    // does to `module`.
+    let _ = beamtalk_core::semantic_analysis::flattened_hierarchy::flatten_and_build_hierarchy(
+        &mut module,
+        beamtalk_core::semantic_analysis::flattened_hierarchy::FlattenSpec {
+            external_protocols,
+            package: None,
+            stdlib_mode: true,
+            peel: false,
+        },
+    );
 
     let class = module
         .classes
@@ -818,14 +809,6 @@ pub(super) fn extract_class_metadata(
         .map(DeclaredType::from)
         .collect();
 
-    // BT-4501: the explicit-constructor verdict needs the AST, so it is decided
-    // here and persisted (the same rule codegen publishes in
-    // `process_bound_class_selectors`).
-    let in_caller_constructors = hierarchy
-        .get_class(&class_name)
-        .map(|c| c.in_caller_constructors.clone())
-        .unwrap_or_default();
-
     Ok(ClassMeta {
         module_name: module_name.to_string(),
         class_name,
@@ -853,6 +836,5 @@ pub(super) fn extract_class_metadata(
         indirect_value_methods,
         // Decided across files by `mark_value_subclasses`.
         is_value_subclass: false,
-        in_caller_constructors,
     })
 }

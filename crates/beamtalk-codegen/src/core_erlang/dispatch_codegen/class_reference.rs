@@ -196,9 +196,7 @@ impl CoreErlangGenerator {
     /// When the receiver is `Base`, the own-class lowering of
     /// [`Self::generate_class_method_self_send`] runs it directly in this
     /// process. Otherwise the send is the ordinary literal class send
-    /// ([`Self::generate_class_method_call`]): in the caller unless the
-    /// selector is process-bound (ADR 0142 §1; since ADR 0153 the chain plays
-    /// no part). The arguments are bound once, ahead of the
+    /// ([`Self::generate_class_method_call`]). The arguments are bound once, ahead of the
     /// `case`, and both arms read the same variables.
     pub(super) fn generate_own_class_literal_send(
         &mut self,

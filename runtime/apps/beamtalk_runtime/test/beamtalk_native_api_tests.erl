@@ -27,31 +27,16 @@ does not limit it there.
     'testSleep:' => #{arity => 1}
 }).
 
-%% The generated process-bound list every compiled class carries (ADR 0142 §1
-%% rule 3).
--define(META, #{process_bound_class_selectors => [new, spawn]}).
-
 setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 
 with_class(Name, Fun) ->
-    with_class(Name, false, Fun).
-
-%% `ProcessBound`: list every class method as process-bound. Only a constructor may leave the
-%% caller (ADR 0167 §4), so the list decides nothing for these.
-with_class(Name, ProcessBound, Fun) ->
-    Meta =
-        case ProcessBound of
-            true -> #{process_bound_class_selectors => [new, spawn | maps:keys(?METHODS)]};
-            false -> ?META
-        end,
     ClassInfo = #{
         superclass => none,
         module => ?HELPER,
-        class_methods => ?METHODS,
-        meta => Meta
+        class_methods => ?METHODS
     },
     ClassName = beamtalk_test_class:start(Name, ClassInfo),
     try
@@ -142,13 +127,6 @@ native_api_test_() ->
                 ?assertEqual({with_arg, 7}, ?API:send(Class, 'testWith:', [7])),
                 %% The method's `self` is the class object the caller holds.
                 ?assertEqual(Class, ?API:send(Class, testClassSelf, []))
-            end)
-        end},
-        {"a class method listed as process-bound runs in the caller too", fun() ->
-            with_class('Bt4556Bound', true, fun(Class, _Pid) ->
-                ?assertEqual(self(), ?API:send(Class, testSelf, [])),
-                ?assertEqual({with_arg, 7}, ?API:send(Class, 'testWith:', [7])),
-                ?assertEqual(self(), ?API:send(Class, 'testSleep:', [100], 10))
             end)
         end},
         {"send/4 does not bound a class method that runs in the caller", fun() ->
