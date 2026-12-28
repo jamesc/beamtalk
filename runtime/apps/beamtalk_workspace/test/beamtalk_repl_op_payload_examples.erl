@@ -344,7 +344,7 @@ examples() ->
                         classification => removal,
                         severity => <<"warning">>,
                         message => <<"Counter>>reset was removed">>,
-                        sites => [#{method => <<"run">>, line => 7}],
+                        sites => [#{method => <<"run">>, class_side => false, line => 7}],
                         start => 10,
                         'end' => 15
                     })

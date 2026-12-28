@@ -3,30 +3,44 @@
 
 defmodule BtAttachWeb.Live.Next.Find do
   @moduledoc """
-  "Go to anything" in `/next` (ADR 0169 Decision 1): classes and selectors by
-  name. A selector that many classes implement is one result ("In 52 classes"),
+  "Go to anything" in `/next` (ADR 0169 Decision 1): classes, selectors, type
+  aliases and Erlang modules by name. A selector that many classes implement is one result ("In 52 classes"),
   which opens its page; one that a single class implements opens that method.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
   alias BtAttach.Facade
+  alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.RequestContext
 
   @shown 12
 
-  def init_assigns, do: %{finding: false, find_index: [], find_query: "", hits: []}
+  def init_assigns,
+    do: %{finding: false, find_index: [], find_query: "", find_error: nil, hits: []}
 
   @doc "Open the search. The index is read now, so a class made a moment ago is in it."
   def open(socket) do
-    index =
+    socket = Code.with_others(socket)
+
+    others =
+      for row <- Code.other_rows(socket.assigns.others),
+          do: %{label: row.name, note: row.kind, to: row.to}
+
+    {index, error} =
       case Facade.dispatch(:symbols, %{scope: "all"}, RequestContext.build(socket)) do
-        {:value, %{"classes" => classes}} when is_list(classes) -> index(classes)
-        _ -> []
+        {:value, %{"classes" => classes}} when is_list(classes) -> {index(classes), nil}
+        other -> {[], Code.error_text(other)}
       end
 
-    assign(socket, finding: true, find_index: index, find_query: "", hits: [])
+    assign(socket,
+      finding: true,
+      find_index: index ++ others,
+      find_query: "",
+      find_error: error || Code.others_error(socket.assigns.others),
+      hits: []
+    )
   end
 
   def close(socket), do: assign(socket, init_assigns())

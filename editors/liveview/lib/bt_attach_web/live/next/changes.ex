@@ -4,7 +4,8 @@
 defmodule BtAttachWeb.Live.Next.Changes do
   @moduledoc """
   The Changes view of `/next` (ADR 0169 Decision 1): what runs but is not on
-  disk yet, saving or undoing it, and committing what was saved.
+  disk yet, which callers a change may have broken, saving or undoing it, and
+  committing what was saved.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
@@ -35,6 +36,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
       changes: [],
       changes_cut: false,
       changes_error: nil,
+      # Callers that a change left behind, as `findings/1`.
+      findings: [],
+      findings_error: nil,
+      # Whether the workspace writes an accepted edit at once; nil until it was read.
+      autoflush: nil,
       closed_changes: MapSet.new(),
       saved: nil,
       save_error: nil,
@@ -60,6 +66,74 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       other ->
         assign(socket, changes_error: Code.error_text(other))
+    end
+  end
+
+  @doc """
+  Read which callers do not fit what they call since it changed (ADR 0105). The
+  workspace keeps the list: a caller is off it once it fits again.
+  """
+  def load_findings(socket) do
+    case Facade.dispatch(:reload_findings, %{}, RequestContext.build(socket)) do
+      {:ok, findings} when is_list(findings) ->
+        assign(socket, findings: findings(findings), findings_error: nil)
+
+      other ->
+        assign(socket, findings: [], findings_error: Code.error_text(other))
+    end
+  end
+
+  # One entry for each message about the same methods: a method that sends twice what
+  # is gone has two findings that read the same.
+  defp findings(findings) do
+    findings
+    |> Enum.map(fn finding ->
+      sites =
+        for %{method: method} = site <- finding.sites, method != nil do
+          side = if site[:class_side], do: "class", else: "instance"
+          %{class: finding.owner, side: side, selector: method}
+        end
+
+      %{
+        class: finding.owner,
+        sites: sites |> Enum.uniq() |> Enum.sort_by(&{&1.side, &1.selector}),
+        message: finding.message,
+        note: finding.note
+      }
+    end)
+    |> Enum.uniq()
+    |> Enum.sort_by(&{&1.class, &1.sites, &1.message})
+  end
+
+  @doc "What is said about the method shown, if a change left it behind."
+  def about(findings, %{class: class, side: side, selector: selector}) do
+    site = %{class: class, side: side, selector: selector}
+    for finding <- findings, site in finding.sites, uniq: true, do: said(finding)
+  end
+
+  @doc "A finding in words."
+  def said(%{message: message, note: nil}), do: message
+  def said(%{message: message, note: note}), do: "#{message} (#{note})"
+
+  def load_autoflush(socket) do
+    on = Facade.dispatch(:autoflush, %{}, RequestContext.build(socket))
+    assign(socket, :autoflush, if(is_boolean(on), do: on))
+  end
+
+  @doc "Whether an accepted edit is written at once, and what stops that."
+  def autoflush(on, changes) do
+    cond do
+      Enum.any?(changes, & &1.holds_autoflush) ->
+        "Autoflush is on, but writes nothing until the agent's changes are saved or undone."
+
+      on ->
+        "Autoflush is on: an accepted edit goes to its file at once."
+
+      on == false ->
+        "Autoflush is off: an accepted edit waits here until it is saved."
+
+      true ->
+        nil
     end
   end
 

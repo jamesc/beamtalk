@@ -648,6 +648,7 @@
               "severity": "warning",
               "sites": [
                 {
+                  "classSide": false,
                   "line": 7,
                   "method": "run"
                 }

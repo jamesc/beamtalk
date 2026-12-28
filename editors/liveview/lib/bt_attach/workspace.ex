@@ -2513,7 +2513,11 @@ defmodule BtAttach.Workspace do
       note: null_to_nil(Map.get(finding, "note")),
       sites:
         for site <- Map.get(finding, "sites", []) do
-          %{method: Map.get(site, "method"), line: Map.get(site, "line", 0)}
+          %{
+            method: Map.get(site, "method"),
+            class_side: Map.get(site, "classSide") == true,
+            line: Map.get(site, "line", 0)
+          }
         end
     }
   end
@@ -2542,7 +2546,11 @@ defmodule BtAttach.Workspace do
   end
 
   defp normalize_site(site) when is_map(site) do
-    %{method: to_string(Map.get(site, :method)), line: Map.get(site, :line, 0)}
+    %{
+      method: to_string(Map.get(site, :method)),
+      class_side: Map.get(site, :class_side) == true,
+      line: Map.get(site, :line, 0)
+    }
   end
 
   @doc """

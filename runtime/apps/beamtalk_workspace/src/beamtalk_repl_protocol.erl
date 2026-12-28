@@ -502,11 +502,12 @@ encode_reload_finding(Finding) ->
         <<"end">> => maps:get('end', Finding, 0)
     }.
 
--doc "Encode one call-site reference (`#{method, line}`) for a reload finding.".
+-doc "Encode one call-site reference (`#{method, class_side, line}`) for a reload finding.".
 -spec encode_reload_site(map()) -> map().
 encode_reload_site(Site) ->
     #{
         <<"method">> => maps:get(method, Site, <<>>),
+        <<"classSide">> => maps:get(class_side, Site, false),
         <<"line">> => maps:get(line, Site, 0)
     }.
 
