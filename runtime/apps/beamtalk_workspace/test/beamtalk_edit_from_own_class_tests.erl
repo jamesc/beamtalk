@@ -6,27 +6,44 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-A class can rename and recompile itself (BT-6714).
+A class can rename, recompile and remove itself (BT-6714).
 
 The code that asks may be a class method or a constructor. Both run in their caller (ADR 0167
 §4), and either may run inside an edit. None of them waits on itself.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 own_class_test_() ->
     {setup, fun setup/0, fun teardown/1, [
-        {
-            lists:concat([Edit, " from ", Where, ", ", How]),
-            fun() -> edits_itself(Edit, Selector, How) end
-        }
-     || {Where, Selectors} <- [
-            {"a class method", [{rename, 'moveTo:'}, {compile, 'patch:'}]},
-            {"a constructor", [{rename, 'startLink:'}, {compile, startLink}]}
-        ],
-        {Edit, Selector} <- Selectors,
-        How <- ["alone", "inside an edit"]
+        {"a constructor removes its class, whose running code stays", fun removes_itself/0}
+        | [
+            {
+                lists:concat([Edit, " from ", Where, ", ", How]),
+                fun() -> edits_itself(Edit, Selector, How) end
+            }
+         || {Where, Selectors} <- [
+                {"a class method", [{rename, 'moveTo:'}, {compile, 'patch:'}]},
+                {"a constructor", [{rename, 'startLink:'}, {compile, startLink}]}
+            ],
+            {Edit, Selector} <- Selectors,
+            How <- ["alone", "inside an edit"]
+        ]
     ]}.
+
+removes_itself() ->
+    Name = beamtalk_test_unique:atom("Bt7203Own"),
+    {ok, _} = eval([
+        "Value subclass: ",
+        atom_to_list(Name),
+        "\n  class startLink => #((self removeFromSystem), Erlang erlang self)"
+    ]),
+    in_worker(fun() ->
+        ?assertBtError(runtime_error, beamtalk_class_dispatch:class_send(Name, startLink, []))
+    end),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)).
 
 edits_itself(Edit, Selector, How) ->
     Name = beamtalk_test_unique:atom("Bt6714Own"),
