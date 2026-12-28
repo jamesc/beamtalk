@@ -371,6 +371,16 @@ decode_error_badfun_test() ->
     {fail, _, Msg, _} = Result,
     ?assertNotEqual(nomatch, binary:match(Msg, <<"is not a function">>)).
 
+%% BT-7286: a block of an evaluation whose code is gone says so, with what to do.
+decode_error_expired_block_test() ->
+    {fail, testExpiredBlock, Msg, _} = beamtalk_test_case:run_test_method(
+        'FakeTest', tc_run_helper, testExpiredBlock, #{}, nil
+    ),
+    ok = beamtalk_test_module:unload(beamtalk_module_name:repl_eval_module(1 bsl 50)),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"comes from an old evaluation">>)),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"Evaluate the block again">>)),
+    ?assertEqual(nomatch, binary:match(Msg, <<"is not a function">>)).
+
 decode_error_badarg_test() ->
     Result = beamtalk_test_case:run_test_method(
         'FakeTest', tc_run_helper, testBadArg, #{}, nil
