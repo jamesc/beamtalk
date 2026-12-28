@@ -347,8 +347,7 @@ Every compiled Beamtalk class module exports a `__beamtalk_meta/0` function — 
 
 ```erlang
 %% Counter, from `beamtalk new demo` (an Actor with `state: value :: Integer = 0`).
-%% Abridged: `method_info` shows one of its three methods and the
-%% process-bound selector list is cut.
+%% Abridged: `method_info` shows one of its three methods.
 Module:'__beamtalk_meta'() ->
     #{
         class                 => 'Counter',
@@ -384,7 +383,6 @@ Module:'__beamtalk_meta'() ->
             %% ...
         },
         class_method_info     => #{},
-        process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
         module_abi            => 10,

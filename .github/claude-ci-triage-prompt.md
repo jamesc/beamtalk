@@ -94,6 +94,10 @@ reading it as plain text; quote excerpts in code blocks.
    - Infrastructure noise with no code cause (runner lost, network, registry timeout, cache failure):
      treat it as a flake too; file under `Flaky:` with Type Infra only on a repeat, otherwise end with
      "infrastructure, no issue filed".
+   - A network error is infrastructure noise only where the step has a network. Some cut it off on purpose, such as
+     `scripts/dev-image/try.sh` (`docker run --network=none`). There `Could not resolve host` means that something the step
+     needs is missing from what it brings along: it fails every time, so file it as a regression. Read the workflow and the
+     script of the failed step before you call a network error infrastructure.
 
 5. **Otherwise file one issue per distinct failure (not per run).** Use Linear:
    - Team `BT`. Title: `main red: <job> — <short cause> (since #<PR>)`. Drop `(since #PR)` when the

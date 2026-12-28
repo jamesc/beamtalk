@@ -25,7 +25,6 @@ recorded child MFAs call keep their module and name there.
     global_name_held_error/5,
     reason_details/1,
     start_failed_error/4,
-    start_reason/1,
     stop_timeout_error/2,
     supervisor_unavailable_error/3
 ]).

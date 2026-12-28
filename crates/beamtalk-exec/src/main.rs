@@ -1480,7 +1480,7 @@ fn handle_replace(request: &Map, port: &Port) -> Result<(), String> {
             .ok_or_else(|| format!("missing or invalid {key}"))
     };
     let (from, to) = (path("from")?, path("to")?);
-    let event = match replace::replace(from.as_ref(), to.as_ref()) {
+    let event = match beamtalk_process::replace::replace(from.as_ref(), to.as_ref()) {
         Ok(()) => replaced_event(child_id),
         Err(error) => replace_failed_event(child_id, &error),
     };

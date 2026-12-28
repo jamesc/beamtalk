@@ -2751,7 +2751,8 @@ write_new_with_a_mode_has_one_winner_among_50_processes_test() ->
         end).
 
 %% Poll for the file while it is created over and over: whenever it is there, it
-%% has the mode and all of its contents. `chmod` after creating it fails this.
+%% has the mode and all of its contents. `chmod` after creating it fails this,
+%% in nearly every round, so on a slow disk ten rounds are enough (BT-7328).
 write_new_never_shows_another_mode_or_partial_contents_test() ->
     is_windows() orelse
         with_root("bt6824_visible", fun(Root) ->
@@ -2760,13 +2761,19 @@ write_new_never_shows_another_mode_or_partial_contents_test() ->
             Contents = binary:copy(<<"x">>, Size),
             Self = self(),
             Watcher = spawn_link(fun() -> watch(Path, Self, #{}) end),
-            [
-                begin
-                    ok = ok_or_kind(beamtalk_file:writeNewBinary(Path, Contents, 8#600)),
-                    ok = file:delete(Path)
-                end
-             || _ <- lists:seq(1, 100)
-            ],
+            Round = fun(_) ->
+                ok = ok_or_kind(beamtalk_file:writeNewBinary(Path, Contents, 8#600)),
+                ok = file:delete(Path)
+            end,
+            Deadline = erlang:monotonic_time(millisecond) + 1000,
+            lists:foreach(Round, lists:seq(1, 10)),
+            _ = lists:takewhile(
+                fun(N) ->
+                    ok = Round(N),
+                    erlang:monotonic_time(millisecond) < Deadline
+                end,
+                lists:seq(11, 100)
+            ),
             Watcher ! stop,
             Seen =
                 receive

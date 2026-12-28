@@ -9,7 +9,7 @@
 #   tools  Every tool starts in an empty folder, without a network, and all files can be read.
 #   build  `scripts/check-tools.sh`, the downloads of `just lint` and the editors' tests, and
 #          `just build`, in a clone of this checkout's commit. Also without a network: all of it
-#          has to come from the caches in the image.
+#          has to come from /opt/cache and /opt/clone in the image.
 #
 # Usage: scripts/dev-image/try.sh IMAGE tools|build
 
@@ -69,6 +69,7 @@ build() {
     git config --global safe.directory "*"
     git clone --quiet --no-local /repo /work/beamtalk
     cd /work/beamtalk
+    cp -r /opt/clone/. .
     bash scripts/check-tools.sh
     test "$(node --version)" = "v$(sed -n "s/^nodejs //p" .tool-versions)"
     # What `just lint` and the tests of the editors download, before the long part.

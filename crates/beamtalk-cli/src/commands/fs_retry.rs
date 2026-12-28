@@ -46,6 +46,16 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     retry_transient(RETRY_FOR, || std::fs::rename(from, to))
 }
 
+/// [`beamtalk_process::replace::replace`], retried like [`rename_retrying`]:
+/// for a file that others may read, or that may be read-only.
+///
+/// # Errors
+///
+/// The last error, as for [`rename_retrying`].
+pub(crate) fn replace_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_transient(RETRY_FOR, || beamtalk_process::replace::replace(from, to))
+}
+
 /// [`std::fs::remove_dir_all`], retried like [`rename_retrying`]. A retry
 /// carries on from what the last attempt already removed.
 ///

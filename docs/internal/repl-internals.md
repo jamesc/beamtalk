@@ -114,10 +114,8 @@ rewrite all install code and store source. ADR 0157 gives them one owner.
 - **Waiting.** A submitter that dies drops its queued edits that have not
   started. A `ClassBuilder` registration uses a non-waiting mode, because it
   runs inside a 5 s call.
-- **Re-entry.** An edit submitted from inside an edit runs inline. A class
-  process (a process-bound selector body) takes the executor's slot and runs
-  the edit itself. An edit of its own class is refused with a structured
-  `load_error`.
+- **Re-entry.** An edit submitted from inside an edit runs inline, also one that a
+  constructor makes: it runs in the job that called it.
 
 ## Request jobs
 

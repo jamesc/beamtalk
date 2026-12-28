@@ -1108,8 +1108,8 @@ fn inject_cross_file_classes(
     // BT-4283: before the pre-loaded entries are folded into the hierarchy
     // (which keeps one entry per name), record which class names more than
     // one package in scope declares — the same rule over the same kind of
-    // scope the codegen driver uses, so the block-escape validators ask
-    // `class_reference_send_runs_in_caller` with the shadowing codegen sees.
+    // scope the codegen driver uses, so the analysis sees the shadowing that
+    // codegen sees.
     let shadowed = shadowed_class_names_in_scope(
         pre_loaded_classes.iter().map(|ci| &***ci),
         module,

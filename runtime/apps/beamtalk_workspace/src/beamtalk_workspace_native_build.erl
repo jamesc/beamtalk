@@ -310,11 +310,12 @@ write_native_class_header(IncludeDir, HrlPath, Content, ClassCount) ->
         ok ->
             %% Atomic publish: write to a unique temp file in the same dir, then
             %% rename over the target so a racing compile never sees a partial
-            %% header (file:write_file/2 is not atomic).
+            %% header (file:write_file/2 is not atomic), nor misses it on Windows
+            %% (file:rename/2 is not one step there, BT-7325).
             TmpPath = HrlPath ++ ".tmp." ++ integer_to_list(erlang:unique_integer([positive])),
             case file:write_file(TmpPath, Content) of
                 ok ->
-                    case file:rename(TmpPath, HrlPath) of
+                    case beamtalk_file_replace:rename(TmpPath, HrlPath) of
                         ok ->
                             ?LOG_INFO(
                                 "test-load: regenerated ~ts (~B classes)",

@@ -7,12 +7,13 @@
 //! place, so a reader never sees part of one. A process killed between the two
 //! steps cannot remove its temporary file. The file's name carries the pid of
 //! its writer, so the next holder of the project build lock can tell a leftover
-//! from a file still being written.
+//! from a file still in use. A beam is moved into place by the CLI, not by the
+//! compile worker that wrote it, so the CLI keeps that worker alive until then.
 //!
-//! On Windows the compile worker's rename has a temporary file of its own: OTP
-//! moves the old output aside before it moves the new one in ([`otp_swap_writer`]).
-//! A build that finds an output gone, because its writer was killed between the
-//! two moves, compiles it again.
+//! On Windows OTP's rename has a temporary file of its own: it moves the old file
+//! aside before it moves the new one in ([`otp_swap_writer`]). No build output is
+//! replaced that way any more (BT-7325), but older versions left such files, and so
+//! does a workspace that writes `beamtalk_classes.hrl` without the `beamtalk-exec` helper.
 //!
 //! A native build's staging directory carries no pid and needs none: only the
 //! holder of the lock uses it, and the `erlc` that writes there ends with that
@@ -76,7 +77,12 @@ pub(crate) fn sweep(project_root: &Utf8Path) {
     }
 }
 
-fn sweep_dir(dir: &Utf8Path) {
+/// Remove the staging files of dead processes directly in `dir`.
+///
+/// Without a lock on `dir` this is safe beside other builds on the same machine,
+/// since a writer lives as long as its file is in use. It is not safe beside a
+/// build in another pid namespace, whose writers look dead from here.
+pub(crate) fn sweep_dir(dir: &Utf8Path) {
     if !is_real_dir(dir) {
         return;
     }

@@ -3,7 +3,7 @@
 ## Status
 Implemented (2026-10-30); accepted 2026-10-29. Epic BT-4297.
 
-> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) (BT-6714, 2026-12-24): there is no class process.** A class is a row in the class table. Every class method runs in the caller; a constructor that is not proven safe there runs in its class's constructor owner. Where the text below says "class process", it describes the runtime before that.
+> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) (BT-6714, 2026-12-24): there is no class process.** A class is a row in the class table. Every class method runs in the caller; constructors too since ADR 0167's stage 3 (BT-7200, 2026-12-27), so there are no process-bound selectors, and no `direct_constructors` set, any more. Where the text below says "class process", it describes the runtime before that.
 
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), the rule that decides where a class method runs.** A class has no state, so "the class or any ancestor declares class variables" is no longer a condition. A class method runs in the caller unless its selector is process-bound. `performLocally:withArguments:` is removed; `perform:withArguments:` has its behaviour.
 

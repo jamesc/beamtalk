@@ -66,7 +66,7 @@ If ending with the caller is what you want, put `@expect class_method_process_re
 - **Constructors of one class run at the same time** if several processes send them. If two must not overlap, do that work in an actor, which handles one message after the other.
 - **`self()`, the process dictionary and the mailbox are the caller's.** A constructor that waits with `receive` in your own Erlang code reads the caller's messages.
 - **A killed constructor kills its caller,** because they are one process. The error `class_unavailable` for a constructor that was cut off no longer exists.
-- **A class can remove itself from its constructor.** That was a `dispatch_error`.
+- **A class can remove itself from its constructor.** That was a `dispatch_error`. The class is gone then, but the send usually raises a `runtime_error`, because code that still runs can't be unloaded.
 
 ### Loading new code
 

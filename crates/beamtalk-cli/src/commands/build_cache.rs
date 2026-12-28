@@ -353,8 +353,7 @@ enum CacheLoadResult {
     Hit(Pass1Cache),
     /// No cache found, or cache was corrupt/version-mismatched.
     Miss,
-    /// Cache existed but the manifest, or the rule in
-    /// [`Pass1Cache::constructor_rule`], changed — all files must be recompiled.
+    /// Cache existed but the manifest changed — all files must be recompiled.
     ManifestInvalidated,
 }
 
