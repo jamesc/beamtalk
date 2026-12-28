@@ -9,8 +9,8 @@ defmodule BtAttach.Agent.SentTest do
 
   defp step(input), do: Claude.step("mcp__linear__add_comment", input)
 
-  test "a short one is in the line" do
-    assert %{what: "id: BT-1", sent: ""} = step(%{"id" => "BT-1"})
+  test "a short one is in the line, and there to open, as the panel can cut the line" do
+    assert %{what: "id: BT-1", sent: "id: BT-1"} = step(%{"id" => "BT-1"})
     assert %{what: "", sent: ""} = step(%{})
   end
 

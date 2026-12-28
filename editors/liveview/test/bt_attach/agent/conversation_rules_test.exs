@@ -268,6 +268,16 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       connected = [%{"name" => "linear", "status" => "connected"}]
       says(server, next, %{init | "mcp_servers" => connected})
       assert [%{state: "connected"}] = Conversation.snapshot(server).servers
+
+      # Another program begins without a state, and a tool can be used once its server is there.
+      send(server, {:agent_turn, next, :ok})
+      :ok = Conversation.choose(server, %{model: "opus"})
+      third = ask(server, "And with this one?")
+      assert [%{state: "pending"}] = Conversation.snapshot(server).servers
+      assert may(server, third, "1", @get) == :wait
+      assert [%{state: "connected"}] = Conversation.snapshot(server).servers
+      says(server, third, %{init | "mcp_servers" => connected})
+      next = third
       send(server, {:agent_turn, next, :ok})
       assert Conversation.ask(server, "Again") == :ok
       refute_receive {:worker, _}, 50

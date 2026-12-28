@@ -639,7 +639,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
 
-  # All that went to one of the person's servers, where the step's line doesn't show it.
+  # All that went to one of the person's servers.
   defp sent(entry), do: visible(entry[:sent] || "")
 
   attr :entry, :map, required: true
@@ -651,7 +651,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         @entry.state
       )}: </span>
       <span>{@entry.label}</span>
-      <span class="mono mute">{@entry.what}</span>
+      <span class="mono mute">{visible(@entry.what)}</span>
       <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
     </span>
     """

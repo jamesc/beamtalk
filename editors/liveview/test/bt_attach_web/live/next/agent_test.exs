@@ -112,6 +112,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     publish(view, status: :running, entries: [step], servers: [linear])
     assert view |> element("#step-7 .given") |> render() =~ "One\nTwo⟨U+202E⟩"
     assert view |> element("#agent-choice") |> render() =~ "linear: not signed in"
+
+    # Characters that don't show can carry a text out, or turn the line around.
+    unseen = "id: BT-1" <> <<0xE0068::utf8, 0xE0069::utf8, 0x202E::utf8>>
+    publish(view, status: :running, entries: [%{step | what: unseen, sent: unseen}])
+    shown = "id: BT-1⟨U+E0068⟩⟨U+E0069⟩⟨U+202E⟩"
+    assert view |> element("#step-7 summary") |> render() =~ shown
+    assert view |> element("#step-7 .given") |> render() =~ shown
     refute html =~ "changes everything without asking"
 
     publish(view, status: :idle)

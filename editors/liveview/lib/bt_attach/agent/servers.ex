@@ -255,7 +255,8 @@ defmodule BtAttach.Agent.Servers do
   # "pull_requests" out of what the agent says.
   @open_headers ~w(accept accept-language content-type user-agent
                    x-mcp-toolsets x-mcp-tools x-mcp-readonly x-mcp-lockdown)
-  # The same in an address.
+  # The same in GitHub's address.
+  @github "api.githubcopilot.com"
   @open_query ~w(toolsets= tools=)
 
   # A header's value and its words ("Bearer KEY" can come back as the key alone), and of the
@@ -274,7 +275,7 @@ defmodule BtAttach.Agent.Servers do
     # A key can have a `=` in it, so only the first one ends the name; or it has no name.
     asked =
       for pair <- String.split(uri.query || "", "&"),
-          not String.starts_with?(pair, @open_query),
+          not (uri.host == @github and String.starts_with?(pair, @open_query)),
           part <- [pair, pair |> String.split("=", parts: 2) |> List.last()],
           do: part
 
@@ -290,8 +291,8 @@ defmodule BtAttach.Agent.Servers do
     bare ++ Enum.map(bare, &URI.encode_www_form/1)
   end
 
-  # GitHub's address can end in the name of a set of tools: `/mcp/x/pull_requests`.
-  defp path(%URI{host: "api.githubcopilot.com", path: "/mcp/x/" <> _}), do: []
+  # It can end in the name of a set of tools: `/mcp/x/pull_requests`.
+  defp path(%URI{host: @github, path: "/mcp/x/" <> _}), do: []
   defp path(uri), do: String.split(uri.path || "", "/")
 
   defp headers(%{"headers" => %{} = headers}), do: headers

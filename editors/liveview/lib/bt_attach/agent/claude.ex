@@ -30,9 +30,8 @@ defmodule BtAttach.Agent.Claude do
 
   @start_timeout_ms 30_000
 
-  # The most of a step's line that is kept, and what surely fits into the panel.
+  # The most of a step's line that is kept.
   @line 160
-  @short 24
 
   @instructions """
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
@@ -327,7 +326,7 @@ defmodule BtAttach.Agent.Claude do
 
   @doc """
   A tool and what it is used on: the name, the same in plain words, and one line. For a tool
-  of one of the person's servers, `sent` is all that was sent, unless the line has it all.
+  of one of the person's servers, `sent` is all that was sent: the panel can cut the line.
   """
   @spec step(String.t(), term()) :: %{
           required(:tool) => String.t(),
@@ -346,15 +345,11 @@ defmodule BtAttach.Agent.Claude do
           for {name, value} <- Enum.sort(input),
               do: "#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"
 
-        sent = Enum.join(lines, "\n")
-        line = lines |> Enum.join(", ") |> String.split("\n") |> hd() |> clip(@line)
-        all? = line == Enum.join(lines, ", ") and String.length(line) <= @short
-
         %{
           tool: tool,
           label: "#{server}: #{label(short, server)}",
-          what: line,
-          sent: if(all?, do: "", else: sent)
+          what: lines |> Enum.join(", ") |> String.split("\n") |> hd() |> clip(@line),
+          sent: Enum.join(lines, "\n")
         }
 
       nil ->
