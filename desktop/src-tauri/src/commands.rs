@@ -490,22 +490,22 @@ fn untrack_then<T>(
 
 /// Detach `workspace_id`: kill its front process, clear bookkeeping, close
 /// its window (ADR 0097 Broker §4 — "Detach/quit terminates the front
-/// process").
+/// process"). `false` when it stays attached: the person was asked and said no.
 #[tauri::command(async)]
 pub fn detach(
     workspace_id: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !may_close(
         &app,
         &state,
         &workspace_id,
         std::slice::from_ref(&workspace_id),
     ) {
-        return Ok(());
+        return Ok(false);
     }
-    detach_internal(&app, &state, &workspace_id)
+    detach_internal(&app, &state, &workspace_id).map(|()| true)
 }
 
 /// Stands for the whole app where a workspace's id stands for its window; no
@@ -609,6 +609,9 @@ pub fn detach_internal<R: tauri::Runtime>(
 ) -> Result<(), String> {
     tracing::info!(workspace_id, "detaching");
     let removed = locked(&state.attach).remove(workspace_id);
+    // The note is about the front that ends here; the workspace may be another
+    // version's by the next attach.
+    locked(&state.notes).remove(workspace_id);
 
     untrack_then(
         &state.children,

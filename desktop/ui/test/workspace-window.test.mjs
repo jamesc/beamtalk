@@ -33,4 +33,5 @@ test("the browser's keys go back and forward", () => {
 test("a key pressed while writing does not leave the page", () => {
   assert.equal(press("MacIntel", { metaKey: true, key: "[" }, ".cm-editor"), null)
   assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowLeft" }, "textarea"), null)
+  assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowLeft" }, "input"), null)
 })

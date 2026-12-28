@@ -189,6 +189,7 @@ async function runRefresh() {
     render(view);
   } catch (err) {
     statusEl.hidden = false;
+    statusEl.classList.remove("error");
     statusEl.textContent = `Failed to list workspaces: ${err}`;
   } finally {
     refreshInFlight = false;
@@ -202,8 +203,9 @@ async function runRefresh() {
 function render(view) {
   lastWorkspaces = view.workspaces;
   const hasWorkspaces = view.workspaces.length > 0;
-  // An error stays until the next attempt; the loading text is done.
-  if (!statusEl.classList.contains("error")) {
+  // That a workspace could not be created stays until the next attempt, or until
+  // there is one. The loading text and a failed listing are done.
+  if (hasWorkspaces || !statusEl.classList.contains("error")) {
     statusEl.hidden = true;
   }
   missingEl.hidden = !view.missing;
@@ -460,9 +462,10 @@ async function attach(workspaceId, button) {
 async function detach(workspaceId, button) {
   button.disabled = true;
   try {
-    await invoke("detach", { workspaceId });
+    if (await invoke("detach", { workspaceId })) {
+      connectionBadges.delete(workspaceId);
+    }
   } finally {
-    connectionBadges.delete(workspaceId);
     await runRefresh();
   }
 }

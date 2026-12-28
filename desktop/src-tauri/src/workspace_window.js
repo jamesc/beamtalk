@@ -6,7 +6,7 @@
 // person writes: an editor uses the keys itself, and leaving would drop the text.
 addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.shiftKey) return
-  if (event.target.closest?.(".cm-editor, textarea")) return
+  if (event.target.closest?.(".cm-editor, textarea, input")) return
   const mac = navigator.platform.startsWith("Mac")
   const held = mac
     ? event.metaKey && !event.ctrlKey && !event.altKey

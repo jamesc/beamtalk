@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.ClassDefinition
+  alias BtAttach.Drafts
   alias BtAttach.Facade
   alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
@@ -52,7 +53,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       uses: nil,
       uses_filter: "",
       # Unaccepted edits by `{class, side, selector}` (selector nil = a new
-      # method), so leaving a page does not lose one.
+      # method), so leaving a page does not lose one. Also on disk: `BtAttach.Drafts`.
       drafts: %{},
       editing: nil,
       edit_error: nil,
@@ -516,7 +517,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     socket
     |> assign(edit_error: nil, edit_note: nil)
     |> assign(:editing, %{key: key, text: draft.text, rev: System.unique_integer([:positive])})
-    |> update(:drafts, &Map.put(&1, key, draft))
+    |> change_drafts(&Map.put(&1, key, draft))
   end
 
   @doc """
@@ -528,7 +529,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       when is_binary(text) do
     socket
     |> assign(:editing, %{editing | text: text})
-    |> update(:drafts, &Map.update!(&1, key, fn draft -> %{draft | text: text} end))
+    |> change_drafts(&Map.update!(&1, key, fn draft -> %{draft | text: text} end))
   end
 
   def keep_draft(socket, _text), do: socket
@@ -540,7 +541,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   def method_edit(_editing), do: nil
 
   def cancel_edit(%{assigns: %{editing: %{key: key}}} = socket) do
-    socket |> assign(editing: nil, edit_error: nil) |> update(:drafts, &Map.delete(&1, key))
+    socket |> assign(editing: nil, edit_error: nil) |> change_drafts(&Map.delete(&1, key))
   end
 
   def cancel_edit(socket), do: socket
@@ -583,7 +584,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   def rename_drafts(socket, class, name) do
     socket
     |> assign(editing: nil, edit_error: nil)
-    |> update(:drafts, fn drafts ->
+    |> change_drafts(fn drafts ->
       Enum.reduce(drafts, drafts, fn
         {{^class, side, selector} = old, draft}, acc ->
           new = {name, side, selector}
@@ -598,6 +599,24 @@ defmodule BtAttachWeb.Live.Next.Code do
     end)
   end
 
+  @doc "Take up what was typed in an earlier page or an earlier run of the IDE."
+  def restore_drafts(socket), do: assign(socket, :drafts, Drafts.load())
+
+  # Every change to the drafts, so that what was typed is on disk as well.
+  defp change_drafts(%{assigns: %{drafts: before}} = socket, change) do
+    drafts = change.(before)
+
+    changed =
+      for key <- Map.keys(Map.merge(before, drafts)),
+          typed(drafts[key]) != typed(before[key]),
+          do: {key, typed(drafts[key])}
+
+    if changed != [], do: Drafts.store(changed)
+    assign(socket, :drafts, drafts)
+  end
+
+  defp typed(draft), do: if(typed?(draft), do: draft)
+
   defp typed?(%{base: base, text: text}), do: base != text
   defp typed?(nil), do: false
 
@@ -607,7 +626,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     if editing != nil and not Map.has_key?(kept, editing.key),
       do: cancel_edit(socket),
-      else: assign(socket, :drafts, kept)
+      else: change_drafts(socket, fn _drafts -> kept end)
   end
 
   defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
@@ -731,7 +750,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp accepted(socket, key) do
     socket
-    |> update(:drafts, &Map.delete(&1, key))
+    |> change_drafts(&Map.delete(&1, key))
     |> assign(editing: nil, edit_error: nil, edit_note: nil)
   end
 
