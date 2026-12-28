@@ -2241,7 +2241,7 @@
   {
     "name": "ClassBuilder",
     "superclass": "Actor",
-    "doc": "ClassBuilder — Fluent builder for creating and registering Beamtalk classes.\n\nClassBuilder is an Actor subclass — each builder instance is a short-lived\ngen_server process that accumulates configuration via cascaded messages.\nThe `register` method is a terminal operation: it registers the class with\nthe runtime, stops the builder process, and returns the new class object.\n\nCodegen emits Core Erlang that calls ClassBuilder directly — the Beamtalk\nsnippet below is conceptual:\n```beamtalk\nObject classBuilder\n  name: #Counter;\n  fields: #{ #count => 0 };\n  methods: #{ #increment => [...], #value => [...] };\n  register\n```\n\n## References\n* ADR 0038: `docs/ADR/0038-subclass-classbuilder-protocol.md`\n* Pattern: `stdlib/src/actor.bt` (ClassBuilder is Actor subclass)",
+    "doc": "ClassBuilder — Fluent builder for creating and registering Beamtalk classes.\n\nClassBuilder is an Actor subclass — each builder instance is a short-lived\ngen_server process that accumulates configuration via cascaded messages.\nThe `register` method is a terminal operation: it registers the class with\nthe runtime, stops the builder process, and returns the new class object.\nA refused `register` raises the error and stops the builder too.\n\nCodegen emits Core Erlang that calls ClassBuilder directly — the Beamtalk\nsnippet below is conceptual:\n```beamtalk\nObject classBuilder\n  name: #Counter;\n  fields: #{ #count => 0 };\n  methods: #{ #increment => [...], #value => [...] };\n  register\n```\n\n## References\n* ADR 0038: `docs/ADR/0038-subclass-classbuilder-protocol.md`\n* Pattern: `stdlib/src/actor.bt` (ClassBuilder is Actor subclass)",
     "methods": [
       "name:",
       "superclass:",
@@ -2393,7 +2393,7 @@
       {
         "selector": "register",
         "signature": "register",
-        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process after registration — the builder is\nsingle-use and should not be retained.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class. If the class already exists (hot reload), it is\nredefined rather than refused."
+        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process, also when the class is refused — the builder\nis single-use and should not be retained. To try again, make a new one.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class. If the class already exists (hot reload), it is\nredefined rather than refused."
       }
     ],
     "is_sealed": false,
