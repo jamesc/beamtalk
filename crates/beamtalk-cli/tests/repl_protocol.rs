@@ -740,9 +740,7 @@ impl ProcessManager {
     /// comment). This fixture uses that same mechanism to request an
     /// OS-assigned port (`{tcp_port, 0}`), matching every other fixture
     /// here.
-    #[allow(clippy::too_many_lines)] // one straight-line fixture-build-then-boot sequence
     fn start_real_release() -> Self {
-        let debug_output = env::var("E2E_DEBUG").is_ok();
         eprintln!("E2E: Building and booting a real console-enabled release...");
 
         let project_dir = std::env::temp_dir().join(format!(
@@ -806,6 +804,13 @@ impl ProcessManager {
         )
         .expect("write release-smoke config/sys.config");
 
+        Self::start_release_of(project_dir)
+    }
+
+    /// Release the project in `project_dir` (version 0.1.0) and boot it as
+    /// [`Self::start_real_release`] says. The directory goes with the node.
+    fn start_release_of(project_dir: PathBuf) -> Self {
+        let debug_output = env::var("E2E_DEBUG").is_ok();
         let output_dir = project_dir.join("dist");
         cli_common::beamtalk()
             .current_dir(&project_dir)
@@ -838,6 +843,23 @@ impl ProcessManager {
         // already does above.
         let sname = format!("beamtalk_e2e_release_smoke_{}", std::process::id());
 
+        // A release with a compiler has to use its own: this one, first on `PATH`, is none.
+        let decoy = project_dir.join("decoy");
+        std::fs::create_dir_all(&decoy).expect("mkdir decoy");
+        let program = decoy.join(beamtalk_cli::compiler_port::compiler_port_file_name());
+        std::fs::write(&program, "not a compiler").expect("write the decoy");
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make the decoy executable");
+        let path = env::join_paths(
+            std::iter::once(decoy)
+                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        )
+        .expect("PATH with the decoy");
+
         let mut beam_child =
             beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
                 .arg("-noshell")
@@ -866,6 +888,8 @@ impl ProcessManager {
                  io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
                  receive stop -> ok end.",
                 )
+                .env_remove(beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV)
+                .env("PATH", path)
                 .env("BEAMTALK_NO_FILE_LOG", "1")
                 .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
                 .stdout(Stdio::piped())
@@ -3590,6 +3614,268 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
     let replaced = state(&mut client);
     assert_ne!(replaced[0], edited[0]);
     assert_eq!(replaced[1..], ["\"two\"", "\"two\"", "0"]);
+}
+
+/// How many changes the IDE's *Changes* page shows.
+const SHOWN_CHANGES: &str = "((Workspace changes activeEntries) reject: \
+                             [:e | e isShadowed or: [e isClean]]) size";
+
+/// The `Shelf` of a dependency: two methods, and one more class below it.
+fn shelf_files(name: &str, spare: u32) -> [(&'static str, String); 2] {
+    [
+        (
+            "src/shelf.bt",
+            format!(
+                "/// Counts what is left — {name}.\nValue subclass: Shelf\n\n  \
+                 free: used :: Integer -> Integer => 10 - used\n\n  \
+                 name -> String => \"{name}\"\n\n  \
+                 class spare -> Integer => {spare}\n"
+            ),
+        ),
+        (
+            "src/tall_shelf.bt",
+            "Shelf subclass: TallShelf\n\n  height -> Integer => 3\n".to_string(),
+        ),
+    ]
+}
+
+/// The warnings of a sync that succeeds.
+fn sync_warnings(client: &mut ReplClient, project_dir: &std::path::Path) -> String {
+    let response = client
+        .send_op(&RequestBuilder::load_project(
+            &project_dir.to_string_lossy(),
+            false,
+        ))
+        .expect("sync");
+    assert!(response.errors.is_empty(), "sync: {:?}", response.errors);
+    format!("{:?}", response.warnings)
+}
+
+/// BT-5166: a class of a path dependency is changed live. The change starts from the source
+/// that the running code was built from, is never written to a file, and can be undone. It
+/// survives a sync that fails and one that does not concern the dependency; a new version of
+/// the dependency replaces it, and the sync says so.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+#[allow(clippy::too_many_lines)] // one workspace, several changes in a row
+fn e2e_changes_a_class_of_a_path_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let lib = tmp_dir.path().join("lib");
+    let write_app = |answer: u32| {
+        write_package(
+            &app,
+            "e2e_shelf_app",
+            "e2e_shelf = { path = \"../lib\" }\n",
+            &[(
+                "src/shop.bt",
+                format!(
+                    "Object subclass: Shop\n  class free -> Integer => TallShelf new free: 2\n  \
+                     class answer -> Integer => {answer}\n"
+                ),
+            )],
+        );
+    };
+    write_app(1);
+    write_package(&lib, "e2e_shelf", "", &shelf_files("one", 1));
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_shelf_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    // The file is newer than what runs. A change of `free:` must not bring in the rest of it.
+    write_package(&lib, "e2e_shelf", "", &shelf_files("two", 2));
+    let on_disk = fs::read(lib.join("src/shelf.bt")).expect("read shelf.bt");
+
+    client
+        .eval("Shelf >> free: used => 100 - used")
+        .expect("change a method of a dependency");
+    let state = |client: &mut ReplClient| {
+        ["Shop free", "Shelf new name", "Shelf spare", SHOWN_CHANGES]
+            .map(|send| client.eval(send).expect(send))
+    };
+    assert_eq!(state(&mut client), ["98", "\"one\"", "1", "1"]);
+    let entry = "(Workspace changes activeEntries) first";
+    assert_eq!(client.eval(&format!("{entry} flushable")).unwrap(), "false");
+
+    // Neither a save nor autoflush writes it.
+    client.eval("Workspace autoflush: true").expect("autoflush");
+    client
+        .eval("Shelf compile: #name source: \"name -> String => \"\"live\"\"\"")
+        .expect("compile:source:");
+    client.eval("Workspace flush").expect("flush");
+    client
+        .eval("Workspace autoflush: false")
+        .expect("autoflush");
+    assert_eq!(state(&mut client), ["98", "\"live\"", "1", "2"]);
+    assert_eq!(fs::read(lib.join("src/shelf.bt")).unwrap(), on_disk);
+
+    client
+        .eval("Workspace changes revert: ((Workspace changes activeEntries) detect: [:e | e selector == #name])")
+        .expect("undo");
+    assert_eq!(state(&mut client), ["98", "\"one\"", "1", "1"]);
+    // As the MCP tool and the IDE send it.
+    let saved = client
+        .send_op(&RequestBuilder::save_method(
+            "TallShelf",
+            "height",
+            "height -> Integer => 4",
+        ))
+        .expect("save a method");
+    assert!(!saved.is_error(), "{saved:?}");
+    assert_eq!(client.eval("TallShelf new height").unwrap(), "4");
+
+    // Nothing of the dependency is loaded, so its changes stay.
+    write_package(&lib, "e2e_shelf", "", &shelf_files("one", 1));
+    write_app(2);
+    sync(&mut client, &app).expect("sync a change of the project");
+    assert_eq!(client.eval("Shop answer").unwrap(), "2");
+    assert_eq!(state(&mut client), ["98", "\"one\"", "1", "2"]);
+
+    // The new version of `Shelf` cannot be loaded after it: all goes back, the changes too.
+    let mut broken = shelf_files("two", 2);
+    broken[1].1.push_str("  broken => ((\n");
+    write_package(&lib, "e2e_shelf", "", &broken);
+    sync(&mut client, &app).expect_err("sync a broken dependency");
+    assert_eq!(state(&mut client), ["98", "\"one\"", "1", "2"]);
+
+    // `TallShelf` has no new version, but goes back to its file with the rest.
+    write_package(&lib, "e2e_shelf", "", &shelf_files("two", 2));
+    let warnings = sync_warnings(&mut client, &app);
+    for class in ["Shelf", "TallShelf"] {
+        assert!(
+            warnings.contains(&format!("your edits of {class} in this workspace")),
+            "{warnings}"
+        );
+    }
+    assert_eq!(state(&mut client), ["8", "\"two\"", "2", "0"]);
+    assert_eq!(client.eval("TallShelf new height").unwrap(), "3");
+
+    // The next change starts from the new version.
+    client
+        .eval("Shelf class >> spare => 7")
+        .expect("change the new version");
+    assert_eq!(state(&mut client), ["8", "\"two\"", "7", "1"]);
+
+    let refused = client
+        .eval("Integer >> double => self * 2")
+        .expect_err("change a class of the standard library");
+    assert!(refused.contains("Integer"), "{refused}");
+}
+
+/// BT-5166: the same for a git dependency, whose checkout lies in `_build/deps`, with its header.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_changes_a_class_of_a_git_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let repo = tmp_dir.path().join("lib");
+    create_repository(&repo);
+    for (version, name) in [(1, "one"), (2, "two")] {
+        write_package(&repo, "e2e_git_shelf", "", &shelf_files(name, version));
+        tag_release(&repo, version);
+    }
+    let pin = |version: u32| {
+        let url = file_url(&repo);
+        write_package(
+            &app,
+            "e2e_git_shelf_app",
+            &format!("e2e_git_shelf = {{ git = \"{url}\", tag = \"v{version}\" }}\n"),
+            &[(
+                "src/shop.bt",
+                "Object subclass: Shop\n  class free -> Integer => Shelf new free: 2\n".to_string(),
+            )],
+        );
+    };
+    pin(1);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_git_shelf_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    client
+        .eval("Shelf >> free: used => 100 - used")
+        .expect("change a method of a dependency");
+    assert_eq!(client.eval("Shop free").unwrap(), "98");
+    let flushable = client.eval("(Workspace changes activeEntries) first flushable");
+    assert_eq!(flushable.unwrap(), "false");
+    client
+        .eval("Workspace changes revert: (Workspace changes activeEntries) first")
+        .expect("undo");
+    assert_eq!(client.eval("Shop free").unwrap(), "8");
+    assert_eq!(client.eval(SHOWN_CHANGES).unwrap(), "0");
+
+    client
+        .eval("Shelf >> free: used => 50 - used")
+        .expect("change it again");
+    assert_eq!(client.eval("Shop free").unwrap(), "48");
+    pin(2);
+    // As the IDE syncs. The reply of the `load-project` op has the warning too: the test above.
+    let synced = client
+        .send_op(&RequestBuilder::eval("Workspace sync"))
+        .expect("sync");
+    assert!(!synced.is_error(), "{synced:?}");
+    let warnings = format!("{:?}", synced.warnings);
+    assert!(
+        warnings.contains("your edits of Shelf in this workspace"),
+        "{warnings}"
+    );
+    assert_eq!(client.eval("Shop free").unwrap(), "8");
+    assert_eq!(client.eval("Shelf new name").unwrap(), "\"two\"");
+    assert_eq!(client.eval(SHOWN_CHANGES).unwrap(), "0");
+}
+
+/// BT-5166: hot code loading works in a release with the compiler, for the application's own
+/// classes and for those of its dependencies, though no source file is there.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_changes_classes_of_a_release() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    write_package(
+        &tmp_dir.path().join("lib"),
+        "e2e_release_shelf",
+        "",
+        &shelf_files("one", 1),
+    );
+    write_package(
+        &app,
+        "e2e_release_app",
+        "e2e_release_shelf = { path = \"../lib\" }\n\n\
+         [application]\nsupervisor = \"ShopSup\"\n\n\
+         [release]\nconsole = true\ninclude-compiler = true\nsys-config = \"config/sys.config\"\n",
+        &[
+            (
+                "src/shop_sup.bt",
+                "Supervisor subclass: ShopSup\n\n  childSpecs => #()\n".to_string(),
+            ),
+            (
+                "src/shop.bt",
+                "Object subclass: Shop\n  class free -> Integer => TallShelf new free: 2\n  \
+                 class answer -> Integer => 1\n"
+                    .to_string(),
+            ),
+            (
+                "config/sys.config",
+                "[{beamtalk_workspace, [{tcp_port, 0}]}].\n".to_string(),
+            ),
+        ],
+    );
+    let manager = ProcessManager::start_release_of(app);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    assert_eq!(client.eval("Shop free").unwrap(), "8");
+    for (free, answer) in [(100, 2), (50, 3)] {
+        client
+            .eval(&format!("Shelf >> free: used => {free} - used"))
+            .expect("change a class of a dependency");
+        client
+            .eval(&format!("Shop class >> answer => {answer}"))
+            .expect("change a class of the application");
+        assert_eq!(client.eval("Shop free").unwrap(), (free - 2).to_string());
+        assert_eq!(client.eval("Shop answer").unwrap(), answer.to_string());
+    }
+    assert_eq!(client.eval("Shelf new name").unwrap(), "\"one\"");
 }
 
 /// BT-6888: a sync loads a changed rebar3 package that is in use. A process keeps its

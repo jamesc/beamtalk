@@ -1525,7 +1525,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         "category" => :null,
         "message" => "Counter no longer responds to #foo",
         "note" => "see migration guide",
-        "sites" => [%{"method" => "greet", "line" => 12}],
+        "sites" => [%{"method" => "greet", "classSide" => true, "line" => 12}],
         "start" => 0,
         "end" => 4
       }
@@ -1542,7 +1542,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert normalized.changed_class == "Counter"
       assert normalized.category == nil
       assert normalized.note == "see migration guide"
-      assert normalized.sites == [%{method: "greet", line: 12}]
+      assert normalized.sites == [%{method: "greet", class_side: true, line: 12}]
     end
 
     test "reload_findings/0 surfaces a badrpc as unreachable" do
@@ -1837,13 +1837,13 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.autoflush() == false
     end
 
-    test "a non-boolean setting, an error or an unreachable workspace defaults autoflush to false" do
+    test "a non-boolean setting is off, and one that can't be read is an error" do
       odd = put_in(@info, ["settings", "autoflush"], "yes")
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, odd}))
       assert Workspace.autoflush() == false
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
-      assert Workspace.autoflush() == false
+      assert Workspace.autoflush() == {:error, {:unreachable, :mock_scripted}}
     end
   end
 

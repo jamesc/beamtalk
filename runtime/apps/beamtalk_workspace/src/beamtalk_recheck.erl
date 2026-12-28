@@ -220,7 +220,7 @@ covering all three "never actually re-verified" cases.
 
 -type shape_field_change() :: beamtalk_shape_diff:field_change().
 
--type site_ref() :: #{method := binary(), line := pos_integer()}.
+-type site_ref() :: #{method := binary(), class_side := boolean(), line := pos_integer()}.
 
 %% The finding shape before `to_finding/6` attaches its classification-specific
 %% `note` — kept as its own type so `base_finding/6`'s spec is exact (it never
@@ -1331,6 +1331,7 @@ recheck_owner(OwnerBin, Source, #{label := Label} = Opts, FindFun) ->
 site_ref(Site) ->
     #{
         method => atom_to_binary(maps:get(method, Site), utf8),
+        class_side => maps:get(class_side, Site),
         line => maps:get(line, Site)
     }.
 

@@ -271,7 +271,7 @@ compile_core_file(CoreFile, OutDir) ->
             case compile_core_erlang(CoreErlangBin) of
                 {ok, ModuleName, BeamBinary} ->
                     Staged = staged_beam(OutDir, ModuleName),
-                    case stage_beam(Staged, BeamBinary) of
+                    case stage_beam(Staged, with_source(CoreFile, BeamBinary)) of
                         ok ->
                             {ok, ModuleName};
                         {error, WriteReason} ->
@@ -294,6 +294,19 @@ compile_core_file(CoreFile, OutDir) ->
                 [CoreFile, ReadReason]
             ),
             error
+    end.
+
+%% The CLI leaves the source it compiled beside the `.core' file, unless it is one of the
+%% standard library (`beam_compiler/source_chunk.rs').
+-spec with_source(file:filename(), binary()) -> binary().
+with_source(CoreFile, BeamBinary) ->
+    SourceFile = filename:rootname(CoreFile, ".core") ++ ".source",
+    case file:read_file(SourceFile) of
+        {ok, Source} ->
+            _ = file:delete(SourceFile),
+            beamtalk_source_chunk:add(BeamBinary, Source);
+        {error, _} ->
+            BeamBinary
     end.
 
 %% Only the CLI moves the file over the old beam (`BeamCompiler::publish'), so that a node

@@ -18,7 +18,7 @@ use crate::ast::{Expression, Literal, MessageSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, EnvKey, InferredType};
 use crate::source_analysis::equality_operator_is_negated;
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::{NarrowingInfo, SingletonEqInfo, SingletonName};
 use super::NarrowingRule;
 
@@ -80,7 +80,7 @@ pub(crate) fn detect_binary(
         (Some(name), None) => (rhs_expr, name),
         _ => return None,
     };
-    let variable = extract_variable_name(var_expr)?;
+    let variable = tested_variable(var_expr)?;
     Some(SingletonEqDetection {
         variable,
         info: SingletonEqInfo {

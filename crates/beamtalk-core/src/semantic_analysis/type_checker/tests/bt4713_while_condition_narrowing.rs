@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-4713: the body of `[cond] whileTrue: [...]` (`whileFalse:`) is narrowed
-//! by the facts the condition block's last expression proves, for bindings the
-//! body never assigns. `self.<field>` facts are applied too (BT-4788); a write to
-//! the field, or a self-send, in the body drops them for the statements after it.
+//! by the facts the condition block's last expression proves (BT-7336: also
+//! for a binding the body assigns, until it does). `self.<field>` facts are
+//! applied too (BT-4788); a write to the field, or a self-send, in the body
+//! drops them for the statements after it.
 
 use super::common::*;
 
@@ -73,9 +74,9 @@ fn reassigned_variable_is_not_narrowed() {
 }
 
 #[test]
-fn reassigned_variable_not_narrowed_even_before_assignment() {
-    // Conservative: the body assigns `m`, so no fact about it is applied.
-    assert_rejected(
+fn reassigned_variable_is_narrowed_until_the_assignment() {
+    // BT-7336: the condition is evaluated again before the next run.
+    assert_clean(
         "    m :: Integer | Nil := n\n    [m notNil] whileTrue: [Repro need: m. m := nil]\n    0",
     );
 }

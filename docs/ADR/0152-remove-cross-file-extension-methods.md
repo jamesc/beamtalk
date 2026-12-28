@@ -192,7 +192,7 @@ What the code supports today, and so what remains:
 |---|---|---|
 | Class with source in the workspace | `Foo >> sel => ...` at the REPL (`install_method_with_source`, `beamtalk_repl_loader.erl:265`); `Class compile:source:`; MCP and IDE `save_method` (`install_method/9`, `beamtalk_repl_loader_methods.erl:85-171`). All recompile the class and hot-load it *(read)* | `Foo class >> sel => ...` at the REPL, the same path with `is_class_method = true` (`beamtalk_repl_loader.erl:268-279`) *(read)*. **Not** reachable from MCP `save_method` or `Class compile:source:`: `classCompileSource/3` calls `compile_method/6`, which is instance side only (`beamtalk_repl_eval.erl:1041-1042`), and `SaveMethodParams` has no side field *(read)* |
 | Stdlib class | Refused: "built-in methods are read-only in the workspace" (`stdlib_method_read_only_error`, `beamtalk_repl_eval.erl:1238`) *(read)* | Refused the same way |
-| Dependency class | Fails: no class source is stored for a dependency (`activate_dependency_modules` registers the module and source path only, `beamtalk_workspace_bootstrap.erl:121-128`) *(read)* | Fails the same way |
+| Dependency class | Fails: no class source is stored for a dependency (`activate_dependency_modules` registers the module and source path only, `beamtalk_workspace_bootstrap.erl:121-128`) *(read)*. **Works since BT-5166**, see Open Question 1 | Fails the same way. **Works since BT-5166** |
 
 So the REPL and IDE path covers every class the workspace has source for, on both sides at the REPL and on the instance side from the IDE and MCP. That is unchanged.
 
@@ -657,6 +657,8 @@ A first implementation step would be a wire check: register a hand-written fun i
    - **(b) Keep class-side cross-file `>>`** (compiler and runtime) until the workspace can patch a dependency class live. This keeps the `extension` shadow flag, the extension-first order and the registry.
 
    **Default taken by the implementation: (a).** The reasons: no package uses a class-side extension; a workspace already drops a cross-file `>>` on load, so the capability exists only through a rebuild, which is what (a) asks for anyway; and (b) keeps most of the class-side cost this ADR exists to remove. Because Phase 1 makes class-side cross-file `>>` a compile error, choosing (b) means changing Phase 1, so the owner should say so before Phase 1 lands.
+
+   **Closed (BT-5165, BT-5166).** Both gaps are gone. `save_method` and `compile:source:` have a class-side form, and a class of a dependency can be changed live, on both sides and from every surface. A build keeps the source of each class in a chunk (`BtSr`) of its `.beam`, so the change is made to the text that the running code was compiled from, and the workspace reads it only when somebody makes a change. The change is in memory only: its ChangeLog entry is not flushable, neither `_build/deps` nor a path dependency's directory is written, and it can be undone. When a sync loads a new version of the dependency, the files win and a warning says which changes are gone. Standard library classes stay refused.
 
 **Decided, and recorded here:**
 

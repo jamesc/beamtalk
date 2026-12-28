@@ -8,7 +8,7 @@
 use crate::ast::{Expression, MessageSelector, WellKnownSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType};
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::{ClassTestInfo, ClassTestKind, NarrowingInfo};
 use super::NarrowingRule;
 
@@ -48,7 +48,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     if selector.well_known() != Some(WellKnownSelector::Class) {
         return None;
     }
-    let var_name = extract_variable_name(var_expr)?;
+    let var_name = tested_variable(var_expr)?;
     let Some(Expression::ClassReference { name, package, .. }) = arguments.first() else {
         return None;
     };

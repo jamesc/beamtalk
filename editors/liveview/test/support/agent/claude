@@ -130,6 +130,10 @@ def answer(question, session, config, model):
         "tools": ["Glob", "Grep", "Read", "mcp__beamtalk__evaluate"],
         "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
     }
+    # The person's own servers. Nothing is started for them: `tool mcp__NAME__TOOL {}` uses one.
+    own = [name for name in config["mcpServers"] if name != "beamtalk"]
+    init["tools"] += [f"mcp__{name}__look" for name in own]
+    init["mcp_servers"] += [{"name": name, "status": "connected"} for name in own]
     mcp = None
     if word == "mcp":  # mcp TOOL {arguments}
         mcp = Mcp(config)
@@ -146,7 +150,7 @@ def answer(question, session, config, model):
             step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
         mcp.process.stdin.close()
         mcp.process.wait()
-    elif word == "tool":  # tool NAME {arguments}, one of Claude Code's own
+    elif word == "tool":  # tool NAME {arguments}, one that is not beamtalk-mcp's
         tool, _, given = rest.partition(" ")
         step(tool, json.loads(given), lambda: {"content": "it ran"})
     elif word == "fails":  # fails NAME TEXT: ends in an error, and nobody was asked
@@ -167,6 +171,11 @@ def answer(question, session, config, model):
             time.sleep(1)
     elif word == "exit":
         sys.exit(3)
+    elif word == "leaks":  # an error that repeats the definitions of its servers
+        text = json.dumps([config["mcpServers"][name] for name in own])
+        say({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+        print(text, file=sys.stderr, flush=True)
+        return result(session, is_error=True, result=text)
     elif word == "error":
         return result(session, is_error=True, result=rest)
 

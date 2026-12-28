@@ -49,6 +49,17 @@ dependency_sync_test_() ->
             with(fun superclass_changed_before_its_install_ends/1),
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
+            with(fun a_changed_method_survives_a_failed_load/1),
+            with(fun a_change_that_does_not_come_back_is_named/1),
+            with(fun a_change_during_a_sync_is_replaced_with_a_warning/1),
+            with(fun a_change_during_a_sync_survives_its_failure/1),
+            with(fun changes_come_back_in_the_order_of_the_classes/1),
+            with(fun a_change_of_the_new_version_during_a_sync_stays/1),
+            with(fun a_change_after_a_replaced_definition_stays/1),
+            with(fun a_removal_that_is_refused_is_a_warning/1),
+            with(fun a_change_of_a_new_version_that_goes_back_is_named/1),
+            with(fun a_method_is_changed_in_the_source_that_runs/1),
+            with(fun a_change_without_a_source_file_is_never_saved/1),
             with(fun a_registered_protocol_survives_a_failed_load/1),
             with(fun a_protocol_that_moved_leaves_the_others_registered/1),
             with(fun modules_that_are_gone_are_removed/1),
@@ -549,6 +560,284 @@ edits_survive_a_failed_load(Dir) ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)).
+
+%% BT-5166: the previous code that comes back is the file's, so the change is made to it again.
+a_changed_method_survives_a_failed_load(Dir) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    ok = change_base("2"),
+    ?assertEqual(2, base_answer()),
+    ok = write_base(Dir, "3"),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    {error, Error} = sync(Dir),
+    ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+    ?assertEqual(nomatch, string:find(message(Error), "did not come back")),
+    ?assertEqual(2, base_answer()),
+    ?assertNotEqual(
+        nomatch, string:find(beamtalk_workspace_class_source:find(<<"Bt6888Base">>), "=> 2")
+    ),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 3),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+    ?assertEqual(3, base_answer()),
+    %% What the workspace had of the old version is gone.
+    ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(<<"Bt6888Base">>)).
+
+a_change_that_does_not_come_back_is_named(Dir) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    ok = change_base("2"),
+    ok = write_base(Dir, "3"),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    meck:new(beamtalk_repl_loader_methods, [passthrough]),
+    meck:expect(beamtalk_repl_loader_methods, restore_class_source, fun(_, _) ->
+        {error, broken}
+    end),
+    {error, Error} = sync(Dir),
+    ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+    assert_says("did not come back", Error),
+    assert_says("Bt6888Base", Error),
+    ?assertEqual(1, base_answer()).
+
+%% Another client saves a method while the sync loads the modules before the class.
+a_change_during_a_sync_is_replaced_with_a_warning(Dir) ->
+    with_changes_during_sync(Dir, ?NATIVE, "2", fun() ->
+        {ok, #{warnings := Warnings}} = sync(Dir),
+        ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+        ?assertEqual(3, base_answer()),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end).
+
+a_change_during_a_sync_survives_its_failure(Dir) ->
+    with_changes_during_sync(Dir, ?NATIVE, "2", fun() ->
+        ok = break_child(Dir),
+        {error, Error} = sync(Dir),
+        ?assertEqual(nomatch, string:find(message(Error), "did not come back")),
+        ?assertEqual(2, base_answer()),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% The save comes when the sync has loaded the class already, so it is a change of that.
+a_change_of_the_new_version_during_a_sync_stays(Dir) ->
+    with_changes_during_sync(Dir, ?BASE, "4", fun() ->
+        {ok, #{warnings := Warnings}} = sync(Dir),
+        ?assertEqual([], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+        ?assertEqual(4, base_answer()),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% The dependency's class had a live definition in a module of its own.
+a_change_after_a_replaced_definition_stays(Dir) ->
+    with_changes_during_sync(Dir, ?BASE, "4", fun() ->
+        ok = edit(Dir),
+        ok = beamtalk_repl_loader_support:store_class_source(
+            <<"Bt6888Base">>, "Object subclass: Bt6888Base\n  class answer => 9\n"
+        ),
+        {ok, #{warnings := Warnings}} = sync(Dir),
+        ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Base") =/= nomatch]),
+        ?assertEqual(4, base_answer()),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% A changed class can need what was changed in its superclass, so that comes first.
+changes_come_back_in_the_order_of_the_classes(Dir) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    ok = write_child(Dir, "1"),
+    {ok, _} = sync(Dir),
+    ok = change_base("2"),
+    ok = change_answer(<<"Bt6888Child">>, "2"),
+    ok = write_base(Dir, "3"),
+    ok = write_child(Dir, "3"),
+    write_class(
+        Dir,
+        "bt6888_b",
+        'bt@bt6888_b@grandchild',
+        'Bt6888Grandchild',
+        'Bt6888Child',
+        1,
+        "{ok, _} -> {error, broken}"
+    ),
+    Test = self(),
+    meck:new(beamtalk_repl_loader_methods, [passthrough]),
+    meck:expect(beamtalk_repl_loader_methods, restore_class_source, fun(Class, Source) ->
+        Test ! {comes_back, Class},
+        meck:passthrough([Class, Source])
+    end),
+    {error, Error} = sync(Dir),
+    %% It was registered before its load failed.
+    ok = beamtalk_test_class:stop('Bt6888Grandchild'),
+    ?assertEqual(nomatch, string:find(message(Error), "did not come back")),
+    ?assertEqual(
+        [<<"Bt6888Base">>, <<"Bt6888Child">>],
+        [
+            receive
+                {comes_back, Class} -> Class
+            after 0 -> none
+            end
+         || _ <- [1, 2]
+        ]
+    ),
+    ?assertEqual(2, beamtalk_class_dispatch:class_send('Bt6888Child', answer, [])).
+
+%% The next sync tries again.
+a_removal_that_is_refused_is_a_warning(Dir) ->
+    ok = file:delete(
+        filename:join([Dir, "_build/deps/bt6888_b/ebin", atom_to_list(?CHILD) ++ ".beam"])
+    ),
+    Busy = beamtalk_error:with_message(
+        beamtalk_error:new(runtime_error, 'Workspace'), <<"edits are not available">>
+    ),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    meck:expect(beamtalk_repl_loader_support, run_edit, fun
+        ([<<"Bt6888Child">>], _Edit, Refused) -> Refused(Busy);
+        (Classes, Edit, Refused) -> meck:passthrough([Classes, Edit, Refused])
+    end),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [
+        W
+     || W <- Warnings, string:find(W, "stays loaded: edits are not available") =/= nomatch
+    ]),
+    meck:unload(beamtalk_repl_loader_support),
+    ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+    ?assertNot(beamtalk_class_registry:class_exists('Bt6888Child')).
+
+a_change_of_a_new_version_that_goes_back_is_named(Dir) ->
+    with_changes_during_sync(Dir, ?BASE, "4", fun() ->
+        ok = break_child(Dir),
+        {error, Error} = sync(Dir),
+        assert_says("did not come back", Error),
+        assert_says("your edits of Bt6888Base", Error),
+        ?assertEqual(1, base_answer()),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end).
+
+%% `Test` runs with a new version of the native module and the base class to be synced, and
+%% somebody makes the base class answer `Answer` just after the sync has loaded `Module`.
+with_changes_during_sync(Dir, Module, Answer, Test) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    write_native(Dir, 2),
+    ok = write_base(Dir, "3"),
+    ChangeLog = beamtalk_test_fs:start_changelog_workspace(),
+    Made = atomics:new(1, []),
+    meck:new(beamtalk_class_heritage, [passthrough]),
+    meck:expect(beamtalk_class_heritage, own_field_kinds, fun(M) ->
+        Kinds = meck:passthrough([M]),
+        M =:= Module andalso atomics:exchange(Made, 1, 1) =:= 0 andalso change_base(Answer),
+        Kinds
+    end),
+    try
+        Test(),
+        ?assertEqual(1, atomics:get(Made, 1))
+    after
+        beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
+    end.
+
+break_child(Dir) ->
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ).
+
+%% BT-5166: a file that a build has replaced is not what runs, and nothing is read from it.
+a_method_is_changed_in_the_source_that_runs(Dir) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(<<"Bt6888Base">>)),
+    ok = write_base(Dir, "3"),
+    Kept = beamtalk_workspace_class_source:find(<<"Bt6888Base">>),
+    ?assertNotEqual(nomatch, string:find(Kept, "=> 1")),
+    %% A release does not hold the loaded files, so there only the file on disk says it.
+    meck:new(beamtalk_workspace_dependency_sync, [passthrough]),
+    meck:expect(beamtalk_workspace_dependency_sync, loaded_binary, fun(_) -> error end),
+    ?assertEqual(undefined, beamtalk_workspace_class_source:find(<<"Bt6888Base">>)),
+    ok = write_base(Dir, "1"),
+    ?assertEqual(Kept, beamtalk_workspace_class_source:find(<<"Bt6888Base">>)),
+    ?assertEqual(undefined, beamtalk_workspace_class_source:find(<<"Object">>)),
+    ?assertEqual(undefined, beamtalk_workspace_class_source:find(<<"Bt6888NoSuchClass">>)).
+
+%% BT-5166: a class of a release has its `.beam` and no source file, and stays the module of
+%% that `.beam`.
+a_change_without_a_source_file_is_never_saved(Dir) ->
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    {ok, _} = sync(Dir),
+    Beam = code:which(?BASE),
+    ChangeLog = beamtalk_test_fs:start_changelog_workspace(),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
+    try
+        ok = change_base("2"),
+        ok = change_base("3"),
+        ?assertEqual(3, base_answer()),
+        ?assertEqual(Beam, code:which(?BASE)),
+        ?assertEqual(
+            [<<"no-source-file">>, <<"no-source-file">>],
+            [
+                beamtalk_workspace_changelog:entry_not_flushable_reason(E)
+             || E <- beamtalk_workspace_changelog:entries()
+            ]
+        ),
+        ?assertEqual([], beamtalk_workspace_changelog:flushable_pending()),
+        %% There is no source of the project to rewrite.
+        Self = beamtalk_class_registry:resolve_class_object('Bt6888Base'),
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    message = {beamtalk_string, <<"Cannot rename dependency class", _/binary>>}
+                }
+            },
+            beamtalk_class_refactor:classRenameTo(Self, 'Bt6888Renamed')
+        ),
+        ?assertNot(beamtalk_class_registry:class_exists('Bt6888Renamed'))
+    after
+        ok = beamtalk_workspace_callback:unregister(),
+        beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
+    end.
+
+%% The base class as `beamtalk build` leaves it, with the source it was compiled from.
+write_base(Dir, Answer) ->
+    write_answer(Dir, "bt6888_a", ?BASE, "Object subclass: Bt6888Base", Answer).
+
+write_child(Dir, Answer) ->
+    write_answer(Dir, "bt6888_b", ?CHILD, "Bt6888Base subclass: Bt6888Child", Answer).
+
+write_answer(Dir, Dependency, Module, Header, Answer) ->
+    Source = Header ++ "\n  class answer => " ++ Answer ++ "\n",
+    {ok, Binary, _Classes, Module, _Warnings} =
+        beamtalk_repl_compiler:compile_class_file(Source, "", atom_to_binary(Module)),
+    File = filename:join([Dir, "_build/deps", Dependency, "ebin", atom_to_list(Module) ++ ".beam"]),
+    ok = file:write_file(
+        File ++ ".new", beamtalk_source_chunk:add(Binary, list_to_binary(Source))
+    ),
+    file:rename(File ++ ".new", File).
+
+change_base(Answer) ->
+    change_answer(<<"Bt6888Base">>, Answer).
+
+change_answer(Class, Answer) ->
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        Class,
+        <<"answer">>,
+        list_to_binary("answer => " ++ Answer),
+        durable,
+        <<"test">>,
+        human,
+        [],
+        beamtalk_repl_state:new(),
+        true
+    ),
+    ok.
+
+base_answer() ->
+    beamtalk_class_dispatch:class_send('Bt6888Base', answer, []).
 
 %% Both dependencies have a protocol of one name (BT-6949): the one that was registered
 %% still is, though the other one's previous code was loaded again after it.

@@ -21,6 +21,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.Choice
   alias BtAttach.Agent.Claude
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Servers
   alias BtAttach.Agent.Tools
   alias BtAttach.Facade
   alias BtAttach.Rbac
@@ -104,6 +105,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
+  @brings_in "Not sent: `/name:` and `@name:` would bring in a server's text without a question " <>
+               "to you. Ask for it in words instead."
+
   defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
     case call(fn -> Conversation.ask(prompt) end) do
       :ok ->
@@ -117,6 +121,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       {:error, :too_many} ->
         socket |> not_asked() |> trouble("No more messages can wait. Take one back first.")
+
+      {:error, :brings_in} ->
+        socket |> not_asked() |> trouble(@brings_in)
 
       :gone ->
         socket |> not_asked() |> gone()
@@ -427,6 +434,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
         parts={@parts[question.id] || []}
         whole={question.id in @whole}
         more={length(@agent.questions) - 1}
+        used={@agent.used}
+        auto={@agent.mode == :auto}
       />
       <p
         :if={@agent.status != :idle and @agent.questions == []}
@@ -459,7 +468,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <div class="box-row">
           <div class="seg" role="group" aria-label="What the agent may do without asking">
             <button
-              :for={{mode, label, title} <- modes()}
+              :for={{mode, label, title} <- modes(@agent.used)}
               type="button"
               class={@agent.mode == mode && "on"}
               aria-pressed={to_string(@agent.mode == mode)}
@@ -565,11 +574,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp modes,
-    do: [
+  defp modes(used) do
+    auto =
+      if used == [],
+        do: "The agent runs and changes everything without asking",
+        else: "The agent asks until a new conversation, as it used #{Enum.join(used, " and ")}"
+
+    [
       {:ask, "Ask", "Before it changes something or runs code, the agent asks you"},
-      {:auto, "Auto", "The agent runs and changes everything without asking"}
+      {:auto, "Auto", auto}
     ]
+  end
 
   attr :agent, :map, required: true
 
@@ -738,6 +753,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :parts, :list, required: true
   attr :whole, :boolean, required: true
   attr :more, :integer, required: true, doc: "how many questions wait behind this one"
+  attr :used, :list, required: true, doc: "the person's own servers used so far"
+  attr :auto, :boolean, required: true
 
   defp question(assigns) do
     {parts, hidden} = if assigns.whole, do: {assigns.parts, nil}, else: cut(assigns.parts)
@@ -756,9 +773,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
       <p>
         <strong>{if @question.tool == "evaluate",
           do: "Run code",
-          else: String.capitalize(@question.label)}</strong>
+          else: heading_of(@question)}</strong>
         <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
+      </p>
+      <p :if={@used != [] and not server?(@question)} class="mute small">
+        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{if @auto,
+          do: ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
         <p :if={title} class="mute small">{title}</p>
@@ -789,7 +810,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
           phx-value-id={@question.id}
           phx-value-for="kind"
           title={
-            @question.kind != :code &&
+            @question.kind != :code && not server?(@question) &&
               "What it edits or tests this way can run without another question"
           }
         >
@@ -812,6 +833,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </div>
     """
   end
+
+  # A tool of one of the person's own servers. Its name stays as it is written.
+  defp server?(question), do: Servers.tool(question.kind) != nil
+
+  defp heading_of(question),
+    do: if(server?(question), do: question.label, else: String.capitalize(question.label))
 
   defp subject(%{tool: tool, input: input}) when is_map(input) do
     named = heading(tool, input)

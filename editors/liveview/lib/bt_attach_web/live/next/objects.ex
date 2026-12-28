@@ -175,7 +175,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
     socket = assign(socket, :actors_read, false)
 
     if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
-      do: socket |> load_actors() |> print_missing() |> read_waiting() |> follow(),
+      do:
+        socket
+        |> load_actors()
+        |> print_missing()
+        |> read_waiting()
+        |> read_numbers()
+        |> follow(),
       else: socket
   end
 
@@ -203,6 +209,41 @@ defmodule BtAttachWeb.Live.Next.Objects do
     do: show(socket, path)
 
   defp read_waiting(socket), do: socket
+
+  # Memory and reductions go on changing while the actor holds the same.
+  defp read_numbers(%{assigns: %{object: %{numbers: _, term: term} = object}} = socket),
+    do: assign(socket, :object, %{object | numbers: numbers(term, RequestContext.build(socket))})
+
+  defp read_numbers(socket), do: socket
+
+  # What the process of an actor uses, in words. The actor itself is not asked, so
+  # this also works while it is busy.
+  defp numbers({:beamtalk_object, _, _, pid} = term, ctx) when is_pid(pid) do
+    case Facade.dispatch(:pid_stats, %{term: term}, ctx) do
+      {:ok, stats} when is_map(stats) ->
+        reductions = View.stat_reductions(stats)
+
+        Enum.filter(
+          [memory(stats["memory_bytes"]), reductions && "#{reductions} reductions"],
+          & &1
+        )
+
+      _ ->
+        []
+    end
+  end
+
+  defp numbers(_term, _ctx), do: []
+
+  defp memory(bytes) when is_integer(bytes) and bytes < 1024, do: "#{bytes} bytes of memory"
+
+  defp memory(bytes) when is_integer(bytes) and bytes < 1024 * 1024,
+    do: "#{Float.round(bytes / 1024, 1)} KB of memory"
+
+  defp memory(bytes) when is_integer(bytes),
+    do: "#{Float.round(bytes / 1024 / 1024, 1)} MB of memory"
+
+  defp memory(_none), do: nil
 
   # A leading underscore marks a name the session made itself (`_error`).
   defp names(bindings) when is_list(bindings),
@@ -335,6 +376,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
       name: List.last(path),
       what: what,
       actor: match?({:beamtalk_object, _, _, pid} when is_pid(pid), term),
+      numbers: numbers(term, RequestContext.build(socket)),
       # Only a name can be written in front of a message, so a message can be
       # sent to a named object and not to one reached some other way.
       receiver:
@@ -481,7 +523,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
     cond do
       Workspace.inspectable?(term) ->
         case Facade.dispatch(:inspect, %{term: term}, RequestContext.build(socket)) do
-          {:ok, {:supervisor_children, rows, _cut}} ->
+          {:ok, {:supervisor_children, [], _cut}} ->
+            {[], "It has no children."}
+
+          {:ok, {:supervisor_children, rows, cut}} ->
             {for(
                row <- View.supervisor_child_rows(rows),
                do: %{
@@ -490,7 +535,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
                  shown: {:printed, row.value},
                  open: row.drillable
                }
-             ), nil}
+             ), if(cut, do: "There are more; the list is cut.")}
 
           {:ok, fields} when is_map(fields) ->
             fields

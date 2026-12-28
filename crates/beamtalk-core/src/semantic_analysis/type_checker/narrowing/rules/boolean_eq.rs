@@ -18,7 +18,7 @@ use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType};
 use crate::source_analysis::equality_operator_is_negated;
 
-use super::super::extract::extract_variable_name;
+use super::super::extract::tested_variable;
 use super::super::info::{ClassTestInfo, ClassTestKind, NarrowingInfo};
 use super::NarrowingRule;
 
@@ -50,7 +50,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         (Some(name), None) => (rhs, name),
         _ => return None,
     };
-    let variable = extract_variable_name(var_expr)?;
+    let variable = tested_variable(var_expr)?;
     Some(NarrowingInfo {
         class_test: Some(ClassTestInfo {
             package: None,

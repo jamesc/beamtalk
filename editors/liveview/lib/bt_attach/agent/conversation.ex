@@ -19,6 +19,8 @@ defmodule BtAttach.Agent.Conversation do
       and `:default` what *Default* stands for in it;
     * `:answered`: the last model that answered with this choice, as Claude Code reports it,
       or nil;
+    * `:used`: the person's own MCP servers that the agent has used in this conversation.
+      From the first on, it asks in `:auto` as in `:ask`, as others' texts can mislead it;
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
@@ -32,7 +34,7 @@ defmodule BtAttach.Agent.Conversation do
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Worker}
+  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Worker}
 
   require Logger
 
@@ -52,6 +54,13 @@ defmodule BtAttach.Agent.Conversation do
             waiting: [],
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
+            # The person's own MCP servers that Claude Code has, what it says of each, and
+            # those that the agent has used in this conversation.
+            servers: nil,
+            states: %{},
+            used: [],
+            # The notes about them that are shown once in a conversation.
+            told: MapSet.new(),
             choice: Choice.none(),
             default: Choice.none(),
             answered: nil,
@@ -71,9 +80,12 @@ defmodule BtAttach.Agent.Conversation do
 
   Claude Code would take it in the middle of a turn, too, and read it after the tool that
   runs. But then nobody could change it or take it back, or see when it was read.
+
+  `:brings_in` means that it would bring in a text of one of the person's servers with
+  nobody asked (`BtAttach.Agent.Servers.brings_in?/2`).
   """
   @spec ask(GenServer.server(), String.t()) ::
-          :ok | {:error, :empty | :too_long | :too_many}
+          :ok | {:error, :empty | :too_long | :too_many | :brings_in}
   def ask(server \\ __MODULE__, prompt) when is_binary(prompt),
     do: GenServer.call(server, {:ask, String.trim(prompt)})
 
@@ -100,8 +112,8 @@ defmodule BtAttach.Agent.Conversation do
   def answer(server \\ __MODULE__, id, answer), do: GenServer.call(server, {:answer, id, answer})
 
   @doc """
-  Change the mode, also in the middle of a turn. `:auto` allows what is being asked, and
-  `:ask` holds from the next call on.
+  Change the mode, also in the middle of a turn. `:auto` allows what is being asked,
+  unless it would ask that, too, and `:ask` holds from the next call on.
   """
   @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
@@ -127,6 +139,7 @@ defmodule BtAttach.Agent.Conversation do
           choice: Choice.t(),
           default: Choice.t(),
           answered: String.t() | nil,
+          used: [String.t()],
           questions: [map()],
           waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
           entries: [map()]
@@ -161,17 +174,24 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:ask, prompt}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt}, _from, %{status: :idle} = state),
-    do: {:reply, :ok, publish(begin(state, prompt))}
-
-  def handle_call({:ask, _prompt}, _from, %{waiting: waiting} = state)
-      when length(waiting) >= @max_waiting,
-      do: {:reply, {:error, :too_many}, state}
-
   def handle_call({:ask, prompt}, _from, state) do
-    message = %{id: state.next, text: prompt, held: false}
-    state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
-    {:reply, :ok, publish(state)}
+    servers = configured(state)
+
+    cond do
+      Servers.brings_in?(servers, prompt) ->
+        {:reply, {:error, :brings_in}, state}
+
+      state.status == :idle ->
+        {:reply, :ok, publish(begin(state, prompt, servers))}
+
+      length(state.waiting) >= @max_waiting ->
+        {:reply, {:error, :too_many}, state}
+
+      true ->
+        message = %{id: state.next, text: prompt, held: false}
+        state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
+        {:reply, :ok, publish(state)}
+    end
   end
 
   def handle_call({:take_back, id}, _from, state) do
@@ -209,7 +229,11 @@ defmodule BtAttach.Agent.Conversation do
   # From the worker, which waits for the reply.
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
       when state.status == :running do
-    case Permission.decide(request, state.mode, state.allowed, reading) do
+    # What others wrote can mislead the agent, so from then on Auto asks, too.
+    mode = if state.used == [], do: state.mode, else: :ask
+    names = Servers.names(state.servers)
+
+    case Permission.decide(request, mode, state.allowed, reading, names) do
       {:ask, kind} ->
         question =
           request["tool_name"]
@@ -241,10 +265,12 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :gone}, state}
 
       {question, :kind} ->
+        state = use_server(state, question)
         state = %{state | allowed: MapSet.put(state.allowed, question.kind)}
         {:reply, :ok, publish(settle(state, &(&1.kind == question.kind), :allow))}
 
-      {_, :once} ->
+      {question, :once} ->
+        state = use_server(state, question)
         {:reply, :ok, publish(settle(state, &(&1.id == id), :allow))}
 
       {_, {:no, sentence}} ->
@@ -267,9 +293,23 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    text = "Auto: the agent can now run any command as you, and nobody asks you first."
-    state = add(%{state | mode: :auto}, %{kind: :note, text: text})
-    {:reply, :ok, publish(settle(state, fn _ -> true end, :allow))}
+    state = %{state | mode: :auto}
+
+    if state.used == [] do
+      own =
+        case Servers.names(configured(state)) do
+          [] -> ""
+          [name] -> " Only #{name} still asks."
+          names -> " Only #{Enum.join(names, " and ")} still ask."
+        end
+
+      text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
+      state = add(state, %{kind: :note, text: text})
+      # A tool of one of the person's servers asks in Auto, too.
+      {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
+    else
+      {:reply, :ok, publish(tell_why(state))}
+    end
   end
 
   @impl true
@@ -277,6 +317,7 @@ defmodule BtAttach.Agent.Conversation do
     before = state
     state = if id = message["session_id"], do: %{state | session: id}, else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
+    state = if message["subtype"] == "init", do: connected(state, message), else: state
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -339,37 +380,120 @@ defmodule BtAttach.Agent.Conversation do
     %__MODULE__{
       opts: opts,
       default: Keyword.get(opts, :default, Choice.none()),
+      servers: Servers.none(),
       choice: Choice.read(opts[:choice_file])
     }
   end
 
   # Start a turn.
-  defp begin(state, prompt) do
+  defp begin(state, prompt, servers) do
     state = add(state, %{kind: :question, text: prompt})
     given = Choice.given(state.choice, state.default)
 
-    # A running Claude Code keeps its model. Another one resumes the same conversation.
-    if given != state.given, do: end_worker(state.worker)
+    # A running Claude Code keeps its model and its servers, and one that isn't signed in
+    # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
+    same? =
+      given == state.given and Servers.same?(servers, state.servers) and
+        not Enum.any?(Map.values(state.states), &(&1 in ["needs-auth", "failed"]))
+
+    if not same?, do: end_worker(state.worker)
 
     worker =
-      case if(given == state.given, do: state.worker) do
+      case if(same?, do: state.worker) do
         nil ->
-          Worker.start(prompt, state.session, [given: given] ++ state.opts)
+          Worker.start(prompt, state.session, [given: given] ++ with_servers(state.opts, servers))
 
         {pid, _ref, _guard} = worker ->
           Worker.ask(pid, prompt)
           worker
       end
 
-    state = %{state | status: :running, worker: worker, given: given, asked: state.choice}
-    %{state | allowed: MapSet.new(), refused?: false}
+    state = %{
+      state
+      | status: :running,
+        worker: worker,
+        given: given,
+        asked: state.choice,
+        servers: servers,
+        allowed: MapSet.new(),
+        refused?: false
+    }
+
+    Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
+  end
+
+  # Read each time: a change counts from the next question on.
+  defp configured(state), do: Keyword.get(state.opts, :servers, &Servers.none/0).()
+
+  defp with_servers(opts, servers), do: Keyword.put(opts, :servers, servers)
+
+  # What Claude Code says about the person's servers at its start.
+  defp connected(state, init) do
+    states = Map.take(Claude.states(init), Servers.names(state.servers))
+    changed = for {name, now} <- Enum.sort(states), state.states[name] != now, do: {name, now}
+
+    Enum.reduce(changed, %{state | states: states}, fn {name, now}, state ->
+      case now do
+        "needs-auth" ->
+          add(state, %{
+            kind: :note,
+            text:
+              "You aren't signed in to #{name}, so the agent can't use it. Run " <>
+                "`claude mcp login #{name}` in a terminal, then ask again."
+          })
+
+        "failed" ->
+          add(state, %{
+            kind: :note,
+            text: "#{name} (#{state.servers.addresses[name]}) can't be reached now."
+          })
+
+        _ ->
+          state
+      end
+    end)
+  end
+
+  # Set when a call is allowed, not when its answer comes: nothing can run in between. What
+  # was allowed before was allowed without the texts of this server.
+  defp use_server(state, question) do
+    with {server, _tool} <- Servers.tool(question.kind),
+         false <- server in state.used do
+      state = %{state | used: state.used ++ [server], allowed: MapSet.new()}
+
+      if state.mode == :auto, do: tell_why(state), else: state
+    else
+      _ -> state
+    end
+  end
+
+  defp tell_why(%{used: [first | _]} = state) do
+    text = "#{first}'s texts can mislead, so Auto asks now."
+    tell_once(state, :why, text)
+  end
+
+  defp tell_once(state, key, text) do
+    if key in state.told,
+      do: state,
+      else: add(%{state | told: MapSet.put(state.told, key)}, %{kind: :note, text: text})
   end
 
   # Send the first message that waits for the end of a turn, if there is one.
   defp next(state) do
     case Enum.find(state.waiting, &(not &1.held)) do
-      nil -> state
-      message -> begin(%{state | waiting: List.delete(state.waiting, message)}, message.text)
+      nil ->
+        state
+
+      message ->
+        servers = configured(state)
+
+        # The person may have named another server since it was written.
+        if Servers.brings_in?(servers, message.text) do
+          text = "A waiting message was not sent: it would bring in a server's text by itself."
+          state |> add(%{kind: :error, text: text}) |> hold()
+        else
+          begin(%{state | waiting: List.delete(state.waiting, message)}, message.text, servers)
+        end
     end
   end
 
@@ -483,6 +607,7 @@ defmodule BtAttach.Agent.Conversation do
       choice: state.choice,
       default: state.default,
       answered: state.answered,
+      used: state.used,
       questions: state.questions,
       waiting: state.waiting,
       entries: Enum.reverse(state.entries)

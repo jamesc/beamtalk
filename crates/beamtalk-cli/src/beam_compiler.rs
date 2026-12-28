@@ -39,6 +39,7 @@ use std::thread;
 use tracing::{debug, info, instrument, warn};
 
 mod compile_source;
+mod source_chunk;
 pub use compile_source::{
     ClassHierarchyContext, CompileContext, CoreErlangInput, ProvisionSink, compile_source,
     report_alias_collisions, write_core_erlang_with_bindings,
@@ -46,6 +47,9 @@ pub use compile_source::{
 pub(crate) use compile_source::{
     analyse_source_with_bindings, compile_source_with_bindings, diagnostics_are_errors,
 };
+#[cfg(test)]
+pub(crate) use source_chunk::SOURCE_CHUNK;
+pub(crate) use source_chunk::{SOURCE_EXTENSION, without_source};
 
 pub(crate) use beamtalk_codegen::core_erlang::escape_erlang_string;
 

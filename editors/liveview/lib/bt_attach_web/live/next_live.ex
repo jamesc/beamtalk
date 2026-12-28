@@ -29,6 +29,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Agent
+  alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
@@ -55,6 +56,8 @@ defmodule BtAttachWeb.NextLive do
     class: :code,
     method: :code,
     erlang: :code,
+    module: :code,
+    alias: :code,
     uses: :code,
     tests: :code,
     objects: :objects,
@@ -124,20 +127,22 @@ defmodule BtAttachWeb.NextLive do
       |> Work.resume()
       |> Code.load_rows()
       |> Changes.load()
+      |> Changes.load_findings()
     else
       {:error, message} -> assign(socket, attached: false, attach_error: message)
     end
   end
 
   # The names and the transcript are half of the Objects view, so without them
-  # there is no page; a missed class-load push only leaves the page to be read
-  # again on the next visit.
+  # there is no page; a missed push about classes or callers only leaves the page to
+  # be read again on the next visit.
   defp subscribe(socket, pid) do
     ctx = RequestContext.build(socket)
 
     with :ok <- Facade.dispatch(:subscribe_transcript, %{pid: self()}, ctx),
          :ok <- Facade.dispatch(:subscribe_bindings, %{pid: self()}, ctx) do
       Facade.dispatch(:subscribe_classes, %{pid: self()}, ctx)
+      Facade.dispatch(:subscribe_reload_check, %{pid: self()}, ctx)
       :ok
     else
       other ->
@@ -187,6 +192,7 @@ defmodule BtAttachWeb.NextLive do
         page: nil,
         method: nil,
         erlang: nil,
+        alias: nil,
         uses: nil,
         object: nil,
         processes: nil
@@ -197,7 +203,8 @@ defmodule BtAttachWeb.NextLive do
 
   defp read(%{assigns: %{place: place, params: params}} = socket) do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
-    socket = if place == :erlang, do: socket, else: assign(socket, :erlang, nil)
+    socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
+    socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
@@ -237,6 +244,12 @@ defmodule BtAttachWeb.NextLive do
     socket |> Native.show_file(class, method) |> title("#{class} in Erlang")
   end
 
+  defp read(socket, :module, %{"module" => module}),
+    do: socket |> Native.show_module(module) |> title(module)
+
+  defp read(socket, :alias, %{"name" => name}),
+    do: socket |> Aliases.show(name) |> title(name)
+
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
 
@@ -252,7 +265,13 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :transcript, _params), do: title(socket, "Transcript")
 
   defp read(socket, :changes, _params),
-    do: socket |> Changes.load() |> Changes.load_git() |> title("Changes")
+    do:
+      socket
+      |> Changes.load()
+      |> Changes.load_findings()
+      |> Changes.load_autoflush()
+      |> Changes.load_git()
+      |> title("Changes")
 
   defp read(socket, _objects, _params),
     do: socket |> Objects.show_all() |> Objects.follow() |> title("Inspector")
@@ -276,8 +295,12 @@ defmodule BtAttachWeb.NextLive do
 
   # Code
 
-  def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q),
-    do: {:noreply, assign(socket, :class_filter, q)}
+  def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q) do
+    # Once when a search begins, not again with every key when it can't be read.
+    begins = String.trim(q) != "" and String.trim(socket.assigns.class_filter) == ""
+    socket = if begins, do: Code.with_others(socket), else: socket
+    {:noreply, assign(socket, :class_filter, q)}
+  end
 
   def handle_event("class_order", %{"order" => order}, socket) when order in ["tree", "az"],
     do: {:noreply, assign(socket, :class_order, order)}
@@ -684,7 +707,10 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Objects.refresh() |> Objects.load_processes()
 
   defp after_run(%{assigns: %{view: :objects}} = socket), do: Objects.refresh(socket)
-  defp after_run(%{assigns: %{view: :changes}} = socket), do: Changes.load_git(socket)
+
+  defp after_run(%{assigns: %{view: :changes}} = socket),
+    do: socket |> Changes.load_autoflush() |> Changes.load_git()
+
   defp after_run(socket), do: socket
 
   defp loaded(socket),
@@ -714,6 +740,13 @@ defmodule BtAttachWeb.NextLive do
       {:noreply, assign(socket, :code_stale, true)}
     end
   end
+
+  # A change was checked against its callers: some may not fit any more, or fit again.
+  def handle_info(
+        {:beamtalk_announcement, _ref, :ReloadCheckCompleted, _handler, _event},
+        socket
+      ),
+      do: {:noreply, Changes.load_findings(socket)}
 
   def handle_info({:agent, snapshot}, socket), do: {:noreply, Agent.take(socket, snapshot)}
 
@@ -788,6 +821,7 @@ defmodule BtAttachWeb.NextLive do
   attr :note, :string, required: true
   attr :running, :any, required: true
   attr :draft, :boolean, required: true
+  attr :behind, :list, required: true, doc: "what `Changes.about/2` says"
   attr :owner, :boolean, required: true
   attr :try, :boolean, required: true, doc: "as of `doc/1`"
   attr :rows, :list, required: true, doc: "as of `doc/1`"
@@ -819,6 +853,7 @@ defmodule BtAttachWeb.NextLive do
       to={Paths.erlang(@method.class, @method.side, @method.selector)}
     />
     <.trouble :if={@method.error}>{@method.error}</.trouble>
+    <p :for={said <- @behind} class="amber lines">{said}</p>
     <p :if={@note && !@editing} class="amber lines" role="status">{@note}</p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
     <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
@@ -848,7 +883,12 @@ defmodule BtAttachWeb.NextLive do
     </div>
     <div class="refs">
       <div>
-        <h3>{if @method.implementors.count < 2, do: "Only here", else: "Also in"}</h3>
+        <h3>
+          {if @method.implementors.count < 2 and @method.implementors.error == nil,
+            do: "Only here",
+            else: "Also in"}
+        </h3>
+        <.trouble :if={@method.implementors.error}>{@method.implementors.error}</.trouble>
         <.site_links sites={
           Enum.reject(
             @method.implementors.shown,
@@ -857,7 +897,12 @@ defmodule BtAttachWeb.NextLive do
         } />
       </div>
       <div>
-        <h3>{if @method.senders.count == 0, do: "Nothing sends it by name", else: "Sent by"}</h3>
+        <h3>
+          {if @method.senders.count == 0 and @method.senders.error == nil,
+            do: "Nothing sends it by name",
+            else: "Sent by"}
+        </h3>
+        <.trouble :if={@method.senders.error}>{@method.senders.error}</.trouble>
         <.site_links sites={@method.senders.shown} />
       </div>
       <.link patch={Paths.uses(@method.selector)} class="link all">
@@ -871,6 +916,31 @@ defmodule BtAttachWeb.NextLive do
   defp shown_class(%{page: %{name: class}}), do: class
   defp shown_class(%{erlang: %{class: class}}), do: class
   defp shown_class(_assigns), do: nil
+
+  # The address of the row in the class list that is shown.
+  defp shown_row(%{alias: %{name: name}}), do: Paths.alias(name)
+  defp shown_row(%{erlang: %{class: nil, module: module}}), do: Paths.module(module)
+
+  defp shown_row(assigns),
+    do: with(class when class != nil <- shown_class(assigns), do: Paths.class(class))
+
+  attr :sites, :list, required: true, doc: "methods, those of one class next to each other"
+
+  # Methods as links, a row for each class.
+  defp by_class(assigns) do
+    ~H"""
+    <div :for={[%{class: class} | _] = sites <- Enum.chunk_by(@sites, & &1.class)} class="sec">
+      <h3><.link patch={Paths.class(class)} class="link mono">{class}</.link></h3>
+      <div class="flow">
+        <.link
+          :for={site <- sites}
+          patch={Paths.method(site.class, site.side, site.selector)}
+          class="sel mono"
+        >{if site.side == "class", do: "class "}{site.selector}</.link>
+      </div>
+    </div>
+    """
+  end
 
   attr :erlang, :map, required: true
   attr :to, :string, required: true
