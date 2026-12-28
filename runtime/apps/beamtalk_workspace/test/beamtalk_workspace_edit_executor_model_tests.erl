@@ -10,13 +10,11 @@ Model of the queue of `beamtalk_workspace_edit_executor` (ADR 0162 decision 2c, 
 BT-7198). The edits are stubs: a body says that it runs, then waits until a command lets it finish.
 So a case decides how long each edit runs, and nothing is compiled.
 
-**State.** Whether an executor runs; the edits that run (`live`: one, plus those that constructors
-made while it waits for them), oldest first; the edits that wait, oldest first; and which running
-edits lost their submitter or their executor (`fate`).
+**State.** Whether an executor runs; the edit that runs (`live`: at most one); the edits that wait,
+oldest first; and which running edits lost their submitter or their executor (`fate`).
 
-**Commands.** `submit/2` with each `wait` mode, `construct/1` (an edit from a constructor that the
-newest running edit waits for), `nested/1` (an edit from inside the newest running edit), `finish/1`
-(the oldest or the newest running edit ends), `queued/0`, `kill_submitter/1`, `kill_executor/0` and
+**Commands.** `submit/2` with each `wait` mode, `nested/1` (an edit from inside the running edit, as
+a constructor or any other code that it calls makes one), `finish/0` (the running edit ends), `queued/0`, `kill_submitter/1`, `kill_executor/0` and
 `restart_executor/0`. The last two are apart, so that a case also submits while no executor runs.
 
 A command other than a kill returns once the queue has settled (`quiet/0`). In a sequential case it also
@@ -47,9 +45,8 @@ Kills of a job or a wrapper, interrupts and real edits are not here: a stub clai
 %% Commands
 -export([
     submit/2,
-    construct/1,
     nested/1,
-    finish/1,
+    finish/0,
     queued/0,
     kill_submitter/1,
     kill_executor/0,
@@ -126,7 +123,7 @@ audited(Failed) ->
 
 submit(Id, Wait) ->
     Called = beamtalk_test_unique:sequence(),
-    ok = start_submitter(Id, fun(Run) -> Run() end, Wait),
+    ok = start_submitter(Id, Wait),
     Answer =
         case accepted(Id, Wait) of
             at_once -> accepted;
@@ -136,30 +133,12 @@ submit(Id, Wait) ->
     ets:insert(?LOG, {{submit, Id}, Called, beamtalk_test_unique:sequence(), Wait, Answer}),
     {Answer, view()}.
 
-%% As a constructor owner does that runs a constructor for the job of the newest running edit.
-construct(Id) ->
-    ok = quiet(),
-    case parked() of
-        [] ->
-            {none, view()};
-        Parked ->
-            {_, Outer, Job, _} = lists:last(Parked),
-            ets:insert(?LOG, {{outer, Id}, Outer}),
-            As = fun(Run) -> beamtalk_class_session:with_caller(Job, no_context, Run) end,
-            ok = start_submitter(Id, As, infinity),
-            How = accepted(Id, infinity),
-            %% The outer edit was over before this one came: it is an edit like any other.
-            _ = [ets:delete(?LOG, {outer, Id}) || How =:= queued],
-            {{via, Outer, How}, view()}
-    end.
-
 nested(Wait) ->
     ok = quiet(),
     case parked() of
         [] ->
             {none, view()};
-        Parked ->
-            {_, _, Job, _} = lists:last(Parked),
+        [{_, _, Job, _} | _] ->
             Mon = erlang:monitor(process, Job),
             Job ! {nested, self(), Mon, Wait},
             receive
@@ -174,17 +153,12 @@ nested(Wait) ->
             end
     end.
 
-finish(End) ->
+finish() ->
     ok = quiet(),
     case parked() of
         [] ->
             {none, view()};
-        Parked ->
-            {_, Id, Job, _} =
-                case End of
-                    oldest -> hd(Parked);
-                    newest -> lists:last(Parked)
-                end,
+        [{_, Id, Job, _} | _] ->
             case ets:take(?LOG, {parked, Id}) of
                 [_] ->
                     Job ! release,
@@ -192,7 +166,7 @@ finish(End) ->
                     {{finished, Id, answer(Id)}, seen(Settled)};
                 %% Another branch took it.
                 [] ->
-                    finish(End)
+                    finish()
             end
     end.
 
@@ -226,14 +200,14 @@ restart_executor() ->
 
 %%% The processes of an edit
 
-start_submitter(Id, As, Wait) ->
+start_submitter(Id, Wait) ->
     Pid = spawn(fun() ->
         receive
             go -> ok
         end,
         Outcome =
             try
-                As(fun() -> ?EXECUTOR:run(edit(Wait), fun() -> body(Id) end) end)
+                ?EXECUTOR:run(edit(Wait), fun() -> body(Id) end)
             catch
                 _:Reason -> {raised, Reason}
             end,
@@ -461,7 +435,7 @@ audit() ->
     lists:append([audit(Id, Pid) || {Id, Pid} <- Submitters]) ++ overlaps() ++ out_of_order().
 
 drain() ->
-    case finish(oldest) of
+    case finish() of
         {none, _} -> ok;
         _ -> drain()
     end.
@@ -489,20 +463,13 @@ may_leave_row(Id) ->
         (ets:member(?LOG, executor_killed) orelse
             ets:match(?LOG, {{submit, Id}, '_', '_', '_', died}) =/= []).
 
-%% Only an edit and those that its constructors made may run at the same time.
+%% No two edits run at the same time.
 overlaps() ->
     [
         {overlap, Id, Other}
      || [Id, Others] <- ets:match(?LOG, {{started, '$1'}, '_', '$2'}),
-        Other <- Others,
-        outermost(Id) =/= outermost(Other)
+        Other <- Others
     ].
-
-outermost(Id) ->
-    case ets:lookup(?LOG, {outer, Id}) of
-        [{_, Outer}] -> outermost(Outer);
-        [] -> Id
-    end.
 
 out_of_order() ->
     Ran = [
@@ -539,8 +506,7 @@ command(#{next := Next, up := Up, live := Live, queue := Queue}) ->
                 {call, ?MODULE, submit, [
                     Next, M:elements([infinity, infinity, no_wait, long, short])
                 ]}},
-            {5, {call, ?MODULE, finish, [M:elements([oldest, oldest, newest])]}},
-            {2, {call, ?MODULE, construct, [Next]}},
+            {5, {call, ?MODULE, finish, []}},
             {1, {call, ?MODULE, nested, [M:elements([infinity, no_wait, short])]}},
             {1, {call, ?MODULE, queued, []}}
         ] ++
@@ -554,9 +520,7 @@ precondition(_State, _Call) -> true.
 
 next_state(State, Result, {call, _, submit, [Id, _]} = Call) ->
     submitted(answer_of(Result, State, Call), Id, used(Id, State));
-next_state(State, Result, {call, _, construct, [Id]} = Call) ->
-    constructed(answer_of(Result, State, Call), Id, used(Id, State));
-next_state(State, Result, {call, _, finish, [_]} = Call) ->
+next_state(State, Result, {call, _, finish, []} = Call) ->
     case answer_of(Result, State, Call) of
         none -> State;
         {finished, Id, _} -> over(Id, State)
@@ -597,17 +561,10 @@ expected(#{live := Live}, {call, _, submit, [_, Wait]}) ->
         true -> {refused, busy};
         false -> accepted
     end;
-expected(#{up := Up} = State, {call, _, construct, [_]}) ->
+expected(State, {call, _, finish, []}) ->
     case holding(State) of
         [] -> none;
-        Holding when Up -> {via, lists:last(Holding), at_once};
-        Holding -> {via, lists:last(Holding), {refused, stopped}}
-    end;
-expected(State, {call, _, finish, [End]}) ->
-    case {holding(State), End} of
-        {[], _} -> none;
-        {[Id | _], oldest} -> {finished, Id, any};
-        {Holding, newest} -> {finished, lists:last(Holding), any}
+        [Id] -> {finished, Id, any}
     end.
 
 holding(#{live := Live}) -> [Id || {Id, holds} <- Live].
@@ -615,13 +572,6 @@ holding(#{live := Live}) -> [Id || {Id, holds} <- Live].
 submitted(accepted, Id, #{queue := Queue} = State) ->
     advance(State#{queue := Queue ++ [{Id, waits}]});
 submitted(_, _Id, State) ->
-    State.
-
-constructed({via, _, at_once}, Id, #{live := Live} = State) ->
-    State#{live := Live ++ [{Id, holds}]};
-constructed({via, _, queued}, Id, #{queue := Queue} = State) ->
-    advance(State#{queue := Queue ++ [{Id, waits}]});
-constructed(_, _Id, State) ->
     State.
 
 over(Id, #{live := Live} = State) ->
@@ -641,10 +591,6 @@ midway(#{live := Live} = State, {{finished, Id, _}, _}, {call, _, finish, _}) ->
 midway(#{up := true} = State, {{refused, busy}, _}, {call, _, submit, [Id, short]}) ->
     {midway, leaving(Id, State)};
 midway(#{up := true} = State, {Gone, _}, {call, _, submit, [Id, _]}) when
-    Gone =:= died; Gone =:= stopped
-->
-    {midway, leaving(Id, State)};
-midway(#{up := true} = State, {{via, _, Gone}, _}, {call, _, construct, [Id]}) when
     Gone =:= died; Gone =:= stopped
 ->
     {midway, leaving(Id, State)};
@@ -684,17 +630,6 @@ allowed(#{up := true, live := Live, queue := Queue}, {call, _, submit, [_, Wait]
     end;
 allowed(#{up := false}, {call, _, submit, _}, died) ->
     beamtalk_test_model:concurrent();
-allowed(#{up := Up, live := Live} = State, {call, _, construct, _}, {via, Outer, How}) ->
-    Concurrent = beamtalk_test_model:concurrent(),
-    (Concurrent orelse Outer =:= lists:last([none | holding(State)])) andalso
-        case How of
-            at_once -> Up andalso (Live =:= [] orelse lists:keymember(Outer, 1, Live));
-            queued -> Up andalso not lists:member({Outer, holds}, Live);
-            {refused, stopped} -> not Up;
-            died -> Concurrent;
-            stopped -> Up andalso Concurrent;
-            _ -> false
-        end;
 allowed(State, {call, _, nested, _}, Answer) ->
     case holding(State) of
         [] -> Answer =:= none;
@@ -705,7 +640,7 @@ allowed(#{fate := Fate} = State, {call, _, finish, _} = Call, {finished, Id, Tol
         {finished, Id, _} -> told(Told, maps:get(Id, Fate, []));
         _ -> false
     end;
-allowed(State, {call, _, Reads, _}, none) when Reads =:= finish; Reads =:= construct ->
+allowed(State, {call, _, finish, _}, none) ->
     holding(State) =:= [];
 allowed(#{queue := Queue} = State, {call, _, queued, []}, {queued, Ids}) ->
     Waiting = [Id || {Id, _} <- Queue],

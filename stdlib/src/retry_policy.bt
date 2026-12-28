@@ -173,6 +173,11 @@ typed Value subclass: RetryPolicy
 
   /// True when `anError`'s class name appears in `nonRetryableErrors`.
   ///
+  /// Only the class itself counts, not its superclasses. The exception is
+  /// `ConcurrencyError`: its errors also go by the name they had before that class
+  /// existed (BT-7308), `"RuntimeError"` for a dead actor or an unreachable node and
+  /// `"Error"` for the rest, so an older list doesn't start to retry them.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// rp := RetryPolicy new: #{#nonRetryableErrors => #("Error")}
@@ -180,7 +185,14 @@ typed Value subclass: RetryPolicy
   /// ```
   isNonRetryable: anError :: Exception -> Boolean =>
     errClassName := anError class name asString
-    self.nonRetryableErrors anySatisfy: [:name | name == errClassName]
+    self.nonRetryableErrors anySatisfy: [:name |
+      name == errClassName
+        or: [errClassName == "ConcurrencyError" and: [name == (self formerNameFor: anError kind)]]
+    ]
+
+  /// The class of a `ConcurrencyError` of `kind` before that class existed.
+  internal formerNameFor: kind :: Symbol -> String =>
+    (kind =:= #actor_dead or: [kind =:= #node_down]) ifTrue: ["RuntimeError"] ifFalse: ["Error"]
 
   // ===== Executor =====
 

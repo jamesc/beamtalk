@@ -9,9 +9,8 @@
 Test helper module for direct-construction tests.
 
 Provides `new/0`, `new/1` and a two-slot keyword constructor, each answering
-the builder process's pid (plus its arguments), so the tests can tell a
-caller-side build (`self()` is the test process) from one in the class's
-constructor owner (`self()` is the owner) — the same trick
+the builder process's pid (plus its arguments), so the tests can check that
+the caller builds — the same trick
 `beamtalk_class_dispatch_test_helper:class_testSelf/1` uses for direct calls.
 
 Deliberately NOT extending that helper: it must keep having no `new/0` /

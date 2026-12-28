@@ -256,6 +256,32 @@ Actor subclass: Counter
 - **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
 - **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
 
+### When the Other Actor Is Gone (`ConcurrencyError`)
+
+A send to an actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Catch it around a send when the other actor may be gone:
+
+```beamtalk
+gone := Counter spawn
+gone stop
+[gone getValue] on: ConcurrencyError do: [:_ | 0]
+// => 0
+```
+
+**Don't write `on: Error do:` for this.** It also catches a misspelt message (`does_not_understand`) and every error of the receiver, and hides them. `ConcurrencyError` lets both through.
+
+| `e kind` | What happened |
+|---|---|
+| `actor_dead` | the actor has stopped or crashed |
+| `no_such_process` | no process has the name that the actor was looked up by |
+| `name_not_registered` | `named:` found nothing under that name |
+| `node_down` | the other node can't be reached; the actor may still run |
+| `timeout` | an actor, a supervisor (`stopWithin:`) or another node didn't answer in time; the work may still be done |
+
+- **Any other `timeout` is a plain `Error`**: a program that ran too long (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading or whose `new` takes too long.
+- **Also not included:** `deadlock_detected`, which is a bug in the program, and `stale_handle`, a supervisor that isn't running any more.
+- **Pending calls:** the `Result error:` of a `PendingCall` holds the same exception, and `timeoutError` answers one. Ask `result error isKindOf: ConcurrencyError`.
+- **Other nodes:** the class is the same for a local and a remote actor, and also for an error that a remote actor passes on.
+
 ### Actor Lifecycle Hooks
 
 Actors support two optional lifecycle hooks:
@@ -2881,6 +2907,19 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 - Block parameter annotations (`[:x :: Integer | ...]`) type the parameter and win over any inferred type (BT-4102); an annotation unrelated to the expected parameter type warns. A union, `&` or `\` type goes in parentheses, `[:x :: (Integer | String) | ...]`, because the first `|` ends the block's parameters; without them it is a compile error that shows how to write it (BT-7098). Without an annotation, parameter types are inferred from the enclosing message signature, from a method's declared `-> Block(P, R)` return type (block literal as the tail expression or a top-level `^`), or from an annotated local (`f :: Block(P, R) := [:x | ...]`). Block literals inside `#{...}`/`#(...)` literals get no push-down; annotate their parameters. A method-local or class-level type variable in a method or block parameter annotation (`foo: x :: E`, `[:y :: E | ...]`) resolves through the enclosing method's substitution, which inside the method body is the identity: `E` is a rigid placeholder, the same type a `-> E` return annotation names, so it flows between parameters, block parameters and the return type without warnings. It is never `Dynamic`, never the callee's binding for a same-named variable, and is treated as compatible with any type in mismatch checks (BT-4210).
 - Override and protocol-conformance return types are checked: a subclass method whose return type is incompatible with the parent's declared return type now warns, and a `uses:` provision whose return type is incompatible with the protocol's declaration now warns (BT-4175). Parameter types were already checked. An override's parameter may be wider than the parent's and its return type narrower, never the other way round. A class and a protocol compare by conformance: a parent's `Circle` parameter may become `Drawable` when `Circle` conforms, and a parent's `-> Drawable` may become `-> Circle`.
 - `Self` in return position resolves to the static receiver class. Using `Self` as a parameter type is an error (unsound with subclassing).
+
+### Names a Variable Cannot Have
+
+`nil`, `true`, `false`, `self` and `super` have a fixed meaning. As the name of a local variable, a method or block parameter, or a variable in a pattern, they are a compile error (BT-7322); only `nil` may stand in a `match:` arm, where it tests for `nil`. A variable named `nil`, `true`, `false` or `super` could never be read back. One named `self` could, but only in part: `self name` would go to the variable, while `self.name` would still read a field of the method's receiver.
+
+```beamtalk
+nil := 5
+// => ERROR: `nil` cannot be the name of a local variable
+[:true | true] value: 5
+// => ERROR: `true` cannot be the name of a block parameter
+```
+
+A block parameter may be `self`: a method given to a [`ClassBuilder`](#programmatic-class-creation-classbuilder-adr-0038--adr-0084) as a block takes its receiver that way (`[:self | self name]`). In any other block, use another name, because of that same split. A field may have any of the five names, because it is always read through its receiver (`self.nil`).
 
 ### Local Variable Type Annotations
 
@@ -9893,6 +9932,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 |-------|-------------|
 | **Result** | Typed success/error for expected failures ([ADR 0060](ADR/0060-result-type-hybrid-error-handling.md)) |
 | **Error**, **RuntimeError**, **TypeError** | Error hierarchy |
+| **ConcurrencyError** | The actor is gone or didn't answer; a `RuntimeError` |
 | **BEAMError**, **ExitError**, **ThrowError** | BEAM exception wrappers |
 | **Exception** | Base exception type |
 
@@ -11218,6 +11258,20 @@ TestCase subclass: DatabaseTest
 - An error in `tearDown` or `tearDownOnce` does not change a test's result. It is logged as a warning (`beamtalk test --show-logs`).
 - If `setUpOnce` raises an error, all tests in the class fail with a clear message.
 - Per-test `setUp`/`tearDown` still run for each test, providing both shared and per-test state.
+
+#### Waiting for a Condition — waitUntil:
+
+`self waitUntil: [condition]` runs the block every few milliseconds until it answers `true`, for up to 20 seconds; `self waitUntil: [condition] timeout: limit` takes the limit in milliseconds or as a `Duration`. When the limit is reached the test fails, saying how long it waited. An error raised by the block fails the test at once, as itself. Where there is a reply or an exit to wait for, wait for that instead: call the actor, or monitor it.
+
+```beamtalk
+TestCase subclass: WaitingTest
+
+  testTimerFires =>
+    fired := AtomicCounter new: #waitingTestFired
+    Timer after: 10 do: [fired increment]
+    self waitUntil: [fired value =:= 1]
+    fired delete
+```
 
 #### Property Tests — Generated Cases
 

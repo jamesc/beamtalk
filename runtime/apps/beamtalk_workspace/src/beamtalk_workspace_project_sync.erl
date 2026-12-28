@@ -1253,9 +1253,20 @@ compile_first(Plan, _Refers, _LiveSources, _Batch) when length(Plan) < 2 ->
     {#{}, none};
 compile_first(Plan, Refers, LiveSources, Batch) ->
     %% In an edit, so that all that started before are over.
-    Edits = beamtalk_repl_loader_support:run_edit(
-        [], fun beamtalk_workspace_edit_executor:edits/0, fun(_Refusal) -> none end
-    ),
+    case
+        beamtalk_repl_loader_support:run_edit(
+            [], fun beamtalk_workspace_edit_executor:edits/0, fun(_Refusal) -> none end
+        )
+    of
+        %% Nobody counts the edits, so no result could be used.
+        none -> {#{}, none};
+        Edits -> {compile_files_first(Plan, Refers, LiveSources, Batch), Edits}
+    end.
+
+-spec compile_files_first(
+    [load_step()], #{binary() => [binary()]}, #{string() => string()}, project_batch()
+) -> #{string() => beamtalk_workspace_compile_first:compiled()}.
+compile_files_first(Plan, Refers, LiveSources, Batch) ->
     Compile = fun(Path, FileBatch, Pool) ->
         Ask = fun() -> ask_for_file(Path, LiveSources, FileBatch#{batch_ahead => true}) end,
         {Result, Pool1} = beamtalk_workspace_compile_first:compile(Path, Ask, Pool),
@@ -1268,7 +1279,7 @@ compile_first(Plan, Refers, LiveSources, Batch) ->
         length(Plan), erlang:system_info(schedulers_online)
     ),
     {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0),
-    {beamtalk_workspace_compile_first:finish(Pool), Edits}.
+    beamtalk_workspace_compile_first:finish(Pool).
 
 -spec ask_for_file(string(), #{string() => string()}, map()) ->
     {ok, binary(), map(), term()} | {error, term()}.
@@ -1390,14 +1401,21 @@ load_unedited(SessionPid, Path, Sources, Batch) ->
                             "`Workspace changes` lists the edits that are not in the file"
                         >>}
                 end,
-            Warning = iolist_to_binary([
-                lists:join(" and ", [
-                    name_of(D)
-                 || {{D, Before}, {D, After}} <- lists:zip(Tracked, Now), Before =/= After
-                ]),
-                <<" was changed in the workspace while this sync ran. ">>,
-                Outcome
-            ]),
+            New = [
+                iolist_to_binary([
+                    name_of(D),
+                    case After =:= undefined orelse After =:= [] of
+                        true ->
+                            <<
+                                " was removed from the workspace while this sync ran. "
+                                "Its file was loaded all the same, with what it defines"
+                            >>;
+                        false ->
+                            [<<" was changed in the workspace while this sync ran. ">>, Outcome]
+                    end
+                ])
+             || {{D, Before}, {D, After}} <- lists:zip(Tracked, Now), Before =/= After
+            ],
             {Result, Warnings} = load_unedited(
                 SessionPid,
                 Path,
@@ -1405,7 +1423,7 @@ load_unedited(SessionPid, Path, Sources, Batch) ->
                 Batch
             ),
             case Result of
-                {ok, _} -> {Result, lists:usort([Warning | Warnings])};
+                {ok, _} -> {Result, lists:usort(New ++ Warnings)};
                 %% The edited version is still the loaded one.
                 {error, _} -> {Result, Warnings}
             end;

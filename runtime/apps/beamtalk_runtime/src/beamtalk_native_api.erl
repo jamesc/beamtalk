@@ -35,13 +35,10 @@ Selectors are atoms spelled as in Beamtalk: `size`, `'at:'`,
 A class-side send runs **in the caller**: the native code's own process, with
 no hop to another process and no timeout (ADR 0153).
 
-A constructor (`new`, `new:`, `startLink`, `startLink:`) that is not proven to
-run in the caller runs in the class's constructor owner (ADR 0167 §4), and the
-caller waits for it. With `send/3` that wait is bounded by 7 s for `new` and
-`new:`, and by 60 s for `startLink` and `startLink:`. Pass another bound with
-`send/4`; running out of it raises a structured `timeout` error. An actor
-instance likewise answers in its own process, and `send/4`'s timeout bounds that
-wait too.
+That holds for the constructors too (`new`, `new:`, `startLink`,
+`startLink:`; ADR 0167 §4): an ETS table, a port or a link that one creates belongs
+to the native code's process and ends with it. An actor instance answers in its
+own process, and `send/4`'s timeout bounds that wait.
 
 ## Values crossing the boundary
 
@@ -99,11 +96,11 @@ send(Receiver, Selector, Args) when is_atom(Selector), is_list(Args) ->
 -doc """
 `send/3` with a bound on the wait for another process.
 
-`Timeout` (milliseconds or `infinity`) bounds the wait for an actor's answer,
-and for a constructor that runs in its class's constructor owner. Any other
-class method runs in the caller, as does a send to a value: there is nothing to
-wait for, so `Timeout` does not limit them. Running out of `Timeout` raises a
-structured `timeout` error. Delegates to `beamtalk_message_dispatch:send/4`.
+`Timeout` (milliseconds or `infinity`) bounds the wait for an actor's answer, for the
+start of an actor (`spawn` and its relatives), for a `TestCase` run and for a class that
+is still loading. Any other class method, a constructor included, runs in the caller, as
+does a send to a value: `Timeout` does not limit how long those run. Running out of
+`Timeout` raises a structured error. Delegates to `beamtalk_message_dispatch:send/4`.
 """.
 -spec send(object(), atom(), list(), timeout()) -> term().
 send(Receiver, Selector, Args, Timeout) when is_atom(Selector), is_list(Args) ->

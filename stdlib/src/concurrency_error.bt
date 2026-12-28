@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// ConcurrencyError — The actor is gone or didn't answer.
+///
+/// Catch it around a send when the other actor may be gone. Unlike
+/// `on: Error do:`, it lets a misspelt message (`does_not_understand`) and the
+/// receiver's own errors through, so it hides no bug. `e kind` says what
+/// happened:
+///
+/// - `actor_dead`: the actor has stopped or crashed.
+/// - `no_such_process`: no process has the name that the actor was looked up by.
+/// - `name_not_registered`: `named:` found nothing under that name.
+/// - `node_down`: the other node can't be reached. The actor may still run.
+/// - `timeout`: an actor, a supervisor (`stopWithin:`) or another node didn't
+///   answer in time. The work may still be done.
+///
+/// It doesn't catch:
+///
+/// - any other `timeout`, which is a plain `Error`: a program that ran too long
+///   (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading
+///   or whose `new` takes too long.
+/// - `deadlock_detected`: two actors that wait for each other are a bug.
+/// - `stale_handle`: a supervisor that isn't running any more.
+/// - what a call into Erlang raises by itself, such as an `ExitError`.
+///
+/// A `Result error:` holds the same exception, so
+/// `result error isKindOf: ConcurrencyError` asks the same question about the
+/// answer of a `PendingCall`.
+///
+/// ## Examples
+/// ```beamtalk
+/// gone := Counter spawn
+/// gone stop
+/// [gone increment] on: ConcurrencyError do: [:e | e kind]     // => #actor_dead
+/// [Counter spawn incremet] on: ConcurrencyError do: [:_ | 0]  // => ERROR: does not understand 'incremet'
+/// ```
+RuntimeError subclass: ConcurrencyError

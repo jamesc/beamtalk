@@ -385,13 +385,12 @@ on_node_down_error(Name) ->
 
 -spec on_timeout_error(node()) -> #beamtalk_error{}.
 on_timeout_error(Name) ->
-    Error0 = beamtalk_error:new(
-        timeout,
+    beamtalk_error:timeout(
         'ProcessNavigation',
         'on:',
-        <<"Remote supervision-tree snapshot did not complete within the timeout">>
-    ),
-    beamtalk_error:with_details(Error0, #{node => Name}).
+        <<"Remote supervision-tree snapshot did not complete within the timeout">>,
+        #{node => Name}
+    ).
 
 -spec on_error(node(), term()) -> #beamtalk_error{}.
 on_error(Name, Reason) ->
@@ -615,7 +614,6 @@ infra_deny_list() ->
             beamtalk_stdlib,
             beamtalk_trace_store,
             beamtalk_reactive_subprocess_sup,
-            beamtalk_constructor_owner_sup,
             %% Workspace plumbing: the workspace supervisor itself, the
             %% ChangeLog, the compiler server/port, the REPL compiler.
             beamtalk_workspace_sup,

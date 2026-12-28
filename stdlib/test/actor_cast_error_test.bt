@@ -66,9 +66,9 @@ TestCase subclass: ActorCastErrorTest
     actor :: FailingCastActor := (sup which: FailingCastActor) unwrap
     actor bump
     actor explode!
-    Wait until: [actor isAlive not]
+    self waitUntil: [actor isAlive not]
     self deny: actor isAlive
-    Wait until: [
+    self waitUntil: [
       restarted := (sup which: FailingCastActor) unwrap
       (restarted isNil or: [restarted =:= actor]) not
     ]

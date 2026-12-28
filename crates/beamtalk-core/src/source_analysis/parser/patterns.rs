@@ -13,16 +13,9 @@ use crate::ast::{
     Expression, Identifier, Literal, LiteralCommentSlots, MapPatternDefault, MapPatternKey,
     MapPatternPair, Pattern,
 };
-use crate::source_analysis::{Span, Token, TokenKind};
+use crate::source_analysis::{Span, Token, TokenKind, is_value_word};
 
 use super::{Diagnostic, Parser};
-
-/// Whether `name` is `nil`, `true` or `false`. The lexer answers a plain
-/// identifier for them, but a pattern that bound one as a variable would match
-/// any value (BT-2883, BT-7319).
-pub(super) fn is_value_word(name: &str) -> bool {
-    matches!(name, "nil" | "true" | "false")
-}
 
 /// Where a pattern stands. The diagnostics differ, because `x :: True` tests
 /// the value in an arm but is a trusted annotation in a `:=` (BT-5284).

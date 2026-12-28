@@ -437,9 +437,7 @@ class_send_test_() ->
         {"class_send unknown selector raises does_not_understand", fun test_class_send_dnu/0},
         {"class_send successful user-defined class method", fun test_class_send_user_method/0},
         {"class_send re-raises a connected Program exit: as a throw",
-            fun test_class_send_script_exit_propagates/0},
-        {"a class method runs under its caller's group leader",
-            fun test_class_send_keeps_callers_group_leader/0}
+            fun test_class_send_script_exit_propagates/0}
     ]}.
 
 %% class_send(undefined, ...) raises class_not_found immediately.
@@ -545,44 +543,6 @@ test_class_send_script_exit_propagates() ->
             {beamtalk_script_exit, 7},
             beamtalk_class_dispatch:class_send(Class, testScriptExit, [])
         )
-    end).
-
-%%% ----------------------------------------------------------------------------
-%%% The entry group leader.
-%%%
-%%% A class method runs under its caller's group leader. A constructor owner keeps the one
-%%% it was started with, and adopts the caller's `beamtalk_entry_group_leader` for a call
-%%% (`beamtalk_class_session_tests`, `beamtalk_constructor_owner_tests`).
-%%% ----------------------------------------------------------------------------
-
-%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key, to show that a send to a class method leaves the caller's group leader alone.
-test_class_send_keeps_callers_group_leader() ->
-    Sink = spawn_sink(),
-    Class = beamtalk_test_class:start('BT2963CallerGlTest', #{
-        superclass => none,
-        module => beamtalk_class_dispatch_test_helper,
-        class_methods => #{testGroupLeader => <<>>}
-    }),
-    beamtalk_test_class:with_class(Class, fun() ->
-        put(beamtalk_entry_group_leader, Sink),
-        try
-            ?assertEqual(
-                {group_leader(), Sink},
-                beamtalk_class_dispatch:class_send(Class, testGroupLeader, [])
-            )
-        after
-            erase(beamtalk_entry_group_leader),
-            Sink ! stop
-        end
-    end).
-
-%% A live process to stand in for the IO-capture sink. Idles until told to stop.
-spawn_sink() ->
-    spawn(fun Loop() ->
-        receive
-            stop -> ok;
-            _ -> Loop()
-        end
     end).
 
 %%% ============================================================================

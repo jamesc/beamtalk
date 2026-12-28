@@ -421,8 +421,7 @@ misleading for those.
 """.
 -spec remote_timeout_error_record(atom(), atom(), boolean()) -> #beamtalk_error{}.
 remote_timeout_error_record(ClassName, Selector, false) ->
-    beamtalk_error:new(
-        timeout,
+    beamtalk_error:timeout(
         ClassName,
         Selector,
         <<
@@ -432,8 +431,7 @@ remote_timeout_error_record(ClassName, Selector, false) ->
         >>
     );
 remote_timeout_error_record(ClassName, Selector, true) ->
-    beamtalk_error:new(
-        timeout,
+    beamtalk_error:timeout(
         ClassName,
         Selector,
         <<"Remote operation did not complete within the timeout; safe to retry">>

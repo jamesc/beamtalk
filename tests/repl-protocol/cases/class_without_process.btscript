@@ -3,8 +3,7 @@
 
 // E2E for ADR 0167 (BT-6715): a class has no process. A class reference is the
 // class's name, so one held across inputs works after a reload; what a
-// constructor creates lives with the class's constructor owner, not with the
-// input that ran it.
+// constructor creates belongs to the process of the input that ran it.
 //
 // Needs the REPL: each input may run in a process of its own, and a variable
 // holds the class from one input to the next. The rules inside one program are
@@ -52,7 +51,7 @@ heldHash == CwpHeld hash
 // => true
 
 // ===========================================================================
-// AN OWNER-PATH CONSTRUCTOR'S TABLE OUTLIVES THE INPUT THAT CREATED IT
+// AN `Ets` TABLE THAT A CONSTRUCTOR MAKES AT THE PROMPT IS THE SESSION'S
 // ===========================================================================
 
 Object subclass: CwpTable
@@ -71,11 +70,12 @@ table at: #a
 (Ets named: #cwpTable) at: #a
 // => 1
 
-// The table belongs to the owner, not to the process of this input.
+// The process of the input that made it is gone, and the session is the heir of a
+// table made with `Ets` at the prompt (ADR 0081).
 ((Erlang ets) info: #cwpTable item: #owner) == (Erlang erlang) self
 // => false
 
-// A reload keeps the owner and its table.
+// A reload of the class does not touch the table.
 Object subclass: CwpTable
   class new: aName => (Ets new: aName type: #set) size
 // => "CwpTable"
@@ -86,27 +86,20 @@ CwpTable new: #cwpTable2
 (Ets named: #cwpTable) size
 // => 1
 
-// The session is the heir of a table made with `Ets` at the prompt (ADR 0081), so
-// it keeps the table when the class goes.
+// Nor does its removal.
 CwpTable removeFromSystem
 // => _
 
 (Ets named: #cwpTable) at: #a
 // => 1
 
-// Removing the class takes a table with it that has no heir.
+// A table without an heir ends with the input that made it.
 Object subclass: CwpRawTable
   class new: aName => (Erlang ets) new: aName options: #(#named_table, #public)
 // => "CwpRawTable"
 
 CwpRawTable new: #cwpRawTable
 // => #cwpRawTable
-
-(Erlang ets) info: #cwpRawTable item: #size
-// => 0
-
-CwpRawTable removeFromSystem
-// => _
 
 (Erlang ets) info: #cwpRawTable item: #size
 // => #undefined

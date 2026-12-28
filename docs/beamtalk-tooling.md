@@ -509,7 +509,7 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 
 An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. It also refuses a stdlib module that changes a method compiled code runs in place (`restart_required`, see [language features](beamtalk-language-features.md#passing-blocks-through-class-methods)). The refusal changes nothing: the class keeps its code, and its actors keep running.
 
-Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.10.
+Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.11.
 
 ## REPL
 
@@ -1533,6 +1533,7 @@ Each test method gets a fresh instance with `setUp` → test → `tearDown` life
 | `assert:equals:` | Assert two values are equal | `self assert: result equals: 42` |
 | `deny:` | Assert condition is false | `self deny: list isEmpty` |
 | `should:raise:` | Assert block raises error | `self should: [1 / 0] raise: #badarith` |
+| `waitUntil:`, `waitUntil:timeout:` | Wait until block answers `true` | `self waitUntil: [store isLoaded] timeout: 500` |
 | `fail:` | Unconditional failure | `self fail: "not implemented"` |
 
 ### Running Tests

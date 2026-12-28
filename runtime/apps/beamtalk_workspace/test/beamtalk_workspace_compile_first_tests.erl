@@ -30,6 +30,7 @@ sync_test_() ->
         fun an_edit_of_a_class_whose_file_changed_between_loads/1,
         fun an_edit_of_a_class_whose_file_changed_in_a_session/1,
         fun an_edit_of_a_class_whose_file_did_not_change/1,
+        fun a_removal_of_a_class_whose_file_did_not_change/1,
         fun an_edit_of_a_class_whose_file_does_not_compile/1,
         fun a_class_in_two_files_is_no_edit/1,
         fun an_edit_of_a_protocol/1,
@@ -252,6 +253,16 @@ an_edit_of_a_class_whose_file_did_not_change(Ctx) ->
     ?assertEqual(77, eval(Ctx, "Gone new mine")),
     ?assertEqual(2, eval(Ctx, "Gone new size")),
     ?assertMatch([_], beamtalk_workspace_changelog:active_entries()).
+
+a_removal_of_a_class_whose_file_did_not_change(Ctx) ->
+    ?assertEqual([], sync(Ctx, with_protocol("1"))),
+    Remove = fun() -> eval(Ctx, "Gone removeFromSystem") end,
+    {{[], Warnings}, _} = compared(#{compiled => Remove}, fun() ->
+        sync_with_warnings(Ctx, with_protocol("2"))
+    end),
+    [Warning] = [W || W <- Warnings, contains(W, "while this sync ran")],
+    ?assert(contains(Warning, "was removed from the workspace")),
+    ?assertEqual(2, eval(Ctx, "Gone new size")).
 
 %% Nothing replaced the edit, so there is nothing to say about it.
 an_edit_of_a_class_whose_file_does_not_compile(Ctx) ->

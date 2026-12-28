@@ -102,8 +102,8 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --uninstall
 On Linux and macOS, run the installer again. It replaces the previous install. On
 Windows, or if you unpack a release archive yourself, delete the old Beamtalk folder
 and then extract the new archive ([Windows](#windows)). Your projects and workspaces
-are not in that folder and stay as they are. To move a project from 0.10, follow
-[Upgrading from 0.10 to 0.11](beamtalk-upgrading.md).
+are not in that folder and stay as they are. To move a project from 0.11, follow
+[Upgrading from 0.11 to 0.12](beamtalk-upgrading.md).
 
 Save and stop your running workspaces first. A running workspace loads parts of
 Beamtalk only when it first needs them, so replacing the install under it breaks

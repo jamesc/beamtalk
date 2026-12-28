@@ -1252,8 +1252,7 @@ kill_and_wait(ActorPid) ->
     after 5000 ->
         erlang:demonitor(Ref, [flush]),
         {error,
-            beamtalk_error:new(
-                timeout,
+            beamtalk_error:timeout(
                 unknown,
                 kill,
                 <<"Actor kill timed out: did not receive DOWN within 5000ms">>

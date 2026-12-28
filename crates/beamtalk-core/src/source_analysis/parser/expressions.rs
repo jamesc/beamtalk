@@ -21,7 +21,7 @@ use crate::ast::{
     GapComments, GapSlot, Identifier, KeywordPart, Literal, MapPair, MapPatternKey, MapPatternPair,
     MatchArm, MessageSelector, Pattern, StringSegment,
 };
-use crate::source_analysis::{Span, Token, TokenKind};
+use crate::source_analysis::{Span, Token, TokenKind, fixed_word_error};
 use ecow::EcoString;
 
 use super::patterns::PatternPosition;
@@ -219,10 +219,14 @@ impl Parser {
             }
             // Non-identifier with `::` — consume the annotation to avoid token desync
             let span = self.current_token().span();
-            self.diagnostics.push(Diagnostic::error(
-                "Type annotations on destructuring assignments are not yet supported",
-                span,
-            ));
+            if expr.is_super() {
+                self.report_invalid_assignment_target(&expr);
+            } else {
+                self.diagnostics.push(Diagnostic::error(
+                    "Type annotations on destructuring assignments are not yet supported",
+                    span,
+                ));
+            }
             self.advance(); // consume `::`
             let _ = self.parse_type_annotation();
             if self.match_token(&TokenKind::Assign) {
@@ -425,6 +429,21 @@ impl Parser {
         }
     }
 
+    /// Reports an assignment to something that is neither a variable nor a
+    /// field. `super` gets the message of the other fixed words (BT-7322).
+    fn report_invalid_assignment_target(&mut self, target: &Expression) {
+        let span = target.span();
+        let super_error = matches!(target, Expression::Super(_))
+            .then(|| fixed_word_error("super", "local variable", span))
+            .flatten();
+        self.diagnostics.push(super_error.unwrap_or_else(|| {
+            Diagnostic::error(
+                "Assignment target must be an identifier or field access",
+                span,
+            )
+        }));
+    }
+
     /// Parses a simple assignment (`identifier := value` or `field.access := value`).
     fn parse_simple_assignment(&mut self, expr: Expression) -> Expression {
         // Validate assignment target
@@ -433,10 +452,7 @@ impl Parser {
             Expression::Identifier(_) | Expression::FieldAccess { .. }
         ) {
             let span = expr.span();
-            self.diagnostics.push(Diagnostic::error(
-                "Assignment target must be an identifier or field access",
-                span,
-            ));
+            self.report_invalid_assignment_target(&expr);
             return Expression::Error {
                 message: "Invalid assignment target".into(),
                 span,
@@ -2111,10 +2127,7 @@ impl Parser {
                     }
                 } else {
                     let span = expr.span();
-                    self.diagnostics.push(Diagnostic::error(
-                        "Assignment target must be an identifier or field access",
-                        span,
-                    ));
+                    self.report_invalid_assignment_target(&expr);
                     Expression::Error {
                         message: "Invalid assignment target".into(),
                         span,

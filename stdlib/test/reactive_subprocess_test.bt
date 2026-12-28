@@ -123,7 +123,7 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess open: self catExe args: self catArgs notify: delegate) unwrap
     proc writeLine: "hello"
     // Wait for cat to echo back (BT-4205: a 500 ms ceiling flaked under load ~30).
-    Wait until: [(delegate stdoutLines includes: "hello")]
+    self waitUntil: [(delegate stdoutLines includes: "hello")]
     self assert: (delegate stdoutLines includes: "hello")
     proc close
     self assert: delegate stop equals: #ok
@@ -199,7 +199,7 @@ TestCase subclass: ReactiveSubprocessTest
     self assert: delegate stop equals: #ok
 
   // Helper: wait for the delegate's exit notification.
-  waitForExit: delegate from: _proc => Wait until: [delegate exitReceived]
+  waitForExit: delegate from: _proc => self waitUntil: [delegate exitReceived]
 
   // BT-6730: cleanEnv: is the child's whole environment.
   testCleanEnvIsTheWholeEnvironment =>

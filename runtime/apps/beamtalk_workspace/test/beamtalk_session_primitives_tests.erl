@@ -139,8 +139,6 @@ session_primitives_test_() ->
         fun dead_session_raises_session_not_found/0,
         fun session_id_type_error/0,
         fun class_current_sees_caller_session_context/0,
-        fun class_current_mirrored_context_no_leak/0,
-        fun class_current_malformed_context_degrades/0,
         fun live_sessions_no_supervisor_returns_empty/0
     ]}.
 
@@ -506,8 +504,7 @@ remove_key_workspace_unknown_binary_key_returns_nil_test() ->
 
 %%====================================================================
 %% A class method sees its caller's session context (ADR 0081): `Session current` is a
-%% class method that runs in the caller, and a constructor owner mirrors the context of
-%% the caller it runs for (`beamtalk_class_session:with_caller/3`).
+%% class method, and runs in the caller.
 %%====================================================================
 
 class_current_sees_caller_session_context() ->
@@ -523,27 +520,6 @@ class_current_sees_caller_session_context() ->
     NilSession = dispatch_class_method_no_context('Session', current, []),
     ?assertEqual(nil, NilSession),
     beamtalk_repl_shell:stop(Pid).
-
-%% A mirrored context answers for its session, and does not leak to a later send of the
-%% same process.
-class_current_mirrored_context_no_leak() ->
-    Pid = start_session(<<"prim-explicit-ctx">>),
-    ok = beamtalk_test_wait:class('Session', 1000),
-    Session = current_with_context({Pid, <<"prim-explicit-ctx">>}),
-    ?assertMatch(#{'$beamtalk_class' := 'Session'}, Session),
-    ?assertEqual(<<"prim-explicit-ctx">>, maps:get(id, Session)),
-    ?assertEqual(nil, current_with_context({undefined, undefined})),
-    beamtalk_repl_shell:stop(Pid).
-
-%% A context that is no context counts as none.
-class_current_malformed_context_degrades() ->
-    ok = beamtalk_test_wait:class('Session', 1000),
-    ?assertEqual(nil, current_with_context(not_a_pair)).
-
-current_with_context(Context) ->
-    beamtalk_class_session:with_caller(self(), Context, fun() ->
-        beamtalk_object_class:class_send('Session', current, [])
-    end).
 
 %%====================================================================
 %% Key type and edge-case paths

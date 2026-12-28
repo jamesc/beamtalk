@@ -361,15 +361,13 @@ spawn_named_scoped(Scope, Link, Name, Module, Args) ->
                     %% BT-5192: `global` did not register the name in time
                     %% (another node held its lock); the actor was stopped.
                     {error,
-                        beamtalk_error:with_details(
-                            beamtalk_error:timeout(
-                                'Actor',
-                                spawnAs,
-                                <<
-                                    "The global name registry did not answer in time "
-                                    "(another node may hold its lock); the actor was not started"
-                                >>
-                            ),
+                        beamtalk_error:timeout(
+                            'Actor',
+                            spawnAs,
+                            <<
+                                "The global name registry did not answer in time "
+                                "(another node may hold its lock); the actor was not started"
+                            >>,
                             #{name => Name}
                         )};
                 {error, _} = Failed ->

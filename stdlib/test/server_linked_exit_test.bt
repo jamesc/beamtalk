@@ -13,7 +13,7 @@ TestCase subclass: ServerLinkedExitTest
   testAbnormalLinkedExitFiresHookAndServerSurvives =>
     server := Bt4052HookServer spawn
     server linkExiting: #boom
-    Wait until: [server hookCount /= 0]
+    self waitUntil: [server hookCount /= 0]
     self assert: server hookCount equals: 1
     self assert: server lastReason equals: #boom
     self assert: server lastPid isNil equals: false
@@ -23,7 +23,7 @@ TestCase subclass: ServerLinkedExitTest
   testNormalLinkedExitFiresHookWithNormal =>
     server := Bt4052HookServer spawn
     server linkNormal
-    Wait until: [server hookCount /= 0]
+    self waitUntil: [server hookCount /= 0]
     self assert: server hookCount equals: 1
     self assert: server lastReason equals: #normal
     self assert: server isAlive
@@ -32,7 +32,7 @@ TestCase subclass: ServerLinkedExitTest
   testLinkedExitIsNotDeliveredToHandleInfo =>
     server := Bt4052HookServer spawn
     server linkExiting: #boom
-    Wait until: [server hookCount /= 0]
+    self waitUntil: [server hookCount /= 0]
     self assert: server infoCount equals: 0
     server stop
 
@@ -42,7 +42,7 @@ TestCase subclass: ServerLinkedExitTest
     server onExit: [:reason | table at: #exitReason put: reason]
     Erlang erlang unlink: server pid
     server linkExiting: #boom
-    Wait until: [(table at: #exitReason) notNil]
+    self waitUntil: [(table at: #exitReason) notNil]
     self assert: (table at: #exitReason) equals: #boom
     self deny: server isAlive
     table delete
@@ -61,7 +61,7 @@ TestCase subclass: ServerLinkedExitTest
     server onExit: [:reason | table at: #exitReason put: reason]
     Erlang erlang unlink: server pid
     server linkExiting: #boom
-    Wait until: [(table at: #exitReason) notNil]
+    self waitUntil: [(table at: #exitReason) notNil]
     self deny: server isAlive
     self assert: ((table at: #exitReason) at: 1) message equals: "deliberate hook error"
     table delete
@@ -73,7 +73,7 @@ TestCase subclass: ServerLinkedExitTest
     self assert: child isAlive
     result := sup terminate: Bt4052TerminatingServer
     self assert: result isOk equals: true
-    Wait until: [(table at: #called) notNil]
+    self waitUntil: [(table at: #called) notNil]
     self assert: (table at: #called) equals: true
     sup stop
     table delete

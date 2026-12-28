@@ -20,8 +20,7 @@ inherits the group leader of the process that spawns it, however it is spawned
 (`Parallel`, `fork`, `erlang:spawn`, `gen_server:start`), so the processes with
 this group leader are exactly the ones the case started, directly or through one
 of its own. A process that was already running keeps its group leader, and so
-does what it starts, except while it runs on the case's behalf under the
-caller's group leader (a constructor in the class's constructor owner).
+does what it starts.
 
 The mark forwards I/O requests to the group leader it replaces. It is released
 by `release/1`, or by itself when the process that made it dies (a test killed

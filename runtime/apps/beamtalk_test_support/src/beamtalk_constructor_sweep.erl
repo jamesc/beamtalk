@@ -34,9 +34,7 @@ Used by `beamtalk_constructor_sweep_tests` for the stdlib and by `just test-exam
     {left, [{link | monitor | table, term()}]}
     %% It takes an argument that `arguments/2` does not know.
     | no_arguments
-    | {raised, term()}
-    %% It ran in the constructor owner although it is published as running in the caller.
-    | not_in_caller.
+    | {raised, term()}.
 -type failure() :: {constructor(), problem()}.
 
 -doc """
@@ -102,7 +100,6 @@ run({Class, Selector}) ->
 
 -spec run_in_fresh_process(atom(), atom(), list()) -> ok | problem().
 run_in_fresh_process(Class, Selector, Args) ->
-    CallsBefore = owner_calls(Class),
     Sweep = self(),
     {Pid, Ref} = spawn_monitor(fun() ->
         Sweep ! {self(), construct(Class, Selector, Args)}
@@ -110,11 +107,7 @@ run_in_fresh_process(Class, Selector, Args) ->
     receive
         {Pid, Outcome} ->
             true = erlang:demonitor(Ref, [flush]),
-            case {Outcome, owner_calls(Class)} of
-                {ok, CallsBefore} -> ok;
-                {ok, _} -> not_in_caller;
-                {Problem, _} -> Problem
-            end;
+            Outcome;
         {'DOWN', Ref, process, Pid, Reason} ->
             {raised, Reason}
     end.
@@ -147,16 +140,11 @@ left_here() ->
     Left =
         [{link, Link} || Link <- Links] ++
             [{monitor, Monitored} || {_Type, Monitored} <- Monitors] ++
-            [{table, ets:info(T, name)} || T <- beamtalk_constructor_owner:owned_tables()],
+            [{table, ets:info(T, name)} || T <- beamtalk_constructor_check:owned_tables()],
     case Left of
         [] -> ok;
         _ -> {left, Left}
     end.
-
--spec owner_calls(atom()) -> non_neg_integer().
-owner_calls(Class) ->
-    #{classes := Calls} = beamtalk_constructor_owner:stats(),
-    maps:get(Class, Calls, 0).
 
 -doc """
 Sweep the classes of the built package whose ebin directory is given and stop the node:

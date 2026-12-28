@@ -21,17 +21,15 @@ class method, which runs there (BT-6714); none may run before the module's code 
 
 setup() ->
     beamtalk_test_boot:registry(),
-    StopOwners = beamtalk_test_boot:constructor_owners(),
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}),
     ok = beamtalk_class_shadow_flags:mark_ready(),
     ok = meck:new(beamtalk_class_publish, [passthrough]),
-    {StopOwners, Registrar}.
+    Registrar.
 
-teardown({StopOwners, Registrar}) ->
+teardown(Registrar) ->
     %% Every module a test mocked too.
     _ = meck:unload(),
-    ok = beamtalk_test_boot:stop_server(Registrar),
-    StopOwners().
+    ok = beamtalk_test_boot:stop_server(Registrar).
 
 load_window_start_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -67,7 +65,8 @@ load_window_test_() ->
             fun spawn_module_never_loads/0},
         {"new during a reload does not stall the load", fun new_during_reload/0},
         {"new to a class whose superclass is loading", fun new_with_superclass_loading/0},
-        {"a slow class whose module does not exist is not called loading", fun missing_module/0},
+        {"a class whose module does not exist runs its constructors, each in its caller",
+            fun missing_module/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
             fun reload_adds_override/0}
     ]}.
@@ -351,7 +350,8 @@ new_with_superclass_loading() ->
     unload(Name, Module),
     unload(Base, BaseModule).
 
-%% The class names a module there is no code for. It runs the method, which takes long.
+%% The class names a module there is no code for. A constructor that takes long holds up no
+%% other caller.
 missing_module() ->
     Name = beamtalk_test_unique:atom("BT6804Missing"),
     Module = beamtalk_test_unique:atom("bt6804_missing"),
@@ -361,11 +361,10 @@ missing_module() ->
     }),
     {ok, _} = answer(define(Name, Info#{module => Module})),
     Sender = run(fun() -> beamtalk_object_class:class_send(Name, 'new:', [1]) end),
-    Owner = held(),
-    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Name)),
-    %% Long enough for the search of the code path for the module.
-    ?assertMatch({match, _}, re:run(timeout_message(Name, new, 500), "did not finish")),
-    Owner ! release,
+    {Pid, _} = Sender,
+    ?assertEqual(Pid, held()),
+    ?assertEqual(built, beamtalk_object_class:class_send(Name, new, [])),
+    Pid ! release,
     ?assertEqual({value, ok}, answer(Sender)),
     beamtalk_test_class:stop(Name).
 
@@ -457,10 +456,8 @@ hold(Test) ->
     end.
 
 %% The message of the timeout error a send with a short timeout raises.
-timeout_message(Class, Selector) -> timeout_message(Class, Selector, 10).
-
-timeout_message(Class, Selector, Timeout) ->
-    try beamtalk_object_class:class_send(Class, Selector, [], Timeout) of
+timeout_message(Class, Selector) ->
+    try beamtalk_object_class:class_send(Class, Selector, [], 10) of
         Answer -> erlang:error({answered, Answer})
     catch
         error:Wrapped ->

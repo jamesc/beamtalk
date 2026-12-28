@@ -69,7 +69,15 @@ kind_to_class_cases() ->
         {class_already_exists, 'RuntimeError'},
         {dispatch_error, 'RuntimeError'},
         {callback_failed, 'RuntimeError'},
-        {actor_dead, 'RuntimeError'},
+        {actor_dead, 'ConcurrencyError'},
+        {no_such_process, 'ConcurrencyError'},
+        {name_not_registered, 'ConcurrencyError'},
+        {node_down, 'ConcurrencyError'},
+        %% Not every timeout is about an actor: see concurrency_timeout_test_/0.
+        {timeout, 'Error'},
+        {timeout_error, 'RuntimeError'},
+        {process_not_found, 'RuntimeError'},
+        {deadlock_detected, 'Error'},
         {internal_error, 'RuntimeError'},
         {user_error, 'Error'},
         {signal, 'Error'},
@@ -83,6 +91,45 @@ kind_to_class_test_() ->
             ?_assertEqual(Class, beamtalk_exception_handler:kind_to_class(Kind))
         }
      || {Kind, Class} <- kind_to_class_cases()
+    ].
+
+%% BT-7308: a timeout is a `ConcurrencyError` only when nobody answered.
+concurrency_timeout_test_() ->
+    Class = fun(Error) ->
+        maps:get(?BT_CLASS_TAG_KEY, beamtalk_exception_handler:wrap(Error))
+    end,
+    Hint = <<"hint">>,
+    [
+        {"a program that ran too long is an Error",
+            ?_assertEqual('Error', Class(beamtalk_error:new(timeout, 'OS', 'run:timeout:', Hint)))},
+        {"an actor that did not answer",
+            ?_assertEqual('ConcurrencyError', Class(beamtalk_error:actor_timeout(foo)))},
+        {"details of the site are kept",
+            ?_assertMatch(
+                #beamtalk_error{details = #{node := n}},
+                beamtalk_error:timeout('Node', actors, Hint, #{node => n})
+            )},
+        {"with details",
+            ?_assertEqual(
+                'ConcurrencyError',
+                Class(beamtalk_error:timeout('Node', actors, Hint, #{node => n}))
+            )},
+        {"a supervisor that did not stop in time",
+            ?_assertEqual(
+                'ConcurrencyError',
+                Class(beamtalk_supervisor_errors:stop_timeout_error('Supervisor', 10))
+            )},
+        {"the mark is no part of `details`",
+            ?_assertEqual(
+                #{node => n},
+                beamtalk_exception_handler:dispatch(
+                    details,
+                    [],
+                    beamtalk_exception_handler:wrap(
+                        beamtalk_error:timeout('Node', actors, Hint, #{node => n})
+                    )
+                )
+            )}
     ].
 
 %%% Tests for wrap/1 class hierarchy — pure, no class system needed

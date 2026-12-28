@@ -1345,16 +1345,6 @@ bt3832_hierarchy_docs_of_another_class_test() ->
         Results
     ).
 
-%% BT-4622: the deliberate-stop reasons, shared by terminate/2 and
-%% the reader of a constructor owner's exit.
-is_deliberate_stop_test() ->
-    ?assert(beamtalk_class_registry:is_deliberate_stop(normal)),
-    ?assert(beamtalk_class_registry:is_deliberate_stop(shutdown)),
-    ?assert(beamtalk_class_registry:is_deliberate_stop({shutdown, removed})),
-    ?assertNot(beamtalk_class_registry:is_deliberate_stop(killed)),
-    ?assertNot(beamtalk_class_registry:is_deliberate_stop({function_clause, []})),
-    ?assertNot(beamtalk_class_registry:is_deliberate_stop(noproc)).
-
 %%% ============================================================================
 %%% Removal, rename and redefinition of a class
 %%% ============================================================================
