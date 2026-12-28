@@ -35,6 +35,7 @@ executor_test_() ->
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
         fun a_deadline_removes_the_edit_from_the_queue/1,
         fun a_nested_edit_runs_inline/1,
+        fun every_edit_that_starts_is_counted/1,
         fun a_constructors_edit_starts_while_the_outer_edit_waits/1,
         fun a_constructors_edit_queues_once_the_outer_edit_is_over/1,
         fun a_constructors_edit_is_recovered/1,
@@ -307,6 +308,34 @@ a_nested_edit_runs_inline(_) ->
             {self(), InnerPid}
         end),
         ?assertEqual(Outer, Inner)
+    end.
+
+%% BT-7297: also one of a constructor. One that was refused is none, and neither is one inline.
+every_edit_that_starts_is_counted(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        Edits = fun beamtalk_workspace_edit_executor:edits/0,
+        ?assertEqual({Exec, 0}, Edits()),
+        First = submit_async(Test, blocker(Test, first)),
+        FirstJob = await_started(first),
+        ?assertEqual({Exec, 1}, Edits()),
+        {error, _} = beamtalk_workspace_edit_executor:run(
+            #{keys => ["Foo"], wait => no_wait}, marker(Test, refused)
+        ),
+        Inner = submit_from_constructor(Test, FirstJob, marker(Test, inner)),
+        ?assertEqual({ok, inner}, await_result(Inner)),
+        ?assertEqual({Exec, 2}, Edits()),
+        FirstJob ! release,
+        ?assertEqual({ok, first}, await_result(First)),
+        Expected = beamtalk_workspace_edit_executor:next_edit(Edits()),
+        Nested = fun() ->
+            {ok, Seen} = beamtalk_workspace_edit_executor:run(edit(["Bar"]), Edits),
+            Seen
+        end,
+        ?assertEqual({ok, Expected}, beamtalk_workspace_edit_executor:run(edit(["Foo"]), Nested)),
+        ?assertEqual({Exec, 3}, Edits()),
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
+        ?assertEqual(none, beamtalk_workspace_edit_executor:next_edit(Edits()))
     end.
 
 %% BT-6714: an edit made by a constructor, which runs in the class's constructor owner, while an

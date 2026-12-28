@@ -627,6 +627,8 @@ launcher_project_path() ->
 -type project_batch() :: #{
     project_batch := binary(),
     batch_failed := [binary()],
+    batch_ahead => true,
+    compiled_first => beamtalk_workspace_compile_first:compiled(),
     load_wait := beamtalk_repl_loader_support:load_wait(),
     users_later := true,
     report_warnings := true
@@ -1132,19 +1134,56 @@ load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file
     %% or per fan-out recompile (BT-4394).
-    Batch0 = new_project_batch(Sorted, LiveSources, LoadWait),
+    Batch = new_project_batch([Path || #{path := Path} <- Plan], LiveSources, LoadWait),
     Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
-    {Done, _, Missing} = lists:foldl(
-        fun(#{path := Path, new := New} = Step, {DoneAcc, Batch, MissingAcc}) ->
-            {Loaded, Warnings} =
+    {Compiled, Edits0} = compile_first(Plan, Refers, LiveSources, Batch),
+    Load = fun(Path, FileBatch, Edits) ->
+        Next = beamtalk_workspace_edit_executor:next_edit(Edits),
+        FileBatch1 =
+            case Compiled of
+                #{Path := First} -> FileBatch#{compiled_first => First#{edits => Next}};
+                #{} -> FileBatch
+            end,
+        {Loaded, _} = Result = load_file(SessionPid, Path, LiveSources, FileBatch1),
+        {Result, own_edits(Loaded, Next)}
+    end,
+    {Done, Missing, _} = each_file(Plan, Refers, Batch, Load, Edits0),
+    %% A superclass is loaded before a new class below it, also when it refers to that.
+    TooSoon = [
+        {Class, Root}
+     || #{path := Path, replaces := true} = Step <- Plan,
+        {[_ | _] = Classes, _, _} <- [maps:get(Path, Done)],
+        Root <- missing_for(Step, Refers, Missing),
+        #{name := Class} <- Classes
+    ],
+    StepOf = #{Path => Step || #{path := Path} = Step <- Plan},
+    {Classes, Errors, Warnings} = lists:unzip3([
+        name_too_soon(Step, TooSoon, maps:get(Path, Done))
+     || Path <- Sorted, #{Path := Step} <- [StepOf]
+    ]),
+    {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
+
+%% Go through the files of `Plan` with `Do`, which loads or compiles one with the options of the
+%% batch, and leave out those that need a new class that failed. Answers what became of each file,
+%% and what is missing at the end. `State` goes from one `Do` to the next.
+-spec each_file(
+    [load_step()], #{binary() => [binary()]}, project_batch(), Do, State
+) -> {#{string() => {[map()], [map()], [binary()]}}, missing(), State} when
+    Do :: fun(
+        (string(), project_batch(), State) -> {{{ok, [map()]} | {error, term()}, [binary()]}, State}
+    ).
+each_file(Plan, Refers, Batch0, Do, State0) ->
+    {Done, _, Missing, State} = lists:foldl(
+        fun(#{path := Path, new := New} = Step, {DoneAcc, Batch, MissingAcc, StateAcc}) ->
+            {{Result, Warnings}, State1} =
                 case {Step, missing_for(Step, Refers, MissingAcc)} of
                     {#{replaces := true}, [_ | _] = Needed} ->
-                        {{needs_missing, Needed}, []};
+                        {{{needs_missing, Needed}, []}, StateAcc};
                     _ ->
-                        load_file(SessionPid, Path, LiveSources, Batch)
+                        Do(Path, Batch, StateAcc)
                 end,
             {Classes, Errors, Missing1} =
-                case Loaded of
+                case Result of
                     {ok, Cs} ->
                         {Cs, [], MissingAcc};
                     {needs_missing, Roots} ->
@@ -1165,25 +1204,82 @@ load_files(Sorted, Plan, LiveSources, SessionPid, LoadWait) ->
                     [] -> Batch;
                     _ -> failed_in_batch(Path, Batch)
                 end,
-            {DoneAcc#{Path => {Classes, Errors, Warnings}}, Batch1, Missing1}
+            {DoneAcc#{Path => {Classes, Errors, Warnings}}, Batch1, Missing1, State1}
         end,
-        {#{}, Batch0, #{}},
+        {#{}, Batch0, #{}, State0},
         Plan
     ),
-    %% A superclass is loaded before a new class below it, also when it refers to that.
-    TooSoon = [
-        {Class, Root}
-     || #{path := Path, replaces := true} = Step <- Plan,
-        {[_ | _] = Classes, _, _} <- [maps:get(Path, Done)],
-        Root <- missing_for(Step, Refers, Missing),
-        #{name := Class} <- Classes
-    ],
-    StepOf = #{Path => Step || #{path := Path} = Step <- Plan},
-    {Classes, Errors, Warnings} = lists:unzip3([
-        name_too_soon(Step, TooSoon, maps:get(Path, Done))
-     || Path <- Sorted, #{Path := Step} <- [StepOf]
-    ]),
-    {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
+    {Done, Missing, State}.
+
+%% Compile all files before the first is loaded, so that nothing but the loads lies between two of
+%% them. Answers the results, and the edits of the workspace that had started before.
+-spec compile_first(
+    [load_step()], #{binary() => [binary()]}, #{string() => string()}, project_batch()
+) ->
+    {
+        #{string() => beamtalk_workspace_compile_first:compiled()},
+        beamtalk_workspace_edit_executor:edits()
+    }.
+compile_first(Plan, _Refers, _LiveSources, _Batch) when length(Plan) < 2 ->
+    {#{}, none};
+compile_first(Plan, Refers, LiveSources, Batch) ->
+    %% In an edit, so that all that started before are over.
+    Edits = beamtalk_repl_loader_support:run_edit(
+        [], fun beamtalk_workspace_edit_executor:edits/0, fun(_Refusal) -> none end
+    ),
+    Compile = fun(Path, FileBatch, Pool) ->
+        Ask = fun() -> ask_for_file(Path, LiveSources, FileBatch#{batch_ahead => true}) end,
+        {Result, Pool1} = beamtalk_workspace_compile_first:compile(Path, Ask, Pool),
+        case Result of
+            ok -> {{{ok, []}, []}, Pool1};
+            {error, _} = Error -> {{Error, []}, Pool1}
+        end
+    end,
+    Pool0 = beamtalk_workspace_compile_first:start(
+        length(Plan), erlang:system_info(schedulers_online)
+    ),
+    {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0),
+    {beamtalk_workspace_compile_first:finish(Pool), Edits}.
+
+-spec ask_for_file(string(), #{string() => string()}, map()) ->
+    {ok, binary(), map(), term()} | {error, term()}.
+ask_for_file(Path, LiveSources, Batch) ->
+    maybe
+        {ok, Source} ?=
+            case LiveSources of
+                #{Path := Live} -> {ok, Live};
+                #{} -> read_source(Path)
+            end,
+        {ok, Module} ?= beamtalk_repl_loader_reload:compute_package_module_name(Path),
+        Options = maps:merge(
+            beamtalk_repl_compiler:build_class_indexes(),
+            maps:with([project_batch, batch_failed, batch_ahead], Batch)
+        ),
+        {SourceBin, Asked, Answer} = beamtalk_repl_compiler:ask_for_file(
+            Source, Path, beamtalk_repl_loader_support:is_stdlib_path(Path), Module, Options
+        ),
+        {ok, SourceBin, Asked, Answer}
+    end.
+
+-spec read_source(string()) -> {ok, string()} | {error, term()}.
+read_source(Path) ->
+    maybe
+        {ok, Binary} ?= file:read_file(Path),
+        beamtalk_repl_loader_support:decode_source(Binary)
+    end.
+
+%% The edits that have started after the load of a file, `Next`, if that load was the only one. A
+%% load that ended before it could start its edit counts as somebody else's edit: the files after
+%% it are compiled again then, which is only slower.
+-spec own_edits({ok, [map()]} | {error, term()}, beamtalk_workspace_edit_executor:edits()) ->
+    beamtalk_workspace_edit_executor:edits().
+own_edits({error, Reason}, _Next) when not is_tuple(Reason); element(1, Reason) =/= compile_error ->
+    none;
+own_edits(_Loaded, Next) ->
+    case beamtalk_workspace_edit_executor:edits() of
+        Next -> Next;
+        _ -> none
+    end.
 
 %% The new classes and protocols that could not be loaded, each with those to fix for it: itself, or
 %% the ones that it was left out for.

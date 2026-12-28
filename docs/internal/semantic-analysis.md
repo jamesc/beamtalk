@@ -156,12 +156,14 @@ They are normally the same cross-file classes the driver passed to
 If they add a class analysis never saw, analysis inferred return types against a
 narrower hierarchy than generation uses. `lower_for_generation` then drops the
 driver's writebacks, re-infers over the wider hierarchy and writes back again,
-in place on the owned tree (`infer_types_and_returns` takes no protocol or
-alias registries).
+in place on the owned tree, with the protocol and alias registries of the
+analysis.
 
 It stays because moving those stubs into `AnalysisContext` would change what
-analysis infers, and with it diagnostics on every surface. The CLI build and the
-compiler port do not trigger it; the `stale_hand_off_*` tests do.
+analysis infers, and with it diagnostics on every surface. The CLI build does
+not trigger it. The compiler port does when the image has a class that analysis
+didn't know, such as one made with `ClassBuilder`; so do the `stale_hand_off_*`
+tests.
 
 ## Adding a phase
 

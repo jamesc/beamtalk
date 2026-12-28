@@ -51,7 +51,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     let scope =
         crate::project_context::RequestScope::for_source(scope_path.as_deref(), batch.as_deref())
             .in_workspace(request);
-    let (mut class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+    let (mut class_module_index, mut class_superclass_index) = match extract_class_indexes(request)
+    {
         Ok(indexes) => indexes,
         Err(resp) => return resp,
     };
@@ -75,7 +76,13 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         class_modules,
         unsettled,
         unpinned,
-    } = match request_package_of_file(request, &scope, &module, &class_module_index) {
+    } = match request_package_of_file(
+        request,
+        &scope,
+        &module,
+        &mut class_module_index,
+        &mut class_superclass_index,
+    ) {
         Ok(package) => package,
         Err(resp) => return resp,
     };

@@ -223,8 +223,10 @@ impl<'a> MethodFrame<'a> {
 /// The path of a protocol's file for the line annotations of a method that a class
 /// has from it (BT-7296): relative to `package_root`, the root of the class's
 /// package, whichever way the driver spelled it. A file of a path dependency
-/// beside the package starts with `../`, so that no directory of the machine is in
-/// the module (BT-4940, BT-7302); one on another Windows drive stays absolute. The
+/// beside the package starts with `../`, so a project that moves with its
+/// dependency has no directory of the machine in the module (BT-4940, BT-7302). The
+/// way to a dependency elsewhere, declared with an absolute path, still names
+/// directories, and one on another Windows drive stays absolute. The
 /// stdlib's protocols come with the compiler: their path names no file here.
 fn embedded_protocol_path(
     path: &str,

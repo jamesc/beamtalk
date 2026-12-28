@@ -67,11 +67,15 @@ pub(crate) struct Interfaces {
     protocols: Vec<Arc<ProtocolInfo>>,
     protocol_defs: Vec<ProtocolDefinition>,
     protocol_sources: ProtocolSourceMap,
+    /// The place of each file in the order of the load.
+    places: HashMap<Arc<str>, usize>,
 }
 
 struct BatchClass {
     info: Arc<ClassInfo>,
     module_name: String,
+    /// The file that declares it. The files are in the order in which they are loaded.
+    path: Arc<str>,
     /// The image keeps the old version of it.
     failed: bool,
 }
@@ -134,7 +138,7 @@ impl Batch {
             } = &file.scanned;
             let failed = *has_parse_errors || failed.contains(&file.path);
             infos.extend(class_infos.iter().cloned());
-            origins.extend(class_infos.iter().map(|_| (&file.module_name, failed)));
+            origins.extend(class_infos.iter().map(|_| (file, failed)));
             if failed && !module.protocols.is_empty() {
                 continue;
             }
@@ -149,19 +153,84 @@ impl Batch {
         let classes = infos
             .into_iter()
             .zip(origins)
-            .map(|(info, (module_name, failed))| BatchClass {
-                module_name: derive_class_module_name(&info.name, module_name.as_deref(), false),
+            .map(|(info, (file, failed))| BatchClass {
+                module_name: derive_class_module_name(
+                    &info.name,
+                    file.module_name.as_deref(),
+                    false,
+                ),
                 info: Arc::new(info),
+                path: file.path.as_str().into(),
                 failed,
             })
+            .collect();
+        let places = (0..)
+            .zip(&self.files)
+            .map(|(place, file)| (file.path.as_str().into(), place))
             .collect();
         Interfaces {
             classes,
             protocols: protocols.into_iter().map(Arc::new).collect(),
             protocol_defs: trait_users.protocol_defs().to_vec(),
             protocol_sources: trait_users.protocol_sources().clone(),
+            places,
         }
     }
+}
+
+impl Interfaces {
+    /// What the image will be when the load gets to the file at `path`, as far as the files before
+    /// it change that (BT-7297). A load compiles all files before it loads the first one, and the
+    /// code should be what it would be with each file compiled at its turn: it relies on the
+    /// classes that are loaded by then. The runtime compares that itself when it loads the module,
+    /// so a file that fails to load after all makes calls slower, not wrong.
+    pub(crate) fn arrive_before(&self, path: &str, image: &mut Image<'_>) {
+        let Some(place) = self.places.get(path) else {
+            return;
+        };
+        let arrived: HashMap<&str, &BatchClass> = self
+            .classes
+            .iter()
+            .filter(|class| !class.failed && self.places[&class.path] < *place)
+            .map(|class| (class.info.name.as_str(), class))
+            .collect();
+        // A module has the classes of its file, so one that it had before is gone.
+        let modules: HashSet<&str> = arrived
+            .values()
+            .map(|class| class.module_name.as_str())
+            .collect();
+        let gone: HashSet<String> = image
+            .class_modules
+            .iter()
+            .filter(|(name, module)| {
+                modules.contains(module.as_str()) && !arrived.contains_key(name.as_str())
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        image.class_modules.retain(|name, _| !gone.contains(name));
+        image.superclasses.retain(|name, _| !gone.contains(name));
+        image.classes.retain(|class| {
+            !gone.contains(class.name.as_str()) && !arrived.contains_key(class.name.as_str())
+        });
+        for (name, class) in arrived {
+            let name = name.to_string();
+            match &class.info.superclass {
+                Some(superclass) => image
+                    .superclasses
+                    .insert(name.clone(), superclass.to_string()),
+                None => image.superclasses.remove(&name),
+            };
+            image.class_modules.insert(name, class.module_name.clone());
+            image.classes.push(ClassInfo::clone(&class.info));
+        }
+    }
+}
+
+/// What a request says of the classes that are loaded.
+pub(crate) struct Image<'a> {
+    pub classes: &'a mut Vec<ClassInfo>,
+    pub class_modules: &'a mut HashMap<String, String>,
+    pub superclasses: &'a mut HashMap<String, String>,
 }
 
 /// What a request of a load is compiled against: the image, with the new interfaces in it.
@@ -519,5 +588,151 @@ mod tests {
         let failed = overlaid(CALLER, &image, &files, &["p"]);
         assert_eq!(defs(&failed), ["odd"]);
         assert_eq!(failed.protocols.len(), 1);
+    }
+
+    /// The image, as the file at `path` finds it when the files of `new` before it are loaded.
+    /// Each class with its module and its superclass.
+    fn image_at(
+        path: &str,
+        old: &[(&str, &str)],
+        new: &[(&str, &str)],
+        failed: &[&str],
+    ) -> Vec<(String, String, String)> {
+        let failed = failed.iter().map(ToString::to_string).collect();
+        let image = batch(old).read_interfaces(&BTreeSet::new(), &[]);
+        let mut classes: Vec<_> = image
+            .classes
+            .iter()
+            .map(|class| ClassInfo::clone(&class.info))
+            .collect();
+        let mut class_modules: HashMap<_, _> = image
+            .classes
+            .iter()
+            .map(|class| (class.info.name.to_string(), class.module_name.clone()))
+            .collect();
+        let mut superclasses: HashMap<_, _> = classes
+            .iter()
+            .filter_map(|class| {
+                Some((
+                    class.name.to_string(),
+                    class.superclass.as_ref()?.to_string(),
+                ))
+            })
+            .collect();
+        batch(new).read_interfaces(&failed, &[]).arrive_before(
+            path,
+            &mut Image {
+                classes: &mut classes,
+                class_modules: &mut class_modules,
+                superclasses: &mut superclasses,
+            },
+        );
+        let mut names: Vec<_> = classes
+            .iter()
+            .map(|class| {
+                let name = class.name.to_string();
+                assert_eq!(
+                    superclasses.get(&name).map(String::as_str),
+                    class.superclass.as_deref()
+                );
+                (
+                    name.clone(),
+                    class_modules.remove(&name).expect("a module"),
+                    superclasses.remove(&name).unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert!(class_modules.is_empty() && superclasses.is_empty());
+        names.sort();
+        names
+    }
+
+    fn row(name: &str, file: &str, superclass: &str) -> (String, String, String) {
+        (name.into(), format!("bt@pkg@{file}"), superclass.into())
+    }
+
+    #[test]
+    fn a_file_finds_the_files_before_it() {
+        let old = [
+            ("a", "Object subclass: A\n"),
+            ("b", "Object subclass: B\n"),
+            ("other", "Object subclass: Other\n"),
+        ];
+        let new = [
+            ("n", "Value subclass: N\n"),
+            ("a", "Value subclass: A\n"),
+            ("b", "Value subclass: B\n"),
+        ];
+        let other = row("Other", "other", "Object");
+        assert_eq!(
+            image_at("b", &old, &new, &[]),
+            [
+                row("A", "a", "Value"),
+                row("B", "b", "Object"),
+                row("N", "n", "Value"),
+                other.clone()
+            ]
+        );
+        // What failed is as it was.
+        assert_eq!(
+            image_at("b", &old, &new, &["a", "n"]),
+            [row("A", "a", "Object"), row("B", "b", "Object"), other]
+        );
+        // The first file finds the image, and so does one that is not in the load.
+        let before = image_at("n", &old, &new, &[]);
+        assert_eq!(before, image_at("elsewhere", &old, &new, &[]));
+        assert_eq!(before.len(), 3);
+    }
+
+    #[test]
+    fn a_renamed_class_takes_the_module() {
+        assert_eq!(
+            image_at(
+                "b",
+                &[("a", "Object subclass: A\n")],
+                &[
+                    ("a", "Object subclass: Renamed\n"),
+                    ("b", "A subclass: B\n")
+                ],
+                &[],
+            ),
+            [row("Renamed", "a", "Object")]
+        );
+    }
+
+    #[test]
+    fn a_class_before_the_file_is_settled() {
+        let old = [("a", "Object subclass: A\n  class one => 1\n")];
+        let new = [
+            ("a", "Object subclass: A\n  class two => 2\n"),
+            ("b", "Object subclass: B\n  go => A two\n"),
+        ];
+        let interfaces = batch(&new).read_interfaces(&BTreeSet::new(), &[]);
+        let unsettled = |path: &str| {
+            let image = batch(&old).read_interfaces(&BTreeSet::new(), &[]);
+            let mut classes = vec![ClassInfo::clone(&image.classes[0].info)];
+            let mut class_modules = HashMap::from([("A".to_string(), "bt@pkg@a".to_string())]);
+            let mut superclasses = HashMap::new();
+            interfaces.arrive_before(
+                path,
+                &mut Image {
+                    classes: &mut classes,
+                    class_modules: &mut class_modules,
+                    superclasses: &mut superclasses,
+                },
+            );
+            overlay(
+                &interfaces,
+                &parse(lex_with_eof("")).0,
+                classes,
+                vec![],
+                vec![],
+                ProtocolSourceMap::default(),
+                &class_modules,
+            )
+            .unsettled
+        };
+        assert_eq!(unsettled("a").len(), 2);
+        assert_eq!(unsettled("b"), HashSet::from(["B".to_string()]));
     }
 }
