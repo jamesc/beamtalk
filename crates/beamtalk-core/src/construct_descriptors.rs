@@ -680,6 +680,10 @@ mod tests {
     /// a row of [`CONSTRUCTS`] or of `LOOKUP_SHAPES`.
     const NOT_A_CONTROL_CONSTRUCT: &[(&str, &str)] = &[
         (
+            "atPath:ifAbsent:",
+            "not lowered in place; the block is a plain closure argument",
+        ),
+        (
             "onExit:",
             "registers a termination hook; the block runs later, in another process",
         ),

@@ -432,6 +432,26 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Dictionary>>atPath:ifAbsent: #0 on #{#a => 1, #b => 2} ~ Array": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>atPath:ifAbsent: #0 on #{#a => 1, #b => 2} ~ Interval": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>atPath:ifAbsent: #0 on #{#a => 1, #b => 2} ~ Set": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>atPath:ifAbsent: #1 on #{#a => 1, #b => 2} ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Dictionary>>collect: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
@@ -878,6 +898,26 @@
    "status": "error"
   },
   "List>>anySatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #0 on #(1, 2, 3) ~ Array": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #0 on #(1, 2, 3) ~ Interval": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #0 on #(1, 2, 3) ~ Set": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #1 on #(1, 2, 3) ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -2094,6 +2134,16 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Dictionary>>atPath:ifAbsent: #0 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>atPath:ifAbsent: #1 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Dictionary>>collect: #0 on #{#a => 1, #b => 2}": {
    "form": "arg",
    "kind": "#type_error",
@@ -2555,6 +2605,16 @@
    "status": "error"
   },
   "List>>at: #0 on #(1, 2, 3)": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #0 on #(1, 2, 3)": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "List>>atPath:ifAbsent: #1 on #(1, 2, 3)": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

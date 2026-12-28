@@ -126,7 +126,9 @@ in_project(#{tmp := Tmp} = Ctx, Test) ->
     [{ok, _, _, _} = request(?PERSON, Shell, <<"load-path">>, #{path => F}) || F <- Files],
     ok = beamtalk_workspace_meta:set_setting(autoflush, true),
     try
-        Test(Ctx#{shell => Shell})
+        %% `HoldShown printString` compiles a method. On a busy machine that can take longer than a
+        %% shown value may, and then the edit is never made: only a hang guard bounds it here.
+        beamtalk_actor_print:with_value_guard(4000, fun() -> Test(Ctx#{shell => Shell}) end)
     after
         ok = beamtalk_workspace_meta:set_setting(autoflush, false),
         beamtalk_test_proc:shutdown(Shell),

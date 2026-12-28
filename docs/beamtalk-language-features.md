@@ -6528,6 +6528,46 @@ key is one `maps:get/3` with its constant default, or one `maps:find/2` when it
 carries a type test. No closure is built and nothing is dispatched, so a pattern
 costs less than the equivalent `at:ifAbsent:` lookups.
 
+### One Value by Its Path (BT-7323)
+
+To read one value out of nested data, send `atPath:ifAbsent:` instead of matching.
+The path is a list of keys, one below the other:
+
+```beamtalk
+pull := #{"head" => #{"sha" => "4a81", "repo" => nil}, "labels" => #("bug", "ui")}
+pull atPath: #("head", "sha") ifAbsent: [""]
+// => "4a81"
+pull atPath: #("base", "sha") ifAbsent: [""]
+// => ""
+pull atPath: #("head", "repo", "full_name") ifAbsent: [""]
+// => ""
+pull atPath: #("head", "repo") ifAbsent: [""]
+// => nil
+pull atPath: #("labels", 2) ifAbsent: [""]
+// => "ui"
+```
+
+- `Dictionary` and `List` understand it, and the path goes through both. In a
+  `List` an Integer is an index from 1, as for `at:`.
+- **Absent** is a key or index that isn't there, and any value on the way that is
+  neither a `Dictionary` nor a `List`: `nil`, a String, an `Array`, a value object.
+- **The last value is answered as it is**, also when it is `nil`, as
+  `at:ifAbsent:` does.
+- An empty path answers the receiver. For the value or `nil`, write `ifAbsent: [nil]`.
+- The block can't assign a local of the enclosing method, unlike the one of
+  `at:ifAbsent:`: assign what the send answers.
+- **Type:** along a path written as a list literal, the checker follows the
+  receiver's type (a [shape](ADR/0147-map-shape-types.md), `Dictionary(K, V)`,
+  `List(E)`, `JsonValue`) and adds the type of the block. Any other path, or a
+  receiver whose type doesn't say what it holds, answers `Dynamic`. A Symbol key
+  that a closed shape doesn't have draws the same warning as in `at:ifAbsent:`; a
+  key of another kind, such as a String, is absent without a warning. A receiver
+  that is itself a union (`Dictionary(K, V) | Nil`) isn't followed and answers
+  `Dynamic`: test it for `nil` first. A union further down the path is followed.
+
+Use a path for one value. Use a map pattern for parts that belong together, or when
+what is inside chooses the arm.
+
 ### List Patterns (BT-5301)
 
 `#( ... )` is a pattern as well as a literal: the pattern form of the list literal and of its
