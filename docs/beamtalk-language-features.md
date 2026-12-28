@@ -277,7 +277,7 @@ gone stop
 | `node_down` | the other node can't be reached; the actor may still run |
 | `timeout` | an actor, a supervisor (`stopWithin:`) or another node didn't answer in time; the work may still be done |
 
-- **Any other `timeout` is a plain `Error`**: a program that ran too long (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading or whose `new` takes too long.
+- **Any other `timeout` is a plain `Error`**: a program that ran too long (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading.
 - **Also not included:** `deadlock_detected`, which is a bug in the program, and `stale_handle`, a supervisor that isn't running any more.
 - **Pending calls:** the `Result error:` of a `PendingCall` holds the same exception, and `timeoutError` answers one. Ask `result error isKindOf: ConcurrencyError`.
 - **Other nodes:** the class is the same for a local and a remote actor, and also for an error that a remote actor passes on.
