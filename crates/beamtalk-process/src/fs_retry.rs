@@ -12,7 +12,7 @@
 //! moments, so the operations here retry for a bounded time before
 //! reporting the error. On other platforms they act exactly once.
 //!
-//! **DDD Context:** CLI
+//! **DDD Context:** Shared Infrastructure
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -31,7 +31,7 @@ const RETRY_EVERY: Duration = Duration::from_millis(25);
 /// its handle: `ERROR_ACCESS_DENIED` (5, also what a rename of a directory
 /// with an open file inside reports), `ERROR_SHARING_VIOLATION` (32) or
 /// `ERROR_DELETE_PENDING` (303). Always `false` elsewhere.
-pub(crate) fn is_transient_windows_error(e: &std::io::Error) -> bool {
+pub fn is_transient_windows_error(e: &std::io::Error) -> bool {
     cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 303))
 }
 
@@ -42,18 +42,18 @@ pub(crate) fn is_transient_windows_error(e: &std::io::Error) -> bool {
 ///
 /// The last rename error: a non-transient one at once, a transient one once
 /// [`RETRY_FOR`] has passed.
-pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     retry_transient(RETRY_FOR, || std::fs::rename(from, to))
 }
 
-/// [`beamtalk_process::replace::replace`], retried like [`rename_retrying`]:
+/// [`crate::replace::replace`], retried like [`rename_retrying`]:
 /// for a file that others may read, or that may be read-only.
 ///
 /// # Errors
 ///
 /// The last error, as for [`rename_retrying`].
-pub(crate) fn replace_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
-    retry_transient(RETRY_FOR, || beamtalk_process::replace::replace(from, to))
+pub fn replace_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_transient(RETRY_FOR, || crate::replace::replace(from, to))
 }
 
 /// [`std::fs::remove_dir_all`], retried like [`rename_retrying`]. A retry
@@ -63,7 +63,7 @@ pub(crate) fn replace_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
 ///
 /// The last removal error, as for [`rename_retrying`] (a missing directory
 /// is `NotFound`, at once).
-pub(crate) fn remove_dir_all_retrying(dir: &Path) -> std::io::Result<()> {
+pub fn remove_dir_all_retrying(dir: &Path) -> std::io::Result<()> {
     retry_transient(RETRY_FOR, || std::fs::remove_dir_all(dir))
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn remove_dir_all_retrying(dir: &Path) -> std::io::Result<()> {
 /// # Errors
 ///
 /// `op`'s last error.
-pub(crate) fn retry_transient<T>(
+pub fn retry_transient<T>(
     budget: Duration,
     mut op: impl FnMut() -> std::io::Result<T>,
 ) -> std::io::Result<T> {

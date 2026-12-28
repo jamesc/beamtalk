@@ -112,6 +112,14 @@ pub fn hex_encode(bytes: &[u8]) -> String {
         })
 }
 
+/// SHA-256 hash of arbitrary bytes, as a lowercase hex string.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex_encode(&hasher.finalize())
+}
+
 /// Recursively copy the directory tree at `src` into `dst` (created if
 /// absent; existing files are overwritten).
 ///

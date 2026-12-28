@@ -9,31 +9,16 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_process::errln;
+use beamtalk_process::file_lock::{self, LockStep, LockedFile, still_names_locked_file};
+pub(crate) use beamtalk_process::file_lock::{NO_BUILD_LOCK_ENV, locking_disabled};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use beamtalk_core::build_layout::BuildLayout;
 use camino::{Utf8Path, Utf8PathBuf};
-use fs2::FileExt;
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::{debug, warn};
-
-/// An open file this process holds an exclusive lock on, unlocked when dropped.
-///
-/// Closing the file is not enough on Unix: the lock belongs to the open file,
-/// which a process being started by another thread also has open between its
-/// `fork` and its `exec`. The lock would stay held until then (BT-7013).
-#[derive(Debug)]
-struct LockedFile(std::fs::File);
-
-impl Drop for LockedFile {
-    fn drop(&mut self) {
-        if let Err(e) = FileExt::unlock(&self.0) {
-            debug!(error = %e, "could not unlock a lock file; closing it instead");
-        }
-    }
-}
 
 /// A held directory lock (registry cache, native build, workspace). Dropping
 /// it releases the lock; the kernel also releases it if the process dies.
@@ -158,7 +143,7 @@ impl ProjectBuildLock {
             // this process took the lock. `clean --all` has unlinked the file
             // it holds, and a new lock file may already have another holder.
             if let Some(file) = &self.file
-                && still_names_locked_file(&key, &file.0)
+                && still_names_locked_file(&key, file)
             {
                 crate::commands::dead_temps::sweep(&self.project_root);
             }
@@ -174,29 +159,6 @@ impl Drop for ProjectBuildLock {
     fn drop(&mut self) {
         self.release_in_place();
     }
-}
-
-/// Environment variable that turns every beamtalk file lock off (BT-5133,
-/// BT-5186) — the project build lock and each [`lock_file`] / [`lock_dir`]
-/// lock (registry cache, native build, workspace) — for filesystems without
-/// advisory-lock support (some NFS/FUSE mounts). With it set, concurrent
-/// beamtalk processes are not serialised.
-pub(crate) const NO_BUILD_LOCK_ENV: &str = "BEAMTALK_NO_BUILD_LOCK";
-
-/// Whether this process runs without beamtalk's file locks
-/// ([`NO_BUILD_LOCK_ENV`]). What only a lock keeps consistent must not be used
-/// then.
-pub(crate) fn locking_disabled(env: &Env) -> bool {
-    env.var_os(NO_BUILD_LOCK_ENV)
-        .is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// Whether a `try_lock_exclusive` failure means another holder has the lock
-/// (as opposed to the filesystem not supporting locks, or an I/O error).
-fn is_contention(e: &std::io::Error) -> bool {
-    let contended = fs2::lock_contended_error();
-    e.kind() == std::io::ErrorKind::WouldBlock
-        || (e.raw_os_error().is_some() && e.raw_os_error() == contended.raw_os_error())
 }
 
 /// Path of the project build lock file for `project_root`.
@@ -277,104 +239,19 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
     Ok(lock)
 }
 
-/// Open `lock_path` (creating it) and take an exclusive lock: try without
-/// blocking first so the uncontended case costs one syscall, then announce and
-/// block. `announce` runs once, only when the lock is contended.
+/// [`file_lock::open_and_lock`], with a hint where the lock file can't be written.
 fn open_and_lock(
     lock_path: &std::path::Path,
     what: &str,
     announce: impl FnOnce(),
 ) -> Result<LockedFile> {
-    const MAX_REPLACED: u32 = 16;
-    let mut announce = Some(announce);
-    let mut directory_vanished = 0;
-    let mut replaced = 0;
-    loop {
-        // `clean --all` may have removed `_build/` itself since the last pass.
-        if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                crate::diagnostic::write_error(
-                    e,
-                    parent,
-                    format!(
-                        "Failed to create {what} lock directory '{}'",
-                        parent.display()
-                    ),
-                )
-            })?;
+    file_lock::open_and_lock(lock_path, what, announce).map_err(|e| match e.step {
+        LockStep::CreateDirectory | LockStep::Open => {
+            let context = e.to_string();
+            crate::diagnostic::write_error(e.cause, &e.path, context)
         }
-        // Windows: `clean --all` holds the lock file open unshared for the
-        // moment it takes to delete it (`remove_unopened_lock_file`), and the
-        // file is then delete-pending until every last handle (even an
-        // access-0 one, such as `canonicalize`'s) closes. Bounded, so a real
-        // permission problem is still reported, after ~5 s.
-        let open = || {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(lock_path)
-        };
-        let file = match crate::commands::fs_retry::retry_transient(LOCK_OPEN_RETRY_FOR, open) {
-            Ok(file) => file,
-            // `clean --all` removed the (empty) directory between the
-            // `create_dir_all` above and this open: recreate it and retry.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && directory_vanished < 8 => {
-                directory_vanished += 1;
-                continue;
-            }
-            Err(e) => {
-                return Err(crate::diagnostic::write_error(
-                    e,
-                    lock_path,
-                    format!("Failed to open {what} lock file '{}'", lock_path.display()),
-                ));
-            }
-        };
-        if let Err(e) = file.try_lock_exclusive() {
-            // Only `WouldBlock` is contention. Anything else (e.g. an NFS mount
-            // without lock support) would never clear by waiting, so report it
-            // as what it is rather than printing "waiting…" and then failing.
-            if !is_contention(&e) {
-                return Err(miette::miette!(
-                    "Failed to take the {what} lock '{}': {e}\n\
-                     The filesystem may not support advisory file locks.\n\
-                     Set {NO_BUILD_LOCK_ENV}=1 to run without beamtalk's file locks \
-                     (concurrent beamtalk processes are then not serialised).",
-                    lock_path.display()
-                ));
-            }
-            debug!(error = %e, "{what} lock contended, waiting: {}", lock_path.display());
-            if let Some(announce) = announce.take() {
-                announce();
-            }
-            file.lock_exclusive().into_diagnostic().wrap_err_with(|| {
-                format!("Failed to acquire {what} lock '{}'", lock_path.display())
-            })?;
-        }
-        // `clean --all` unlinks the lock file while it holds the lock (Unix
-        // only). A waiter that was blocked on the old inode now holds a lock
-        // nobody else will ever contend, so it must retry on the file the path
-        // names now. (On Windows `clean --all` deletes the lock file only when
-        // no other handle has it open, so the path cannot change under a
-        // holder there.)
-        // Bounded: on a filesystem whose path and descriptor stats never
-        // agree (some FUSE/overlay mounts), the check cannot succeed, and the
-        // lock we hold is then the best there is.
-        let file = LockedFile(file);
-        replaced += 1;
-        if still_names_locked_file(lock_path, &file.0) {
-            return Ok(file);
-        }
-        if replaced > MAX_REPLACED {
-            warn!(
-                "{what} lock '{}' kept changing under us; proceeding with a lock that \
-                 may not exclude other beamtalk processes",
-                lock_path.display()
-            );
-            return Ok(file);
-        }
-    }
+        LockStep::Take | LockStep::Wait => miette::Report::from_err(e),
+    })
 }
 
 /// `ERROR_SHARING_VIOLATION`: another handle has the file open without sharing.
@@ -382,12 +259,6 @@ fn open_and_lock(
 fn is_sharing_violation(e: &std::io::Error) -> bool {
     e.raw_os_error() == Some(32)
 }
-
-/// How long [`open_and_lock`] retries an open of the lock file that fails
-/// only while `clean --all` deletes it (Windows): a sharing violation (its
-/// unshared handle is open), access denied or `ERROR_DELETE_PENDING` (the
-/// file is delete-pending).
-const LOCK_OPEN_RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Delete the project build lock file at `path` if, and only if, no other
 /// process uses it (Windows, `clean --all`, BT-5561): open it with no
@@ -429,24 +300,10 @@ pub(crate) fn remove_unopened_lock_file(path: &std::path::Path) -> bool {
     false
 }
 
-/// Whether `path` still names the file `locked` was opened from.
-#[cfg(unix)]
-fn still_names_locked_file(path: &std::path::Path, locked: &std::fs::File) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    match (std::fs::metadata(path), locked.metadata()) {
-        (Ok(on_disk), Ok(held)) => on_disk.dev() == held.dev() && on_disk.ino() == held.ino(),
-        _ => false,
-    }
-}
-
-#[cfg(not(unix))]
-fn still_names_locked_file(_path: &std::path::Path, _locked: &std::fs::File) -> bool {
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fs2::FileExt;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -536,28 +393,17 @@ mod tests {
         let path = root.join("ws.lock");
         let guard = lock_file(env, path.as_std_path(), "workspace").unwrap();
         let DirLock { _file: held } = &guard;
-        let _copy = held.as_ref().unwrap().0.try_clone().unwrap();
+        let _copy = held.as_ref().unwrap().file().try_clone().unwrap();
         assert!(!is_free(path.as_std_path()));
         drop(guard);
         assert!(is_free(path.as_std_path()), "file lock still held");
 
         let path = project_build_lock_path(&root);
         let guard = lock_project_build(env, &root).unwrap();
-        let _copy = guard.file.as_ref().unwrap().0.try_clone().unwrap();
+        let _copy = guard.file.as_ref().unwrap().file().try_clone().unwrap();
         assert!(!is_free(path.as_std_path()));
         drop(guard);
         assert!(is_free(path.as_std_path()), "project build lock still held");
-    }
-
-    #[test]
-    fn contention_is_would_block_only() {
-        assert!(is_contention(&fs2::lock_contended_error()));
-        assert!(!is_contention(&std::io::Error::from(
-            std::io::ErrorKind::Unsupported
-        )));
-        assert!(!is_contention(&std::io::Error::from(
-            std::io::ErrorKind::PermissionDenied
-        )));
     }
 
     #[test]

@@ -11,8 +11,6 @@
 //!
 //! **DDD Context:** CLI
 
-mod source;
-
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +23,7 @@ use beamtalk_desktop_broker::browser::open_browser;
 use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::ide_release::same_build;
+use beamtalk_desktop_broker::ide_source::{self, Archive, IDE_DIR_VAR, Ide};
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
 };
@@ -39,10 +38,8 @@ use super::OutputFormat;
 use super::dir_lock::lock_file_announcing;
 use super::workspace::cli::{resolve_target, start_project_workspace};
 use crate::diagnostic::with_help;
-use source::{Archive, Ide};
 
 const DEFAULT_PORT: u16 = 4000;
-const IDE_DIR_VAR: &str = "BEAMTALK_IDE_DIR";
 /// How long a started IDE may take until it reaches the workspace.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(200);
@@ -94,7 +91,7 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         ));
     }
     let target = resolve_target(paths, args.workspace.as_deref())?;
-    let running_dir = source::ide_home(paths)?.join("running");
+    let running_dir = ide_source::ide_home(paths.root()?).join("running");
     std::fs::create_dir_all(&running_dir).into_diagnostic()?;
     // Held until this IDE answers, so that two calls at once start one IDE.
     let starting = lock_file_announcing(
@@ -176,10 +173,15 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
     let version = beamtalk_version();
     let source_tree = source_tree();
     let named = args.ide_dir.clone().or_else(|| path_from(env, IDE_DIR_VAR));
-    if let Some(ide) = source::find(paths, named.as_deref(), source_tree.as_deref(), version)? {
+    if let Some(ide) = ide_source::find(
+        paths.root()?,
+        named.as_deref(),
+        source_tree.as_deref(),
+        version,
+    )? {
         return Ok(ide);
     }
-    let archive = Archive::published_for(version, &source::platform(), source_tree.as_deref())?;
+    let archive = Archive::published_for(version, &ide_source::platform(), source_tree.as_deref())?;
     if !args.download {
         let url = archive.url();
         if !is_interactive() {
@@ -188,15 +190,14 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
                 format!("`beamtalk ide --download` downloads it from {url} and starts it"),
             ));
         }
-        if !super::repl::confirm(&format!(
-            "The IDE for Beamtalk {version} isn't on this computer yet. Download it (up to 40 MB, \
-             once) from {url}?"
-        )) {
+        if !super::repl::confirm(&archive.question(version)) {
             miette::bail!("the IDE was not downloaded, and nothing was started");
         }
     }
     outln!("Downloading the IDE...");
-    archive.install(env, paths, version, source::fetch)
+    archive.install(env, paths.root()?, version, ide_source::fetch, || {
+        errln!("Waiting for another program that downloads the IDE...");
+    })
 }
 
 /// The path in the variable `name`; an empty one counts as unset.

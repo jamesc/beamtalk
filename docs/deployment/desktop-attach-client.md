@@ -58,8 +58,8 @@ The app's first window lists the projects of `~/.beamtalk/workspaces/`, also
 those that you started in a terminal (`beamtalk run .`, `beamtalk repl`,
 `beamtalk workspace start`):
 
-- *Running* first, each with its version of Beamtalk; one that differs from the
-  app's is marked.
+- *Running* first, each with its version of Beamtalk; it is marked if [no IDE that
+  fits it](#which-ide-it-opens) is to be had.
 - *Recent* below: the three that you opened last, with the day, and the others
   under *N more*.
 
@@ -128,10 +128,28 @@ project's folder. In the window:
 - **Size and place** of each window are kept for the next time, unless the app is
   killed.
 
-The app brings one version of the IDE, and a workspace may run another version
-of Beamtalk; the list marks it. If the two can't work together, the app refuses
-and the row says why. *Stop and start again* helps if your installed Beamtalk is
-the app's version, else *Open in the browser*.
+### Which IDE it opens
+
+Projects may run different versions of Beamtalk, and the IDE has to fit. For the
+version that the project's workspace runs, the app takes the first of these that
+fits:
+
+1. `dist-liveview` in Beamtalk's source tree, if your `beamtalk` comes from
+   there (`just dist-liveview` builds it);
+2. the download in `~/.beamtalk/ide/<version>`, which [`beamtalk
+   ide`](../beamtalk-tooling.md#liveview-ide) uses too;
+3. the one that the app brings with it;
+4. the one published for that version. The app asks before it downloads it, and
+   unpacks it only if it matches its published checksum.
+
+A workspace of a version that doesn't say which it is gets the IDE of your
+installed Beamtalk. The project opens with the IDE that the app brings with it if
+you don't want the download, if none is published for that version (a build from
+source, Windows), or if the version is older than 0.11.0. The list marks such a
+project. If the two can't work together, the app refuses and the row says why.
+*Stop and start again* helps if you updated Beamtalk since the project started,
+else *Open in the browser*. The app itself also speaks one version of the
+protocol: a project with another one needs another version of the app.
 
 Opening a project that is open already focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
@@ -170,6 +188,13 @@ operation is an explicit RPC to the named workspace node, which a hidden
 connection supports exactly as a visible one does.
 
 ## Security posture (local only)
+
+**What the app runs from your home folder.** It runs the installed `beamtalk`,
+and the IDE from `~/.beamtalk/ide` or, if your `beamtalk` was built from source,
+from its source tree. These files are yours, not part of the app: who can change
+them can change what the app runs, as with `beamtalk` itself. A download is
+fetched over HTTPS only, and unpacked only if its checksum and its version are
+right. In a released app no environment variable names another IDE.
 
 The desktop app is a **single-user, on-this-machine** tool, not a network
 service — three things it pins itself, none of which the underlying

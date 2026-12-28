@@ -138,6 +138,7 @@ impl Cli<'_> {
     /// or [`BrokerError::Io`] if it can't be run in that folder.
     pub fn start_workspace(&self, id: &str, project: &Path) -> Result<()> {
         self.run(&start_workspace_args(id, project), Some(project))
+            .map(drop)
     }
 
     /// Stop the workspace `id`. The CLI doesn't ask about unsaved edits here,
@@ -148,6 +149,7 @@ impl Cli<'_> {
     /// As [`Self::start_workspace`].
     pub fn stop_workspace(&self, id: &str) -> Result<()> {
         self.run(&["workspace".into(), "stop".into(), id.into()], None)
+            .map(drop)
     }
 
     /// Create the project `name` in the folder `parent`: an application, which
@@ -159,7 +161,7 @@ impl Cli<'_> {
     pub fn new_project(&self, name: &str, parent: &Path) -> Result<()> {
         // After `--`, a name is never an option.
         let args = ["new", "--app", "--", name].map(str::to_string);
-        self.run(&args, Some(parent))
+        self.run(&args, Some(parent)).map(drop)
     }
 
     /// Open the IDE of the installed Beamtalk on the workspace `id` in the
@@ -200,6 +202,17 @@ impl Cli<'_> {
         ))
     }
 
+    /// Its version, in the form that workspaces and IDEs name theirs.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_workspace`].
+    pub fn version(&self) -> Result<String> {
+        let args = ["--version".to_string()];
+        let said = self.run(&args, None)?;
+        version_in(&said).ok_or_else(|| BrokerError::CliFailed(args.concat(), 0, said))
+    }
+
     fn command(&self, args: &[String], folder: Option<&Path>) -> Command {
         let mut command = Command::new(self.program);
         command.args(args).env("PATH", self.path);
@@ -209,13 +222,13 @@ impl Cli<'_> {
         command
     }
 
-    /// Run the CLI and wait for its end. A workspace it starts goes on by
-    /// itself.
-    fn run(&self, args: &[String], folder: Option<&Path>) -> Result<()> {
+    /// Run the CLI, wait for its end and answer what it reports. A workspace it
+    /// starts goes on by itself.
+    fn run(&self, args: &[String], folder: Option<&Path>) -> Result<String> {
         // No terminal for its input, so it never asks anything.
         let output = self.command(args, folder).output()?;
         if output.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let said = if stderr.trim().is_empty() {
@@ -258,6 +271,13 @@ fn lines(from: Option<impl Read>) -> impl Iterator<Item = String> {
         .flat_map(|from| BufReader::new(from).lines().map_while(std::io::Result::ok))
 }
 
+/// The version in what `beamtalk --version` prints: `beamtalk 0.12.0`, or
+/// `beamtalk 0.12.0-dev+abc1234.dirty (2026-12-28)`.
+fn version_in(said: &str) -> Option<String> {
+    let version = said.strip_prefix("beamtalk ")?.split_whitespace().next()?;
+    Some(version.trim_end_matches(".dirty").to_string())
+}
+
 /// The port in a line with the address of an IDE's page on this machine.
 fn port_in(line: &str) -> Option<u16> {
     let (_, rest) = line.split_once("http://localhost:")?;
@@ -298,6 +318,17 @@ mod tests {
             start_workspace_args("staging", project.path()),
             ["workspace", "start", "--workspace", "staging"]
         );
+    }
+
+    #[test]
+    fn the_cli_prints_the_version_that_its_workspaces_name() {
+        use beamtalk_repl_protocol::handshake::{beamtalk_version, build_id};
+        let printed = |id: &str| version_in(&format!("beamtalk {id}\n"));
+        assert_eq!(printed(build_id()).as_deref(), Some(beamtalk_version()));
+        assert_eq!(printed("0.12.0").as_deref(), Some("0.12.0"));
+        let dev = printed("0.12.0-dev+abc1234.dirty (2026-12-28)");
+        assert_eq!(dev.as_deref(), Some("0.12.0-dev+abc1234"));
+        assert_eq!(version_in(""), None);
     }
 
     #[test]

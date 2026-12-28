@@ -162,9 +162,9 @@ pub struct FrontRecord {
     /// cleanup.
     #[serde(default)]
     pub instance_id: String,
-    /// The command that started this front and stops it when it ends
-    /// (`beamtalk ide`, BT-7276). `None` for the desktop app's fronts, whose
-    /// one broker sweeps every record when it starts.
+    /// The process that started this front and stops it when it ends:
+    /// `beamtalk ide` (BT-7276) or the desktop app, whose one broker sweeps
+    /// every record when it starts. `None` for an app from before BT-7348.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<FrontOwner>,
 }
@@ -213,7 +213,13 @@ pub fn state_dir() -> Result<PathBuf> {
             "could not determine home directory",
         ))
     })?;
-    Ok(root.join("desktop-broker"))
+    Ok(state_dir_in(&root))
+}
+
+/// [`state_dir`] of the Beamtalk home `root`.
+#[must_use]
+pub fn state_dir_in(root: &Path) -> PathBuf {
+    root.join("desktop-broker")
 }
 
 fn record_path(dir: &Path, workspace_id: &str, port: u16) -> PathBuf {

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, MessageDialogKind};
 
 use beamtalk_desktop_broker::cli_ops::{self, BrowserIde, Cli};
 use beamtalk_desktop_broker::discovery::{self, WorkspaceSummary, default_node_name};
@@ -26,6 +26,7 @@ use beamtalk_workspace::unsaved_edits::unsaved_edits_notice;
 
 use crate::commands::{Question, ask, detach_internal, emit_progress, locked};
 use crate::dto::{Failure, Help};
+use crate::ide;
 use crate::state::AppState;
 
 /// How long `beamtalk ide` may take to end: it gives its own front 3 seconds.
@@ -183,6 +184,25 @@ fn find(state: &AppState, id: &str) -> Result<WorkspaceSummary, Failure> {
         .ok_or_else(|| Failure::new("It is not on this computer any more.".to_string(), &[]))
 }
 
+/// The version of Beamtalk that the workspace runs, if it says so or this app
+/// has reached it.
+pub fn version_in(state: &AppState, workspace: &WorkspaceSummary) -> Option<String> {
+    let reached = locked(&state.versions).get(&workspace.id).cloned();
+    reached.or_else(|| workspace.version.clone())
+}
+
+/// [`version_in`] by the workspace's id.
+pub fn version_of(state: &AppState, id: &str) -> Option<String> {
+    version_in(state, &find(state, id).ok()?)
+}
+
+/// The version of the installed Beamtalk.
+pub fn installed_version(state: &AppState) -> Option<String> {
+    with_cli(state, |cli| cli.version())
+        .inspect_err(|e| tracing::warn!(error = %e, "the version of `beamtalk` is not known"))
+        .ok()
+}
+
 /// Stop the workspace and close its window. `false` when it goes on: the person
 /// was asked and said no.
 #[tauri::command(async)]
@@ -225,6 +245,8 @@ fn may_stop(app: &AppHandle, state: &AppState, id: &str) -> bool {
             title: &format!("Stop {}?", discovery::workspace_name(id)),
             message: &message,
             verb: "Stop",
+            no: "Cancel",
+            kind: MessageDialogKind::Warning,
         },
     )
 }
@@ -260,12 +282,15 @@ pub fn open_in_browser(
 ) -> Result<(), Failure> {
     // Not left to `beamtalk ide`: on Windows what that starts ends with it.
     ensure_running(&app, &state, &workspace_id)?;
-    let ide = with_cli(&state, |cli| cli.open_ide(&workspace_id)).map_err(|e| {
-        Failure::new(
-            format!("Did not open in the browser: {}", reason(&e)),
-            &[Help::Restart, Help::Log],
-        )
-    })?;
+    let failed = |why: &str| {
+        let message = format!("Did not open in the browser: {why}");
+        Failure::new(message, &[Help::Restart, Help::Log])
+    };
+    if !ide::ready_for_browser(&app, &state, &workspace_id).map_err(|why| failed(&why))? {
+        return Ok(());
+    }
+    let ide =
+        with_cli(&state, |cli| cli.open_ide(&workspace_id)).map_err(|e| failed(&reason(&e)))?;
     keep(
         locked(&state.browser_ides)
             .entry(workspace_id.clone())
@@ -382,6 +407,7 @@ fn reason(error: &BrokerError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launcher::Launcher;
 
     fn workspace(id: &str, folder: &Path, alive: bool) -> WorkspaceSummary {
         WorkspaceSummary {
@@ -487,9 +513,9 @@ mod tests {
     fn a_hidden_project_is_written_down() {
         let dir = tempfile::TempDir::new().unwrap();
         let file = dir.path().join("projects.json");
-        let state = AppState::new(PathBuf::new()).remembering(file.clone());
+        let state = AppState::new(Launcher::Named(PathBuf::new())).remembering(file.clone());
         remember(&state, |projects| projects.hide("w1"));
-        let state = AppState::new(PathBuf::new()).remembering(file);
+        let state = AppState::new(Launcher::Named(PathBuf::new())).remembering(file);
         let gone = workspace("w1", dir.path(), false);
         assert!(locked(&state.projects).is_hidden(&gone));
     }
