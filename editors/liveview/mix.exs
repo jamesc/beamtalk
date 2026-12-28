@@ -192,7 +192,7 @@ defmodule BtAttach.MixProject do
       # this flag is the only way to hold them to warnings-as-errors.
       test: ["test --warnings-as-errors"],
       "assets.setup": [
-        &fetch_tailwind/1,
+        &fetch_programs/1,
         "tailwind.install --if-missing",
         "esbuild.install --if-missing",
         # CodeMirror is bundled into app.js by esbuild (BT-2538); fetch it with
@@ -214,31 +214,70 @@ defmodule BtAttach.MixProject do
     ]
   end
 
-  @tailwind_sha256 %{
-    "linux-arm64" => "bd7be1b5f1ddfcf8383efe97db763d9c2d4e1547a3bb9bc19fd48439a2391ba1",
-    "linux-x64" => "3cea66f5fd87986538701a551c7342c29a0ae3e3139eed57c5bd9151f66dab96",
-    "macos-arm64" => "5accace886a0abf77038a6fe86d316a2c2cbe756e53f1c6adcf5fc8a8675519c",
-    "macos-x64" => "bd56c3beedd1eba030099820ef9935323a76a15b2b91d317b6a1c0e6c740084a"
-  }
+  @doc """
+  The programs `mix assets.setup` downloads itself: the version, and a checksum per target
+  (Tailwind's `sha256sums.txt`; the npm registry's `integrity` of the archive).
+  """
+  def programs do
+    %{
+      tailwind:
+        {"3.4.3", :sha256,
+         %{
+           "linux-arm64" => "vXvhtfHd/Pg4Pv6X23Y9nC1OFUeju5vBn9SEOaI5G6E=",
+           "linux-x64" => "POpm9f2HmGU4cBpVHHNCwpoK4+MTnu1Xxb2RUfZtq5Y=",
+           "macos-arm64" => "Wsys6Iagq/dwOKb+htMWosLL51blPxxq3PX8ioZ1UZw=",
+           "macos-x64" => "vVbDvu3R66AwCZgg75k1Mjp2oVsrkdMXtqHA5sdACEo="
+         }},
+      esbuild:
+        {"0.21.5", :sha512,
+         %{
+           "darwin-arm64" =>
+             "DwqXqZyuk5AiWWf3UfLiRDJ5EDd49zg6O9wclZ7kUMv2WRFr4HKjXp/5t8JZ11QbQfUS6/cRCKGwYhtNAY88kQ==",
+           "darwin-x64" =>
+             "se/JjF8NlmKVG4kNIuyWMV/22ZaerB+qaSi5MdrXtd6R08kvs2qCN4C09miupktDitvh8jRFflwGFBQcxZRjbw==",
+           "linux-arm64" =>
+             "ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
+           "linux-x64" =>
+             "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ=="
+         }}
+    }
+  end
 
-  @doc "The Tailwind version `tailwind_sha256/0` is for, and its programs' checksums (its `sha256sums.txt`)."
-  def tailwind_sha256, do: {"3.4.3", @tailwind_sha256}
-
-  # On macOS `tailwind.install` can't download from GitHub: Erlang rejects the certificate
-  # chain (`max_path_length_reached`, the task allows a depth of 2). curl can. Without curl
-  # or a checksum the task still does it.
-  defp fetch_tailwind(_args) do
+  # `tailwind.install` can't download from GitHub on macOS: Erlang rejects the certificate
+  # chain (`max_path_length_reached`). `esbuild.install` downloads in the same way. curl has
+  # no such limit. Without curl or a checksum the tasks still do it.
+  defp fetch_programs(_args) do
     Mix.Task.run("loadpaths")
-    path = apply(Tailwind, :bin_path, [])
-    version = apply(Tailwind, :configured_version, [])
-    target = apply(Tailwind, :configured_target, [])
-    {known, sums} = tailwind_sha256()
     curl = System.find_executable("curl")
 
-    if curl && version == known && sums[target] && not File.exists?(path) do
-      url =
-        "https://github.com/tailwindlabs/tailwindcss/releases/download/v#{version}/tailwindcss-#{target}"
+    if curl do
+      tailwind = apply(Tailwind, :bin_path, [])
+      target = apply(Tailwind, :configured_target, [])
+      base = "https://github.com/tailwindlabs/tailwindcss/releases/download"
+      version = apply(Tailwind, :configured_version, [])
+      url = "#{base}/v#{version}/tailwindcss-#{target}"
+      fetch_program(curl, :tailwind, version, target, url, tailwind, & &1)
 
+      esbuild = apply(Esbuild, :bin_path, [])
+      target = esbuild |> Path.basename() |> String.replace_prefix("esbuild-", "")
+      version = apply(Esbuild, :configured_version, [])
+      url = "https://registry.npmjs.org/@esbuild/#{target}/-/#{target}-#{version}.tgz"
+
+      fetch_program(curl, :esbuild, version, target, url, esbuild, fn archive ->
+        member = ~c"package/bin/esbuild"
+
+        {:ok, [{^member, program}]} =
+          :erl_tar.extract({:binary, archive}, [:memory, :compressed, files: [member]])
+
+        program
+      end)
+    end
+  end
+
+  defp fetch_program(curl, name, version, target, url, path, unpack) do
+    {known, algorithm, sums} = programs()[name]
+
+    if version == known && sums[target] && not File.exists?(path) do
       part = path <> ".part"
       File.mkdir_p!(Path.dirname(path))
       Mix.shell().info("Downloading #{url}")
@@ -250,13 +289,15 @@ defmodule BtAttach.MixProject do
       {_, status} = System.cmd(curl, args, into: IO.stream())
       if status != 0, do: Mix.raise("Couldn't download #{url} (curl: #{status})")
 
-      got = :crypto.hash(:sha256, File.read!(part)) |> Base.encode16(case: :lower)
+      content = File.read!(part)
+      got = Base.encode64(:crypto.hash(algorithm, content))
 
       if got != sums[target] do
         File.rm!(part)
         Mix.raise("#{url} has the checksum #{got}, not #{sums[target]}")
       end
 
+      File.write!(part, unpack.(content))
       File.chmod!(part, 0o755)
       File.rename!(part, path)
     end
