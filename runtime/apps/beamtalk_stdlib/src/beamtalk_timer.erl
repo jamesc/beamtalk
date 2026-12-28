@@ -378,7 +378,12 @@ check_later(Self, Selector0, Args0, Selector, Args) ->
 
 -spec later_problem(#beamtalk_object{}, atom(), list(), term(), term()) ->
     none | #beamtalk_error{}.
-later_problem(_Self, 'perform:', _Args0, 'perform:', _Args) ->
+%% A `perform:` that is left after unwrapping has a name that is no Symbol.
+later_problem(_Self, _Selector0, _Args0, Selector, _Args) when
+    Selector =:= 'perform:';
+    Selector =:= 'perform:withArguments:';
+    Selector =:= 'perform:withArguments:timeout:'
+->
     after_error(type_error, <<"The message to send later must be named by a Symbol">>);
 later_problem(_Self, Selector0, [_Target, Given | _], _Selector, _Args) when
     not is_list(Given),

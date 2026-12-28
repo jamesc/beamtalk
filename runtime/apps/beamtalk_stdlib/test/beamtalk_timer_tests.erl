@@ -1039,7 +1039,15 @@ later_checks_delay_name_and_arguments_test() ->
     in_actor(fun(Self) ->
         ?assertBtError(type_error, beamtalk_timer:later(Self, -1, look, [])),
         ?assertBtError(type_error, beamtalk_timer:later(Self, nil, look, [])),
-        ?assertBtError(type_error, beamtalk_timer:later(Self, 1, 'perform:', [<<"look">>])),
+        [
+            ?assertBtError(type_error, beamtalk_timer:later(Self, 1, Selector, Args))
+         || {Selector, Args} <- [
+                {'perform:', [<<"look">>]},
+                {'perform:withArguments:', [<<"look">>, []]},
+                {'perform:withArguments:timeout:', [<<"look">>, [], 5]},
+                {'perform:withArguments:', ['perform:', [<<"look">>]]}
+            ]
+        ],
         ?assertBtError(
             type_error, beamtalk_timer:later(Self, 1, 'perform:withArguments:', [look, 1])
         ),

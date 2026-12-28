@@ -1,7 +1,7 @@
 # ADR 0172: Every Message Between Actors Arrives at a Method
 
 ## Status
-Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317; steps 3 and 4 are not.
+Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317, except for step 2's lints (§6) and its warning at a reload (§5); steps 3 and 4 are not.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
