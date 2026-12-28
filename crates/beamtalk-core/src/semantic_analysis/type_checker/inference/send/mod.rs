@@ -50,6 +50,7 @@ impl TypeChecker {
             env,
         );
         self.mark_run_once_blocks(Some(receiver), selector, arguments);
+        self.note_loop_condition(receiver, selector, arguments);
         let receiver_ty = self.infer_send_receiver(receiver, hierarchy, env, in_abstract_method);
         let ty = self.infer_message_send_with_receiver_ty(
             receiver,

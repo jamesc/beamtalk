@@ -145,9 +145,9 @@ fn is_raw_binary(expr: &Expression, is_raw_local: &dyn Fn(&str) -> bool, types: 
 /// The locals written by any block literal or `match:` arm body in `body`, at
 /// any depth — the shared outer-write walks (`block_facts::outer_local_writes`,
 /// `block_facts::match_arm_body_writes`) run on each. Both are inferred in a
-/// child environment whose writes never reach the flow fact. Treating every
-/// name as possibly outer over-approximates, which only ever silences the
-/// hint.
+/// child environment, so what is written there may or may not have run when a
+/// later statement does. Treating every name as possibly outer
+/// over-approximates, which only ever silences the hint.
 pub(super) fn block_written_locals(body: &[ExpressionStatement]) -> HashSet<EcoString> {
     let mut names = HashSet::new();
     for stmt in body {
@@ -155,8 +155,7 @@ pub(super) fn block_written_locals(body: &[ExpressionStatement]) -> HashSet<EcoS
             let writes = match expr {
                 Expression::Block(block) => block_facts::outer_local_writes(block, &|_| true),
                 // An arm that assigns a bound outer local threads the write
-                // back (BT-3947), but the checker infers each arm in a child
-                // environment that drops it.
+                // back (BT-3947), but which arm runs is not known here.
                 Expression::Match { arms, .. } => {
                     block_facts::match_arm_body_writes(arms, &|_| true)
                 }
