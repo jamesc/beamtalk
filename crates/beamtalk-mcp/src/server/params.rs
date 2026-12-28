@@ -516,6 +516,9 @@ pub struct SaveClassParams {
 
 /// Parameters for the `remove_method` MCP tool (ADR 0112 Phase 4).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+// Refuses a `side`: these tools work on the instance side only, and with it ignored
+// they would change another method than the caller named.
+#[serde(deny_unknown_fields)]
 pub struct RemoveMethodParams {
     /// Name of the Beamtalk class to remove the method from.
     #[schemars(
@@ -558,6 +561,9 @@ pub struct RenameClassParams {
 
 /// Parameters for the `rename_method` MCP tool (ADR 0114 Phase 5).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+// Refuses a `side`: these tools work on the instance side only, and with it ignored
+// they would change another method than the caller named.
+#[serde(deny_unknown_fields)]
 pub struct RenameMethodParams {
     /// Name of the Beamtalk class whose method should be renamed.
     #[schemars(

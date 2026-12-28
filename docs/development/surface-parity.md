@@ -75,7 +75,8 @@ metadata). `--access read,change` asks the workspace for fewer access classes
 and hold every class), and an op of another class is then refused with
 `permission_denied`. `--interrupt-on-disconnect` has the workspace interrupt what the
 server still evaluates when it ends (BT-7277; `surface-specific`: it is for an
-agent that another program starts and stops).
+agent that another program starts and stops). `--print-read-only-tools` lists the
+tools that need no more than `read`, for the same program (`surface-specific`).
 
 The IDE's **REPL tab** (BT-2543) also carries a client-side meta-command layer,
 the GUI analogue of the CLI's `handle_repl_command()` (BT-2543 follow-up): a

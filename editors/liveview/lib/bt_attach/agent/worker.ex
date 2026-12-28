@@ -1,0 +1,314 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttach.Agent.Worker do
+  @moduledoc """
+  Runs one Claude Code process for `BtAttach.Agent.Conversation`, which starts and
+  monitors it.
+
+  It waits for the agent most of the time, so nothing else is asked of it. It tells
+  the conversation, always with its own pid:
+
+    * `{:agent_message, pid, message}`: a message of Claude Code, unchanged;
+    * `{:agent_withdrew, pid, id}`: Claude Code took a question back;
+    * `{:agent_turn, pid, :ok | {:error, sentence}}`: a question is answered, and it
+      takes the next one;
+    * `{:agent_forgot, pid}`: Claude Code no longer has the session;
+    * `{:agent_ended, pid, sentence}`: it could not go on, and takes no other;
+    * and it exits when the agent is gone.
+
+  When Claude Code asks for permission, the worker calls the conversation with
+  `{:may, pid, request, reading}` and passes the answer on. `:wait` means that the person
+  decides, and `answer/3` brings that later.
+
+  The agent's process belongs to neither the runtime nor this process, and would
+  outlive both. So a second process, the guard, ends it: when it is asked to
+  (`stop/1`), and when the worker, the conversation or the Beamtalk runtime ends.
+  If the whole front is killed, the watchdog of `beamtalk-exec` ends it.
+  """
+
+  alias BtAttach.Agent.{Backend, Claude, Installation, Runtime, Target}
+
+  # A process that waits for the next question holds a few hundred MB. The session is
+  # not lost with it: the next question resumes it.
+  @idle_ms 30 * 60 * 1000
+
+  defstruct [
+    :conversation,
+    :guard,
+    :guard_ref,
+    :backend,
+    :turn_ms,
+    :idle_ms,
+    :began,
+    reading: [],
+    checked: false,
+    said: nil
+  ]
+
+  @doc "Start one that answers `prompt`. `session` is the one to go on with, or nil."
+  def start(prompt, session, opts \\ []) do
+    conversation = self()
+    guard = spawn(fn -> guard_start(conversation) end)
+    {pid, ref} = spawn_monitor(fn -> run(conversation, guard, prompt, session, opts) end)
+    send(guard, {:watch, pid})
+    {pid, ref, guard}
+  end
+
+  @doc "Ask the next question of a worker that has answered the one before."
+  def ask(pid, prompt), do: send(pid, {:ask, prompt})
+
+  @doc "What the person decided about a question that was told to wait."
+  @spec answer(pid(), String.t(), :allow | {:deny, String.t()}) :: term()
+  def answer(pid, id, answer), do: send(pid, {:answer, id, answer})
+
+  @doc "End the agent, whatever it is doing. The worker notices and exits."
+  def stop(guard), do: send(guard, :stop)
+
+  # ── The guard ────────────────────────────────────────────────────────────
+
+  defp guard_start(conversation) do
+    Process.monitor(conversation)
+
+    receive do
+      {:watch, worker} ->
+        Process.monitor(worker)
+        guard(worker, nil)
+    end
+  end
+
+  # Whichever of the three goes down first ends the agent.
+  defp guard(worker, backend) do
+    receive do
+      {:backend, backend, runtime} ->
+        Process.monitor(runtime)
+        send(worker, :guarded)
+        guard(worker, backend)
+
+      reason when reason == :stop or elem(reason, 0) == :DOWN ->
+        if backend, do: Backend.stop(backend)
+    end
+  end
+
+  # ── The worker ───────────────────────────────────────────────────────────
+
+  defp run(conversation, guard, prompt, session, opts) do
+    state = %__MODULE__{
+      conversation: conversation,
+      guard: guard,
+      guard_ref: Process.monitor(guard),
+      turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0),
+      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms)
+    }
+
+    case start_agent(state, session, opts) do
+      {:ok, state} -> turn(state, prompt)
+      {:error, sentence} -> ended(state, sentence)
+    end
+  end
+
+  defp default_turn_ms do
+    {:ok, ms} = BtAttach.Agent.turn_ms(nil)
+    ms
+  end
+
+  defp start_agent(state, session, opts) do
+    runtime = Keyword.get(opts, :runtime, Runtime)
+
+    with {:ok, claude} <- Keyword.get(opts, :claude, &Claude.find/0).(),
+         {:ok, target} <- Keyword.get(opts, :target, &Target.find/0).(),
+         {:ok, %Installation{} = installation} <- Runtime.ensure_started(runtime),
+         {:ok, reading} <- Installation.reading_tools(installation),
+         config = Claude.config(claude, installation, target, session),
+         nil <- Claude.problem_in_settings(Backend.settings(config), config) do
+      worker = self()
+      backend = Backend.new(target.project, config, &send(worker, {:said, &1}))
+      send(state.guard, {:backend, backend, Runtime.whereis()})
+
+      # Stopped while the runtime was starting: nobody else would end this one.
+      receive do
+        :guarded ->
+          :ok
+
+        {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref ->
+          Backend.stop(backend)
+          exit(:normal)
+      end
+
+      case unless_stopped(state, fn ->
+             Backend.start_session(backend, Claude.start_timeout_ms() + 5_000)
+           end) do
+        :ok -> {:ok, %{state | backend: backend, reading: reading}}
+        {:error, error} -> {:error, explain(state, error, last_said(nil))}
+      end
+    else
+      {:error, {_reason, sentence}} ->
+        {:error, sentence}
+
+      key when is_binary(key) ->
+        {:error, "The agent was not started: the setting #{key} did not arrive as it was meant."}
+    end
+  end
+
+  # A CLI that fails before the first question says why in a `result`.
+  defp last_said(said) do
+    receive do
+      {:said, message} -> last_said(failure_text(message) || said)
+    after
+      0 -> said
+    end
+  end
+
+  defp turn(state, prompt) do
+    case unless_stopped(state, fn -> Backend.ask(state.backend, prompt) end) do
+      :ok -> follow(%{state | said: nil, began: now()})
+      {:error, error} -> ended(state, explain(state, error, nil))
+    end
+  end
+
+  defp follow(state) do
+    ended = unless_stopped(state, fn -> Backend.step(state.backend) end)
+
+    case relay(state) do
+      {:ok, state} ->
+        case ended do
+          :more -> if too_long?(state), do: ended(state, too_long(state)), else: follow(state)
+          :ok -> answered(state, :ok)
+          {:error, error} -> failed(state, error)
+        end
+
+      {:error, sentence} ->
+        ended(state, sentence)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # Asks how long it waited only when it matters.
+  defp too_long?(state) do
+    over = now() - state.began - state.turn_ms
+    over > 0 and over > unless_stopped(state, fn -> Backend.waited_ms(state.backend) end)
+  end
+
+  defp too_long(state) do
+    "The agent was stopped: it worked for #{max(1, div(state.turn_ms, 60_000))} minutes. " <>
+      "Ask it to go on if you want that."
+  end
+
+  # A turn that failed leaves the program running, unless it is what failed.
+  defp failed(state, error) do
+    sentence = explain(state, error, state.said)
+
+    # A program that was told to resume a session it doesn't have is of no more use.
+    if error.kind in ["port_exit", "unknown_session"],
+      do: ended(state, sentence),
+      else: answered(state, {:error, sentence})
+  end
+
+  # Without this every later question would ask for the lost session again.
+  defp explain(state, error, said) do
+    if error.kind == "unknown_session", do: send(state.conversation, {:agent_forgot, self()})
+    Claude.sentence(error, said)
+  end
+
+  defp answered(state, how) do
+    send(state.conversation, {:agent_turn, self(), how})
+    idle(state)
+  end
+
+  defp idle(state) do
+    receive do
+      {:ask, prompt} -> turn(state, prompt)
+      {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> :ok
+    after
+      # Not without telling: the next question may be on its way here.
+      state.idle_ms -> if retire(state) == :busy, do: idle(state), else: :ok
+    end
+  end
+
+  defp retire(state) do
+    GenServer.call(state.conversation, {:retire, self()}, :infinity)
+  catch
+    # The conversation has ended, and with it this one.
+    :exit, _ -> :ok
+  end
+
+  # The guard ends the actor under a running call, which then raises or exits.
+  defp unless_stopped(state, call) do
+    call.()
+  catch
+    kind, reason ->
+      receive do
+        {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> exit(:normal)
+      after
+        1_000 -> :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+  end
+
+  defp ended(state, sentence), do: send(state.conversation, {:agent_ended, self(), sentence})
+
+  # What `step` made the agent say. The first `init` decides if it goes on.
+  defp relay(state) do
+    receive do
+      {:said, %{"type" => "system", "subtype" => "init"} = init} ->
+        send(state.conversation, {:agent_message, self(), init})
+        problem = Claude.problem_in_init(init)
+
+        cond do
+          Claude.disconnected?(init) ->
+            {:error,
+             "The agent could not connect to the workspace, so it was stopped. " <>
+               "Check that the workspace runs, then ask again."}
+
+          problem ->
+            {:error, "The agent was stopped before it did anything: #{problem}."}
+
+          true ->
+            relay(%{state | checked: true})
+        end
+
+      {:said, %{"type" => type}}
+      when type in ["assistant", "user", "permission_request"] and not state.checked ->
+        {:error, "The agent was stopped: it did not say which tools it has."}
+
+      # Never logged: the input can hold anything.
+      {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
+        case GenServer.call(state.conversation, {:may, self(), request, state.reading}) do
+          :wait -> :ok
+          answer -> tell(state, id, answer)
+        end
+
+        relay(state)
+
+      {:said, %{"type" => "permission_withdrawn", "request_id" => id}} ->
+        send(state.conversation, {:agent_withdrew, self(), id})
+        relay(state)
+
+      {:answer, id, answer} ->
+        tell(state, id, answer)
+        relay(state)
+
+      {:said, message} ->
+        send(state.conversation, {:agent_message, self(), message})
+        relay(%{state | said: failure_text(message) || state.said})
+    after
+      0 -> {:ok, state}
+    end
+  end
+
+  defp tell(state, id, answer),
+    do: unless_stopped(state, fn -> Backend.answer(state.backend, id, answer) end)
+
+  defp failure_text(%{"type" => "result"} = result) do
+    case result do
+      %{"errors" => [_ | _] = errors} -> Enum.map_join(errors, "; ", &to_text/1)
+      %{"result" => text} when is_binary(text) and text != "" -> text
+      _ -> nil
+    end
+  end
+
+  defp failure_text(_message), do: nil
+
+  defp to_text(text) when is_binary(text), do: text
+  defp to_text(other), do: inspect(other)
+end
