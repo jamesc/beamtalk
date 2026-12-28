@@ -581,7 +581,7 @@ As built, the panel had two sides, *Workspace* and *Agent*, each with a list and
 3. **The box never guesses.** What Enter does is what the mode says. After an error, a text that reads like a question gets a link, *Ask the agent instead*; a question that reads like code gets *Run it instead*. The guess only shows the link.
 4. **What the person ran goes to the agent only on purpose:** with *Ask about this* at an entry. It then stands above the box, where it can be taken out before the message is sent. A result can hold a secret, so nothing goes along by itself.
 5. **The permission mode *Ask* is called *Confirm* on the screen,** beside *Auto*, because *Ask* now says what the box does. What the mode does is unchanged.
-6. **List, page, conversation.** Their order never changes. The line between the page and the conversation can be moved. Closing the page gives the conversation its room, and opening something brings the page back beside the list.
+6. **List, page, conversation.** Their order never changes. The line between the page and the conversation can be moved. Closing the page gives the conversation its room, and opening something brings the page back beside the list, as does the browser's Back. While no page is open, the list marks nothing as open.
 7. **Without an agent it is the Workspace** as before, with no sign of a mode.
 
 ### Two sessions stay two
