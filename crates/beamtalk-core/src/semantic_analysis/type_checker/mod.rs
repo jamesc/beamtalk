@@ -778,6 +778,9 @@ pub struct TypeChecker {
     /// span: the condition's last expression and the answer the body runs
     /// under (see `inference::loop_head`).
     pub(super) loop_conditions: HashMap<Span, std::rc::Rc<(crate::ast::Expression, bool)>>,
+    /// BT-7336: for the cleanup block of an `ensure:`, by block span: the
+    /// fields of `self` its protected block writes.
+    pub(super) cleanup_field_writes: HashMap<Span, Vec<EnvKey>>,
     /// BT-5298: the parameter types each block literal's body was last
     /// inferred with, so a later sibling's loop head can infer it again with
     /// the same parameters.
@@ -828,6 +831,7 @@ impl TypeChecker {
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
             loop_conditions: HashMap::new(),
+            cleanup_field_writes: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
             module_bare_generics: HashMap::new(),
@@ -870,6 +874,7 @@ impl TypeChecker {
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
             loop_conditions: HashMap::new(),
+            cleanup_field_writes: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
             module_bare_generics: HashMap::new(),

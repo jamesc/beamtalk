@@ -336,6 +336,24 @@ fn a_write_in_a_block_that_leaves_the_method() {
     }
 }
 
+/// An `ensure:` cleanup runs while a `^` leaves the method, so it does see
+/// what the protected block wrote before it.
+#[test]
+fn a_cleanup_sees_a_write_before_the_return() {
+    for protected in [
+        "self.f := nil. ^0",
+        "p ifTrue: [self.f := nil. ^0]",
+        "items do: [:e | p ifTrue: [self.f := nil. ^0]]",
+        "self.f := nil",
+    ] {
+        assert_rejected(&format!(
+            "    self.f isNil ifTrue: [^0]\n    [{protected}] ensure: [self need: self.f]"
+        ));
+    }
+    assert_clean("    self.f isNil ifTrue: [^0]\n    [p] ensure: [self need: self.f]");
+    assert_clean("    [p] ensure: [self.f isNil ifFalse: [self need: self.f]]");
+}
+
 #[test]
 fn a_slot_after_the_loop() {
     assert_clean("    [self.f isNil] whileTrue: [self.f := self next]\n    self need: self.f");

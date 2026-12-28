@@ -88,7 +88,8 @@ pub fn outer_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
 /// Those of [`outer_state_writes`] that code running after `block` can see:
 /// not the ones of a block, `block` itself or one nested in it, that has a
 /// top-level `^` and so leaves the method. When it raises before the `^`, the
-/// `on:do:` that catches it restores the fields (BT-7336).
+/// `on:do:` that catches it restores the fields (BT-7336). The cleanup of an
+/// `ensure:` runs before the method is left, so it sees all of them.
 pub fn lasting_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
     if block_has_return(block) {
         return Vec::new();

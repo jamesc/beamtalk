@@ -33,7 +33,8 @@ use std::rc::Rc;
 
 use ecow::EcoString;
 
-use crate::ast::{Expression, MessageSelector};
+use crate::ast::{Expression, MessageSelector, WellKnownSelector};
+use crate::semantic_analysis::block_facts::{lasting_state_writes, outer_state_writes};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::known_remote::KnownRemote;
 use crate::semantic_analysis::type_checker::narrowing::facts::{FactsCtx, LoopCondition};
@@ -111,6 +112,7 @@ impl TypeChecker {
         self.run_once_blocks.clear();
         self.loop_siblings.clear();
         self.loop_conditions.clear();
+        self.cleanup_field_writes.clear();
         self.resolved_block_params.clear();
     }
 
@@ -138,6 +140,16 @@ impl TypeChecker {
             } else {
                 repeatable.push(block);
             }
+        }
+        if let (Some(Expression::Block(protected)), [Expression::Block(cleanup)]) =
+            (receiver, arguments)
+            && selector.well_known() == Some(WellKnownSelector::Ensure)
+        {
+            let written = outer_state_writes(protected)
+                .into_iter()
+                .map(|write| EnvKey::self_field(write.name))
+                .collect();
+            self.cleanup_field_writes.insert(cleanup.span, written);
         }
         let args_once = args_run_at_most_once(selector);
         for arg in arguments {
@@ -208,26 +220,37 @@ impl TypeChecker {
         .push_onto(block_env);
     }
 
-    /// BT-7336: `env` without the narrowings of the `self.<field>`s that
-    /// `block`, or a block that runs in turn with it, assigns, when `block`
-    /// may run more than once: a later run starts with what an earlier one
-    /// assigned. `None` when there is nothing to forget. (A field that a
-    /// *send* in the block reassigns is the known gap of BT-4788.)
-    pub(in crate::semantic_analysis::type_checker) fn without_fields_written_by_loop(
+    /// BT-7336: `env` without the narrowings of the `self.<field>`s that may
+    /// be assigned between it and a run of `block`; `None` when there is
+    /// nothing to forget. (A field that a *send* reassigns there is the known
+    /// gap of BT-4788.)
+    ///
+    /// * When `block` may run more than once, those that it, or a block that
+    ///   runs in turn with it, assigns: a later run starts with what an
+    ///   earlier one assigned.
+    /// * When it is the cleanup of an `ensure:`, those that the protected
+    ///   block assigns, also right before a `^`: the cleanup runs while the
+    ///   `^` leaves the method.
+    pub(in crate::semantic_analysis::type_checker) fn without_fields_written_before(
         &self,
         block: &crate::ast::Block,
         env: &TypeEnv,
     ) -> Option<TypeEnv> {
-        if self.run_once_blocks.contains(&block.span) || block_has_return(block) {
-            return None;
+        let mut written = self
+            .cleanup_field_writes
+            .get(&block.span)
+            .cloned()
+            .unwrap_or_default();
+        if !self.run_once_blocks.contains(&block.span) && !block_has_return(block) {
+            let siblings = self.loop_siblings.get(&block.span);
+            written.extend(
+                std::iter::once(block)
+                    .chain(siblings.into_iter().flatten())
+                    .flat_map(lasting_state_writes)
+                    .map(|write| EnvKey::self_field(write.name)),
+            );
         }
-        let siblings = self.loop_siblings.get(&block.span);
-        let written: Vec<EnvKey> = std::iter::once(block)
-            .chain(siblings.into_iter().flatten())
-            .flat_map(crate::semantic_analysis::block_facts::lasting_state_writes)
-            .map(|write| EnvKey::self_field(write.name))
-            .filter(|key| env.get(key).is_some())
-            .collect();
+        written.retain(|key| env.get(key).is_some());
         if written.is_empty() {
             return None;
         }
