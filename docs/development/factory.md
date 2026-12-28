@@ -1,8 +1,10 @@
 # Beamtalk's factory
 
-[beamtalk-factory](https://github.com/jamesc/beamtalk-factory) is a service on your machine that gives
+[beamtalk-willow](https://github.com/jamesc/beamtalk-willow) is a service on your machine that gives
 tasks to coding agents and takes each through the same stages. `factory/` is its definition for this
-repository:
+repository. Until 2026-12-28 it was called beamtalk-factory; a directory on your machine may keep that
+name. In a permissions file or a definition of your own, `jamesc/beamtalk-factory` has to become
+`jamesc/beamtalk-willow`, since the service follows no redirect. The stages:
 
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
@@ -103,8 +105,8 @@ If you delete the comment, the task doesn't write it again.
 ## Start it
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
-   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#177](https://github.com/jamesc/beamtalk-factory/pull/177), with which it knows the key `x-willow`
+   [its README](https://github.com/jamesc/beamtalk-willow#try-it) say, up to a finished task. It
+   has to include [#177](https://github.com/jamesc/beamtalk-willow/pull/177), with which it knows the key `x-willow`
    of this definition. **An older one says nothing and runs without all the checks**, or refuses the definition. The machine
    also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
@@ -161,7 +163,7 @@ If you delete the comment, the task doesn't write it again.
    read -rs GH_TOKEN && export GH_TOKEN
    ```
 
-5. **Start the service** in the same terminal, in the directory of beamtalk-factory, and give it a task:
+5. **Start the service** in the same terminal, in the directory of beamtalk-willow, and give it a task:
 
    ```bash
    export FACTORY_ROOT=~/beamtalk-definition/factory
@@ -191,11 +193,11 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
   runs all three again, and the coder starts once they pass.
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
   stopped in its first turn. Triager and planner use `LINEAR_API_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
-  service and start it with the right one; the task then goes on by itself. This needs a beamtalk-factory with
-  [#117](https://github.com/jamesc/beamtalk-factory/pull/117); an older one lets the agent go on without Linear.
+  service and start it with the right one; the task then goes on by itself. This needs a beamtalk-willow with
+  [#117](https://github.com/jamesc/beamtalk-willow/pull/117); an older one lets the agent go on without Linear.
 - **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
   you have to do, such as to install a tool. If it is right, do that, then `factory retry <task>`, which runs the
-  check first. This needs [#119](https://github.com/jamesc/beamtalk-factory/pull/119); before, the coder tried
+  check first. This needs [#119](https://github.com/jamesc/beamtalk-willow/pull/119); before, the coder tried
   twice more.
 - **The fix is in `main`.** The workspace of a task stays at the `main` that it began with. Merge the new one
   before the retry, with the whole id that `factory status` shows:
@@ -213,7 +215,7 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
 
 In this order, as a new definition can need a newer factory:
 
-1. **The factory.** In the directory of beamtalk-factory:
+1. **The factory.** In the directory of beamtalk-willow:
 
    ```bash
    git pull
@@ -224,7 +226,7 @@ In this order, as a new definition can need a newer factory:
    Enter `:sync` there, at a moment when no agent is about to finish, and then `:exit`. The service loads the new
    build and goes on, with its tasks. Restart it instead (below) if `:sync` says so, or if you change a key, a variable or
    the permissions. The factory's README has
-   [the other cases](https://github.com/jamesc/beamtalk-factory#running) under "When a new build needs a restart".
+   [the other cases](https://github.com/jamesc/beamtalk-willow#running) under "When a new build needs a restart".
 2. **The definition.** If the one you have still says `x-beamtalk`, first do the check described below. Then
    `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
    ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
@@ -248,7 +250,7 @@ is refused without `issues`, and the old one with it, as no agent may have that 
 `factory check` then tries the key: it only reads, so whether the key may write shows with the first task. Open tasks keep
 their stages. One that has yet to write to Linear writes nothing there and says so, and at `ship` it waits for your answer as before.
 
-**To restart**, enter `beamtalk workspace stop` in the directory of beamtalk-factory, best while no agent is working, and
+**To restart**, enter `beamtalk workspace stop` in the directory of beamtalk-willow, best while no agent is working, and
 then `beamtalk run .` with the same variables and keys. In a new terminal that means the `read` lines of step 4
 and the `export` lines of step 5 again. Open tasks go on.
 
