@@ -32,8 +32,8 @@ This is the productionised successor to the BT-2394 spike
   Decision 2): the switch, the Beamtalk runtime in the front's own node, the compiled code
   for it (`priv/agent/`, made by `just liveview-agent-files`, with the version of the
   `agents` package that `mix.exs` pins), and the two programs it needs from the
-  Beamtalk installed on the machine. Off by default;
-  nothing uses it yet.
+  Beamtalk installed on the machine. Its panel is `live/next/agent.ex`. Off by default;
+  [the guide](../../docs/beamtalk-ide-agent.md) says how to switch it on.
 - `test/bt_attach_web/workspace_live_test.exs` — `:workspace`-tagged end-to-end
   tests against a real workspace (eval round-trip, session persistence, live
   Transcript push).
