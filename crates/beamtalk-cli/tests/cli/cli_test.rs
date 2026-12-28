@@ -1032,22 +1032,53 @@ fn test_failure_keeps_non_ascii_text_bt_6945() {
 fn build_error_names_a_file_in_a_non_latin1_directory_bt_6945() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("日本");
+    // A file name has at most 255 bytes: `<module>.beam` fits, but not the longer
+    // name under which the worker stages it.
+    let long = format!("F{}", "o".repeat(239));
     write_bt(
         &project,
-        "src/Foo.bt",
-        "Object subclass: Foo\n\n  class a -> Integer => 1\n",
+        &format!("src/{long}.bt"),
+        &format!("Object subclass: {long}\n\n  class a -> Integer => 1\n"),
     );
     std::fs::write(
         project.join("beamtalk.toml"),
         "[package]\nname = \"jp\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    let beam = "_build/dev/ebin/bt@jp@foo.beam";
-    std::fs::create_dir_all(project.join(beam)).unwrap();
+    // miette wraps long lines, so compare without white space, and without the
+    // bar that it puts before a continued line.
+    let compact = |output: &str| -> String {
+        output
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect()
+    };
     for output in outputs_in_two_locales(&project, &["build"]) {
-        // miette wraps long lines, so compare without white space.
+        let text = compact(&output);
+        assert!(text.contains("日本/_build/dev/ebin/bt@jp@f"), "{output}");
+        assert!(text.contains("enametoolong"), "{output}");
+    }
+}
+
+/// BT-7325: the CLI moves a beam into place, and names the one that it cannot.
+#[cfg(unix)]
+#[test]
+fn build_error_names_a_beam_that_cannot_be_replaced() {
+    let project = cli_common::fixture_project();
+    let beam = "_build/dev/ebin/bt@cli_subprocess_fixture@stuck.beam";
+    write_bt(
+        project.path(),
+        "src/Stuck.bt",
+        "Object subclass: Stuck\n\n  class a -> Integer => 1\n",
+    );
+    std::fs::create_dir_all(project.path().join(beam)).unwrap();
+    for output in outputs_in_two_locales(project.path(), &["build"]) {
         let text: String = output.split_whitespace().collect();
-        assert!(text.contains(&format!("日本/{beam}:eisdir")), "{output}");
+        assert!(
+            text.contains(&format!("Failedtowrite'./{beam}'")),
+            "{output}"
+        );
+        assert!(text.contains("Isadirectory"), "{output}");
     }
 }
 
