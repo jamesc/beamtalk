@@ -217,9 +217,9 @@ matches.
   `"a"`, not only an empty one, as `#{}` does for a whole arm today.
 - **Tagged maps.** A nested map pattern also matches a `Value` that has those
   fields, as one inside a tuple does today. It looks at the stored keys only, so
-  a field that a hot reload added later is not filled in, as it is for the
-  outermost map (`patterns/old_values.rs`). With an optional key beside
-  it, the outermost value must be a plain `Dictionary`; the nested one needn't be.
+  a field that a hot reload added later is not filled in, although it is for the
+  outermost map (`patterns/old_values.rs`). With an optional key beside it, the
+  outermost value must be a plain `Dictionary`; the nested one needn't be.
 - **A name binds once** in the whole pattern. Two nested `"id" => id` are the
   existing error "Variable 'id' is bound multiple times in pattern". The same *key*
   may stand twice, as in a flat pattern today, and then both have to match.
@@ -261,8 +261,8 @@ No new rule. Each nested map is checked against the type at its place:
 
 All four are errors today too, but with other words and mostly several at once,
 because the parser stops in the middle of the value. Once it reads the nested
-map, the first message comes from the check that exists, and the second needs only
-"not a map pattern" for "not a literal". For the third, the parser should skip to
+map, the first message comes from the check that exists and needs only the hint. The
+second needs "not a map pattern" for "not a literal", and its own hint. For the third, the parser should skip to
 the end of the entry, as it does for a bad default. The fourth has to be reported
 by the parser for every form of `:=`, also with `::` inside and for a map in a
 `#(h | t)` target. Without that, `check` finds nothing and the code generator
