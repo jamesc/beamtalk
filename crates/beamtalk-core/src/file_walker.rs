@@ -9,7 +9,7 @@
 //! across the codebase with a single, builder-pattern `FileWalker`.
 
 use crate::build_layout::BUILD_DIR_NAME;
-use crate::package_owner::is_in_other_repository;
+use crate::package_owner::{is_in_other_repository, is_in_source_dir, nearest_package_root};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -55,6 +55,10 @@ pub struct FileWalker {
     /// Whether to skip paths ignored by `.gitignore` files (default: false).
     /// See [`FileWalker::respect_gitignore`] for the exact rules.
     respect_gitignore: bool,
+    /// Whether a walk that starts inside a package skips a directory below
+    /// it that holds another package (default: false). See
+    /// [`FileWalker::skip_nested_packages`].
+    skip_nested_packages: bool,
 }
 
 impl Default for FileWalker {
@@ -68,6 +72,7 @@ impl Default for FileWalker {
             sort: true,
             recursive: true,
             respect_gitignore: false,
+            skip_nested_packages: false,
         }
     }
 }
@@ -155,6 +160,8 @@ impl FileWalker {
     /// [`collect_project_source_files`]) leave it off: what gets compiled must
     /// not depend on `.gitignore`, so a generated, uncommitted `.bt` source
     /// under `src/` still builds, and the LSP indexes exactly what builds.
+    /// Test and doc keep a project in a folder below out another way, with
+    /// [`skip_nested_packages`](Self::skip_nested_packages).
     ///
     /// Rules, following git's (and ripgrep's) semantics:
     /// - Every `.gitignore` in the walk root and the directories below it
@@ -186,6 +193,32 @@ impl FileWalker {
     #[must_use]
     pub fn respect_gitignore(mut self, respect: bool) -> Self {
         self.respect_gitignore = respect;
+        self
+    }
+
+    /// Whether a walk that starts inside a package skips a directory below
+    /// the start that holds another package (its own `beamtalk.toml`).
+    /// Default: `false`.
+    ///
+    /// `beamtalk test <dir>` and `beamtalk doc <dir>` turn it on (BT-7268), so
+    /// in a project `beamtalk test .` doesn't run, and `beamtalk doc .`
+    /// doesn't document, a project kept in a folder below it, such as a clone
+    /// under `.factory/`. `lint` and `fmt` leave it off: they check a nested
+    /// package on purpose (BT-7096).
+    ///
+    /// Rules:
+    /// - The walk starts inside a package when the walk root or an ancestor
+    ///   holds a `beamtalk.toml` ([`nearest_package_root`]). A walk from a
+    ///   folder with no package above it walks every package below it.
+    /// - The walk root itself is always walked, so naming a nested package
+    ///   covers it.
+    /// - A package inside one of the enclosing package's own source
+    ///   directories (`src`, `test`, `native`, `stubs`) is walked: everything
+    ///   there is the package's own ([`is_in_source_dir`]).
+    /// - `.gitignore` plays no part.
+    #[must_use]
+    pub fn skip_nested_packages(mut self, skip: bool) -> Self {
+        self.skip_nested_packages = skip;
         self
     }
 
@@ -307,18 +340,30 @@ impl FileWalker {
         }
 
         let mut files = Vec::new();
-        // `None` (gitignore handling off, or a root that cannot be
-        // canonicalised) means nothing is ignored.
-        let canonical_root = if self.respect_gitignore {
+        // `None` (neither gitignore handling nor the nested-package stop on,
+        // or a root that cannot be canonicalised) means nothing is ignored
+        // and no package is skipped.
+        let canonical_root = if self.respect_gitignore || self.skip_nested_packages {
             crate::paths::canonicalize(path).ok()
         } else {
             None
         };
         let mut ignores = match &canonical_root {
-            Some(root) => IgnoreStack::above_walk_root(root),
-            None => IgnoreStack::default(),
+            Some(root) if self.respect_gitignore => IgnoreStack::above_walk_root(root),
+            _ => IgnoreStack::default(),
         };
-        self.walk_dir(path, canonical_root.as_deref(), &mut ignores, &mut files)?;
+        // The package the walk starts in, when nested packages are skipped.
+        let package_root = canonical_root
+            .as_deref()
+            .filter(|_| self.skip_nested_packages)
+            .and_then(nearest_package_root);
+        self.walk_dir(
+            path,
+            canonical_root.as_deref(),
+            package_root,
+            &mut ignores,
+            &mut files,
+        )?;
 
         if self.sort {
             files.sort();
@@ -369,21 +414,27 @@ impl FileWalker {
     }
 
     /// Walk `dir`, whose canonical path is `canonical_dir` when gitignore
-    /// handling is active, applying its own `.gitignore` (if any) — and, at
-    /// a nested repository, dropping the outer rules — for the duration of
-    /// its subtree (see [`IgnoreStack::enter_dir`]).
+    /// handling or the nested-package stop is active, applying its own
+    /// `.gitignore` (if any, and when gitignore handling is on) — and, at a
+    /// nested repository, dropping the outer rules — for the duration of its
+    /// subtree (see [`IgnoreStack::enter_dir`]). `package_root` is the
+    /// canonical root of the package the walk started in, when nested
+    /// packages are skipped.
     fn walk_dir(
         &self,
         dir: &Utf8Path,
         canonical_dir: Option<&Path>,
+        package_root: Option<&Path>,
         ignores: &mut IgnoreStack,
         files: &mut Vec<Utf8PathBuf>,
     ) -> miette::Result<()> {
         if self.budget_exhausted(files) {
             return Ok(());
         }
-        let entered = canonical_dir.map(|canonical| ignores.enter_dir(canonical));
-        let result = self.walk_dir_entries(dir, canonical_dir, ignores, files);
+        let entered = canonical_dir
+            .filter(|_| self.respect_gitignore)
+            .map(|canonical| ignores.enter_dir(canonical));
+        let result = self.walk_dir_entries(dir, canonical_dir, package_root, ignores, files);
         if let Some(entered) = entered {
             ignores.leave_dir(entered);
         }
@@ -394,6 +445,7 @@ impl FileWalker {
         &self,
         dir: &Utf8Path,
         canonical_dir: Option<&Path>,
+        package_root: Option<&Path>,
         ignores: &mut IgnoreStack,
         files: &mut Vec<Utf8PathBuf>,
     ) -> miette::Result<()> {
@@ -449,11 +501,20 @@ impl FileWalker {
             }
 
             if file_type.is_dir() {
-                if self.is_excluded_dir(&entry_path) || is_ignored(true) {
+                if self.is_excluded_dir(&entry_path)
+                    || is_ignored(true)
+                    || is_other_package(package_root, canonical_entry.as_deref())
+                {
                     continue;
                 }
                 if self.recursive {
-                    self.walk_dir(&entry_path, canonical_entry.as_deref(), ignores, files)?;
+                    self.walk_dir(
+                        &entry_path,
+                        canonical_entry.as_deref(),
+                        package_root,
+                        ignores,
+                        files,
+                    )?;
                 }
             } else if file_type.is_file()
                 && self.matches_extension_utf8(&entry_path)
@@ -517,6 +578,17 @@ impl FileWalker {
     }
 }
 
+/// Whether `dir`, below `package_root` and spelled like it, holds a package
+/// other than the one at `package_root` (see
+/// [`FileWalker::skip_nested_packages`] and [`is_project_source`]). Always
+/// `false` without a `package_root`.
+fn is_other_package(package_root: Option<&Path>, dir: Option<&Path>) -> bool {
+    let (Some(package_root), Some(dir)) = (package_root, dir) else {
+        return false;
+    };
+    dir.join("beamtalk.toml").is_file() && !is_in_source_dir(package_root, dir)
+}
+
 /// Whether `file`, found under a project's source directory, is source that
 /// the project is built from. In a project with no `src/`, that directory is
 /// `project_root` itself, which also holds:
@@ -527,7 +599,10 @@ impl FileWalker {
 /// - a package's `test/`, which only `beamtalk test` compiles. As source, a
 ///   dependency's tests would end up in the builds and releases that use it
 ///   (BT-7027);
-/// - clones and worktrees of other projects ([`is_in_other_repository`]).
+/// - clones and worktrees of other projects ([`is_in_other_repository`]);
+/// - other projects with a `beamtalk.toml` of their own, the same ones
+///   [`FileWalker::skip_nested_packages`] keeps `beamtalk test <dir>` and
+///   `beamtalk doc <dir>` out of (BT-7268).
 ///
 /// A directory without a `beamtalk.toml` has no such tests or other projects.
 #[must_use]
@@ -537,7 +612,15 @@ pub fn is_project_source(project_root: &Utf8Path, file: &Utf8Path) -> bool {
     let is_test = file.starts_with(project_root.join("test")) && is_package();
     let is_other = || {
         file.parent().is_some_and(|dir| {
-            is_in_other_repository(project_root.as_std_path(), dir.as_std_path()) && is_package()
+            let (root, dir) = (project_root.as_std_path(), dir.as_std_path());
+            let is_in_nested_package = || {
+                dir.starts_with(root)
+                    && dir
+                        .ancestors()
+                        .take_while(|dir| *dir != root)
+                        .any(|dir| is_other_package(Some(root), Some(dir)))
+            };
+            (is_in_other_repository(root, dir) || is_in_nested_package()) && is_package()
         })
     };
     !is_stub && !is_test && !is_other()
@@ -1211,6 +1294,102 @@ mod tests {
         assert_eq!(relative_names(&proj, &files), vec!["a.bt"]);
     }
 
+    // ── Nested packages (BT-7268) ───────────────────────────────────────
+
+    /// A package `outer` holding another package in `.factory/other`, and a
+    /// package of its own tests in `test/sub`.
+    fn outer_with_a_nested_package(root: &Utf8Path) -> Utf8PathBuf {
+        let outer = root.join("outer");
+        for file in [
+            "beamtalk.toml",
+            "src/a.bt",
+            "test/a_test.bt",
+            ".factory/other/beamtalk.toml",
+            ".factory/other/src/b.bt",
+            ".factory/other/test/b_test.bt",
+            "test/sub/beamtalk.toml",
+            "test/sub/c.bt",
+        ] {
+            write_file(&outer.join(file), "");
+        }
+        outer
+    }
+
+    #[test]
+    fn skip_nested_packages_stops_at_another_project_bt_7268() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let outer = outer_with_a_nested_package(root);
+        let walk = |path: &Utf8Path| {
+            let files = FileWalker::test_files()
+                .skip_nested_packages(true)
+                .walk(path)
+                .unwrap();
+            relative_names(path, &files)
+        };
+        let own = vec!["src/a.bt", "test/a_test.bt", "test/sub/c.bt"];
+
+        assert_eq!(walk(&outer), own);
+        // `.gitignore` plays no part, in a repository or not.
+        fs::create_dir(outer.join(".git")).unwrap();
+        assert_eq!(walk(&outer), own);
+        write_file(&outer.join(".gitignore"), ".factory/\n");
+        assert_eq!(walk(&outer), own);
+
+        // Named, the nested package is walked; so is the one in `test/`.
+        assert_eq!(
+            walk(&outer.join(".factory/other")),
+            vec!["src/b.bt", "test/b_test.bt"]
+        );
+        assert_eq!(walk(&outer.join("test")), vec!["a_test.bt", "sub/c.bt"]);
+        // A folder inside `outer` with no manifest of its own is in `outer`.
+        assert!(walk(&outer.join(".factory")).is_empty());
+    }
+
+    #[test]
+    fn skip_nested_packages_walks_every_package_below_a_bare_folder_bt_7268() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let bare = root.join("bare");
+        for file in ["p/beamtalk.toml", "p/p.bt", "q/beamtalk.toml", "q/q.bt"] {
+            write_file(&bare.join(file), "");
+        }
+
+        let files = FileWalker::test_files()
+            .skip_nested_packages(true)
+            .walk(&bare)
+            .unwrap();
+        assert_eq!(relative_names(&bare, &files), vec!["p/p.bt", "q/q.bt"]);
+    }
+
+    /// Only `test` and `doc` stop at a nested package: `lint` and `fmt` check
+    /// it on purpose (BT-7096), and build and LSP preload are unchanged.
+    #[test]
+    fn skip_nested_packages_is_opt_in_bt_7268() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let outer = outer_with_a_nested_package(root);
+        let all = vec![
+            ".factory/other/src/b.bt",
+            ".factory/other/test/b_test.bt",
+            "src/a.bt",
+            "test/a_test.bt",
+            "test/sub/c.bt",
+        ];
+
+        for walker in [
+            FileWalker::source_files(),
+            FileWalker::test_files(),
+            FileWalker::preload_files(100),
+            FileWalker::lint_files(),
+            FileWalker::format_files(),
+        ] {
+            assert!(!walker.skip_nested_packages);
+            let files = walker.walk(&outer).unwrap();
+            assert_eq!(relative_names(&outer, &files), all);
+        }
+    }
+
     #[test]
     fn a_package_without_src_keeps_tests_and_stubs_out_of_its_sources_bt_7027() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -1244,5 +1423,46 @@ mod tests {
 
         std::fs::write(root.join("beamtalk.toml"), "").unwrap();
         assert_eq!(sources(), ["a.bt", "util/b.bt", "util/test/c.bt"]);
+    }
+
+    /// BT-7268: a package without `src/` is not built from a project kept in
+    /// a folder below it, with its own `beamtalk.toml`, unless that folder is
+    /// in one of the package's source directories.
+    #[test]
+    fn a_package_without_src_leaves_out_a_nested_project_bt_7268() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        for file in [
+            "a.bt",
+            "util/b.bt",
+            ".factory/other/beamtalk.toml",
+            ".factory/other/src/c.bt",
+            ".factory/other/d.bt",
+            "native/sub/beamtalk.toml",
+            "native/sub/e.bt",
+        ] {
+            write_file(&root.join(file), "");
+        }
+        let sources = || relative_names(root, &collect_project_source_files(root).unwrap());
+
+        // Not a package: nothing below it is another project.
+        assert_eq!(
+            sources(),
+            [
+                ".factory/other/d.bt",
+                ".factory/other/src/c.bt",
+                "a.bt",
+                "native/sub/e.bt",
+                "util/b.bt"
+            ]
+        );
+
+        write_file(&root.join("beamtalk.toml"), "");
+        assert_eq!(sources(), ["a.bt", "native/sub/e.bt", "util/b.bt"]);
+        assert!(!is_project_source(
+            root,
+            &root.join(".factory/other/src/c.bt")
+        ));
+        assert!(is_project_source(root, &root.join("util/b.bt")));
     }
 }

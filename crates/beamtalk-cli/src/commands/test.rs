@@ -550,9 +550,12 @@ fn class_index_for_file(
 // File discovery
 // ──────────────────────────────────────────────────────────────────────────
 
-/// Find all `.bt` files in a directory.
+/// Find all `.bt` files in a directory, except in a folder below it that holds
+/// another project (BT-7268, [`FileWalker::skip_nested_packages`]).
 fn find_test_files(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-    FileWalker::test_files().walk(dir)
+    FileWalker::test_files()
+        .skip_nested_packages(true)
+        .walk(dir)
 }
 
 /// Canonicalize `path` to an absolute form; fall back to the original if canonicalization fails.

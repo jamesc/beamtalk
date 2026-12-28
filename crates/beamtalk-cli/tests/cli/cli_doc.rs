@@ -25,6 +25,41 @@ fn doc_generates_html_output() {
     );
 }
 
+/// BT-7268: `doc .` in a project doesn't document the classes of a project
+/// kept in a folder below it, whether `.gitignore` names that folder or not.
+#[test]
+fn doc_dot_skips_a_nested_project_bt_7268() {
+    for with_gitignore in [false, true] {
+        let project = tempfile::tempdir().unwrap();
+        cli_common::write_outer_with_nested_project(project.path(), with_gitignore);
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(["doc", ".", "--output", "docs_out"])
+            .assert()
+            .success();
+        let out = project.path().join("docs_out");
+        assert!(out.join("Aa.html").exists(), "Aa.html missing");
+        assert!(!out.join("Bb.html").exists(), "Bb.html written");
+        assert!(!out.join("BbTest.html").exists(), "BbTest.html written");
+    }
+}
+
+/// BT-7268: a nested project named is still documented.
+#[test]
+fn doc_names_a_nested_project_directly_bt_7268() {
+    let project = tempfile::tempdir().unwrap();
+    cli_common::write_outer_with_nested_project(project.path(), false);
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["doc", ".factory/other", "--output", "d2"])
+        .assert()
+        .success();
+    assert!(
+        project.path().join("d2/Bb.html").exists(),
+        "Bb.html missing"
+    );
+}
+
 #[test]
 fn doc_errors_when_no_sources_found() {
     let project = cli_common::fixture_project();

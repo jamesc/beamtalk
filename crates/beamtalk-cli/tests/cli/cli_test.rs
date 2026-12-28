@@ -139,6 +139,58 @@ fn test_fails_with_e0402_for_internal_class_leak_in_test_file() {
         );
 }
 
+/// BT-7268: `test .` in a project doesn't run the tests of a project kept in a
+/// folder below it, nor build its sources into the project, whether
+/// `.gitignore` names that folder or not. Without a `src/`, the project is
+/// built from its whole folder; there the nested project also holds a copy of
+/// `Aa`, as a clone of the project would.
+#[test]
+fn test_dot_skips_a_nested_project_bt_7268() {
+    for (with_gitignore, with_src) in [(false, true), (true, true), (false, false), (true, false)] {
+        let project = tempfile::tempdir().unwrap();
+        cli_common::write_outer_with_nested_project(project.path(), with_gitignore);
+        if !with_src {
+            let aa = std::fs::read_to_string(project.path().join("src/Aa.bt")).unwrap();
+            std::fs::remove_dir_all(project.path().join("src")).unwrap();
+            std::fs::write(project.path().join("Aa.bt"), &aa).unwrap();
+            std::fs::write(project.path().join(".factory/other/src/Aa.bt"), &aa).unwrap();
+        }
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(["test", ".", "--quiet"])
+            .assert()
+            .success()
+            .stdout(contains("1 passed"))
+            .stdout(contains("0 failed"))
+            .stdout(contains("BbTest").not())
+            .stdout(contains("Building package 'other'").not());
+    }
+}
+
+/// BT-7268: a nested project named, or run from inside, is still tested.
+#[test]
+fn test_names_a_nested_project_directly_bt_7268() {
+    let project = tempfile::tempdir().unwrap();
+    cli_common::write_outer_with_nested_project(project.path(), false);
+    let inner = project.path().join(".factory/other");
+    for (dir, args) in [
+        (
+            project.path(),
+            ["test", ".factory/other", "--quiet"].as_slice(),
+        ),
+        (inner.as_path(), ["test", "--quiet"].as_slice()),
+        (inner.as_path(), ["test", ".", "--quiet"].as_slice()),
+    ] {
+        cli_common::beamtalk()
+            .current_dir(dir)
+            .args(args)
+            .assert()
+            .success()
+            .stdout(contains("1 passed"))
+            .stdout(contains("0 failed"));
+    }
+}
+
 #[test]
 fn test_no_tests_found_succeeds() {
     let project = cli_common::fixture_project();
