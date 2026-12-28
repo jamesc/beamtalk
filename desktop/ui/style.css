@@ -127,6 +127,7 @@ main {
 }
 
 .workspace-name {
+  white-space: nowrap;
   font-weight: 600;
 }
 

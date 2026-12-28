@@ -79,6 +79,19 @@ attached workspace gets its own OS window, so if one workspace crashes or is
 stopped, only its window goes dark — the others are unaffected (ADR 0097's
 crash-isolation property).
 
+The window opens at `/next`, the page `beamtalk ide` opens in a browser; its
+*Old screen* link leads to the old screens. Its title is the name of the
+project's folder. In the window:
+
+- **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
+  editor these keys do what they do there.
+- **⌘W closes the window** on macOS. In the old screens it closes the tab, and
+  ⇧⌘W the window. In the list of workspaces only ⇧⌘W works, as closing the list
+  quits the app.
+- **Links that lead out of the IDE** open in your browser.
+- **Size and place** of each window are kept for the next time, unless the app is
+  killed.
+
 Clicking an already-attached workspace focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
 

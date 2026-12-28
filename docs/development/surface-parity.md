@@ -240,7 +240,7 @@ cannot attach to (BT-5729).
 The desktop app (`desktop/`, BT-2982 epic) is **not a new surface for this
 table** — it opens a native window pointed at the *same* `bt_attach` LiveView
 IDE page the "LiveView IDE" section above already covers (ADR 0097 Decision:
-"a window loads `http://localhost:<port>`"; "It does not introduce a new
+"a window loads `http://localhost:<port>`", at `/next` like `beamtalk ide`; "It does not introduce a new
 wire protocol"). Every row's LiveView-IDE column applies unchanged to a
 workspace window opened this way. What the desktop app adds sits entirely
 outside the op vocabulary this table tracks: a **picker** UI (discovery,
