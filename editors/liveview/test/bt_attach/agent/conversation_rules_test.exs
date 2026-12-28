@@ -432,6 +432,37 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert %{mode: :ask, status: :idle, entries: []} = Conversation.snapshot(server)
   end
 
+  test "a file that Claude Code keeps closed itself is not allowed, in whatever words",
+       %{server: server} do
+    worker = ask(server)
+
+    for tool <- ~w(Read Grep Glob), {why, state} <- [{"rule", :refused}, {"mode", :failed}] do
+      id = "#{tool} #{why}"
+      use = %{"type" => "tool_use", "id" => id, "name" => tool, "input" => %{}}
+      says(server, worker, %{"type" => "assistant", "message" => %{"content" => [use]}})
+
+      says(server, worker, %{
+        "type" => "system",
+        "subtype" => "permission_denied",
+        "tool_name" => tool,
+        "tool_use_id" => id,
+        "decision_reason_type" => why,
+        "message" => "No."
+      })
+
+      result = %{
+        "type" => "tool_result",
+        "tool_use_id" => id,
+        "content" => "Some other words.",
+        "is_error" => true
+      }
+
+      says(server, worker, %{"type" => "user", "message" => %{"content" => [result]}})
+      assert %{state: ^state, result: said} = last(server)
+      assert said =~ if(why == "rule", do: "Files that can hold keys", else: "Some other words")
+    end
+  end
+
   test "a refused step is not a failed one, and one without an end was stopped",
        %{server: server} do
     worker = ask(server)

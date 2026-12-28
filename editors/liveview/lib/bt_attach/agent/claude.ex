@@ -235,6 +235,7 @@ defmodule BtAttach.Agent.Claude do
           {:text, String.t()}
           | {:step, String.t(), map()}
           | {:step_done, String.t(), atom(), String.t()}
+          | {:step_closed, String.t()}
         ]
   def entries(%{"type" => "assistant", "message" => %{"content" => content}} = message)
       when is_list(content) do
@@ -250,6 +251,19 @@ defmodule BtAttach.Agent.Claude do
        plain(result["content"])}
     end
   end
+
+  # A rule refused a step of its own tools, and the only rules are those for closed files.
+  # The result that follows is an error in other words. If something else refused it, the
+  # step stays a failed one: that the person was asked must not be read out of it.
+  def entries(%{
+        "type" => "system",
+        "subtype" => "permission_denied",
+        "decision_reason_type" => "rule",
+        "tool_name" => tool,
+        "tool_use_id" => id
+      })
+      when tool in @own_tools and is_binary(id),
+      do: [{:step_closed, id}]
 
   def entries(_message), do: []
 

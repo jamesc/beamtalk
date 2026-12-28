@@ -49,7 +49,8 @@ defmodule BtAttach.Agent.ClosedFiles do
 
   @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused
-  it. Should it ever say that in other words, the panel shows those.
+  it. Claude Code mostly reports that in a message of its own as well (`Claude.entries/1`),
+  but not always. Should it say it in other words then, the panel shows those.
   """
   @spec refused?(String.t()) :: boolean()
   def refused?(result),

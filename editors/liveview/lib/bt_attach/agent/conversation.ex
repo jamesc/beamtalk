@@ -482,9 +482,17 @@ defmodule BtAttach.Agent.Conversation do
   defp take({:step, id, step}, state),
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
+  defp take({:step_closed, id}, state) do
+    closed = %{state: :refused, result: ClosedFiles.sentence()}
+    update_steps(state, &(&1.use == id), &Map.merge(&1, closed))
+  end
+
   defp take({:step_done, id, how, result}, state) do
     update_steps(state, &(&1.use == id), fn step ->
       cond do
+        how == :failed and step.state == :refused ->
+          step
+
         how != :failed ->
           %{step | state: how, result: result}
 
