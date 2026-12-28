@@ -157,6 +157,9 @@ impl BeamCompiler {
         std::fs::create_dir_all(&self.output_dir)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to create output directory '{}'", self.output_dir))?;
+        // A killed build leaves the beams it had staged, and not every output
+        // directory is a project's `_build/`, which has a sweep of its own.
+        crate::commands::dead_temps::sweep_dir(&self.output_dir);
 
         info!("Compiling Core Erlang → BEAM via beamtalk_build_worker");
 
@@ -701,6 +704,9 @@ mod tests {
                 .unwrap();
             assert_eq!(beams, [ebin.join("m.beam")]);
         };
+        // What a killed build left there; no process has that pid.
+        fs::create_dir(&ebin).unwrap();
+        fs::write(ebin.join("gone.beam.tmp-4294967294"), "").unwrap();
         build(1);
         let beam = ebin.join("m.beam");
         let first = fs::read(&beam).unwrap();
