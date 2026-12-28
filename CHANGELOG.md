@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-## 0.11.1 — 2026-12-28
+## 0.11.2 — 2026-12-28
+
+0.11.1 was never released, because the builds of its browser IDE and desktop app failed.
 
 Only fixes for 0.11.0. Your code needs no change, and packages compiled with 0.11.0 still load (`module_abi` is still 9). As before every update, [save your live edits and stop your workspaces](docs/beamtalk-upgrading.md#before-you-install) before you install.
 

@@ -978,7 +978,7 @@ do_eval(Expression, ModuleName, State, Subscriber) ->
 ```beamtalk
 Beamtalk allClasses           // => #(Counter, Logger, Actor, Object, ...)
 Beamtalk classNamed: #Counter // => Counter
-Beamtalk version              // => "0.11.1"
+Beamtalk version              // => "0.11.2"
 Workspace isAvailable         // => true (in a workspace), false under `beamtalk test`
 ```
 
