@@ -512,8 +512,9 @@ pub struct CoreErlangGenerator {
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
-    pub(in crate::core_erlang) protocol_registry:
-        Option<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    pub(in crate::core_erlang) protocol_registry: Option<
+        std::sync::Arc<beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry>,
+    >,
     /// BT-4630: memo for [`Self::protocol_conformers_of`], keyed by protocol
     /// name, so a module without a protocol-typed send never pays the
     /// protocol × class conformance scan.

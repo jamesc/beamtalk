@@ -178,11 +178,29 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|p| simplified(&p))
 }
 
-/// `file` relative to `root`, always with `/` separators, or `None` when it is not
-/// below it. Both must have come from [`canonicalize`].
+/// `target` as a path relative to `from` (`../../dep`), or `None` when they
+/// share no root (different Windows drives) or either is not absolute.
 #[must_use]
-pub fn slash_path_below(file: &Path, root: &Path) -> Option<String> {
-    file.strip_prefix(root).ok().map(slash_path)
+pub fn relative_to_dir(target: &Path, from: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if !target.is_absolute() || !from.is_absolute() {
+        return None;
+    }
+    let t: Vec<Component> = target.components().collect();
+    let f: Vec<Component> = from.components().collect();
+    let common = t.iter().zip(&f).take_while(|(a, b)| a == b).count();
+    // No shared prefix at all (e.g. different drives): not expressible.
+    if common == 0 {
+        return None;
+    }
+    let mut rel = PathBuf::new();
+    for _ in common..f.len() {
+        rel.push("..");
+    }
+    for c in &t[common..] {
+        rel.push(c.as_os_str());
+    }
+    Some(rel)
 }
 
 /// `path` with `/` separators.
