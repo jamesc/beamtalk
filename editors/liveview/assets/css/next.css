@@ -658,6 +658,8 @@ a.slot:hover { background: var(--side); }
   .banner { padding: 6px 12px; }
   .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
   .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
+  /* In a low window, too, a question with pictures has its button. */
+  .work:has(.pictures) { height: max(45dvh, 250px); }
   .work.folded { height: auto; }
   /* What is asked is to be read before it is answered. */
   .body:not(.shut:not(.list-open)) .work:not(.folded):has(.ask.may) { height: 70dvh; }

@@ -907,6 +907,29 @@ defmodule BtAttachWeb.NextBrowserTest do
       )
     end
 
+    @tag browser_context_opts: [viewport: %{width: 844, height: 390}, has_touch: true]
+    test "a picture and a long question leave the button in a phone on its side", %{conn: conn} do
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const picture = `<li><img alt=""></li>`
+          document.getElementById("agent-form")
+            .insertAdjacentHTML("afterbegin", `<ul class="pictures">${picture}</ul>`)
+          return innerHeight - document.getElementById("agent-send").getBoundingClientRect().bottom
+        })()
+        """,
+        &assert(&1 >= 0)
+      )
+    end
+
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
     test "a question has more room on a phone, and shows its beginning first", %{conn: conn} do
       height = "Math.round(document.querySelector('.work').getBoundingClientRect().height)"
