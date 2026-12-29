@@ -250,6 +250,8 @@ defmodule BtAttach.Agent.ConversationTest do
     Logger.configure(level: :debug)
     on_exit(fn -> Logger.configure(level: level) end)
     {:ok, picture} = Picture.read("a.gif", <<"GIF89a", 9, 0, 9, 0>> <> "in-the-picture")
+    # That of the test before can still be on its way out.
+    others = backends()
 
     log =
       ExUnit.CaptureLog.capture_log(fn ->
@@ -258,7 +260,7 @@ defmodule BtAttach.Agent.ConversationTest do
         :ok = Conversation.ask(server, "next", [picture])
 
         # The backend first, with the picture as the message that it dies of.
-        for {pid, module} <- backends() do
+        for {pid, module} <- backends() -- others do
           turn = {:"startTurn:prompt:pictures:title:", ["", "", [beamtalk(picture)], "IDE"]}
           status = module.format_status(%{state: :sys.get_state(pid), message: turn})
           send(self(), :formatted)
