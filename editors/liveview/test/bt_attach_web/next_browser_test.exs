@@ -138,6 +138,51 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".printed", text: "21")
   end
 
+  test "Enter goes on where the text is not finished, as in the terminal", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "#[1, 2]")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(1) .value", text: "#[1, 2]")
+    # Three lines, the second further in, and the third as far as the second.
+    |> type("#work-cm .cm-content", "#(4,")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", count: 2)
+    |> type("#work-cm .cm-content", "  5,")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", count: 3)
+    |> type("#work-cm .cm-content", "6)")
+    |> evaluate(
+      "document.querySelector('#work-cm').cmView.state.doc.toString()",
+      fn text -> assert text == "#(4,\n  5,\n  6)" end
+    )
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(2) .value", text: "#(4, 5, 6)")
+    # The new line is where Enter was pressed, not at the end.
+    |> type("#work-cm .cm-content", "[ :n | n")
+    |> press("#work-cm .cm-content", "Home")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line:nth-child(2)", text: "[ :n | n")
+    # A definition ends with a blank line, and Ctrl-Enter runs whatever is there.
+    |> evaluate(set_text("Object subclass: EnterProbe"))
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", count: 2)
+    |> evaluate(set_text("3 +"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:nth-child(3) .bad")
+  end
+
+  defp set_text(text) do
+    """
+    (() => {
+      const view = document.querySelector("#work-cm").cmView
+      const changes = { from: 0, to: view.state.doc.length, insert: #{Jason.encode!(text)} }
+      view.dispatch({ changes, selection: { anchor: #{String.length(text)} } })
+    })()
+    """
+  end
+
   test "an example goes below what is written, and the folded panel stays so", %{conn: conn} do
     conn
     |> visit("/next/code/Collection/instance/inject%3Ainto%3A")

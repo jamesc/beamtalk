@@ -106,6 +106,16 @@ ops() ->
         ),
         %% What `code` is made of, to `eval` one part after the other. Runs nothing.
         e(<<"statements">>, beamtalk_repl_ops_dev, [<<"code">>], [], compiler, read),
+        %% Whether `code` needs another line, as the terminal's prompt decides.
+        e(
+            <<"input-finished">>,
+            beamtalk_repl_ops_dev,
+            [<<"code">>],
+            [],
+            compiler,
+            read,
+            <<"Whether `code`, as typed, needs no further line. A blank last line ends a class without methods, a protocol, or a method that ends at its `=>`.">>
+        ),
         e(
             <<"show-codegen">>,
             beamtalk_repl_ops_dev,

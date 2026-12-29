@@ -579,6 +579,12 @@ statement_texts_test() ->
         )
     end).
 
+input_finished_invalid_source_test() ->
+    ?assertEqual(
+        {error, [#{message => <<"input_finished: source must be a binary">>}]},
+        beamtalk_compiler_port:input_finished(fake_port, not_a_binary)
+    ).
+
 statement_texts_invalid_source_test() ->
     ?assertMatch(
         {error, [#{message := <<"statement_texts: source must be a binary">>}]},
@@ -1299,6 +1305,14 @@ statement_texts_port_garbage_test() ->
         ?assertMatch(
             {error, [#{message := <<"Compiler port response is malformed">>}]},
             beamtalk_compiler_port:statement_texts(Port, <<"1">>)
+        )
+    end).
+
+input_finished_port_garbage_test() ->
+    with_garbage_port(fun(Port) ->
+        ?assertMatch(
+            {error, [#{message := <<"Compiler port response is malformed">>}]},
+            beamtalk_compiler_port:input_finished(Port, <<"1">>)
         )
     end).
 

@@ -38,7 +38,7 @@
 // bubbles up to it, so the same chords work whether or not focus is in the editor.
 
 import { closeCompletion } from "@codemirror/autocomplete"
-import { EditorState, Prec } from "@codemirror/state"
+import { EditorSelection, EditorState, Prec } from "@codemirror/state"
 import {
   EditorView,
   keymap,
@@ -152,25 +152,33 @@ export const CmEditor = {
       // completed nor runs the text twice.
       let held = false
       this.host.addEventListener("keydown", (event) => (held = event.repeat), true)
-      const run = (view) => {
+      // The box of the Workspace says that Enter sent the text: an unfinished one
+      // then gets a new line, there, and does not run (BT-7358).
+      const byEnter = this.el.querySelector("input[name=enter]")
+      const run = (view, enter = false) => {
         const form = this.el.closest("form")
         // Nor does a second press, before the server has cleared the text.
-        if (!held && !form.classList.contains("phx-submit-loading")) form.requestSubmit()
+        if (!held && !form.classList.contains("phx-submit-loading")) {
+          if (byEnter) byEnter.value = enter
+          this.enteredAt = view.state.selection
+          form.requestSubmit()
+          if (byEnter) byEnter.value = ""
+        }
         closeCompletion(view)
         return true
       }
       const enter = (view) => {
         // A touch keyboard has no Shift-Enter: there Enter is the new line.
         if (window.matchMedia("(pointer: coarse)").matches) return false
-        return takeCompletion(view) || run(view)
+        return takeCompletion(view) || run(view, true)
       }
       extensions.push(
         Prec.highest(
           keymap.of([
             { key: "Enter", run: enter },
-            { key: "Mod-Enter", run },
+            { key: "Mod-Enter", run: (view) => run(view) },
             // Mod is Command on Apple devices, and the label says Control.
-            { key: "Ctrl-Enter", run },
+            { key: "Ctrl-Enter", run: (view) => run(view) },
           ]),
         ),
       )
@@ -205,6 +213,22 @@ export const CmEditor = {
         if (text === "") this.past.add(sent)
         this.setText(text)
         this.view.focus()
+      })
+      // What Enter sent is not finished. Text typed since then goes on after the
+      // new line, which begins as far in as the line that it ends.
+      this.handleEvent("work_newline", () => {
+        const { state } = this.view
+        const { from, to } = (this.enteredAt || state.selection).main
+        const insert = "\n" + state.doc.lineAt(from).text.match(/^\s*/)[0]
+        const changes = state.changes({ from, to, insert })
+        this.view.dispatch({
+          changes,
+          selection: EditorSelection.create(
+            state.selection.ranges.map((range) => range.map(changes, 1)),
+            state.selection.mainIndex,
+          ),
+          scrollIntoView: true,
+        })
       })
       // An example goes below what is written, once: a second click finds it there.
       this.handleEvent("work_add", ({ text }) => {
@@ -296,6 +320,7 @@ export const CmEditor = {
 
   onUpdate(update) {
     if (update.docChanged) this.syncField(update)
+    if (this.enteredAt) this.enteredAt = this.enteredAt.map(update.changes)
     if (this.selectEvent && (update.selectionSet || update.docChanged)) {
       this.reportSelection(update)
     }

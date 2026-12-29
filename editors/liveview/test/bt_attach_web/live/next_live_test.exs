@@ -1948,6 +1948,34 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".entry:first-child .value", "stub-result")
     end
 
+    test "Enter on an unfinished text makes a new line, and nothing else does", %{conn: conn} do
+      view = open(conn, "/next")
+      print = &(view |> form("#print-form", code: &1) |> render_submit(%{"enter" => &2}))
+
+      print.("Package classes:", "true")
+      assert_push_event(view, "work_newline", %{})
+      refute has_element?(view, ".entry")
+
+      # Ctrl-Enter and the button run what is written.
+      print.("Package classes:", "")
+      assert_push_event(view, "work_set", %{text: ""})
+      render_async(view)
+      assert has_element?(view, ".entry", "Package classes:")
+
+      # So does Enter where the workspace cannot tell.
+      Stub.put_input_finished({:error, :unknown_op})
+      print.("later at:", "true")
+      assert_push_event(view, "work_set", %{text: ""})
+      render_async(view)
+      assert has_element?(view, ".entry", "later at:")
+
+      # A command is no code, so nobody is asked.
+      Stub.put_input_finished({:ok, false})
+      print.(":help", "true")
+      assert_push_event(view, "work_set", %{text: ""})
+      refute_push_event(view, "work_newline", %{}, 50)
+    end
+
     test "statements typed together run in order, each with its own result", %{conn: conn} do
       Stub.put_eval_results(%{
         "a := 1" => {:ok, 1, "hello\n", []},

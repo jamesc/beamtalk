@@ -1524,6 +1524,27 @@ defmodule BtAttach.WorkspaceRpcTest do
       end
     end
 
+    test "input_finished/2 gives the answer, or says why there is none" do
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "input-finished", "code" => "1 +"} end,
+          {:value, %{"finished" => false}}
+        )
+      )
+
+      assert Workspace.input_finished(self(), "1 +") == {:ok, false}
+
+      for {reply, answer} <- [
+            {{:value, %{"finished" => true}}, {:ok, true}},
+            {{:error, :unknown_op}, {:error, :unknown_op}},
+            {{:badrpc, :timeout}, {:error, {:unreachable, :timeout}}},
+            {{:value, %{}}, {:error, {:unexpected_reply, {:value, %{}}}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.input_finished(self(), "1") == answer
+      end
+    end
+
     test "reload_findings/0 dispatches `reload-findings` and normalizes each finding + its sites" do
       finding = %{
         "owner" => "Greeter",

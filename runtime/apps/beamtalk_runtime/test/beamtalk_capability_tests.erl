@@ -55,6 +55,7 @@ compiler_ops() ->
         <<"show-codegen">>,
         <<"diagnostics">>,
         <<"statements">>,
+        <<"input-finished">>,
         <<"save-method">>,
         <<"save-class">>,
         <<"reload-file">>,

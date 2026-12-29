@@ -949,7 +949,9 @@ The REPL automatically detects incomplete input (unclosed brackets, trailing ope
 "Protocol Greetable defined"
 ```
 
-Class definitions with at least one method (`=>`) auto-submit. A blank line is only needed for class headers with state declarations only (before you have added methods):
+The box of the Workspace in the IDE (`beamtalk ide`) follows the same rule: **Enter** runs what is finished and makes a new line where it is not. **Ctrl+Enter** (**⌘ Enter** on a Mac) and the button always run it as it is, and **Shift+Enter** always makes a new line.
+
+Class definitions with at least one method (`=>`) auto-submit. A line that ends in the `=>` itself waits for the body of the method. A blank line is only needed for class headers with state declarations only (before you have added methods):
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk

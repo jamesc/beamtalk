@@ -1000,6 +1000,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `statements` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
+| `input-finished` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
@@ -1086,6 +1087,14 @@ one after the other, in one session, for the result of each. Together they do wh
 `code` does, except that what comes before a part that fails has run. A text that
 does not parse is one part, so that nothing of it runs. So is a class definition,
 and everything from a statement with a `^` that would end the evaluation.
+
+`input-finished` answers `{"finished": true}` when `code`, as typed so far, can
+be sent to `eval`, and `false` when it needs another line: a bracket is open, or
+it ends in a keyword or an operator. It is the rule of the terminal's `..>`
+prompt, so a class without methods, a protocol or a method that ends at its `=>`
+is finished once its last line is blank. Nothing is run, and `true` does not say
+that the code is right. When the compiler is busy for over a second, the reply is
+an error; a client then sends the code as it is.
 
 **What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `package-classes` fails with `package_not_found` for a package that is not loaded. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies", "description", "licenses", "repository", "documentation", "fetched_from"}]}`. The last five are `null` when the package has none, but `licenses` is then `[]`. `fetched_from` is the web address of the Git repository in `beamtalk.lock`; it does not come from the package itself.
 
@@ -1204,7 +1213,7 @@ contract; the table gives the shape per operation family.
 | Workspace state | `flush`, `changes`, `info`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

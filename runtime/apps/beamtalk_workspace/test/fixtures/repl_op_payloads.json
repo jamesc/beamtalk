@@ -393,6 +393,19 @@
         ]
       }
     },
+    "input-finished": {
+      "op": "input-finished",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "finished": false
+        }
+      }
+    },
     "inspect": {
       "op": "inspect",
       "response": {

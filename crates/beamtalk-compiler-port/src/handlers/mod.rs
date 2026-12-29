@@ -51,6 +51,7 @@ pub(crate) use project_aliases::handle_project_alias_declarations;
 pub(crate) use source_queries::{
     handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
-    handle_find_field_writers_in_source, handle_find_names_in_source, handle_statement_texts,
+    handle_find_field_writers_in_source, handle_find_names_in_source, handle_input_finished,
+    handle_statement_texts,
 };
 pub(crate) use unaffected_files::handle_unaffected_files;

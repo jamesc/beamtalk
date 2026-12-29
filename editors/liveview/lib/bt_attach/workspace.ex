@@ -1059,6 +1059,23 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  # Longer than the workspace itself waits for its compiler.
+  @input_finished_timeout 2_000
+
+  @doc """
+  Whether `code` needs no further line, by the rule of the terminal's prompt
+  (`input-finished` op, BT-7358). Parses only: nothing is run.
+  """
+  @spec input_finished(pid(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def input_finished(session_pid, code) when is_pid(session_pid) and is_binary(code) do
+    case request_op("input-finished", %{"code" => code}, session_pid, @input_finished_timeout) do
+      {:value, %{"finished" => finished}} when is_boolean(finished) -> {:ok, finished}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
   @doc """
   Discover loaded `TestCase` subclasses + their test selectors via the
   `list-tests` op (BT-2557) — the cockpit test-runner pane's catalogue.

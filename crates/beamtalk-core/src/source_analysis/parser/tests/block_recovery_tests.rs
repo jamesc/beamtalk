@@ -212,6 +212,10 @@ fn code_that_ends_too_early_says_what_is_missing() {
         ),
     ];
     for (source, token, what) in cases {
+        // The REPL waits for what the message says is missing (BT-7358).
+        if source.trim_end().ends_with(token) {
+            assert!(!is_input_complete(source), "{source:?}");
+        }
         let (_, diagnostics) = parse(lex_with_eof(source));
         let [error] = diagnostics.as_slice() else {
             panic!("{source:?}: {diagnostics:?}");
