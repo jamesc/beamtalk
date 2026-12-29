@@ -305,10 +305,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp ended(socket, [root | _] = path, term) do
     pid = if term, do: term |> pid() |> Work.pid_text(), else: "<#{root}>"
 
+    # Only a pid on its own says which actor is gone: a step or a name can lead elsewhere by
+    # now, while the actor that was here runs on.
     was =
-      case socket.assigns.object do
-        %{path: ^path, actor: true, what: what} -> what
-        %{path: ^path, gone: true} = shown -> shown[:what]
+      case {path, bare(pid), socket.assigns.object} do
+        {[_], <<_::binary>>, %{path: ^path, actor: true, what: what}} -> what
+        {[_], <<_::binary>>, %{path: ^path, gone: true} = shown} -> shown[:what]
         _ -> nil
       end
 

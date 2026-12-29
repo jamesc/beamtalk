@@ -232,7 +232,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   # BT-7386: the actors that ended with an error.
-  def crashes, do: {:ok, get(:crashes) || []}
+  def crashes do
+    with crashes when is_list(crashes) <- get(:crashes) || [], do: {:ok, crashes}
+  end
+
+  # A list, or the error of a workspace that can't say.
   def put_crashes(crashes), do: put(:crashes, crashes)
   def subscribe_crashes(_pid), do: record({:subscribe_crashes}) && :ok
 

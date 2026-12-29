@@ -1807,6 +1807,27 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "t")
     end
 
+    test "an actor that is no longer in a slot has not ended for that", %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"c", inner}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+
+      for path <- ["b/worker", "0.901.0/worker", "c"] do
+        Stub.put_bindings([{"b", outer}, {"c", inner}])
+        Stub.seed_inspect_value("Bank", %{"worker" => inner})
+        view = open(conn, "/next/objects/#{path}")
+        assert has_element?(view, "#page", "Counter")
+
+        Stub.put_bindings([{"b", outer}])
+        Stub.seed_inspect_value("Bank", %{"worker" => nil})
+        run_code(view, "1 + 1")
+        assert has_element?(view, "p", "It stopped, or")
+        refute has_element?(view, "p", "has ended")
+      end
+    end
+
     test "of an actor on another node nobody says that it has ended", %{conn: conn} do
       name = "elsewhere@localhost"
 
@@ -1835,6 +1856,16 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#crashed")
       view |> element(".tab", "Code") |> render_click()
       refute has_element?(view, "#crashed")
+    end
+
+    test "a list that can't be read makes no old crash new", %{conn: conn} do
+      Stub.put_crashes([crash()])
+      view = open(conn, "/next")
+      crashes(view, {:error, :unavailable})
+      run_code(view, "1 + 1")
+      crashes(view, [crash()])
+      refute has_element?(view, "#crashed")
+      refute has_element?(view, ".entry .crashed")
     end
 
     test "a crash just after a run is told below its result", %{conn: conn} do

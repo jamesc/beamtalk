@@ -36,23 +36,24 @@ defmodule BtAttachWeb.Live.Next.Crashes do
 
   @doc """
   Read the list, and ask to hear of the next one. To ask again does no harm, and is needed
-  once the process of the workspace that has the list was started again. A workspace that
-  can't say has none.
+  once the process of the workspace that has the list was started again. If the workspace can't
+  say, what is known stays: with an empty list, old crashes would look new the next time.
   """
   def load(socket) do
     ctx = RequestContext.build(socket)
     Facade.dispatch(:subscribe_crashes, %{pid: self()}, ctx)
 
-    crashes =
-      case Facade.dispatch(:crashes, %{}, ctx) do
-        {:ok, crashes} -> crashes
-        _ -> []
-      end
+    case Facade.dispatch(:crashes, %{}, ctx) do
+      {:ok, crashes} ->
+        # What was there before this tab is nothing new. The numbers of a new workspace start
+        # again.
+        newest = newest(crashes)
+        seen = min(socket.assigns.crashes_seen || newest, newest)
+        socket |> assign(crashes: crashes, crashes_seen: seen) |> look()
 
-    # What was there before this tab is nothing new. The numbers of a new workspace start again.
-    newest = newest(crashes)
-    seen = min(socket.assigns.crashes_seen || newest, newest)
-    socket |> assign(crashes: crashes, crashes_seen: seen) |> look()
+      _ ->
+        socket
+    end
   end
 
   @doc "On a page of the Inspector its list is there to see."

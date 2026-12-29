@@ -57,7 +57,7 @@ crashes_test_() ->
         fun an_actor_of_the_runtime_is_not_listed/0,
         fun a_new_list_takes_the_handler_over/0,
         fun it_takes_its_handler_along/0,
-        fun without_the_process_the_list_is_empty/0
+        fun without_the_process_there_is_no_list/0
     ]}.
 
 setup() ->
@@ -209,9 +209,9 @@ it_takes_its_handler_along() ->
     ok = beamtalk_test_proc:stop_registered(?CRASHES),
     ?assertMatch({error, _}, logger:get_handler_config(?CRASHES)).
 
-without_the_process_the_list_is_empty() ->
+without_the_process_there_is_no_list() ->
     ok = beamtalk_test_proc:stop_registered(?CRASHES),
-    ?assertEqual(#{entries => [], left_out => 0}, ?CRASHES:list()),
+    ?assertEqual({error, unavailable}, ?CRASHES:list()),
     ?assertEqual(ok, ?CRASHES:subscribe(self())).
 
 %%% Helpers

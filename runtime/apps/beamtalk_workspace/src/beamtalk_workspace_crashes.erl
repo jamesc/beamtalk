@@ -100,13 +100,16 @@ This process runs in workspace mode only. The list goes with it.
 start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
--doc "The last crashes, the newest first, and how many were left out in a storm.".
--spec list() -> crashes().
+-doc """
+The last crashes, the newest first, and how many were left out in a storm. `unavailable` while
+this process is down or doesn't answer: nobody knows then that there was none.
+""".
+-spec list() -> crashes() | {error, unavailable}.
 list() ->
     try
         gen_server:call(?MODULE, list, ?CALL_TIMEOUT_MS)
     catch
-        exit:_ -> #{entries => [], left_out => 0}
+        exit:_ -> {error, unavailable}
     end.
 
 -doc """

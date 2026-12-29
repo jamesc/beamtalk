@@ -908,6 +908,9 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:badrpc, {:EXIT, {:undef, []}}}})
       assert {:error, _} = Workspace.crashes()
+
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:error, :unavailable}})
+      assert {:error, _} = Workspace.crashes()
     end
 
     test "the page's process is told of the next one" do
