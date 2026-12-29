@@ -14,6 +14,7 @@ async fn lint_tool_reports_clean_file() {
     let file = temp.path().join("clean.bt");
     std::fs::write(&file, "Object subclass: Clean\n  foo => 1\n").unwrap();
     let result = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some(file.to_str().unwrap().to_string()),
             warnings_as_errors: None,
@@ -48,6 +49,7 @@ async fn lint_tool_warnings_as_errors_fails_on_repl_only_dnu() {
     let path = root.to_str().unwrap().to_string();
 
     let plain = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some(path.clone()),
             warnings_as_errors: None,
@@ -59,6 +61,7 @@ async fn lint_tool_warnings_as_errors_fails_on_repl_only_dnu() {
     assert_eq!(structured["live_recheck_failures"], 1, "{structured}");
 
     let strict = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some(path),
             warnings_as_errors: Some(true),
@@ -76,6 +79,7 @@ async fn lint_tool_warnings_as_errors_fails_on_repl_only_dnu() {
 async fn lint_tool_reports_errors_for_nonexistent_path() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some("/nonexistent/path/nope".to_string()),
             warnings_as_errors: None,
@@ -92,6 +96,7 @@ async fn diagnostic_summary_tool_runs_offline() {
     let file = temp.path().join("clean.bt");
     std::fs::write(&file, "Object subclass: Clean\n  foo => 1\n").unwrap();
     let result = mcp
+        .offline
         .diagnostic_summary(Parameters(DiagnosticSummaryParams {
             path: Some(file.to_str().unwrap().to_string()),
         }))
@@ -113,6 +118,7 @@ async fn diagnostic_summary_tool_runs_offline() {
 async fn search_examples_finds_results_or_reports_a_missing_corpus() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp
+        .offline
         .search_examples(Parameters(SearchExamplesParams {
             query: "closures".to_string(),
             limit: Some(3),
@@ -135,6 +141,7 @@ async fn search_examples_finds_results_or_reports_a_missing_corpus() {
 async fn search_examples_reports_no_results() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp
+        .offline
         .search_examples(Parameters(SearchExamplesParams {
             query: "zzznonexistentqueryxyz999".to_string(),
             limit: None,
@@ -148,6 +155,7 @@ async fn search_examples_reports_no_results() {
 async fn search_classes_finds_results_for_a_known_topic() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp
+        .offline
         .search_classes(Parameters(SearchClassesParams {
             query: "collection".to_string(),
             limit: Some(3),
@@ -162,6 +170,7 @@ async fn search_classes_finds_results_for_a_known_topic() {
 async fn search_classes_reports_no_results() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp
+        .offline
         .search_classes(Parameters(SearchClassesParams {
             query: "zzznonexistentqueryxyz999".to_string(),
             limit: None,
