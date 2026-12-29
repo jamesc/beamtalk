@@ -7,8 +7,10 @@ defmodule BtAttachWeb.Live.Evaluation do
   takes longer than the workspace is waited for is stopped there too: nobody would see
   what it gives, and until it ends the session runs nothing else (BT-5081, BT-7459).
 
-  Not for what has to end once it began, such as loading the project. And only while the
-  page is there: when it goes before the time is up, nobody stops the evaluation.
+  Not for what has to end once it began, such as the page's own button that loads the
+  project. A load that someone types, such as `Workspace sync`, is code like any other here
+  and is stopped, which can leave some classes new and others old; `:sync` is not. And only
+  while the page is there: when it goes before the time is up, nobody stops the evaluation.
   """
 
   alias BtAttach.Facade
