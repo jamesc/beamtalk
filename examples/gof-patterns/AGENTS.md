@@ -116,7 +116,7 @@ typed Actor subclass: Counter
 ```
 
 - `Object subclass:` holds no data at all: class methods (`class square: n => n * n`) and calls into Erlang.
-- `Supervisor subclass:` starts actors: `childSpecs => #(Counter)`. It restarts only those that ask for it: `class supervisionPolicy -> RestartStrategy => #permanent` in the actor.
+- `Supervisor subclass:` starts actors: `childSpecs => #(Counter)`. By default it restarts none of them. An actor asks for it with `class supervisionPolicy -> RestartStrategy => #permanent` (always) or `#transient` (after a crash only).
 - `typed` makes the checker warn about a missing annotation.
 - A class has no variables of its own. Shared state is in an actor, an `AtomicCounter` or an `Ets`.
 - The keyword constructor wants every field; `Point new: #{#x => 3}` keeps the defaults of the others.

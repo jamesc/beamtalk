@@ -1419,6 +1419,25 @@ mod tests {
         assert!(found > 0, "no docs/guide-*.md found");
     }
 
+    /// The tests on `docs/guide-start.md` run against a fixture with the page's
+    /// class, so the two must stay the same.
+    #[test]
+    fn start_page_shows_the_class_of_its_fixture() {
+        let docs = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let read = |name: &str| {
+            fs::read_to_string(docs.join(name))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        let fixture = read("learning/fixtures/basket.bt");
+        let start = fixture.find("typed Actor subclass: Basket").unwrap();
+        let block = format!("```beamtalk\n{}\n```", fixture[start..].trim_end());
+        assert!(
+            read("guide-start.md").contains(&block),
+            "docs/guide-start.md and learning/fixtures/basket.bt differ"
+        );
+    }
+
     // -----------------------------------------------------------------
     // Prose docs
     // -----------------------------------------------------------------

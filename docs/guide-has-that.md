@@ -1,6 +1,6 @@
 # You Would Write This, Beamtalk Has That
 
-Part of the [language guide](beamtalk-language-features.md): what is often written by hand, and what exists for it.
+Part of the [language guide](beamtalk-language-features.md).
 
 What was often written by hand in the Beamtalk packages we looked at, and what exists for it. The comment shows what one writes; the code below it is what to write instead.
 
@@ -96,6 +96,7 @@ TestCase subclass: WaitingTest
     done := AtomicCounter new: #waitingExample
     Timer after: 10 do: [done increment]
     self waitUntil: [done value =:= 1]
+    done delete
 ```
 
 **Parts of a tuple, kinds of a value, another try**

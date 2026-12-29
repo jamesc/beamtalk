@@ -104,7 +104,7 @@ basket items              // => #("pear")
 ```
 
 - **The state is as before the message,** although `add:` had assigned `items` before it raised. What the method had sent to other actors stays done.
-- **After a crash the error is in the log,** and a message to the actor raises `actor_dead`. Nothing starts it again, unless it is a child of a [supervisor](guide-supervision.md) and its class has `class supervisionPolicy -> RestartStrategy => #permanent`. Then it starts with the state that `initialize` gives it.
+- **After a crash the error is in the log,** and a message to the actor raises `actor_dead`. Nothing starts it again, unless it is a child of a [supervisor](guide-supervision.md) and is to be restarted, for example by `class supervisionPolicy -> RestartStrategy => #permanent` (always) or `#transient` (after a crash only) in its class. Then it starts with the state that `initialize` gives it.
 - **An error that you expect** is handled in the method: `[...] on: Error do: [:e | ...]`.
 
 ## Its Tests
