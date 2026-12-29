@@ -90,7 +90,7 @@
 
 // A class-side lookup never answers an instance method of the same name.
 :help HelpTestWidget class nonExistentMethod
-// => ERROR: HelpTestWidget has no nonExistentMethod
+// => ERROR: HelpTestWidget class has no nonExistentMethod
 
 :help Integer class
 // => "== Integer class ==_Class methods:_  parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]_"
