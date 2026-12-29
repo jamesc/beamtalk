@@ -1668,6 +1668,233 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(open(conn, "/next/objects/nope"), "p", "not there any more")
     end
 
+    defp crash(over \\ %{}) do
+      Map.merge(
+        %{
+          id: 1,
+          count: 1,
+          other_reasons: 0,
+          pids: ["<0.901.0>"],
+          at: System.system_time(:millisecond),
+          class: "Counter",
+          name: nil,
+          supervised: false,
+          error: "Error",
+          reason: "blown",
+          place: %{class: "Counter", class_side: false, selector: "increment", line: 8},
+          held: [{"pin", "[redacted]"}, {"value", "3"}]
+        },
+        over
+      )
+    end
+
+    # As the workspace does it: the list first, and then the message.
+    defp crashes(view, crashes) do
+      Stub.put_crashes(crashes)
+      send(view.pid, :beamtalk_crashes_changed)
+      render(view)
+    end
+
+    test "actors that ended with an error are listed, the newest first", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "h2", "Ended with an error")
+
+      Stub.put_crashes([
+        crash(%{
+          id: 9,
+          count: 3,
+          other_reasons: 2,
+          pids: ["<0.950.0>", "<0.940.0>"],
+          name: "tally"
+        }),
+        crash(%{reason: :hidden}),
+        crash(%{reason: :hidden, error: "TypeError"})
+      ])
+
+      view = open(conn, "/next/objects")
+      assert [first, second, third] = code(view, "#ended .slot")
+      assert first =~ ~r/tally.* 3×.*blown and 2 other reasons/
+      assert second =~ ~r/Counter.*an error/
+      assert third =~ ~r/Counter.*TypeError/
+      assert has_element?(view, ~s|#ended a[href="/next/objects/0.950.0"]|)
+      assert has_element?(view, ~s|#ended-list a[href="/next/objects/0.901.0"]|, "Counter")
+      # The list beside the page is narrow.
+      assert has_element?(view, "#ended-list .why", "blown")
+      refute has_element?(view, "#ended-list .why", "other reasons")
+    end
+
+    test "the page of a crashed actor says why and where, and offers nothing to do",
+         %{conn: conn} do
+      Stub.put_crashes([crash(%{count: 2, other_reasons: 1, pids: ["<0.950.0>", "<0.901.0>"]})])
+
+      # Also at the address of an earlier one that its supervisor replaced.
+      for pid <- ["0.950.0", "0.901.0"] do
+        view = open(conn, "/next/objects/#{pid}")
+        assert view |> element("#ended-why") |> render() =~ ~r/This Counter has ended:.*blown/s
+
+        assert has_element?(
+                 view,
+                 ~s|.does a[href="/next/code/Counter/instance/increment"]|,
+                 "Counter » increment"
+               )
+
+        assert has_element?(view, ".does", "line 8")
+        assert has_element?(view, ".does", "It has ended 2 times, also for 1 other reason.")
+        assert has_element?(view, ".rows .slot", "[redacted]")
+        refute has_element?(view, "button", "Stop it")
+        refute has_element?(view, "#send-form")
+      end
+
+      Stub.put_crashes([crash(%{reason: :hidden, place: nil, held: []})])
+      view = open(conn, "/next/objects/0.901.0")
+      assert has_element?(view, "#ended-why", "This Counter has ended with an error.")
+      assert has_element?(view, "p", "Its text is hidden")
+      refute has_element?(view, "h2", "What it held")
+
+      # The kind of error is no secret.
+      Stub.put_crashes([crash(%{reason: :hidden, error: "TypeError"})])
+      view = open(conn, "/next/objects/0.901.0")
+      assert has_element?(view, "#ended-why .bad", "TypeError")
+      assert has_element?(view, "p", "Its text is hidden")
+    end
+
+    test "an actor that crashes while it is on the page becomes its last page", %{conn: conn} do
+      {term, row} = actor("Counter")
+      pid = BtAttachWeb.Live.Next.Workspace.pid_text(row.pid)
+      Stub.put_actors([%{row | pid_text: pid}])
+      Stub.put_bindings([{"c", term}])
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "button", "Stop it…")
+
+      Stub.put_actors([])
+      Stub.refuse_pid("Counter")
+      Stub.set_supervision({:error, :not_inspectable})
+      crashes(view, [crash(%{pids: [pid]})])
+      assert has_element?(view, "#ended-why", "blown")
+
+      # One that ended without an error isn't in the list.
+      Stub.put_crashes([])
+      view = open(conn, "/next/objects/c")
+      ended = "This Counter has ended (#{pid |> String.slice(1..-2//1)})."
+      assert has_element?(view, "p", ended)
+
+      # Also if the list of actors still has it.
+      Stub.put_actors([%{row | pid_text: pid}])
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "p", ended)
+      refute has_element?(view, "button", "Stop it")
+      refute has_element?(view, "#ended-why")
+    end
+
+    test "a system actor that runs has not ended", %{conn: conn} do
+      {term, _row} = actor("TranscriptStream")
+      Stub.put_bindings([{"t", term}])
+      Stub.refuse_pid("TranscriptStream")
+      view = open(conn, "/next/objects/t")
+      refute has_element?(view, "p", "has ended")
+      assert has_element?(view, "h1", "t")
+    end
+
+    test "an actor that is no longer in a slot has not ended for that", %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"c", inner}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+
+      for path <- ["b/worker", "0.901.0/worker", "c"] do
+        Stub.put_bindings([{"b", outer}, {"c", inner}])
+        Stub.seed_inspect_value("Bank", %{"worker" => inner})
+        view = open(conn, "/next/objects/#{path}")
+        assert has_element?(view, "#page", "Counter")
+
+        Stub.put_bindings([{"b", outer}])
+        Stub.seed_inspect_value("Bank", %{"worker" => nil})
+        run_code(view, "1 + 1")
+        assert has_element?(view, "p", "It stopped, or")
+        refute has_element?(view, "p", "has ended")
+      end
+    end
+
+    test "of an actor on another node nobody says that it has ended", %{conn: conn} do
+      name = "elsewhere@localhost"
+
+      far =
+        :erlang.binary_to_term(
+          <<131, 88, 119, byte_size(name), name::binary, 971::32, 0::32, 1::32>>
+        )
+
+      Stub.put_bindings([{"c", {:beamtalk_object, :Counter, :bt@counter, far}}])
+      Stub.refuse_pid("Counter")
+      Stub.set_supervision({:error, :not_inspectable})
+      view = open(conn, "/next/objects/c")
+      refute has_element?(view, "p", "has ended")
+      assert has_element?(view, "h1", "c")
+    end
+
+    test "a mark says that an actor crashed since the Inspector was open", %{conn: conn} do
+      Stub.put_crashes([crash()])
+      view = open(conn, "/next")
+      refute has_element?(view, "#crashed")
+      two = [crash(%{id: 2, class: "Clock", pids: ["<0.902.0>"]}), crash()]
+      crashes(view, two)
+      assert has_element?(view, ~s|.tab #crashed[title="Clock has ended with an error"]|)
+
+      view |> element(".tab", "Inspector") |> render_click()
+      refute has_element?(view, "#crashed")
+      view |> element(".tab", "Code") |> render_click()
+      refute has_element?(view, "#crashed")
+    end
+
+    test "a list that can't be read makes no old crash new", %{conn: conn} do
+      Stub.put_crashes([crash()])
+      view = open(conn, "/next")
+      crashes(view, {:error, :unavailable})
+      run_code(view, "1 + 1")
+      crashes(view, [crash()])
+      refute has_element?(view, "#crashed")
+      refute has_element?(view, ".entry .crashed")
+    end
+
+    test "nor does one that could not be read at first", %{conn: conn} do
+      Stub.put_crashes({:error, :unavailable})
+      view = open(conn, "/next")
+      run_code(view, "1 + 1")
+      crashes(view, [crash()])
+      refute has_element?(view, "#crashed")
+      refute has_element?(view, ".entry .crashed")
+    end
+
+    test "a crash just after a run is told below its result", %{conn: conn} do
+      Stub.put_crashes([crash()])
+      view = open(conn, "/next")
+      run_code(view, "1 + 1")
+      crashes(view, [crash()])
+      refute has_element?(view, ".entry .crashed")
+
+      new = crash(%{id: 2, class: "Clock", pids: ["<0.902.0>"]})
+      crashes(view, [new, crash()])
+      assert view |> element(".entry .crashed") |> render() =~ "blown"
+      assert has_element?(view, ~s|.crashed a[href="/next/objects/0.902.0"]|, "Clock")
+
+      # The next run has nothing to do with it.
+      run_code(view, "2 + 2")
+      crashes(view, [new, crash()])
+      refute has_element?(view, ".entry:last-child .crashed")
+    end
+
+    test "a crash while a run goes on is told once its result is there", %{conn: conn} do
+      gate = gate_eval()
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "f blow!") |> render_submit()
+      assert_receive {:evaluating, "f blow!", pid}
+      crashes(view, [crash()])
+      refute has_element?(view, ".crashed")
+      send(pid, gate)
+      settle(view)
+      assert has_element?(view, ".entry .crashed", "Counter")
+    end
+
     test "a tagged tuple among the values is printed like any other", %{conn: conn} do
       Stub.put_bindings([{"l", [1, {:text, "a"}, 2]}, {"t", {:text, %{a: 1}}}])
       view = open(conn, "/next/objects/l")
@@ -1722,7 +1949,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(".ask button", "Stop it") |> render_click()
       assert {:kill_actor, term} in Stub.calls()
-      assert has_element?(view, "p", "not there any more")
+      assert has_element?(view, "p", "This Counter has ended (")
     end
 
     test "nothing is stopped without the question", %{conn: conn} do

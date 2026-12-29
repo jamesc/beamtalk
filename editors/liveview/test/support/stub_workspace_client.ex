@@ -239,6 +239,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     with nil <- get(:actors_failure), do: {:ok, get(:actors) || []}
   end
 
+  # BT-7386: the actors that ended with an error.
+  def crashes do
+    with crashes when is_list(crashes) <- get(:crashes) || [], do: {:ok, crashes}
+  end
+
+  # A list, or the error of a workspace that can't say.
+  def put_crashes(crashes), do: put(:crashes, crashes)
+  def subscribe_crashes(_pid), do: record({:subscribe_crashes}) && :ok
+
   def actors_soon, do: actors()
 
   @doc "Test helper: `actors` answers this error, or as ever after `nil`."
@@ -2199,6 +2208,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def pid_stats({:beamtalk_object, class, _module, pid} = _term) when is_pid(pid) do
     case Map.get(get(:pid_stats_by_class) || %{}, to_string(class)) do
       nil -> {:ok, %{}}
+      {:error, _} = refused -> refused
       stats -> {:ok, stats}
     end
   end
@@ -2214,6 +2224,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   """
   def seed_pid_stats(class, stats) when is_map(stats) do
     update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), stats) end)
+  end
+
+  @doc """
+  Test helper (BT-7386): `pid_stats/1` of an actor of `class` refuses its pid, as the node
+  does when the actor has ended, and for a system actor that runs.
+  """
+  def refuse_pid(class) do
+    refused = {:error, %{kind: :unknown_actor, message: "Invalid actor PID: <0.971.0>"}}
+    update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), refused) end)
   end
 
   # ── Pure utilities (delegated to real Workspace) ─────────────────────────

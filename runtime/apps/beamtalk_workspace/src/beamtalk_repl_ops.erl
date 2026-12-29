@@ -392,7 +392,7 @@ The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
 Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
 `beamtalk-mcp` gets no more than before.
 """.
--spec crashes() -> beamtalk_workspace_crashes:crashes().
+-spec crashes() -> beamtalk_workspace_crashes:crashes() | {error, unavailable}.
 crashes() ->
     beamtalk_workspace_crashes:list().
 

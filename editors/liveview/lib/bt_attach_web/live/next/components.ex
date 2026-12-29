@@ -16,6 +16,25 @@ defmodule BtAttachWeb.Live.Next.Components do
   alias BtAttach.DocFormat
   alias BtAttachWeb.Live.Next.Paths
 
+  @doc """
+  When something was: the time if it was today, or else the day. In the time of this machine,
+  which is the person's.
+  """
+  def clock(seconds, now \\ :calendar.local_time()) do
+    {{year, month, day}, {hour, minute, _}} =
+      :calendar.system_time_to_local_time(seconds, :second)
+
+    date = Date.new!(year, month, day)
+
+    case now do
+      {{^year, ^month, ^day}, _} -> "#{two(hour)}:#{two(minute)}"
+      {{^year, _, _}, _} -> Calendar.strftime(date, "%-d %b")
+      _ -> Calendar.strftime(date, "%-d %b %Y")
+    end
+  end
+
+  defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
+
   @doc "The arrow of a part that folds."
   def chevron(assigns) do
     ~H"""
