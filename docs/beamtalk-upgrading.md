@@ -83,9 +83,9 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 ## `nil`, `true` and `false` in patterns and names
 
-- **As the value of a map pattern in a `match:` arm, `nil` matches only `nil`.** It used to match anything. Write `_` where you meant that.
+- **As the value of a map pattern in a `match:` arm, `nil` matches only `nil`.** It used to match anything. Write `_` where you meant that. `beamtalk check` doesn't report these arms, because they are still valid: search your `match:` arms for `=> nil`.
 - **A bare `true` or `false` in a pattern is a compile error.** Write `#{"open" => _ :: True}` instead of `#{"open" => true}`.
-- **In a destructuring assignment and in a binary pattern, all three are a compile error.** Use `_` to ignore the value, or bind a variable and compare it.
+- **In a destructuring assignment and in a binary pattern, all three are a compile error.** Use `_` to ignore the value, or bind a variable and compare it. Only in a list pattern with a tail, `#(nil | t) := xs`, does `nil` still test for `nil`.
 - **`nil`, `true`, `false`, `self` and `super` can't be the name of a variable.** Choose another name. `[:self | …]` and fields with these names still work.
 
 ## The IDE's start page
