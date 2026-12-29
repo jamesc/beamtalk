@@ -54,6 +54,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     stale_handle/3,
     does_not_understand/2,
     class_does_not_understand/2,
+    method_not_there/4,
     no_class_message/1,
     raise_type_error/3,
     raise_type_error/4,
@@ -1321,11 +1322,36 @@ does_not_understand(Class, Selector) ->
 no_class_message(Name) ->
     format_text("No class is called ~ts.", [Name]).
 
+-doc """
+The error of a question about a method that `Class` does not have on `Side`, such as
+`:help Counter foo`. `Selector` is a binary when no atom of that name exists. `Hint` is shown
+when no name is near.
+""".
+-spec method_not_there(atom(), instance | class, atom() | binary(), binary()) ->
+    #beamtalk_error{}.
+method_not_there(Class, Side, Selector, Hint) ->
+    Error0 = new(does_not_understand, Class),
+    Error1 =
+        case is_atom(Selector) of
+            true -> with_selector(Error0, Selector);
+            false -> Error0
+        end,
+    Message =
+        case Side of
+            instance -> generate_message(does_not_understand, Class, Selector);
+            class -> class_has_no(Class, Selector)
+        end,
+    with_near(with_message(Error1, Message), {selector, Class, Side, Selector}, Hint).
+
+-spec class_has_no(atom(), atom() | binary()) -> binary().
+class_has_no(Class, Selector) ->
+    format_text("~ts class has no ~ts.", [Class, Selector]).
+
 -doc "`does_not_understand/2` for a message to the class itself.".
 -spec class_does_not_understand(atom(), atom()) -> #beamtalk_error{}.
 class_does_not_understand(Class, Selector) ->
     %% `Class` alone reads like an instance of it was the receiver.
-    Error = with_message_fmt(
-        does_not_understand(Class, Selector), "~ts class has no ~ts.", [Class, Selector]
+    Error = with_message(
+        does_not_understand(Class, Selector), class_has_no(Class, Selector)
     ),
     with_details(Error, #{?BT_NEAR_KEY => {selector, Class, class, Selector}}).

@@ -135,23 +135,30 @@ pub(crate) fn no_method_message(
     selector: &str,
     context: &str,
 ) -> EcoString {
-    let receiver = match receiver {
-        // What a `nil` in the source says about itself.
-        "UndefinedObject" if !class_side => "nil",
-        other => other,
-    };
+    // What a `nil` in the source says about itself; `Nil` is how a union shows it.
+    let names: Vec<&str> = receiver
+        .split(", ")
+        .map(|name| match name {
+            "UndefinedObject" | "Nil" if !class_side => "nil",
+            other => other,
+        })
+        .collect();
+    let receiver = names.join(", ");
     let side = if class_side { " class" } else { "" };
-    let verb = if receiver.contains(", ") {
-        "have"
-    } else {
-        "has"
-    };
+    let verb = if names.len() > 1 { "have" } else { "has" };
     ecow::eco_format!("{receiver}{side} {verb} no {selector}{context}.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nil_is_written_as_in_the_source_in_a_union_too() {
+        let said = |receiver| no_method_message(receiver, false, "size", " (in union A | Nil)");
+        assert_eq!(said("Nil"), "nil has no size (in union A | Nil).");
+        assert_eq!(said("A, Nil"), "A, nil have no size (in union A | Nil).");
+    }
 
     fn corpus() -> serde_json::Value {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
