@@ -177,7 +177,9 @@ pub(crate) fn compile_beside_other_builds(
         errln!(
             "{versions}\nThe workspace {id} loads its code from `{dir}`, so this command writes \
              to `{dir}/separate`.",
-            versions = other.versions,
+            versions = other
+                .versions
+                .unwrap_or_else(|| "It did not say which Beamtalk it runs.".to_owned()),
             id = other.workspace_id,
             dir = other.build_dir.display()
         );
@@ -185,10 +187,17 @@ pub(crate) fn compile_beside_other_builds(
 }
 
 /// Why a workspace can't have the dependencies of the project in `dir` built: another one
-/// of the project runs, is of another build and loads them from the same files.
+/// of the project runs, is of another build and loads them from the same files. Or one
+/// doesn't answer, which may be the workspace itself.
 pub(crate) fn other_build_beside(env: &Env, paths: &BeamtalkPaths, dir: &Path) -> Option<String> {
     let other = other_build_in(env, paths, dir, OwnBuild::Project)?;
-    let (id, versions) = (other.workspace_id, other.versions);
+    let id = other.workspace_id;
+    let Some(versions) = other.versions else {
+        return Some(format!(
+            "The workspace {id} of this project did not say which Beamtalk it runs, so nothing \
+             was built. Sync again."
+        ));
+    };
     Some(format!(
         "The workspace {id} of this project is of another build and loads its code from the same \
          files.\n{versions}\nStop it with `beamtalk workspace stop {id}`."
@@ -204,8 +213,8 @@ fn has_separate_build(project: &Path) -> bool {
 #[derive(Debug, PartialEq)]
 struct Beside {
     workspace_id: String,
-    /// A sentence with the two versions.
-    versions: String,
+    /// A sentence with the two versions. `None` if the workspace did not answer.
+    versions: Option<String>,
     /// From the folder of the command.
     build_dir: PathBuf,
 }
@@ -227,8 +236,8 @@ fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path, build: OwnBuild)
         // Most have never run, or not for long.
         get_node_info(paths, &id).ok()??;
         let versions = match other_build_once_started(env, paths, &id) {
-            Ok(other) => other?.versions().to_owned(),
-            Err(_) => "It did not say which Beamtalk it runs.".to_owned(),
+            Ok(other) => Some(other?.versions().to_owned()),
+            Err(_) => None,
         };
         let project = get_workspace_metadata(paths, &id).ok()?.project_path;
         Some(Beside {
@@ -490,7 +499,8 @@ mod tests {
             let other = sees(dir, build).unwrap();
             assert_eq!(other.workspace_id, two.other.id);
             assert_eq!(other.build_dir, build_dir);
-            assert!(other.versions.contains(OTHER_BUILD), "{other:?}");
+            let versions = other.versions.unwrap();
+            assert!(versions.contains(OTHER_BUILD), "{versions}");
         }
         assert_eq!(sees(folder, OwnBuild::Project), None, "it isn't compiled");
         let elsewhere = tempfile::tempdir().unwrap();
@@ -507,6 +517,12 @@ mod tests {
         let same = Two::new(closed_port(), spawn_auth_ok_server(hang_up));
         assert_eq!(of(&same), None);
         let silent = Two::new(closed_port(), spawn_auth_error_server("Invalid cookie"));
-        assert!(of(&silent).unwrap().versions.contains("did not say"));
+        assert_eq!(of(&silent).unwrap().versions, None);
+        // It may be the one that asks, so it isn't to be stopped.
+        for (two, sync_again) in [(&silent, true), (&two, false)] {
+            let why = other_build_beside(&env, two.home.paths(), two.project.path()).unwrap();
+            assert_eq!(why.contains("Sync again"), sync_again, "{why}");
+            assert_eq!(why.contains("workspace stop"), !sync_again, "{why}");
+        }
     }
 }

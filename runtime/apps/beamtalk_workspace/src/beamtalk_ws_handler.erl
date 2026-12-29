@@ -839,8 +839,9 @@ Whether a client may connect: `protocol_version` must equal
 
 Its Beamtalk version doesn't matter (BT-7416): the code that a client sends
 is compiled and run here, so a client only has to understand the answers. A
-client that needs the same build, because it has just started this node or
-answers with a compiler of its own, asks `describe` for the version.
+client that needs the same build, because it has just started this node, or
+that answers with a compiler of its own and says so, asks `describe` for the
+version.
 
 `shutdown` (`workspace stop`) is exempt: it must be able to stop any node, and
 `handle_protocol/3` restricts its connection to the `shutdown` op.
