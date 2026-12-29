@@ -14,6 +14,7 @@ defmodule BtAttachWeb.Live.Next.Find do
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
 
   @shown 12
@@ -35,21 +36,32 @@ defmodule BtAttachWeb.Live.Next.Find do
   is in it.
   """
   def open(socket) do
-    socket = Code.retry_others(socket)
-    ctx = RequestContext.build(socket)
-    others = socket.assigns.others
-
     socket
+    |> Code.retry_others()
     |> assign(init_assigns())
-    |> assign(finding: true, find_index: nil)
-    |> start_async(:find_index, fn -> read(others, ctx) end)
+    |> assign(:finding, true)
+    |> read_index()
   end
 
-  defp read(others, ctx) do
+  @doc "The test files were read meanwhile: an open search looks in them too."
+  def again(%{assigns: %{finding: true}} = socket), do: read_index(socket)
+  def again(socket), do: socket
+
+  defp read_index(%{assigns: %{others: others, rows: rows}} = socket) do
+    ctx = RequestContext.build(socket)
+    # Those of the test files that are not loaded, which the workspace leaves out.
+    tests = Enum.filter(rows, &TestFiles.unloaded?/1)
+
+    socket
+    |> assign(:find_index, nil)
+    |> start_async(:find_index, fn -> read(others, tests, ctx) end)
+  end
+
+  defp read(others, tests, ctx) do
     {index, error} =
       case Facade.dispatch(:symbols, %{scope: "all"}, ctx) do
-        {:value, %{"classes" => classes}} when is_list(classes) -> {index(classes), nil}
-        other -> {[], Code.error_text(other)}
+        {:value, %{"classes" => classes}} when is_list(classes) -> {index(classes ++ tests), nil}
+        other -> {index(tests), Code.error_text(other)}
       end
 
     {index ++ other_index(others), error || Code.others_error(others)}
