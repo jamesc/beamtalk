@@ -211,7 +211,10 @@ TestCase subclass: CallNodeLineTest
 
   // A pattern that doesn't fit.
   pick: value =>
-    picked := value match: [1 -> #one; 2 -> #two]
+    picked := value match: [
+      1 -> #one;
+      2 -> #two
+    ]
     picked size
 
   takeApart: value =>
@@ -226,4 +229,4 @@ TestCase subclass: CallNodeLineTest
   testDestructuringErrorReportsItsLine =>
     trace := [self takeApart: 3] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #takeApart: in: trace
-    self assert: frame line equals: 218
+    self assert: frame line equals: 221
