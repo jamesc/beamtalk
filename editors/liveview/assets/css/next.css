@@ -104,6 +104,9 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
   background: var(--side); border-bottom: 1px solid var(--line);
 }
 .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project.in-app { margin-left: -8px; padding: 0 8px; line-height: 28px; border-radius: 7px; font-weight: 700; }
+.project.in-app:hover { background: var(--pick); }
+html:not([data-app]) .project.in-app, html[data-app] strong.project { display: none; }
 .tabs { display: flex; gap: 4px; }
 .tab { min-height: 28px; padding: 0 10px; border-radius: 7px; color: var(--mute); display: inline-flex; align-items: center; gap: 6px; }
 .tab:hover { background: var(--pick); }
