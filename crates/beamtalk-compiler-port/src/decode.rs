@@ -546,6 +546,12 @@ pub(crate) fn parse_class_info_from_meta_term(
         state_types,
         state_has_default,
         state_kinds,
+        // ADR 0071: absent when the class has none, and in older artifacts.
+        internal_state: map_get(m, "internal_fields")
+            .map(term_to_atom_list)
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
         initialize_assigns,
         has_dynamic_field_writer,
         methods,

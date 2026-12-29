@@ -26,14 +26,20 @@ restart of this server forgets all of them.
 The IDE does it with the operation `agent-turn`. That one is `admin`, which no agent has, and takes a
 process, which only a client over distribution can send. So a connection can't name a question
 for itself. That is no protection: code that an agent evaluates can call these functions.
+
+A new class whose definition is evaluated is no entry of the ChangeLog, so undoing a question
+leaves it. This server remembers which question it was evaluated for (`defined/0`), so that the IDE can
+say so. Like the class it is gone when the workspace restarts.
 """.
 
 -behaviour(gen_server).
 
--export([start_link/0, open/3, close/1, current/2, open_turns/0]).
+-export([start_link/0, open/3, close/1, current/2, open_turns/0, define/1, defined/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(TABLE, ?MODULE).
+%% A bag of `{Turn, ClassName}`.
+-define(DEFINED, beamtalk_workspace_turns_defined).
 
 -type key() :: binary().
 -type turn() :: binary().
@@ -83,10 +89,52 @@ current(Key, Began) when is_binary(Key), is_integer(Began) ->
 current(_Key, _Began) ->
     undefined.
 
+-doc "The caller defined these classes, and no entry says so. Kept if it did so for a question.".
+-spec define([binary()]) -> ok.
+define(ClassNames) ->
+    case beamtalk_refactor_support:turn() of
+        undefined ->
+            ok;
+        Turn ->
+            try
+                gen_server:call(?MODULE, {define, Turn, ClassNames})
+            catch
+                %% The class is there all the same.
+                exit:_ -> ok
+            end
+    end.
+
+-doc """
+The classes that were defined for each question without an entry. One that has a file since, or
+is gone, is left out.
+""".
+-spec defined() -> #{turn() => [binary()]}.
+defined() ->
+    try
+        maps:groups_from_list(
+            fun({Turn, _Name}) -> Turn end,
+            fun({_Turn, Name}) -> Name end,
+            [Defined || {_Turn, Name} = Defined <- ets:tab2list(?DEFINED), only_evaluated(Name)]
+        )
+    catch
+        error:badarg -> #{}
+    end.
+
+-spec only_evaluated(binary()) -> boolean().
+only_evaluated(Name) ->
+    case beamtalk_repl_errors:safe_to_existing_atom(Name) of
+        {ok, Class} ->
+            beamtalk_class_registry:class_exists(Class) andalso
+                beamtalk_repl_loader_changelog_entries:class_source_file(Name) =:= nil;
+        {error, _} ->
+            false
+    end.
+
 -spec init([]) -> {ok, no_state}.
 init([]) ->
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     _ = ets:new(?TABLE, [named_table, protected, set, {read_concurrency, true}]),
+    _ = ets:new(?DEFINED, [named_table, protected, bag]),
     {ok, no_state}.
 
 handle_call({open, Key, Turn, Owner}, _From, State) ->
@@ -94,7 +142,10 @@ handle_call({open, Key, Turn, Owner}, _From, State) ->
     true = ets:insert(?TABLE, {Key, Turn, now_ms(), erlang:monitor(process, Owner)}),
     {reply, ok, State};
 handle_call({close, Key}, _From, State) ->
-    {reply, forget(Key), State}.
+    {reply, forget(Key), State};
+handle_call({define, Turn, ClassNames}, _From, State) ->
+    true = ets:insert(?DEFINED, [{Turn, Name} || Name <- ClassNames]),
+    {reply, ok, State}.
 
 handle_cast(_Msg, State) ->
     {noreply, State}.

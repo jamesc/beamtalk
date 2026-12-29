@@ -22,6 +22,7 @@ fn make_value_class(name: &str, slots: &[&str]) -> ClassDefinition {
             )),
             comments: beamtalk_core::ast::CommentAttachment::default(),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::new(Identifier::new(*slot_name, s()), s())
         })
         .collect();

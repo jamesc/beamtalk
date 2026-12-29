@@ -95,6 +95,9 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     run_timed/4,
     summary_line/5,
     find_test_classes/0,
+    find_tests_to_run/0,
+    is_test_selector/1,
+    is_sample_file/1,
     test_class_selectors/1,
     class_test_plan/1,
     spawn_test_execution/6,
@@ -407,6 +410,68 @@ find_test_classes() ->
      || ClassName <- beamtalk_class_registry:all_subclasses('TestCase'),
         beamtalk_class_metadata:lookup_is_abstract(ClassName) =/= {ok, true}
     ].
+
+-doc """
+The loaded test classes that a run of all tests runs, the ones that `beamtalk test` runs (BT-7374):
+those of `find_test_classes/0`, without the samples in `fixtures/` and without a class that has no
+test of its own and inherits none.
+""".
+-spec find_tests_to_run() -> [atom()].
+find_tests_to_run() ->
+    [
+        ClassName
+     || ClassName <- find_test_classes(),
+        not is_sample(ClassName),
+        lists:any(
+            fun(Selector) -> is_test_selector(atom_to_binary(Selector, utf8)) end,
+            test_class_selectors(ClassName)
+        )
+    ].
+
+-spec is_sample(atom()) -> boolean().
+is_sample(ClassName) ->
+    case
+        beamtalk_reflection:source_file_from_module(
+            beamtalk_object_class_read:named_module(ClassName)
+        )
+    of
+        nil -> false;
+        File -> is_sample_file(File)
+    end.
+
+-doc """
+Whether a file is in a `fixtures` folder below the `test` folder of its project, where
+`beamtalk test` looks for no tests.
+""".
+-spec is_sample_file(binary()) -> boolean().
+is_sample_file(File) ->
+    Folders = lists:droplast(folders(File)),
+    lists:member(
+        <<"fixtures">>,
+        lists:dropwhile(fun(Folder) -> Folder =/= <<"test">> end, in_project(Folders))
+    ).
+
+%% Without the folders of the project, which is where the workspace and a test run are at home. They
+%% can have these names too.
+-spec in_project([binary()]) -> [binary()].
+in_project(Folders) ->
+    maybe
+        {ok, Cwd} ?= file:get_cwd(),
+        Root = folders(unicode:characters_to_binary(Cwd)),
+        true ?= lists:prefix(Root, Folders),
+        lists:nthtail(length(Root), Folders)
+    else
+        _ -> Folders
+    end.
+
+-spec folders(binary()) -> [binary()].
+folders(Path) ->
+    binary:split(Path, [<<"/">>, <<"\\">>], [global]).
+
+-doc "Whether a method with this selector is a test.".
+-spec is_test_selector(binary()) -> boolean().
+is_test_selector(<<"test", _/binary>>) -> true;
+is_test_selector(_Selector) -> false.
 
 -doc """
 Instance selectors of a test class: its own and those it inherits from every
@@ -1012,17 +1077,10 @@ inspected, so any map keyed by selector (e.g. #{Selector => true}) works too.
 """.
 -spec discover_test_methods(map()) -> [atom()].
 discover_test_methods(FlatMethods) ->
-    TestMethods = maps:fold(
-        fun(Selector, _Info, Acc) ->
-            case atom_to_list(Selector) of
-                "test" ++ _ -> [Selector | Acc];
-                _ -> Acc
-            end
-        end,
-        [],
-        FlatMethods
-    ),
-    lists:sort(TestMethods).
+    lists:sort([
+        Selector
+     || Selector <- maps:keys(FlatMethods), is_test_selector(atom_to_binary(Selector, utf8))
+    ]).
 
 -doc """
 Resolve the BEAM module atom for a class name (no gen_server call).

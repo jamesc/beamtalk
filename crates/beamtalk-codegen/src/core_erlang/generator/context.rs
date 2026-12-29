@@ -213,11 +213,11 @@ pub(in crate::core_erlang) struct ClassContext {
     /// body is generated; empty for every other kind of unit.
     pub own_dispatch_arms:
         std::collections::HashMap<String, crate::core_erlang::value_type_codegen::OwnDispatchArm>,
-    /// Auto-generated keyword constructor selector for Value subclass: classes.
+    /// Auto-generated keyword constructor selectors for Value subclass: classes.
     /// E.g. `"symName:"` for a single-slot class, `"x:y:"` for two slots.
     /// Set during class method codegen to route `ClassName slot: value` to the correct
     /// class-side constructor instead of the instance-side getter.
-    pub class_slot_constructor_selector: Option<String>,
+    pub class_slot_constructor_selectors: Vec<String>,
     /// Whether we're currently generating a class-side method body.
     /// When true, field access/assignment should produce a compile error.
     pub in_class_method: bool,
@@ -244,7 +244,7 @@ pub(in crate::core_erlang) struct SavedClassMethodCtx {
     had_context: bool,
     in_class_method: bool,
     class_method_selectors: std::collections::HashSet<String>,
-    class_slot_constructor_selector: Option<String>,
+    class_slot_constructor_selectors: Vec<String>,
     builder_class_method_class: Option<String>,
     // the instance-`State` version
     // counter lives outside `ClassContext` (it's shared by every class, not
@@ -281,7 +281,7 @@ impl ClassContext {
             own_class_name: None,
             sealed_method_selectors: std::collections::HashSet::new(),
             own_dispatch_arms: std::collections::HashMap::new(),
-            class_slot_constructor_selector: None,
+            class_slot_constructor_selectors: Vec::new(),
             in_class_method: false,
             stdlib_mode: false,
             builder_class_method_class: None,
@@ -341,7 +341,7 @@ impl CoreErlangGenerator {
             had_context: self.class_context.is_some(),
             in_class_method: self.in_class_method(),
             class_method_selectors: self.class_method_selectors().clone(),
-            class_slot_constructor_selector: self.class_slot_constructor_selector().cloned(),
+            class_slot_constructor_selectors: self.class_slot_constructor_selectors().to_vec(),
             builder_class_method_class: self.builder_class_method_class(),
             builder_instance_super: self.builder_instance_super.take(),
             state_version: self.state_version(),
@@ -354,7 +354,7 @@ impl CoreErlangGenerator {
         // `class_self_dispatch_local` (the fun has no `class_<sel>` export) before
         // it ever consults this set, so it is not needed for dispatch.
         self.class_method_selectors_mut().clear();
-        self.set_class_slot_constructor_selector(None);
+        self.set_class_slot_constructor_selectors(Vec::new());
         self.set_builder_class_method_class(Some(class_name.to_string()));
         saved
     }
@@ -368,7 +368,7 @@ impl CoreErlangGenerator {
         if saved.had_context {
             self.set_in_class_method(saved.in_class_method);
             *self.class_method_selectors_mut() = saved.class_method_selectors;
-            self.set_class_slot_constructor_selector(saved.class_slot_constructor_selector);
+            self.set_class_slot_constructor_selectors(saved.class_slot_constructor_selectors);
             self.set_builder_class_method_class(saved.builder_class_method_class);
         } else {
             // No enclosing class context — drop the one we created so standalone

@@ -37,6 +37,7 @@ fn slot(name: &str, ty: Option<&str>) -> AstStateDeclaration {
         doc_comment: None,
         declared_keyword: DeclaredKeyword::default(),
         slot_kind: beamtalk_core::ast::SlotKind::default(),
+        is_internal: false,
         span: s(),
     }
 }

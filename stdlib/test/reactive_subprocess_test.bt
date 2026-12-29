@@ -142,6 +142,12 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess open: self sleepExe args: self sleepArgs notify: delegate) unwrap
     self assert: proc close equals: nil
     self assert: proc close equals: nil
+    // BT-7379: the actor has ended with it.
+    self waitUntil: [proc isAlive not]
+    self assert: proc close equals: nil
+    self should: [proc writeLine: "after close"] raise: #port_closed
+    self should: [proc exitCode] raise: #actor_dead
+    self deny: delegate exitReceived
     self assert: delegate stop equals: #ok
     self assert: proc stop equals: #ok
 

@@ -205,8 +205,8 @@ defmodule BtAttach.Agent.GuideTest do
     for n <- 1..19, do: write(project, "#{n}.md", Enum.map_join(1..100, " ", &"@s/#{&1}"))
 
     {time, guide} = :timer.tc(fn -> read(project, ["a/**/b"]) end, :millisecond)
-    # It was more than a minute.
-    assert time < 3_000
+    # It was more than a minute. It takes half a second, or 5 on a runner with other tests.
+    assert time < 20_000
     assert "1.md" in names(guide)
     assert Enum.any?(guide.left_out, &(&1 =~ "there are too many"))
 

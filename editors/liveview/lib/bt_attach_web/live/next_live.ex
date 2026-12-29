@@ -25,6 +25,7 @@ defmodule BtAttachWeb.NextLive do
   import BtAttachWeb.Live.Next.Components
   import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
+  alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
@@ -37,6 +38,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
+  alias BtAttachWeb.Live.Next.Home
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Packages
@@ -47,6 +49,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.Next.Tests
+  alias BtAttachWeb.Live.Next.Texts
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
@@ -65,6 +68,7 @@ defmodule BtAttachWeb.NextLive do
     module: :code,
     alias: :code,
     package: :code,
+    text: :code,
     uses: :code,
     tests: :code,
     objects: :objects,
@@ -116,6 +120,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(Home.init_assigns())
       |> assign(ProjectApplication.init_assigns())
 
     if connected?(socket),
@@ -125,6 +130,7 @@ defmodule BtAttachWeb.NextLive do
          |> assign(:token, WorkspaceSession.token(socket))
          |> Work.restore_open()
          |> Code.restore_drafts()
+         |> Home.restore()
          |> Agent.follow()
          |> attach()},
       else: {:ok, socket}
@@ -234,6 +240,7 @@ defmodule BtAttachWeb.NextLive do
      |> clear_unread()
      |> Code.forget_package()
      |> read()
+     |> Home.keep()
      |> Code.leave_note()
      |> Tests.keep()
      |> Changes.leave()}
@@ -251,6 +258,7 @@ defmodule BtAttachWeb.NextLive do
         erlang: nil,
         alias: nil,
         package: nil,
+        text: nil,
         uses: nil,
         object: nil,
         processes: nil
@@ -263,23 +271,23 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
-    socket = if place == :package, do: socket, else: assign(socket, :package, nil)
+    socket = if place in [:home, :package], do: socket, else: assign(socket, :package, nil)
+    socket = if place == :text, do: socket, else: assign(socket, :text, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
   end
 
-  # `/next` keeps the class it opened on: another class being loaded is no reason
-  # to move the reader, nor to bring Back somewhere else.
-  defp read(%{assigns: %{rows: rows, home: home} = a} = socket, :home, _params) do
-    class =
-      cond do
-        Enum.any?(rows, &(&1["name"] == home)) -> home
-        unloaded?(a.loading, a.synced, a.project, rows) -> nil
-        true -> Code.first_class(rows)
-      end
+  defp read(%{assigns: %{project: %{name: name}}} = socket, :home, _params),
+    do: read(socket, :package, %{"name" => name})
 
-    socket = assign(socket, :home, class)
+  # Without a project `/next` keeps the class it opened on: another class being loaded is no reason
+  # to move the reader, nor to bring Back somewhere else.
+  defp read(%{assigns: %{rows: rows, home: home}} = socket, :home, _params) do
+    class =
+      if Enum.any?(rows, &(&1["name"] == home)), do: home, else: Code.first_class(rows)
+
+    socket = assign(socket, home: class, package: nil)
 
     if class,
       do: read(socket, :class, %{"class" => class}),
@@ -309,8 +317,13 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :alias, %{"name" => name}),
     do: socket |> Aliases.show(name) |> title(name)
 
-  defp read(socket, :package, %{"name" => name}),
-    do: socket |> Packages.show(name) |> title(name)
+  defp read(socket, :package, %{"name" => name}) do
+    socket = socket |> Packages.show(name) |> title(name)
+    if Home.own?(socket.assigns.project, name), do: Home.count(socket), else: socket
+  end
+
+  defp read(socket, :text, %{"name" => name}),
+    do: socket |> Texts.show(name) |> title(name)
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
@@ -649,6 +662,12 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+
+  # It also writes into the owner's conversation, which the workspace knows nothing of.
+  def handle_event("undo_turn", %{"turn" => turn}, %{assigns: %{role: :owner}} = socket)
+      when is_binary(turn),
+      do: {:noreply, Changes.undo_shown(socket, turn)}
+
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
   def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
@@ -779,6 +798,8 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, socket |> failed(failure) |> look_again(tries)}
 
   def handle_async(:look, {:exit, _reason}, socket), do: {:noreply, look_again(socket, 0)}
+
+  def handle_async(:count_git, result, socket), do: {:noreply, Home.counted(socket, result)}
 
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)
@@ -1005,7 +1026,7 @@ defmodule BtAttachWeb.NextLive do
 
     if socket.assigns.attached do
       new = lost and socket.assigns.session_id != before
-      socket |> assign(:back, if(new, do: @new_session)) |> read()
+      socket |> assign(:back, if(new, do: @new_session)) |> read() |> Home.keep()
     else
       socket
     end

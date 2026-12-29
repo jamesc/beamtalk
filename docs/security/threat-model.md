@@ -333,6 +333,24 @@ name that is closed to the agent (`ClosedFiles`), and of a size and number that 
 server checks (`BtAttach.Agent.Picture`). Until then it is in the front's memory only, not
 in a temporary file. A picture can show a secret, and nothing looks for that.
 
+## The project's own texts (BT-7376)
+
+`/next` shows the project's `README.md` and `AGENTS.md`. A project can come from anywhere,
+so its texts are not trusted.
+
+- *What is read.* `project-text` reads these two files and no other. A link in their place
+  is refused, unless it leads to the other of the two, so that a project can't show its
+  reader's `.env` as its README. Who can swap the file between the check and the read can
+  change the project's files, and read them, anyway.
+- *What is shown.* No HTML of theirs gets into the page and no picture is fetched. Only web
+  and mail addresses become links; they open a tab of their own, and a link's text can say
+  another address than it has, as on any page. *Try it* puts code in the Workspace's box
+  and runs nothing. An agent reads these texts too, so HTML comments and characters that
+  don't show, or that turn the text around, are shown as text.
+- *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
+  So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
+  a long comment in code. A text that goes over it is shown as it is written.
+
 ## Residual risks (accepted)
 
 - **Owner = RCE.** The facade is not a sandbox; only Observer is non-executing.

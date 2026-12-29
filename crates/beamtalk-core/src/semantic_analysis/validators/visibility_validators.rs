@@ -16,6 +16,13 @@
 //!   class in its public signature (parameter types, return types, state type
 //!   annotations). Internal-on-internal is fine.
 //!
+//! - **E0404 (internal field from another package):** Code outside package B
+//!   must not read, write or redeclare a field that B declares `internal`. This
+//!   module checks `self.field` in a subclass or a standalone method, and the
+//!   redeclaration; the type checker checks the construction sites. The
+//!   generated getter, `with…:` method and constructor of such a field are
+//!   internal methods (E0403).
+//!
 //! ADR 0108 Phase 5 extends E0402 to `internal type` aliases in two
 //! ways: a public class/protocol signature directly naming an internal alias
 //! is a leak (mirrors the internal-class rule exactly), and a *public* alias
@@ -36,11 +43,16 @@ use std::collections::{HashMap, HashSet};
 ///
 /// `current_package` is the package being compiled. When `None` (REPL / script),
 /// no visibility checks are run — there is no cross-package context.
+///
+/// `is_test_source` leaves out the leaked-visibility check (E0402): a test
+/// source is no part of what the package offers, so its signatures may name the
+/// package's internal classes (BT-7390). Another package's stay refused (E0401).
 pub fn check_class_visibility(
     module: &Module,
     hierarchy: &ClassHierarchy,
     alias_registry: &AliasRegistry,
     current_package: Option<&str>,
+    is_test_source: bool,
     provision_packages: &HashMap<EcoString, EcoString>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -69,7 +81,7 @@ pub fn check_class_visibility(
         }
 
         // E0402: leaked visibility — only applies to public classes
-        if !class.is_internal {
+        if !class.is_internal && !is_test_source {
             check_leaked_visibility_class(
                 class,
                 alias_registry,
@@ -104,6 +116,14 @@ pub fn check_class_visibility(
         }
     }
 
+    check_internal_field_use(
+        module,
+        current_pkg,
+        hierarchy,
+        is_foreign_provision,
+        diagnostics,
+    );
+
     // E0401: class references in expressions (e.g. `ParserState new`, `x isKindOf: ParserState`)
     for stmt in &module.expressions {
         check_expression_cross_package(&stmt.expression, current_pkg, hierarchy, diagnostics);
@@ -130,6 +150,26 @@ pub fn check_class_visibility(
         }
     }
 
+    check_standalone_method_visibility(
+        module,
+        current_pkg,
+        hierarchy,
+        alias_registry,
+        is_test_source,
+        diagnostics,
+    );
+}
+
+/// E0401 and E0402 for the standalone (`Class >> selector`) methods of `module`;
+/// for `is_test_source`, see [`check_class_visibility`].
+fn check_standalone_method_visibility(
+    module: &Module,
+    current_pkg: &str,
+    hierarchy: &ClassHierarchy,
+    alias_registry: &AliasRegistry,
+    is_test_source: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     // E0401: extension method targets
     for method_def in &module.method_definitions {
         // Check if the target class is internal and from another package
@@ -156,19 +196,128 @@ pub fn check_class_visibility(
             check_expression_cross_package(&stmt.expression, current_pkg, hierarchy, diagnostics);
         }
 
-        check_standalone_signature_leaked(
-            method_def,
-            current_pkg,
-            hierarchy,
-            alias_registry,
-            diagnostics,
-        );
+        if !is_test_source {
+            check_standalone_signature_leaked(
+                method_def,
+                current_pkg,
+                hierarchy,
+                alias_registry,
+                diagnostics,
+            );
+        }
+    }
+}
+
+/// E0404: a field that another package declares `internal`, used from
+/// `current_pkg`. `owner` is the class that declares it.
+pub(crate) fn internal_field_diagnostic(
+    field: &str,
+    owner: &str,
+    owner_package: &str,
+    current_pkg: &str,
+    span: Span,
+) -> Diagnostic {
+    Diagnostic::error(
+        format!(
+            "Field '{field}' is internal to package '{owner_package}' and cannot be used from '{current_pkg}'"
+        ),
+        span,
+    )
+    .with_hint(format!("'{field}' is declared 'internal' in '{owner}'"))
+    .with_category(DiagnosticCategory::Visibility)
+}
+
+/// E0404 in the classes and standalone methods of `module`: `self.field`, read
+/// or written, and the redeclaration of an inherited field, where the field is
+/// `internal` to another package. Also a public field that a subclass declares
+/// `internal`: the inherited constructor and the superclass still name it.
+fn check_internal_field_use(
+    module: &Module,
+    current_pkg: &str,
+    hierarchy: &ClassHierarchy,
+    is_foreign_provision: impl Fn(&crate::ast::ClassDefinition, &MethodDefinition) -> bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut check_body = |class_name: &EcoString, method: &MethodDefinition| {
+        for stmt in &method.body {
+            walk_expression(&stmt.expression, &mut |expr| {
+                if let Expression::FieldAccess {
+                    receiver, field, ..
+                } = expr
+                    && receiver.is_self()
+                    && let Some((owner, owner_package)) =
+                        hierarchy.field_internal_elsewhere(class_name, &field.name, current_pkg)
+                {
+                    diagnostics.push(internal_field_diagnostic(
+                        &field.name,
+                        owner,
+                        owner_package,
+                        current_pkg,
+                        field.span,
+                    ));
+                }
+            });
+        }
+    };
+    for class in &module.classes {
+        for method in class.methods.iter().chain(&class.class_methods) {
+            if !is_foreign_provision(class, method) {
+                check_body(&class.name.name, method);
+            }
+        }
+    }
+    for standalone in &module.method_definitions {
+        check_body(&standalone.class_name.name, &standalone.method);
+    }
+    for class in &module.classes {
+        let Some(superclass) = hierarchy.superclass_link(class) else {
+            continue;
+        };
+        for state in &class.state {
+            let field = &state.name.name;
+            if let Some((owner, owner_package)) =
+                hierarchy.field_internal_elsewhere(&superclass, field, current_pkg)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        format!(
+                            "Field '{field}' of '{}' has the name of a field that '{owner}' declares 'internal' to package '{owner_package}'",
+                            class.name.name
+                        ),
+                        state.name.span,
+                    )
+                    .with_hint(format!(
+                        "Both would be the same field of the object. Give the field of '{}' another name",
+                        class.name.name
+                    ))
+                    .with_category(DiagnosticCategory::Visibility),
+                );
+            } else if state.is_internal
+                && let Some(owner) = hierarchy.field_owner(&superclass, field)
+                && !owner.internal_state.contains(field)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        format!(
+                            "Field '{field}' of '{}' can't be 'internal': it is public in '{}'",
+                            class.name.name, owner.name
+                        ),
+                        state.name.span,
+                    )
+                    .with_hint(format!(
+                        "Both are the same field of the object. Remove 'internal', or give the field of '{}' another name",
+                        class.name.name
+                    ))
+                    .with_category(DiagnosticCategory::Visibility),
+                );
+            }
+        }
     }
 }
 
 /// E0402 (ADR 0164 §4) over every signature of `module` that
 /// [`check_class_visibility`]'s public-signature check leaves alone: the
-/// state and methods of an internal class, an internal method, a
+/// state and methods of an internal class, an internal field or method, a
 /// standalone method on an internal or unknown class, and every protocol
 /// signature and provided method. Like that check, it
 /// runs only for a package (`current_package`). A method flattened into a
@@ -191,20 +340,19 @@ pub fn check_internal_recursive_alias_exports(
     };
     for class in &module.classes {
         let class_name = &class.name.name;
-        if class.is_internal {
-            for ty in class
-                .state
-                .iter()
-                .filter_map(|s| s.type_annotation.as_ref())
-            {
-                check_internal_recursive_alias_export(
-                    ty,
-                    class_name,
-                    None,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
+        for ty in class
+            .state
+            .iter()
+            .filter(|s| class.is_internal || s.is_internal)
+            .filter_map(|s| s.type_annotation.as_ref())
+        {
+            check_internal_recursive_alias_export(
+                ty,
+                class_name,
+                None,
+                alias_registry,
+                diagnostics,
+            );
         }
         for method in class.methods.iter().chain(class.class_methods.iter()) {
             if (class.is_internal || method.is_internal) && !is_provision(class, method) {
@@ -646,8 +794,9 @@ fn check_leaked_visibility_class(
 ) {
     let class_name = &class.name.name;
 
-    // Check state field type annotations
-    for state in &class.state {
+    // Check state field type annotations. Only this package may name an
+    // internal field, so its type can be internal as well.
+    for state in class.state.iter().filter(|s| !s.is_internal) {
         if let Some(ref ty) = state.type_annotation {
             check_type_annotation_leaked(
                 ty,
@@ -1111,6 +1260,62 @@ fn check_alias_leak_ref(
 /// Selector and span of each `internal` method on one side of a class.
 type InternalMethods = Vec<(EcoString, Span)>;
 
+/// The internal methods of `module` per owning class, `(class, instance side, class
+/// side)`, in order of first appearance: those written in a class body or standalone
+/// (BT-4923), then those that the compiler generates for an internal field.
+fn internal_methods_by_class<'m>(
+    module: &'m Module,
+    hierarchy: &ClassHierarchy,
+) -> Vec<(&'m str, InternalMethods, InternalMethods)> {
+    let mut by_class: Vec<(&str, InternalMethods, InternalMethods)> = Vec::new();
+    let mut add = |class_name: &'m str, side: MethodSide, selector: EcoString, span: Span| {
+        let idx = by_class
+            .iter()
+            .position(|(n, _, _)| *n == class_name)
+            .unwrap_or_else(|| {
+                by_class.push((class_name, Vec::new(), Vec::new()));
+                by_class.len() - 1
+            });
+        match side {
+            MethodSide::Instance => by_class[idx].1.push((selector, span)),
+            MethodSide::Class => by_class[idx].2.push((selector, span)),
+        }
+    };
+    for (class_name, side, method) in module.methods_with_owner() {
+        if method.is_internal {
+            add(class_name, side, method.selector.name(), method.span);
+        }
+    }
+    for class in &module.classes {
+        let Some(info) = hierarchy.get_class(&class.name.name) else {
+            continue;
+        };
+        let written = |side: MethodSide, selector: &str| {
+            let methods = match side {
+                MethodSide::Instance => &class.methods,
+                MethodSide::Class => &class.class_methods,
+            };
+            methods.iter().any(|m| m.selector.name() == selector)
+        };
+        for (methods, side) in [
+            (&info.methods, MethodSide::Instance),
+            (&info.class_methods, MethodSide::Class),
+        ] {
+            for method in methods.iter().filter(|m| m.is_internal) {
+                let field = info
+                    .internal_field_named_by(&method.selector, matches!(side, MethodSide::Class))
+                    .and_then(|name| class.state.iter().find(|s| s.name.name == *name));
+                if let Some(field) = field
+                    && !written(side, &method.selector)
+                {
+                    add(&class.name.name, side, method.selector.clone(), field.span);
+                }
+            }
+        }
+    }
+    by_class
+}
+
 /// E0402: Emit error when an internal method satisfies a public protocol.
 ///
 /// If a class implements a selector required by a public protocol but declares
@@ -1132,27 +1337,7 @@ pub fn check_leaked_method_visibility(
         return;
     };
 
-    // Internal methods per owning class, inline and standalone together
-    // (BT-4923), in order of first appearance.
-    let mut by_class: Vec<(&str, InternalMethods, InternalMethods)> = Vec::new();
-    for (class_name, side, method) in module.methods_with_owner() {
-        if !method.is_internal {
-            continue;
-        }
-        let idx = by_class
-            .iter()
-            .position(|(n, _, _)| *n == class_name)
-            .unwrap_or_else(|| {
-                by_class.push((class_name, Vec::new(), Vec::new()));
-                by_class.len() - 1
-            });
-        let entry = (method.selector.name(), method.span);
-        match side {
-            MethodSide::Instance => by_class[idx].1.push(entry),
-            MethodSide::Class => by_class[idx].2.push(entry),
-        }
-    }
-
+    let by_class = internal_methods_by_class(module, hierarchy);
     if by_class.is_empty() {
         return;
     }
@@ -1405,6 +1590,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1444,6 +1630,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1469,6 +1656,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1501,6 +1689,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1525,6 +1714,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1547,6 +1737,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1569,6 +1760,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             None,
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1589,6 +1781,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1612,6 +1805,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1635,6 +1829,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1664,6 +1859,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1692,6 +1888,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1720,6 +1917,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1749,6 +1947,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1781,6 +1980,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1798,6 +1998,41 @@ mod tests {
         );
     }
 
+    /// BT-7390: what a test source declares is no part of the package's surface.
+    /// Another package's internal class stays refused there.
+    #[test]
+    fn a_test_source_reports_e0401_but_no_e0402() {
+        let module = parse_bt(
+            "internal Object subclass: TokenBuffer\n  data => nil\n\n\
+             Value subclass: ParserTest\n\
+             \x20 field: buffer :: TokenBuffer = nil\n\
+             \x20 tokenize: input :: TokenBuffer -> TokenBuffer => nil\n\
+             \x20 state -> ParserState => nil\n\n\
+             ParserTest >> more -> TokenBuffer => nil",
+        );
+        let mut h = build_hierarchy_with_internal_class(&module, "ParserState", "other");
+        h.stamp_package("json");
+        let messages = |is_test_source| {
+            let mut diags = Vec::new();
+            check_class_visibility(
+                &module,
+                &h,
+                &AliasRegistry::new(),
+                Some("json"),
+                is_test_source,
+                &HashMap::new(),
+                &mut diags,
+            );
+            let count = |text: &str| diags.iter().filter(|d| d.message.contains(text)).count();
+            (
+                count("Internal class 'TokenBuffer'"),
+                count("'ParserState' is internal to package 'other'"),
+            )
+        };
+        assert_eq!(messages(false), (4, 1));
+        assert_eq!(messages(true), (0, 1));
+    }
+
     #[test]
     fn e0402_no_check_without_current_package() {
         let module = parse_bt(
@@ -1812,6 +2047,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             None,
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1856,6 +2092,7 @@ mod tests {
             &h,
             &alias_registry,
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1883,6 +2120,7 @@ mod tests {
             &h,
             &alias_registry,
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );

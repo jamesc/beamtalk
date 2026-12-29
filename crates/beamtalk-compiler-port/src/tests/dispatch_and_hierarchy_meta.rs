@@ -1037,3 +1037,38 @@ fn has_dynamic_field_writer_survives_the_meta_wire() {
     // A real meta map from before the key existed: unknown, so "may write".
     assert!(parse_class_hierarchy_from_term(&meta(None))[0].has_dynamic_field_writer);
 }
+
+/// BT-7391 (ADR 0071): which fields are `internal` reaches the checks of a class that
+/// is known from its loaded module only.
+#[test]
+fn internal_fields_survive_etf_meta() {
+    use eetf::{FixInteger, List};
+
+    let parse = |internal: Option<Term>| {
+        let mut meta = Map::from([
+            (atom("class"), atom("Template")),
+            (atom("superclass"), atom("Value")),
+            (atom("meta_version"), Term::from(FixInteger::from(2))),
+            (
+                atom("fields"),
+                Term::from(List::from(vec![atom("name"), atom("nodes")])),
+            ),
+        ]);
+        if let Some(internal) = internal {
+            meta.map.insert(atom("internal_fields"), internal);
+        }
+        let hierarchy = Term::from(Map::from([(atom("Template"), Term::from(meta))]));
+        let mut classes = parse_class_hierarchy_from_term(&hierarchy);
+        assert_eq!(classes.len(), 1);
+        classes.remove(0).internal_state
+    };
+    let named = parse(Some(Term::from(List::from(vec![atom("nodes")]))));
+    assert_eq!(
+        named.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["nodes"]
+    );
+    assert!(
+        parse(None).is_empty(),
+        "a class compiled before it has none"
+    );
+}

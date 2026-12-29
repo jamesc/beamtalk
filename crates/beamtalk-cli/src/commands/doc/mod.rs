@@ -64,6 +64,90 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "language-features.html",
         "Language Features",
     ),
+    // The language guide's pages (BT-7393); the page above is their index.
+    (
+        "guide-classes-and-values.md",
+        "guide-classes-and-values.html",
+        "Classes and Values",
+    ),
+    (
+        "guide-messages.md",
+        "guide-messages.html",
+        "Messages and Operators",
+    ),
+    (
+        "guide-blocks-and-control-flow.md",
+        "guide-blocks-and-control-flow.html",
+        "Blocks and Control Flow",
+    ),
+    (
+        "guide-text-and-numbers.md",
+        "guide-text-and-numbers.html",
+        "Text and Numbers",
+    ),
+    (
+        "guide-collections.md",
+        "guide-collections.html",
+        "Collections and JSON",
+    ),
+    (
+        "guide-pattern-matching.md",
+        "guide-pattern-matching.html",
+        "Patterns and Destructuring",
+    ),
+    ("guide-types.md", "guide-types.html", "Types"),
+    (
+        "guide-generics-protocols-traits.md",
+        "guide-generics-protocols-traits.html",
+        "Generics, Protocols and Traits",
+    ),
+    (
+        "guide-unions-and-shapes.md",
+        "guide-unions-and-shapes.html",
+        "Unions, Aliases and Shapes",
+    ),
+    ("guide-actors.md", "guide-actors.html", "Actors"),
+    (
+        "guide-servers-and-timers.md",
+        "guide-servers-and-timers.html",
+        "Servers, Timers and Later Answers",
+    ),
+    (
+        "guide-supervision.md",
+        "guide-supervision.html",
+        "Supervision",
+    ),
+    ("guide-erlang.md", "guide-erlang.html", "Calling Erlang"),
+    (
+        "guide-live-code.md",
+        "guide-live-code.html",
+        "Changing Running Code",
+    ),
+    (
+        "guide-workspace-and-reflection.md",
+        "guide-workspace-and-reflection.html",
+        "Workspace and Reflection",
+    ),
+    (
+        "guide-observability.md",
+        "guide-observability.html",
+        "Watching a Running System",
+    ),
+    (
+        "guide-distribution.md",
+        "guide-distribution.html",
+        "Several Nodes",
+    ),
+    (
+        "guide-names-and-visibility.md",
+        "guide-names-and-visibility.html",
+        "Names and Visibility",
+    ),
+    (
+        "guide-tests-and-warnings.md",
+        "guide-tests-and-warnings.html",
+        "Tests and Warnings",
+    ),
     (
         "beamtalk-syntax-rationale.md",
         "syntax-rationale.html",
@@ -639,6 +723,7 @@ mod tests {
             superclass: None,
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: Vec::new(),
             class_methods: Vec::new(),
@@ -760,12 +845,14 @@ mod tests {
             superclass: None,
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: vec![MethodInfo {
                 signature: "parentMethod".into(),
                 doc_comment: None,
                 line_number: None,
                 is_sealed: false,
+                is_internal: false,
             }],
             class_methods: vec![],
             source_file: None,
@@ -776,6 +863,7 @@ mod tests {
             superclass: Some("Parent".into()),
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: vec![],
             class_methods: vec![],
@@ -858,6 +946,41 @@ mod tests {
         let base_page = fs::read_to_string(out_dir.join("Base.html")).unwrap();
         assert!(base_page.contains("badge-abstract"));
         assert!(!base_page.contains("badge-sealed"));
+    }
+
+    /// BT-7390: internal classes and methods stay documented, marked as such (ADR 0071).
+    #[test]
+    fn test_generate_docs_internal_badges_bt_7390() {
+        let temp = TempDir::new().unwrap();
+        let src_dir = Utf8PathBuf::from_path_buf(temp.path().join("src")).unwrap();
+        let out_dir = Utf8PathBuf::from_path_buf(temp.path().join("out")).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(
+            src_dir.join("Helper.bt"),
+            "internal Object subclass: Helper\n  name => nil\n",
+        )
+        .unwrap();
+        fs::write(
+            src_dir.join("Tool.bt"),
+            "Object subclass: Tool\n  internal step => nil\n  run => nil\n",
+        )
+        .unwrap();
+
+        run(src_dir.as_str(), out_dir.as_str()).unwrap();
+
+        let badges = |page: &str| {
+            fs::read_to_string(out_dir.join(page))
+                .unwrap()
+                .matches("badge-internal")
+                .count()
+        };
+        assert_eq!(badges("Helper.html"), 1, "the class");
+        assert_eq!(
+            badges("Tool.html"),
+            1,
+            "`step`, neither the class nor `run`"
+        );
+        assert_eq!(badges("index.html"), 1, "`Helper`, not `Tool`");
     }
 
     #[test]
@@ -950,16 +1073,11 @@ mod tests {
         )
         .unwrap();
         // BT-6179: the other user docs in PROSE_PAGES
-        for src in [
-            "beamtalk-upgrading.md",
-            "beamtalk-packages.md",
-            "beamtalk-native-erlang.md",
-            "repl-protocol.md",
-            "cli-json-output.md",
-            "cli-workspace.md",
-            "performance.md",
-        ] {
-            fs::write(docs_dir.join(src), "# Stub\n\nStub content.\n").unwrap();
+        for (src, _, _) in PROSE_PAGES {
+            let page = docs_dir.join(src);
+            if !page.exists() {
+                fs::write(page, "# Stub\n\nStub content.\n").unwrap();
+            }
         }
 
         run_site(lib_dir.as_str(), docs_dir.as_str(), out_dir.as_str()).unwrap();
@@ -969,6 +1087,8 @@ mod tests {
         assert!(landing.contains("Beamtalk"));
         assert!(landing.contains("apidocs/"));
         assert!(landing.contains("docs/language-features.html"));
+        // The guide's pages are reached through its index, not a card each.
+        assert!(!landing.contains("docs/guide-"));
 
         // API docs in subdirectory
         assert!(out_dir.join("apidocs/index.html").exists());

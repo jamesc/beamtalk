@@ -366,6 +366,7 @@ impl TypeChecker {
                 // position names, top-level or nested alike.
                 if let Some(p) = position {
                     self.warn_map_pattern_keys(pattern, p);
+                    self.check_map_pattern_names_internal_field(pairs, p, hierarchy);
                 }
                 for pair in pairs {
                     let pos = match (&pair.key, position) {

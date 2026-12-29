@@ -5,10 +5,13 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-use crate::ast::{ConstructorSelectors, Expression, Literal, SlotKind};
+use crate::ast::{
+    ConstructorSelectors, Expression, Literal, MapPatternKey, MapPatternPair, SlotKind,
+};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
+use crate::semantic_analysis::validators::internal_field_diagnostic;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
@@ -381,6 +384,172 @@ impl TypeChecker {
         }
     }
 
+    /// ADR 0071 (E0404): a literal `C new: #{...}` or `C spawnWith: #{...}`
+    /// that sets a field which is `internal` to another package. A map that is
+    /// not a literal is not checked, as for the other checks of such maps.
+    pub(in super::super) fn check_construction_names_internal_field(
+        &mut self,
+        class_name: &EcoString,
+        selector: &str,
+        arguments: &[Expression],
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(package) = self.current_package.clone() else {
+            return;
+        };
+        // The first argument of each of these sets the slots.
+        let sets_fields = match selector {
+            "new:" => {
+                hierarchy.is_value_subclass(class_name)
+                    && !Self::value_new_selector_is_overridden(hierarchy, class_name, selector)
+            }
+            "spawnMonitoredWith:" | "spawnMonitoredAsyncWith:" => {
+                hierarchy.is_actor_subclass(class_name)
+            }
+            _ => selector.starts_with("spawnWith:") && hierarchy.is_actor_subclass(class_name),
+        };
+        let Some(Expression::MapLiteral { pairs, .. }) = arguments.first().filter(|_| sets_fields)
+        else {
+            return;
+        };
+        for pair in pairs {
+            let Expression::Literal(Literal::Symbol(field), span) = &pair.key else {
+                continue;
+            };
+            if let Some((owner, owner_package)) =
+                hierarchy.field_internal_elsewhere(class_name, field, &package)
+            {
+                self.diagnostics.push(internal_field_diagnostic(
+                    field,
+                    owner,
+                    owner_package,
+                    &package,
+                    *span,
+                ));
+            }
+        }
+    }
+
+    /// ADR 0071 (E0404): a map pattern reads the fields of a Value, so a key of
+    /// one that is matched against `position` may not name a field that another
+    /// package declares `internal`. One finding per key, also for a union.
+    pub(in super::super) fn check_map_pattern_names_internal_field(
+        &mut self,
+        pairs: &[MapPatternPair],
+        position: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(package) = self.current_package.clone() else {
+            return;
+        };
+        let members = match position {
+            InferredType::Union { members, .. } => members.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        for pair in pairs {
+            let MapPatternKey::Symbol(field) = &pair.key else {
+                continue;
+            };
+            let internal = members.iter().find_map(|member| {
+                hierarchy.field_internal_elsewhere(member.selector_class()?, field, &package)
+            });
+            if let Some((owner, owner_package)) = internal {
+                self.diagnostics.push(internal_field_diagnostic(
+                    field,
+                    owner,
+                    owner_package,
+                    &package,
+                    pair.span,
+                ));
+            }
+        }
+    }
+
+    /// ADR 0071 (E0404): `C new`, `C new: #{...}` or a generated keyword
+    /// constructor of a Value class, sent from a package that may not set one
+    /// of its fields, when that `internal` field has no default. No such
+    /// instance can be complete, so this is an error at the send, and the
+    /// answer is whether it was reported.
+    pub(in super::super) fn check_construction_leaves_internal_field(
+        &mut self,
+        class_name: &EcoString,
+        selector: &str,
+        span: Span,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let Some(package) = self.current_package.clone() else {
+            return false;
+        };
+        if !hierarchy.is_value_subclass(class_name) {
+            return false;
+        }
+        let Some((field, owner, owner_package)) = hierarchy
+            .all_state(class_name)
+            .into_iter()
+            .find_map(|field| {
+                let (owner, owner_package) =
+                    hierarchy.field_internal_elsewhere(class_name, &field, &package)?;
+                (!hierarchy.state_field_has_default(class_name, &field)).then_some((
+                    field,
+                    owner,
+                    owner_package,
+                ))
+            })
+        else {
+            return false;
+        };
+        let constructs = if ConstructorSelectors::Implicit.contains(selector) {
+            !Self::value_new_selector_is_overridden(hierarchy, class_name, selector)
+        } else if let Some(method) = hierarchy.find_class_method(class_name, selector) {
+            // A constructor that is internal to another package is reported as
+            // an internal method; one that the user wrote may do anything.
+            hierarchy.get_class(&method.defined_in).is_some_and(|info| {
+                let foreign = info.package.as_deref() != Some(package.as_str());
+                let generated = info.auto_ctors.as_ref().is_some_and(|auto| {
+                    [&auto.keyword_constructor, &auto.public_constructor]
+                        .into_iter()
+                        .any(|generated| generated.as_deref() == Some(selector))
+                });
+                generated && !(method.is_internal && foreign)
+            })
+        } else {
+            // The constructor that `owner` would have if the field had a default.
+            hierarchy
+                .ancestors(class_name)
+                .any(|info| info.public_constructor_selector().as_deref() == Some(selector))
+        };
+        if constructs {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "'{class_name}' cannot be created from '{package}' with '{selector}': its field '{field}' is internal to package '{owner_package}' and has no default"
+                    ),
+                    span,
+                )
+                .with_hint(format!(
+                    "In '{owner_package}', give '{field}' a default value in '{owner}', or write a class method that creates the instance"
+                ))
+                .with_category(DiagnosticCategory::Visibility),
+            );
+        }
+        constructs
+    }
+
+    /// Whether `field_name` of `class_name` is `internal` to a package other
+    /// than the one being compiled (ADR 0071).
+    fn is_internal_elsewhere(
+        &self,
+        hierarchy: &ClassHierarchy,
+        class_name: &str,
+        field_name: &str,
+    ) -> bool {
+        self.current_package.as_deref().is_some_and(|package| {
+            hierarchy
+                .field_internal_elsewhere(class_name, field_name, package)
+                .is_some()
+        })
+    }
+
     /// Definite-assignment check at a Value construction site (ADR 0124 §6,
     /// §7, Implementation A3+A4): `Cls new` or a literal-map `Cls new:
     /// #{...}` that leaves a declared, no-default, non-nilable, non-`late`
@@ -716,7 +885,17 @@ impl TypeChecker {
             if !requires {
                 continue;
             }
-            let (message, hint) = describe(&field_name, &ty.to_string());
+            let (message, mut hint) = describe(&field_name, &ty.to_string());
+            if self.is_internal_elsewhere(hierarchy, class_name, &field_name) {
+                // The send can't supply it. A Value's is reported as an error
+                // (`check_construction_leaves_internal_field`).
+                if hierarchy.is_value_subclass(class_name) {
+                    continue;
+                }
+                hint = format!(
+                    "`{field_name}` is internal to another package, which has to give it a default value or assign it in `initialize`"
+                );
+            }
             let diagnostic = if confident {
                 Diagnostic::warning(message, span)
             } else {

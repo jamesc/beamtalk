@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use beamtalk_core::build_layout::{BUILD_DIR_NAME, DEPS_DIR_NAME};
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::package_owner::nearest_package_root;
+use camino::Utf8Path;
 
 /// Canonicalize `path`, falling back to the original path on any I/O error.
 ///
@@ -128,6 +129,20 @@ pub fn read_package_name(root: &Path) -> Option<String> {
 #[must_use]
 pub fn is_under_stubs_dir(root: &Path, file: &Path) -> bool {
     try_canonicalize(file).starts_with(try_canonicalize(root).join("stubs"))
+}
+
+/// Whether `file` is a test source of the package it belongs to, see
+/// [`beamtalk_core::CompilerOptions::is_test_source`]. `false` for a file in no
+/// package.
+#[must_use]
+pub fn is_test_source(file: &Path) -> bool {
+    let Some(root) = find_package_root(file) else {
+        return false;
+    };
+    let (Some(root), Some(file)) = (Utf8Path::from_path(&root), Utf8Path::from_path(file)) else {
+        return false;
+    };
+    beamtalk_core::ffi_type_specs::is_project_test_file(root, file)
 }
 
 /// Returns `true` if `file` lives under a `stdlib/src` directory anywhere in

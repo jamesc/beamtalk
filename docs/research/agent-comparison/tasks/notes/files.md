@@ -1,0 +1,1 @@
+- Work with the files, the build, tests and scripts. Don't connect to a running node in any other way than `./ops`: no @FORBIDDEN@.
