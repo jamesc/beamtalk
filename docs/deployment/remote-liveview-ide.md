@@ -72,7 +72,7 @@ Both work on the same workspace, with the same sign-in and roles. The old one ge
 fixes only and is to be removed later.
 
 It opens on the page of the project: where you were last (*Go on with*), that its
-application runs, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
+application runs, how many tests there are and how the last run ended, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
 saved or committed, and in a new project what to do first. If the application doesn't run, a
 line above every page says so. Without a project it opens on the first class.
 
