@@ -6,8 +6,8 @@
 %%% **DDD Context:** REPL Session Context
 
 -moduledoc """
-Op handlers for workspace state: `flush`, `changes` and `info` (BT-5204), and `agent-turn`
-(BT-7372).
+Op handlers for workspace state: `flush`, `changes`, `info` (BT-5204),
+`agent-turn` (BT-7372) and `start-application` (BT-7373).
 
 Each is the one implementation of a capability that LiveView's Changes pane,
 the MCP `flush` tool and any wire client share, where each used to reach
@@ -19,11 +19,12 @@ the MCP `flush` tool and any wire client share, where each used to reach
 | `flush` | `beamtalk_workspace_flush` (`flush/0`, `flush/2`, `flush_including_destructive/0`) |
 | `changes` | `beamtalk_workspace_changelog_views:change_entries/1` |
 | `agent-turn` | `beamtalk_workspace_turns` (`open/3`, `close/1`) |
-| `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta` |
+| `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta`, `beamtalk_workspace_application:status/0` |
+| `start-application` | `beamtalk_workspace_application:start/0` |
 
 The findings snapshot is the existing `reload-findings` op.
 
-All of them answer `{value, Map}` (`handle_term/4`), wire-shaped: binary keys,
+All answer `{value, Map}` (`handle_term/4`), wire-shaped: binary keys,
 `null` for an absent value, atoms as their names. `handle/4` is the
 WebSocket-edge JSON wrapper. They ignore `SessionPid`: workspace-global, like
 the browse and editing ops, so `info` also answers a caller that has no
@@ -74,11 +75,21 @@ alone brings the entry back.
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
 <<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
-<<"project">> => #{<<"name">> => _, <<"dependencies">> => [_] | null} | null}}`.
+<<"project">> => #{<<"name">> => _, <<"dependencies">> => [_] | null} | null,
+<<"application">> => Application}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
 `protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
 `null` in a workspace without a package; its `dependencies` are the packages it depends on
-itself, and `null` while its application is not loaded.
+itself, and `null` while its application is not loaded. `Application` has the keys `state`
+(`none`, `starting`, `running`, `stopped`, `failed` or `not_started`), `name`, `reason` (one
+line), `report` (all that the start reported), `unset` (the words of the report that could
+name an environment variable this node doesn't have) and `missing` (those that the report
+says are missing).
+
+## `start-application`
+
+Starts the project's application if it doesn't run, and answers `Application` as `info` does,
+also if it did not start.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -98,7 +109,7 @@ itself, and `null` while its application is not loaded.
 handle(Op, Params, Msg, SessionPid) ->
     beamtalk_repl_ops:encode(handle_term(Op, Params, Msg, SessionPid), Msg).
 
--doc "Term-returning handler for `flush`, `changes`, `agent-turn` and `info`.".
+-doc "Term-returning handler for the ops of this module.".
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
 handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
@@ -131,8 +142,11 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         <<"settings">> => #{
             <<"autoflush">> => autoflush_setting()
         },
-        <<"project">> => project()
-    }}.
+        <<"project">> => project(),
+        <<"application">> => wire(beamtalk_workspace_application:status())
+    }};
+handle_term(<<"start-application">>, _Params, _Msg, _SessionPid) ->
+    {value, wire(beamtalk_workspace_application:start())}.
 
 %% A process can't come over a socket. So only an IDE over distribution can open a question, and it
 %% ends with that IDE's process.

@@ -996,7 +996,37 @@
               "http"
             ],
             "name": "bank"
+          },
+          "application": {
+            "state": "failed",
+            "name": "bank",
+            "reason": "BANK_DB is not set",
+            "report": "BANK_DB is not set",
+            "unset": [
+              "BANK_DB"
+            ],
+            "missing": [
+              "BANK_DB"
+            ]
           }
+        }
+      }
+    },
+    "start-application": {
+      "op": "start-application",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "state": "running",
+          "name": "bank",
+          "reason": null,
+          "report": null,
+          "unset": [],
+          "missing": []
         }
       }
     },

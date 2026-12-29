@@ -957,9 +957,11 @@ identifier is resolved lazily, in order:
 1. session locals map (`Locals`) — checked first so a session local **shadows**
    a workspace global of the same name (e.g. `x := 5` then `x` resolves to the
    local even if `x` is also a `bind:as:` entry);
-2. `bind:as:` registry (the workspace user-bindings ETS table);
-3. class registry (`Counter`, `Integer`, `Transcript`, …) → a class object;
-4. otherwise raise `undefined_variable`.
+2. an object that the IDE lent to its agent (`beamtalk_workspace_lent_names`), for a
+   name of that form only; one that was taken back raises an error that says so;
+3. `bind:as:` registry (the workspace user-bindings ETS table);
+4. class registry (`Counter`, `Integer`, `Transcript`, …) → a class object;
+5. otherwise raise `undefined_variable`.
 
 (There is no singleton tier since ADR 0129: `Beamtalk`, `Workspace` and
 `Transcript` are ordinary class-side facades.)
@@ -980,9 +982,22 @@ resolve_name(Locals, Name) when is_map(Locals), is_atom(Name) ->
             resolve_workspace_name(Name)
     end.
 
-%% Tiers 2–4 of resolve_name/2: the live workspace sources, checked after locals.
+%% Tiers 2–5 of resolve_name/2: the live workspace sources, checked after locals.
 -spec resolve_workspace_name(atom()) -> term().
 resolve_workspace_name(Name) ->
+    case beamtalk_workspace_lent_names:lookup(Name) of
+        {ok, Value} ->
+            Value;
+        gone ->
+            beamtalk_error:raise(beamtalk_workspace_lent_names:gone_error(Name));
+        busy ->
+            beamtalk_error:raise(beamtalk_workspace_lent_names:busy_error(Name));
+        error ->
+            resolve_bound_name(Name)
+    end.
+
+-spec resolve_bound_name(atom()) -> term().
+resolve_bound_name(Name) ->
     case lookup_user_binding(Name) of
         {ok, BindValue} ->
             BindValue;
@@ -995,7 +1010,7 @@ resolve_workspace_name(Name) ->
             end
     end.
 
-%% Tier 2: bind:as: registry (workspace user bindings ETS).
+%% Tier 3: bind:as: registry (workspace user bindings ETS).
 -spec lookup_user_binding(atom()) -> {ok, term()} | error.
 lookup_user_binding(Name) ->
     case ets:info(?WI_BINDINGS_TABLE, id) of
@@ -1008,7 +1023,7 @@ lookup_user_binding(Name) ->
             end
     end.
 
-%% Tier 3: class registry → a class object tuple, mirroring REPL codegen for a
+%% Tier 4: class registry → a class object tuple, mirroring REPL codegen for a
 %% capitalised name (`{'$beamtalk_class', Name}`).
 -spec lookup_class_object(atom()) -> {ok, tuple()} | error.
 lookup_class_object(Name) ->
@@ -1017,7 +1032,7 @@ lookup_class_object(Name) ->
         true -> {ok, beamtalk_class_object:new(Name)}
     end.
 
-%% Tier 4: genuinely unknown name — raise undefined_variable (same error the
+%% Tier 5: genuinely unknown name — raise undefined_variable (same error the
 %% REPL surfaces today for an unbound identifier).
 -spec raise_undefined_variable(atom()) -> no_return().
 raise_undefined_variable(Name) ->

@@ -1,12 +1,12 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along); Amendment 5 accepted 2026-12-29 (undo what one question changed)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
 - **Firm:** Decisions 1, 3, 4, 5, 7 and 8, except the parts marked *provisional*, and now Decision 2 and the first version in Decisions 3, 5 and 6.
-- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app on a Mac is still open), the token (Decision 3), the person on a ChangeLog entry (Decision 4; the turn is there without the token, see Amendment 4), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
+- **Still provisional:** the runtime inside the front's own node, until it has passed the gate in Decision 2 (of that, the desktop app on a Mac is still open), the token (Decision 3), the person on a ChangeLog entry (Decision 4; the turn is there without the token, see Amendment 5), and an agent on a server (Decisions 5 and 6). The first version does without the token and what depends on it.
 
 **What changed on 2026-12-27.** Decision 2 said that the front speaks the Agent Client Protocol (ACP) to any agent the person has. Now the front runs Claude Code through the Beamtalk package `beamtalk-agents`, and Codex is to follow. It works in one of two modes: in **Ask**, the normal one, the person is asked before anything is changed or run; in **Auto** nobody is. The owner decided both on that day, after a second review of this text ([evidence](0169-agent-trial-evidence.md) §10).
 
@@ -158,7 +158,7 @@ In both modes the front starts `beamtalk-mcp --access read,change`. It holds no 
 4. Everything an MCP connection does is recorded as an agent's, also a method it compiles by evaluating code. Otherwise undoing the agent's changes would miss it.
 5. The list of tools that only read, with its test.
 
-**What a token still has to do.** *(provisional)* In the first version `beamtalk-mcp` reads the workspace's cookie itself, as it does for any agent, and names its own access; the agent chooses neither. Three things are missing. An entry cannot say which person it belongs to (its turn is recorded without a token, Amendment 4). Between turns the connection still holds `change`. And on a front that several people use, nothing ties an agent to the one who started it. For these, the front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents it in place of the cookie, and the workspace takes author, person and turn from it, never from parameters. Between turns it allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again. This is bookkeeping, not proof: evaluated code runs in the workspace and can reach what keeps the tokens. A front that more than one person uses, or that is not on the person's own machine, must not offer an agent before this exists.
+**What a token still has to do.** *(provisional)* In the first version `beamtalk-mcp` reads the workspace's cookie itself, as it does for any agent, and names its own access; the agent chooses neither. Three things are missing. An entry cannot say which person it belongs to (its turn is recorded without a token, Amendment 5). Between turns the connection still holds `change`. And on a front that several people use, nothing ties an agent to the one who started it. For these, the front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents it in place of the cookie, and the workspace takes author, person and turn from it, never from parameters. Between turns it allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again. This is bookkeeping, not proof: evaluated code runs in the workspace and can reach what keeps the tokens. A front that more than one person uses, or that is not on the person's own machine, must not offer an agent before this exists.
 
 **This is consent, not a wall, and Ask is not a sandbox.** ADR 0091 refused a role between Owner and Observer because it would be "a name that *sounds* like containment without providing any". The same is true here. The classes, and the questions in Ask, let a person decide with open eyes. They do not contain an agent whose code is allowed to run:
 
@@ -183,7 +183,7 @@ For a hosted agent, the hint says that only the person can do this.
 
 Three operations are not ChangeLog edits and write at once: `save-native-source`, `save-section` and `git-revert-file`. They are all `save`, so a hosted agent cannot use them, which also means it cannot change native Erlang. For the person, they appear under Git and not in Changes, and undoing a set does not touch them.
 
-A ChangeLog entry gains the **turn** it was made in and the **person who asked** *(the person is provisional and comes from the token; the turn is recorded without it, see Amendment 4)*. An edit whose turn is not known is marked as an agent's and undone with all of the agent's or by itself, like those of an agent in another program. Undoing a **set of entries** in one step is built (`revertAll:`, the operation `revert-entries`), as a Beamtalk message first and a button second, since operations are Beamtalk messages (ADR 0040):
+A ChangeLog entry gains the **turn** it was made in and the **person who asked** *(the person is provisional and comes from the token; the turn is recorded without it, see Amendment 5)*. An edit whose turn is not known is marked as an agent's and undone with all of the agent's or by itself, like those of an agent in another program. Undoing a **set of entries** in one step is built (`revertAll:`, the operation `revert-entries`), as a Beamtalk message first and a button second, since operations are Beamtalk messages (ADR 0040):
 
 ```beamtalk
 Workspace changes select: [:e | e isAgent]
@@ -199,7 +199,7 @@ Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
 | Someone edited the method after the agent | Leaves that method alone and says so |
 | The set created, removed or renamed something | Reverses that too, unless someone has edited inside it since; then leaves it and says so |
 | The set redefined an existing class, such as adding a field | Restores the earlier definition. BT-6905 settles what happens to later edits and to the values in live objects |
-| The edits were saved, all or some | Refuses the whole set, names the saved ones and points to Git; the unsaved ones can still be undone one by one. A turn: undoes the unsaved ones and names the others (Amendment 4) |
+| The edits were saved, all or some | Refuses the whole set, names the saved ones and points to Git; the unsaved ones can still be undone one by one. A turn: undoes the unsaved ones and names the others (Amendment 5) |
 | The turn is still running | Refuses until it is stopped |
 | The workspace restarted | Unsaved edits are already gone; nothing to undo |
 | The undo itself | Retires the entries it reverses and records no new one |
@@ -275,6 +275,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 
 | Operation | In the new screens |
 |---|---|
+| `lend` | Yes, and only there: an object that goes along with a question to the agent (BT-7371) |
 | `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
 | `actors`, `processes`, `processes_system`, `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
@@ -329,7 +330,7 @@ The details are in [the evidence file](0169-agent-trial-evidence.md). All of it 
 2. **Does it try again** after a refusal that says approval is needed? No, it needs a message. So Ask asks before the call instead of refusing it (Decision 3).
 3. **Can it be signed in on a server from a browser?** Open: it signs in through a terminal (BT-6903). The first version uses the sign-in the person already has on their machine.
 4. **Does it accept `beamtalk-mcp` from the host, and only that one?** Yes, with both settings in Decision 2.
-5. **How should the agent and the person share names like `alice`?** `Workspace bind:as:` works, with names the front makes unique and removes afterwards. Not in the first version.
+5. **How should the agent and the person share names like `alice`?** `Workspace bind:as:` works, with names the front makes unique and removes afterwards. Not in the first version. *Built differently (BT-7371):* the front lends one object by a name of its own, see [Amendment 4](#amendment-4-a-live-object-goes-along-2026-12-29-bt-7371).
 
 **When to stop.** If the restriction to `change` or the allow-list of tools stops holding for an agent, that agent is no longer offered. If that leaves none, Decision 2 is reconsidered against alternatives B and D.
 
@@ -459,7 +460,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **2a. Access and edits** | Split `execute`; an access option in `beamtalk-mcp`, and its whole connection marked as an agent's; MCP tools off `eval`; refuse out-of-date edits; autoflush stops while entries made without `save` wait; BT-6912 fixed, and a save lists what it left out; one save can write a rename or a removal together with other edits of the same file; undo retires what it reverses. | Op table, workspace, MCP, facade, protocol and parity docs | EUnit, facade parity, MCP, REPL protocol | L |
 | **2b. Undo a set** | Undo a set of ChangeLog entries by the rules in Decision 4. BT-6898 and BT-6905 are fixed first. | Workspace, stdlib, facade | EUnit, BUnit, MCP | M |
 | **3a. First agent** | Claude Code on the person's own machine, off by default, with Ask and Auto. In order: `agents` can pass the tool list and hand over questions; the runtime in the front, and the gate in Decision 2; the agent's connection, with the end of its evaluation when it is stopped, the questions and the longest time of a turn; the threat model; the panel, to ask, watch the steps, answer and stop. | `beamtalk-agents`, LiveView, desktop, packaging, workspace, MCP | LiveView suite with a stand-in for `claude`; EUnit for the interrupted evaluation; MCP unit test for the tools that only read; end to end with a real workspace and `beamtalk-mcp`: a stop, an ordinary end of the front, `kill -9` | L |
-| **2c. Turns** | Turn on ChangeLog entries, undo a turn (Amendment 4, BT-7372). Then token and person. | Workspace, MCP, facade, LiveView | EUnit, BUnit, MCP | L |
+| **2c. Turns** | Turn on ChangeLog entries, undo a turn (Amendment 5, BT-7372). Then token and person. | Workspace, MCP, facade, LiveView | EUnit, BUnit, MCP | L |
 | **3c. More than the first version** | Conversations kept, limits, what the person is looking at goes along with a turn, the desktop app's question before a window closes during a turn, Codex. | LiveView, desktop | LiveView suite | L |
 | **3b. Review** | A large change sorted by thought needed. | LiveView | LiveView suite | M |
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
@@ -632,7 +633,34 @@ Decision 3 starts Claude Code without settings files, so it doesn't read the pro
 - **Let Claude Code load it** (`--setting-sources=project`): brings the project's settings, hooks and servers with it, which Decision 3 keeps out.
 - **Off until switched on:** safer for a stranger's project, but the person would miss it in each of their own without knowing. The box shows that it is on instead.
 
-## Amendment 4: Undo what one question changed (2026-12-29, BT-7372)
+## Amendment 4: A live object goes along (2026-12-29, BT-7371)
+
+**Status:** Accepted (2026-12-29, with the issue). This answers open question 5 of "What the trial answered".
+
+*Ask about this* took classes, methods, changes, runs and selected text. In the Inspector the person looks at a live object, and the agent's session is another one, where the person's names mean nothing.
+
+### What is decided
+
+1. **The front makes a name** for the object, `asked_` and 12 random letters and digits, and the question says it with the object's class and, for an actor, its pid. It also says what the person calls the object (the way to it in the Inspector), so that the agent can say that. The conversation shows only this, and not the name that was made.
+2. **It is lent when the question is sent,** not when the person points. A mark that is taken away, a question that is taken back and a tab that is closed leave nothing to undo. If it can't be lent, the question is not sent.
+3. **The names belong to one conversation.** The workspace (`beamtalk_workspace_lent_names`) monitors a process of the front that ends with the conversation. So the names go with *New conversation*, with another conversation, and after a crash of the front or a lost connection, without anything having to run then. A conversation keeps the last 20.
+4. **They are in no list,** and can't be found without being known. Code that uses one that is gone gets an error that says so, also in an older conversation.
+5. **Secret fields stay out.** The workspace replaces those of a value before it lends it, and refuses to lend one by itself, as the Inspector doesn't show them either. An actor is lent as it is.
+6. **Nothing more is allowed than before.** To use the name is to evaluate code, which asks in Confirm. `inspect` took the pid of any actor already.
+
+### Alternatives
+
+- **`Workspace bind:as:`,** as the trial had it: the names would stand among the person's own, in the Inspector, `:bindings` and completion, and a front that crashed would leave them there for good.
+- **Send the object as text:** the agent would have what the page shows, and could neither ask the object anything nor see it change.
+- **Bind it in the agent's session:** `beamtalk-mcp` makes that session, and the front doesn't know which one it is.
+
+### Consequences
+
+- Any session of the workspace can use a name that it knows. That is no new right: each of them can reach every actor already. A value that only one session held is new to the others.
+- A value is copied, and the copy stays in the workspace's memory as long as the conversation.
+- An older conversation may have begun without the sentence that explains such names (Amendment 3, first consequence). The line in the question has to do then.
+
+## Amendment 5: Undo what one question changed (2026-12-29, BT-7372)
 
 **Status:** Accepted (2026-12-29, with the issue). How the turn is known was decided while building it.
 

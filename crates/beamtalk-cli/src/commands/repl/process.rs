@@ -6,6 +6,7 @@
 //! **DDD Context:** REPL — Process Management
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::outln;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -109,9 +110,13 @@ pub(crate) fn start_beam_node(
             config.port,
             config.bind_addr,
             config.log_level,
-            config.otp_app_name,
             config.root_package,
-            config.hex_dep_names,
+            repl_startup::ApplicationBoot {
+                app: config.otp_app_name,
+                needs: config.hex_dep_names,
+                start: config.application,
+                log: None
+            },
         )
     );
 
@@ -307,6 +312,9 @@ const NODE_START_TIMEOUT: Duration = Duration::from_mins(1);
 /// (`beamtalk_boot_report:failed/3`) goes to stderr, but some reasons of OTP's, such
 /// as an epmd that does not answer, only to stdout. `cookie`, the node's, is left out.
 ///
+/// A `BEAMTALK_NOTICE:` line before it is for the person: why the project's
+/// application doesn't run (`beamtalk_workspace_application`, BT-7373).
+///
 /// Both outputs, if piped, are read until the node ends: with a full pipe, or
 /// a closed one, it could not go on. Everything after the port is REPL traffic
 /// over TCP.
@@ -330,6 +338,10 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         let left = deadline.saturating_duration_since(Instant::now());
         match stdout.recv_timeout(slow.quiet_for().map_or(left, |quiet| quiet.min(left))) {
             Ok(line) => {
+                if let Some(notice) = line.strip_prefix("BEAMTALK_NOTICE:") {
+                    outln!("{notice}");
+                    continue;
+                }
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
                         .trim()
@@ -802,7 +814,9 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            application: repl_startup::ApplicationStart::Optional,
             caller_env: false,
+            pass_env: &[],
         };
         let ForegroundNode {
             mut guard,

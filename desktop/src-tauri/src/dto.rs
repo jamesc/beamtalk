@@ -132,14 +132,16 @@ pub fn workspace_views(
     let mut views: Vec<_> = summaries
         .iter()
         .map(|summary| {
-            let name = summary.name();
-            let same_name = summaries
+            // Two copies of a project have one name, but the path beside it tells
+            // them apart, unless their folders are called the same too.
+            let folder = summary.folder();
+            let same_folder = summaries
                 .iter()
-                .filter(|other| other.name() == name)
+                .filter(|other| other.folder() == folder)
                 .count()
                 > 1;
             WorkspaceView {
-                shows_id: name != summary.id && (same_name || !is_generated_id(&summary.id)),
+                shows_id: folder != summary.id && (same_folder || !is_generated_id(&summary.id)),
                 path: summary
                     .project_path
                     .as_deref()
@@ -151,7 +153,7 @@ pub fn workspace_views(
                 started: summary.started.filter(|_| summary.alive),
                 stopped_idle: summary.stopped_idle,
                 id: summary.id.clone(),
-                name,
+                name: summary.name(),
             }
         })
         .collect();

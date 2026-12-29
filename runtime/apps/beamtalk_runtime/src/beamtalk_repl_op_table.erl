@@ -424,7 +424,16 @@ ops() ->
             [],
             always,
             read,
-            <<"Version, node, workspace id and the settings a client needs.">>
+            <<"Version, node, workspace id, the settings a client needs, and how the project's application is.">>
+        ),
+        e(
+            <<"start-application">>,
+            beamtalk_repl_ops_state,
+            [],
+            [],
+            workspace,
+            change,
+            <<"Start the project's application if it doesn't run; answers how it is then, as `info` does.">>
         ),
         %% Git working tree (BT-5205): shared by LiveView's Git panel and wire
         %% clients. Every `path` is checked by `beamtalk_repl_paths` first; reads

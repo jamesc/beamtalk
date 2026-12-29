@@ -484,7 +484,17 @@ info_shape() ->
     ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node">>, Info)),
     ?assert(is_binary(maps:get(<<"workspace_id">>, Info))),
     ?assertNotEqual(<<>>, maps:get(<<"workspace_id">>, Info)),
-    ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)).
+    ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)),
+    NoApplication = #{
+        <<"state">> => <<"none">>,
+        <<"name">> => null,
+        <<"reason">> => null,
+        <<"report">> => null,
+        <<"unset">> => [],
+        <<"missing">> => []
+    },
+    ?assertEqual(NoApplication, maps:get(<<"application">>, Info)),
+    ?assertEqual({value, NoApplication}, request(<<"start-application">>, #{})).
 
 info_project(#{workspace_id := WorkspaceId}) ->
     ?assertMatch({value, #{<<"project">> := null}}, request(<<"info">>, #{})),

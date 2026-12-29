@@ -42,8 +42,12 @@
 //! beamtalk repl                         # Auto-detect/create workspace
 //! ```
 
+/// The application of the project in a workspace: options, and what to say of it.
+pub(crate) mod application;
 /// CLI subcommands for workspace management (`workspace list`, `workspace stop`, etc.).
 pub mod cli;
+/// A short-lived hidden node that calls into a running workspace.
+pub(crate) mod client;
 /// Project root discovery and workspace auto-detection.
 /// epmd client: TCP NAMES_REQ protocol, deregistration polling, conflict detection.
 mod epmd;
@@ -92,6 +96,8 @@ pub struct WorkspaceConfig<'a> {
     pub log_level: &'a str,
     /// OTP application to start after workspace bootstrap (e.g. project app).
     pub otp_app_name: Option<&'a str>,
+    /// Whether that application is started, and what its failure means.
+    pub application: beamtalk_cli::repl_startup::ApplicationStart,
     /// The program's root package (from the Rust-parsed manifest), recorded as
     /// the `root_package` runtime fact before the workspace starts (BT-3651).
     pub root_package: Option<&'a str>,
@@ -105,6 +111,10 @@ pub struct WorkspaceConfig<'a> {
     /// script run already is (BT-5389). Has no effect on a workspace that is
     /// already running.
     pub caller_env: bool,
+    /// Without `caller_env`: names of variables of this process that a newly
+    /// started node gets besides the allowlist, because the person asked for
+    /// each (`--env`, BT-7373).
+    pub pass_env: &'a [String],
 }
 
 /// Resolve a workspace ID from a project path and optional name.
@@ -1188,7 +1198,9 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
             caller_env: false,
+            pass_env: &[],
         }
     }
 
@@ -1705,7 +1717,9 @@ mod tests {
                         otp_app_name: None,
                         root_package: None,
                         hex_dep_names: &[],
+                        application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
                         caller_env: false,
+                        pass_env: &[],
                     };
                     barrier.wait();
                     get_or_start_workspace(

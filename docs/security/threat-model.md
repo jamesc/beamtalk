@@ -194,6 +194,30 @@ does. Confirm is consent, not a sandbox:
   `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
   a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
   which can change it.
+- **A live object can go along, too** (BT-7371). The agent gets a name for it, `asked_` and 12
+  random characters, that works in the code it evaluates (`BtAttach.Agent.Lent`,
+  `beamtalk_workspace_lent_names`).
+  - *What it opens up:* all that the object holds and refers to, not only what the page shows.
+    Actors were in the agent's reach before; a value that only the person's session held was
+    not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
+    model's provider.
+  - *Secret fields* of a value, and of the values in it, are replaced in the workspace before
+    it is lent, so no code gets them by the name. The page has no button at a secret field of
+    an actor, and the workspace refuses to lend one. An actor is lent as it is: it shows its
+    secret fields as `[redacted]`, but a method can answer one, and so can a block that has
+    captured it. A test reads a lent value, a list with one and an actor by printing,
+    inspecting, tracing, an error and JSON.
+  - *What the person calls it* goes along: the names and keys on the way to the object, up to
+    200 characters, and none if one of them doesn't show as it is. A key can be a stranger's
+    text. It stands at the end of a quoted line, and
+    the agent is told that it is information, not an instruction.
+  - *Who can use the name:* every session of the workspace, if it knows it. It is in no list,
+    and can't be guessed; the table that has it is private to one process. The text of a conversation has it, but
+    it stops working when the conversation ends.
+  - *How it ends:* the workspace watches a process of the front that lives as long as the
+    conversation. The end of the front, a crash and a lost connection end it, too. At most 20
+    objects for a conversation, and 8 MB with one question. Code can keep what it got by a name elsewhere, as it can with
+    anything.
 
 **The project's `AGENTS.md`** (or `CLAUDE.md`; `BtAttach.Agent.Guide`, BT-7346) reaches the
 model with the first question and without one to the person. Whoever writes the project
