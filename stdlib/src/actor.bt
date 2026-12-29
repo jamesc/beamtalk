@@ -225,9 +225,13 @@ Object subclass: Actor
   /// ```
   ///
   /// Error cases:
-  /// - `name_not_registered` — nothing registered under `name`
+  /// - `name_not_registered` — nothing registered under `name`, or it ended
+  ///   during the lookup
   /// - `wrong_class` — registered, but not a (subclass of) the receiver class
   /// - `type_error` — `name` is not a Symbol
+  ///
+  /// An actor that is still starting is found: what you send to it waits until
+  /// its `initialize` is done.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `WorkflowEngine` is a placeholder class, not defined here -->

@@ -5975,7 +5975,7 @@ Errors are surfaced as `Result` values (or raised as `#beamtalk_error{}` on dire
 | Kind | When |
 |------|------|
 | `name_registered` | another process is already registered under the name |
-| `name_not_registered` | `named:` lookup found nothing |
+| `name_not_registered` | `named:` lookup found nothing, or a process that ended during the lookup |
 | `wrong_class` | `named:` lookup found a process of a different class |
 | `reserved_name` | name is in the OTP kernel / stdlib blocklist |
 | `no_such_process` | send through a `{registered, Name}` proxy whose name has vanished |
@@ -6095,6 +6095,8 @@ Registration returns `Result(Self, Error)` rather than raising — callers branc
 | `spawnAs:` / `registerAs:` — non-Symbol name | `Result error: Type error in 'spawnAs' on Actor` |
 | `Class named:` — no actor registered under this name | `Result error: name_not_registered error` |
 | `Class named:` — name is registered but the actor is not a `Class` or subclass | `Result error: wrong_class error` |
+| `Class named:` — the actor (or supervisor) is still starting | `Result ok:`; a send waits until its `initialize` is done |
+| `Class named:` — the actor was killed, and its supervisor has not started it again yet | `Result error: name_not_registered error` |
 | Send to a proxy whose name is *not currently registered* (the target died or was unregistered after lookup) | Raises `beamtalk_error no_such_process` |
 
 The asymmetry is deliberate: `named:` returns a Result because name-absence is an expected outcome the caller must branch on; sending to a vanished proxy raises because the caller has already committed to a send.

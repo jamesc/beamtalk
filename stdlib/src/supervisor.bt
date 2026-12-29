@@ -181,6 +181,7 @@ abstract Object subclass: Supervisor
   /// `Result error:` with kind `#name_not_registered` for an unknown name,
   /// `#wrong_class` when the process is not a supervisor of this class or a
   /// subclass (an actor, say), `#type_error` for a non-Symbol name.
+  /// A supervisor that is still starting is found.
   class named: name :: Symbol -> Result(Self, Error) =>
     (Erlang beamtalk_supervisor) named: self withName: name
 

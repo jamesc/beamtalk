@@ -466,12 +466,30 @@ several classes for a `native:` actor whose backing module is shared, and `[]`
 for a non-Beamtalk process. Local-pid only; see
 `pid_class_candidates_remote_safe/1`.
 
+An actor has its name before its `init/1` writes the marker. In between, its class is
+the one whose module it runs (`starting_class/1`, BT-7380), so a lookup by name finds
+it; what is sent to it waits in its mailbox for the end of its start.
+
 Reads the marker keys only (`beamtalk_actor_scan:info/1`), so the cost does not
 depend on the state of an actor that is running a method (BT-6848).
 """.
 -spec pid_class_candidates(pid()) -> [atom()].
 pid_class_candidates(Pid) ->
-    [Class || {_Pid, Class, _StartedAt} <- beamtalk_actor_scan:info(Pid)].
+    case beamtalk_actor_scan:info(Pid) of
+        [] -> starting_class(Pid);
+        Entries -> [Class || {_Pid, Class, _StartedAt} <- Entries]
+    end.
+
+%% A process that `proc_lib` started has its `'$initial_call'` before it has a name.
+-spec starting_class(pid()) -> [atom()].
+starting_class(Pid) ->
+    maybe
+        {ok, {Module, init, 1}} ?= beamtalk_process_dictionary:read(Pid, '$initial_call'),
+        {ok, Class} ?= beamtalk_class_registry:class_name_for_module(Module),
+        [Class]
+    else
+        _ -> []
+    end.
 
 -doc """
 The live classes whose `native:` backing module (ADR 0056) is the module of a
