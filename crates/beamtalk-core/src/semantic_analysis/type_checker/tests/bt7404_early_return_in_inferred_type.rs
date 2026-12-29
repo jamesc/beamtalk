@@ -43,6 +43,34 @@ fn an_early_return_is_part_of_the_inferred_type() {
     }
 }
 
+/// `r isError ifTrue: [^r]` passes an error on: what `r` answers when it is ok
+/// is no part of that, so the other answer says what the method answers then.
+#[test]
+fn an_error_passed_on_has_the_success_type_of_the_other_answer() {
+    let inferred = |param: &str, tail: &str| {
+        let source = format!(
+            "typed Object subclass: Repro\n  class go: r :: {param} =>\n    \
+             r isError ifTrue: [^r]\n    {tail}\n"
+        );
+        let (types, _) = return_types_and_diags(&source);
+        types[&("Repro".into(), "go:".into(), true)]
+            .display_name()
+            .to_string()
+    };
+    assert_eq!(
+        inferred("Result(Integer, Error)", "r"),
+        "Result(Integer, Error)"
+    );
+    // The error of an `r` with another success type.
+    assert_eq!(
+        inferred(
+            "Result(Integer, Error)",
+            "r map: [:n :: Integer | n printString]"
+        ),
+        "Result(String, Error)"
+    );
+}
+
 /// The issue's repro: `(self early: nil) size` was "Integer does not understand
 /// 'size'", though the method answers a String there. Its return type is
 /// inferred, not declared, so neither answer is held against the caller.

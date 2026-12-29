@@ -527,8 +527,8 @@ fn execute_build_passes(
         options,
         &compile_ctx.diagnostics_overrides,
     ) {
-        error!("Build failed for type alias collisions");
-        miette::bail!("build failed: type alias collisions");
+        error!("Build failed for type alias errors");
+        miette::bail!("build failed: type alias errors");
     }
     let stub_diagnostics = [stub_diagnostics, alias_collisions].concat();
 

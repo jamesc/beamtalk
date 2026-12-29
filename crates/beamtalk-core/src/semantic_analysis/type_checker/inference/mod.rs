@@ -449,16 +449,7 @@ impl TypeChecker {
         // never answers (`[... ^x] repeat`, `self error:`) adds nothing, so the
         // method is `Never` only when there is no `^`.
         let body_type = if method.return_type.is_none() && !collected_returns.is_empty() {
-            let mut answers = vec![body_type];
-            answers.extend(
-                collected_returns
-                    .iter()
-                    .map(|returned| match &returned.kind {
-                        CollectedReturnKind::Value(ty)
-                        | CollectedReturnKind::ResultErrorVariant(ty) => ty.clone(),
-                    }),
-            );
-            Self::join_branch_arms(&answers)
+            Self::join_answers(body_type, &collected_returns)
         } else {
             body_type
         };
@@ -470,8 +461,9 @@ impl TypeChecker {
         // against the declared return type on its own — not unioned into the
         // tail type, which would route the tail through the typed-class-only
         // union check and hide a mismatch it reports today. `Dynamic` is
-        // skipped (an untyped `^x` says nothing); only a declared return type
-        // is checked, so an undeclared method's inferred type is unchanged.
+        // skipped (an untyped `^x` says nothing). Only a declared return type
+        // is checked: the `^`s of an undeclared method are joined into its
+        // type above.
         if method.return_type.is_some() {
             let mut seen: Vec<InferredType> = tail_returned;
             // A body that ends in `^expr` is already checked as the body type.

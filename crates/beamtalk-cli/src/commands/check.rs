@@ -314,7 +314,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     let alias_collisions_failed =
         diagnostics_are_errors(&alias_collisions, options, &check_ctx.diagnostics_overrides);
     if alias_collisions_failed {
-        error!("Check failed for type alias collisions");
+        error!("Check failed for type alias errors");
     }
     all_check_diags.extend(alias_collisions);
     // Unlike `build` (which stops at the first failing file), check analyses
@@ -360,7 +360,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         miette::bail!("check failed: stub declarations contain errors");
     }
     if alias_collisions_failed && failed_files == 0 {
-        miette::bail!("check failed: type alias collisions");
+        miette::bail!("check failed: type alias errors");
     }
     if failed_files > 0 {
         miette::bail!(
@@ -759,10 +759,7 @@ mod tests {
         );
         let (result, diagnostics) = check_diagnostics(&consumer);
         let err = result.expect_err("a collision fails the check");
-        assert!(
-            flat_report(&err).contains("type alias collisions"),
-            "{err:?}"
-        );
+        assert!(flat_report(&err).contains("type alias errors"), "{err:?}");
         let clashes: Vec<_> = diagnostics
             .iter()
             .filter(|d| {
