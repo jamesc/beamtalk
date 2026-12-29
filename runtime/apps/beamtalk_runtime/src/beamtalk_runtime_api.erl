@@ -98,7 +98,9 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% ===================================================================
 -export([
     field_names/1,
-    redact_process_state/2
+    redact_process_state/2,
+    actor_crashed/1,
+    describe_actor_crash/2
 ]).
 
 %%% ===================================================================
@@ -397,6 +399,16 @@ field_names(Tagged) ->
 -spec redact_process_state(pid(), term()) -> term().
 redact_process_state(Pid, State) ->
     beamtalk_actor_redaction:redact_process_state(Pid, State).
+
+-doc "The class of the calling actor if `Event` reports its crash (BT-7386).".
+-spec actor_crashed(logger:log_event()) -> {ok, atom()} | ignore.
+actor_crashed(Event) ->
+    beamtalk_actor_crash:crashed(Event).
+
+-doc "The crash that `Event` reports, as texts to show, without secrets (BT-7386).".
+-spec describe_actor_crash(logger:log_event(), atom()) -> beamtalk_actor_crash:crash().
+describe_actor_crash(Event, Class) ->
+    beamtalk_actor_crash:describe(Event, Class).
 
 %%% ====================================================================
 %%% Tagged Map Delegators

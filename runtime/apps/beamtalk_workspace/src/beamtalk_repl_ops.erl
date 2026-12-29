@@ -126,6 +126,7 @@ dist-attached clients consume the live terms directly without any JSON step.
     session_bindings/1,
     session_bind/3,
     lend/2,
+    crashes/0,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -360,6 +361,16 @@ Term-only, like `session_bind/3`: the terms are those that the IDE's Inspector h
 -spec lend(pid(), [{binary(), term()}]) -> ok | {error, #beamtalk_error{}}.
 lend(Owner, Lent) when is_pid(Owner), is_list(Lent) ->
     with_formatted_text(beamtalk_workspace_lent_names:lend(Owner, Lent)).
+
+-doc """
+The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
+
+Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
+`beamtalk-mcp` gets no more than before.
+""".
+-spec crashes() -> beamtalk_workspace_crashes:crashes().
+crashes() ->
+    beamtalk_workspace_crashes:list().
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->

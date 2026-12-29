@@ -142,6 +142,34 @@ The richer read views of ADR 0085 (still Proposed) must preserve this property a
 they land; any read op that would invoke a user display method must not be
 granted to Observer until it routes through builtin reflection.
 
+#### Actors that ended with an error (BT-7386)
+
+A workspace keeps the last 20 crashes of actors for the IDE's Inspector
+(`beamtalk_workspace_crashes`): the class, the pid, the kind of error and its text, the method
+and line, and what the actor held. Whoever has the `read` role can read them, as they can
+read the state of a running actor.
+
+- **State.** The values are texts made after the secret slots are replaced, the same as in the
+  log. No message to the actor is kept.
+- **The error's text can quote anything** that the code which raised it was handed, and nothing
+  shows where a value came from: a deep stack is cut, and a tail call leaves no frame. So the
+  text is left out as soon as one class of the project, or of a package it uses, declares secret
+  slots, selectors or fields; a class counts that was redefined or removed since, as long as its
+  module is loaded (`beamtalk_actor_redaction:may_name_secrets/2`). The kind of error and the
+  place stay. It is left out, too, if a class in the error isn't known here, a process of
+  another node, the request of a failed call or the arguments in a stack are in it, or it is too
+  big to look through.
+- **What is left.** Code that reads a secret from a file or the environment, in a project that
+  declares none, can quote it in an error. So can an error from another node whose secret class
+  isn't known here, if nothing in it shows that: code here signals a new one with its text, or
+  the stack is cut before that class. The log has all these texts already, whatever is declared,
+  and is no less open to whoever can evaluate.
+- **Who is offered it.** The front, over Erlang distribution. It is no operation of the REPL's
+  protocol, so neither `beamtalk-mcp` nor the agent has a tool for it. Code that they evaluate
+  could always read the log, and can read this list.
+- **A storm of crashes** costs little: 20 a second are described, the rest are counted, every
+  text has a limit, and a reason that is too big isn't made into one. Making the texts runs no code of the project and creates no atoms.
+
 ## The coding agent in the front (ADR 0169, BT-7277)
 
 The front can run Claude Code for the person who uses the IDE. This is for **one
