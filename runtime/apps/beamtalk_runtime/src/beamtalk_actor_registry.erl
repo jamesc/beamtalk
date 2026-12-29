@@ -515,9 +515,10 @@ Node-aware wrapper over `pid_class_candidates/1` (ADR 0126 §4, BT-3603):
 `global:whereis_name/1` can resolve to a pid on any connected node, and
 `beamtalk_actor_scan:info/1` reads a local pid only, so a remote pid is
 read via `erpc:call/5`. A dead remote process resolves to `[]`, the same as a
-non-Beamtalk process. `unknown` when its node did not answer the question (BT-7380).
+non-Beamtalk process. The failure when its node could not be asked (BT-7380).
 """.
--spec pid_class_candidates_remote_safe(pid()) -> [atom()] | unknown.
+-spec pid_class_candidates_remote_safe(pid()) ->
+    [atom()] | {error, beamtalk_call_failure:erpc_error()}.
 pid_class_candidates_remote_safe(Pid) when node(Pid) =:= node() ->
     pid_class_candidates(Pid);
 pid_class_candidates_remote_safe(Pid) ->
@@ -535,10 +536,11 @@ pid_class_candidates_remote_safe(Pid) ->
         %% A node that predates `pid_class_candidates/1` (rolling upgrade,
         %% ADR 0125): fall back to the single-class answer it does have.
         {error, {other, undef}} -> remote_single_class_candidates(Pid);
-        {error, _} -> unknown
+        {error, _} = Failed -> Failed
     end.
 
--spec remote_single_class_candidates(pid()) -> [atom()] | unknown.
+-spec remote_single_class_candidates(pid()) ->
+    [atom()] | {error, beamtalk_call_failure:erpc_error()}.
 remote_single_class_candidates(Pid) ->
     case
         beamtalk_call_failure:erpc(
@@ -547,7 +549,7 @@ remote_single_class_candidates(Pid) ->
     of
         {ok, Class} when is_atom(Class), Class =/= nil, Class =/= undefined -> [Class];
         {ok, _} -> [];
-        {error, _} -> unknown
+        {error, _} = Failed -> Failed
     end.
 
 -spec name_registered_error(atom()) -> {error, #beamtalk_error{}}.

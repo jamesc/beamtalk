@@ -674,8 +674,8 @@ named_lookup(Scope, ReceiverClass, Name, Selector) ->
             of
                 none ->
                     {error, no_class_error(Pid, ReceiverClass, Name, Selector)};
-                unknown ->
-                    {error, node_not_asked_error(Pid, ReceiverClass, Name, Selector)};
+                {error, Failure} ->
+                    {error, node_failure_error(Failure, Pid, ReceiverClass, Selector)};
                 {shared, Candidates} ->
                     %% BT-4664: a `native:` actor whose backing module is shared
                     %% by several live classes — a Beamtalk actor, but the
@@ -777,21 +777,16 @@ no_class_error(Pid, ReceiverClass, Name, Selector) ->
             );
         {ok, false} ->
             name_not_registered_error(ReceiverClass, Name, Selector);
-        {error, _} ->
-            node_not_asked_error(Pid, ReceiverClass, Name, Selector)
+        {error, Failure} ->
+            node_failure_error(Failure, Pid, ReceiverClass, Selector)
     end.
 
-%% The node of a `global` name's process did not say which class it has. The actor is
-%% out of reach, which says nothing about whether it still runs.
--spec node_not_asked_error(pid(), atom(), atom(), atom()) -> #beamtalk_error{}.
-node_not_asked_error(Pid, ReceiverClass, Name, Selector) ->
-    beamtalk_error:new_fmt(
-        name_not_registered,
-        ReceiverClass,
-        Selector,
-        "Name '~ts' belongs to a process on ~ts, which did not answer; it may still be running",
-        [Name, node(Pid)]
-    ).
+%% The node of a `global` name's process could not be asked about it. The actor may still
+%% run there, so the error is the one of `named:on:` and not "nobody has this name".
+-spec node_failure_error(beamtalk_call_failure:erpc_error(), pid(), atom(), atom()) ->
+    #beamtalk_error{}.
+node_failure_error(Failure, Pid, ReceiverClass, Selector) ->
+    beamtalk_actor_remote:remote_failure_error(Failure, node(Pid), ReceiverClass, Selector).
 
 -doc """
 FFI shim for `class allRegistered -> List(Actor)`.
@@ -1131,10 +1126,10 @@ proxy_pid(#beamtalk_object{class = ClassName, pid = Other}, Selector) ->
 %% process of that module, so answering with the receiver's class (or its one
 %% matching descendant) rather than the class the process was spawned through
 %% is not a misclassification.
--spec resolve_named_class(atom(), [atom()] | unknown) ->
-    none | unknown | {ok, atom()} | {shared, [atom()]}.
-resolve_named_class(_ReceiverClass, unknown) ->
-    unknown;
+-spec resolve_named_class(atom(), [atom()] | {error, beamtalk_call_failure:erpc_error()}) ->
+    none | {ok, atom()} | {shared, [atom()]} | {error, beamtalk_call_failure:erpc_error()}.
+resolve_named_class(_ReceiverClass, {error, _} = Failed) ->
+    Failed;
 resolve_named_class(_ReceiverClass, []) ->
     none;
 resolve_named_class(_ReceiverClass, [Class]) ->

@@ -136,14 +136,17 @@ actor_that_ended_during_the_lookup_is_not_registered_test() ->
         beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:')
     ).
 
-%% The actor may still run there, so the error doesn't say that the name is free or that
+%% The actor may still run there, so the error says neither that the name is free nor that
 %% the process is somebody else's.
-actor_on_a_node_that_does_not_answer_is_reported_as_such_test() ->
+actor_on_a_node_that_does_not_answer_is_node_down_test() ->
     Pid = beamtalk_dist_test_helper:unreachable_pid(bt7380_ghost),
-    ?assertEqual(unknown, beamtalk_actor_registry:pid_class_candidates_remote_safe(Pid)),
-    #beamtalk_error{kind = name_not_registered, hint = Hint} =
-        beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:'),
-    ?assert(beamtalk_test_assert:contains(Hint, <<"did not answer">>)).
+    ?assertMatch(
+        {error, {node_down, _}}, beamtalk_actor_registry:pid_class_candidates_remote_safe(Pid)
+    ),
+    ?assertMatch(
+        #beamtalk_error{kind = node_down, selector = 'named:'},
+        beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:')
+    ).
 
 %%% ---------------------------------------------------------------------
 %%% Supervisors

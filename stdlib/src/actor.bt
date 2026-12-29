@@ -320,8 +320,8 @@ Object subclass: Actor
   /// every connected node.
   ///
   /// Error cases: as `named:`, plus `type_error` when `scope` is neither
-  /// `#local` nor `#global`. When the node of a `#global` name does not answer,
-  /// the error is `name_not_registered` too, though the actor may still run.
+  /// `#local` nor `#global`, and those of `named:on:` for a node that cannot be
+  /// asked (`node_down`, `timeout`): the actor may still run there.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -343,7 +343,7 @@ Object subclass: Actor
   ///
   /// This lists only **name-registered** actors. To list *every* live actor
   /// (named or not) use `Node current actors`; every registered actor is also
-  /// in that set.
+  /// in that set once it has started.
   ///
   /// ## Examples
   /// ```beamtalk
