@@ -614,7 +614,7 @@ nil
 
 REPL commands start with `:` and provide shortcuts for common operations. Most are thin wrappers around Beamtalk-native message sends ([ADR 0040](ADR/0040-workspace-native-repl-commands.md)), so the same operations work from compiled code, scripts, and actor methods.
 
-What `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear` mean, the workspace says. A workspace that an older Beamtalk started does not know that, and these commands then say to start it again: `beamtalk workspace stop`, then `beamtalk repl`.
+What `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear` mean, the workspace says. A workspace that an older Beamtalk started does not know that, and these commands then say to start it again: `beamtalk workspace stop`, then `beamtalk repl`. The Workspace panel of the [IDE](deployment/remote-liveview-ide.md) has these commands too; there, `:clear` empties the list of what you ran and keeps the names.
 
 #### Code Loading
 
@@ -787,7 +787,7 @@ Returns a list containing the elements in `List1` in reverse order.
 ...
 ```
 
-Tab completion works for module names (`:h Erlang li<TAB>`) and function names (`:h Erlang lists re<TAB>`).
+Tab completion works for module names (`:h Erlang li<TAB>`) and function names (`:h Erlang lists re<TAB>`). The names of packages complete too, in `Package classes: "` and `Package named: "`.
 
 **`:bindings`** lists the variable names bound in the current session
 (BT-2369 / ADR 0081 Phase 6: it evaluates `Session current bindings keys`, so

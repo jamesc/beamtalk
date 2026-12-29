@@ -786,7 +786,7 @@ defmodule BtAttach.FacadeTest do
     assert Facade.capability(:erlang_help) == :read
     assert Facade.dispatch(:erlang_help, %{module: "lists", function: nil}) == {:ok, "t"}
     assert Facade.dispatch(:erlang_help, %{module: :lists}) == {:error, :invalid_params}
-    assert [{:command, ":x"}, {:erlang_help, "lists", nil}] = RecordingClient.calls()
+    assert [{:erlang_help, "lists", nil}, {:command, ":x"}] = RecordingClient.calls()
   end
 
   test "input_finished routes to the client, for the Observer too (BT-7358)" do

@@ -106,8 +106,12 @@ fixes only and is to be removed later.
   always makes a new line, and Ctrl-Enter always runs. Each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
   `:help Counter` shows the documentation of a class, `:help Counter increment` that of
-  one method, and `:help Erlang lists` that of an Erlang module; it is the only `:` command
-  here. A String with several lines is shown with its line breaks, and an answer of more
+  one method, and `:help Erlang lists` that of an Erlang module.
+  `:test` loads the project's tests and runs them, or those of one class with
+  `:test CounterTest`, and links to each that failed. `:sync` loads what changed on disk,
+  `:bindings` lists the names you gave with their values, and `:clear` empties the list of
+  what you ran; the names stay. Type `:` to see them all. The other commands of the
+  terminal are not here; the panel names the page that does the same. A String with several lines is shown with its line breaks, and an answer of more
   than 15 lines is folded.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts
   the example into the panel, ready to run. The panel stays folded or open after a reload and
