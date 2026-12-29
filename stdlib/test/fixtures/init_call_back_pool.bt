@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: a pool of actors whose `initialize` calls back. Its start argument is
+// its `maxChildren`. See stdlib/test/actor_start_cycle_test.bt.
+
+DynamicSupervisor(InitCallBackActor) subclass: InitCallBackPool
+
+  childClass => InitCallBackActor
+
+  maxChildren => self args

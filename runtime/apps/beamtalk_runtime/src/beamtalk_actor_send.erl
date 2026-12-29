@@ -18,6 +18,7 @@ them, so the send path costs the same number of calls as before the split.
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
 -export([
     lifecycle_exit_error/3,
@@ -28,6 +29,7 @@ them, so the send path costs the same number of calls as before the split.
     receiver_process/1,
     resolve_proxy/1,
     resolve_proxy_or_error/2,
+    check_not_waiting/3,
     sync_send_pid/4,
     sync_send_pid/5,
     sync_send_proxy/5,
@@ -254,12 +256,12 @@ sync_send_pid(ActorPid, 'stopWith:', [Reason], _Class) ->
     %% BT-3967: stop with a caller-chosen exit reason.
     beamtalk_actor:sync_stop(ActorPid, Reason, ?STOP_TIMEOUT, 'stopWith:');
 sync_send_pid(ActorPid, 'stopWith:timeout:', [Reason, Timeout], _Class) ->
-    case beamtalk_actor:is_stop_timeout(Timeout) of
+    case beamtalk_actor:is_wait_timeout(Timeout) of
         true ->
             beamtalk_actor:sync_stop(ActorPid, Reason, Timeout, 'stopWith:timeout:');
         false ->
             beamtalk_exception_handler:reraise(
-                beamtalk_actor:stop_timeout_type_error('stopWith:timeout:')
+                beamtalk_actor:wait_timeout_type_error(unknown, 'stopWith:timeout:', Timeout)
             )
     end;
 sync_send_pid(ActorPid, 'continueWith:' = Selector, [ContSelector], _Class) ->
@@ -646,7 +648,7 @@ sync_send_pid(ActorPid, Selector, Args, _Timeout, _ClassHint) when
     %% requested by the actor's own callback (see sync_send/3).
     beamtalk_actor:sync_send(ActorPid, Selector, Args);
 sync_send_pid(ActorPid, Selector, Args, Timeout, ClassHint) when
-    is_integer(Timeout), Timeout >= 0;
+    is_integer(Timeout), Timeout >= 0, Timeout =< ?MAX_TIMEOUT_MS;
     Timeout =:= infinity
 ->
     %% Layer 1: Fast-path for self-sends (same as sync_send/3).
@@ -658,14 +660,10 @@ sync_send_pid(ActorPid, Selector, Args, Timeout, ClassHint) when
         foreign ->
             raise_self_send_during_away_super(ActorPid, Selector)
     end;
-sync_send_pid(_ActorPid, Selector, _Args, _InvalidTimeout, _ClassHint) ->
-    Error = beamtalk_error:new(
-        type_error,
-        unknown,
-        Selector,
-        <<"Timeout must be a non-negative integer (milliseconds) or #infinity">>
-    ),
-    beamtalk_exception_handler:reraise(Error).
+sync_send_pid(_ActorPid, Selector, _Args, InvalidTimeout, _ClassHint) ->
+    beamtalk_exception_handler:reraise(
+        beamtalk_actor:wait_timeout_type_error(unknown, Selector, InvalidTimeout)
+    ).
 
 -doc """
 How a sync send to `ActorPid` from this process should go (Layer 1).
@@ -843,6 +841,28 @@ check_call_stack(ActorPid, Selector) ->
                 true ->
                     raise_call_cycle(ActorPid, Selector, CallStack)
             end
+    end.
+
+-doc """
+`check_call_stack/2` for a call to a supervisor of class `Class` (BT-7442). It waits for
+this process if this is the start of a child of it.
+""".
+-spec check_not_waiting(pid(), atom(), atom()) -> ok.
+check_not_waiting(SupPid, Class, Selector) ->
+    [_Self | CallStack] = waiting_chain(),
+    case lists:member(SupPid, CallStack) of
+        false ->
+            ok;
+        true ->
+            Error = beamtalk_error:with_message_fmt(
+                beamtalk_error:new(deadlock_detected, Class, Selector),
+                "`~ts` can't answer `~ts` now: it waits until its child has started. "
+                "Call it in a `continueWith:` step.",
+                [Class, Selector]
+            ),
+            beamtalk_exception_handler:reraise(
+                beamtalk_error:with_details(Error, #{call_stack => CallStack, target_pid => SupPid})
+            )
     end.
 
 -spec raise_call_cycle(pid(), atom(), [pid()]) -> no_return().
@@ -1133,8 +1153,8 @@ ends_the_actor(kill, []) ->
 ends_the_actor('stopWith:', [_Reason]) ->
     true;
 ends_the_actor('stopWith:timeout:' = Selector, [_Reason, Timeout]) ->
-    beamtalk_actor:is_stop_timeout(Timeout) orelse
-        {error, beamtalk_actor:stop_timeout_type_error(Selector)};
+    beamtalk_actor:is_wait_timeout(Timeout) orelse
+        {error, beamtalk_actor:wait_timeout_type_error(unknown, Selector, Timeout)};
 ends_the_actor(_Selector, _Args) ->
     false.
 
@@ -1249,10 +1269,13 @@ needs_resolved_pid(_Selector) -> false.
 %% The `gen_server:call` timeout a send's timeout asks for, or `error` for one
 %% the pid path rejects with `type_error` (see sync_send_pid/5).
 -spec call_timeout(default | {timeout, term()}) -> {ok, default | timeout()} | error.
-call_timeout(default) -> {ok, default};
-call_timeout({timeout, infinity}) -> {ok, infinity};
-call_timeout({timeout, T}) when is_integer(T), T >= 0 -> {ok, T};
-call_timeout({timeout, _Invalid}) -> error.
+call_timeout(default) ->
+    {ok, default};
+call_timeout({timeout, Timeout}) ->
+    case beamtalk_actor:is_wait_timeout(Timeout) of
+        true -> {ok, Timeout};
+        false -> error
+    end.
 
 %% Whether this process's sync call chain holds a pid on `Node`.
 -spec call_stack_has_node(node()) -> boolean().

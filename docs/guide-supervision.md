@@ -182,8 +182,8 @@ room args at: #mailers                           // => 3
 
 - **If it raises,** the start fails, and the error is the child's: see [Errors](#errors). At a restart, the failure counts as one of the `maxRestarts`.
 - **If it takes over 5 s,** the start fails too.
-- **It must not call its supervisor,** or whoever is starting the supervisor or the child. They are waiting, so the call hangs until the 5 s are over.
-- **The settings of a supervisor inside another** must not call the outer one: that call hangs. The compiler can't find these mistakes.
+- **It must not call its supervisor,** or whoever is starting the supervisor or the child. They are waiting, so the call raises `deadlock_detected` and the start fails.
+- **The settings of a supervisor inside another** must not call the outer one: that raises `deadlock_detected` too. The compiler can't find these mistakes.
 
 Put slow setup, and the first call to a parent, in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message). It runs when the start is done:
 

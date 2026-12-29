@@ -79,6 +79,12 @@ remote_spawn_test_() ->
                 {"the origin's session author reaches the target's spawn (BT-5861)", fun() ->
                     origin_author_reaches_target(PeerNode)
                 end},
+                {"a peer from before the waiting processes gets the author (BT-7442)", fun() ->
+                    author_arity_peer_is_retried(PeerNode)
+                end},
+                {"initialize on the target can't call the origin back (BT-7442)", fun() ->
+                    initialize_cannot_call_the_origin_back(PeerNode)
+                end},
                 {"a peer without the author arity is retried at the old arity (BT-5861)", fun() ->
                     old_arity_peer_is_retried(PeerNode)
                 end},
@@ -104,8 +110,7 @@ remote_spawn_test_() ->
             ]
         end}}.
 
-%% BT-5861: the origin appends its `session_author()` as the target's last
-%% argument. The peer's target is replaced by one that records it.
+%% BT-5861: the origin appends its `session_author()` to the target's arguments. The peer's target is replaced by one that records it.
 %% White-box: plants the `beamtalk_session_meta` process-dictionary entry that `session_author()` reads, to check the origin's author reaches the target.
 origin_author_reaches_target(PeerNode) ->
     register_counter_class(PeerNode),
@@ -115,7 +120,7 @@ origin_author_reaches_target(PeerNode) ->
         ok = rpc:call(PeerNode, meck, expect, [
             beamtalk_actor,
             remote_spawn_target,
-            fun(_C, _N, Author) ->
+            fun(_C, _N, Author, _Waiting) ->
                 persistent_term:put(Key, Author),
                 {error, bt5861_recorded}
             end
@@ -135,6 +140,40 @@ origin_author_reaches_target(PeerNode) ->
         rpc:call(PeerNode, persistent_term, erase, [Key]),
         rpc:call(PeerNode, meck, unload, [beamtalk_actor])
     end.
+
+%% BT-7442: a peer that predates the last argument has no /4, so the origin calls /3.
+author_arity_peer_is_retried(PeerNode) ->
+    register_counter_class(PeerNode),
+    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [no_link]]),
+    try
+        ok = rpc:call(PeerNode, meck, expect, [
+            beamtalk_actor, remote_spawn_target, fun(_C, _N, _Author) -> {ok, self()} end
+        ]),
+        {ok, Pid} = beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:'),
+        ?assertEqual(PeerNode, node(Pid))
+    after
+        rpc:call(PeerNode, meck, unload, [beamtalk_actor])
+    end.
+
+%% BT-7442: this process waits for the start, so the send to it raises at once.
+initialize_cannot_call_the_origin_back(PeerNode) ->
+    ok = rpc:call(PeerNode, beamtalk_test_class_row, insert, [
+        'Bt7442Caller', test_init_ack_actor, undefined, none, false
+    ]),
+    [
+        begin
+            {error, Error} = beamtalk_actor_remote:remote_spawn_with(
+                PeerNode, 'Bt7442Caller', Name, #{mode => {call, self()}}, 'spawnWith:on:'
+            ),
+            ?assertMatch(
+                #beamtalk_error{kind = deadlock_detected},
+                beamtalk_error:extract_beamtalk_error(
+                    maps:get(start_cause, Error#beamtalk_error.details), 3
+                )
+            )
+        end
+     || Name <- [undefined, beamtalk_test_unique:atom("bt7442_caller")]
+    ].
 
 %% A peer that predates the author argument has no /3 (only /2): it answers
 %% `undef` and the origin retries at /2, so the spawn still lands.

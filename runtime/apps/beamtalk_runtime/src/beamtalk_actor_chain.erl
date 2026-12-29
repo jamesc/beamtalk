@@ -170,6 +170,9 @@ The start of an actor's own `init/1` (never of one called as the helper of a
 subclass): mark the process as an actor of `Class`, and let it trap exits if its chain
 has something to run at an exit. The answer is for `init_result/3`. Raises
 `class_not_found` when a class of the chain is not registered.
+
+The default values of the fields run next. Whoever starts the actor waits for them, so
+a send back to it is a `deadlock_detected` (BT-7442).
 """.
 -spec enter(beamtalk_object_class:class_name()) -> facts().
 enter(Class) ->
@@ -181,6 +184,7 @@ enter(Class) ->
         end,
     _ = TrapsExit andalso process_flag(trap_exit, true),
     _ = put('$beamtalk_actor', Class),
+    ok = beamtalk_start_waiters:take_from_starter(),
     %% Its presence is what `beamtalk_actor_registry:resolve_global_conflict/3` checks;
     %% actor listings show it.
     _ = put('$beamtalk_actor_started_at', erlang:system_time(microsecond)),
@@ -196,6 +200,8 @@ cannot deadlock; OTP handles no message before that step.
     {ok, map()} | {ok, map(), {continue, initialize}}.
 init_result(Class, State, #{initializers := Initializers, required := Required}) ->
     ok = beamtalk_actor:lifecycle_started(Class),
+    %% From here on only a starter that waits for `initialize` waits (`take_init_ack/2`).
+    ok = beamtalk_start_waiters:clear(),
     case {Initializers, Required} of
         {[], []} ->
             {ok, beamtalk_actor:take_init_ack(State, initialized)};

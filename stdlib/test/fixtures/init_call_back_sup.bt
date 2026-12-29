@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: a supervisor with two actors. The first one's `initialize` sends nothing,
+// the second one's calls back. Its start argument is the second one's `spawnWith:` argument.
+// See stdlib/test/actor_start_cycle_test.bt.
+
+Supervisor subclass: InitCallBackSup
+
+  childSpecs =>
+    #(
+      ((InitCallBackActor supervisionSpec withId: #first) withArgs: #{#how => #none}),
+      ((InitCallBackActor supervisionSpec withId: #second) withArgs: self args)
+    )

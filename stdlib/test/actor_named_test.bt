@@ -202,6 +202,15 @@ TestCase subclass: ActorNamedTest
     named := self namedCounter: #bt7405_stop_timeout
     named stop
     self should: [named stopWith: #normal timeout: -1] raise: #type_error
+    self should: [named stopWith: #normal timeout: 4294967296] raise: #type_error
+
+  testSendThroughANameChecksTheTimeout =>
+    named := self namedCounter: #bt7442_send_timeout
+    self
+      should: [named perform: #getValue withArguments: #() timeout: 4294967296]
+      raise: #type_error
+    self assert: (named perform: #getValue withArguments: #() timeout: 4294967295) equals: 0
+    named stop
 
   testOtherSendsThroughAFreeNameRaise =>
     named := self namedCounter: #bt7405_other
