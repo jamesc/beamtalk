@@ -2577,7 +2577,8 @@ fn counter_actor(class: &str, version: u32) -> String {
 /// BT-6888: a sync builds and loads a changed path dependency before the project,
 /// with the one it depends on: classes, protocols and `native/` modules. An actor of
 /// the dependency keeps its state over two changes, unsaved edits of a project class
-/// and protocol stay, and a class the dependency no longer has goes.
+/// and protocol stay, and a class the dependency no longer has goes, as does the old
+/// module of one that moved, when nothing uses it.
 #[test]
 #[ignore = "slow test - run with `just test-repl-protocol`"]
 #[serial(e2e)]
@@ -2745,6 +2746,36 @@ fn e2e_sync_reloads_changed_dependency() {
         state(&mut client),
         ["4", "3", "3", "\"three\"", arrow, word, live]
     );
+
+    // BT-7365: the class is in another module, since its file moved. The actor runs the old one.
+    let lib_src = tmp_dir.path().join("lib/src");
+    fs::remove_file(lib_src.join("lib_counter.bt")).expect("move class");
+    fs::create_dir(lib_src.join("folder")).expect("folder");
+    fs::write(
+        lib_src.join("folder/lib_counter.bt"),
+        counter_actor("LibCounter", 4),
+    )
+    .expect("move class");
+    sync(&mut client, &app).expect("sync the moved class");
+    assert_eq!(
+        state(&mut client),
+        ["5", "3", "3", "\"three\"", arrow, word, live]
+    );
+    client.eval("d := LibCounter spawn").expect("spawn");
+    assert_eq!(client.eval("d version").unwrap(), "4");
+    let is_loaded = "(Erlang erlang) module_loaded: #'bt@e2e_lib@folder@lib_counter'";
+    assert_eq!(client.eval(is_loaded).unwrap(), "true");
+
+    // It moves back: the first actor gets the new code, and nothing uses the other module.
+    client.eval("d stop").expect("stop");
+    fs::remove_dir_all(lib_src.join("folder")).expect("move class back");
+    write_lib(counter_actor("LibCounter", 5));
+    sync(&mut client, &app).expect("sync the class that moved back");
+    assert_eq!(
+        state(&mut client),
+        ["6", "5", "3", "\"three\"", arrow, word, live]
+    );
+    assert_eq!(client.eval(is_loaded).unwrap(), "false");
 }
 
 /// BT-7221: a package that the project does not name is raised, because one of the
