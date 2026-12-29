@@ -499,8 +499,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     # Read again, as the page may show less than there is now.
     with {:ok, _rows, false, before} <- Facade.dispatch(:changes, %{turns: true}, ctx),
          {:ok, seqs} <- Turns.undoing(before, turn),
-         {:ok, count, left} <- seqs |> revert(ctx) |> settled(before, turn, ctx) do
-      {undone, later} = became(before, turn, count, left, ctx)
+         {:ok, undone, left, later} <- seqs |> revert(ctx) |> became(before, turn, ctx) do
       left = left ++ Turns.saved(before, turn) ++ Turns.only_defined(later, turn)
       if undone != [] or left != [], do: note(turn, undone, left)
 
@@ -522,26 +521,28 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
-  # The workspace can have undone it although its answer didn't come. The list says so.
-  defp settled({:error, {:unreachable, _}}, before, turn, ctx) do
+  # What was undone and what was left, both from one look at the list.
+
+  # The undo has happened, so it is told also when the list can't be read in full again.
+  defp became({:ok, count, left}, before, turn, ctx) do
+    case Facade.dispatch(:changes, %{turns: true}, ctx) do
+      {:ok, _rows, false, later} -> {:ok, Turns.gone(before, later, turn), left, later}
+      _ when count > 0 -> {:ok, Turns.not_left(before, left, turn), left, before}
+      _ -> {:ok, [], left, before}
+    end
+  end
+
+  # The workspace can have undone it although its answer didn't come, and can still be at it.
+  defp became({:error, {:unreachable, _}}, before, turn, ctx) do
     with {:ok, _rows, false, later} <- Facade.dispatch(:changes, %{turns: true}, ctx),
          [_ | _] = undone <- Turns.gone(before, later, turn) do
-      {:ok, length(undone), Turns.not_gone(before, undone, turn)}
+      {:ok, undone, Turns.not_gone(before, undone, turn), later}
     else
       _ -> {:error, :not_known}
     end
   end
 
-  defp settled(answer, _before, _turn, _ctx), do: answer
-
-  # The undo has happened, so it is told also when the list can't be read in full again.
-  defp became(before, turn, count, left, ctx) do
-    case Facade.dispatch(:changes, %{turns: true}, ctx) do
-      {:ok, _rows, false, later} -> {Turns.gone(before, later, turn), later}
-      _ when count > 0 -> {Turns.not_left(before, left, turn), before}
-      _ -> {[], before}
-    end
-  end
+  defp became(refused, _before, _turn, _ctx), do: refused
 
   defp revert([], _ctx), do: {:ok, 0, []}
   defp revert(seqs, ctx), do: Facade.dispatch(:revert_entries, %{seqs: seqs}, ctx)

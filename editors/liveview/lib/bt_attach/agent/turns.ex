@@ -214,11 +214,18 @@ defmodule BtAttach.Agent.Turns do
         do: target
   end
 
-  @doc "The others, as `saved/2` has them, when the workspace didn't say why it left them."
+  @doc """
+  The others, as `saved/2` has them, when the workspace's answer didn't come: it may have left
+  them, or not be done with them yet.
+  """
   @spec not_gone(t(), [target()], String.t()) :: [map()]
   def not_gone(before, undone, turn) do
     for target <- Map.get(before.of, turn, []), target.unsaved != [], target not in undone do
-      %{class: target.class, selector: target.selector, reason: "it was not undone"}
+      %{
+        class: target.class,
+        selector: target.selector,
+        reason: "it is not certain whether it was undone"
+      }
     end
   end
 
