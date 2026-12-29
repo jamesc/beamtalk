@@ -14,7 +14,14 @@ longer has (`beamtalk_workspace_dependency_sync`).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([module_to_class_name_map/0, remove_class/2, remove_native/1]).
+-export([
+    module_to_class_name_map/0,
+    remove_class/2,
+    remove_native/1,
+    remove_unused_native/1,
+    unload_classless/2,
+    users/1
+]).
 
 -doc """
 Build a map from BEAM module atom to Beamtalk class name binary.
@@ -76,19 +83,257 @@ remove_class(Module, ModToClass) ->
     end,
     Removed.
 
--doc "Unload a native Erlang module and forget when it was compiled.".
--spec remove_native(module()) -> ok.
+-doc """
+Unload a native Erlang module and forget when it was compiled. One that something uses
+(`users/1`) stays, and the answer says who does.
+""".
+-spec remove_native(module()) -> ok | {in_use, binary()}.
 remove_native(Module) ->
-    case code:is_loaded(Module) of
-        false ->
-            ok;
-        {file, _} ->
-            code:purge(Module),
-            beamtalk_class_derived_cache:delete_module_code(Module),
-            code:purge(Module)
-    end,
+    case users([Module]) of
+        #{Module := User} -> {in_use, User};
+        #{} -> remove_unused_native(Module)
+    end.
+
+-doc "`remove_native/1` of a module that `users/1` has no user of.".
+-spec remove_unused_native(module()) -> ok.
+remove_unused_native(Module) ->
+    _ = code:soft_purge(Module),
+    ok = unload(Module),
     %% Erase the compile-time mtime persistent_term entry along with the module —
     %% otherwise it outlives the module forever (one entry per ever-deleted native
     %% module, each `put` also scanning every scheduler for global GC).
     beamtalk_workspace_native_build:erase_native_compile_mtime(Module),
     ok.
+
+-doc """
+Unload a module that has no class any more (BT-7365), say because another module has it now. It
+comes after `users/1` found no user. `Binary` is the module's file. The answer is `kept` when the
+module has to stay all the same.
+
+`users/1` can't see every block: one in the state of a hibernated process, in a mailbox or in a
+private ETS table, say. The VM doesn't count them either (`check_process_code/2`). A block goes on
+working when its module is deleted and not purged, as after a reload of the module, but not when it
+calls a function by the module's name. So a module stays when one of its blocks can get to such a
+call, and also when that can't be told: it has code from before a reload, or runs other code than
+`Binary`.
+""".
+-spec unload_classless(module(), binary() | undefined) -> ok | kept.
+unload_classless(Module, Binary) ->
+    case
+        erlang:module_loaded(Module) andalso
+            (erlang:check_old_code(Module) orelse
+                beam_lib:md5(Binary) =/= {ok, {Module, erlang:get_module_info(Module, md5)}} orelse
+                blocks_name_module(Module, Binary))
+    of
+        true -> kept;
+        false -> unload(Module)
+    end.
+
+%% The code of a module with blocks is never freed here, as that would break them. No process is
+%% ended.
+-spec unload(module()) -> ok.
+unload(Module) ->
+    HasBlocks =
+        erlang:module_loaded(Module) andalso
+            lists:any(fun is_lifted/1, erlang:get_module_info(Module, functions)),
+    _ = beamtalk_class_derived_cache:delete_module_code(Module),
+    _ = HasBlocks orelse code:soft_purge(Module),
+    ok.
+
+%% Whether it is a function that the compiler made, as it does for each block.
+-spec is_lifted({atom(), arity()}) -> boolean().
+is_lifted({Name, _Arity}) ->
+    lists:prefix("-", atom_to_list(Name)).
+
+%% Whether a block of the module, or a function that it calls, has the module's name: for a call, or
+%% to give it to other code.
+-spec blocks_name_module(module(), binary()) -> boolean().
+blocks_name_module(Module, Binary) ->
+    case beam_disasm:file(Binary) of
+        {beam_file, Module, _, _, _, Functions} ->
+            Code =
+                #{
+                    {Name, Arity} => [I || I <- Is, element_1(I) =/= func_info]
+                 || {function, Name, Arity, _, Is} <- Functions
+                },
+            names_module([F || F <- maps:keys(Code), is_lifted(F)], Module, Code, #{});
+        _ ->
+            true
+    end.
+
+-spec element_1(term()) -> term().
+element_1(Instruction) when is_tuple(Instruction) -> element(1, Instruction);
+element_1(Instruction) -> Instruction.
+
+-spec names_module([{atom(), arity()}], module(), #{{atom(), arity()} => [term()]}, #{
+    {atom(), arity()} => true
+}) -> boolean().
+names_module([], _Module, _Code, _Seen) ->
+    false;
+names_module([Function | Rest], Module, Code, Seen) when is_map_key(Function, Seen) ->
+    names_module(Rest, Module, Code, Seen);
+names_module([Function | Rest], Module, Code, Seen) ->
+    case local_calls(maps:get(Function, Code, []), Module, Rest) of
+        named -> true;
+        Next -> names_module(Next, Module, Code, Seen#{Function => true})
+    end.
+
+%% The functions of the module that `Term`, of its instructions, calls without its name, before
+%% `Found`. `named` if it has the name anywhere else.
+-spec local_calls(term(), module(), named | [{atom(), arity()}]) -> named | [{atom(), arity()}].
+local_calls(_Term, _Module, named) ->
+    named;
+local_calls({Module, Name, Arity}, Module, Found) when is_atom(Name), is_integer(Arity) ->
+    [{Name, Arity} | Found];
+local_calls(Module, Module, _Found) ->
+    named;
+local_calls([Head | Tail], Module, Found) ->
+    local_calls(Tail, Module, local_calls(Head, Module, Found));
+local_calls(Term, Module, Found) when is_tuple(Term) ->
+    local_calls(tuple_to_list(Term), Module, Found);
+local_calls(Term, Module, Found) when is_map(Term) ->
+    local_calls(maps:to_list(Term), Module, Found);
+local_calls(Term, Module, Found) when is_function(Term) ->
+    case erlang:fun_info(Term, module) of
+        {module, Module} -> named;
+        _ -> Found
+    end;
+local_calls(_Term, _Module, Found) ->
+    Found.
+
+-doc """
+Those of the loaded `Modules` that something uses, each with who does, for the user to read
+(BT-7365):
+
+- a process whose behaviour callbacks it has, such as an actor, also an idle one;
+- a supervisor with a child of it, which can start it again;
+- a process that runs one of its functions now, or has a block of it on its stack, which is
+  where a waiting actor has its state;
+- an ETS table with a block of it.
+
+This finds each actor, but not each block (`unload_classless/2`).
+
+Compiled code that names a class is no user: once the class is in another module, it looks the
+class up (`beamtalk_class_assumptions`).
+""".
+-spec users([module()]) -> #{module() => binary()}.
+users(Modules) ->
+    Loaded = [M || M <- Modules, erlang:module_loaded(M)],
+    Callbacks =
+        #{
+            M => process_text(Pid)
+         || Loaded =/= [],
+            Pid <- processes(),
+            {{dictionary, '$initial_call'}, {M, _, _}} <- [
+                erlang:process_info(Pid, {dictionary, '$initial_call'})
+            ],
+            lists:member(M, Loaded)
+        },
+    Children =
+        #{
+            M => iolist_to_binary(["a child of the supervisor ", atom_to_binary(Supervisor)])
+         || M <- Loaded -- maps:keys(Callbacks),
+            #{supervisor := Supervisor} <- beamtalk_supervisor:supervised_children_of(M)
+        },
+    Known = maps:merge(Callbacks, Children),
+    %% The slow ones only for what nobody uses so far.
+    Running = running(Loaded -- maps:keys(Known)),
+    maps:merge_with(
+        fun(_, Text, _) -> Text end,
+        maps:merge(Known, Running),
+        in_tables(Loaded -- maps:keys(maps:merge(Known, Running)))
+    ).
+
+%% The stack as text is the one way to see all of its frames and the terms in them, and it copies
+%% nothing of the process. In a process of its own, so that the caller is looked at too: a method
+%% of the old code can have asked for the sync.
+-spec running([module()]) -> #{module() => binary()}.
+running([]) ->
+    #{};
+running(Modules) ->
+    Caller = self(),
+    Tag = make_ref(),
+    {Scanner, Ref} = spawn_monitor(fun() -> Caller ! {Tag, scan_stacks(Modules)} end),
+    receive
+        {Tag, Found} ->
+            true = demonitor(Ref, [flush]),
+            Found;
+        %% When in doubt, a module stays.
+        {'DOWN', Ref, process, Scanner, _} ->
+            maps:from_keys(Modules, <<"a process">>)
+    end.
+
+-spec scan_stacks([module()]) -> #{module() => binary()}.
+scan_stacks(Modules) ->
+    %% The VM writes `('bt@a@b':method/1 + 8)` for a frame and `#Fun<bt@a@b.0.1>` for a block, and
+    %% quotes only some names.
+    Patterns = [
+        {M,
+            binary:compile_pattern([
+                <<"('", Name/binary, "':">>,
+                <<"(", Name/binary, ":">>,
+                <<"#Fun<'", Name/binary, "'.">>,
+                <<"#Fun<", Name/binary, ".">>
+            ])}
+     || M <- Modules, Name <- [atom_to_binary(M)]
+    ],
+    #{
+        M => process_text(Pid)
+     || Pid <- processes(),
+        Pid =/= self(),
+        {backtrace, Stack} <- [erlang:process_info(Pid, backtrace)],
+        {M, Pattern} <- Patterns,
+        binary:match(Stack, Pattern) =/= nomatch
+    }.
+
+%% Tables that only their owner can read are left out.
+-spec in_tables([module()]) -> #{module() => binary()}.
+in_tables([]) ->
+    #{};
+in_tables(Modules) ->
+    Wanted = maps:from_keys(Modules, true),
+    #{
+        M => beamtalk_error:format_text("a block in the table ~tp", [Name])
+     || Table <- ets:all(),
+        Name <- [ets:info(Table, name)],
+        M <- modules_in_table(Table, Wanted)
+    }.
+
+-spec modules_in_table(ets:table(), #{module() => true}) -> [module()].
+modules_in_table(Table, Wanted) ->
+    try
+        ets:foldl(fun(Row, Found) -> modules_in(Row, Wanted, Found) end, [], Table)
+    catch
+        %% Private, or gone.
+        error:badarg -> []
+    end.
+
+-spec modules_in(term(), #{module() => true}, [module()]) -> [module()].
+modules_in([Head | Tail], Wanted, Found) ->
+    modules_in(Tail, Wanted, modules_in(Head, Wanted, Found));
+modules_in(Term, Wanted, Found) when is_tuple(Term) ->
+    modules_in(tuple_to_list(Term), Wanted, Found);
+modules_in(Term, Wanted, Found) when is_map(Term) ->
+    maps:fold(fun(K, V, Acc) -> modules_in([K | V], Wanted, Acc) end, Found, Term);
+modules_in(Term, Wanted, Found) when is_function(Term) ->
+    {module, Module} = erlang:fun_info(Term, module),
+    {env, Env} = erlang:fun_info(Term, env),
+    Inner = modules_in(Env, Wanted, Found),
+    case is_map_key(Module, Wanted) of
+        true -> [Module | Inner];
+        false -> Inner
+    end;
+modules_in(_, _Wanted, Found) ->
+    Found.
+
+-spec process_text(pid()) -> binary().
+process_text(Pid) ->
+    Names = [
+        atom_to_binary(Name)
+     || Name <- [
+            beamtalk_actor_registry:pid_class_name(Pid),
+            beamtalk_actor_registry:registered_name_for_pid(Pid)
+        ],
+        Name =/= nil
+    ],
+    iolist_to_binary(lists:join(" ", ["process" || Names =:= []] ++ Names ++ [pid_to_list(Pid)])).

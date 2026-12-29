@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 fixture: a Server that uses `self ask:then:` beside its own monitor,
+// its own raw timer and its own pending call. Used by ask_test.bt.
+
+Server subclass: AskServer
+  state: seen :: List = #()
+  state: call :: PendingCall | Nil = nil
+
+  seen -> List => self.seen
+
+  note: x :: Object -> Nil =>
+    self.seen := self.seen add: x
+    nil
+
+  answered: answer :: Result(Dynamic, Exception) -> Nil =>
+    self note: {#asked, answer unwrap}
+
+  start: worker :: PendingCallWorker job: job :: Actor -> Nil =>
+    job monitor
+    self.call := PendingCall send: #value to: worker
+    (self ask: worker then: #answered:) value
+    Timer send: #tick to: self after: 0
+    nil
+
+  park: worker :: PendingCallWorker -> PendingCall =>
+    (self ask: worker then: #answered:) park
+
+  handleInfo: msg -> Nil =>
+    answer := self.call isNil ifTrue: [nil] ifFalse: [self.call answerIn: msg]
+    answer notNil
+      ifTrue: [self note: {#own, answer unwrap}]
+      ifFalse: [
+        msg match: [
+          #tick -> self note: #tick;
+          {#DOWN, _, _, _, _} -> self note: #down;
+          _ -> self note: #other
+        ]
+      ]

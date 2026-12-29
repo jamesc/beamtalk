@@ -375,6 +375,20 @@ fn stop_gracefully(
     }
 }
 
+/// End the node `info` that this command has just started and cannot use
+/// (BT-7352): as `stop` does, or by its PID if it does not take that.
+pub(super) fn end_started_node(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    info: &NodeInfo,
+    cookie: &str,
+) -> Result<()> {
+    if stop_gracefully(paths, workspace_id, info, info.connect_host(), cookie).is_err() {
+        force_kill_process(info.pid, info.start_time)?;
+    }
+    ensure_node_gone(workspace_id, info, ExitPolicy::GRACEFUL)
+}
+
 /// Stop a workspace by name or ID.
 ///
 /// If `name_or_id` is `None`, attempts to find the workspace for the current directory.
@@ -1032,7 +1046,10 @@ mod tests {
         .unwrap();
 
         let decline: fn(&str) -> bool = |notice| {
-            assert!(notice.contains("1 unsaved edit:"), "{notice}");
+            assert!(
+                notice.contains("1 change isn't in your files yet:"),
+                "{notice}"
+            );
             assert!(notice.contains("Cart >> total"), "{notice}");
             false
         };

@@ -20,6 +20,8 @@ use beamtalk_cli::repl_startup;
 
 use super::{MAX_CONNECT_RETRIES, RETRY_DELAY_MS, ReplClient};
 use crate::commands::cookie_env;
+use crate::commands::slow_start::SlowStart;
+use beamtalk_repl_protocol::handshake;
 
 /// Start the BEAM node with REPL backend.
 ///
@@ -72,6 +74,9 @@ pub(crate) fn start_beam_node(
             beam_paths.runtime_ebin.display()
         ));
     }
+
+    // BT-7352: a node of another version would refuse this command.
+    crate::commands::runtime_version::require_matching_runtime(env, &beam_paths)?;
 
     info!(
         "Starting BEAM node with REPL backend on port {}...",
@@ -263,7 +268,9 @@ fn connect_with_retries_and_delay(
         match ReplClient::connect(workspaces_root, host, port, cookie) {
             Ok(client) => return Ok(client),
             Err(e) => {
-                if attempt == max_retries {
+                // Another version stays one (BT-7352).
+                let refused = handshake::version_mismatch(&e.to_string()).is_some();
+                if refused || attempt == max_retries {
                     return Err(e);
                 }
                 std::thread::sleep(Duration::from_millis(retry_delay_ms));
@@ -314,12 +321,14 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         .take()
         .ok_or_else(|| miette!("Cannot read stdout from BEAM child process"))?;
     let stdout = read_lines(stdout);
-    let stderr = drain_child_stderr(child);
+    let stderr = drain_child_stderr(child, cookie);
 
     let deadline = Instant::now() + limit;
+    let mut slow = SlowStart::new();
     let mut said = LastLines::default();
     let ended = loop {
-        match stdout.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match stdout.recv_timeout(slow.quiet_for().map_or(left, |quiet| quiet.min(left))) {
             Ok(line) => {
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
@@ -330,6 +339,9 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
                     return Ok(port);
                 }
                 said.push(&line.replace(cookie, HIDDEN_COOKIE));
+            }
+            Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {
+                slow.waiting_for("the node to start its applications", None);
             }
             Err(RecvTimeoutError::Timeout) => break false,
             Err(RecvTimeoutError::Disconnected) => break true,
@@ -347,7 +359,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         while let Some(left) = deadline.checked_duration_since(Instant::now())
             && let Ok(line) = lines.recv_timeout(left)
         {
-            stderr_said.push(&line.replace(cookie, HIDDEN_COOKIE));
+            stderr_said.push(&line);
         }
     }
     let what = if ended {
@@ -397,13 +409,15 @@ impl LastLines {
 }
 
 /// Read a child's stderr as [`read_lines`] does and log it (`tracing::debug`, so
-/// `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go there.
-/// `None` when it is not piped.
-fn drain_child_stderr(child: &mut Child) -> Option<Receiver<String>> {
+/// `-v` or `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go
+/// there. The cookie is in neither. `None` when it is not piped.
+fn drain_child_stderr(child: &mut Child, cookie: &str) -> Option<Receiver<String>> {
     let stderr = child.stderr.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let cookie = cookie.to_string();
     std::thread::spawn(move || {
         for_each_line(stderr, |line| {
+            let line = line.replace(&cookie, HIDDEN_COOKIE);
             if !line.is_empty() {
                 debug!(target: "beamtalk::beam_stderr", "{}", line);
             }
@@ -584,6 +598,23 @@ mod tests {
         assert!(NODE_START_TIMEOUT >= limit + Duration::from_secs(15));
     }
 
+    /// What it returns is what it logs, and `-v` shows that (BT-7375).
+    #[test]
+    fn drain_child_stderr_hides_the_cookie() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo 'args: -setcookie c00kie' >&2"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Failed to spawn test child");
+
+        let lines = drain_child_stderr(&mut child, "c00kie").expect("piped");
+        assert_eq!(
+            lines.iter().collect::<Vec<_>>(),
+            [format!("args: -setcookie {HIDDEN_COOKIE}")]
+        );
+        let _ = child.wait();
+    }
+
     #[test]
     fn drain_child_stderr_returns_none_without_pipe() {
         // Child with no stderr pipe → drain returns None.
@@ -592,7 +623,7 @@ mod tests {
             .spawn()
             .expect("Failed to spawn test child");
 
-        assert!(drain_child_stderr(&mut child).is_none());
+        assert!(drain_child_stderr(&mut child, "c00kie").is_none());
         let _ = child.wait();
     }
 
@@ -826,5 +857,22 @@ mod tests {
                 .contains("Failed to connect to REPL backend"),
             "got: {err}"
         );
+    }
+
+    /// BT-7352: another version stays one, so there is no second try.
+    #[test]
+    fn connect_with_retries_ends_at_the_first_version_mismatch() {
+        use crate::commands::test_support::{
+            OTHER_VERSION, empty_workspaces_root, spawn_counting_auth_error_server,
+        };
+
+        let (port, refused) = spawn_counting_auth_error_server(OTHER_VERSION);
+        let root = empty_workspaces_root();
+        let result = connect_with_retries_and_delay(&root, "127.0.0.1", port, "cookie", 5, 5);
+        let Err(err) = result else {
+            panic!("a node of another version refuses the connection");
+        };
+        assert!(err.to_string().contains("Version mismatch"), "got: {err}");
+        assert_eq!(refused.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

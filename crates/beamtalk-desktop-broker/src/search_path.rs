@@ -58,9 +58,10 @@ fn wanted() -> [&'static str; 3] {
 }
 
 /// The `PATH` for the person's programs: that of `env` if they are all on it,
-/// else with the directories of the login shell before it and the usual places
-/// after it. One that is in several of them keeps its first place, so that the
-/// person's own order holds, on macOS as on Linux.
+/// else with the directories of the login shell before it (after it if it has
+/// `beamtalk`) and the usual places last. A directory that is in several of them
+/// keeps its first place, so that the person's own order holds, on macOS as on
+/// Linux.
 ///
 /// May take [`SHELL_LIMIT`]; call it once, and not on a thread that draws.
 #[must_use]
@@ -109,11 +110,11 @@ fn find(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
-/// Whether the program `name` (without an extension) is on `path`.
+/// The program `name` (without an extension) on `path`.
 #[must_use]
-pub fn has_program(path: &std::ffi::OsStr, name: &str) -> bool {
+pub fn program(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    find(&dirs_of(path), &name).is_some()
+    find(&dirs_of(path), &name)
 }
 
 /// Stands around the answer: a profile may print something of its own.
@@ -198,15 +199,7 @@ mod tests {
     #[cfg(unix)]
     mod unix {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
-
-        fn program(dir: &Path, name: &str, content: &str) -> PathBuf {
-            std::fs::create_dir_all(dir).unwrap();
-            let path = dir.join(name);
-            std::fs::write(&path, content).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        }
+        use crate::test_program::write as program;
 
         /// A home with a shell that prints a greeting and then runs its
         /// command with `tools` before its PATH.
@@ -272,8 +265,8 @@ mod tests {
             let own = bin.to_str().unwrap();
             let env = Env::from_pairs([("PATH", own), ("SHELL", "/nonexistent/shell")]);
             assert_eq!(resolve(&env, Some(home.path())), own);
-            assert!(has_program(own.as_ref(), "erl"));
-            assert!(!has_program("/nonexistent".as_ref(), "erl"));
+            assert!(super::program(own.as_ref(), "erl").is_some());
+            assert_eq!(super::program("/nonexistent".as_ref(), "erl"), None);
         }
 
         #[test]

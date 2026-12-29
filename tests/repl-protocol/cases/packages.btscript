@@ -79,9 +79,9 @@ classes includes: #Object
 classes includes: #Array
 // => true
 
-// Package classes: returns empty list for unknown package
-(Package classes: "nonexistent_package_xyz_99") isEmpty
-// => true
+// Package classes: raises an error for a package that is not loaded
+Package classes: "nonexistent_package_xyz_99"
+// => ERROR: Package not found: nonexistent_package_xyz_99
 
 // ===========================================================================
 // PACKAGE DEPENDENCIES: — LIST PACKAGE DEPS

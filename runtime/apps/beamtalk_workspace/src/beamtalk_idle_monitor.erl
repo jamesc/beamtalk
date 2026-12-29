@@ -124,6 +124,7 @@ handle_info(check_idle, State = #state{enabled = true, max_idle_seconds = MaxIdl
             ?LOG_WARNING("Workspace idle, shutting down", #{
                 max_idle_seconds => MaxIdle, domain => [beamtalk, runtime]
             }),
+            ok = beamtalk_workspace_meta:stopping_idle(),
             %% Graceful shutdown - init:stop() is async, stop this gen_server too
             init:stop(),
             {stop, normal, State};

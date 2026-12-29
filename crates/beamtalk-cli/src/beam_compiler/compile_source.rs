@@ -16,7 +16,7 @@ use super::{validate_module_name, write_core_erlang_bytes};
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
-use tracing::{debug, error, instrument};
+use tracing::{debug, error, instrument, trace};
 
 /// Cross-file class hierarchy data needed during compilation.
 ///
@@ -431,7 +431,7 @@ pub(crate) fn analyse_source_with_bindings(
     // Reuse pre-parsed source + AST from Pass 1 when available,
     // otherwise read and parse from disk (single-file mode, REPL, etc.).
     let (source, module, mut diagnostics) = if let Some(cached) = cached_ast {
-        debug!("Using cached AST from Pass 1 for '{}'", source_path);
+        trace!("Using cached AST from Pass 1 for '{}'", source_path);
         // Reuse parse diagnostics from Pass 1 so syntax errors are still reported.
         (cached.source, cached.module, cached.diagnostics)
     } else {
@@ -535,7 +535,7 @@ pub(crate) fn analyse_source_with_bindings(
         );
     }
 
-    debug!("Parsed successfully: {}", source_path);
+    trace!("Parsed successfully: {}", source_path);
 
     Ok((source, module, diagnostics, analysis_result))
 }
@@ -560,7 +560,7 @@ pub(crate) fn compile_source_with_bindings(
     ctx: &CompileContext<'_>,
     cached_ast: Option<crate::commands::build::CachedAst>,
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    debug!("Compiling module '{}' with bindings", module_name);
+    trace!("Compiling module '{}' with bindings", module_name);
 
     // Analysis (lex/parse, `@primitive` validation, semantic analysis +
     // post-analysis passes, `@expect` suppression, diagnostic printing) is
@@ -639,7 +639,7 @@ pub(crate) fn compile_source_with_bindings(
         returned_diags.extend(verifier_diagnostics);
     }
 
-    debug!("Generated Core Erlang: {}", core_output);
+    trace!("Generated Core Erlang: {}", core_output);
     Ok(returned_diags)
 }
 

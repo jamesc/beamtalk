@@ -1,0 +1,26 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 3 of ask_reload.bt with a migration that raises, which leaves the waiting
+// instance suspended.
+
+typed Actor subclass: AskReload
+  shapeVersion: 2
+  state: call :: PendingCall | Nil = nil
+  state: got :: List = #()
+  state: migrated :: Boolean = false
+
+  class migrateFromV1: old :: Dictionary -> Dictionary =>
+    self error: "deliberate migration failure"
+
+  start: worker :: Actor -> Nil =>
+    self.call := (self ask: worker then: #answered:for: withArguments: #("ticket")) park
+    nil
+
+  got -> List => self.got
+
+  version -> Integer => 3
+
+  answered: answer :: Result(Dynamic, Exception) for: name :: String -> Nil =>
+    self.got := self.got add: {3, self.migrated, answer unwrap}
+    nil

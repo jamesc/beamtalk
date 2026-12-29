@@ -16,12 +16,14 @@ defmodule BtAttach.Agent.Target do
   @type t :: %__MODULE__{id: String.t(), project: String.t()}
 
   @doc "The workspace of `node`, or `{:error, {reason, sentence}}`."
-  @spec find(node(), String.t() | nil) :: {:ok, t()} | {:error, {atom(), String.t()}}
+  @spec find(node(), String.t() | nil, {:ok, String.t()} | term()) ::
+          {:ok, t()} | {:error, {atom(), String.t()}}
   def find(
         node \\ BtAttach.Workspace.node_name(),
-        workspaces \\ BtAttach.BeamtalkHome.workspaces_dir()
+        workspaces \\ BtAttach.BeamtalkHome.workspaces_dir(),
+        cookie \\ BtAttach.Workspace.workspace_cookie()
       ) do
-    with {:ok, id, dir} <- BtAttach.BeamtalkHome.dir_of(node, workspaces),
+    with {:ok, id, dir} <- BtAttach.BeamtalkHome.dir_of(node, workspaces, cookie),
          {:ok, json} <- File.read(Path.join(dir, "metadata.json")),
          {:ok, %{"project_path" => project}} when is_binary(project) <- Jason.decode(json),
          true <- File.dir?(project) do

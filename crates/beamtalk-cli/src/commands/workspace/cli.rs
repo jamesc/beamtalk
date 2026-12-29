@@ -142,6 +142,11 @@ pub enum WorkspaceCommand {
     /// object (see docs/cli-json-output.md); it is what `beamtalk-mcp --start`
     /// reads. Unlike `beamtalk repl`, it opens no REPL.
     Start {
+        /// Start this workspace (name or id) instead of the current project's;
+        /// see `beamtalk workspace list`
+        #[arg(long, value_name = "WORKSPACE")]
+        workspace: Option<String>,
+
         /// Output format (`text` or `json` for machine-readable consumption)
         #[arg(long, default_value = "text")]
         format: crate::commands::OutputFormat,
@@ -281,9 +286,10 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             path,
         } => logs::run(paths, name.as_deref(), follow, level, log_format, path),
         WorkspaceCommand::Start {
+            workspace,
             format,
             idle_timeout,
-        } => run_start(env, paths, format, idle_timeout),
+        } => run_start(env, paths, workspace.as_deref(), format, idle_timeout),
         WorkspaceCommand::Create {
             name,
             background,
@@ -328,14 +334,21 @@ fn may_ask_before_stop(force: bool, stdin_is_terminal: bool, stdout_is_terminal:
 fn run_start(
     env: &Env,
     paths: &BeamtalkPaths,
+    workspace: Option<&str>,
     format: crate::commands::OutputFormat,
     idle_timeout: Option<u64>,
 ) -> Result<()> {
     use crate::commands::OutputFormat;
 
-    let project_root = crate::commands::repl::startup_project_root()?;
-    let (node_info, workspace_id) =
-        start_project_workspace(env, paths, &project_root, None, format, idle_timeout)?;
+    let target = resolve_target(paths, workspace)?;
+    let (node_info, workspace_id) = start_project_workspace(
+        env,
+        paths,
+        &target.project_root,
+        target.name.as_deref(),
+        format,
+        idle_timeout,
+    )?;
 
     if format == OutputFormat::Json {
         let start = beamtalk_workspace::WorkspaceStart {
@@ -345,6 +358,40 @@ fn run_start(
         outln!("{}", start.to_json());
     }
     Ok(())
+}
+
+/// The workspace a command is about: the one a person named, or that of the
+/// project in the current directory.
+pub(crate) struct Target {
+    pub(crate) workspace_id: String,
+    pub(crate) project_root: std::path::PathBuf,
+    /// The name to start it by, if the person gave one.
+    pub(crate) name: Option<String>,
+}
+
+/// The [`Target`] for a command's `--workspace`.
+pub(crate) fn resolve_target(paths: &BeamtalkPaths, name: Option<&str>) -> Result<Target> {
+    let Some(name) = name else {
+        let project_root = crate::commands::repl::startup_project_root()?;
+        return Ok(Target {
+            workspace_id: beamtalk_workspace::generate_workspace_id(&project_root)?,
+            project_root,
+            name: None,
+        });
+    };
+    let workspace_id = super::lifecycle::resolve_workspace_id(name)?;
+    if !super::workspace_exists(paths, &workspace_id)? {
+        return Err(crate::diagnostic::with_help(
+            miette::miette!("there is no workspace '{workspace_id}'"),
+            "`beamtalk workspace list` shows the workspaces; without `--workspace`, the one \
+             of the current project is used",
+        ));
+    }
+    Ok(Target {
+        project_root: super::get_workspace_metadata(paths, &workspace_id)?.project_path,
+        name: Some(workspace_id.clone()),
+        workspace_id,
+    })
 }
 
 /// Start the workspace of the project at `project_root` (called `name` if it

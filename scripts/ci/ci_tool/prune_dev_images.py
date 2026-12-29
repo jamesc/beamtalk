@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`bt-ci prune-dev-images`: delete old images of the tools, `beamtalk-dev`, from ghcr (BT-7273).
 
-Users pin a digest, and an open task of beamtalk-factory keeps the image it began with. So an image goes by its age
+Users pin a digest, and an open task of beamtalk-willow keeps the image it began with. So an image goes by its age
 alone, once it is older than DAYS: also one without a tag, which a second build of the same commit leaves behind.
 The one that is `latest` stays however old it is.
 

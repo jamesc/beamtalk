@@ -20,6 +20,9 @@ Extracted from beamtalk_repl_server.
 %% How long the `statements` op waits for the compiler.
 -define(STATEMENTS_TIMEOUT_MS, 5000).
 
+%% The same for `input-finished`: someone has pressed Enter and waits.
+-define(INPUT_FINISHED_TIMEOUT_MS, 1000).
+
 %% Export internals for white-box testing of the binding-lookup pipeline.
 -ifdef(TEST).
 -export([
@@ -38,7 +41,7 @@ Extracted from beamtalk_repl_server.
 -endif.
 
 -doc """
-Handle complete/describe/statements/show-codegen/methods/inherited-methods/list-classes/
+Handle complete/describe/statements/input-finished/show-codegen/methods/inherited-methods/list-classes/
 test/test-all/cancel-tests/erlang-help/erlang-complete ops for the WebSocket transport —
 encodes the term result to JSON at the edge.
 """.
@@ -53,7 +56,7 @@ Returns `{completions, [binary()]}`, `{docs, binary()}`,
 `{codegen, CoreErlang, Warnings}`, `{methods, Methods, StateVars}`,
 `{inherited_methods, Methods}`, `{class_list, [ClassInfo]}`,
 `{test_results, TestResult}`, `{describe, Ops, Versions}`, `{value, JsonValue}`
-(`list-tests`, `reload-findings`, `statements`), or `{error, #beamtalk_error{}}` —
+(`list-tests`, `reload-findings`, `statements`, `input-finished`), or `{error, #beamtalk_error{}}` —
 no JSON in this path.
 """.
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
@@ -66,6 +69,8 @@ handle_term(<<"diagnostics">>, Params, Msg, SessionPid) ->
     handle_diagnostics(Params, Msg, SessionPid);
 handle_term(<<"statements">>, Params, _Msg, _SessionPid) ->
     {value, #{<<"statements">> => statements(maps:get(<<"code">>, Params, <<>>))}};
+handle_term(<<"input-finished">>, Params, _Msg, _SessionPid) ->
+    handle_input_finished(maps:get(<<"code">>, Params, <<>>));
 handle_term(<<"reload-findings">>, _Params, _Msg, _SessionPid) ->
     handle_reload_findings();
 handle_term(<<"erlang-complete">>, Params, _Msg, _SessionPid) ->
@@ -273,6 +278,15 @@ statements(Code) ->
     case beamtalk_compiler:statement_texts(Code, ?STATEMENTS_TIMEOUT_MS) of
         {ok, Statements} -> Statements;
         {error, _} -> [Code]
+    end.
+
+-spec handle_input_finished(term()) -> beamtalk_repl_ops:op_result().
+handle_input_finished(Code) ->
+    case beamtalk_compiler:input_finished(Code, ?INPUT_FINISHED_TIMEOUT_MS) of
+        {ok, Finished} ->
+            {value, #{<<"finished">> => Finished}};
+        {error, [#{message := Message} | _]} ->
+            {error, beamtalk_repl_errors:make(compile_error, 'REPL', Message)}
     end.
 
 -spec handle_reload_findings() -> beamtalk_repl_ops:op_result().

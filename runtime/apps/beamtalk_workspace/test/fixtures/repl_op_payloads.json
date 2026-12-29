@@ -148,6 +148,45 @@
         ]
       }
     },
+    "command": {
+      "op": "command",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "command": ":test",
+          "kind": "run",
+          "requests": [
+            {
+              "include_tests": true,
+              "op": "load-project"
+            },
+            {
+              "code": "Workspace test: Cart",
+              "op": "eval"
+            }
+          ]
+        }
+      }
+    },
+    "command/usage": {
+      "op": "command",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "command": ":sync",
+          "kind": "usage",
+          "message": ":sync takes no arguments — it syncs the project from beamtalk.toml"
+        }
+      }
+    },
     "complete": {
       "op": "complete",
       "response": {
@@ -391,6 +430,19 @@
         "status": [
           "done"
         ]
+      }
+    },
+    "input-finished": {
+      "op": "input-finished",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "finished": false
+        }
       }
     },
     "inspect": {
@@ -922,6 +974,9 @@
             "autoflush": false
           },
           "project": {
+            "dependencies": [
+              "http"
+            ],
             "name": "bank"
           }
         }
@@ -1127,7 +1182,14 @@
             {
               "class_count": 120,
               "dependencies": [],
+              "description": "The standard library of Beamtalk",
+              "documentation": "https://www.beamtalk.dev/apidocs/",
+              "fetched_from": null,
+              "licenses": [
+                "Apache-2.0"
+              ],
               "name": "stdlib",
+              "repository": "https://github.com/jamesc/beamtalk",
               "version": "0.4.0"
             }
           ]

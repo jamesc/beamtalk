@@ -188,9 +188,86 @@ fn an_open_block_ends_before_the_next_method() {
 
 #[test]
 fn an_operand_missing_at_the_end_of_a_method_leaves_the_next_method() {
-    let message = "Unexpected end of method: expected expression after this";
-    assert_one_error("a: xs => xs foo:", "foo:", message);
-    assert_one_error("a: xs => xs +", "+", message);
+    assert_one_error("a: xs => xs foo:", "foo:", "`foo:` needs a value after it");
+    assert_one_error("a: xs => xs +", "+", "`+` needs a value after it");
+}
+
+#[test]
+fn code_that_ends_too_early_says_what_is_missing() {
+    let cases = [
+        ("Package classes:", "classes:", "a value"),
+        ("a at: 1 put:", "put:", "a value"),
+        ("123 +", "+", "a value"),
+        ("a >>", ">>", "a value"),
+        ("a ->", "->", "a value"),
+        ("x :=", ":=", "a value"),
+        ("^", "^", "a value"),
+        ("a foo;", ";", "a message"),
+        ("a foo: // none\n\n", "foo:", "a value"),
+        ("Object subclass: U\n  a => 1 foo:\n", "foo:", "a value"),
+        (
+            "Object subclass: U\n  a: x => x +\n\n  b => 1\n",
+            "+",
+            "a value",
+        ),
+    ];
+    for (source, token, what) in cases {
+        // The REPL waits for what the message says is missing (BT-7358).
+        if source.trim_end().ends_with(token) {
+            assert!(!is_input_complete(source), "{source:?}");
+        }
+        let (_, diagnostics) = parse(lex_with_eof(source));
+        let [error] = diagnostics.as_slice() else {
+            panic!("{source:?}: {diagnostics:?}");
+        };
+        assert_eq!(
+            error.message,
+            format!("`{token}` needs {what} after it"),
+            "{source:?}"
+        );
+        assert_eq!(&source[error.span.as_range()], token, "{source:?}");
+    }
+}
+
+#[test]
+fn no_error_names_the_end_as_a_token() {
+    for source in [
+        "a foo: (",
+        "#{",
+        "#{1",
+        "#{1 =>",
+        "#(1,",
+        "#(1",
+        "#[1",
+        "{1, 2",
+        "{1,",
+        "x match: [",
+        "x match: [1 ->",
+        "x match: [{1",
+        "x match: [1",
+        "[:a |",
+        "[:a",
+        "<<1:",
+        "x ::",
+        "a |>",
+        "@primitive",
+        "Object subclass:",
+        "Object subclass: U\n  a: x ->",
+        "Object subclass: U\n  state: x =",
+        "Object subclass: U\n  state: x ::",
+        "type A =",
+    ] {
+        let (_, diagnostics) = parse(lex_with_eof(source));
+        assert!(!diagnostics.is_empty(), "{source:?}");
+        for error in &diagnostics {
+            assert!(!error.message.contains("<eof>"), "{source:?}: {error:?}");
+            assert!(
+                !(error.message.starts_with("Unexpected token")
+                    && error.message.contains("the end of the code")),
+                "{source:?}: {error:?}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -6,12 +6,16 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <.live_title suffix=" · Beamtalk" default="Beamtalk">{assigns[:page_title]}</.live_title>
-    <%!-- Before anything is drawn: whether the Workspace panel was left folded, so
-         that the page does not jump. next_page.js keeps it. --%>
+    <%!-- Before anything is drawn: whether the Workspace panel was left folded, and how
+         wide, so that the page does not jump. next_page.js and split_drag.js keep it. --%>
     <script>
+      // Which key goes with a letter there: ⌘ or Ctrl (`Components.key/1`).
+      if (/Mac|iPhone|iPad/.test(navigator.platform)) document.documentElement.dataset.mac = ""
       try {
         if (localStorage.getItem("bt.next.work") === "folded")
           document.documentElement.dataset.work = "folded"
+        const width = localStorage.getItem("bt.split.next-work")
+        if (width) document.documentElement.style.setProperty("--work-w", width)
       } catch {}
     </script>
     <link phx-track-static rel="stylesheet" href={~p"/assets/next.css"} />

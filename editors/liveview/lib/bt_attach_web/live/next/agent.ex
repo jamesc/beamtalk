@@ -3,7 +3,8 @@
 
 defmodule BtAttachWeb.Live.Next.Agent do
   @moduledoc """
-  The conversation with the coding agent in the panel of `/next` (ADR 0169, BT-7277):
+  The conversation with the coding agent in the panel of `/next` (ADR 0169, BT-7277; the
+  panel itself is `Panel`):
   ask, watch the steps, answer what it wants to do, stop.
 
   Only an Owner of a front where the agent is switched on gets it; for everyone else
@@ -14,19 +15,29 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [code: 1, diff: 1, doc: 1, trouble: 1]
-  import Phoenix.LiveView, only: [push_event: 3]
+  import BtAttachWeb.Live.Next.Components,
+    only: [code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
+
+  import Phoenix.LiveView,
+    only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entry: 3, push_event: 3]
 
   alias BtAttach.Agent, as: Setting
   alias BtAttach.Agent.Choice
   alias BtAttach.Agent.Claude
+  alias BtAttach.Agent.ClosedFiles
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Guide
+  alias BtAttach.Agent.Quoted
+  alias BtAttach.Agent.Picture
+  alias BtAttach.Agent.PictureUpload
   alias BtAttach.Agent.Servers
   alias BtAttach.Agent.Tools
   alias BtAttach.Facade
   alias BtAttach.Rbac
-  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.About
+  alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.RequestContext
 
   # What a question shows before *Show all*: lines as wide as the panel.
@@ -42,27 +53,79 @@ defmodule BtAttachWeb.Live.Next.Agent do
       # The questions shown in full.
       agent_whole: MapSet.new(),
       agent_error: nil,
-      panel: :workspace
+      # What goes with the next message of this page.
+      agent_pictures: [],
+      # The older conversations while they are listed, else `nil`.
+      agent_older: nil,
+      # The long answers shown in full, by their id.
+      agent_unfolded: MapSet.new(),
+      # What goes along with the next question (`About`), oldest first.
+      agent_about: []
     }
 
   @doc "Follow the conversation, if this page may have one."
   def follow(socket) do
     if allowed?(socket) do
       Conversation.subscribe()
+      socket = with_pictures(socket)
+      # What the box says of the project's guide is what goes along.
+      call(fn -> Conversation.look_at_guide() end)
 
       case call(fn -> Conversation.snapshot() end) do
-        %{} = snapshot ->
-          socket = take(socket, snapshot)
-          # Someone who comes back to a working agent sees it at once.
-          if snapshot.status == :idle, do: socket, else: assign(socket, :panel, :agent)
-
-        _ ->
-          socket
+        %{} = snapshot -> take(socket, snapshot)
+        _ -> socket
       end
     else
       socket
     end
   end
+
+  defp with_pictures(socket) do
+    allow_upload(socket, :agent_pictures,
+      accept: Picture.extensions(),
+      max_entries: Picture.max_count(),
+      max_file_size: Picture.max_bytes(),
+      auto_upload: true,
+      writer: fn _name, _entry, _socket -> {PictureUpload, []} end,
+      progress: &uploaded/3
+    )
+  end
+
+  defp uploaded(:agent_pictures, %{done?: true} = entry, socket) do
+    taken =
+      consume_uploaded_entry(socket, entry, &{:ok, Picture.read(entry.client_name, &1.data)})
+
+    full? = length(socket.assigns.agent_pictures) >= Picture.max_count()
+
+    {:noreply,
+     cond do
+       not allowed?(socket) -> socket
+       full? -> trouble(socket, refused(:too_many_files))
+       true -> attach(socket, taken)
+     end}
+  end
+
+  defp uploaded(:agent_pictures, _entry, socket), do: {:noreply, socket}
+
+  defp attach(socket, {:ok, picture}) do
+    picture = %{picture | id: "p#{System.unique_integer([:positive])}"}
+    update(socket, :agent_pictures, &(&1 ++ [picture]))
+  end
+
+  defp attach(socket, {:error, reason}), do: trouble(socket, refused(reason))
+
+  # Which ones to take off, only the person knows.
+  defp too_many_pictures(socket) do
+    if length(socket.assigns.agent_pictures) > Picture.max_count(),
+      do: trouble(socket, refused(:too_many_files)),
+      else: socket
+  end
+
+  defp refused(:too_large), do: "A picture can have 3.7 MB at most."
+  defp refused(:too_wide), do: "A picture can have 8000 pixels on a side at most."
+  defp refused(:closed), do: ClosedFiles.sentence()
+  defp refused(:too_many_files), do: "#{Picture.max_count()} pictures at most go with a message."
+  defp refused(_reason), do: "Only pictures can be added: PNG, JPEG, GIF or WebP."
 
   defp allowed?(%{assigns: assigns}),
     do: assigns[:role] == :owner and match?({:on, _}, Setting.status())
@@ -77,6 +140,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       socket
       |> assign(agent: snapshot, agent_parts: parts)
+      # Another page asked something: that is what counts now.
+      |> update(:agent_older, &if(snapshot.status == :idle, do: &1))
       |> update(:agent_whole, &MapSet.filter(&1, fn id -> is_map_key(parts, id) end))
     else
       socket
@@ -101,29 +166,170 @@ defmodule BtAttachWeb.Live.Next.Agent do
       socket |> assign(:agent_error, nil) |> handle(event, params)
     else
       Rbac.audit(user, :agent, role, :deny)
-      socket
+      if event == "ask", do: not_asked(socket), else: socket
     end
   end
 
   @brings_in "Not sent: `/name:` and `@name:` would bring in a server's text without a question " <>
                "to you. Ask for it in words instead."
 
+  # Otherwise the question would go without a picture that is on its way here.
+  defp handle(
+         %{assigns: %{uploads: %{agent_pictures: %{entries: [_ | _]}}}} = socket,
+         "ask",
+         _params
+       ),
+       do: socket |> not_asked() |> trouble("A picture is still being read. Send again.")
+
   defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
-    case call(fn -> Conversation.ask(prompt) end) do
-      :ok -> push_event(socket, "agent_asked", %{})
-      {:error, :empty} -> socket
-      {:error, :too_long} -> trouble(socket, "This is too long to send.")
-      {:error, :busy} -> trouble(socket, "The agent still works. Stop it, or wait.")
+    pictures = Enum.map(socket.assigns.agent_pictures, &%{&1 | id: nil})
+    nothing? = String.trim(prompt) == "" and pictures == []
+    text = if nothing?, do: "", else: About.quotes(socket.assigns.agent_about) <> prompt
+
+    case call(fn -> Conversation.ask(Conversation, text, pictures) end) do
+      :ok ->
+        socket |> assign(agent_about: [], agent_pictures: []) |> push_event("agent_asked", %{})
+
+      {:error, :too_many_pictures} ->
+        socket |> not_asked() |> trouble(refused(:too_many_files))
+
+      {:error, :empty} ->
+        not_asked(socket)
+
+      {:error, :too_long} ->
+        socket |> not_asked() |> trouble("This is too long to send.")
+
+      {:error, :too_many} ->
+        socket |> not_asked() |> trouble("No more messages can wait. Take one back first.")
+
+      {:error, :brings_in} ->
+        socket |> not_asked() |> trouble(@brings_in)
+
+      :gone ->
+        socket |> not_asked() |> gone()
+    end
+  end
+
+  # What was run and was meant as a question. Once: a second click can be on its way
+  # before the page shows that the first one counted.
+  defp handle(socket, "instead", %{"id" => id}) do
+    with %{} = entry <- run(socket, id),
+         %{} = agent <- call(fn -> Conversation.snapshot() end),
+         false <- asked?(agent, entry),
+         :ok <- call(fn -> Conversation.ask(entry.code) end) do
+      Panel.box(socket, :ask)
+    else
+      nil -> socket
+      true -> Panel.box(socket, :ask)
+      :gone -> gone(socket)
+      {:error, :brings_in} -> trouble(socket, @brings_in)
+      {:error, :too_many} -> trouble(socket, "No more messages can wait. Take one back first.")
+      {:error, _} -> trouble(socket, "This can't be sent.")
+    end
+  end
+
+  # Something goes along with the next question. What is written in the box stays.
+  defp handle(socket, "about", params) do
+    {about, why} = About.add(socket.assigns.agent_about, params, socket.assigns)
+
+    socket
+    |> assign(agent_about: about, agent_older: nil)
+    |> Panel.box(:ask)
+    |> assign(:agent_error, why)
+  end
+
+  defp handle(socket, "alone", %{"id" => id}),
+    do: update(socket, :agent_about, &Enum.reject(&1, fn e -> e.id == number(id) end))
+
+  defp handle(socket, "unfold", %{"id" => id}) do
+    id = number(id)
+
+    update(socket, :agent_unfolded, fn open ->
+      if id in open, do: MapSet.delete(open, id), else: MapSet.put(open, id)
+    end)
+  end
+
+  # Back into the box of this page, to change it. Another page may have been faster.
+  defp handle(socket, "edit", %{"id" => id}) do
+    case call(fn -> Conversation.take_back(number(id)) end) do
+      {:ok, text, pictures} ->
+        pictures
+        |> Enum.reduce(socket, &attach(&2, {:ok, &1}))
+        |> Panel.box(:ask)
+        |> push_event("agent_text", %{text: text})
+        |> too_many_pictures()
+
+      {:error, :gone} ->
+        socket
+
+      :gone ->
+        gone(socket)
+    end
+  end
+
+  # Files were chosen, dropped or pasted. Those that are refused are taken off at once.
+  defp handle(%{assigns: %{uploads: %{agent_pictures: upload}}} = socket, "picked", _params) do
+    refused =
+      for entry <- upload.entries, [why | _] <- [upload_errors(upload, entry)], do: {entry, why}
+
+    # With too many none goes: which ones to leave out, only the person knows.
+    {gone, reasons} =
+      case upload_errors(upload) do
+        [] -> {Enum.map(refused, &elem(&1, 0)), Enum.map(refused, &elem(&1, 1))}
+        reasons -> {upload.entries, reasons}
+      end
+
+    socket = Enum.reduce(gone, socket, &cancel_upload(&2, :agent_pictures, &1.ref))
+    if reasons == [], do: socket, else: trouble(socket, refused(hd(reasons)))
+  end
+
+  defp handle(socket, "unpick", %{"id" => id}),
+    do: update(socket, :agent_pictures, fn all -> Enum.reject(all, &(&1.id == id)) end)
+
+  defp handle(socket, "drop", %{"id" => id}),
+    do: done(socket, fn -> Conversation.take_back(number(id)) end)
+
+  defp handle(socket, "send", %{"id" => id}) do
+    case call(fn -> Conversation.release(number(id)) end) do
       {:error, :brings_in} -> trouble(socket, @brings_in)
       :gone -> gone(socket)
+      _ -> socket
     end
   end
 
   defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
-  defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
+
+  defp handle(socket, "new", _params),
+    do: socket |> assign(:agent_older, nil) |> done(fn -> Conversation.clear() end)
+
+  defp handle(%{assigns: %{agent_older: nil}} = socket, "older", _params), do: list(socket)
+  defp handle(socket, "older", _params), do: assign(socket, :agent_older, nil)
+
+  defp handle(socket, "open", %{"id" => id}) when is_binary(id) do
+    case call(fn -> Conversation.open(id) end) do
+      :ok -> socket |> assign(:agent_older, nil) |> Panel.box(:ask)
+      {:error, :busy} -> trouble(socket, "The agent is at work. Open it when it is done.")
+      {:error, :gone} -> socket |> list() |> trouble("This conversation can't be read any more.")
+      :gone -> gone(socket)
+    end
+  end
+
+  defp handle(socket, "delete", %{"id" => id}) when is_binary(id) do
+    case call(fn -> Conversation.delete(id) end) do
+      :ok -> list(socket)
+      {:error, :not_deleted} -> trouble(socket, "This conversation could not be deleted.")
+      :gone -> gone(socket)
+    end
+  end
 
   defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
     do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
+
+  # Opened on this page: what the file says now, and not when it was last looked at.
+  defp handle(socket, "guide", _params), do: done(socket, fn -> Conversation.look_at_guide() end)
+
+  defp handle(socket, "use_guide", %{"on" => on}) when on in ["true", "false"],
+    do: done(socket, fn -> Conversation.use_guide(on == "true") end)
 
   # Only what was clicked: this page may not have seen the last change of the other one
   # yet. An empty value is *Default*.
@@ -150,12 +356,57 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp handle(socket, _event, _params), do: socket
 
+  defp list(socket) do
+    case call(fn -> Conversation.older() end) do
+      older when is_list(older) -> assign(socket, :agent_older, older)
+      _ -> gone(socket)
+    end
+  end
+
+  defp run(socket, id), do: Enum.find(socket.assigns.entries, &(&1.id == number(id)))
+
+  @doc "The code in the conversation under `id`: what a step ran, or what was asked."
+  def code_of(%{agent: %{entries: entries}}, id) do
+    case Enum.find(entries, &(&1.id == number(id))) do
+      %{kind: :step, code: code} -> code
+      %{kind: :question, text: text} -> text
+      _ -> nil
+    end
+  end
+
+  def code_of(_assigns, _id), do: nil
+
+  @doc "Whether the text of a run was sent to the agent after it ran, or waits to be."
+  def asked?(%{waiting: waiting, entries: said}, run) do
+    text = String.trim(run.code)
+
+    Enum.any?(waiting, &(&1.text == text)) or
+      Enum.any?(said, &(&1.kind == :question and &1.text == text and &1.at > run.id))
+  end
+
+  # The box sends nothing more until it has an answer.
+  defp not_asked(socket), do: push_event(socket, "agent_not_asked", %{})
+
+  defp number(id) do
+    case is_binary(id) && Integer.parse(id) do
+      {number, ""} -> number
+      _ -> nil
+    end
+  end
+
   defp present(""), do: nil
   defp present(name), do: name
 
   defp known?(socket, id), do: is_map_key(socket.assigns.agent_parts, id)
 
-  defp done(socket, fun), do: if(call(fun) == :gone, do: gone(socket), else: socket)
+  defp done(socket, fun) do
+    case call(fun) do
+      :gone -> gone(socket)
+      {:error, sentence} when is_binary(sentence) -> trouble(socket, sentence)
+      _ -> socket
+    end
+  end
+
   defp gone(socket), do: trouble(socket, "The agent doesn't answer. Try again in a moment.")
   defp trouble(socket, text), do: assign(socket, :agent_error, text)
 
@@ -266,6 +517,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # Everything that is not in the heading or shown as code.
   defp others(tool, input, shown) do
     named = heading(tool, input)
+    # The instance side is what everyone expects, and what the tools do without it.
+    input = if input["side"] == "instance", do: Map.delete(input, "side"), else: input
 
     lines =
       for {name, value} <- Enum.sort(Map.drop(input, named ++ shown)),
@@ -306,15 +559,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # Characters that don't show, or that turn the text after them around, would let a
-  # question show something else than what runs.
-  @hidden ~r/[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{061C}\x{180E}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}\x{E0000}-\x{E0FFF}]/u
-
-  defp visible(text) do
-    Regex.replace(@hidden, text, fn <<char::utf8>> ->
-      "⟨U+#{char |> Integer.to_string(16) |> String.pad_leading(4, "0")}⟩"
-    end)
-  end
+  # What doesn't show would let a question show something else than what runs.
+  @doc false
+  defdelegate visible(text), to: Quoted
 
   defp lines(text) do
     text
@@ -366,118 +613,327 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # ── The panel ───────────────────────────────────────────────────────────────
 
   attr :agent, :map, required: true
-  attr :parts, :map, required: true
-  attr :whole, :any, required: true
-  attr :error, :string, required: true
-  attr :open, :boolean, required: true, doc: "whether this side of the panel is shown"
-  attr :rows, :list, required: true
-  attr :changed, :integer, required: true, doc: "how many unsaved changes are the agent's"
 
-  def conversation(assigns) do
+  @doc "On every page: that the agent waits for an answer, or works."
+  def news(%{agent: %{questions: [_ | _]}} = assigns),
+    do: ~H|<span class="count" title="The agent asks">{length(@agent.questions)}</span>|
+
+  def news(%{agent: %{status: :idle}} = assigns), do: ~H||
+  def news(assigns), do: ~H|<span class="dot running" title="The agent works"></span>|
+
+  attr :agent, :map, required: true
+
+  @doc "What stands above the box: the agent's to-do list, and what waits to be sent."
+  def over_box(assigns) do
     ~H"""
-    <div
-      class="work-log talk"
-      id="agent-log"
-      phx-hook="WorkLog"
-      data-shown={to_string(@open)}
-      role="log"
-      aria-label="Conversation with the agent"
-    >
-      <div :if={@agent.entries == []} class="mute">
-        <p>
-          Claude Code, with your own account. It works on the running program: what it changes is
-          live at once, and you find it under Changes, to keep or to undo. It can't save.
-        </p>
-      </div>
-      <div :for={entry <- @agent.entries} id={"agent-#{entry.id}"} class={["said", entry.kind]}>
-        <.entry entry={entry} rows={@rows} />
-      </div>
-      <.question
-        :for={question <- Enum.take(@agent.questions, 1)}
-        question={question}
-        parts={@parts[question.id] || []}
-        whole={question.id in @whole}
-        more={length(@agent.questions) - 1}
-        used={@agent.used}
-        auto={@agent.mode == :auto}
-      />
-      <p
-        :if={@agent.status != :idle and @agent.questions == []}
-        id="agent-now"
-        class="note mute"
-        data-end
-      >
-        {if @agent.status == :stopping, do: "Stopping…", else: "Working…"}
-      </p>
-      <p :if={@agent.status == :idle and @changed > 0} id="agent-changed" class="note">
-        <.link patch={Paths.changes()} class="link">{changed(@changed)}</.link>
-      </p>
-    </div>
-    <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask">
-      <.trouble :if={@error}>{@error}</.trouble>
-      <div class="box">
-        <label class="sr" for="agent-in">Ask the agent</label>
-        <textarea
-          id="agent-in"
-          name="prompt"
-          rows="1"
-          placeholder="Ask the agent"
-          title="Enter sends. New line: Shift+Enter"
-          phx-hook="AgentBox"
-          phx-update="ignore"
-        ></textarea>
-        <div class="box-row">
-          <div class="seg" role="group" aria-label="What the agent may do without asking">
-            <button
-              :for={{mode, label, title} <- modes(@agent.used)}
-              type="button"
-              class={@agent.mode == mode && "on"}
-              aria-pressed={to_string(@agent.mode == mode)}
-              phx-click="agent_mode"
-              phx-value-mode={mode}
-              title={title}
-            >
-              {label}
-            </button>
-          </div>
-          <.choice agent={@agent} />
+    <.todo :if={@agent.todo != []} tasks={@agent.todo} working={@agent.status != :idle} />
+    <ul :if={@agent.waiting != []} class="next-up" aria-label="Messages not sent yet">
+      <.waiting :for={message <- @agent.waiting} message={message} />
+    </ul>
+    """
+  end
+
+  attr :agent, :map, required: true
+  attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
+  attr :hidden, :boolean, required: true
+  attr :pictures, :list, required: true, doc: "what goes with the next message"
+  attr :upload, :any, required: true
+  slot :inner_block, required: true, doc: "the switch to the other mode"
+
+  @doc "The box a question is written in."
+  def box(assigns) do
+    ~H"""
+    <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask" hidden={@hidden}>
+      <ul :if={@pictures != []} class="pictures" aria-label="Pictures for this message">
+        <li :for={picture <- @pictures} id={"agent-#{picture.id}"}>
+          <img src={Picture.address(picture)} alt={picture.name} title={picture.name} />
           <button
-            :if={@agent.status == :idle}
-            id="agent-send"
-            type="submit"
-            class="round"
-            title="Send (Enter)"
-            aria-label="Send"
-          >
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-              <path
-                d="M7 12V2.5M3 6.3l4-4 4 4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
-          <button
-            :if={@agent.status != :idle}
-            id="agent-stop"
             type="button"
-            class="round stop"
-            phx-click="agent_stop"
-            disabled={@agent.status == :stopping}
-            title="Stop the agent"
-            aria-label="Stop the agent"
+            class="icon"
+            phx-click="agent_unpick"
+            phx-value-id={picture.id}
+            title="Remove"
+            aria-label={"Remove #{picture.name}"}
           >
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-              <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
-            </svg>
+            <.cross />
+          </button>
+        </li>
+      </ul>
+      <label class="sr" for="agent-in">Ask the agent</label>
+      <textarea
+        id="agent-in"
+        name="prompt"
+        rows="1"
+        placeholder="Ask the agent"
+        title="Enter sends. New line: Shift+Enter"
+        phx-hook="AgentBox"
+        phx-focus="agent_guide"
+        phx-update="ignore"
+        data-owner={@owner}
+      ></textarea>
+      <label
+        :if={@upload}
+        class="icon pick"
+        for={@upload.ref}
+        title="Add a picture. You can also paste or drop one"
+      >
+        <span class="sr">Add a picture</span>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+          <path
+            d="M2.5 3.5h11v9h-11zM3 11l3-3 2.5 2.5L10.5 8.5 13 11M10.2 6.1h.1"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </label>
+      <div class="box-row">
+        {render_slot(@inner_block)}
+        <div class="seg may-do" role="group" aria-label="What the agent may do without asking">
+          <button
+            :for={{mode, label, title} <- modes(@agent.used)}
+            type="button"
+            class={@agent.mode == mode && "on"}
+            aria-pressed={to_string(@agent.mode == mode)}
+            phx-click="agent_mode"
+            phx-value-mode={mode}
+            title={title}
+          >
+            {label}
           </button>
         </div>
+        <%!-- Where there is no room for both: the one that is on, to switch. --%>
+        <button
+          :for={{mode, label, title} <- modes(@agent.used)}
+          :if={@agent.mode == mode}
+          type="button"
+          class="may-do-one"
+          phx-click="agent_mode"
+          phx-value-mode={if mode == :ask, do: "auto", else: "ask"}
+          title={title <> ". Click to switch"}
+        >
+          {label}
+        </button>
+        <.guide :if={@agent.guide} guide={@agent.guide} />
+        <.memory :if={@agent.memory} memory={@agent.memory} idle={@agent.status == :idle} />
+        <.choice agent={@agent} />
+        <button
+          :if={@agent.status != :idle}
+          id="agent-stop"
+          type="button"
+          class="round stop"
+          phx-click="agent_stop"
+          disabled={@agent.status == :stopping}
+          title="Stop the agent"
+          aria-label="Stop the agent"
+        >
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+            <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
+          </svg>
+        </button>
+        <button
+          id="agent-send"
+          type="submit"
+          class={["round", @agent.status != :idle && "later"]}
+          title={
+            if @agent.status == :idle,
+              do: "Send (Enter)",
+              else: "Send when the agent is done (Enter)"
+          }
+          aria-label={if @agent.status == :idle, do: "Send", else: "Send when the agent is done"}
+        >
+          <.up />
+        </button>
       </div>
       <span class="sr" role="status">{status(@agent)}</span>
     </form>
+    <form :if={@upload} id="agent-pick" class="sr" phx-change="agent_picked" phx-submit="agent_picked">
+      <.live_file_input upload={@upload} aria-label="Add a picture" />
+    </form>
+    """
+  end
+
+  attr :agent, :map, required: true
+  attr :listed, :boolean, required: true, doc: "whether the older conversations are listed"
+
+  @doc "The button to the older conversations. Only between turns."
+  def to_older(assigns) do
+    ~H"""
+    <button
+      :if={@agent.status == :idle}
+      id="agent-to-older"
+      type="button"
+      class="icon"
+      phx-click="agent_older"
+      aria-pressed={to_string(@listed)}
+      title="Older conversations"
+      aria-label="Older conversations"
+    >
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+        <path
+          d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2ZM8 4.8V8l2.3 1.6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
+    """
+  end
+
+  attr :older, :list, required: true
+  attr :error, :string, required: true
+
+  @doc "The older conversations, in place of the stream and the box."
+  def older(assigns) do
+    ~H"""
+    <div id="agent-older" class="older" phx-window-keydown="agent_older" phx-key="Escape">
+      <.trouble :if={@error}>{@error}</.trouble>
+      <p :if={@older == []} class="mute">There are no older conversations yet.</p>
+      <ul :if={@older != []} aria-label="Older conversations">
+        <li :for={one <- @older} id={"agent-older-#{one.id}"}>
+          <button type="button" class="words" phx-click="agent_open" phx-value-id={one.id}>
+            <span class="what">{one.title}</span>
+            <time class="mute" datetime={DateTime.to_iso8601(DateTime.from_unix!(one.at))}>{at(one.at)}</time>
+          </button>
+          <button
+            type="button"
+            class="icon"
+            phx-click="agent_delete"
+            phx-value-id={one.id}
+            data-confirm={"Delete “#{one.title}”? Claude Code keeps a record of its own until it tidies up."}
+            title="Delete"
+            aria-label="Delete this conversation"
+          >
+            <.cross />
+          </button>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  # In the time of this machine, which is the person's: there is no agent elsewhere.
+  defp at(seconds, now \\ :calendar.local_time()) do
+    {{year, month, day}, {hour, minute, _}} =
+      :calendar.system_time_to_local_time(seconds, :second)
+
+    date = Date.new!(year, month, day)
+
+    case now do
+      {{^year, ^month, ^day}, _} -> "#{two(hour)}:#{two(minute)}"
+      {{^year, _, _}, _} -> Calendar.strftime(date, "%-d %b")
+      _ -> Calendar.strftime(date, "%-d %b %Y")
+    end
+  end
+
+  defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
+
+  defp up(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+      <path
+        d="M7 12V2.5M3 6.3l4-4 4 4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
+  attr :tasks, :list, required: true
+  attr :working, :boolean, required: true
+
+  # The agent's to-do list: closed it says what it does now, open it has all of it.
+  defp todo(assigns) do
+    assigns = assign(assigns, done: Enum.count(assigns.tasks, &(&1.state == :done)))
+
+    ~H"""
+    <details id="agent-todo" class="todo" phx-mounted={JS.ignore_attributes(["open"])}>
+      <summary title="The agent’s to-do list">
+        <span class={["dot", if(@done == length(@tasks), do: "ok", else: @working && "running")]}></span>
+        <span class="sr">To-do list: </span>
+        <span class="what">{present(@tasks, @working)}</span>
+        <span class="mute">{@done} of {length(@tasks)}</span>
+      </summary>
+      <ol>
+        <li :for={task <- @tasks} class={task.state == :done && "mute"}>
+          <span class={["dot", dot(task.state, @working)]}></span>
+          <span class="sr">{word_for(task.state)}: </span>
+          <span>{task.text}</span>
+        </li>
+      </ol>
+    </details>
+    """
+  end
+
+  # What it does now, else what comes next, else the last that was done.
+  defp present(tasks, working) do
+    now = Enum.find(tasks, &(&1.state == :now))
+    task = now || Enum.find(tasks, &(&1.state == :open)) || List.last(tasks)
+    (working && now && now.doing) || task.text
+  end
+
+  defp dot(:done, _working), do: "ok"
+  defp dot(:now, true), do: "running"
+  defp dot(_state, _working), do: nil
+
+  defp word_for(:done), do: "Done"
+  defp word_for(:now), do: "Now"
+  defp word_for(:open), do: "To do"
+
+  attr :message, :map, required: true
+
+  # A message that waits, on one line.
+  defp waiting(assigns) do
+    {quoted, text} = About.quoted(assigns.message.text, assigns.message.pictures)
+    assigns = assign(assigns, quoted: quoted, text: text)
+
+    ~H"""
+    <li id={"agent-next-#{@message.id}"}>
+      <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
+      <span class="what" title={@text}>{@text}</span>
+      <span :if={@quoted != ""} class="mute" title={@quoted}>+ context</span>
+      <span :if={@message.pictures > 0} class="mute">+ {count(@message.pictures)}</span>
+      <button
+        :if={@message.held}
+        type="button"
+        class="icon"
+        phx-click="agent_send"
+        phx-value-id={@message.id}
+        title="Send"
+        aria-label="Send this message"
+      >
+        <.up />
+      </button>
+      <button
+        type="button"
+        class="icon"
+        phx-click="agent_edit"
+        phx-value-id={@message.id}
+        title="Change it in the box"
+        aria-label="Change this message"
+      >
+        <.pencil />
+      </button>
+      <button
+        type="button"
+        class="icon"
+        phx-click="agent_drop"
+        phx-value-id={@message.id}
+        title="Take back"
+        aria-label="Take this message back"
+      >
+        <.cross />
+      </button>
+    </li>
     """
   end
 
@@ -488,7 +944,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         else: "The agent asks until a new conversation, as it used #{Enum.join(used, " and ")}"
 
     [
-      {:ask, "Ask", "Before it changes something or runs code, the agent asks you"},
+      {:ask, "Confirm", "Before it changes something or runs code, the agent asks you"},
       {:auto, "Auto", auto}
     ]
   end
@@ -502,8 +958,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
       id="agent-choice"
       class="choice"
       phx-mounted={JS.ignore_attributes(["open"])}
-      phx-click-away={close_choice()}
-      phx-window-keydown={close_choice()}
+      phx-click-away={close("#agent-choice")}
+      phx-window-keydown={close("#agent-choice")}
       phx-key="Escape"
     >
       <summary title="Model and effort">
@@ -527,12 +983,160 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <p class="mute">
           {if @agent.answered, do: "The last answer came from #{@agent.answered}. "}Counts from your next message on.
         </p>
+        <p :for={server <- @agent.servers} class="mute" title={server.address}>
+          {server.name}: {server_state(server.state)}
+        </p>
       </div>
     </details>
     """
   end
 
-  defp close_choice, do: JS.remove_attribute("open", to: "#agent-choice")
+  defp server_state("connected"), do: "connected"
+  defp server_state("needs-auth"), do: "not signed in"
+  defp server_state("failed"), do: "can't be reached"
+  defp server_state("pending"), do: "not connected yet"
+  defp server_state(other), do: other
+
+  defp close(id), do: JS.remove_attribute("open", to: id)
+
+  attr :guide, :map, required: true
+
+  # The project's `AGENTS.md`: that it goes along, what it says, and the switch.
+  defp guide(assigns) do
+    goes? = Guide.version(assigns.guide) != nil
+    some? = goes? and (assigns.guide.cut or assigns.guide.left_out != [])
+
+    title =
+      cond do
+        some? -> "Only a part of #{assigns.guide.name} goes along"
+        goes? -> "#{assigns.guide.name} goes along"
+        true -> "#{assigns.guide.name} is not used"
+      end
+
+    # Four characters to a token, about.
+    size = div(Guide.size(assigns.guide), 4)
+
+    assigns =
+      assign(assigns,
+        size: size,
+        goes?: goes?,
+        title: title,
+        loud: some? or assigns.guide.problem != nil
+      )
+
+    ~H"""
+    <details
+      id="agent-guide"
+      class={["memory guide", @loud && "loud", !@goes? && "off"]}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      phx-click-away={close("#agent-guide")}
+      phx-window-keydown={close("#agent-guide")}
+      phx-key="Escape"
+    >
+      <summary phx-click="agent_guide" title={@title}>
+        <span class="sr">{@title}</span>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <path
+            d={"M3 1.5h5.5L11 4v8.5H3zM5 5.5h4M5 7.5h4M5 9.5h2.5" <> if(@goes?, do: "", else: "M1 1l12 12")}
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </summary>
+      <div class="pop">
+        <div class="guide-top">
+          <strong>{@guide.name}</strong>
+          <div class="seg" role="group" aria-label={"Whether #{@guide.name} is used"}>
+            <button
+              :for={{on, label} <- [{true, "On"}, {false, "Off"}]}
+              type="button"
+              class={@guide.on == on && "on"}
+              aria-pressed={to_string(@guide.on == on)}
+              phx-click="agent_use_guide"
+              phx-value-on={to_string(on)}
+            >
+              {label}
+            </button>
+          </div>
+        </div>
+        <p :if={@guide.on} class="mute">
+          This project’s text for agents. It goes along with your first question, and again when it
+          has changed. It takes about {tokens(@size)} tokens of the agent’s memory, and can’t allow
+          the agent anything.
+        </p>
+        <p :if={!@guide.on} class="mute">
+          Not used in this project. What the agent has read of it stays in this conversation.
+        </p>
+        <p :if={@guide.problem} class="amber">{visible(@guide.problem)}</p>
+        <p :if={@guide.cut} class="amber">
+          Too long: only the first {div(Guide.most(), 1_000)} KB go along.
+        </p>
+        <p :for={why <- @guide.left_out} class="amber">{visible(why)}</p>
+        <div
+          :if={@guide.files != []}
+          class="guide-text"
+          tabindex="0"
+          role="region"
+          aria-label="Its text"
+        >
+          <%= for {file, n} <- Enum.with_index(@guide.files) do %>
+            <p :if={n > 0} class="mute">{visible(file.name)}</p>
+            <pre class="mono" phx-no-format>{visible(file.text)}</pre>
+          <% end %>
+        </div>
+      </div>
+    </details>
+    """
+  end
+
+  # From here on the ring says its number, in the colour of a warning.
+  @nearly_full 80
+
+  attr :memory, :map, required: true
+  attr :idle, :boolean, required: true
+
+  # How full the agent's memory is: a small ring, and more on a click.
+  defp memory(assigns) do
+    percent = min(100, div(assigns.memory.used * 100, assigns.memory.room))
+    assigns = assign(assigns, percent: percent, loud: percent >= @nearly_full)
+
+    ~H"""
+    <details
+      id="agent-memory"
+      class={["memory", @loud && "loud"]}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      phx-click-away={close("#agent-memory")}
+      phx-window-keydown={close("#agent-memory")}
+      phx-key="Escape"
+    >
+      <summary title={"The agent’s memory is #{@percent}% full"}>
+        <span class="sr">The agent’s memory is {@percent}% full</span>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <circle cx="7" cy="7" r="5" />
+          <circle cx="7" cy="7" r="5" pathLength="100" stroke-dasharray={"#{@percent} 100"} />
+        </svg>
+        <span :if={@loud} aria-hidden="true">{@percent}%</span>
+      </summary>
+      <div class="pop">
+        <p>
+          The agent’s memory of this conversation is {@percent}% full: {tokens(@memory.used)} of {tokens(
+            @memory.room
+          )} tokens.
+        </p>
+        <p class="mute">
+          Shortly before it is full, Claude Code sums the conversation up by itself and goes on.
+          Details can get lost. For something new, a new conversation is better.
+        </p>
+        <button :if={@idle} type="button" class="btn" phx-click="agent_new">New conversation</button>
+      </div>
+    </details>
+    """
+  end
+
+  defp tokens(count) when count < 1_000, do: to_string(count)
+  defp tokens(count), do: "#{div(count, 1_000)}k"
 
   attr :what, :string, required: true
   attr :title, :string, required: true
@@ -601,33 +1205,137 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp status(%{questions: [_ | _]}), do: "The agent asks for permission"
   defp status(%{status: :idle}), do: ""
+  defp status(%{status: :running, summing: true}), do: "The agent sums the conversation up"
   defp status(_agent), do: "The agent works"
 
-  defp changed(1), do: "1 unsaved change is the agent's"
-  defp changed(count), do: "#{count} unsaved changes are the agent's"
+  @doc false
+  def changed(1), do: "1 unsaved change is the agent's"
+  def changed(count), do: "#{count} unsaved changes are the agent's"
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true
+  attr :idle, :boolean, required: true, doc: "whether something can be run now"
+  attr :unfolded, :boolean, default: false
+  attr :foldable, :boolean, default: false, doc: "not for the answer to the latest question"
+
+  @doc "One thing of the conversation: what was asked, said or done."
+  def said(assigns) do
+    ~H"""
+    <div
+      id={"agent-#{@entry.id}"}
+      class={["said", @entry.kind]}
+      data-from={if @entry.kind == :question, do: "an earlier question", else: "the agent’s answer"}
+    >
+      <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} foldable={@foldable} />
+    </div>
+    """
+  end
+
+  attr :entry, :map, required: true
+  attr :rows, :list, required: true
+  attr :idle, :boolean, required: true
+  attr :unfolded, :boolean, required: true
+  attr :foldable, :boolean, required: true
 
   defp entry(%{entry: %{kind: :step}} = assigns) do
     ~H"""
     <details
-      :if={@entry.result != ""}
+      :if={@entry.result != "" or sent(@entry) != "" or @entry[:code] != nil}
       id={"step-#{@entry.id}"}
       phx-mounted={JS.ignore_attributes(["open"])}
     >
       <summary><.step entry={@entry} /></summary>
-      <p class="given mono" phx-no-format>{@entry.result}</p>
+      <div :if={@entry[:code]} class="its-code">
+        <.code lines={SourceLines.split(visible(@entry.code))} />
+        <p class="mute small">
+          {case @entry.state do
+            :refused -> "This did not run."
+            :stopped -> "This was stopped."
+            _ -> "In the agent’s own session: it doesn’t know your names, nor you its."
+          end}
+          <button
+            type="button"
+            class="link small"
+            phx-click="run_said"
+            phx-value-id={@entry.id}
+            disabled={!@idle}
+          >
+            Run it here
+          </button>
+        </p>
+      </div>
+      <p :if={sent(@entry) != ""} class="given mono mute" phx-no-format>{sent(@entry)}</p>
+      <p :if={@entry.result != ""} class="given mono" phx-no-format>{@entry.result}</p>
     </details>
-    <p :if={@entry.result == ""}><.step entry={@entry} /></p>
+    <p :if={@entry.result == "" and sent(@entry) == "" and @entry[:code] == nil}>
+      <.step entry={@entry} />
+    </p>
     """
   end
 
-  defp entry(%{entry: %{kind: :text}} = assigns),
-    do: ~H|<.doc text={@entry.text} try={true} rows={@rows} />|
+  defp entry(%{entry: %{kind: :text}} = assigns) do
+    assigns = assign(assigns, :long?, assigns.foldable and Stream.long?(assigns.entry.text))
+
+    ~H"""
+    <.folding
+      id={"text-#{@entry.id}"}
+      long={@long?}
+      open={@unfolded}
+      click="agent_unfold"
+      value={@entry.id}
+      more="Show all"
+    >
+      <.doc text={@entry.text} try={true} rows={@rows} named />
+    </.folding>
+    """
+  end
+
+  defp entry(%{entry: %{kind: :question}} = assigns) do
+    {quoted, text} = About.quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
+    assigns = assign(assigns, quoted: quoted, text: text)
+
+    ~H"""
+    <p :if={@quoted != ""} class="quoted mono" phx-no-format><%= for {text?, part} <- About.parts(@quoted) do %><span class={text? && "text"}>{part}</span><% end %></p>
+    <p :if={@text != ""} class="lines" phx-no-format>{@text}</p>
+    <p :if={Map.get(@entry, :pictures, 0) > 0} class="mute small">{count(@entry.pictures)}</p>
+    <p :if={@entry[:guide]} class="mute small">{with_guide(@entry)}</p>
+    """
+  end
 
   defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
+
+  defp with_guide(%{guide_gone: true, guide: name}), do: "#{name} no longer applies"
+  defp with_guide(%{guide: name}), do: "With #{name}"
+
+  defp count(1), do: "1 picture"
+  defp count(pictures), do: "#{pictures} pictures"
+
+  # All that went to one of the person's servers.
+  defp sent(entry), do: visible(entry[:sent] || "")
+
+  attr :steps, :list, required: true
+  attr :state, :atom, required: true
+
+  @doc "Several steps on one line."
+  def steps(assigns) do
+    count = Enum.count(assigns.steps, &(&1.state == assigns.state))
+
+    assigns =
+      assign(assigns,
+        names: assigns.steps |> Enum.map(& &1.label) |> Enum.uniq(),
+        count: if(count == 1, do: "one", else: count)
+      )
+
+    ~H"""
+    <span class="step">
+      <span class={["dot", @state]} title={state(@state)}></span><span class="sr">{state(@state)}: </span>
+      <span>{length(@steps)} steps</span>
+      <span class="mono mute">{Enum.join(@names, ", ")}</span>
+      <span :if={word = word(@state)} class={["small", @state == :failed && "bad"]}>{@count} {word}</span>
+    </span>
+    """
+  end
 
   attr :entry, :map, required: true
 
@@ -638,7 +1346,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         @entry.state
       )}: </span>
       <span>{@entry.label}</span>
-      <span class="mono mute">{@entry.what}</span>
+      <span class="mono mute">{visible(@entry.what)}</span>
       <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
     </span>
     """
@@ -663,11 +1371,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :used, :list, required: true, doc: "the person's own servers used so far"
   attr :auto, :boolean, required: true
 
-  defp question(assigns) do
+  @doc "What the agent wants to do, for the person to decide."
+  def question(assigns) do
     {parts, hidden} = if assigns.whole, do: {assigns.parts, nil}, else: cut(assigns.parts)
     # Not as `:parts`: showing all of them would then count as no change to the page,
     # which would go on showing the first lines, now with the buttons that allow.
-    assigns = assign(assigns, shown: parts, hidden: hidden)
+    assigns = assign(assigns, shown: parts, hidden: hidden, before: before(assigns))
 
     ~H"""
     <div
@@ -684,9 +1393,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
-      <p :if={@used != [] and not server?(@question)} class="mute small">
-        {Enum.join(@used, " and ")} {if length(@used) == 1, do: "was", else: "were"} used here{if @auto,
-          do: ", so Auto asks"}.
+      <p :if={@before != []} class="mute small">
+        {Enum.join(@before, " and ")} {if length(@before) == 1, do: "was", else: "were"} used here{if @auto and
+                                                                                                        not server?(
+                                                                                                          @question
+                                                                                                        ),
+                                                                                                      do:
+                                                                                                        ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
         <p :if={title} class="mute small">{title}</p>
@@ -739,6 +1452,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
       </form>
     </div>
     """
+  end
+
+  # The servers whose texts may be behind a question. Its own is in its heading.
+  defp before(%{used: used, question: question}) do
+    case Servers.tool(question.kind) do
+      {own, _tool} -> used -- [own]
+      nil -> used
+    end
   end
 
   # A tool of one of the person's own servers. Its name stays as it is written.

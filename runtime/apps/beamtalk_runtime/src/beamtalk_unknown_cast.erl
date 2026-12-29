@@ -82,7 +82,15 @@ source_text(cast) ->
 source_text(later) ->
     "which a timer sent (after:)";
 source_text({ended, Class}) ->
-    ["sent because a watched ", atom_to_binary(Class), " ended (watch:then:)"].
+    ["sent because a watched ", atom_to_binary(Class), " ended (watch:then:)"];
+source_text({answered, Class, Asked}) ->
+    [
+        "sent with the answer of ",
+        atom_to_binary(Class),
+        " to '",
+        atom_to_binary(Asked),
+        "' (ask:then:)"
+    ].
 
 -spec report(report()) -> ok.
 report(Report) ->

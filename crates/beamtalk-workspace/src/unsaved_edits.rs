@@ -50,33 +50,28 @@ impl UnsavedEdits {
     #[must_use]
     pub fn describe(&self) -> Option<String> {
         let count = self.edits.len();
-        if count == 0 {
-            return None;
-        }
-        let mut text = format!(
-            "This workspace has {count} unsaved {}:\n",
-            if count == 1 { "edit" } else { "edits" }
-        );
+        let (changes, they, their) = match count {
+            0 => return None,
+            1 => ("change isn't", "it", "its"),
+            _ => ("changes aren't", "they", "their"),
+        };
+        let mut text = format!("{count} {changes} in your files yet:\n");
         for edit in self.edits.iter().take(MAX_LISTED) {
-            let _ = match &edit.source {
-                Some(source) => writeln!(text, "  {}  ({source})", edit.target),
-                None => writeln!(text, "  {}", edit.target),
-            };
+            let _ = writeln!(text, "  {}", edit.target);
         }
         if count > MAX_LISTED {
             let _ = writeln!(text, "  and {} more", count - MAX_LISTED);
         }
-        let _ = write!(
-            text,
-            "Once it stops, `Workspace changes` no longer lists them and `Workspace flush` no \
-             longer writes them to your files.",
-        );
-        if self.edits.iter().any(|e| e.source.is_some()) {
-            let _ = write!(
-                text,
-                " The text of the edits with a file name stays in {}",
-                self.sources.display()
-            );
+        let _ = write!(text, "If you stop now, {they} won't be written to them.");
+        // A rename or a removal has no text.
+        let copies = self.edits.iter().filter(|e| e.source.is_some()).count();
+        let of = if copies == count {
+            format!("{their} text")
+        } else {
+            format!("the text of {copies} of them")
+        };
+        if copies > 0 {
+            let _ = write!(text, " A copy of {of} stays in {}", self.sources.display());
         }
         Some(text)
     }
@@ -90,8 +85,8 @@ pub fn unsaved_edits_notice(workspace_dir: &Path) -> Option<String> {
     match unsaved_edits_in(workspace_dir) {
         Ok(unsaved) => unsaved.describe(),
         Err(e) => Some(format!(
-            "This workspace may have unsaved edits: its change log cannot be read ({e}). The \
-             text of its edits is in {}",
+            "There may be changes that aren't in your files yet: the list of them can't be read \
+             ({e}). A copy of their text is in {}",
             changes_dir(workspace_dir).join("sources").display()
         )),
     }
@@ -302,11 +297,23 @@ mod tests {
     fn the_edits_of_a_0_9_0_node_are_listed_with_the_place_of_their_text() {
         let dir = workspace(V0_9_0);
         let notice = unsaved_edits_notice(dir.path()).expect("two unsaved edits");
-        assert!(notice.contains("2 unsaved edits:"), "{notice}");
-        assert!(notice.contains("Cart class >> total  (000000-source.bt)"));
-        assert!(notice.contains("Cart >> extra  (000001-source.bt)"));
+        assert!(
+            notice.contains("2 changes aren't in your files yet:"),
+            "{notice}"
+        );
+        assert!(notice.contains("  Cart class >> total\n"));
+        assert!(notice.contains("  Cart >> extra\n"));
         let sources = dir.path().join("changes").join("sources");
         assert!(notice.contains(&sources.display().to_string()), "{notice}");
+    }
+
+    #[test]
+    fn a_copy_is_promised_only_for_what_has_a_text() {
+        let one = V0_9_0.replacen("\"000000-source.bt\"", "null", 1);
+        let notice = unsaved_edits_notice(workspace(&one).path()).unwrap();
+        assert!(notice.contains("text of 1 of them stays"), "{notice}");
+        let notice = unsaved_edits_notice(workspace(V0_9_0).path()).unwrap();
+        assert!(notice.contains("copy of their text stays"), "{notice}");
     }
 
     #[test]
@@ -400,7 +407,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("changes/changes.jsonl")).unwrap();
         assert!(unsaved_edits_in(dir.path()).is_err());
         let notice = unsaved_edits_notice(dir.path()).expect("said");
-        assert!(notice.contains("may have unsaved edits"), "{notice}");
+        assert!(notice.contains("may be changes"), "{notice}");
         assert!(notice.contains("sources"), "{notice}");
     }
 
@@ -409,7 +416,7 @@ mod tests {
         let line = V0_9_0.lines().next().unwrap();
         let dir = workspace(&format!("{line}\n").repeat(MAX_LISTED + 3));
         let notice = unsaved_edits_notice(dir.path()).unwrap();
-        assert!(notice.contains("13 unsaved edits"), "{notice}");
+        assert!(notice.contains("13 changes"), "{notice}");
         assert!(notice.contains("and 3 more"), "{notice}");
     }
 

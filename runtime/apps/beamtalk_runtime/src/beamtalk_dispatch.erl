@@ -133,8 +133,8 @@ This is the primary method lookup function. It:
 2. If not found, recursively checks superclass chain
 3. If nothing in the chain defines it, calls the class's
    `doesNotUnderstand:args:` override (own or inherited, BT-6727) when the
-   receiver runs in the caller: a value or a supervisor handle. An actor's
-   generated `dispatch/4` calls its own override.
+   receiver runs in the caller: a value or a supervisor handle. For an actor
+   its generated `dispatch/4` and `super/5` do that, in the actor's process.
 4. Otherwise returns a structured #beamtalk_error{}
 
 ## Example
@@ -230,6 +230,16 @@ for preventing infinite recursion when a subclass method calls super.
 Unlike `lookup/5`, this function does NOT check the CurrentClass's method table.
 It immediately looks up the superclass and delegates to `lookup_in_class_chain/5`.
 
+## A message that an actor doesn't know
+
+The default arm of an actor's generated `dispatch/4` calls this for a selector
+that its class doesn't define. If no superclass defines it either, the nearest
+`doesNotUnderstand:args:` that the class inherits gets the message (BT-7345). The
+class's own one is left to the arm, which finds it in its module. Only a miss asks,
+and the class rows answer, so a reload of a superclass counts from the next
+message on. A `super` send written in a method goes through `super_reply/5`,
+which asks for no override.
+
 ## Example
 
 ```erlang
@@ -243,6 +253,24 @@ super(increment, [], Self, State, 'LoggingCounter')
 """.
 -spec super(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super(Selector, Args, Self, State, CurrentClass) ->
+    case super_send(Selector, Args, Self, State, CurrentClass) of
+        {error, #beamtalk_error{kind = does_not_understand}} = Miss ->
+            case is_actor_instance(Self) andalso dnu_override(CurrentClass) of
+                Override when is_tuple(Override), element(2, Override) =/= CurrentClass ->
+                    act_on_outcome(
+                        Override, ?DNU_SELECTOR, [Selector, Args], Self, State, CurrentClass
+                    );
+                _ ->
+                    Miss
+            end;
+        Outcome ->
+            Outcome
+    end.
+
+%% The walk from the superclass alone. A bare `#beamtalk_error{}` is a miss: what
+%% a method raises comes wrapped (`raised/4`).
+-spec super_send(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
+super_send(Selector, Args, Self, State, CurrentClass) ->
     case super_target(CurrentClass, Selector) of
         {_Convention, Owner, Module} ->
             invoke_resolved(Owner, Module, Selector, Args, Self, State);
@@ -636,7 +664,7 @@ value_owner_call(Owner, Module, Selector, Args, Self) ->
     end.
 
 -doc """
-`super/5` for a method-root actor `super` send (BT-4592): answers the
+A method-root actor `super` send (BT-4592): the walk of `super/5`. Answers the
 `{reply, Result, NewState}` triple the generated code unpacks, and re-raises
 an `{error, E}` answer instead of handing the caller a 2-tuple.
 
@@ -647,7 +675,7 @@ results"); `beamtalk_exception_handler:reraise/1` raises both shapes.
 -spec super_reply(selector(), args(), bt_self(), state(), class_name()) ->
     {reply, term(), state()}.
 super_reply(Selector, Args, Self, State, CurrentClass) ->
-    case super(Selector, Args, Self, State, CurrentClass) of
+    case super_send(Selector, Args, Self, State, CurrentClass) of
         {reply, _Result, _NewState} = Reply -> Reply;
         {error, Error} -> beamtalk_exception_handler:reraise(Error)
     end.

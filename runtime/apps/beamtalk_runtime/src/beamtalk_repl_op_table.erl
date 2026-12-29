@@ -106,6 +106,26 @@ ops() ->
         ),
         %% What `code` is made of, to `eval` one part after the other. Runs nothing.
         e(<<"statements">>, beamtalk_repl_ops_dev, [<<"code">>], [], compiler, read),
+        %% Whether `code` needs another line, as the terminal's prompt decides.
+        e(
+            <<"input-finished">>,
+            beamtalk_repl_ops_dev,
+            [<<"code">>],
+            [],
+            compiler,
+            read,
+            <<"Whether `code`, as typed, needs no further line. A blank last line ends a class without methods, a protocol, or a method that ends at its `=>`.">>
+        ),
+        %% What a `:` line means. Runs nothing: a command's requests are ops of their own.
+        e(
+            <<"command">>,
+            beamtalk_repl_commands,
+            [<<"line">>],
+            [],
+            always,
+            read,
+            <<"What a `:` line of a prompt means: the requests to send for it, a list, a message, or that it is not known here.">>
+        ),
         e(
             <<"show-codegen">>,
             beamtalk_repl_ops_dev,
@@ -149,7 +169,7 @@ ops() ->
             [],
             always,
             read,
-            <<"Loaded packages as `{packages: [{name, version, class_count, dependencies}]}`.">>
+            <<"Loaded packages as `{packages: [{name, version, class_count, dependencies, description, licenses, repository, documentation, fetched_from}]}`.">>
         ),
         e(
             <<"package-classes">>,
@@ -158,7 +178,7 @@ ops() ->
             [],
             always,
             read,
-            <<"`Package classes:`; empty for a package that is not loaded.">>
+            <<"`Package classes:`; `package_not_found` for a package that is not loaded.">>
         ),
         %% --- Tests ---
         %% BT-5728: `run` names a run `cancel-tests` can stop.
@@ -212,7 +232,7 @@ ops() ->
             [],
             always,
             change,
-            <<"Stop the `test`, `test-all` or `load-tests` request started with this `run` id.">>
+            <<"Stop the `test`, `test-all`, `load-tests` or `load-project` request started with this `run` id.">>
         ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, change),
@@ -220,9 +240,10 @@ ops() ->
             <<"load-project">>,
             beamtalk_repl_ops_load,
             [],
-            [<<"path">>, <<"include_tests">>, <<"force">>, <<"package_name">>],
+            [<<"path">>, <<"include_tests">>, <<"force">>, <<"package_name">>, <<"run">>],
             compiler,
-            change
+            change,
+            <<"`run`: an id that `cancel-tests` can stop the load by.">>
         ),
         e(
             <<"load-path">>,

@@ -72,7 +72,7 @@ defmodule BtAttach.ErrorMessageTest do
 
     test "attach failures" do
       assert ErrorMessage.render({:connect_failed, :ws@host, false}) =~
-               "Could not connect to the workspace node ws@host"
+               "The running system ws@host does not answer"
 
       assert ErrorMessage.render({:cookie_unreadable, "/x/cookie", :enoent}) =~ "/x/cookie"
     end

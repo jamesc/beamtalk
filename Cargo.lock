@@ -312,15 +312,18 @@ name = "beamtalk-desktop-broker"
 version = "0.12.0"
 dependencies = [
  "base64",
+ "beamtalk-env",
  "beamtalk-process",
  "beamtalk-repl-protocol",
  "beamtalk-workspace",
  "dirs",
+ "flate2",
  "libc",
  "miette",
  "rand",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "thiserror 2.0.24",
  "toml",
@@ -469,7 +472,6 @@ dependencies = [
  "miette",
  "serde",
  "serial_test",
- "sha2",
  "tempfile",
  "thiserror 2.0.24",
  "toml",
@@ -494,6 +496,7 @@ name = "beamtalk-process"
 version = "0.12.0"
 dependencies = [
  "beamtalk-env",
+ "fs2",
  "libc",
  "serde_json",
  "tempfile",
@@ -507,6 +510,7 @@ version = "0.12.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
+ "beamtalk-workspace",
  "camino",
  "miette",
  "serde",

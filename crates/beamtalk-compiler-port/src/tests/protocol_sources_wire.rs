@@ -724,3 +724,45 @@ fn diagnostics_honours_an_expect_in_a_provided_method() {
         "{messages:?}"
     );
 }
+
+/// BT-7365: the live image knows only the selectors of a protocol. What its methods answer
+/// is in the source, which the request has too: without it `state` was sent to `Dynamic`,
+/// and a file that builds did not load alone.
+#[test]
+fn compile_knows_the_types_of_a_protocol_that_is_already_loaded() {
+    let selector = Map::from([
+        (atom("selector"), atom("state")),
+        (atom("arity"), Term::from(eetf::FixInteger::from(0))),
+    ]);
+    let methods = Term::from(eetf::List::from(vec![Term::from(selector)]));
+    let registered = Map::from([(atom("required_methods"), methods)]);
+    let request = Map::from([
+        (atom("command"), atom("compile")),
+        (
+            atom("source"),
+            binary(
+                "typed Object subclass: Look\n\n  class at: door :: Door -> Integer =>\n    \
+                 door state matchExhaustive: [\n      #open -> 1;\n      #closed -> 2\n    ]\n",
+            ),
+        ),
+        (atom("module_name"), binary("bt@look")),
+        (
+            atom("protocol_registry"),
+            Term::from(Map::from([(atom("Door"), Term::from(registered))])),
+        ),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[(
+                "Door",
+                "Protocol define: Door\n  state -> #open | #closed\n",
+                None,
+            )]),
+        ),
+    ]);
+    let response = handle_compile(&request);
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+}

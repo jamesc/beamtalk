@@ -38,7 +38,7 @@
 // bubbles up to it, so the same chords work whether or not focus is in the editor.
 
 import { closeCompletion } from "@codemirror/autocomplete"
-import { EditorState, Prec } from "@codemirror/state"
+import { EditorSelection, EditorState, Prec } from "@codemirror/state"
 import {
   EditorView,
   keymap,
@@ -57,6 +57,7 @@ import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
 import { inputHistory } from "./input_history"
 import { TEXT, openTab, readTab, writeTab } from "./tab_store"
+import { focusPage } from "./next_page"
 
 // Whether the cursor is in the row that position `edge` is in, as shown: a long
 // line has several. Where one of them ends the next begins, and `assoc` says in
@@ -152,25 +153,33 @@ export const CmEditor = {
       // completed nor runs the text twice.
       let held = false
       this.host.addEventListener("keydown", (event) => (held = event.repeat), true)
-      const run = (view) => {
+      // The box of the Workspace says that Enter sent the text: an unfinished one
+      // then gets a new line, there, and does not run (BT-7358).
+      const byEnter = this.el.querySelector("input[name=enter]")
+      const run = (view, enter = false) => {
         const form = this.el.closest("form")
         // Nor does a second press, before the server has cleared the text.
-        if (!held && !form.classList.contains("phx-submit-loading")) form.requestSubmit()
+        if (!held && !form.classList.contains("phx-submit-loading")) {
+          if (byEnter) byEnter.value = enter
+          this.enteredAt = view.state.selection
+          form.requestSubmit()
+          if (byEnter) byEnter.value = ""
+        }
         closeCompletion(view)
         return true
       }
       const enter = (view) => {
         // A touch keyboard has no Shift-Enter: there Enter is the new line.
         if (window.matchMedia("(pointer: coarse)").matches) return false
-        return takeCompletion(view) || run(view)
+        return takeCompletion(view) || run(view, true)
       }
       extensions.push(
         Prec.highest(
           keymap.of([
             { key: "Enter", run: enter },
-            { key: "Mod-Enter", run },
+            { key: "Mod-Enter", run: (view) => run(view) },
             // Mod is Command on Apple devices, and the label says Control.
-            { key: "Ctrl-Enter", run },
+            { key: "Ctrl-Enter", run: (view) => run(view) },
           ]),
         ),
       )
@@ -204,6 +213,31 @@ export const CmEditor = {
         // Emptied: what was sent runs now.
         if (text === "") this.past.add(sent)
         this.setText(text)
+        this.view.focus()
+      })
+      // What Enter sent is not finished. Text typed since then goes on after the
+      // new line, which begins as far in as the line that it ends.
+      this.handleEvent("work_newline", () => {
+        const { state } = this.view
+        const { from, to } = (this.enteredAt || state.selection).main
+        const insert = "\n" + state.doc.lineAt(from).text.match(/^\s*/)[0]
+        const changes = state.changes({ from, to, insert })
+        this.view.dispatch({
+          changes,
+          selection: EditorSelection.create(
+            // `map` would select the new line that a selected text was replaced with, and
+            // the next key would delete it.
+            state.selection.ranges.map((range) =>
+              range.from === from && range.to === to
+                ? EditorSelection.cursor(changes.mapPos(to, 1))
+                : range.map(changes, 1),
+            ),
+            state.selection.mainIndex,
+          ),
+          scrollIntoView: true,
+        })
+        // LiveView took the focus away to send. Without it the browser still has the cursor
+        // on the old line, and the next key would go there.
         this.view.focus()
       })
       // An example goes below what is written, once: a second click finds it there.
@@ -280,6 +314,11 @@ export const CmEditor = {
     // (which dispatches a doc-replace transaction to set editor contents
     // deterministically — there is no <textarea> value to fill any more).
     this.el.cmView = this.view
+    // Opened by a click, to type in: unless something else is typed in already, such
+    // as the filter that shows this editor again.
+    if (this.el.dataset.focus === "true" && !document.activeElement?.closest("input, textarea, [contenteditable=true]")) {
+      this.view.focus()
+    }
 
     // Print it inserts the result inline (BT-2542): the server pushes the
     // rendered result here after eval; we drop it as a collapsible block widget
@@ -292,10 +331,12 @@ export const CmEditor = {
   destroyed() {
     if (this.view) this.view.destroy()
     if (this.el) delete this.el.cmView
+    if (this.el?.dataset.focus === "true") focusPage()
   },
 
   onUpdate(update) {
     if (update.docChanged) this.syncField(update)
+    if (this.enteredAt) this.enteredAt = this.enteredAt.map(update.changes)
     if (this.selectEvent && (update.selectionSet || update.docChanged)) {
       this.reportSelection(update)
     }

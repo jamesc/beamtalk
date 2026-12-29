@@ -357,6 +357,7 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
+/// - The last token is the `=>` of a method, whose body may follow
 /// - There is only a `///` comment or an `@expect`, which belong to the
 ///   definition after them
 ///
@@ -509,6 +510,12 @@ fn scan_input(source: &str) -> InputScan {
         return InputScan::Incomplete;
     }
 
+    // `Cart >> total =>` is a method without a body, but one that is typed in lines
+    // gets its body next. A blank line says that there is none.
+    if last_meaningful_kind == Some(&TokenKind::FatArrow) {
+        return InputScan::IncompleteUntilBlankLine;
+    }
+
     // Class definition: incomplete until at least one method is defined.
     // "Actor subclass: Counter" alone is incomplete — waiting for state/methods.
     // "Actor subclass: Counter\n  state: n = 0" is still incomplete — no methods.
@@ -535,8 +542,10 @@ fn scan_input(source: &str) -> InputScan {
 /// expects an expression after it, so a line ending in it continues. These
 /// are a keyword (`at:`), a binary operator (`+`, `->`, `>>`), an assignment
 /// (`:=`), a cascade (`;`), a return (`^`) and a pipeline (`|>`, ADR 0145).
-/// The one list both [`is_input_complete`] and
-/// [`needs_blank_line_to_complete`] read.
+/// The one list [`is_input_complete`], [`needs_blank_line_to_complete`] and the
+/// parser's message about a missing operand ([`Parser::waiting`]) read. `(` and
+/// `=>` are not in it: [`scan_input`] counts brackets, and a method may be
+/// without a body.
 fn expects_following_expression(kind: &TokenKind) -> bool {
     matches!(
         kind,
@@ -553,12 +562,13 @@ fn expects_following_expression(kind: &TokenKind) -> bool {
 
 /// Checks whether the given source text is only incomplete because it contains
 /// a construct that requires a blank line to signal completion (protocol
-/// definitions and class definitions without methods).
+/// definitions, class definitions without methods, and a method that ends
+/// at its `=>`).
 ///
 /// The REPL uses this to decide whether a blank line should force-submit
 /// the accumulated buffer.  Returns `true` when the input has balanced
 /// delimiters and no trailing operators, but is kept incomplete solely
-/// because of a protocol or class definition.
+/// because of such a definition.
 ///
 /// # Examples
 ///
@@ -582,6 +592,34 @@ fn expects_following_expression(kind: &TokenKind) -> bool {
 #[must_use]
 pub fn needs_blank_line_to_complete(source: &str) -> bool {
     scan_input(source) == InputScan::IncompleteUntilBlankLine
+}
+
+/// The text to evaluate when `source`, as typed so far, is finished, and `None`
+/// while it needs another line (BT-7358).
+///
+/// It is finished when it [is complete](is_input_complete), or when it ends in
+/// the blank line that submits a definition
+/// ([`needs_blank_line_to_complete`]), which is then left out. The one rule for
+/// the terminal's prompt and for a workspace's `input-finished` operation.
+///
+/// # Examples
+///
+/// ```
+/// use beamtalk_core::source_analysis::finished_input;
+///
+/// assert_eq!(finished_input("3 + 4"), Some("3 + 4"));
+/// assert_eq!(finished_input("array at:"), None);
+/// assert_eq!(finished_input("Object subclass: Foo"), None);
+/// assert_eq!(finished_input("Object subclass: Foo\n"), Some("Object subclass: Foo"));
+/// ```
+#[must_use]
+pub fn finished_input(source: &str) -> Option<&str> {
+    match source.rsplit_once('\n') {
+        Some((before, last)) if last.trim().is_empty() && needs_blank_line_to_complete(before) => {
+            Some(before)
+        }
+        _ => is_input_complete(source).then_some(source),
+    }
 }
 
 /// Check if a lexer error message is a human-readable diagnostic (complete but
@@ -1323,10 +1361,10 @@ pub(super) struct Parser {
     pub(super) current: usize,
     /// Accumulated diagnostics.
     pub(super) diagnostics: Vec<Diagnostic>,
-    /// The index of the token after the last consumed one that waits for an
-    /// operand (`:=`, `^`, a keyword, a binary selector, `(` or `;`).
-    /// [`Self::advance`] records it, because it takes the token's kind.
-    pub(super) operand_at: Option<usize>,
+    /// The last consumed token that waits for something after it (one of
+    /// [`expects_following_expression`], `(` or `=>`), with the index of the token
+    /// after it. [`Self::advance`] records it, because it takes the token's kind.
+    pub(super) waiting: Option<(usize, TokenKind)>,
     /// How many blocks and `match:` groups are open around the current token.
     /// A `]` ends the innermost one, so an expression that is missing before it
     /// must not take it for itself (BT-7098).
@@ -1523,7 +1561,7 @@ impl Parser {
             tokens,
             current: 0,
             diagnostics: Vec::new(),
-            operand_at: None,
+            waiting: None,
             open_bracket_groups: 0,
             map_key_at: None,
             pattern_position: patterns::PatternPosition::Arm,
@@ -1607,16 +1645,10 @@ impl Parser {
             let idx = self.current;
             self.current += 1;
             let kind = self.tokens[idx].take_kind();
-            if matches!(
-                kind,
-                TokenKind::Assign
-                    | TokenKind::Caret
-                    | TokenKind::Keyword(_)
-                    | TokenKind::BinarySelector(_)
-                    | TokenKind::LeftParen
-                    | TokenKind::Semicolon
-            ) {
-                self.operand_at = Some(self.current);
+            if expects_following_expression(&kind)
+                || matches!(kind, TokenKind::LeftParen | TokenKind::FatArrow)
+            {
+                self.waiting = Some((self.current, kind.clone()));
             }
             Token::new(kind, self.tokens[idx].span())
         }
@@ -2519,6 +2551,22 @@ impl Parser {
             );
         }
         self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports that the code (or the method) ends where the last token still
+    /// waits for `what`, and names that token: nobody typed the end (BT-7357).
+    /// The error is at the token. Returns the message and its span.
+    pub(super) fn report_missing_at_end(&mut self, what: &str) -> (EcoString, Span) {
+        let message: EcoString = match &self.waiting {
+            Some((at, kind)) if *at == self.current => {
+                format!("`{kind}` needs {what} after it").into()
+            }
+            _ => format!("Unexpected end: {what} is missing after this").into(),
+        };
+        let span = self.tokens[self.current.saturating_sub(1)].span();
+        self.diagnostics
+            .push(Diagnostic::error(message.clone(), span));
+        (message, span)
     }
 
     /// Reports `token`, just consumed, as unexpected where `expected` was

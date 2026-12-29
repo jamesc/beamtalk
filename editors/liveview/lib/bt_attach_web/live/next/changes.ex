@@ -121,7 +121,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     assign(socket, :autoflush, if(is_boolean(on), do: on, else: :unknown))
   end
 
-  @doc "Whether an accepted edit is written at once, and what stops that."
+  @doc "When an accepted edit gets to its file, where that isn't plain from the page."
   def autoflush(on, changes) do
     cond do
       Enum.any?(changes, & &1.holds_autoflush) ->
@@ -133,8 +133,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       on ->
         "Autoflush is on: an accepted edit goes to its file at once."
 
-      on == false ->
-        "Autoflush is off: an accepted edit waits here until it is saved."
+      on == false and changes != [] ->
+        "What you accept runs at once, and waits here until you save it."
 
       true ->
         nil

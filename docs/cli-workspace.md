@@ -187,13 +187,16 @@ Starts the detached workspace node for the current project, or reuses the one al
 Usage: beamtalk workspace start [OPTIONS]
 
 Options:
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+      --workspace <WORKSPACE>
+          Start this workspace (name or id) instead of the current project's; see `beamtalk workspace list`
+
       --format <FORMAT>
           Output format (`text` or `json` for machine-readable consumption)
           
           [default: text]
-
-  -v, --verbose...
-          Increase logging verbosity (-v: debug, -vv+: trace)
 
       --idle-timeout <IDLE_TIMEOUT>
           Max idle seconds before a newly started workspace auto-stops (default: 4 hours). Ignored when the workspace is already running

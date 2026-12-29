@@ -32,7 +32,6 @@ TestCase subclass: ClassSideFacadesTest
     self assert: (Beamtalk perform: #version) equals: Beamtalk version
 
   testClassNamedBeamtalkVersion =>
-    @expect type
     self assert: (Beamtalk classNamed: #Beamtalk) version equals: Beamtalk version
 
   // --- SystemNavigation ---

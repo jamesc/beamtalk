@@ -289,6 +289,29 @@ const NODE_VERSION_MISMATCH: &str = "Version mismatch:";
 const CLIENT_VERSION_MISMATCH: &str = "Workspace version mismatch:";
 const NODE_WITHOUT_VERSIONS: &str = "Workspace did not report versions";
 
+/// What `error`, a failed connection's message, says of the versions of the two
+/// sides, without what to do about it, or `None` if it is another error. A node
+/// of another version stays one, so there is no use in trying again (BT-7352).
+#[must_use]
+pub fn version_mismatch(error: &str) -> Option<&str> {
+    let reason = error
+        .strip_prefix(AUTH_REJECTED_PREFIX)
+        .map_or(error, |rest| rest.trim_start_matches([':', ' ']));
+    [
+        NODE_VERSION_MISMATCH,
+        CLIENT_VERSION_MISMATCH,
+        NODE_WITHOUT_VERSIONS,
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+    // Both sides go on with "Stop this node ..." or "Stop the stale node ...".
+    .then(|| {
+        reason
+            .split_once(" Stop th")
+            .map_or(reason, |(facts, _)| facts)
+    })
+}
+
 /// `error`, a failed connection's message, with the workspace's unsaved edits
 /// added when it is a version mismatch (BT-7095): that message says to stop the
 /// node, and the edits go with it. Any other error is returned as it is.
@@ -302,17 +325,7 @@ pub fn with_unsaved_edits(
     cookie: &str,
     port: u16,
 ) -> String {
-    let reason = error
-        .strip_prefix(AUTH_REJECTED_PREFIX)
-        .map_or(error.as_str(), |rest| rest.trim_start_matches([':', ' ']));
-    let mismatch = [
-        NODE_VERSION_MISMATCH,
-        CLIENT_VERSION_MISMATCH,
-        NODE_WITHOUT_VERSIONS,
-    ]
-    .iter()
-    .any(|start| reason.starts_with(start));
-    if !mismatch {
+    if version_mismatch(&error).is_none() {
         return error;
     }
     beamtalk_workspace::workspace_with_cookie_in(workspaces_root, cookie, port)
@@ -1592,9 +1605,27 @@ mod tests {
         ] {
             let said = add(&error);
             assert!(said.starts_with(&error), "{said}");
-            assert!(said.contains("1 unsaved edit:\n  shop >> total"), "{said}");
+            assert!(
+                said.contains("1 change isn't in your files yet:\n  shop >> total"),
+                "{said}"
+            );
         }
         let refused = format!("{AUTH_REJECTED_PREFIX}: invalid cookie");
         assert_eq!(add(&refused), refused);
+        assert_eq!(version_mismatch(&refused), None);
+    }
+
+    #[test]
+    fn a_version_mismatch_is_told_without_its_advice() {
+        let facts = "Version mismatch: client is beamtalk 0.10.0 protocol 3, this workspace node \
+                     is beamtalk 0.9.0 protocol 3.";
+        let node = format!(
+            "{AUTH_REJECTED_PREFIX}: {facts} Stop this node with `beamtalk workspace stop a`, \
+             then install the same beamtalk release for both and restart the workspace."
+        );
+        assert_eq!(version_mismatch(&node), Some(facts));
+        let old = verify_server_versions(None, "0.10.0", "3").unwrap_err();
+        let told = version_mismatch(&old).unwrap();
+        assert!(told.ends_with("Client is beamtalk 0.10.0."), "{told}");
     }
 }

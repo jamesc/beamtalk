@@ -11,7 +11,7 @@ mailbox can be read: that `cancel` leaves nothing behind however it races the
 answer, and what each kind of death notice becomes. This module is also the
 `gen_server` the calls go to, speaking a compiled actor's request and reply shapes.
 
-The class itself is covered by `stdlib/test/pending_call_test.bt`, two nodes by
+The class itself is covered by `stdlib/test/pending_call_test.bt` and `ask_test.bt`, two nodes by
 `beamtalk_dist_pending_call_tests`.
 """.
 
@@ -78,9 +78,99 @@ pending_call_test_() ->
         {"other_messages_are_nil", fun other_messages_are_nil/0},
         {"request_carries_no_call_chain", fun request_carries_no_call_chain/0},
         {"to_itself_by_any_name", fun to_itself_by_any_name/0},
-        {"handle_holds_no_arguments", fun handle_holds_no_arguments/0}
+        {"handle_holds_no_arguments", fun handle_holds_no_arguments/0},
+        {"ask_refuses_what_is_no_message", fun ask_refuses_what_is_no_message/0},
+        {"ask_checks_before_it_sends", fun ask_checks_before_it_sends/0}
     ],
     [{spawn, Test} || Test <- Simple ++ reply_shapes() ++ death_notices() ++ unregistered_names()].
+
+%%% ----------------------------------------------------------------------
+%%% `(self ask: actor then: #answered:) message` (ADR 0172)
+%%% ----------------------------------------------------------------------
+
+%% This process as the actor that asks. What becomes of the answer is tested in
+%% `beamtalk_actor_waits_tests`.
+ask(Actor, Answer, Extra, Selector, Args) ->
+    Self = #beamtalk_object{class = 'Asker', class_mod = none, pid = self()},
+    %% White-box: a method of the actor runs while its state is installed.
+    Saved = beamtalk_actor_state:install(#{?BT_CLASS_TAG_KEY => 'Asker'}),
+    try
+        beamtalk_pending_call:ask(Self, Actor, Answer, Extra, Selector, Args)
+    after
+        beamtalk_actor_state:uninstall(Saved)
+    end.
+
+%% The compiler half is `the_refused_selectors_match_the_fixture` in
+%% `actor_send_forms.rs`.
+ask_refuses_what_is_no_message() ->
+    #{
+        <<"refused">> := Refused,
+        <<"refused_only_for_questions">> := OnlyHere,
+        <<"allowed">> := Allowed
+    } = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "later_send_refused_selectors.json"
+    ]),
+    Actor = actor(),
+    Message = fun(Name) ->
+        Selector = binary_to_atom(Name),
+        {Selector, lists:duplicate(beamtalk_class_builder:selector_arity(Selector), look)}
+    end,
+    [
+        begin
+            {Selector, Args} = Message(Name),
+            ?assertBtError(
+                unsupported_operation, ask(Actor, 'answered:', [], Selector, Args)
+            ),
+            ?assertBtError(
+                unsupported_operation,
+                ask(Actor, 'answered:', [], 'perform:withArguments:', [Selector, Args])
+            )
+        end
+     || Name <- Refused ++ OnlyHere
+    ],
+    %% To an actor that is gone, so that nothing but the refusal is tested.
+    gen_server:stop(pid(Actor)),
+    [
+        begin
+            {Selector, Args} = Message(Name),
+            Call = ask(Actor, 'answered:', [], Selector, Args),
+            ?assert(beamtalk_pending_call:cancel(Call))
+        end
+     || Name <- Allowed -- OnlyHere
+    ],
+    ?assertEqual([], messages()).
+
+ask_checks_before_it_sends() ->
+    Actor = actor(),
+    [
+        ?assertBtError(Kind, ask(To, Answer, Extra, Selector, Args))
+     || {Kind, To, Answer, Extra, Selector, Args} <- [
+            {type_error, Actor, <<"answered:">>, [], park, []},
+            {type_error, Actor, 'answered:', nothing, park, []},
+            {arity_mismatch, Actor, answered, [], park, []},
+            {arity_mismatch, Actor, 'answered:', [more], park, []},
+            {arity_mismatch, Actor, 'answered:for:', [], park, []},
+            {unsupported_operation, Actor, 'perform:', [], park, []},
+            {arity_mismatch, Actor, 'answered:', [], 'perform:withArguments:', [park, [1]]},
+            {type_error, Actor, 'answered:', [], 'perform:', [<<"park">>]},
+            {type_error, Actor, 'answered:', [], 'perform:withArguments:', [park, 1]},
+            {unsupported_operation, Actor, 'answered:', [], 'perform:withArguments:timeout:', [
+                park, [], 5000
+            ]},
+            {type_error, 3, 'answered:', [], park, []},
+            {unsupported_operation, actor(self()), 'answered:', [], park, []}
+        ]
+    ],
+    settle(Actor),
+    %% White-box: nothing was noted that will never come.
+    ?assertEqual({undefined, undefined}, {get(?BT_WAITS_KEY), get(?BT_QUESTIONS_KEY)}),
+    ?assertEqual([], messages()),
+    gen_server:stop(pid(Actor)).
 
 %%% ----------------------------------------------------------------------
 %%% cancel
@@ -175,6 +265,19 @@ reply_shapes() ->
             ?assertEqual(
                 invalid_pending_call, kind(reply({error, {'$bt_nlr', make_ref(), 1, #{}}}))
             )
+        end},
+        {"a `^` of a block names the form that asked", fun() ->
+            Actor = actor(),
+            Call = beamtalk_pending_call:send(park, Actor),
+            Returned = {reply, {error, {'$bt_nlr', make_ref(), 1, #{}}}},
+            [
+                ?assertMatch(
+                    #{'errReason' := #{error := #beamtalk_error{class = Class, selector = Method}}},
+                    beamtalk_pending_call:result(Call, Returned, Method)
+                )
+             || {Class, Method} <- [{'Actor', 'ask:then:'}, {'PendingCall', 'answerIn:'}]
+            ],
+            gen_server:stop(pid(Actor))
         end}
     ].
 

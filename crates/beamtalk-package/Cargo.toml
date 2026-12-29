@@ -25,18 +25,16 @@ beamtalk-env.workspace = true
 # why: `git_url` shares the option-like ssh host check with `ssh://`
 # workspace addresses (BT-6551, BT-5425), one rule in `beamtalk_process::ssh`.
 beamtalk-process.workspace = true
-# why: `content_hash` reuses the workspace hex encoder.
-beamtalk-workspace.workspace = true
 camino.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 toml.workspace = true
 tracing.workspace = true
-# why: `content_hash` SHA-256 digest
-sha2.workspace = true
 
 [dev-dependencies]
+# why: `test_cwd`, the shared guard of a test's working directory.
+beamtalk-workspace.workspace = true
 tempfile.workspace = true
 serial_test.workspace = true
 

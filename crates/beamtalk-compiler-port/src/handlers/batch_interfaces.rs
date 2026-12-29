@@ -3,7 +3,7 @@
 
 //! `batch_interfaces` request handler.
 
-use beamtalk_etf::{atom, map_get, term_to_string};
+use beamtalk_etf::{atom, map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use crate::batch::{self, SourceFile};
@@ -17,7 +17,8 @@ use crate::respond::error_response;
 /// - `project_batch` (binary): the token that the `compile` requests of the load carry
 /// - `files` (list of maps): `path` (binary), and `source` (binary) and `module_name` (binary)
 ///   where the load has them. Without `source` the file is read; one that can't be read is left
-///   out.
+///   out. `other_module` (`true`) where that is not the module of the path
+///   ([`SourceFile::other_module`]).
 ///
 /// Response: `#{status => ok}`.
 pub(crate) fn handle_batch_interfaces(request: &Map) -> Term {
@@ -50,5 +51,6 @@ fn source_file(entry: &Term) -> Option<SourceFile> {
         path,
         source,
         module_name: field("module_name"),
+        other_module: map_get(entry, "other_module").and_then(term_to_bool) == Some(true),
     })
 }

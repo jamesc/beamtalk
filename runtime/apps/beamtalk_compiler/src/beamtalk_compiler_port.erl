@@ -27,6 +27,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_all_sends_in_source/2,
     find_names_in_source/2,
     statement_texts/2,
+    input_finished/2,
     find_field_readers_in_source/3,
     find_field_writers_in_source/3,
     find_ffi_sites_in_source/5,
@@ -55,6 +56,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     project_alias_declarations/2,
     check_min_beamtalk/2,
     dependency_state/2,
+    unaffected_files/3,
     batch_interfaces/3,
     cli_binary/0,
     close/1,
@@ -541,6 +543,24 @@ statement_texts(Port, Source) when is_binary(Source) ->
     );
 statement_texts(_Port, _Source) ->
     {error, [#{message => <<"statement_texts: source must be a binary">>}]}.
+
+-doc """
+Whether a text typed to be run needs no further line: it is complete, or ends in
+the blank line that submits a definition. Returns `{ok, Finished}' or
+`{error, [Diagnostic]}'.
+""".
+-spec input_finished(port(), binary()) -> {ok, boolean()} | {error, [map()]}.
+input_finished(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => input_finished, source => Source},
+        input_finished,
+        ?PORT_TIMEOUT_MS,
+        fun handle_input_finished_response/1,
+        diag
+    );
+input_finished(_Port, _Source) ->
+    {error, [#{message => <<"input_finished: source must be a binary">>}]}.
 
 -doc """
 Find every `announce:' emission within a single method's source.
@@ -1636,6 +1656,36 @@ handle_batch_interfaces_response(Other) ->
     unexpected_port_response("Unexpected batch-interfaces response", Other).
 
 -doc """
+Which files of a project a change of its dependencies cannot have reached (BT-7365), by the
+record that the last build left in `BuildDir`: each is still as it was built, and its compile
+looked up nothing that changed. Answers them, and the `names` with those of the `sources`.
+""".
+-spec unaffected_files(port(), binary(), beamtalk_compiler:unaffected_request()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+unaffected_files(
+    Port, BuildDir, #{since := _, names := _, sources := _, files := _} = Request
+) ->
+    port_roundtrip(
+        Port,
+        Request#{command => unaffected_files, build_dir => BuildDir},
+        unaffected_files,
+        ?PORT_TIMEOUT_MS,
+        fun handle_unaffected_files_response/1,
+        port
+    ).
+
+-spec handle_unaffected_files_response(term()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+handle_unaffected_files_response(#{status := ok, files := Files, names := Names}) when
+    is_list(Files), is_list(Names)
+->
+    {ok, Files, Names};
+handle_unaffected_files_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_unaffected_files_response(Other) ->
+    unexpected_port_response("Unexpected unaffected-files response", Other).
+
+-doc """
 Build the class→module-name index for a single `src/**/*.bt` file.
 
 Backs the REPL/workspace cold-load fallback for `class_module_index' (ADR
@@ -1801,6 +1851,8 @@ reply_atoms() ->
         'false',
         fields,
         file,
+        files,
+        finished,
         from,
         hint,
         instance,
@@ -2252,6 +2304,15 @@ handle_statements_response(#{status := error, diagnostics := Diagnostics}) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_statements_response(Other) ->
     unexpected_diag_response("Unexpected statements response", Other).
+
+-doc "Handle ETF response from an input_finished request.".
+-spec handle_input_finished_response(map()) -> {ok, boolean()} | {error, [map()]}.
+handle_input_finished_response(#{status := ok, finished := Finished}) when is_boolean(Finished) ->
+    {ok, Finished};
+handle_input_finished_response(#{status := error, diagnostics := Diagnostics}) ->
+    {error, normalize_diagnostics(Diagnostics)};
+handle_input_finished_response(Other) ->
+    unexpected_diag_response("Unexpected input-finished response", Other).
 
 -doc """
 Handle ETF response from a find_announce_sites_in_source request.

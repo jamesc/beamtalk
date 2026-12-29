@@ -46,8 +46,10 @@
 //!
 //! **DDD Context:** Desktop Shell
 
-/// Create/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
+/// Open an address, a folder or a log in the person's own programs.
 pub mod browser;
+pub mod cancel;
+/// Create/start/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
 pub mod cli_ops;
 /// Workspace discovery: enumerate `metadata.json`, check epmd liveness.
 pub mod discovery;
@@ -55,12 +57,18 @@ pub mod discovery;
 pub mod error;
 /// Which version a built IDE is, and whether it fits a workspace.
 pub mod ide_release;
+/// Where the IDE comes from: a source tree, or a download that is checked.
+pub mod ide_source;
 /// Post-attach connection monitoring: periodic `/readiness` re-poll.
 pub mod monitor;
 /// Refuse-to-spawn guard for OIDC configuration.
 pub mod oidc_guard;
 /// Port handoff: the front binds port 0 and reports the port it got.
 pub mod port;
+/// When projects were last open, and which ones the list leaves out.
+pub mod projects;
+/// What a release publishes, fetched and checked.
+pub mod published;
 /// Two-stage readiness probe (HTTP up, then `/readiness`).
 pub mod readiness;
 /// Orphan reaping: PID-file sweep hardened against PID reuse.
@@ -71,6 +79,8 @@ pub mod search_path;
 pub mod sname;
 /// Spawn a per-workspace front with the required env/posture.
 pub mod spawn;
+#[cfg(all(test, unix))]
+mod test_program;
 /// Windows Job Object wrapper tying a spawned front's process tree to this
 /// handle's lifetime — see the module doc comment for why
 /// `Child::kill()` alone is not enough on Windows. Shared with

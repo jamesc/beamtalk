@@ -28,7 +28,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
-beamtalk test .             # Every test in the project; skips a folder holding another project (its own beamtalk.toml)
+beamtalk test .             # Every test in the project; skips a folder outside src/, test/, native/ and stubs/ that holds another project (its own beamtalk.toml)
 beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)
@@ -107,6 +107,8 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
 
 **`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
+
+**A service runs until you stop it:** `beamtalk run .` starts its workspace without the stop after four idle hours. If the project's workspace is already running, from `beamtalk repl` or `beamtalk workspace start`, `run .` ends its idle stop, so the service isn't stopped with it.
 
 **`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port / Logs` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
 
@@ -425,6 +427,8 @@ beamtalk check path/to/file.bt  # Check a single file
 
 **What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline over every source file. It checks all files instead of stopping at the first failure.
 
+**A path in a package:** For `src`, `test`, a directory below them or one file there, `check` reads the whole package, so it knows its other classes, and reports only on the files you named. If another file has syntax errors, a note names it. Without a path, `check` leaves out `test/`, as `build` does.
+
 **What it skips:** No `.core` or `.beam` files are written for Beamtalk sources (the package's own `native/*.erl` is compiled, see below), the post-codegen verifier does not run, and no OTP packaging (`.app` file, corpus) is produced.
 
 **FFI note:** `check` compiles the package's own `native/*.erl` first (as `build` does), so its `-spec`s type FFI calls the same on a clean tree as after a build. A passing `beamtalk check` still does not guarantee `beamtalk build` succeeds.
@@ -610,6 +614,8 @@ nil
 
 REPL commands start with `:` and provide shortcuts for common operations. Most are thin wrappers around Beamtalk-native message sends ([ADR 0040](ADR/0040-workspace-native-repl-commands.md)), so the same operations work from compiled code, scripts, and actor methods.
 
+What `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear` mean, the workspace says. A workspace that an older Beamtalk started does not know that, and these commands then say to start it again: `beamtalk workspace stop`, then `beamtalk repl`. The Workspace panel of the [IDE](deployment/remote-liveview-ide.md) has these commands too.
+
 #### Code Loading
 
 | Command | Native equivalent | Description |
@@ -638,7 +644,7 @@ Actor(Counter, 0.497.0)
 
 `Workspace load:` takes a single file; passing a directory raises `Failed to read file: eisdir`. To load several files, use `:sync` (the whole project) or one `Workspace load:` per file. Loading a directory is deliberately not provided (BT-5113): `:sync` is the multi-file path and understands `beamtalk.toml`, source roots and incremental reuse, which a bare directory walk would not.
 
-**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed:
+**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed, or something of a dependency that it uses:
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
@@ -658,7 +664,7 @@ Actors go on running during a sync, those of a changed class with its new code a
 - When a changed file is kept out or does not compile, another changed file that calls a new method of its class is loaded all the same. The call raises `does_not_understand` until you have fixed the error and synced again.
 - A new class whose superclass changed is loaded after that superclass. If the superclass refers to the new class, its code runs without it for a moment. If the new class does not compile, the error says that the superclass is loaded and needs it.
 
-The Erlang compiler, which takes most of the time, works on several files at once: on half of the cores, at least one and at most four, at low priority so that the actors go first. If somebody changes a class while a sync runs, the files that are still to be loaded are compiled again, each right before its load. That takes longer, and longer between two loads. It is the same after a class got a new name in its file: the old class stays loaded, and until the workspace starts again, each sync that loads this file compiles the files after it one by one. If somebody changes a class whose own file is still to be loaded, the sync warns: when the file had changed too, the version in the file is loaded, and `Workspace changes` still lists the edit; otherwise the edit is kept.
+The Erlang compiler, which takes most of the time, works on several files at once: on as many as there are cores, at most four, at low priority so that the actors go first. If somebody changes a class while a sync runs, the files that are still to be loaded are compiled again, each right before its load. That takes longer, and longer between two loads. It is the same for the one sync in which two files take over each other's classes. If somebody changes a class whose own file is still to be loaded, the sync warns: when the file had changed too, the version in the file is loaded, and `Workspace changes` still lists the edit; otherwise the edit is kept.
 
 A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
@@ -712,7 +718,7 @@ Hint: Use Workspace classes to see loaded classes.
 │ Inherited from ProtoObject (3 methods): ==, doesNotUnderstand:args:, perform:withArguments:timeout:
 │ Inherited class methods from Object (1 methods): delegate
 │ Inherited class methods from Value (2 methods): new, new:
-│ Use Beamtalk help: ClassName selector: #method for method details.nil
+│ Use :help ClassName selector for method details, or Beamtalk help: ClassName selector: #method in code.nil
 
 > :help Integer +
 == Integer >> + ==
@@ -781,7 +787,7 @@ Returns a list containing the elements in `List1` in reverse order.
 ...
 ```
 
-Tab completion works for module names (`:h Erlang li<TAB>`) and function names (`:h Erlang lists re<TAB>`).
+Tab completion works for module names (`:h Erlang li<TAB>`) and function names (`:h Erlang lists re<TAB>`). The names of packages complete too, in `Package classes: "` and `Package named: "`.
 
 **`:bindings`** lists the variable names bound in the current session
 (BT-2369 / ADR 0081 Phase 6: it evaluates `Session current bindings keys`, so
@@ -904,7 +910,7 @@ without `save` access is pending (see
 | Command | Description |
 |---------|-------------|
 | `:interrupt` / `:int` | Cancel a running evaluation (out-of-band interrupt over a separate connection) |
-| `:clear` | Clear all variable bindings |
+| `:clear` | Forget the names you gave |
 | `:raw-mfa [on\|off]` | Per-session: list every stack frame of an error (hidden ones too) with its raw `module:function/arity`; bare `:raw-mfa` toggles. Affects only this session |
 | `:exit` / `:quit` / `:q` | Exit the REPL (Ctrl+D also works) |
 
@@ -945,7 +951,9 @@ The REPL automatically detects incomplete input (unclosed brackets, trailing ope
 "Protocol Greetable defined"
 ```
 
-Class definitions with at least one method (`=>`) auto-submit. A blank line is only needed for class headers with state declarations only (before you have added methods):
+The box of the Workspace in the IDE (`beamtalk ide`) follows the same rule: **Enter** runs what is finished and makes a new line where it is not. **Ctrl+Enter** (**⌘ Enter** on a Mac) and the button always run it as it is, and **Shift+Enter** always makes a new line.
+
+Class definitions with at least one method (`=>`) auto-submit. A line that ends in the `=>` itself waits for the body of the method. A blank line is only needed for class headers with state declarations only (before you have added methods):
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
@@ -1468,7 +1476,8 @@ beamtalk ide      # in your project's folder
 | `--no-browser` | Print the address, but don't open the browser |
 | `--workspace <WORKSPACE>` | Open the IDE on this workspace (name or id) instead of the current project's |
 | `--ide-dir <DIR>` | Use the built IDE in this folder; the variable `BEAMTALK_IDE_DIR` does the same |
-| `--download` | Download the IDE without asking, if there is none yet |
+| `--download` | Download the IDE without asking, if there is none yet; with `--app`, the app |
+| `--app` | Open the project in the desktop app instead of the browser, see below |
 
 The IDE comes from the first of these places that has one:
 
@@ -1476,11 +1485,17 @@ The IDE comes from the first of these places that has one:
 2. `dist-liveview` in Beamtalk's source tree, if you run `beamtalk` from there. `just dist-liveview` builds it; the command says when it is older than its sources;
 3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
 
-If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
+If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` or the desktop app has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings an IDE with it. On the other systems the app takes [its IDE](deployment/desktop-attach-client.md#which-ide-it-opens) from the same places as this command.
+
+**In the desktop app.** `beamtalk ide --app` starts the project's workspace and opens it in the [desktop app](deployment/desktop-attach-client.md), which goes on by itself; an app that runs already opens the project too. On macOS the command also installs the app that was published for its own version into `~/Applications`, after asking, and a later call updates it. On Linux and Windows it opens the installed app (a `beamtalk-desktop` on your `PATH`, on Windows also in the installer's usual place), and else says where to get the installer.
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 
-The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* at the top goes there. It gets bug fixes only and is to be removed later.
+The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* below the list of classes goes there. It gets bug fixes only and is to be removed later.
+
+What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page.
+
+`/next` can also run Claude Code beside the Workspace. It is off by default; see [The Agent in the IDE](https://github.com/jamesc/beamtalk/blob/main/docs/beamtalk-ide-agent.md).
 
 **Capabilities of the cockpit at `/classic`:**
 
@@ -1496,7 +1511,6 @@ The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-s
 - **Git panel** — post-flush VCS surface (ADR 0082 Amendment 1): working-tree status (branch/upstream/ahead/behind + per-file state), per-file unified diff, commit log, stage/unstage, commit, and revert file. Shell-out to system `git` (not a libgit2 NIF) so hooks/signing/credentials/config apply. Read ops are Observer-visible; mutating ops are Owner-gated via Facade RBAC. Status and log loads run off-socket via `start_async` so the panel never blocks other socket events while git runs; with autoflush off, saves skip the git refresh since the working tree is unchanged. Cockpit surface-specific — CLI/terminal users use `git` directly
 - **System Browser backend** — browse ops (`browse-classes`, `browse-protocols`, `browse-method-source`, `browse-class-definition`, `browse-native-source`, `browse-native-modules`, `browse-type-aliases`, `browse-alias-source`, `browse-categories`) through `beamtalk_repl_ops` — pure reflection, Observer-grantable `:read` capability (ADR 0096)
 - **Per-tab session isolation** — each browser tab gets its own workspace-supervised session via a per-tab `sessionStorage` token; bindings and loaded classes persist across evals
-- **Kept drafts** — what you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page
 - **Session resume** — reconnecting tabs (LiveView reconnect, page reload) resume their existing session within a grace window instead of starting fresh
 - **Logout and session revocation** — when an auth gate (OIDC / dev-auth) is active the top bar shows a "Log out" button. Logging out revokes the session server-side, so a copied cookie stops working immediately (revocations are ETS-tracked and swept after the session TTL)
 - **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error
@@ -1537,6 +1551,7 @@ Each test method gets a fresh instance with `setUp` → test → `tearDown` life
 | `should:raise:` | Assert block raises error | `self should: [1 / 0] raise: #badarith` |
 | `waitUntil:`, `waitUntil:timeout:` | Wait until block answers `true` | `self waitUntil: [store isLoaded] timeout: 500` |
 | `fail:` | Unconditional failure | `self fail: "not implemented"` |
+| `allowUnknownCast:` | A cast of this name that no actor understands doesn't fail the test | `self allowUnknownCast: #news:` |
 
 ### Running Tests
 

@@ -1,9 +1,9 @@
 # The Beamtalk desktop app (attach client)
 
-A native picker app that discovers workspaces started with `beamtalk workspace
-create --background --persistent` and opens a window per attached workspace —
-the same LiveView IDE `editors/liveview` serves, without a `localhost:4000`
-URL to remember or a terminal to keep open. Design: [ADR
+A native app that opens your Beamtalk projects, each in a window of its own: it
+starts with the one you opened last, and a list leads to the others. It shows the same LiveView IDE that
+`editors/liveview` serves, without a `localhost:4000` URL to remember or a
+terminal to keep open. Design: [ADR
 0097](../ADR/0097-desktop-attach-client-node-per-workspace.md). Source:
 [`desktop/`](../../desktop/README.md). For the IDE in your browser instead, run
 [`beamtalk ide`](../beamtalk-tooling.md#liveview-ide) in the project's folder.
@@ -25,48 +25,139 @@ files, to each GitHub (pre-)release. Every leg has been run end to end via
 [`desktop/README.md`](../../desktop/README.md)'s "What was and wasn't
 verified"): macOS signing and notarization with real Apple secrets, and the
 installed app on Linux and Windows; Windows installers are never code-signed.
-There are three ways to get the app:
+There are four ways to get the app:
 
-1. **Download the installer** from the GitHub release page.
-2. **Trigger the release workflow manually** (`gh workflow run
+1. **On macOS, `beamtalk ide --app`** in a project's folder: it installs the app
+   and opens the project in it. See [below](#on-macos-from-the-terminal).
+2. **Download the installer** from the GitHub release page. On macOS see [the
+   question it asks](#what-macos-asks) first.
+3. **Trigger the release workflow manually** (`gh workflow run
    "Desktop App Release"` or the Actions tab) and download the resulting
    `beamtalk-desktop-<version>-<platform>` artifact — a 7-day-retention CI
    artifact.
-3. **Build it yourself**, on a machine with the [Tauri
+4. **Build it yourself**, on a machine with the [Tauri
    prerequisites](https://v2.tauri.app/start/prerequisites/) installed:
 
    ```bash
    # from the repo root
-   cargo install tauri-cli --version "^2.0.0"
+   cargo install tauri-cli --version "=2.11.5" --locked
    just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
    just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS/Windows bundle-target names
    ```
 
    The bundle lands in `desktop/src-tauri/target/release/bundle/`.
 
-Either way, the app bundles its own `bt_attach` ERTS release (Elixir/OTP
+However you get it, the app bundles its own `bt_attach` ERTS release (Elixir/OTP
 included) — it needs **no** Elixir/Mix installed to run. It does **not**
 bundle the `beamtalk` compiler/CLI toolchain; that stays a separate install
 (see the main [README](../../README.md)) because the desktop app *attaches*
-to workspaces the CLI starts, it does not run or supervise them (ADR 0097
-"What this is NOT").
+to workspaces. When it starts or stops one, your installed `beamtalk` does it,
+and the workspace keeps running when you quit the app (ADR 0097 "What this is
+NOT").
 
-## First run: no workspaces yet
+### On macOS, from the terminal
 
-A fresh install with zero running workspaces is a designed state, not a
-silent blank window. The picker shows a "create a workspace" affordance that
-shells out to your installed `beamtalk` CLI (`workspace create <name>
---background --persistent`); if the CLI [can't be
-found](#how-the-app-finds-your-programs) it shows setup instructions instead of
-failing silently. Type a
-workspace name and click **Create**, or create one from a terminal first:
+`beamtalk ide --app` fetches the app that was published for the version of your
+`beamtalk`, asks first (`--download` doesn't), checks it against its published
+checksum and puts it into `~/Applications`. After you updated Beamtalk, the same
+command updates the app: the new one takes the old one's place in one step, so
+that a download that fails leaves the old one as it was. It then opens the
+project in the app.
 
-```bash
-beamtalk workspace create my-project --background --persistent
-```
+It replaces nothing else and never while it could hurt:
 
-Either way, the new workspace appears in the picker within a few seconds
-(the picker polls `~/.beamtalk/workspaces/` periodically).
+- An app that **runs** is not updated. The command says so, and opens the project
+  in it; quit the app and run the command again for the update. An app older than
+  0.12.0 can't be told which project to open: it shows its list, and the command
+  says to pick the project there.
+- Something in `~/Applications/Beamtalk.app` that is not the Beamtalk app, or a
+  link, stays, and the command says so. So does a newer app.
+- A copy in **`/Applications`** is not touched. If it is your `beamtalk`'s version
+  or a newer one, and there is none in `~/Applications`, the command opens it and
+  downloads nothing; else it says that the copy is there when it installs. If one
+  of the two runs already, that one opens the project.
+
+Only releases have a published app. With a nightly or a build from source, the
+command opens the app that is installed, else it says how to get one. On Linux
+and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, on
+Windows also the one that the installer put in its usual place, or says where the
+installer is.
+
+### What macOS asks
+
+The app is not signed with an Apple developer certificate, only with an ad-hoc
+signature, which names nobody. What macOS makes of that depends on how the app
+got onto your Mac:
+
+- **With `beamtalk ide --app`**, or built on your Mac, it opens without a
+  question (tried with 0.11.0 on Apple silicon, fetched with `curl` as the command
+  does).
+- **With a browser**, the download is marked as *quarantined*, and macOS refuses
+  to open it at first. If you trust it, allow it under *System Settings → Privacy
+  & Security → Open Anyway*. Beamtalk never removes that mark, nor turns off a
+  check of macOS.
+
+## The list of projects
+
+The app opens the project that you opened last in it, and starts that if it is
+stopped. Until its window is there, a small one says *Opening …*; you can open the
+list there and pick another project. `beamtalk ide --app` opens the project of its
+folder instead. A project that you stopped in the list isn't started again: the app
+shows the list, with that project first, and Enter opens it.
+
+Over an open project you get the list with **⌘P**, or *File → Projects…*; elsewhere
+**Ctrl+P**. In the old screens, which print a value with that key, it is ⇧⌘P or
+Ctrl+Shift+P. The same key, Escape or a click into the project puts it away. Over a
+project that fills the whole screen on macOS, the list opens as a window of its own.
+
+It lists the projects of `~/.beamtalk/workspaces/`, also
+those that you started in a terminal (`beamtalk run .`, `beamtalk repl`,
+`beamtalk workspace start`):
+
+- *Running* first, each with its version of Beamtalk; it is marked if [no IDE that
+  fits it](#which-ide-it-opens) is to be had. One that has been running for an hour
+  or more also says for how long.
+- *Recent* below: the three that you opened last, with the day, and the others
+  under *N more*.
+
+Type to search names and folders. The arrow keys pick a project, and Enter or a
+click opens it; a stopped one is started first. **→**, or a right click, shows
+what else you can do with the picked one, and **←** hides it:
+
+- **Stop**. If there are edits that are not in your files yet, or the [coding
+  agent](../beamtalk-ide-agent.md) is at work, the app says so and asks first.
+  *Cancel* has the focus, so Enter and Escape leave the project running.
+- **Start without opening**.
+- **Show the folder**.
+- **Remove from the list**. This only hides it: the project, its edits and its
+  drafts stay. It is back when you open its folder or when it runs.
+
+**Open a folder…** (⌘O, elsewhere Ctrl+O) opens a project that is not in the
+list. A folder without a `beamtalk.toml` is no project, and the app says so.
+
+With no project at all, the app's window offers that and **New project…**, which makes
+one like `beamtalk new --app` and opens it.
+
+If a project does not open, the app says why and offers what may help. It doesn't
+try again by itself. If that is the project it started with, the reason stands in the
+app's window, where the list with the others is too. If the IDE failed, *Try again*
+starts only that; *Stop and start again* also stops the project. If the versions
+don't fit, *Open in the browser* takes the IDE of your installed Beamtalk, as
+`beamtalk ide` does. Exit codes and the like are in the log (*Show the log*).
+
+### How long a project runs
+
+A project that you start in the app runs until you stop it, also after you close
+its window or the app: it may have work to do while nobody looks. It uses memory
+all that time, so stop the ones you no longer need. It ends with your computer's
+shutdown too.
+
+A project that you start in a terminal with `beamtalk repl`, `beamtalk ide` (also
+with `--app`) or `beamtalk workspace start` stops by itself when nobody has used it
+for four hours, unless you gave it another `--idle-timeout`. The list then says
+*stopped when idle* (from Beamtalk 0.12 on). A service that you start with
+`beamtalk run .` runs until you stop it. Opening such a project in the app while it runs changes nothing about
+that; while its window is open, it doesn't stop.
 
 ## How the app finds your programs
 
@@ -84,14 +175,14 @@ reach the app or the IDE. After the shell's folders it looks in
 If `beamtalk` or `erl` is missing, a line above the list says so. The agent's
 panel in the IDE says so if Claude Code is missing.
 
-## Attach / detach
+## Open and close
 
 A workspace is in the list by the name of its project's folder, also one that
 `beamtalk run .` started. The id follows where it tells more: when you chose it
 yourself, or when two folders have the same name.
 
-Click a live workspace in the list to attach: the app spawns a dedicated
-`bt_attach` process for **that one workspace**, waits for it to confirm it
+When you open a project, the app spawns a dedicated `bt_attach` process for
+**that one workspace**, waits for it to confirm it
 can actually reach the workspace (not just that its own web server started —
 see [Security posture](#security-posture-local-only) for why that distinction
 matters), and opens a window once it's ready. **Window-per-workspace**: each
@@ -100,33 +191,52 @@ stopped, only its window goes dark — the others are unaffected (ADR 0097's
 crash-isolation property).
 
 The window opens at `/next`, the page `beamtalk ide` opens in a browser; its
-*Old screen* link leads to the old screens. Its title is the name of the
+*Old screen* link, below the list of classes, leads to the old screens. Its title is the name of the
 project's folder. In the window:
 
 - **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
   editor these keys do what they do there.
-- **⌘W closes the window** on macOS. In the old screens it closes the tab, and
-  ⇧⌘W the window. In the list of workspaces only ⇧⌘W works, as closing the list
-  quits the app.
+- **⌘W closes the window** on macOS, also that of the list. In the old screens it
+  closes the tab, and ⇧⌘W the window.
 - **Links that lead out of the IDE** open in your browser.
 - **Size and place** of each window are kept for the next time, unless the app is
   killed.
 
-The app brings one version of the IDE, and a workspace may run another version
-of Beamtalk. Then its row says which ones. `beamtalk ide --workspace <id>` opens
-the workspace in the browser with the IDE of your installed Beamtalk; detach
-first, or it opens the IDE that the app has running. The app can tell only once
-you attach. If the two can't work together at all, the app refuses and the row
-says why.
+### Which IDE it opens
 
-Clicking an already-attached workspace focuses its existing window rather
+Projects may run different versions of Beamtalk, and the IDE has to fit. For the
+version that the project's workspace runs, the app takes the first of these that
+fits:
+
+1. `dist-liveview` in Beamtalk's source tree, if your `beamtalk` comes from
+   there (`just dist-liveview` builds it);
+2. the download in `~/.beamtalk/ide/<version>`, which [`beamtalk
+   ide`](../beamtalk-tooling.md#liveview-ide) uses too;
+3. the one that the app brings with it;
+4. the one published for that version. The app asks before it downloads it, and
+   unpacks it only if it matches its published checksum.
+
+A workspace of a version that doesn't say which it is gets the IDE of your
+installed Beamtalk. The project opens with the IDE that the app brings with it if
+you don't want the download, if none is published for that version (a build from
+source, a nightly other than the one you have installed, Windows), or if the version is older than 0.11.0. The list marks such a
+project. If the two can't work together, the app refuses and the app says why.
+*Stop and start again* helps if you updated Beamtalk since the project started,
+else *Open in the browser*. The app itself also speaks one version of the
+protocol: a project with another one needs another version of the app, which on
+macOS [`beamtalk ide --app`](#on-macos-from-the-terminal) installs.
+
+Opening a project that is open already focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
 
-**Detach** (the button in that workspace's row, or closing its window) kills
-that workspace's `bt_attach` process and closes the window. **Quit** detaches
-every attached workspace before exiting — no `bt_attach` process is left
-running behind a closed app, whether you quit with the button, with ⌘Q or by
-closing the list. If the [coding agent](../beamtalk-ide-agent.md) is in the
+**Closing its window** ends that workspace's `bt_attach` process; the workspace
+goes on running. Closing the list only puts it away.
+
+**Quitting** ends these processes for all open projects. On macOS, ⌘Q quits the app;
+without a window it stays in the Dock, and a click there opens the last project
+again. On Linux and Windows the app ends with its last window. Quitting also ends the
+IDEs that *Open in the browser*
+started, also what is only just starting. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask
 when the system ends the app (logging out, *Quit* in the Dock's menu). If the
 app itself is ever killed uncleanly (a crash, `SIGTERM`, `kill -9`),
@@ -139,10 +249,12 @@ again when you attach the next time, under *Changes*. This holds for `/next`, no
 the old screens.
 
 A workspace that goes away while attached (stopped from the CLI, or the BEAM
-node crashes) shows as visibly disconnected — a greyed/marked window and a
-status badge in the picker — rather than a wall of connection-error noise or
+node crashes) shows as visibly disconnected — a marked window, and "connection
+lost" in its row — rather than a wall of connection-error noise or
 a silently-hung UI. If the workspace comes back (or the machine wakes from
-sleep, which drops the connection), the window reconnects.
+sleep, which drops the connection), the window reconnects. A workspace that stopped
+while its window was open starts again when you pick it in the list, and the window
+goes on with it.
 
 **The attach front is a hidden Erlang node.** Each `bt_attach` process turns
 distribution on lazily when it first connects, and it starts as a **hidden**
@@ -157,6 +269,13 @@ operation is an explicit RPC to the named workspace node, which a hidden
 connection supports exactly as a visible one does.
 
 ## Security posture (local only)
+
+**What the app runs from your home folder.** It runs the installed `beamtalk`,
+and the IDE from `~/.beamtalk/ide` or, if your `beamtalk` was built from source,
+from its source tree. These files are yours, not part of the app: who can change
+them can change what the app runs, as with `beamtalk` itself. A download is
+fetched over HTTPS only, and unpacked only if its checksum and its version are
+right. In a released app no environment variable names another IDE.
 
 The desktop app is a **single-user, on-this-machine** tool, not a network
 service — three things it pins itself, none of which the underlying
@@ -193,16 +312,15 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
 ## Troubleshooting
 
 - **Logs** — the picker's own attach/spawn/readiness stages are logged to
-  `~/.beamtalk/launcher.log`, viewable live from within the app itself via
-  the header's **Logs** button, or by tailing the file directly. A spawned
+  `~/.beamtalk/launcher.log.<date>`. A spawned
   front's own output (Elixir `Logger`/Phoenix, including exceptions and
   endpoint errors) goes to `~/.beamtalk/workspaces/<id>/attach.log` — check
   this first if a workspace window opens but never finishes connecting
   (stuck on "Connecting to workspace…"), since that means the front itself
-  is up but something inside it is failing. `launcher.log` is rotated
+  is up but something inside it is failing; *Show the log* in the row opens it. `launcher.log` is rotated
   automatically to prevent unbounded growth; `attach.log` accumulates
   across restarts.
-- **"Attach failed: unreachable"** (or similar) — the picker surfaces the
+- **"Did not open: …"** — the row surfaces the
   same failure taxonomy the workspace's `/readiness` endpoint reports:
   `epmd_absent` (no local epmd — the workspace's own boot should have started
   one; check `epmd -names`), `bad_cookie` (the on-disk cookie file no longer

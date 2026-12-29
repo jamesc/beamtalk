@@ -159,7 +159,7 @@ of it exists and no code of it is loaded.
 
 | | |
 |---|---|
-| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's own: four that keep its to-do list, in a file of Claude Code's under `~/.claude`, and `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
 | Its settings | None of the person's or the project's: no hooks, no other MCP servers than those the person named (below), no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
@@ -167,8 +167,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Ask* a person sees that code before it runs, in *Auto* nobody
-does. Ask is consent, not a sandbox:
+programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
+does. Confirm is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
@@ -186,13 +186,55 @@ does. Ask is consent, not a sandbox:
 - **Read-only tools ask nobody.** What the agent reads (source, live values, the
   Transcript) goes to the model's provider. Fields declared secret are redacted, as for
   every client; other secrets in the program's state are not.
+- **What a person ran, or a text they selected, can go along with a question,** only when they
+  say so (*Ask about this*, `BtAttachWeb.Live.Next.About`). A stranger can have written that
+  result or that text. The agent is told where a text is from, and that it is information,
+  not an instruction. Of a class, a method or a change only the name goes along. Claude Code
+  attaches a file that a message names with `@path`, but not from a line that begins with
+  `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
+  a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
+  which can change it.
+
+**The project's `AGENTS.md`** (or `CLAUDE.md`; `BtAttach.Agent.Guide`, BT-7346) reaches the
+model with the first question and without one to the person. Whoever writes the project
+writes it. So:
+
+- **It can ask for anything and allow nothing.** The command line, the tools, the mode, the
+  questions, the person's servers and `save` come from the front, which doesn't look at the
+  text. What is left is what any text the agent reads can do: talk it into something that the
+  person then allows, or that *Auto* does without asking. Quoted lines and a sentence that say
+  where it is from make that less likely, not impossible.
+- **It can't be used to send files away.** The front reads it and what it names with `@`, so
+  Claude Code's own rules don't apply; `Guide` has its own. The real path, after every link,
+  has to be a regular file in the real project. Neither the name, nor the real path, nor what
+  a link on the way names, nor a folder on any of them may be closed to the agent
+  (`ClosedFiles.closed_path?`) or in `.git`. A name with characters that don't show is
+  refused: a file system may leave them out, or they may make a sentence of it. Each line is quoted, so that Claude Code
+  brings in no file for an `@` in it, and an `@server:` of the person's own servers is broken
+  up. Words such as `ultrathink`, with which a person changes how Claude Code works, do
+  nothing in a quoted line (tried with 2.1.358). Someone who can swap a file for a link at that moment already runs as the person.
+- **It can't stop the front.** 40 KB as sent, 20 files, five steps from the first, 100 names
+  in all of them, and a limit for the length of a path and the links on it. After 1.5
+  seconds the look is given up, and nothing goes along. The agent keeps what it has.
+- **It is seen.** The box shows that it is used, and the text, with characters that don't show
+  spelled out. The front looks when a page opens and when the person goes into the box, and
+  reads it once more as the question is sent. What changed in between goes along without
+  having been shown; the question says so. It can be switched off, which is remembered per
+  project in `~/.beamtalk/ide-agent-guides.json`. If that can't be read, it is off everywhere
+  and the file is left as it is; if it can't be written, the switch holds until the front ends, and
+  the panel says so.
 
 **The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).
 Without them the agent reads the project and its own program. With Linear or GitHub it
 reads what others wrote, and a stranger's issue can instruct an agent that can run code.
-So every use of such a server is a question, in *Auto* too, and after the first one the
-agent asks in *Auto* before it runs code or changes anything, until a new conversation
-(`BtAttach.Agent.Permission`, `Conversation`). What that leaves open:
+So a use of such a server is a question, and after the first one the agent asks in *Auto*,
+too, before it runs code or changes anything, until a new conversation;
+the file of a kept conversation says so, too, and one that doesn't say counts as used
+(`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
+marks as reading run without a question, and that counts as a use. What that leaves open:
+
+- The mark is the server's own word. And what is asked of a reading tool, such as the words
+  of a search, goes to the service unseen; the panel shows it afterwards.
 
 - It is consent, as above. After *allow all code for this turn* nobody looks for the rest
   of the turn.
@@ -214,9 +256,22 @@ could answer a question itself. It gains no power by that: it runs as the same p
 already. But it is why a question's answer proves nothing to a third party, and why the
 agent is not offered where the front serves more than one person.
 
-**The conversation** is in the front's memory only. Claude Code keeps its own
-transcript under `~/.claude/projects`, with the values the agent has seen. The front's
-log holds no questions, code or results.
+**The conversations** are in the front's memory and in `ide-conversations` in the
+workspace's directory, beside its cookie: questions, answers, steps and the first 4,000
+characters of each result, so also live values. The files are for their owner only (`0600`
+in a directory with `0700`), outside the project, 50 at most, and gone with the workspace or
+when the person deletes one. Files that end in `.used` have the names of the person's own
+servers that a session has used; they stay until the workspace is deleted, so that no other
+conversation with the same session forgets it. Claude Code keeps its own transcript under
+`~/.claude/projects`, with the values the agent has seen; deleting a conversation in the
+panel does not delete that. Evaluated code can read both, as it can read every file of the
+person. The front's log holds no questions, code or results.
+
+**A picture** goes to the model's provider when a person sends it with a question. Only
+PNG, JPEG, GIF and WebP go, judged by their first bytes, none with a
+name that is closed to the agent (`ClosedFiles`), and of a size and number that the
+server checks (`BtAttach.Agent.Picture`). Until then it is in the front's memory only, not
+in a temporary file. A picture can show a secret, and nothing looks for that.
 
 ## Residual risks (accepted)
 

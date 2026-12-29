@@ -12,13 +12,14 @@ defmodule BtAttach.Agent.TargetTest do
     write = fn id, text ->
       File.mkdir_p!(Path.join(dir, id))
       File.write!(Path.join([dir, id, "metadata.json"]), text)
+      File.write!(Path.join([dir, id, "cookie"]), "secret")
     end
 
     write.("abc", Jason.encode!(%{project_path: dir}))
     write.("gone", Jason.encode!(%{project_path: dir <> "/nowhere"}))
     write.("broken", "{")
 
-    assert Target.find(:beamtalk_workspace_abc@localhost, dir) ==
+    assert Target.find(:beamtalk_workspace_abc@localhost, dir, {:ok, "secret"}) ==
              {:ok, %Target{id: "abc", project: dir}}
 
     for {node, workspaces} <- [
@@ -28,7 +29,9 @@ defmodule BtAttach.Agent.TargetTest do
           {:other@localhost, dir},
           {:beamtalk_workspace_abc@localhost, nil}
         ] do
-      assert {:error, {:no_project, sentence}} = Target.find(node, workspaces)
+      assert {:error, {:no_project, sentence}} =
+               Target.find(node, workspaces, {:ok, "secret"})
+
       assert sentence =~ to_string(node)
     end
   end

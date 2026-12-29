@@ -84,3 +84,27 @@ fn hover_skips_an_unresolved_self_like_unknown() {
         checker = TypeChecker::new();
     }
 }
+
+/// `Beamtalk help:selector:` finds the class by its name too, so only what is no
+/// name is an error (BT-7357).
+#[test]
+fn the_class_of_a_help_may_be_given_by_name() {
+    let diags = diags(
+        r#"
+Object subclass: Asks
+  class: x -> String => Beamtalk help: Integer selector: #abs
+  symbol: x -> String => Beamtalk help: #Integer selector: #abs
+  string: x -> String => Beamtalk help: "Integer" selector: #abs
+  number: x -> String => Beamtalk help: 3 selector: #abs
+"#,
+    );
+    let found: Vec<_> = diags
+        .iter()
+        .filter(|d| d.message.contains("expects"))
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        matches!(found[..], [only] if only.ends_with("got Integer")),
+        "{found:?}"
+    );
+}

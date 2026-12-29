@@ -277,44 +277,6 @@ fn alias_problems_digest(
     sha256_hex(buf.as_bytes())
 }
 
-/// The sidecar key stashing a file's consulted surface next to its beam hash
-/// (the way `own_hash_key` stashes the own-content hash). `\0` can never
-/// appear in a real path, so this cannot collide with one.
-pub(crate) fn consulted_key(source_file: &camino::Utf8Path) -> String {
-    format!("{source_file}\u{0}consulted")
-}
-
-/// Encode a consulted surface for the sidecar.
-pub(crate) fn encode_surface(surface: &ConsultedSurface) -> String {
-    serde_json::json!({
-        "n": surface.names.iter().map(EcoString::as_str).collect::<Vec<_>>(),
-        "c": surface.scanned_classes,
-        "p": surface.scanned_protocols,
-        "a": surface.scanned_aliases,
-        "s": surface.alias_seeding,
-    })
-    .to_string()
-}
-
-/// Decode a sidecar entry; `None` for anything unreadable, which makes the
-/// file key on the full hash.
-pub(crate) fn decode_surface(text: &str) -> Option<ConsultedSurface> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let flag = |k: &str| value.get(k).and_then(serde_json::Value::as_bool);
-    Some(ConsultedSurface {
-        names: value
-            .get("n")?
-            .as_array()?
-            .iter()
-            .map(|n| n.as_str().map(EcoString::from))
-            .collect::<Option<_>>()?,
-        scanned_classes: flag("c")?,
-        scanned_protocols: flag("p")?,
-        scanned_aliases: flag("a")?,
-        alias_seeding: flag("s")?,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,25 +285,6 @@ mod tests {
         ConsultedSurface {
             names: names.iter().map(|n| EcoString::from(*n)).collect(),
             ..ConsultedSurface::default()
-        }
-    }
-
-    #[test]
-    fn a_surface_survives_the_sidecar_round_trip() {
-        let original = ConsultedSurface {
-            names: ["A", "B"].iter().map(|n| EcoString::from(*n)).collect(),
-            scanned_classes: true,
-            scanned_protocols: false,
-            scanned_aliases: true,
-            alias_seeding: true,
-        };
-        assert_eq!(decode_surface(&encode_surface(&original)), Some(original));
-    }
-
-    #[test]
-    fn an_unreadable_sidecar_entry_decodes_to_nothing() {
-        for text in ["", "not json", "{}", "{\"n\":[1],\"c\":false}", "[]"] {
-            assert_eq!(decode_surface(text), None, "{text:?}");
         }
     }
 

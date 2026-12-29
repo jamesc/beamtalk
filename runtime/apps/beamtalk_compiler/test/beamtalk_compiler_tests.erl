@@ -554,6 +554,8 @@ assert_command_recognized(<<"find_names_in_source">>) ->
     ?assertMatch({ok, _}, beamtalk_compiler:find_names_in_source(<<"m => x printNl">>, 5000));
 assert_command_recognized(<<"statement_texts">>) ->
     ?assertMatch({ok, [_]}, beamtalk_compiler:statement_texts(<<"1">>, 5000));
+assert_command_recognized(<<"input_finished">>) ->
+    ?assertEqual({ok, false}, beamtalk_compiler:input_finished(<<"1 +">>, 5000));
 assert_command_recognized(<<"find_field_readers_in_source">>) ->
     ?assertMatch(
         {ok, _}, beamtalk_compiler:find_field_readers_in_source(<<"^ self.value">>, value)
@@ -723,6 +725,18 @@ assert_command_recognized(<<"batch_interfaces">>) ->
         beamtalk_compiler:batch_interfaces(Batch, [
             #{path => <<"bt7240.bt">>, source => <<"Object subclass: Bt7240\n">>}
         ])
+    );
+assert_command_recognized(<<"unaffected_files">>) ->
+    Request = #{
+        since => 0,
+        names => [],
+        sources => [<<"Object subclass: Bt7365\n">>],
+        files => [#{path => <<"bt7365.bt">>, module_name => <<"bt@bt7365">>}]
+    },
+    %% No build has left a record there.
+    ?assertEqual(
+        {ok, [], [<<"Bt7365">>]},
+        beamtalk_compiler:unaffected_files(<<"bt7365_no_build">>, Request)
     );
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a

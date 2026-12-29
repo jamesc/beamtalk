@@ -1,8 +1,8 @@
 # Beamtalk desktop picker
 
 A Tauri (Rust) shell over `beamtalk-desktop-broker` (ADR 0097, BT-2985) and
-`beamtalk-desktop-shell` (BT-2986): a native picker window listing live
-workspaces, attach/detach, a first-run empty state, and window-per-workspace.
+`beamtalk-desktop-shell` (BT-2986): a native window listing the
+person's projects, and a window per open one.
 
 See `docs/ADR/0097-desktop-attach-client-node-per-workspace.md` and
 `docs/research/desktop-shell-spike.md` for the design and the spike that
@@ -16,18 +16,30 @@ desktop/
   src-tauri/          Rust backend (NOT a Cargo workspace member — see below)
     src/
       main.rs          App setup: single-instance plugin, orphan-sweep, state,
-                         detach-all cleanup when the system quits the app, and
-                         (BT-3252) the picker window's own `CloseRequested`
-                         handler — see "Closing the picker" below
-      commands.rs       Tauri commands: list_workspaces, attach, detach,
-                         create_workspace, quit (a thin wrapper around
-                         `quit_app`, the detach-all-then-exit path BT-3252's
-                         picker close handler shares with it)
+                         detach-all cleanup when the system quits the app
+      list_window.rs     The list's window: alone or over a project's, and when
+                         the app ends with its last window — see "The list's
+                         window" below
+      commands.rs       Tauri commands around the workspace windows:
+                         list_workspaces and attach; `quit_app`, the
+                         detach-all-then-exit path of the menu's Quit and of
+                         closing the last window
+      projects.rs        The list's other commands (BT-7347): choose a folder,
+                         new project, start, stop, restart, show the folder or the log,
+                         open in the browser, hide
+      ide.rs             Which IDE a project opens with: one that fits its
+                         version, downloaded after asking, else the app's own
+                         (BT-7348). Finding and downloading are the broker's
+                         `ide_source`, shared with `beamtalk ide`
+      failures.rs        What the app says when a project doesn't open, and
+                         which buttons go with it; the details are in the logs
+      mac.rs             The round corners of the list over a project (macOS)
       menu.rs            App-wide menu (BT-3244): swaps the native ⌘/Ctrl+W
                            "Close Window" item for a plain ⇧⌘W one, freeing
                            ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
                            binding can close the focused editor tab instead;
-                           at `/next`, which has no tabs, ⌘W closes the window;
+                           elsewhere ⌘W closes the window, and ⌘P opens the
+                           list (⇧⌘P at the old screens);
                            ⌘Q is an own item too, so that it can ask first
                            while an agent works
       state.rs          AppState: AttachManager + spawned Child handles, and
@@ -39,7 +51,8 @@ desktop/
       links.rs           Which addresses a workspace window opens itself, and
                          which go to the person's browser (BT-7338)
       workspace_window.js  Runs in every page of a workspace window: the keys
-                         for back and forward
+                         for back and forward and for the list, and the mark
+                         that the page is in the app
       dto.rs             JSON view models for the frontend
     beam-entitlements.plist  Hardened Runtime entitlements for the bundled
                          BEAM VM executable (beam.smp) only (BT-5194)
@@ -65,6 +78,12 @@ desktop/
                            the one thing `src/menu.rs`'s own `#[cfg(test)]`
                            unit tests can't do — see its doc comment
   ui/                  Frontend: plain HTML/CSS/JS, no build step
+    list.js            The list: grouping, search, keys, drawing. It knows
+                         neither Tauri nor the app's commands, so that another
+                         page can use it (BT-7347)
+    main.js            Feeds it from the commands and carries out what it asks,
+                         and tells what is being opened or failed
+    test/              `node --test`, part of `just test-desktop`
   e2e/                 BT-2989 E2E validation scripts (attach-cycle.sh +
                          eval-roundtrip.mjs) — see e2e/README.md for what
                          they cover and why, absent a working Tauri
@@ -81,8 +100,8 @@ macOS arm64 + x86_64, and Windows x86_64, bundling a freshly-built
 `dist-liveview` release (`just dist-liveview`) as a Tauri resource —
 `tauri.conf.json`'s `bundle.resources` maps repo-root `dist-liveview/` to
 `dist-liveview/` inside the app's resource dir, exactly where `launcher.rs`'s
-`BUNDLED_LAUNCHER_RELATIVE_PATH` expects it once no
-`BEAMTALK_ATTACH_LAUNCHER` override is set. `bin/server`/`bin\bt_attach.bat`
+`BUNDLED_RELEASE` expects it. The app uses it for the projects it fits and those
+with no better IDE (`ide.rs`). `bin/server`/`bin\bt_attach.bat`
 are never modified — the workflow runs the same `just dist-liveview` recipe a
 from-source dev uses (via a `[windows]`-tagged PowerShell variant of that
 Justfile recipe on Windows, since `bin/server`'s bash-script role there has no
@@ -99,7 +118,8 @@ Hardened Runtime allowances BEAM needs (`allow-jit` +
 `allow-unsigned-executable-memory` for BeamAsm's JIT, `disable-library-
 validation` for independently-signed NIFs) to `beam.smp` alone; every other
 nested binary and the top-level app are signed with the Hardened Runtime and
-no entitlements (BT-5194). See the workflow file's header
+no entitlements (BT-5194). Without the Apple secrets, `tauri.conf.json`'s
+`signingIdentity: "-"` gives the app an ad-hoc signature, which names nobody. See the workflow file's header
 comment for the full signing/notarization flow and the required secrets.
 Windows has no equivalent code-signing pass in this lane — the `.msi`/`.exe`
 Tauri produces are unsigned; that's a real gap (unsigned installers trigger
@@ -296,7 +316,7 @@ root/sudo access to install them). What that means concretely:
   route the window-mutating calls through `AppHandle::run_on_main_thread`
   instead.
 - **Fully verified**: the shell-agnostic decision logic
-  (`beamtalk-desktop-shell`'s `attach`/`empty_state` modules) — that crate has
+  (`beamtalk-desktop-shell`'s `attach` module) — that crate has
   no GUI dependency, is a normal workspace member, and its full test suite
   passes under `just test`.
 - **A second adversarial review pass found, and this crate's source now
@@ -314,10 +334,8 @@ root/sudo access to install them). What that means concretely:
   concurrent `quit` clears mid-attach can no longer produce a permanently
   stuck ghost `AttachManager` entry (`AttachManager::record_attached_if_claiming`);
   OS-level quit (`Cmd-Q`, `SIGTERM`, …) now runs the same detach-all cleanup
-  as the in-app Quit button via a `RunEvent::ExitRequested` handler in
-  `main.rs`; and the picker's free-text "create a workspace" field is
-  validated (`empty_state::validate_new_workspace_id`) before the typed
-  string ever reaches the CLI subprocess as a positional argument. None of
+  as the menu's Quit via a `RunEvent::ExitRequested` handler in
+  `main.rs`. None of
   this is a substitute for actually building and running the app — see
   "Before this ships" below — but it closes the gaps a real compiler and a
   real webview would otherwise have been the first to catch.
@@ -365,7 +383,7 @@ root/sudo access to install them). What that means concretely:
   handler, so closing it — now more directly reachable via the global ⇧⌘W
   binding — can leave the app running with no visible window) was
   pre-existing, not introduced by this change; filed as BT-3252 and fixed
-  there — see "Closing the picker" below.
+  there.
 
 **Before this ships**, someone with a real Linux/Windows desktop needs to
 repeat what's now done on macOS: install the Tauri prerequisites
@@ -381,8 +399,8 @@ status" above); Linux and Windows are the remaining gap.
 # Point the broker at a from-source dist-liveview build instead of the
 # resource-bundled one CI packages (BT-2987) — simplest for local iteration,
 # since it skips a full `cargo tauri build`. Debug builds (`cargo tauri dev`)
-# only: a release build ignores the override and runs the bundled launcher
-# (BT-5194):
+# only: a release build ignores the override (BT-5194). Without it the app finds
+# the build itself if your `beamtalk` comes from the same source tree:
 just dist-liveview   # from editors/liveview/, produces bin/server
 export BEAMTALK_ATTACH_LAUNCHER=/path/to/dist-liveview/bin/server
 
@@ -403,12 +421,22 @@ cd desktop
 cargo tauri dev
 ```
 
+## Asked to open a project
+
+`beamtalk-desktop --workspace <id>` opens that workspace, as a click in the list
+does; `beamtalk ide --app` starts the app so (BT-7348). If the app runs, the
+single-instance plugin hands the arguments over to it. The id is only noted
+(`projects::Wanted`): the list picks it up with its next `list_workspaces`, once.
+Without the argument, what is noted is the project that was opened last. If the
+person stopped that by hand (`Projects::is_stopped_by_hand`), the list only offers it,
+as its first row.
+
 ## Security note on capabilities
 
 Workspace windows (label `ws-<id>`) load the attached front's own
 `http://localhost:<port>/` LiveView page, which shows workspace- and
 user-authored content. That content must not reach this app's Tauri commands
-(`quit`, `attach`, `detach`, `create_workspace`, `get_launcher_logs`, …), and
+(`attach`, `stop`, `new_project`, `open_in_browser`, …), and
 three things make sure of it (BT-5194):
 
 - **An app manifest.** `build.rs` declares every command
@@ -432,53 +460,44 @@ or from a local one; the picker may not from a remote page. Detach/quit/
 window-title updates for workspace windows are all driven from the Rust side,
 never from JS running inside them.
 
-## Closing the picker (BT-3252)
+## The list's window, and what ends the app (BT-7349)
 
-Unlike each per-workspace window — which `commands::attach_and_open_window`
-gives its own `on_window_event`/`CloseRequested` handler, wired to
-`detach_internal` — the picker (`tauri.conf.json`'s static `"picker"` window)
-had no such handler at all before BT-3252. Since the picker is the app's only
-always-present window, and there is no tray icon, dock-click handler, or
-other affordance to bring it back once gone, closing it (the traffic-light
-button, or — since BT-3244 — the app-wide "Close Window" menu item/⇧⌘W, which
-targets whichever window has OS focus) just destroyed the window with no
-app-level follow-up: if any workspace window was still attached, the app kept
-running with no visible window and no way back in short of killing the
-process from a terminal.
+`list_window.rs`; the reasons are in ADR 0097's amendment of 2026-12-29. There is
+one window for the list, `picker`, and it is never closed, only hidden:
 
-**Decision: closing the picker is treated as equivalent to quitting the whole
-app.** `main.rs`'s `.setup()` registers a `CloseRequested` handler on the
-picker window that calls `commands::quit_app` — the exact same
-detach-every-tracked-workspace-then-exit path the in-app "Quit" button
-(`commands::quit`) and the OS-level-quit `RunEvent::ExitRequested` handler
-already used, not a separate/duplicated implementation. Considered and
-rejected:
+- **Alone**, a window like others. The app starts with it: it tells what is being
+  opened, that it failed and why, or that there is no project.
+- **Over** a project's window, without a frame, below the project's name. It goes
+  when that window gets the focus.
 
-- **Recreate/show the picker on the next single-instance relaunch even with
-  no window open.** Would keep the app alive with literally nothing visible
-  and no menu-bar/dock affordance most users would think to use to bring it
-  back — worse discoverability than just quitting, for no real benefit over
-  option (b) below.
-- **Hide instead of destroy (macOS "no visible window, dock icon still
-  works" pattern), revealed again via a dock-click handler.** The most
-  "native-feeling" option, but needs new dock-click-handler and/or tray-icon
-  infrastructure this app has none of today, and would leave every attached
-  workspace's front process running invisibly forever if the user's actual
-  intent in closing the picker was to quit — a real footgun for a feature
-  this app doesn't otherwise need.
+The page in a project's window asks for it with the link `beamtalk-app:projects`
+(`links::is_to_the_list`). It is compared as a whole, carries nothing and answers
+nothing, and counts only from the window that has the focus. `workspace_window.js`
+marks each page with `data-app` on its root, so that the IDE can show the link only
+in the app.
 
-Quitting is simplest, most predictable (no hidden windows, no surprising
-still-running state), needs no new UI affordance, and matches what most
-users intuitively expect from closing what looks like the app's main window.
-Reopening the picker is always just relaunching the app from the Dock/
-Finder/CLI, same as day one.
+After a window was closed or something was done with a project,
+`list_window::settle` sees to it that the app doesn't run without a window that a
+person can get at: on macOS it stays in the Dock, elsewhere it ends, or the list
+comes back. It ends through `commands::quit_app`, as with the menu's Quit: no
+`bt_attach` process stays, and no workspace is stopped.
 
-Tested via `commands::quit_cleanup` (the detach-all-and-flush portion of
-`quit_app`, split out from the final `AppHandle::exit` call it can't reach
-under a live event loop): `cargo test -p beamtalk-desktop` (well,
-`cd desktop/src-tauri && cargo test`, since this crate is deliberately not a
-workspace member — see `Cargo.toml`'s header comment) exercises it against
-`tauri::test::mock_app()`. The picker's actual `on_window_event` wiring
-itself is not (and, given `MockRuntime`'s `on_window_event` is a
-never-stores-the-callback stub, cannot be) exercised this way — the same
-pre-existing gap `attach_and_open_window`'s own per-workspace handler has.
+## The sign while an agent waits (BT-7346)
+
+`waits.rs`; the reasons are in ADR 0097's second amendment of 2026-12-29. The page in a
+project's window begins its title with `● Waiting for you · ` while it is in the background
+and its agent waits for an answer. The app reads that and shows a sign, as the page may not
+ask it for anything.
+
+What the tests cover is the title and the count of windows. **Not proven: what the systems
+show.** On a Mac, with an agent switched on in a project:
+
+1. Open two projects. In one, ask the agent for a change, and go to another app before it asks.
+2. The Dock's icon of Beamtalk gets a red *1*. There is no sound, and macOS asks for no
+   permission.
+3. Do the same in the other project: *2*.
+4. Click into one of the windows: *1*, although the question is still open. Go away again: *2*.
+5. Answer both: the number is gone. Close or reload a window that waits: it doesn't count any more.
+
+On Windows and Linux the window's button on the taskbar flashes or changes its colour in
+place of the number, until the window gets the focus.

@@ -60,6 +60,7 @@ to avoid temp files on disk.
     find_all_sends_in_source/1,
     find_names_in_source/2,
     statement_texts/2,
+    input_finished/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -88,6 +89,7 @@ to avoid temp files on disk.
     project_alias_declarations/1,
     check_min_beamtalk/1,
     dependency_state/1,
+    unaffected_files/2,
     batch_interfaces/2
 ]).
 
@@ -115,6 +117,7 @@ to avoid temp files on disk.
     {find_all_sends_in_source, 2},
     {find_names_in_source, 2},
     {statement_texts, 2},
+    {input_finished, 2},
     {find_field_readers_in_source, 3},
     {find_field_writers_in_source, 3},
     {find_ffi_sites_in_source, 5},
@@ -137,6 +140,7 @@ to avoid temp files on disk.
     {project_alias_declarations, 2},
     {check_min_beamtalk, 2},
     {dependency_state, 2},
+    {unaffected_files, 3},
     {batch_interfaces, 3},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
@@ -558,6 +562,14 @@ statement_texts(Source, TimeoutMs) ->
     safe_call({port_call, statement_texts, [Source]}, TimeoutMs, ?DIAG_DOWN, ?DIAG_TIMEOUT).
 
 -doc """
+Whether a text typed to be run needs no further line
+(`beamtalk_compiler_port:input_finished/2`), waiting at most `TimeoutMs`.
+""".
+-spec input_finished(binary(), pos_integer()) -> {ok, boolean()} | {error, [map()]}.
+input_finished(Source, TimeoutMs) ->
+    safe_call({port_call, input_finished, [Source]}, TimeoutMs, ?DIAG_DOWN, ?DIAG_TIMEOUT).
+
+-doc """
 Find every `announce:' emission in a single method's source.
 
 Backs `SystemNavigation announcementsSentBy:' — parses the method source and
@@ -882,6 +894,20 @@ Whether the compiled dependencies of the project at `ProjectRoot` are current
 dependency_state(ProjectRoot) ->
     safe_call(
         {port_call, dependency_state, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The files of a project that a change of its dependencies cannot have reached (BT-7365) — see
+`beamtalk_compiler_port:unaffected_files/3'.
+""".
+-spec unaffected_files(binary(), beamtalk_compiler:unaffected_request()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+unaffected_files(BuildDir, Request) ->
+    safe_call(
+        {port_call, unaffected_files, [BuildDir, Request]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

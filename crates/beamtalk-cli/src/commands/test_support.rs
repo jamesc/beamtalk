@@ -25,7 +25,8 @@
 use beamtalk_cli::env::BeamtalkPaths;
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use camino::Utf8PathBuf;
 
@@ -367,10 +368,23 @@ pub(crate) fn spawn_auth_ok_server(
 /// `is_node_running` check) before the real handshake attempt must not
 /// starve that second connection of an `accept()`.
 pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
+    spawn_counting_auth_error_server(message).0
+}
+
+/// What a node of another version says to a client.
+pub(crate) const OTHER_VERSION: &str = "Version mismatch: client is beamtalk 1 protocol 2, this \
+     workspace node is beamtalk 0.0.0-stale protocol 2. Stop this node with `beamtalk workspace \
+     stop a`, then install the same beamtalk release for both and restart the workspace.";
+
+/// [`spawn_auth_error_server`], with the number of clients it has refused.
+pub(crate) fn spawn_counting_auth_error_server(message: &'static str) -> (u16, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake server");
     let port = listener.local_addr().expect("local_addr").port();
+    let refused = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&refused);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let count = Arc::clone(&count);
             std::thread::spawn(move || {
                 if let Ok(mut ws) = tungstenite::accept(stream) {
                     let _ = ws.send(Message::Text(
@@ -378,7 +392,9 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
                             .to_string()
                             .into(),
                     ));
-                    let _ = read_auth_frame(&mut ws);
+                    if read_auth_frame(&mut ws).is_some() {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"type": "auth_error", "message": message})
                             .to_string()
@@ -388,7 +404,7 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
             });
         }
     });
-    port
+    (port, refused)
 }
 
 /// A miette report's `Debug` rendering with every run of whitespace collapsed

@@ -42,7 +42,8 @@ always_available_ops() ->
         <<"git-diff">>,
         <<"git-log">>,
         <<"children">>,
-        <<"process-info">>
+        <<"process-info">>,
+        <<"command">>
     ].
 
 %% Rows 2-4: operations that compile source.
@@ -55,6 +56,7 @@ compiler_ops() ->
         <<"show-codegen">>,
         <<"diagnostics">>,
         <<"statements">>,
+        <<"input-finished">>,
         <<"save-method">>,
         <<"save-class">>,
         <<"reload-file">>,

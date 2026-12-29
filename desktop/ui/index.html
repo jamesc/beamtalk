@@ -6,58 +6,51 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header>
-      <h1>Beamtalk</h1>
-      <div class="header-actions">
-        <button id="logs-button" title="Show launcher logs">Logs</button>
-        <button id="quit-button" title="Quit">Quit</button>
-      </div>
-    </header>
-
-    <section id="log-panel" hidden>
-      <div class="log-panel-head">
-        <span>Launcher logs</span>
-        <button id="log-panel-close-button" title="Close">Close</button>
-      </div>
-      <pre id="log-output"></pre>
-    </section>
-
-    <main id="app">
-      <p id="status" class="status">Loading workspaces…</p>
-
-      <p id="missing" class="workspace-note" hidden></p>
-
-      <section id="empty-state" hidden>
-        <p id="empty-state-message"></p>
-        <div id="empty-state-cli-found" hidden>
-          <input id="new-workspace-name" type="text" placeholder="workspace name" />
-          <button id="create-workspace-button">Create workspace</button>
-        </div>
-        <div id="empty-state-cli-missing" hidden>
-          <p>
-            Without it the app can't create a workspace. If it is installed
-            elsewhere, <code>BEAMTALK_CLI_PATH</code> can name it.
-          </p>
-        </div>
-      </section>
-
-      <div id="workspace-filters" class="workspace-filters" hidden>
-        <button class="filter-button" data-filter="all">All</button>
-        <button class="filter-button" data-filter="running">Running</button>
-        <button class="filter-button" data-filter="stopped">Stopped</button>
-      </div>
-
-      <p id="workspace-filter-empty" class="status" hidden>
-        <span id="workspace-filter-empty-message">No workspaces match this filter.</span>
-        <button id="workspace-filter-empty-show-all" class="filter-empty-show-all" hidden>
-          Show all
-        </button>
-      </p>
-
-      <ul id="workspace-list" hidden></ul>
+    <div class="bar">
+      <button class="now" id="now" type="button" aria-expanded="false" aria-controls="panel"></button>
+    </div>
+    <main id="message">
+      <p class="bad" data-says></p>
+      <h1 id="message-title"></h1>
+      <p id="message-text"></p>
+      <div class="acts" id="message-acts"></div>
+      <p class="mute" id="message-hint"></p>
+      <p class="mute" data-missing></p>
     </main>
-
+    <section id="panel" aria-label="Projects">
+      <header>
+        <input
+          class="field"
+          id="find"
+          type="text"
+          placeholder="Go to a project"
+          aria-label="Go to a project"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </header>
+      <div class="scroll">
+        <p class="note bad" data-says role="alert"></p>
+        <p class="note mute" data-missing></p>
+        <ul class="rows" id="rows"></ul>
+      </div>
+      <footer>
+        <button class="link" data-does="folder" type="button">
+          Open a folder… <kbd id="folder-key"></kbd>
+        </button>
+        <button class="link" data-does="new" type="button">New project…</button>
+      </footer>
+    </section>
+    <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+      <h1 id="ask-title"></h1>
+      <p id="ask-text"></p>
+      <form class="acts" method="dialog">
+        <button class="btn" id="ask-no" type="submit">Cancel</button>
+        <button class="btn" type="submit" value="yes">Stop anyway</button>
+      </form>
+    </dialog>
     <script src="tauri-bridge.js"></script>
-    <script src="main.js"></script>
+    <script type="module" src="main.js"></script>
   </body>
 </html>

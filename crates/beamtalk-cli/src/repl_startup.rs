@@ -26,7 +26,8 @@ use crate::path_util::to_forward_slash;
 
 pub use beamtalk_core::ffi_type_specs::{
     BeamPaths, KERNEL_LOGGER_STDERR, RuntimeLayout, beam_paths, beam_paths_for_layout,
-    find_runtime_dir, find_runtime_dir_with_layout, has_beam_files,
+    dist_checkout, find_runtime_dir, find_runtime_dir_with_layout, has_beam_files,
+    installed_runtime_of,
 };
 
 /// Where a distributed `erl` the CLI starts for a project is spawned, and

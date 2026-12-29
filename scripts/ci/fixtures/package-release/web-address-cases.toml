@@ -1,0 +1,45 @@
+# Which `[package] repository` and `documentation` addresses a release takes.
+# `validate_web_address` (crates/beamtalk-package/src/manifest/web_address.rs)
+# and scripts/ci/package_release.py both run these cases.
+
+accepted = [
+  "https://github.com/jamesc/beamtalk-http",
+  "https://example.test",
+  "https://example.test:8443/a/b?c=d&e=%20#f",
+  "https://example.test/~someone/@scope/x",
+  "https://example.test?at=@x",
+]
+
+# Every address with `s3cret` in it also checks that the message doesn't
+# repeat the address.
+[refused]
+"does not start with https://" = [
+  "",
+  "http://github.com/jamesc/x",
+  "HTTPS://github.com/jamesc/x",
+  "javascript:alert(1)",
+  "git@github.com:jamesc/x.git",
+]
+"no valid host name" = [
+  "https://",
+  "https:///x",
+  "https://-x.test/",
+  "https://a..test/",
+  "https://a_b.test/",
+  "https://x.test:/",
+  "https://x.test:0/",
+  "https://x.test:+443/",
+  "https://x.test:65536/",
+  "https://x.test:http/",
+]
+"a character that a URL cannot have" = [
+  "https://x.test/a b",
+  "https://x.test/\"onclick",
+  "https://x.test\\@y.test/",
+  "https://x.test/ü",
+  "https://x.test/\n",
+]
+"a user name or password" = [
+  "https://me:s3cret@x.test/",
+  "https://s3cret@x.test/",
+]

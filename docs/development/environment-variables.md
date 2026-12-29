@@ -2,7 +2,7 @@
 
 Every environment variable the code reads, with what it does. `scripts/ci/check_env_docs.py` (run by `just lint-env-docs`, part of `just lint`) fails when code reads a name that is not a row in a table below, and when a row names a variable nothing reads.
 
-The check scans `*.rs`, `*.erl`, `*.hrl`, `*.ex`, `*.exs` and `*.escript` for `env::var`, `env!`, `option_env!`, `os:getenv`, `System.get_env`, the helper wrappers `require_env`/`env_or*`/`env_flag*`/`read_env*`, and `*ENV*`/`*VAR*` constants. In `*.sh`/`*.bash` it finds `$NAME` / `${NAME}` only when the name starts with `BEAMTALK_`, `BT_`, `E2E_`, `VS_BENCH_` or `VD_BENCH_`. Cargo's own build-script variables (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_VERSION`, `CARGO_CFG_*`) are exempt.
+The check scans `*.rs`, `*.erl`, `*.hrl`, `*.ex`, `*.exs` and `*.escript` for `env::var`, `env!`, `option_env!`, `os:getenv`, `System.get_env`, the helper wrappers `require_env`/`env_or*`/`env_flag*`/`read_env*`, and `*ENV*`/`*VAR*` constants. In `*.sh`/`*.bash` it finds `$NAME` / `${NAME}` only when the name starts with `BEAMTALK_`, `BT_`, `E2E_`, `VS_BENCH_` or `VD_BENCH_`. Cargo's own build-script variables (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, `CARGO_CFG_*`) are exempt.
 
 **What the check cannot see:** un-prefixed shell knobs (for example `SKIP_ERLANG`, `SKIP_NODE`, `SKIP_NET`, `MISE_*` and `SKILLS_INIT_*` in `scripts/setup-cloud.sh` and `scripts/cloud-doctor.sh`, `PREFIX` in `scripts/install.sh`), because a shell variable without a project prefix cannot be told from a script-local one; names built at run time; and wrappers with other names. Read the header comment of each script for those.
 
@@ -21,8 +21,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
-| `BEAMTALK_IDE_DIR` | Folder of a built IDE that `beamtalk ide` starts; the `--ide-dir` flag takes priority (`crates/beamtalk-cli/src/commands/ide.rs`). |
-| `BEAMTALK_NO_BUILD_LOCK` | Set to a non-empty value other than `0` to skip the project build lock (`_build/.build.lock`), for filesystems without advisory-lock support; concurrent beamtalk processes in one project are then not serialised (`crates/beamtalk-cli/src/commands/dir_lock.rs`). |
+| `BEAMTALK_IDE_DIR` | Folder of a built IDE that `beamtalk ide` starts; the `--ide-dir` flag takes priority (`crates/beamtalk-cli/src/commands/ide.rs`). The desktop app doesn't read it for its windows. |
+| `BEAMTALK_NO_BUILD_LOCK` | Set to a non-empty value other than `0` to skip the project build lock (`_build/.build.lock`), for filesystems without advisory-lock support; concurrent beamtalk processes in one project are then not serialised (`crates/beamtalk-process/src/file_lock.rs`). |
 | `BEAMTALK_NODE_NAME` | Node name for the REPL; the `--node` flag takes priority. |
 | `BEAMTALK_PROPERTY_SEED` | Base seed of the property tests, `N` or `random` (`random` draws one and prints it first). Read once through `Env` by `beamtalk test`; the `--property-seed` flag takes priority (ADR 0163, `crates/beamtalk-cli/src/commands/test/property.rs`). |
 | `BEAMTALK_PROPERTY_CASES` | Case count that overrides every property's own, for a soak; the `--property-cases` flag takes priority. |
@@ -76,7 +76,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_CORE_SNAPSHOT_ONLY` | Opt-in for snapshot-only output (`crates/beamtalk-cli/src/commands/util.rs`). |
 | `BEAMTALK_THREADING_MODE_CENSUS` | Path of a file the compiler appends a `THREADMODE` line to for each `Threaded`/`ConditionalLoop` node (with its method kind: actor method, actor closure, class method, value type, REPL) every time `verify_threaded_ir` checks it (a re-wrapped node appears more than once; `scripts/ci/threading-mode-histogram.py` dedups) (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/census.rs`). Unset: nothing is written. Read by `just verify-threaded-ir`'s histogram (BT-5947). |
 | `BEAMTALK_CLI_PATH` | Desktop broker: path of the `beamtalk` CLI. Honoured in release builds and trusted as-is, like `PATH`, which the broker also searches: both come from the user's own environment. The LiveView front looks for `beamtalk-exec` and `beamtalk-mcp` beside it, too, when the agent is first used (`BtAttach.Agent.Installation`). `beamtalk ide` sets it to itself for the IDE it starts, unless it is set already. |
-| `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it and runs the bundled launcher (BT-5194). |
+| `BEAMTALK_ATTACH_LAUNCHER` | Desktop shell: path of a locally built `bt_attach` launcher. Debug builds only; a release build ignores it (BT-5194) and finds its IDE where `beamtalk ide` does, else uses the bundled one (BT-7348). |
 | `BEAMTALK_BUILD_CHANNEL` | Distribution channel (`edge`, `nightly`) of a CI build; set by `edge.yml` and `nightly.yml`. |
 | `BEAMTALK_BUILD_COMMIT` | Commit being built when there is no `.git` directory; otherwise `git rev-parse` is used. |
 | `BEAMTALK_BUILD_ID` | Compile-time (`env!`) build identity of the compiler port; set by a build script. |

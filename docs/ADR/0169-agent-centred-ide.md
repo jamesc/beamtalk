@@ -1,7 +1,7 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
@@ -50,6 +50,8 @@ Meanwhile more code is written by asking an agent. Most agents work on text file
 
 ### 1. One screen, with the conversation beside the system
 
+*The place of the conversation, and the input, are as [Amendment 2](#amendment-2-one-stream-and-one-box-2026-12-28-bt-7359) says.*
+
 The new IDE has a conversation on the left and the running system on the right, in three views: **Code**, **Objects** and **Changes**. The conversation can be hidden. There is no separate "classic IDE" to maintain: hiding the conversation *is* the IDE without an agent.
 
 - **One input, two buttons.** *Ask* sends the text to the agent; *Print it* evaluates it as Beamtalk. The IDE never guesses which was meant. *Print it* is absent where nothing can be evaluated.
@@ -85,16 +87,17 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 - **Why this and not ACP.** The package already does what the front would have to write in Elixir: the clean environment, the session's settings, telling a missing program, a missing sign-in and a failed turn apart, and keeping secrets out of logs. The Elixir ACP client the trial used drops the field that carries the tool list ([evidence](0169-agent-trial-evidence.md), Summary). The price is under Consequences.
 - **How it is started.** Directly, not through a shell, by `beamtalk-exec`: `spawn_clean` gives the child only the environment it is handed, and its watchdog kills the whole process group if the front dies. The agent must not inherit the front's environment, which holds `SECRET_KEY_BASE`, the workspace cookie and the OIDC client secret. It is handed `HOME`, `PATH` and `USER`, and the few names a program needs for language and temporary files. An app opened from the Finder has a short `PATH`, so the front looks for programs where the desktop app already looks for `beamtalk`, and a message about a missing `claude` says where it looked. On macOS it reports that it is signed out without `USER` ([evidence](0169-agent-trial-evidence.md) §7). A child that starts its own session escapes the watchdog, and a shell command in the background does exactly that (§6 there). This agent has no shell, so the case does not arise; an agent that keeps its shell would need more.
 - **Which command it runs is operator configuration**, never something a browser can send. On a shared front it would be code execution as the server's account.
-- **Its own tools are `Read`, `Grep` and `Glob`**, and the rest comes from `beamtalk-mcp`. It has no shell, file or network tool of its own. That is not the same as not being able to: `evaluate` runs any Beamtalk code, and through it any command, as the person (Decision 3, "consent, not a wall"). The settings below keep out accidents, and tools that arrive with somebody's configuration or a new version. They do not hold back an agent that has been misled.
+- **Its own tools are `Read`, `Grep` and `Glob`,** the four that keep its to-do list (`TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`; added on 2026-12-28, BT-7342), and the rest comes from `beamtalk-mcp`. It has no shell, file or network tool of its own. That is not the same as not being able to: `evaluate` runs any Beamtalk code, and through it any command, as the person (Decision 3, "consent, not a wall"). The settings below keep out accidents, and tools that arrive with somebody's configuration or a new version. They do not hold back an agent that has been misled.
 
   | Setting | Without it |
   |---|---|
-  | `--tools=Read,Grep,Glob` | `--allowedTools` only names what needs no permission: `Bash`, `Write`, `EnterWorktree` and some twenty others stay available (§8 there) |
+  | `--tools=Read,Grep,Glob` and the four for the to-do list | `--allowedTools` only names what needs no permission: `Bash`, `Write`, `EnterWorktree` and some twenty others stay available (§8 there) |
   | Deny rules for files that hold keys (`--disallowedTools`, BT-7344) | Reading in the project needs no question, so the front never hears of it, and a `.env` there would go to the model's provider. The rules go by name, Claude Code enforces them, and evaluated code is not bound by them |
   | No settings files (`settingSources` empty) | Hooks of the project and the person run, whatever tools are allowed (§1). An agent that may change code can write them for its next session |
   | Only our MCP servers (`strictMcpConfig`), and those the person names (Amendment 1) | The project's `.mcp.json`, which `beamtalk new` writes, adds a second `beamtalk-mcp` with every access class (§4), and the person's account adds its connectors, some of which send mail (§7) |
-  | Permission mode `default`, nothing approved in advance, and the front answers every question (Decision 3) | In `dontAsk` nobody could be asked. In both modes the front refuses the agent's own tools whatever they ask for: reading in the project needs no question, so a question means a file outside it, the workspace's cookie included. That was tried in `dontAsk` for `Read` and `Grep` (§8), and in `default`, with the finished panel and a real account, for one `Read` (§12). `Glob` was not tried |
+  | Permission mode `default`, nothing approved in advance, and the front answers every question (Decision 3) | In `dontAsk` nobody could be asked. In both modes the front refuses `Read`, `Grep` and `Glob` whatever they ask for: reading in the project needs no question, so a question means a file outside it, the workspace's cookie included. That was tried in `dontAsk` for `Read` and `Grep` (§8), and in `default`, with the finished panel and a real account, for one `Read` (§12). `Glob` was not tried |
   | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | Claude Code's memory of the project, written by other sessions, is read without a word about it |
+  | `CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000` (BT-7342) | Claude Code sums a long conversation up by itself, but doesn't report from which size on, so the panel could not say how full the agent's memory is. The number is what Claude Code uses anyway for a model that holds more, and a model that holds less keeps its own limit |
 
   **The front checks this and does not assume it.** `agents` 0.2.0 ignored a setting it did not know, and its defaults are an agent with every tool. That happened in a first try (§9). From 0.3.0 on it refuses one, and the front still reads back the settings before it starts the agent. Claude Code reports its tools, servers and permission mode only with the first turn. The front compares them with this list before it acts on anything else of that turn or answers any question, and ends the agent if they differ. That report says nothing about hooks. So the stand-in for `claude` in the tests also checks the exact command line. One exception remains: a policy that an administrator has set on the machine applies whatever the front asks for.
 
@@ -102,7 +105,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 - **Which workspace.** The front passes `beamtalk-mcp` the id of the workspace it is attached to, and `BEAMTALK_HOME` if that is set. Without the id, `beamtalk-mcp` goes by its directory, which can belong to another workspace. The front never passes `--start`.
 - **Its working directory** is the project directory.
 - **Its sign-in is its own.** The IDE never reads or stores the agent's credentials. If the program or the sign-in is missing, or the account's limit is used up, the panel says so in a sentence that names what to do.
-- **Lifetime.** Closing a browser tab does not stop it. Stopping the front does, and leaves no process behind on the machine (what goes on in the workspace is below); so does closing a desktop window, which ends that front (ADR 0097). The first version runs one conversation at a time, and the front keeps it in memory only. While a turn runs or a question waits, every page shows it, with a way there and a way to stop. Claude Code writes a transcript of its own under `~/.claude/projects`, as it does in a terminal, and the front leaves that alone.
+- **Lifetime.** Closing a browser tab does not stop it. Stopping the front does, and leaves no process behind on the machine (what goes on in the workspace is below); so does closing a desktop window, which ends that front (ADR 0097). One conversation runs at a time. The first version kept it in memory only; since BT-7342 it is written down as well (Decision 6). While a turn runs or a question waits, every page shows it, with a way there and a way to stop. Claude Code writes a transcript of its own under `~/.claude/projects`, as it does in a terminal, and the front leaves that alone.
 - **A turn has a longest time,** 30 minutes unless the front's configuration says otherwise. The time a question waits for the person does not count. When it is up, the turn is stopped as if the person had done it.
 - **Stopping a turn** ends the agent's process. The next question starts it again and resumes the same session. The process is kept between turns and ended after half an hour without one.
 - **What the agent was evaluating has to end with it, and today it does not.** An evaluation belongs to a session in the workspace, not to the connection that asked for it, and it goes on when that connection is lost ([evidence](0169-agent-trial-evidence.md) §8). After a stop, code that nobody can see or interrupt would go on changing the program. So a connection can ask, when it starts, that the evaluation it has asked for is interrupted when the connection ends. The front has `beamtalk-mcp` ask for that. It is done in the workspace and not in the front, because then it also holds when the front crashes or is killed. The evaluation of someone else who has joined the same session goes on. Any other MCP client keeps today's behaviour: its session waits for it to come back, for example after a lost SSH connection, with the evaluation still running. The panel is not merged before a test shows it for all three: a stop, an ordinary end of the front, and `kill -9`. An interrupt reaches the evaluation itself and no further. A block it has forked goes on, and so does a method that is already running in an actor, as when a person interrupts an evaluation of their own. Actors that the agent started stay, like any other change it made to the running system. The guide says so, and that restarting the workspace ends all of it.
@@ -124,11 +127,11 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 - **Autoflush stops while an entry made without `save` is waiting.** Today it is one setting for the workspace and flushes *every* pending entry whenever any edit lands, so a person's edit would write the agent's unsaved ones. Instead, autoflush writes nothing for as long as any such entry that could be written is still pending. A save that writes only part (a scoped flush, one that skips renames and removals, or a conflict) therefore does not start it again. Undoing does, because an undo retires the entries it reverses; today `revert:` leaves some of them pending. The Changes view says that autoflush has stopped and why. Writing only the edits that do not depend on a waiting one was considered and dropped: a rename rewrites files of unrelated classes, and any class may use a field, selector or class that is not on disk yet, so working out the dependencies would be guesswork with broken files as the price. Holding entries back also makes mixtures common that a flush refuses today: a rename with an ordinary edit of the same file, or a removed class with an earlier edit of it. Phase 2a designs how one save writes those. A save stays all or nothing in its checks (ADR 0082): it is not split into several flushes that could stop halfway. The same class renamed twice stays refused, as ADR 0114 decided; the save names the two renames, and the person undoes the later one, saves, and repeats it. Some entries are left out without a word today (`flushable: false`). The common one is a fix to a class that is not on disk yet: the save writes the class's first version and the fix is lost on restart (BT-6912). That is fixed. An entry that still cannot be written does not stop autoflush, but the save lists it with the reason. This holds back a hosted agent, whose connection never has `save`. An agent in another program connects with everything unless its owner sets the new option of `beamtalk-mcp`, so with autoflush on its edits are written as they are today. *Built (BT-7274):* a ChangeLog entry records that it was made without `save` (`without_save`), also when code evaluated on the connection made it in a forked block, a timer, an actor, a class method, an announcement's handler, a test run or a value's `printString`, and it still counts after a restart. An edit that a later one of the same method replaced does not count, since the save writes the later one; so a person who edits the agent's method starts autoflush again. Nothing is written at the moment the last such entry is saved or undone: the next edit starts autoflush. What the mark does not follow: a process that evaluated code starts with Erlang's own `spawn`, a message such code sends with Erlang's `!`, a child that a supervisor starts, and a block the agent left behind (a handler, a method) when somebody else sets it off. Their edits count as a person's. In a cluster, a node of a release before this one does not know the mark: work it does for an agent's code has neither the mark nor the author. A try of the same method does not end the wait, since a save still writes the edit before it. Changes lists every unsaved edit that a try hides, whoever made it, to save or undo; `Workspace changes` still leaves it out as shadowed.
 - **MCP tools that read or edit through `eval` move to structured operations** (`list_changes`, `dirty_methods`, `try_method`, the package and documentation tools, and others). *Built (BT-7274):* every read-only MCP tool sends operations with `read` access only, except `supervision_tree` with `scope: "system"`, which needs `change`. A test calls each of them, with one set of arguments, to keep it so. The one tool besides `evaluate` that still runs code is `remove_method` with `if_absent`, whose argument is code. Outside MCP, the language server's `beamtalk.precheckMethod` and `beamtalk.recheckImage` and the REPL's `:recheck image` still evaluate; those connections hold every class.
 
-**Two modes: Ask and Auto.** The owner decided this on 2026-12-27. A new conversation starts in Ask.
+**Two modes: Ask and Auto.** The owner decided this on 2026-12-27. A new conversation starts in Ask. On the screen, Ask is called *Confirm* since [Amendment 2](#amendment-2-one-stream-and-one-box-2026-12-28-bt-7359); this text keeps the old name.
 
 | | Ask | Auto |
 |---|---|---|
-| A tool that only reads | No question | No question |
+| A tool that only reads, and the agent's own to-do list | No question | No question |
 | Everything of class `change`: editing, evaluating, running tests, loading, undoing | A question first | No question |
 | A tool the front does not know | A question first | No question |
 | `save`, `admin` | Refused | Refused |
@@ -230,7 +233,8 @@ The first version is for one person per workspace. ADR 0091's shared use keeps w
 
 - **Hosting an agent is off by default**, and the operator turns it on in the front's configuration. The first version is for a front without OIDC that only its own machine can reach. With OIDC it stays off and cannot be turned on: any other Owner can run code as the same OS account and so could reach the agent's sign-in. An Observer never gets an agent.
 - **Later, on a server** *(provisional)*: the operator turns it on for a front with OIDC and names who may use it. That needs the token (Decision 3) and a way to sign the agent in from a browser. A front reachable from outside the machine must use OIDC, so a remote person has no hosted agent until then; `beamtalk-mcp --remote` (ADR 0165) serves those with SSH access.
-- **Conversations are kept on the front's host** *(after the first version, which keeps them in memory)*, in the front's own data directory with access for its OS account only, and outside the project so that they cannot be committed by accident. The person can delete one. The ChangeLog stores a turn's id and who asked, not the conversation. Another front on the same workspace shows the edits but not the conversation.
+- **Conversations are kept on the front's host** *(after the first version, which keeps them in memory)*, with access for its OS account only, and outside the project so that they cannot be committed by accident. The person can delete one. The ChangeLog stores a turn's id and who asked, not the conversation. *Built (BT-7342):* one file for each conversation, in `ide-conversations` in the workspace's own directory under the Beamtalk home, the latest 50. They go with the workspace. A file has what the panel showed and the id of Claude Code's session. **Why not only Claude Code's transcript:** its form is not documented and can change with any version, and it holds no refused steps or errors in the words of the panel. It stays what the agent remembers by, so nothing of that is copied, and going on with a conversation needs it. Claude Code deletes it after 30 days unless told otherwise; then the conversation can still be read, the next question is answered with a sentence that says so, and the one after it starts with an empty memory. Deleting a conversation in the panel leaves Claude Code's transcript alone, and the panel says so. A conversation that is opened again starts in Confirm, like a new one, and keeps the mark of Amendment 1. Only one is open at a time. A second front of the same account on the same workspace lists the same conversations. If both go on with the same one, it is two from then on, each in a file of its own. (Nothing locks a file, so if both write within the same few milliseconds, the turn of one can be missing.) Both can still have the same session of Claude Code, so the mark of Amendment 1 is also written down for the session, in a file that is only added to: a server that one of them uses counts for the other from its next call on, before or after they became two. That file stays when a conversation is deleted. It has the names of servers only.
+- **A person can send pictures with a question** (BT-7342): up to 5, each of 3.75 MB at most, which is 5 MB as it is sent, the least that a provider takes. The front reads the kind from the first bytes, whatever the file is called, so a key named `key.png` doesn't go, nor does a file with a name that is closed to the agent (`deny_read`). No side has more than 8000 pixels, as the provider refuses such a picture and then every later question of the conversation. They are in the front's memory until the question is sent, never in a file or a log of it, and a kept conversation has only their number. The agent gets no tool for this: it can't choose a file to send. It needs `agents` 0.4.0.
 
 ### 7. Code is shown well everywhere
 
@@ -276,9 +280,11 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
 | `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
 | `browse_classes`, `browse_protocols`, `browse_categories`, `browse_class_definition`, `browse_method_source`, `browse_native_source`, `symbols`, `subscribe_classes` | Yes: Code and *Go to anything* |
-| `browse_type_aliases`, `browse_alias_source` | Yes: below the classes, and a page for each |
-| `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: below the classes, and a page for each, with its callers |
+| `browse_type_aliases`, `browse_alias_source` | Yes: in the list, in the package they are from, and a page for each |
+| `packages` | Yes, and only there: the page of a package (BT-7367) |
+| `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: in the list, in the package they are from, and a page for each, with its callers |
 | `conforming_classes` | Yes: on the protocol's page |
+| `type_users` | Yes: on the page of a type alias, as the methods and fields whose types name it. Only the new screens have it (BT-7360) |
 | `required_methods` | Not called, not missing: the protocol's page lists them as its methods |
 | `senders`, `implementors`, `keyword_selector`, `hover`, `complete`, `diagnostics` | Yes: beside a method, and in every box that takes code |
 | `save`, `new_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method` | Yes: Code |
@@ -293,7 +299,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 |---|---|
 | Signing in and out, roles, what an Observer is refused | Yes, by the same code |
 | A session for each tab, taken up again after a reload; a lost workspace and *Reconnect* | Yes |
-| Class tree, filter by name, by origin and by category | Yes as a tree or A to Z, in groups by origin, with one filter over all. **Dropped:** the view by category |
+| Class tree, filter by name, by origin and by category | Yes: by package, and in it by folder, as a tree or from A to Z, with one filter over all. **Dropped:** the view by category |
 | Methods by protocol or by section, instance and class side | Yes: under the sections where the source has them, else under protocols, both sides on one page. **Dropped:** the switch between the two |
 | Badges for `sealed`, `abstract`, `typed`, `native`, the package, and methods that are not on disk | The definition says the first three, the title names the Erlang module and the package, and Changes lists what is not on disk. **Dropped:** the badges |
 | Methods that the compiler wrote; documentation of classes and methods | Yes |
@@ -303,7 +309,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | New class, rename and remove, with the checks of names and the questions before | Yes |
 | ⌘-click on names, senders and implementors, search over classes and selectors | Yes |
 | *Do it*, *Print it*, *Inspect it* on a selection | One way to run: each statement has its result below it, and a result that is an object leads to its page. **Dropped:** running a selection, and results inside the text |
-| The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel. **Dropped:** `:help`, `:bindings` and `:test`; the pages do this |
+| The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel, and in it `:help`, `:test`, `:sync`, `:bindings` and `:clear` *(amended 2026-12-29, BT-7358: the first version dropped the commands because the pages do this. The pages stay, but the owner uses the box like the terminal and wants the same words to work in it. The workspace says what a command means, for the terminal too. The commands that ask before they change something are not in the box yet)* |
 | Transcript, bindings, running actors, process tree | Yes: Inspector |
 | Inspector: following references and back, sending a message, stopping an actor, children of a supervisor, live values | Yes. **Dropped:** freezing it, and the flash of a value that changed |
 | Inspector windows that float, are dragged and stacked | **Dropped:** a second browser tab shows a second object |
@@ -499,12 +505,12 @@ Decision 2 gives the agent `beamtalk-mcp` and nothing else. So "look at BT-1234 
 - **Sign-in stays with Claude Code.** Its documentation says to sign in on the same machine before a run like ours (`claude mcp login <name>`), and that sign-ins are kept for each endpoint. So one from the terminal should hold here. *To be seen with a real account.*
 - **Connected or not.** At its start Claude Code gives each server's name and state. The panel shows *connected*, *not signed in* with that command, *still connecting* or *failed*. Only a failed `beamtalk` ends the agent; today any failed server does. Any server or tool that is neither ours nor of a named server still ends it.
 - **Keys.** A key can be in a definition's `headers` or in its address. The front sends neither to the page, the log or the workspace: the panel shows the scheme and host of the address, and a failure by its kind, not in the server's words. The file holds more than the servers, so an error in reading it is never shown with its content. `beamtalk-agents` writes the definitions to a private file, deletes it afterwards, and leaves them out of its status and crash reports. It removes values of `headers` from error texts, but not keys in an address, so the front does that. A test looks for a made-up key in all of these places, also after a forced crash. Evaluated code can still read all of it, from the person's file or from the front, as Decision 3 says of every secret of this account.
-- **Which tools only read** is not in the question that Claude Code asks the front, nor in what it says at the start. It lists each server's tools with that mark on request (`mcpServerStatus()` in its SDK). `beamtalk-agents` can't make that request yet. So there are two steps:
+- **Which tools only read** is not in the question that Claude Code asks the front, nor in what it says at the start. It lists each server's tools with that mark on request (`mcpServerStatus()` in its SDK). `beamtalk-agents` makes that request since 0.4.0. So there were two steps, both built:
   1. Without it, every tool of a named server asks, in Auto too. That needs no new version of `agents` and is stricter than decided, never looser.
-  2. With a new version of `agents`, a tool marked as reading runs freely in Auto. `agents` passes on names, states and marks only, as the answer also holds the definitions. A tool without a mark, or one that appears later, counts as writing.
+  2. With a new version of `agents`, a tool marked as reading runs freely in Auto. `agents` passes on names, states and marks only, as the answer also holds the definitions. A tool without a mark, or one that appears later, counts as writing. The front asks at the start of each turn, and again while a server is still connecting.
 - **A question about such a tool** shows the server, the tool and all of its input. *Allow for this turn* covers that one tool of that one server. **Switching to Auto answers only the open questions that Auto would not ask**; the others stay open. Today the switch answers all of them. The servers' calls are settled first; if that sets the mark of the next point, open questions for code and changes stay questions.
 - **When Auto starts to ask.** The conversation gets a mark when the front *allows* a call to a named server, not when the answer comes, so nothing can run in between. **Setting it also ends every *allow for this turn* given before, for whatever tool and in both modes,** and so does the first use of each further server: what was allowed was allowed without that server's texts. The person can allow it again, and the question then names the servers used so far. From then on, whatever needs a question in Ask needs one in Auto: evaluating, editing, loading, testing, undoing, and a tool that the front does not know. The workspace's reading tools stay free, and so do the server's own (rule 2). *Allow for this turn* counts for one turn, as in Ask.
-  - **For the conversation, not for the turn,** because the text stays in the agent's memory, also after Claude Code has summed it up. The mark stays when the program is ended and resumed, when the model changes, and when the server is taken off the list. Only a new conversation is without it. If older conversations can be reopened one day (BT-7342), the mark has to be kept with them; one whose mark is unknown counts as marked.
+  - **For the conversation, not for the turn,** because the text stays in the agent's memory, also after Claude Code has summed it up. The mark stays when the program is ended and resumed, when the model changes, and when the server is taken off the list. Only a new conversation is without it. A conversation that is kept has the mark in its file, written before the call is allowed, and has it again when it is opened (BT-7342). One whose mark is unknown counts as marked.
   - **The panel says why in one line,** once in a conversation, when the mark is set in Auto or Auto is chosen after it: "linear's texts can mislead, so Auto asks now." Each question names every server that was used. The usual sentence at Auto, that nobody asks first, would be wrong there and is left out.
 - **A change of the list or of a definition counts from the next question on.** Both are read before each question, and if they differ, the idle program ends and the conversation goes on in a new one, as with another model (BT-7341). What a server said before stays in the conversation.
 - **Only tools.** A server can also offer prompts, which a person calls by typing `/mcp__linear__…` or `/linear:…`; the text then comes in with no question to the front, so with no mark. In the same way `@linear:…` can bring in one of its resources. The front refuses a question that begins like the first two, or that has the third with the name of such a server in it, with a sentence. What Claude Code offers for a server's resources and skills is not in `--tools`, so the agent has none of it, and a server that asks the person something in the middle of a call is declined. A result of more than 50,000 characters goes to a file outside the project, which the agent then can't read; it has to ask for less.
@@ -563,6 +569,68 @@ The guide and the threat model say the same. The guide recommends GitHub's own r
 | 3 | Reading runs freely in Auto | S |
 
 A short check with a real account by the owner belongs to steps 1b and 3: does the sign-in hold, under which directory does Claude Code file a server that was added in a folder below the repository's root, and do Linear and GitHub mark their tools.
+
+## Amendment 2: One stream and one box (2026-12-28, BT-7359)
+
+**Status:** Accepted (2026-12-28). The owner chose the arrangement and the box from drawn screens, and decided what is under "What is decided".
+
+### Why
+
+As built, the panel had two sides, *Workspace* and *Agent*, each with a list and a box of its own. That was two histories of one piece of work: what the person tried stood on one side and what the agent said about it on the other, and neither showed which came first. The panel was also too narrow for a long answer. Decision 1 had asked for one input from the start.
+
+### What is decided
+
+1. **One stream.** What the person ran, what they asked, and what the agent said and did stand in one list, in the order in which it happened. Steps that follow each other are folded into one line. A long answer is folded when the next question is sent, unless the person has opened it; the newest one is always shown in full.
+2. **One box with a mode, *Run* or *Ask*.** The mode shows in the box itself, by its font, colour and placeholder, and in a small switch. One key changes it (⌘. or Ctrl+.). It stays until the person changes it, and a text that is already written moves along.
+3. **The box never guesses.** What Enter does is what the mode says. After an error, a text that reads like a question gets a link, *Ask the agent instead*; a question that reads like code gets *Run it instead*. The guess only shows the link.
+4. **What the person ran goes to the agent only on purpose:** with *Ask about this* at an entry. It then stands above the box, where it can be taken out before the message is sent. A result can hold a secret, so nothing goes along by itself. The same button is at a class, a method, an unsaved change and a selected text (BT-7346). Of the first three only the name goes along. Live objects need a name lent to the agent's session first, and are left for later.
+5. **The permission mode *Ask* is called *Confirm* on the screen,** beside *Auto*, because *Ask* now says what the box does. What the mode does is unchanged.
+6. **List, page, conversation.** Their order never changes. The line between the page and the conversation can be moved. Closing the page gives the conversation its room, and opening something brings the page back beside the list, as does the browser's Back. While no page is open, the list marks nothing as open.
+7. **Without an agent it is the Workspace** as before, with no sign of a mode.
+
+### Two sessions stay two
+
+A name the person has defined (`b := Bank spawn`) is not known to code that the agent evaluates, nor the other way round: each has a session of its own in the workspace. Sharing one was considered and rejected for now. A session runs one evaluation at a time, so the person could not run anything while the agent's code runs, and a stop of the agent would end the person's evaluation. The person's session is private on purpose (*Current state*).
+
+In one stream this is easier to miss than on two sides, so the stream says it: a step that ran code says, when it is opened, that this was in the agent's own session, and offers *Run it here*.
+
+### Consequences
+
+- What was tried and what was said about it are read together, and the box is in one place.
+- A long turn of the agent pushes the person's own results up. Folded steps and answers lessen that.
+- The runs belong to a browser tab and the conversation to the front (Decision 2). So two tabs show the same conversation between different runs.
+- *Clear the list* clears the runs and *New conversation* ends the conversation. They stay two actions, because the second one also makes the agent start without a memory.
+
+### Alternatives
+
+- **Two sides that change places with the page,** by one button. Rejected: the place where things open would depend on the arrangement.
+- **One coloured sign in the box in place of the switch.** It saves a line on a narrow screen. Rejected: one has to know that it can be clicked.
+- **Guess from the text what is meant.** Rejected, as in Decision 1: `Bank reset` can be both, and one of them changes the program.
+
+## Amendment 3: The project's `AGENTS.md` (2026-12-29, BT-7346)
+
+**Status:** Accepted (2026-12-28, with the issue). How it is sent was decided while building it.
+
+Decision 3 starts Claude Code without settings files, so it doesn't read the project's `CLAUDE.md` or `AGENTS.md`. In the terminal people rely on that file. The front now reads it and sends it.
+
+### What is decided
+
+1. **`AGENTS.md` in the project's folder, else `CLAUDE.md`,** with the files it names with `@`, as in Claude Code. One that can't be used is said and not replaced by the other. Limits: 40 KB in all as it is sent, 20 files, 100 names, 1.5 seconds, inside the project after all links, none that is closed to the agent.
+2. **With a question, as quoted lines, and not in the system prompt.** Claude Code writes the system prompt down once for a conversation and uses that again on every resume, whatever it is started with, until it sums the conversation up. This was tried with version 2.1.358 and a stand-in for the model. A changed file, or a switch to *Off*, would never have arrived. It is also the more careful place: it stays recognisable as the project's text, and not the person's or the front's.
+3. **Only when it is needed:** with the first question, after a change, and when the front can't be sure that the agent has it (a turn that failed or was stopped, an older conversation, after summing up). When it is switched off or gone, one line says that it no longer applies.
+4. **The person sees it.** A symbol in the box shows the text and switches it off, for this project. The front looks at the file when a page opens and when the person goes into the box. The question says that it went along.
+5. **It decides nothing.** Mode, tools, questions, the person's servers and `save` stay with the front, which never reads them from a text.
+
+### Consequences
+
+- The same finding holds for `@instructions` in `BtAttach.Agent.Claude`, and for its sentence about the person's servers: a conversation that began before one was named, or before an update of the IDE, keeps the old ones. The questions before a use of a server don't depend on that sentence.
+- The text takes room in the agent's memory, up to about 10,000 tokens, and again each time it is sent.
+- On by default means that a stranger's text reaches the model before the person has read it. Reading the project's files does that, too, and asks nobody either.
+
+### Alternatives
+
+- **Let Claude Code load it** (`--setting-sources=project`): brings the project's settings, hooks and servers with it, which Decision 3 keeps out.
+- **Off until switched on:** safer for a stranger's project, but the person would miss it in each of their own without knowing. The box shows that it is on instead.
 
 ## References
 

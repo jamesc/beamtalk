@@ -374,6 +374,31 @@ sync_returns_map_with_expected_keys_test() ->
         beamtalk_test_fs:rm_rf(TmpDir)
     end.
 
+%% BT-7358: a dependency that did not load is an error of the sync, as for `load-project`.
+sync_returns_dep_errors_test() ->
+    FileErr = #{<<"path">> => <<"src/a.bt">>, <<"message">> => <<"bad">>},
+    DepErr = #{<<"path">> => <<"dep_mod">>, <<"message">> => <<"failed">>},
+    Synced = #{
+        classes => [],
+        errors => [FileErr],
+        dep_errors => [DepErr],
+        warnings => [],
+        summary => <<"s">>,
+        changed_count => 0,
+        unchanged_count => 0,
+        deleted_count => 0,
+        dependencies => []
+    },
+    meck:new(beamtalk_workspace_project_sync, [passthrough]),
+    meck:expect(beamtalk_workspace_project_sync, sync_project, fun(".", _) -> {ok, Synced} end),
+    try
+        ?assertMatch(
+            #{errors := [FileErr, DepErr]}, beamtalk_workspace_interface_primitives:sync()
+        )
+    after
+        meck:unload(beamtalk_workspace_project_sync)
+    end.
+
 %%====================================================================
 %% value_type_name/1 coverage via load/1
 %%

@@ -351,6 +351,9 @@ defmodule BtAttach.IdeConfigTest do
       path = write!(tmp, ~s([agent]\nmcp = ["linear", "github"]\n))
       assert IdeConfig.agent_mcp(path) == ["linear", "github"]
       assert IdeConfig.agent_mcp(write!(tmp, "[agent]\n")) == nil
+      # A list over several lines, which this reader doesn't know.
+      assert {:error, "ide.toml parse error" <> _} =
+               IdeConfig.agent_mcp(write!(tmp, ~s([agent]\nmcp = [\n  "linear",\n]\n)))
     end
 
     test "the model and the effort", %{tmp: tmp} do

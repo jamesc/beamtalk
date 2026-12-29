@@ -11,7 +11,7 @@
 //!
 //! **DDD Context:** CLI
 
-mod source;
+mod app;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -22,9 +22,12 @@ use std::time::Duration;
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_core::ffi_type_specs::RuntimeLayout;
 use beamtalk_desktop_broker::browser::open_browser;
+use beamtalk_desktop_broker::cancel::Cancel;
 use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::ide_release::same_build;
+use beamtalk_desktop_broker::ide_source::{self, Archive, IDE_DIR_VAR, Ide};
+use beamtalk_desktop_broker::published;
 use beamtalk_desktop_broker::readiness::{
     self, FailureReason, ProbeOutcome, ProbeTimeouts, ReadinessState,
 };
@@ -37,12 +40,10 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use super::OutputFormat;
 use super::dir_lock::lock_file_announcing;
-use super::workspace::{self, cli::start_project_workspace};
+use super::workspace::cli::{resolve_target, start_project_workspace};
 use crate::diagnostic::with_help;
-use source::{Archive, Ide};
 
 const DEFAULT_PORT: u16 = 4000;
-const IDE_DIR_VAR: &str = "BEAMTALK_IDE_DIR";
 /// How long a started IDE may take until it reaches the workspace.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(200);
@@ -73,17 +74,15 @@ pub struct IdeArgs {
     #[arg(long, value_name = "DIR")]
     ide_dir: Option<PathBuf>,
 
-    /// Download the IDE for this version without asking, if there is none yet
+    /// Download the IDE for this version without asking, if there is none yet;
+    /// with `--app`, the app
     #[arg(long)]
     download: bool,
-}
 
-/// The workspace to open the IDE on.
-struct Target {
-    workspace_id: String,
-    project_root: PathBuf,
-    /// The name to start it by, if the person gave one.
-    name: Option<String>,
+    /// Open the project in the desktop app instead of the browser. On macOS this
+    /// also installs the app into `~/Applications`, and updates it
+    #[arg(long, conflicts_with_all = ["port", "no_browser", "ide_dir"])]
+    app: bool,
 }
 
 /// Run `beamtalk ide` until it is interrupted.
@@ -102,7 +101,24 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         ));
     }
     let target = resolve_target(paths, args.workspace.as_deref())?;
-    let running_dir = source::ide_home(paths)?.join("running");
+    let start_workspace = || {
+        start_project_workspace(
+            env,
+            paths,
+            &target.project_root,
+            target.name.as_deref(),
+            OutputFormat::Text,
+            None,
+        )
+    };
+    if args.app {
+        // Before the workspace: without the app nothing gets started.
+        let app = app::ready(env, paths, beamtalk_version(), args.download)?;
+        start_workspace()?;
+        outln!("{}", app::open(&app, &target.workspace_id)?);
+        return Ok(());
+    }
+    let running_dir = ide_source::ide_home(paths.root()?).join("running");
     std::fs::create_dir_all(&running_dir).into_diagnostic()?;
     // Held until this IDE answers, so that two calls at once start one IDE.
     let starting = lock_file_announcing(
@@ -115,16 +131,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         tracing::warn!(error = %e, "could not clean up after an earlier `beamtalk ide`");
     }
 
-    let start_workspace = || {
-        start_project_workspace(
-            env,
-            paths,
-            &target.project_root,
-            target.name.as_deref(),
-            OutputFormat::Text,
-            None,
-        )
-    };
     if let Some(front) = running_ide(&running_dir, &target.workspace_id)? {
         // The workspace may have been stopped since; the IDE connects again.
         start_workspace()?;
@@ -146,17 +152,23 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
     // From here on an interrupt must stop the IDE first.
     let interrupted = interrupt_flag();
     let port = args.port.unwrap_or(DEFAULT_PORT);
-    let mut front = start_ide(
+    let front = start_ide(
         paths,
         &running_dir,
         &target.workspace_id,
         &ide,
         port,
         installation(env),
+        &interrupted,
     )?;
-    let ready = front.wait_until_ready(paths, &interrupted)?;
+    let ready = match front {
+        Some(mut front) => front
+            .wait_until_ready(paths, &interrupted)?
+            .then_some(front),
+        None => None,
+    };
     drop(starting);
-    if ready {
+    if let Some(mut front) = ready {
         if port != 0 && front.port != port {
             outln!(
                 "Port {port} is taken, so the IDE is on port {}.",
@@ -171,7 +183,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         }
         front.watch(paths, &interrupted)?;
     }
-    drop(front);
     outln!(
         "\nThe IDE has stopped. The workspace goes on; `beamtalk workspace stop {}` stops it.",
         target.workspace_id
@@ -179,39 +190,20 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
     Ok(())
 }
 
-fn resolve_target(paths: &BeamtalkPaths, name: Option<&str>) -> Result<Target> {
-    let Some(name) = name else {
-        let project_root = super::repl::startup_project_root()?;
-        return Ok(Target {
-            workspace_id: beamtalk_workspace::generate_workspace_id(&project_root)?,
-            project_root,
-            name: None,
-        });
-    };
-    let workspace_id = workspace::lifecycle::resolve_workspace_id(name)?;
-    if !workspace::workspace_exists(paths, &workspace_id)? {
-        return Err(with_help(
-            miette!("there is no workspace '{workspace_id}'"),
-            "`beamtalk workspace list` shows the workspaces; without `--workspace`, \
-             `beamtalk ide` uses the one of the current project",
-        ));
-    }
-    Ok(Target {
-        project_root: workspace::get_workspace_metadata(paths, &workspace_id)?.project_path,
-        name: Some(workspace_id.clone()),
-        workspace_id,
-    })
-}
-
 /// The IDE to start, downloaded first if there is none and the person agrees.
 fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<Ide> {
     let version = beamtalk_version();
     let source_tree = source_tree();
     let named = args.ide_dir.clone().or_else(|| path_from(env, IDE_DIR_VAR));
-    if let Some(ide) = source::find(paths, named.as_deref(), source_tree.as_deref(), version)? {
+    if let Some(ide) = ide_source::find(
+        paths.root()?,
+        named.as_deref(),
+        source_tree.as_deref(),
+        version,
+    )? {
         return Ok(ide);
     }
-    let archive = Archive::published_for(version, &source::platform(), source_tree.as_deref())?;
+    let archive = Archive::published_for(version, &published::platform(), source_tree.as_deref())?;
     if !args.download {
         let url = archive.url();
         if !is_interactive() {
@@ -220,15 +212,14 @@ fn find_or_download(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<
                 format!("`beamtalk ide --download` downloads it from {url} and starts it"),
             ));
         }
-        if !super::repl::confirm(&format!(
-            "The IDE for Beamtalk {version} isn't on this computer yet. Download it (up to 40 MB, \
-             once) from {url}?"
-        )) {
+        if !super::repl::confirm(&archive.question(version)) {
             miette::bail!("the IDE was not downloaded, and nothing was started");
         }
     }
     outln!("Downloading the IDE...");
-    archive.install(env, paths, version, source::fetch)
+    archive.install(env, paths.root()?, version, published::fetch, || {
+        errln!("Waiting for another program that downloads the IDE...");
+    })
 }
 
 /// The path in the variable `name`; an empty one counts as unset.
@@ -251,6 +242,14 @@ fn installation(env: &Env) -> Option<PathBuf> {
 
 /// The source tree this command runs from, if it does.
 fn source_tree() -> Option<PathBuf> {
+    // The copy in a checkout's `dist/` has a runtime of its own.
+    if let Some(checkout) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(beamtalk_cli::repl_startup::dist_checkout)
+    {
+        return Some(checkout);
+    }
     let runtime = beamtalk_cli::repl_startup::discover_beam_paths().ok()?;
     (runtime.layout == RuntimeLayout::Dev)
         .then(|| std::path::absolute(runtime.runtime_dir.parent()?).ok())
@@ -441,7 +440,8 @@ fn failure(paths: &BeamtalkPaths, workspace_id: &str, what: &str) -> miette::Rep
     }
 }
 
-/// Start `ide` on `wanted_port`, or on a free one if that is taken.
+/// Start `ide` on `wanted_port`, or on a free one if that is taken. `None` if
+/// `interrupted` before it says which one it has.
 fn start_ide(
     paths: &BeamtalkPaths,
     running_dir: &Path,
@@ -449,9 +449,11 @@ fn start_ide(
     ide: &Ide,
     wanted_port: u16,
     installation: Option<PathBuf>,
-) -> Result<RunningIde> {
+    interrupted: &Arc<AtomicBool>,
+) -> Result<Option<RunningIde>> {
     let mut config = LaunchConfig::new(ide.launcher(), workspace_id.to_string());
     config.cli_path = installation;
+    config.cancel = Cancel::from(Arc::clone(interrupted));
     config.port = if is_free(wanted_port) { wanted_port } else { 0 };
     let launched = match launch_front(&config) {
         // Somebody took the port between the look and the start.
@@ -463,6 +465,9 @@ fn start_ide(
         }
         other => other,
     };
+    if matches!(launched, Err(BrokerError::Cancelled)) {
+        return Ok(None);
+    }
     let (front, port) = launched.map_err(|e| {
         let what = match e {
             BrokerError::FrontExitedBeforeReportingPort { exit_status } => {
@@ -498,7 +503,7 @@ fn start_ide(
         port,
     };
     reap::save_record(running_dir, &record).into_diagnostic()?;
-    Ok(running)
+    Ok(Some(running))
 }
 
 /// Whether the IDE can have `port` for its page. Not only whether it can be
@@ -547,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupt_reaches_the_ide_that_is_being_started() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let paths = BeamtalkPaths::for_root(tmp.path());
+        let ide = Ide {
+            root: tmp.path().join("no-ide-here"),
+            version: None,
+            source_tree: None,
+        };
+        let start = |interrupted| {
+            let interrupted = Arc::new(AtomicBool::new(interrupted));
+            start_ide(&paths, tmp.path(), "abc123", &ide, 0, None, &interrupted)
+        };
+        assert!(start(true).unwrap().is_none());
+        assert!(start(false).is_err());
+    }
+
+    #[test]
     fn options_that_a_running_ide_does_not_follow_are_named() {
         let args = |port, ide_dir: Option<&str>| IdeArgs {
             workspace: None,
@@ -554,6 +576,7 @@ mod tests {
             no_browser: true,
             ide_dir: ide_dir.map(PathBuf::from),
             download: false,
+            app: false,
         };
         let unset = Env::default();
         assert!(unused_options(&unset, &args(None, None), 5000).is_empty());

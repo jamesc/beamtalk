@@ -14,12 +14,15 @@ use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
-use super::surface_key::{SurfaceKeys, consulted_key, decode_surface, encode_surface};
+use super::surface_key::SurfaceKeys;
 use crate::commands::util::content_hash_of;
 use beamtalk_core::semantic_analysis::consulted::ConsultedSurface;
 use beamtalk_package::content_hash::sha256_hex;
+use beamtalk_project::build_record::{
+    beam_output_key, consulted_key, decode_surface, encode_surface, own_hash_key,
+};
 
 /// Result of per-file change detection.
 ///
@@ -334,7 +337,7 @@ pub(crate) fn detect_changes(
                 // overwritten since (a disk error, a killed copy, a
                 // quarantine) or one with no recorded hash is rebuilt.
                 if beam_output_is_intact(&previous_hashes, source_file, &beam_file) {
-                    debug!(file = %source_file, "Up-to-date (content hash unchanged)");
+                    trace!(file = %source_file, "Up-to-date (content hash unchanged)");
                     unchanged_files.push(source_file.clone());
                 } else {
                     changed_files.push(source_file.clone());
@@ -370,14 +373,6 @@ pub(crate) fn detect_changes(
         orphaned_beam_files,
         source_hashes,
     }
-}
-
-/// The synthetic sidecar key stashing the content hash of the `.beam` that
-/// `source_file` compiled to (BT-5417), so a build notices an output that was
-/// changed or corrupted after it was written. `\0` can never appear in a real
-/// path, so this can never collide with one.
-fn beam_output_key(source_file: &Utf8Path) -> String {
-    format!("{source_file}\u{0}beam")
 }
 
 /// Whether `beam_file` is still the output recorded for `source_file` in the
@@ -429,15 +424,6 @@ pub(crate) fn record_beam_output_hashes(
             }
         }
     }
-}
-
-/// The synthetic sidecar key stashing `source_file`'s own-content-only hash
-/// (as opposed to its combined-with-protocols hash, stored under the file's
-/// own path) — see `detect_changes`'s doc for why this shares the existing
-/// beam-hash sidecar rather than needing a second cache file. `\0` can never
-/// appear in a real path, so this can never collide with one.
-fn own_hash_key(source_file: &Utf8Path) -> String {
-    format!("{source_file}\u{0}own")
 }
 
 /// Folds `used_protocols`' hashes into `own_hash` to produce the combined

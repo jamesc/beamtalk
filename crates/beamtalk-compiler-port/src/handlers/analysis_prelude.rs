@@ -27,6 +27,7 @@ use std::sync::Arc;
 use beamtalk_codegen::core_erlang::CodegenOptions;
 use beamtalk_core::ast::{Module, ProtocolDefinition};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
+use beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo;
 use beamtalk_core::semantic_analysis::protocol_source::{
     ProtocolSource, ProtocolSourceMap, insert_protocol_source,
 };
@@ -103,11 +104,14 @@ pub(super) fn request_package(
     scope: &RequestScope,
     extent: SourceExtent,
 ) -> Result<Arc<PackageContext>, Term> {
-    let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
-    let protocols = extract_protocol_registry(request);
+    let ImageProtocols {
+        infos,
+        defs,
+        sources,
+    } = image_protocols(request, scope)?;
     Ok(package_context(request, scope, extent)
         .with_classes(image_classes(request))
-        .with_protocols(protocols)
+        .with_protocols(infos)
         .with_protocol_defs(defs)
         .with_protocol_sources(sources)
         .into_shared())
@@ -147,13 +151,16 @@ pub(super) fn request_package_of_file(
             unpinned: HashSet::new(),
         });
     };
-    let ImageProtocols { defs, sources } = image_protocols(request, scope)?;
+    let ImageProtocols {
+        infos,
+        defs,
+        sources,
+    } = image_protocols(request, scope)?;
     let failed = match map_get(request, "batch_failed") {
         Some(Term::List(paths)) => paths.elements.iter().filter_map(term_to_string).collect(),
         _ => BTreeSet::new(),
     };
     let interfaces = crate::batch::interfaces(&token, failed, &defs).unwrap_or_default();
-    let protocols = extract_protocol_registry(request);
     let mut classes = image_classes(request);
     if map_get(request, "batch_ahead").and_then(term_to_bool) == Some(true) {
         let path = map_get(request, "source_path").and_then(term_to_string);
@@ -174,7 +181,7 @@ pub(super) fn request_package_of_file(
         &interfaces,
         module,
         classes,
-        protocols,
+        infos,
         defs,
         sources,
         class_module_index,
@@ -208,8 +215,9 @@ fn image_classes(request: &Map) -> Vec<ClassInfo> {
     classes
 }
 
-/// The request's `protocol_sources`, parsed.
+/// The request's `protocol_registry`, and its `protocol_sources`, parsed.
 struct ImageProtocols {
+    infos: Vec<ProtocolInfo>,
     defs: Vec<ProtocolDefinition>,
     sources: ProtocolSourceMap,
 }
@@ -230,7 +238,26 @@ fn image_protocols(request: &Map, scope: &RequestScope) -> Result<ImageProtocols
             },
         );
     }
-    Ok(ImageProtocols { defs, sources })
+    Ok(ImageProtocols {
+        infos: protocol_infos(extract_protocol_registry(request), &defs),
+        defs,
+        sources,
+    })
+}
+
+/// The protocols of the live image, with their types where the request has the source: the
+/// image knows only the selectors, so what a protocol's method answers was `Dynamic` to a
+/// file that was compiled without the protocol's own (BT-7365).
+fn protocol_infos(registered: Vec<ProtocolInfo>, defs: &[ProtocolDefinition]) -> Vec<ProtocolInfo> {
+    registered
+        .into_iter()
+        .map(|info| {
+            // The first of a name wins, as for `uses:`.
+            defs.iter()
+                .find(|def| def.name.name == info.name)
+                .map_or(info, ProtocolInfo::from_definition)
+        })
+        .collect()
 }
 
 /// The names and aliases that are in scope for the request, with no classes or protocols yet.

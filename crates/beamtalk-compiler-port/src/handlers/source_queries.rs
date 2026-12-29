@@ -5,7 +5,7 @@
 //! `find_names_in_source`,
 //! `find_announce_sites_in_source`, `find_field_readers_in_source`,
 //! `find_field_writers_in_source`, and `find_ffi_sites_in_source`; and
-//! `statement_texts`, about a text typed to be run.
+//! `statement_texts` and `input_finished`, about a text typed to be run.
 
 use beamtalk_core::method_source_walker::NameKind;
 use beamtalk_etf::{
@@ -137,6 +137,30 @@ pub(crate) fn handle_statement_texts(request: &Map) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("statements"), Term::from(List::from(statements))),
+    ]))
+}
+
+/// Handle an `input_finished` request.
+///
+/// Backs the `input-finished` REPL operation (BT-7358): whether a text typed to
+/// be run needs another line, by the rule of the terminal's prompt
+/// ([`beamtalk_core::source_analysis::finished_input`]).
+///
+/// Request fields:
+/// - `source` (binary): the text as typed, line ends included
+///
+/// Response: `#{status => ok, finished => true | false}`
+pub(crate) fn handle_input_finished(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let finished = beamtalk_core::source_analysis::finished_input(&source).is_some();
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (
+            atom("finished"),
+            atom(if finished { "true" } else { "false" }),
+        ),
     ]))
 }
 

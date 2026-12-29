@@ -39,12 +39,16 @@ pub(crate) struct SourceFile {
     pub source: String,
     /// The module that the load compiles it to, when that is not the one that its class names.
     pub module_name: Option<String>,
+    /// That is not the module that its path gives either: that one has another class, such as the
+    /// one that the file defined under its old name. An earlier load can still change it.
+    pub other_module: bool,
 }
 
 struct BatchFile {
     path: String,
     source: String,
     module_name: Option<String>,
+    other_module: bool,
     scanned: ScannedSource,
 }
 
@@ -74,6 +78,8 @@ pub(crate) struct Interfaces {
 struct BatchClass {
     info: Arc<ClassInfo>,
     module_name: String,
+    /// See [`SourceFile::other_module`].
+    other_module: bool,
     /// The file that declares it. The files are in the order in which they are loaded.
     path: Arc<str>,
     /// The image keeps the old version of it.
@@ -89,6 +95,7 @@ pub(crate) fn begin(token: String, package: Option<String>, files: Vec<SourceFil
             path: file.path,
             source: file.source,
             module_name: file.module_name,
+            other_module: file.other_module,
         })
         .collect();
     *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Batch {
@@ -160,6 +167,7 @@ impl Batch {
                     false,
                 ),
                 info: Arc::new(info),
+                other_module: file.other_module,
                 path: file.path.as_str().into(),
                 failed,
             })
@@ -294,12 +302,14 @@ pub(crate) fn overlay(
     let (unpinned, first_loads): (Vec<_>, Vec<_>) = new
         .iter()
         .filter(|(name, _)| !image_class_modules.contains_key(**name))
-        .map(|(name, class)| ((*name).to_string(), &class.module_name))
-        .partition(|(_, module)| taken.contains(module));
-    let unpinned = unpinned.into_iter().map(|(name, _)| name).collect();
+        .partition(|(_, class)| class.other_module || taken.contains(&class.module_name));
+    let unpinned = unpinned
+        .into_iter()
+        .map(|(name, _)| (*name).to_string())
+        .collect();
     let class_modules = first_loads
         .into_iter()
-        .map(|(name, module)| (name, module.clone()))
+        .map(|(name, class)| ((*name).to_string(), class.module_name.clone()))
         .collect();
 
     let new_protocols: HashSet<&str> = interfaces
@@ -411,6 +421,7 @@ mod tests {
                     path: (*name).to_string(),
                     source: (*source).to_string(),
                     module_name: Some(format!("bt@pkg@{name}")),
+                    other_module: name.contains("__"),
                     scanned: scan_source(source, Some("pkg")),
                 })
                 .collect(),
@@ -515,6 +526,21 @@ mod tests {
         );
         assert!(overlaid.class_modules.is_empty());
         assert_eq!(overlaid.unpinned, HashSet::from(["Old".to_string()]));
+    }
+
+    /// The new name of a class in its file: the old class stays in the module of the file. An
+    /// earlier load can still change which module the new one gets, until it is loaded.
+    #[test]
+    fn a_class_with_a_new_name_in_its_file_is_unpinned_until_it_is_loaded() {
+        let old = ("old", "Object subclass: Old\n");
+        let new = ("old__2", "Object subclass: New\n");
+        let first = overlaid(CALLER, &[old], &[new], &[]);
+        assert!(first.class_modules.is_empty());
+        assert_eq!(first.unpinned, HashSet::from(["New".to_string()]));
+        assert_eq!(unsettled(&first), ["New"]);
+        let loaded = overlaid(CALLER, &[old, new], &[new], &[]);
+        assert!(loaded.class_modules.is_empty() && loaded.unpinned.is_empty());
+        assert!(unsettled(&loaded).is_empty());
     }
 
     /// A file outside the workspace's project has the module that its class names, which is not the

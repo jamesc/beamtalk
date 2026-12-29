@@ -129,6 +129,9 @@ examples() ->
             ]}},
         {<<"statements">>, <<"statements">>,
             {value, #{<<"statements">> => [<<"a := 1">>, <<"a + 1">>]}}},
+        {<<"input-finished">>, <<"input-finished">>, {value, #{<<"finished">> => false}}},
+        {<<"command">>, <<"command">>, {value, beamtalk_repl_commands:answer(<<":test Cart">>)}},
+        {<<"command/usage">>, <<"command">>, {value, beamtalk_repl_commands:answer(<<":sync x">>)}},
         {<<"show-codegen">>, <<"show-codegen">>,
             {codegen, <<"module 'bt@counter' []">>, [<<"a warning">>]}},
         {<<"erlang-help">>, <<"erlang-help">>, {docs, <<"lists:map/2\n\nApply a function.">>}},
@@ -378,7 +381,12 @@ examples() ->
                         <<"name">> => <<"stdlib">>,
                         <<"version">> => <<"0.4.0">>,
                         <<"class_count">> => 120,
-                        <<"dependencies">> => []
+                        <<"dependencies">> => [],
+                        <<"description">> => <<"The standard library of Beamtalk">>,
+                        <<"licenses">> => [<<"Apache-2.0">>],
+                        <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
+                        <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
+                        <<"fetched_from">> => null
                     }
                 ]
             }}},
@@ -443,7 +451,7 @@ examples() ->
                 <<"node">> => <<"beamtalk_workspace_ab12@localhost">>,
                 <<"workspace_id">> => <<"ws-ab12">>,
                 <<"settings">> => #{<<"autoflush">> => false},
-                <<"project">> => #{<<"name">> => <<"bank">>}
+                <<"project">> => #{<<"name">> => <<"bank">>, <<"dependencies">> => [<<"http">>]}
             }}},
         %% BT-5205: git ops, `{value, Map}` wire-shaped (`beamtalk_repl_ops_git`).
         %% `git-unstage` and `git-revert-file` answer the same `{path}` as `git-stage`.

@@ -41,6 +41,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_all_sends_in_source/1,
     find_names_in_source/2,
     statement_texts/2,
+    input_finished/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -69,13 +70,27 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     project_alias_declarations/1,
     check_min_beamtalk/1,
     dependency_state/1,
+    unaffected_files/2,
     batch_interfaces/2
 ]).
 
--export_type([dependency_state/0, batch_file/0]).
+-export_type([dependency_state/0, batch_file/0, unaffected_request/0]).
 
-%% A file of a project load. Without `source` the port reads it from disk.
--type batch_file() :: #{path := binary(), source => binary(), module_name => binary()}.
+%% A file of a project load. Without `source` the port reads it from disk. `other_module`: the
+%% module that its path gives has another class, so it gets `module_name`, which is free now.
+-type batch_file() :: #{
+    path := binary(), source => binary(), module_name => binary(), other_module => true
+}.
+
+%% `names` are the classes, protocols and type aliases that changed in a project's dependencies.
+%% `sources` are the texts of changed files, whose names count as changed too.
+%% `since`: the Unix time from which on the names tell every change.
+-type unaffected_request() :: #{
+    since := non_neg_integer(),
+    names := [binary()],
+    sources := [binary()],
+    files := [#{path := binary(), module_name := binary()}]
+}.
 
 -doc "The dependencies of a project in build order, and whether `_build/` is current.".
 -type dependency_state() :: #{
@@ -353,6 +368,15 @@ evaluating the text does. Backs the `statements` op (BT-7041).
 -spec statement_texts(binary(), pos_integer()) -> {ok, [binary()]} | {error, [map()]}.
 statement_texts(Source, TimeoutMs) ->
     beamtalk_compiler_server:statement_texts(Source, TimeoutMs).
+
+-doc """
+Whether a text typed to be run needs no further line, waiting at most `TimeoutMs`
+for the compiler. The rule is the one of the terminal's prompt, blank line
+included. Backs the `input-finished` op (BT-7358).
+""".
+-spec input_finished(binary(), pos_integer()) -> {ok, boolean()} | {error, [map()]}.
+input_finished(Source, TimeoutMs) ->
+    beamtalk_compiler_server:input_finished(Source, TimeoutMs).
 
 -doc """
 Find every `announce:' emission in a single method's source.
@@ -720,6 +744,16 @@ what is on disk now, and which they are, in build order (BT-6888) — see
 -spec dependency_state(binary()) -> {ok, dependency_state()} | {error, atom(), binary()}.
 dependency_state(ProjectRoot) ->
     beamtalk_compiler_server:dependency_state(ProjectRoot).
+
+-doc """
+The files of a project that a change of its dependencies cannot have reached (BT-7365), and the
+names that changed — see
+`beamtalk_compiler_port:unaffected_files/3'.
+""".
+-spec unaffected_files(binary(), unaffected_request()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+unaffected_files(BuildDir, Request) ->
+    beamtalk_compiler_server:unaffected_files(BuildDir, Request).
 
 -doc """
 Read the files that the project load `Batch` is about to compile, so that every `compile/2` with

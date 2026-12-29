@@ -129,24 +129,6 @@ pub(super) fn mtime_of(path: &Utf8Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
-/// SHA-256 content hash of a file, as a lowercase hex string, or `None` if
-/// the file cannot be read.
-///
-/// The source of truth for batch-build staleness checks
-/// (`Pass1Cache` and `detect_changes`'s `.bt`-vs-`.beam` decision). Unlike
-/// mtime, a content hash cannot be fooled by git branch switches (which
-/// restore old content under a fresh mtime) or by tools that preserve or
-/// backdate mtimes on write — both of which make mtime-only staleness checks
-/// either spuriously rebuild (benign) or, worse, incorrectly skip a rebuild
-/// (a stale `.beam`). Hashes through the shared
-/// [`beamtalk_package::content_hash::sha256_hex`] leaf (itself built on
-/// [`beamtalk_workspace::hex_encode`]) — no second copy of the hash or the
-/// hex-encoding loop lives in this crate.
-pub(super) fn content_hash_of(path: &Utf8Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    Some(sha256_hex(&bytes))
-}
-
 /// Whether `bytes` is a whole, well-formed BEAM file (BT-5730): an IFF
 /// container (`FOR1`, a 4-byte big-endian length that covers exactly the
 /// rest of the file, then `BEAM`) whose chunks (4-byte id, 4-byte length,
@@ -248,6 +230,7 @@ pub(crate) fn assert_always_a_whole_beam(path: &Utf8Path, builds: impl FnOnce())
 // `beamtalk_package::content_hash::sha256_hex` is the shared leaf
 // [`content_hash_of`] and [`protocol_content_hash`] both hash through (the FFI
 // stub-tier fingerprint in `beamtalk_package::ffi_type_registry` uses it too).
+pub(super) use beamtalk_package::content_hash::content_hash_of;
 use beamtalk_package::content_hash::sha256_hex;
 
 /// Content hash of a protocol's *own* AST, independent of which file it came

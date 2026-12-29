@@ -25,6 +25,7 @@ test_runs_test_() ->
         fun repeated_stops_keep_one_marker/0,
         fun a_crashing_run_is_a_structured_error/0,
         fun cancel_needs_a_run_id/0,
+        fun load_project_takes_a_run_id/0,
         fun cancel_tests_is_a_change_op_routed_through_request/0,
         fun test_all_with_a_stopped_run_id_does_not_run/0,
         fun the_id_is_free_again_after_a_stop_ends_a_run/0,
@@ -172,6 +173,23 @@ a_crashing_run_is_a_structured_error() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = runtime_error, class = 'TestRunner'}},
         beamtalk_repl_test_runs:run(run_id(), fun() -> exit(boom) end)
+    ).
+
+%% BT-7358: a stop that is recorded first keeps the load from starting.
+load_project_takes_a_run_id() ->
+    RunId = run_id(),
+    {value, _} = beamtalk_repl_test_runs:cancel(RunId),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = interrupted}},
+        beamtalk_repl_ops_load:handle_term(
+            <<"load-project">>, #{<<"run">> => RunId}, undefined, self()
+        )
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        beamtalk_repl_ops_load:handle_term(
+            <<"load-project">>, #{<<"run">> => <<>>}, undefined, self()
+        )
     ).
 
 cancel_needs_a_run_id() ->

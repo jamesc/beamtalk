@@ -59,17 +59,37 @@ defmodule BtAttach.BeamtalkHome do
     end
   end
 
-  @doc "The id and the directory of the workspace `node` runs, when it is on this machine."
-  @spec dir_of(node(), String.t() | nil) :: {:ok, String.t(), String.t()} | :error
-  def dir_of(node, workspaces \\ workspaces_dir()) do
-    with "beamtalk_workspace_" <> id <- node |> Atom.to_string() |> String.split("@") |> hd(),
+  @doc """
+  The id and the directory of the workspace `node` runs, when it is on this machine.
+
+  A workspace on another machine can have the id of one here. It is not that one: its
+  node names another host or, through a tunnel, `localhost` too, but then its `cookie`,
+  which each workspace makes for itself, is not the one in the directory.
+  """
+  @spec dir_of(node(), String.t() | nil, {:ok, String.t()} | term()) ::
+          {:ok, String.t(), String.t()} | :error
+  def dir_of(
+        node,
+        workspaces \\ workspaces_dir(),
+        cookie \\ BtAttach.Workspace.workspace_cookie()
+      ) do
+    with ["beamtalk_workspace_" <> id, host] <- node |> Atom.to_string() |> String.split("@"),
+         true <- this_machine?(host),
          true <- is_binary(workspaces),
          dir = Path.join(workspaces, id),
-         true <- File.regular?(Path.join(dir, "metadata.json")) do
+         true <- File.regular?(Path.join(dir, "metadata.json")),
+         {:ok, own} <- File.read(Path.join(dir, "cookie")),
+         true <- {:ok, String.trim(own)} == cookie do
       {:ok, id, dir}
     else
       _ -> :error
     end
+  end
+
+  defp this_machine?(host) do
+    {:ok, name} = :inet.gethostname()
+    name = name |> to_string() |> String.downcase()
+    String.downcase(host) in ["localhost", name, name |> String.split(".") |> hd()]
   end
 
   @doc """

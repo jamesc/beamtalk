@@ -811,6 +811,53 @@ fn dependency_manifest_with_malformed_min_beamtalk_still_parses() {
     assert!(parse_dependency_manifest_full(&path.join("beamtalk.toml")).is_ok());
 }
 
+/// BT-7367: the two addresses are read, and a project's own must be ones that
+/// can be shown as links, whichever way its manifest is parsed.
+#[test]
+fn manifest_repository_and_documentation() {
+    let temp = TempDir::new().unwrap();
+    let head = "[package]\nname = \"p\"\nversion = \"1.0.0\"\n";
+    let path = write_manifest(
+        &temp,
+        &format!(
+            "{head}repository = \"https://example.test/p\"\n\
+             documentation = \"https://docs.example.test/\"\n"
+        ),
+    )
+    .join("beamtalk.toml");
+    for pkg in [
+        parse_manifest(&path).unwrap(),
+        parse_manifest_full(&path).unwrap().package,
+        parse_dependency_manifest_full(&path).unwrap().package,
+    ] {
+        assert_eq!(pkg.repository.as_deref(), Some("https://example.test/p"));
+        assert_eq!(
+            pkg.documentation.as_deref(),
+            Some("https://docs.example.test/")
+        );
+    }
+
+    for key in ["repository", "documentation"] {
+        let path = write_manifest(
+            &temp,
+            &format!("{head}{key} = \"https://me:s3cret@example.test/p\"\n"),
+        )
+        .join("beamtalk.toml");
+        for err in [
+            parse_manifest(&path).unwrap_err(),
+            parse_manifest_full(&path).unwrap_err(),
+            find_application_config(path.parent().unwrap()).unwrap_err(),
+        ] {
+            let err = format!("{err:?}");
+            assert!(err.contains(&format!("Invalid [package] {key}")), "{err}");
+            assert!(!err.contains("s3cret"), "{err}");
+        }
+        // A dependency is built without the address.
+        let pkg = parse_dependency_manifest_full(&path).unwrap().package;
+        assert_eq!((pkg.repository, pkg.documentation), (None, None));
+    }
+}
+
 /// BT-5785: leniency warnings reach the installed sink as one line each: an
 /// unknown key without its TOML quotes, and an ignored invalid section with
 /// its root cause only (never miette's multi-line report).

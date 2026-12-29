@@ -31,6 +31,7 @@ and can be queried by other components (e.g., idle monitor).
 
 -export([prune_stale_foreground_workspaces_async/3]).
 -export([start_link/1, get_metadata/0, update_activity/0, get_last_activity/0]).
+-export([stopping_idle/0]).
 -export([register_module/1, register_module/2, unregister_module/1, loaded_modules/0]).
 -export([set_class_source/2, get_class_source/1, all_class_sources/0, remove_class_source/1]).
 %% ADR 0127 §10a / BT-3593: protocol source tracking, mirroring the class
@@ -156,7 +157,9 @@ defines the protocol.
     %% settings slot in without a schema migration.
     settings :: #{atom() => term()},
     metadata_path :: string() | undefined,
-    persist_timer :: reference() | undefined
+    persist_timer :: reference() | undefined,
+    %% Whether the idle monitor is stopping this node.
+    stops_idle = false :: boolean()
 }).
 
 %% init_metadata/0 is the input contract for start_link/1.
@@ -246,6 +249,19 @@ get_last_activity() ->
     catch
         exit:{noproc, _} ->
             {error, not_started}
+    end.
+
+-doc """
+Write down that this node stops because nobody used it, for a list of
+workspaces to say so (BT-7348).
+""".
+-spec stopping_idle() -> ok.
+stopping_idle() ->
+    try
+        gen_server:call(?MODULE, stopping_idle)
+    catch
+        %% The node stops all the same.
+        exit:_ -> ok
     end.
 
 -doc "Register a loaded module with no source path.".
@@ -1014,6 +1030,10 @@ handle_call(get_package_name, _From, State) ->
     {reply, State#state.package_name, State};
 handle_call(get_last_activity, _From, State) ->
     {reply, {ok, State#state.last_activity}, State};
+handle_call(stopping_idle, _From, State) ->
+    State2 = State#state{stops_idle = true},
+    _ = persist_metadata_to_disk(State2),
+    {reply, ok, State2};
 handle_call(loaded_modules, _From, State) ->
     {reply, {ok, maps:to_list(State#state.loaded_modules)}, State};
 handle_call({get_class_source, ClassName}, _From, State) ->
@@ -1375,6 +1395,11 @@ persist_metadata_to_disk(State) ->
         <<"created_at">> => State#state.created_at,
         <<"last_active">> => State#state.last_activity,
         <<"node_name">> => atom_to_binary(State#state.node_name, utf8),
+        %% For a list of workspaces, which can't ask each one (BT-7347).
+        <<"beamtalk_version">> => beamtalk_version:app_vsn(beamtalk_runtime),
+        %% The run it is of (BT-7348): an older Beamtalk that runs the workspace
+        %% later keeps both keys, and its own process is another one.
+        <<"beamtalk_version_pid">> => list_to_integer(os:getpid()),
         <<"repl_port">> =>
             case State#state.repl_port of
                 undefined -> null;
@@ -1424,7 +1449,14 @@ persist_metadata_to_disk(State) ->
             undefined -> Owned;
             PP -> Owned#{<<"project_path">> => PP}
         end,
-    Metadata = maps:merge(read_existing_metadata(Path), Owned1),
+    %% The process that stopped, so that it says nothing about a later run. A later
+    %% one removes it: it may get the same process id.
+    Owned2 =
+        case State#state.stops_idle of
+            true -> Owned1#{<<"idle_stop_pid">> => list_to_integer(os:getpid())};
+            false -> Owned1
+        end,
+    Metadata = maps:merge(maps:remove(<<"idle_stop_pid">>, read_existing_metadata(Path)), Owned2),
 
     %% Write to disk
     Json = beamtalk_json:prettify_term(Metadata),

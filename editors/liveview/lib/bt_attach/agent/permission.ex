@@ -7,16 +7,19 @@ defmodule BtAttach.Agent.Permission do
   Decision 3). The agent is started the same way in both modes, and everything that is
   not a read in its project reaches this module.
 
-  | | `:ask` | `:auto` |
-  |---|---|---|
-  | a tool of `beamtalk-mcp` that only reads | yes | yes |
-  | any other tool of `beamtalk-mcp` | the person decides | yes |
-  | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no |
-  | a tool of a server that the person named (`BtAttach.Agent.Servers`) | the person decides | the person decides |
-  | everything else, which it should not have | no | no |
+  | | `:ask` | `:auto` | `:wary` |
+  |---|---|---|---|
+  | a tool of `beamtalk-mcp` that only reads | yes | yes | yes |
+  | any other tool of `beamtalk-mcp` | the person decides | yes | the person decides |
+  | `Read`, `Grep`, `Glob`, which ask only for files outside the project | no | no | no |
+  | a tool of a server that the person named (`BtAttach.Agent.Servers`), marked as reading | the person decides | yes | yes |
+  | any other tool of such a server | the person decides | the person decides | the person decides |
+  | the tools for the agent's own to-do list | yes | yes | yes |
+  | everything else, which it should not have | no | no | no |
 
   Such a server brings in what others wrote, and that can mislead the agent. Once one was
-  used, the conversation asks as in `:ask`, whatever the mode is (Amendment 1).
+  used, `:auto` is `:wary` for the rest of the conversation (Amendment 1). The mark is the
+  server's own word, which nobody checks.
 
   A call with an input that its tool doesn't have is refused in both modes: the tool would
   ignore it, and a question could show something else than what is done.
@@ -25,7 +28,7 @@ defmodule BtAttach.Agent.Permission do
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
 
-  alias BtAttach.Agent.{Servers, Tools}
+  alias BtAttach.Agent.{Servers, Todo, Tools}
 
   @prefix "mcp__beamtalk__"
 
@@ -38,7 +41,11 @@ defmodule BtAttach.Agent.Permission do
   @outside "Only files of this project can be read here. Go on without this one."
   @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
 
+  # They write a list of Claude Code's own, and nothing of the project.
+  @list_tools Todo.tools()
+
   @type mode :: :ask | :auto
+  @type rule :: mode() | :wary
 
   @typedoc """
   What *allow this kind* covers: one tool, or everything that runs code. A tool of one of
@@ -53,7 +60,7 @@ defmodule BtAttach.Agent.Permission do
   The answer, or `{:ask, kind}`: the person has to decide. `reading` are the tools of
   `beamtalk-mcp` that only read, `servers` the names of the person's own servers.
   """
-  @spec decide(request(), mode(), MapSet.t(kind()), [String.t()], [String.t()]) ::
+  @spec decide(request(), rule(), MapSet.t(kind()), [String.t()], [String.t()]) ::
           :allow | {:deny, String.t()} | {:ask, kind()}
   def decide(request, mode, allowed, reading, servers \\ [])
 
@@ -75,18 +82,27 @@ defmodule BtAttach.Agent.Permission do
     {:deny, @outside}
   end
 
-  def decide(%{"tool_name" => name} = request, _mode, allowed, _reading, servers) do
+  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers)
+      when tool in @list_tools,
+      do: :allow
+
+  def decide(%{"tool_name" => name} = request, mode, allowed, _reading, servers) do
     with {server, _tool} <- Servers.tool(name),
          true <- server in servers do
       cond do
         not is_map(request["tool_input"] || %{}) -> {:deny, "The input has to be an object."}
         MapSet.member?(allowed, name) -> :allow
+        mode in [:auto, :wary] and reads?(request) -> :allow
         true -> {:ask, name}
       end
     else
       _ -> {:deny, @not_offered}
     end
   end
+
+  @doc "Whether the server of a tool says that it only reads. Without a word it doesn't."
+  @spec reads?(request()) :: boolean()
+  def reads?(request), do: request["read_only"] == true
 
   defp no_input(tool, unknown) do
     known = Enum.map_join(Tools.inputs()[tool], ", ", &"`#{&1}`")

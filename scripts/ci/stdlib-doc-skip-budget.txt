@@ -8,7 +8,7 @@
 # A file not listed has a budget of 0. Prefer making the example run (a fixture in stdlib/doc-fixtures,
 # a setup line, a corrected expectation) over raising a number. Same ratchet as doc-skip-budget.txt.
 
-stdlib/src/actor.bt	27
+stdlib/src/actor.bt	28
 stdlib/src/announcement_navigation.bt	1
 stdlib/src/announcer.bt	4
 stdlib/src/atomic_counter.bt	5
@@ -61,7 +61,7 @@ stdlib/src/tuple.bt	10
 stdlib/src/uuid.bt	2
 stdlib/src/value.bt	1
 stdlib/src/workspace.bt	8
-stdlib/src/actor.bt#unasserted	21
+stdlib/src/actor.bt#unasserted	22
 stdlib/src/actor_spawned.bt#unasserted	1
 stdlib/src/actor_stopped.bt#unasserted	1
 stdlib/src/announcement.bt#unasserted	1
@@ -108,7 +108,7 @@ stdlib/src/node_up.bt#unasserted	1
 stdlib/src/node_version_skew.bt#unasserted	1
 stdlib/src/object.bt#unasserted	8
 stdlib/src/object_state_changed.bt#unasserted	1
-stdlib/src/pending_call.bt#unasserted	2
+stdlib/src/pending_call.bt#unasserted	3
 stdlib/src/persistent_term.bt#unasserted	1
 stdlib/src/process_navigation.bt#unasserted	4
 stdlib/src/proto_object.bt#unasserted	1

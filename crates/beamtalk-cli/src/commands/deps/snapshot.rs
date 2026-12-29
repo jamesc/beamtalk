@@ -49,8 +49,10 @@ use beamtalk_core::compilation::dep_graph::{
     DepGraphEntry, DepGraphSnapshot, read_dep_graph_snapshot,
 };
 use camino::Utf8Path;
+use std::collections::HashSet;
 use tracing::{debug, warn};
 
+use crate::commands::git_exec::redact_url_credentials;
 use crate::commands::util::write_atomic;
 
 use super::DiscoveredDep;
@@ -105,6 +107,27 @@ pub(super) fn check(project_root: &Utf8Path, all_deps: &[DiscoveredDep]) -> Snap
     SnapshotStatus::Stale(describe_difference(&snapshot.deps, &current))
 }
 
+/// The dependencies of `all_deps` that the recorded graph has too, declared with
+/// the same source and with the same dependencies of their own. None when no
+/// usable snapshot was recorded.
+pub(super) fn unchanged(project_root: &Utf8Path, all_deps: &[DiscoveredDep]) -> HashSet<String> {
+    let Ok(recorded) = read_dep_graph_snapshot(snapshot_path(project_root).as_std_path()) else {
+        return HashSet::new();
+    };
+    snapshot_for(all_deps)
+        .deps
+        .into_iter()
+        .filter(|now| {
+            recorded.deps.iter().any(|before| {
+                before.name == now.name
+                    && before.source == now.source
+                    && before.dependencies == now.dependencies
+            })
+        })
+        .map(|now| now.name)
+        .collect()
+}
+
 /// Build a short human-readable summary of how the graph changed, for the
 /// build log. Reports the first difference found, scanning by name.
 fn describe_difference(recorded: &[DepGraphEntry], current: &[DepGraphEntry]) -> String {
@@ -113,7 +136,9 @@ fn describe_difference(recorded: &[DepGraphEntry], current: &[DepGraphEntry]) ->
             Some(previous) if previous.source != entry.source => {
                 return format!(
                     "dependency '{}' changed source: was '{}', now '{}'",
-                    entry.name, previous.source, entry.source
+                    entry.name,
+                    redact_url_credentials(&previous.source),
+                    redact_url_credentials(&entry.source)
                 );
             }
             Some(previous) if previous.via != entry.via => {
@@ -191,6 +216,21 @@ mod tests {
         }];
 
         assert!(describe_difference(&recorded, &current).contains("different dependencies"));
+    }
+
+    #[test]
+    fn test_describe_difference_hides_url_credentials() {
+        let was = [entry("a", "git: https://me:s3cret@host/a.git (tag: v1)")];
+        let now = [entry("a", "git: https://t0ken@host/a.git (tag: v2)")];
+        let message = describe_difference(&was, &now);
+        assert!(
+            message.contains("https://***@host/a.git (tag: v1)"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("s3cret") && !message.contains("t0ken"),
+            "{message}"
+        );
     }
 
     #[test]

@@ -838,6 +838,15 @@ defmodule BtAttach.Workspace do
     do: dispatch_browse("nav-query", %{"kind" => "conforming_classes", "class" => protocol})
 
   @doc """
+  Return the methods and fields that have a type with `name` in it (`nav-query`
+  `kind=type_users`), `name` being that of a type alias or a class. A `"sites"` row of a
+  method is as for `senders_of/1`; a row of a field has `field`, and its `method` is `null`.
+  """
+  @spec type_users_of(String.t()) :: {:value, term()} | {:error, term()}
+  def type_users_of(name) when is_binary(name),
+    do: dispatch_browse("nav-query", %{"kind" => "type_users", "class" => name})
+
+  @doc """
   Return the Beamtalk methods that **call** native (Erlang) module `module`
   (`nav-query` `kind=callers_of_native_module`, BT-2669) — the reverse of
   "go to native source", backing the "Callers" affordance on the native-module
@@ -1050,6 +1059,61 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  # Longer than the workspace itself waits for its compiler.
+  @input_finished_timeout 2_000
+
+  @doc """
+  Whether `code` needs no further line, by the rule of the terminal's prompt
+  (`input-finished` op, BT-7358). Parses only: nothing is run.
+  """
+  @spec input_finished(pid(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def input_finished(session_pid, code) when is_pid(session_pid) and is_binary(code) do
+    case request_op("input-finished", %{"code" => code}, session_pid, @input_finished_timeout) do
+      {:value, %{"finished" => finished}} when is_boolean(finished) -> {:ok, finished}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  What the line `line`, which starts with a colon, means (`command` op, BT-7358): a map
+  with a `"kind"`, as `docs/repl-protocol.md` lists them. Nothing is run.
+  """
+  @spec command(String.t()) :: {:ok, map()} | {:error, term()}
+  def command(line) when is_binary(line) do
+    case dispatch_simple("command", %{"line" => line}) do
+      {:value, %{"kind" => _} = answer} ->
+        {:ok, Map.new(answer, fn {k, v} -> {k, null_to_nil(v)} end)}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  The documentation of the Erlang module `module`, or of its function `function`
+  (`erlang-help` op).
+  """
+  @spec erlang_help(String.t(), String.t() | nil) :: {:ok, String.t()} | {:error, term()}
+  def erlang_help(module, function) when is_binary(module) do
+    case dispatch_simple(
+           "erlang-help",
+           %{"module" => module} |> maybe_put_param("function", function)
+         ) do
+      {:docs, text} when is_binary(text) -> {:ok, text}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
   @doc """
   Discover loaded `TestCase` subclasses + their test selectors via the
   `list-tests` op (BT-2557) — the cockpit test-runner pane's catalogue.
@@ -1162,6 +1226,34 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Load what changed of the project on disk, as `:sync` of the terminal does (BT-7358,
+  `load-project`). `cancel_tests/1` stops the load by `run`. Answers as `load_tests/1`.
+  """
+  @spec load_project(pid(), String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def load_project(session_pid, run \\ nil)
+      when is_pid(session_pid) and (is_binary(run) or is_nil(run)) do
+    case dispatch_simple("load-project", maybe_put_param(%{}, "run", run), session_pid) do
+      {:load_project, classes, errors, summary, warnings} ->
+        {:ok,
+         %{
+           "classes" => classes,
+           "errors" => errors,
+           "summary" => summary,
+           "warnings" => warnings
+         }}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   Stop the test run or load started with id `run` (`run_tests/2`,
   `load_tests/1`) through the `cancel-tests` operation (BT-5728): the workspace
   kills the process running it, and the waiting request answers an
@@ -1236,9 +1328,11 @@ defmodule BtAttach.Workspace do
   # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
   # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
-  # A whole test run is bounded by the suite, not a lookup (BT-5129); the other
-  # simple ops (list/load) stay on the long tier.
-  defp simple_op_timeout(op) when op in ["test", "test-all"], do: @rpc_test_run_timeout
+  # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
+  # project (BT-7358); a run id stops either. The other simple ops stay on the long tier.
+  defp simple_op_timeout(op) when op in ["test", "test-all", "load-tests", "load-project"],
+    do: @rpc_test_run_timeout
+
   # BT-5199: a session close runs from a terminating LiveView; against a hung
   # workspace it must give up quickly.
   defp simple_op_timeout("close"), do: @rpc_interactive_timeout
@@ -2301,14 +2395,29 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  The workspace's project, by name. `nil` without one, or when the workspace does not
-  say.
+  The workspace's project: its name, and the packages it depends on itself, without
+  those that came with them. `nil` without one, or when the workspace does not say.
   """
-  @spec project() :: %{name: String.t()} | nil
+  @spec project() :: %{name: String.t(), dependencies: [String.t()] | nil} | nil
   def project do
     case info() do
       {:ok, %{project: project}} -> project
       _other -> nil
+    end
+  end
+
+  @doc """
+  The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
+  `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
+  `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
+  of the repository that a dependency came from. An older workspace has only the first four.
+  """
+  @spec packages() :: {:ok, [map()]} | {:error, term()}
+  def packages do
+    case dispatch_browse("packages", %{}) do
+      {:value, %{"packages" => rows}} when is_list(rows) -> {:ok, rows}
+      {:error, _} = error -> error
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -2364,7 +2473,8 @@ defmodule BtAttach.Workspace do
   project (`nil` without one).
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
-  settings: %{autoflush: boolean}, project: %{name: binary} | nil}}`
+  settings: %{autoflush: boolean}, project: %{name: binary,
+  dependencies: [binary] | nil} | nil}}`
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2404,7 +2514,11 @@ defmodule BtAttach.Workspace do
     }
   end
 
-  defp normalize_project(%{"name" => name}) when is_binary(name), do: %{name: name}
+  # `dependencies` is nil when the workspace is too old to say which ones it has.
+  defp normalize_project(%{"name" => name} = project) when is_binary(name) do
+    dependencies = project["dependencies"]
+    %{name: name, dependencies: if(is_list(dependencies), do: dependencies)}
+  end
 
   # No project, or a workspace too old to say.
   defp normalize_project(_none), do: nil

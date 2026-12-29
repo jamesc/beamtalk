@@ -340,6 +340,33 @@ statements_op_test() ->
     ?assertEqual({value, #{<<"statements">> => [<<"a := 1\na + 1">>]}}, Op()).
 
 %%====================================================================
+%% `input-finished`: whether a text needs another line (BT-7358).
+%%====================================================================
+
+input_finished_op_test() ->
+    Op = fun(Code) ->
+        beamtalk_repl_ops_dev:handle_term(
+            <<"input-finished">>,
+            #{<<"code">> => Code},
+            beamtalk_test_repl:make_msg(<<"input-finished">>, <<"if-1">>, undefined),
+            self()
+        )
+    end,
+    ok = beamtalk_test_boot:compiler(),
+    Answers = [Op(Code) || Code <- [<<"3 + 4">>, <<"3 +">>, not_a_text]],
+    _ = application:stop(beamtalk_compiler),
+    ?assertMatch(
+        [
+            {value, #{<<"finished">> := true}},
+            {value, #{<<"finished">> := false}},
+            {error, #beamtalk_error{kind = compile_error}}
+        ],
+        Answers
+    ),
+    %% Without the compiler nobody can tell, and a client then runs the text.
+    ?assertMatch({error, #beamtalk_error{}}, Op(<<"3 + 4">>)).
+
+%%====================================================================
 %% BT-4583: the `diagnostics` op's optional `source_path` param checks the
 %% buffer under that file's project scope. A project whose `beamtalk.toml`
 %% sets `[diagnostics] type = "error"` turns a type mismatch the path-less
@@ -2635,3 +2662,16 @@ show_codegen_of_a_class_removed_after_the_look_up_test_() ->
                 )
             )
         end}.
+
+%%% Names of packages (BT-7358)
+
+package_names_complete_in_their_string_test() ->
+    Complete = fun beamtalk_repl_ops_dev_complete:get_context_completions/1,
+    All = lists:sort([Name || {beamtalk_string, Name} <- beamtalk_package:all()]),
+    [First | _] = All,
+    ?assertEqual(All, Complete(<<"Package classes: \"">>)),
+    ?assertEqual(All, Complete(<<"p := Package  named:\"">>)),
+    ?assert(lists:member(First, Complete(<<"Package named: \"", First/binary>>))),
+    ?assertEqual([], Complete(<<"Package named: \"no_such_package">>)),
+    %% The String is over, so what follows is a message.
+    ?assertNotEqual(All, Complete(<<"Package classes: \"", First/binary, "\" ">>)).

@@ -82,6 +82,8 @@ defmodule BtAttach.FacadeTest do
       do:
         record({:browse_native_module_source, module}) && {:value, %{"backing_module" => module}}
 
+    def packages, do: record({:packages}) && {:ok, [%{"name" => "http"}]}
+
     # BT-2903 (ADR 0108 Phase 8): the "Type Aliases" browse op.
     def browse_type_aliases,
       do: record({:browse_type_aliases}) && {:value, [%{"name" => "RestartStrategy"}]}
@@ -110,6 +112,9 @@ defmodule BtAttach.FacadeTest do
     def conforming_classes_of(protocol),
       do: record({:conforming_classes_of, protocol}) && {:value, %{"sites" => []}}
 
+    def type_users_of(name),
+      do: record({:type_users_of, name}) && {:value, %{"sites" => []}}
+
     # BT-2669: native-module callers (reverse FFI nav-query kind).
     def callers_of_native_module(module),
       do: record({:callers_of_native_module, module}) && {:value, %{"sites" => []}}
@@ -126,6 +131,10 @@ defmodule BtAttach.FacadeTest do
       do: record({:hover, pid, code, context}) && {:ok, "== Integer < Number =="}
 
     def statements(pid, code), do: record({:statements, pid, code}) && {:ok, [code]}
+
+    def input_finished(pid, code), do: record({:input_finished, pid, code}) && {:ok, false}
+    def command(line), do: record({:command, line}) && {:ok, %{"kind" => "unknown"}}
+    def erlang_help(module, function), do: record({:erlang_help, module, function}) && {:ok, "t"}
 
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
@@ -164,6 +173,9 @@ defmodule BtAttach.FacadeTest do
       do:
         record({:load_tests, run}) &&
           {:ok, %{"classes" => ["FooTest"], "errors" => [], "summary" => "Reloaded 1 of 1 files"}}
+
+    def load_project(pid, run),
+      do: record({:load_project, pid, run}) && {:ok, %{"classes" => [], "errors" => []}}
 
     # BT-5728: the test-runner Stop.
     def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
@@ -223,10 +235,10 @@ defmodule BtAttach.FacadeTest do
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
                      list_tests
-                     senders implementors required_methods conforming_classes
+                     senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
-                     autoflush project)a do
+                     autoflush project packages)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
@@ -382,6 +394,11 @@ defmodule BtAttach.FacadeTest do
       assert {:browse_protocols, "Counter", "instance"} in RecordingClient.calls()
     end
 
+    test "packages routes with no params, also for an Observer's read" do
+      assert Facade.dispatch(:packages, %{}) == {:ok, [%{"name" => "http"}]}
+      assert {:packages} in RecordingClient.calls()
+    end
+
     # BT-2648: the native-modules enumeration + module-keyed native source view.
     test "browse_native_modules routes with no params and returns the live term" do
       assert Facade.dispatch(:browse_native_modules, %{}) ==
@@ -517,6 +534,12 @@ defmodule BtAttach.FacadeTest do
 
       assert {:required_methods_of, "Awaitable"} in RecordingClient.calls()
       assert {:conforming_classes_of, "TimeoutToken"} in RecordingClient.calls()
+    end
+
+    test "type_users asks the client for the name, and only for text" do
+      assert Facade.dispatch(:type_users, %{name: "StageMode"}) == {:value, %{"sites" => []}}
+      assert {:type_users_of, "StageMode"} in RecordingClient.calls()
+      assert Facade.dispatch(:type_users, %{name: :StageMode}) == {:error, :invalid_params}
     end
 
     test "a non-binary protocol is invalid params, with no dist call" do
@@ -757,6 +780,33 @@ defmodule BtAttach.FacadeTest do
     assert Facade.dispatch(:statements, %{session_pid: self(), code: "1"}) == {:ok, ["1"]}
     assert {:statements, self(), "1"} in RecordingClient.calls()
     assert Facade.dispatch(:statements, %{session_pid: self()}) == {:error, :invalid_params}
+  end
+
+  test "command and erlang_help route to the client, for the Observer too (BT-7358)" do
+    assert Facade.capability(:command) == :read
+    assert Facade.dispatch(:command, %{line: ":x"}) == {:ok, %{"kind" => "unknown"}}
+    assert Facade.dispatch(:command, %{}) == {:error, :invalid_params}
+    assert Facade.capability(:erlang_help) == :read
+    assert Facade.dispatch(:erlang_help, %{module: "lists", function: nil}) == {:ok, "t"}
+    assert Facade.dispatch(:erlang_help, %{module: :lists}) == {:error, :invalid_params}
+    assert [{:erlang_help, "lists", nil}, {:command, ":x"}] = RecordingClient.calls()
+  end
+
+  test "load_project routes to the client and changes, so not for the Observer (BT-7358)" do
+    pid = self()
+    assert Facade.capability(:load_project) == :change
+    assert {:ok, _} = Facade.dispatch(:load_project, %{session_pid: pid, run: "r1"})
+    assert [{:load_project, ^pid, "r1"}] = RecordingClient.calls()
+
+    for bad <- [%{run: "r1"}, %{session_pid: pid, run: ""}, %{session_pid: "x"}],
+        do: assert(Facade.dispatch(:load_project, bad) == {:error, :invalid_params})
+  end
+
+  test "input_finished routes to the client, for the Observer too (BT-7358)" do
+    assert Facade.capability(:input_finished) == :read
+    assert Facade.dispatch(:input_finished, %{session_pid: self(), code: "1 +"}) == {:ok, false}
+    assert {:input_finished, self(), "1 +"} in RecordingClient.calls()
+    assert Facade.dispatch(:input_finished, %{session_pid: self()}) == {:error, :invalid_params}
   end
 
   describe "parse-only diagnostics (BT-2556)" do

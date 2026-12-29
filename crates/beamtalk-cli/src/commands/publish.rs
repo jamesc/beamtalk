@@ -37,7 +37,7 @@ use crate::commands::git_exec;
 use crate::commands::publish_checks;
 use crate::commands::toml_utils::escape_toml_string;
 use crate::commands::util::find_project_root;
-use beamtalk_package::manifest::{self, validate_exact_version};
+use beamtalk_package::manifest::{self, PackageManifest, validate_exact_version};
 
 /// Run `beamtalk publish`.
 ///
@@ -54,15 +54,7 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     let name = &manifest.package.name;
     let version = &manifest.package.version;
 
-    // The tag and the index entry are permanent and consumers can only depend
-    // on `major.minor.patch`, so a version like `1.0` or `1.0.0-rc1` would be
-    // published and then be unusable. Check before anything is mutated.
-    if let Err(reason) = validate_exact_version(version) {
-        miette::bail!(
-            "Cannot publish '{name}': version '{version}' is not publishable — {reason}.\n\n  \
-             Registry versions must be exactly major.minor.patch, e.g.: beamtalk version 1.0.0"
-        );
-    }
+    ensure_publishable_version(name, version)?;
     let tag = format!("v{version}");
 
     // Preflight 1: clean working tree.
@@ -154,22 +146,25 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     };
 
     let entry_path = index_root.join("packages").join(format!("{name}.toml"));
+    let release = Release::of(&manifest.package, &origin_url, &tag);
     let render = |existing: Option<&RegistryEntry>| {
         render_index_entry_content(
             name,
             manifest.package.description.as_deref(),
             manifest.package.licenses.as_deref().unwrap_or_default(),
-            version,
-            &origin_url,
-            &tag,
-            manifest.package.min_beamtalk.as_deref(),
+            &release,
             existing,
             &entry_path,
         )
     };
     let new_entry_content = render(existing_entry.as_ref())?;
 
-    for warning in publish_checks::warnings(&project_root, &manifest, existing_entry.as_ref()) {
+    for warning in publish_checks::warnings(
+        &project_root,
+        &manifest,
+        &origin_url,
+        existing_entry.as_ref(),
+    ) {
         errln!("warning: {warning}");
     }
 
@@ -194,8 +189,7 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
             let addition = if existing_entry.is_none() {
                 new_entry_content.clone()
             } else {
-                let min_beamtalk = manifest.package.min_beamtalk.as_deref();
-                render_version_block(version, &origin_url, &tag, min_beamtalk)
+                render_version_block(&release)
             };
             let first_release = existing_entry.is_none();
             unwritten_entry_help(&tag, &location, &entry_path, first_release, &addition)
@@ -217,6 +211,21 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Preflight checks
 // ---------------------------------------------------------------------------
+
+/// Ensure `version` is one that a project can depend on.
+///
+/// The tag and the index entry are permanent and consumers can only depend
+/// on `major.minor.patch`, so a version like `1.0` or `1.0.0-rc1` would be
+/// published and then be unusable. Check before anything is mutated.
+fn ensure_publishable_version(name: &str, version: &str) -> Result<()> {
+    if let Err(reason) = validate_exact_version(version) {
+        miette::bail!(
+            "Cannot publish '{name}': version '{version}' is not publishable — {reason}.\n\n  \
+             Registry versions must be exactly major.minor.patch, e.g.: beamtalk version 1.0.0"
+        );
+    }
+    Ok(())
+}
 
 /// Ensure the git working tree has no uncommitted changes (staged or unstaged).
 fn ensure_clean_working_tree(project_root: &Utf8Path) -> Result<()> {
@@ -555,18 +564,41 @@ fn create_and_push_tag(env: &Env, project_root: &Utf8Path, tag: &str, version: &
 // Registry index update
 // ---------------------------------------------------------------------------
 
+/// What the `[[versions]]` block of a release says.
+///
+/// The two addresses stand here rather than at the top of the entry, so that
+/// publishing only ever adds a block and an older series keeps its own.
+#[derive(Clone, Copy)]
+struct Release<'a> {
+    version: &'a str,
+    git: &'a str,
+    tag: &'a str,
+    min_beamtalk: Option<&'a str>,
+    repository: Option<&'a str>,
+    documentation: Option<&'a str>,
+}
+
+impl<'a> Release<'a> {
+    fn of(package: &'a PackageManifest, git: &'a str, tag: &'a str) -> Self {
+        Self {
+            version: &package.version,
+            git,
+            tag,
+            min_beamtalk: package.min_beamtalk.as_deref(),
+            repository: package.repository.as_deref(),
+            documentation: package.documentation.as_deref(),
+        }
+    }
+}
+
 /// Render the full new content of a package's `packages/{name}.toml` index
 /// entry — either a brand-new file, or the existing file with a
 /// `[[versions]]` block appended.
-#[allow(clippy::too_many_arguments)]
 fn render_index_entry_content(
     name: &str,
     description: Option<&str>,
     licenses: &[String],
-    version: &str,
-    git_url: &str,
-    tag: &str,
-    min_beamtalk: Option<&str>,
+    release: &Release<'_>,
     existing_entry: Option<&RegistryEntry>,
     entry_path: &Utf8Path,
 ) -> Result<String> {
@@ -574,17 +606,9 @@ fn render_index_entry_content(
         let existing_content = std::fs::read_to_string(entry_path)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read existing index entry '{entry_path}'"))?;
-        append_version_block(&existing_content, version, git_url, tag, min_beamtalk)
+        append_version_block(&existing_content, release)
     } else {
-        render_new_index_entry_with_licenses(
-            name,
-            description,
-            licenses,
-            version,
-            git_url,
-            tag,
-            min_beamtalk,
-        )
+        render_new_index_entry_with_licenses(name, description, licenses, release)
     };
 
     // Validate it round-trips through the same parser dependency resolution
@@ -596,6 +620,19 @@ fn render_index_entry_content(
     Ok(content)
 }
 
+/// A release that says nothing but where it is.
+#[cfg(test)]
+fn plain_release<'a>(version: &'a str, git: &'a str, tag: &'a str) -> Release<'a> {
+    Release {
+        version,
+        git,
+        tag,
+        min_beamtalk: None,
+        repository: None,
+        documentation: None,
+    }
+}
+
 #[cfg(test)]
 fn render_new_index_entry(
     name: &str,
@@ -604,17 +641,15 @@ fn render_new_index_entry(
     git_url: &str,
     tag: &str,
 ) -> String {
-    render_new_index_entry_with_licenses(name, description, &[], version, git_url, tag, None)
+    let release = plain_release(version, git_url, tag);
+    render_new_index_entry_with_licenses(name, description, &[], &release)
 }
 
 fn render_new_index_entry_with_licenses(
     name: &str,
     description: Option<&str>,
     licenses: &[String],
-    version: &str,
-    git_url: &str,
-    tag: &str,
-    min_beamtalk: Option<&str>,
+    release: &Release<'_>,
 ) -> String {
     use std::fmt::Write as _;
 
@@ -630,39 +665,34 @@ fn render_new_index_entry_with_licenses(
         let _ = writeln!(out, "licenses = [{}]", items.join(", "));
     }
     out.push('\n');
-    out.push_str(&render_version_block(version, git_url, tag, min_beamtalk));
+    out.push_str(&render_version_block(release));
     out
 }
 
-fn append_version_block(
-    existing_content: &str,
-    version: &str,
-    git_url: &str,
-    tag: &str,
-    min_beamtalk: Option<&str>,
-) -> String {
+fn append_version_block(existing_content: &str, release: &Release<'_>) -> String {
     let mut out = existing_content.trim_end().to_string();
     out.push_str("\n\n");
-    out.push_str(&render_version_block(version, git_url, tag, min_beamtalk));
+    out.push_str(&render_version_block(release));
     out
 }
 
-fn render_version_block(
-    version: &str,
-    git_url: &str,
-    tag: &str,
-    min_beamtalk: Option<&str>,
-) -> String {
+fn render_version_block(release: &Release<'_>) -> String {
     use std::fmt::Write as _;
 
     let mut block = format!(
         "[[versions]]\nversion = \"{}\"\ngit = \"{}\"\ntag = \"{}\"\n",
-        escape_toml_string(version),
-        escape_toml_string(git_url),
-        escape_toml_string(tag)
+        escape_toml_string(release.version),
+        escape_toml_string(release.git),
+        escape_toml_string(release.tag)
     );
-    if let Some(min) = min_beamtalk {
-        let _ = writeln!(block, "min-beamtalk = \"{}\"", escape_toml_string(min));
+    for (key, value) in [
+        ("min-beamtalk", release.min_beamtalk),
+        ("repository", release.repository),
+        ("documentation", release.documentation),
+    ] {
+        if let Some(value) = value {
+            let _ = writeln!(block, "{key} = \"{}\"", escape_toml_string(value));
+        }
     }
     block
 }
@@ -1208,10 +1238,7 @@ mod tests {
             "yaml",
             None,
             &["Apache-2.0".to_string(), "MIT".to_string()],
-            "0.1.0",
-            "https://example.test/yaml",
-            "v0.1.0",
-            None,
+            &plain_release("0.1.0", "https://example.test/yaml", "v0.1.0"),
         );
         let parsed: toml::Value = toml::from_str(&content).unwrap();
         assert_eq!(parsed["licenses"].as_array().unwrap().len(), 2, "{content}");
@@ -1220,28 +1247,20 @@ mod tests {
 
     #[test]
     fn test_render_version_block_writes_min_beamtalk_when_declared() {
-        let block = render_version_block(
-            "0.3.0",
-            "https://example.test/mint",
-            "v0.3.0",
-            Some("0.7.0"),
-        );
+        let git = "https://example.test/mint";
+        let release = Release {
+            min_beamtalk: Some("0.7.0"),
+            ..plain_release("0.3.0", git, "v0.3.0")
+        };
+        let block = render_version_block(&release);
         assert!(block.contains("min-beamtalk = \"0.7.0\"\n"), "{block}");
-        let new_entry = render_new_index_entry_with_licenses(
-            "mint",
-            None,
-            &[],
-            "0.3.0",
-            "https://example.test/mint",
-            "v0.3.0",
-            Some("0.7.0"),
-        );
+        let new_entry = render_new_index_entry_with_licenses("mint", None, &[], &release);
         let appended = append_version_block(
             &new_entry,
-            "0.4.0",
-            "https://example.test/mint",
-            "v0.4.0",
-            Some("0.8.0"),
+            &Release {
+                min_beamtalk: Some("0.8.0"),
+                ..plain_release("0.4.0", git, "v0.4.0")
+            },
         );
         let parsed = registry::parse_index_entry("mint", &appended).unwrap();
         assert_eq!(
@@ -1260,7 +1279,7 @@ mod tests {
                 .as_deref(),
             Some("0.8.0")
         );
-        let without = render_version_block("0.3.0", "https://example.test/mint", "v0.3.0", None);
+        let without = render_version_block(&plain_release("0.3.0", git, "v0.3.0"));
         assert!(!without.contains("min-beamtalk"), "{without}");
     }
 
@@ -1296,10 +1315,7 @@ mod tests {
         let existing = "name = \"yaml\"\ndescription = \"YAML parsing\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://example.test/yaml\"\ntag = \"v0.1.0\"\n";
         let updated = append_version_block(
             existing,
-            "0.2.0",
-            "https://example.test/yaml",
-            "v0.2.0",
-            None,
+            &plain_release("0.2.0", "https://example.test/yaml", "v0.2.0"),
         );
 
         assert!(updated.contains("description = \"YAML parsing\""));
@@ -1326,12 +1342,16 @@ mod tests {
         assert!(!cases.is_empty());
         for case in cases {
             let str_field = |k: &str| case.get(k).and_then(|v| v.as_str());
-            let version = str_field("version").unwrap();
-            let git = str_field("git").unwrap();
-            let tag = str_field("tag").unwrap();
-            let min = str_field("min_beamtalk");
+            let release = Release {
+                version: str_field("version").unwrap(),
+                git: str_field("git").unwrap(),
+                tag: str_field("tag").unwrap(),
+                min_beamtalk: str_field("min_beamtalk"),
+                repository: str_field("repository"),
+                documentation: str_field("documentation"),
+            };
             let rendered = if let Some(existing) = str_field("existing") {
-                append_version_block(existing, version, git, tag, min)
+                append_version_block(existing, &release)
             } else {
                 let licenses: Vec<String> = case
                     .get("licenses")
@@ -1342,10 +1362,7 @@ mod tests {
                     str_field("package").unwrap(),
                     str_field("description"),
                     &licenses,
-                    version,
-                    git,
-                    tag,
-                    min,
+                    &release,
                 )
             };
             assert_eq!(

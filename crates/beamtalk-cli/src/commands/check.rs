@@ -24,8 +24,13 @@
 //! **DDD Context:** Compilation (CLI surface for the semantic checker).
 
 use beamtalk_cli::env::Env;
+use beamtalk_core::file_walker::collect_project_source_files;
 use beamtalk_process::{errln, outln};
+use beamtalk_project::package::{find_package_root, try_canonicalize};
+use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use tracing::{error, info, instrument};
 
 use crate::beam_compiler::{CompileContext, diagnostics_are_errors};
@@ -33,9 +38,10 @@ use crate::commands::build::compile_loop::{
     CompileSession, SourceUnit, UnitCompiled, UnitSink, compile_package_sources,
 };
 use crate::commands::build::{
-    Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
-    lock_check_build, new_compile_context, pass2_inputs, prepare_options,
-    resolve_and_validate_dependencies, setup_check_environment, warn_if_otp_out_of_window,
+    CachedAst, Pass2Inputs, build_class_index, collect_source_files_from_dir,
+    compile_own_native_for_check, compute_file_module_pairs, find_source_files, lock_check_build,
+    new_compile_context, pass2_inputs, prepare_options, resolve_and_validate_dependencies,
+    setup_check_environment, setup_maybe_empty_build_environment, warn_if_otp_out_of_window,
 };
 use crate::commands::deps::toolchain::explain_manifest_error;
 
@@ -85,12 +91,129 @@ pub(crate) fn check_report_json(
     })
 }
 
+/// What `beamtalk check <path>` reads, and what it reports on.
+struct CheckScope {
+    /// The project whose sources, dependencies and settings the check uses.
+    root: Utf8PathBuf,
+    /// The part of `root` to report on; `None` for all its sources.
+    part: Option<PackagePart>,
+}
+
+/// The files of a package that a check reports on.
+struct PackagePart {
+    /// The files, as [`try_canonicalize`] spells them.
+    targets: HashSet<PathBuf>,
+    /// The package's `test/` files, which are read too if a target is one of them.
+    /// `build` compiles none, so they are not among the package's sources.
+    test_files: Vec<Utf8PathBuf>,
+}
+
+/// The scope of a check of `path`.
+///
+/// For some of a package's files in `src/` and `test/`, the whole package is read
+/// and only those files are reported on. Alone they do not know the package's
+/// other classes, which hid mistakes in messages to these and gave wrong hints
+/// (BT-7340). Everything else, such as a package root or a directory in no
+/// package, is a project of its own.
+///
+/// # Errors
+///
+/// When the package's sources cannot be read.
+fn check_scope(path: &str) -> Result<CheckScope> {
+    let path = Utf8Path::new(path);
+    Ok(package_part(path)?.unwrap_or_else(|| CheckScope {
+        root: path.to_path_buf(),
+        part: None,
+    }))
+}
+
+/// [`check_scope`] if `path` holds only files in `src/` and `test/` of the package
+/// around it. `None` too for a path that cannot be read, which the check reports.
+fn package_part(path: &Utf8Path) -> Result<Option<CheckScope>> {
+    let Some(package_root) = find_package_root(path.as_std_path()) else {
+        return Ok(None);
+    };
+    if package_root == try_canonicalize(path.as_std_path()) {
+        return Ok(None);
+    }
+    // Not a file of another project there, such as a fixture package in `test/`.
+    let is_own = |file: &Utf8PathBuf| {
+        find_package_root(file.as_std_path()).is_some_and(|holder| holder == package_root)
+    };
+    let Ok(mut files) = find_source_files(path) else {
+        return Ok(None);
+    };
+    files.retain(is_own);
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let targets = canonical(&files);
+    // Spelled as the user did where that is possible, since diagnostics name the files so.
+    let spelled = path
+        .ancestors()
+        .map(|dir| {
+            if dir.as_str().is_empty() {
+                Utf8Path::new(".")
+            } else {
+                dir
+            }
+        })
+        .find(|dir| try_canonicalize(dir.as_std_path()) == package_root)
+        .map(Utf8Path::to_path_buf);
+    let Some(root) = spelled.or_else(|| Utf8PathBuf::from_path_buf(package_root.clone()).ok())
+    else {
+        return Ok(None);
+    };
+    let mut known = canonical(&collect_project_source_files(&root)?);
+    let mut test_files = Vec::new();
+    let test_dir = root.join("test");
+    if !targets.is_subset(&known) && test_dir.is_dir() {
+        test_files = collect_source_files_from_dir(&test_dir)?;
+        test_files.retain(is_own);
+        known.extend(canonical(&test_files));
+    }
+    Ok(targets.is_subset(&known).then_some(CheckScope {
+        root,
+        part: Some(PackagePart {
+            targets,
+            test_files,
+        }),
+    }))
+}
+
+fn canonical(files: &[Utf8PathBuf]) -> HashSet<PathBuf> {
+    files
+        .iter()
+        .map(|f| try_canonicalize(f.as_std_path()))
+        .collect()
+}
+
+/// The files of `files` that are no targets of the check and that the parser could not
+/// read whole: a class may be missing from what the targets are checked against.
+fn incomplete_files<'a>(
+    files: &'a [Utf8PathBuf],
+    targets: &HashSet<PathBuf>,
+    asts: &HashMap<Utf8PathBuf, CachedAst>,
+) -> Vec<&'a Utf8PathBuf> {
+    files
+        .iter()
+        .filter(|file| {
+            asts.get(*file).is_none_or(|ast| {
+                ast.diagnostics
+                    .iter()
+                    .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
+            }) && !targets.contains(&try_canonicalize(file.as_std_path()))
+        })
+        .collect()
+}
+
 /// Check Beamtalk source files for errors without emitting bytecode.
 ///
 /// Runs Pass 1 indexing plus the full semantic-analysis diagnostic pipeline
 /// over every discovered source file (always a fresh full check — no
 /// incremental cache), prints each file's diagnostics exactly as `build`
-/// would, and fails when any file contains error-severity diagnostics.
+/// would, and fails when any file contains error-severity diagnostics. A `path`
+/// inside a package limits the files reported on, not those read (`check_scope`).
 #[allow(clippy::too_many_lines)] // orchestration function mirroring `build`'s phases — split adds indirection, not clarity
 #[instrument(skip_all, fields(path = %path))]
 pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
@@ -98,6 +221,9 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     crate::commands::build_stamp::require_usable_toolchain()?;
     warn_if_otp_out_of_window();
+
+    let CheckScope { root, part } = check_scope(path)?;
+    let path = root.as_str();
 
     // `check` writes `_build/` (dependency builds, the class header and the
     // package's own native `.beam`s), so it serialises with `build`, `test`
@@ -108,9 +234,16 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
     let project_lock = lock_check_build(env, path)?;
 
-    let build_env = setup_check_environment(path).map_err(|e| {
-        explain_manifest_error(env, &crate::commands::build::project_root_of(path), e)
-    })?;
+    // A package may have tests only; `check_scope` has found the files to check.
+    let mut build_env = if part.is_some() {
+        setup_maybe_empty_build_environment(path)
+    } else {
+        setup_check_environment(path)
+    }
+    .map_err(|e| explain_manifest_error(env, &crate::commands::build::project_root_of(path), e))?;
+    if let Some(part) = &part {
+        build_env.source_files.extend_from_slice(&part.test_files);
+    }
 
     // Same `CompilerOptions` shaping as `build`, by the same function.
     let options = prepare_options(&build_env, path, options);
@@ -139,16 +272,28 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // `unresolved_ffi` check, plus the ADR 0075 FFI type registry (read from
     // the `.beam` files/caches, now including the package's own natives).
     let Pass2Inputs {
-        options: pass2_options,
+        options: mut pass2_options,
         stub_diagnostics,
         native_type_registry,
         ..
     } = pass2_inputs(&build_env, &dep_ctx, options)?;
+    let mut cached_asts = std::mem::take(&mut index.cached_asts);
+    if let Some(PackagePart { targets, .. }) = &part {
+        let incomplete = incomplete_files(&build_env.source_files, targets, &cached_asts);
+        if !incomplete.is_empty() {
+            pass2_options.knowledge_scope =
+                beamtalk_core::semantic_analysis::KnowledgeScope::Incomplete;
+            for file in incomplete {
+                errln!("note: '{file}' has errors, so some of its classes may be unknown here");
+            }
+        }
+        build_env
+            .source_files
+            .retain(|file| targets.contains(&try_canonicalize(file.as_std_path())));
+    }
     let options = &pass2_options;
 
     let file_module_pairs = compute_file_module_pairs(&build_env)?;
-
-    let mut cached_asts = std::mem::take(&mut index.cached_asts);
     let check_ctx = new_compile_context(&build_env, &index, native_type_registry);
 
     // A broken `stubs/` file yields error-severity diagnostics (stub files
@@ -271,7 +416,6 @@ impl<'u> UnitSink<'u> for CheckSink<'_, '_> {
 mod tests {
     use super::*;
     use crate::commands::test_support::flat_report;
-    use camino::{Utf8Path, Utf8PathBuf};
     use tempfile::TempDir;
 
     fn test_project_with(filename: &str, content: &str) -> (TempDir, Utf8PathBuf) {
@@ -652,6 +796,127 @@ mod tests {
                 .is_some_and(|m| m.contains("Timeout") && m.contains("collides"))),
             "{diagnostics:?}"
         );
+    }
+
+    /// BT-7340: a path inside a package knows the package's other classes, and is
+    /// the only part of it that is reported on.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn part_of_a_package_is_checked_with_all_its_classes() {
+        let temp = TempDir::new().unwrap();
+        let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let write = |file: &str, text: &str| {
+            let file = project.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(
+            "beamtalk.toml",
+            "[package]\nname = \"parts\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            "src/part_base.bt",
+            "Object subclass: PartBase\n  class make => 1\n  one => 1\n",
+        );
+        write(
+            "src/sub/part_user.bt",
+            "Object subclass: PartUser\n  a => PartBase make\n  b => PartBase partTypo\n",
+        );
+        write(
+            "src/part_other.bt",
+            "PartBase subclass: PartOther\n  c => self one\n  d => self partWrong\n",
+        );
+        write(
+            "test/fixtures/part_fixture.bt",
+            "PartBase subclass: PartFixture\n  class build => 1\n",
+        );
+        write(
+            "test/part_test.bt",
+            "TestCase subclass: PartTest\n  testA => PartBase make\n  testB => PartFixture build\n  testC => PartFixture partTestTypo\n  each: k :: Class => k make\n",
+        );
+        // The selectors reported as not understood, whose names only this test uses.
+        let reported = |path: &str| {
+            let (result, diagnostics) = check_diagnostics(&project.join(path));
+            result.unwrap_or_else(|e| panic!("{path}: {e:?}"));
+            let texts: Vec<_> = diagnostics
+                .iter()
+                .filter_map(|d| d["message"].as_str())
+                .collect();
+            [
+                "'make'",
+                "'one'",
+                "'build'",
+                "partTypo",
+                "partWrong",
+                "partTestTypo",
+            ]
+            .into_iter()
+            .filter(|name| texts.iter().any(|t| t.contains(name)))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(reported("src"), ["partTypo", "partWrong"]);
+        assert_eq!(reported("src/sub"), ["partTypo"]);
+        assert_eq!(reported("src/sub/part_user.bt"), ["partTypo"]);
+        assert_eq!(reported("src/part_other.bt"), ["partWrong"]);
+        assert_eq!(reported("test"), ["partTestTypo"]);
+        assert_eq!(reported("test/part_test.bt"), ["partTestTypo"]);
+        assert!(
+            !project.join("src/build").exists() && !project.join("src/_build").exists(),
+            "nothing is written into the source directory"
+        );
+    }
+
+    /// What is in neither `src/` nor `test/` of a package is checked as before.
+    #[test]
+    fn only_a_part_of_a_package_is_checked_with_the_package() {
+        let (_temp, project) = test_project_with("main.bt", "Object subclass: Main\n");
+        for file in ["test/main_test.bt", "bench/a.bt", "test/other/src/b.bt"] {
+            let file = project.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let is_part = |path: &str| {
+            let scope = check_scope(project.join(path).as_str()).unwrap();
+            scope.root == project && scope.part.is_some()
+        };
+        assert!(!is_part("src"), "in no package");
+        let manifest = "[package]\nname = \"main\"\nversion = \"0.1.0\"\n";
+        std::fs::write(project.join("beamtalk.toml"), manifest).unwrap();
+        std::fs::write(project.join("test/other/beamtalk.toml"), manifest).unwrap();
+        for path in ["src", "src/main.bt", "test", "test/main_test.bt"] {
+            assert!(is_part(path), "{path}");
+        }
+        for path in ["", "bench", "test/other", "test/other/src/b.bt", "gone"] {
+            assert!(!is_part(path), "{path}");
+        }
+    }
+
+    /// The parser may drop a class of a file with errors, so a name nobody declares may
+    /// be declared there: it is reported only if every other file could be read whole.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn a_broken_file_that_was_not_named_does_not_make_classes_unknown() {
+        let (_temp, project) = test_project_with(
+            "asks.bt",
+            "Object subclass: Asks\n  go => PartUnknown new\n",
+        );
+        std::fs::write(
+            project.join("beamtalk.toml"),
+            "[package]\nname = \"asks\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let is_reported = |other: &str| {
+            std::fs::write(project.join("src/other.bt"), other).unwrap();
+            let (result, diagnostics) = check_diagnostics(&project.join("src/asks.bt"));
+            result.unwrap_or_else(|e| panic!("{e:?}"));
+            diagnostics.iter().any(|d| {
+                d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("PartUnknown"))
+            })
+        };
+        assert!(is_reported("Object subclass: Other\n"));
+        assert!(!is_reported("Collection(E subclass: PartUnknown\n"));
     }
 
     #[test]

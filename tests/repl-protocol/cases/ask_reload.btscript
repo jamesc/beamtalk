@@ -1,0 +1,101 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 §7: a question goes on while the class of the asking actor is reloaded, any
+// number of times, and the answer reaches the newest method.
+
+:load tests/repl-protocol/fixtures/pending_reload_worker.bt
+// => Loaded: PendingReloadWorker
+
+:load tests/repl-protocol/fixtures/ask_reload.bt
+// => Loaded: AskReload
+
+arWorker := PendingReloadWorker spawn
+// => Actor(PendingReloadWorker, _)
+
+arAsker := AskReload spawn
+// => Actor(AskReload, _)
+
+arPid := arAsker pid
+// => _
+
+arAsker start: arWorker
+// => nil
+
+// ---------------------------------------------------------------------------
+// Three reloads while the question is open.
+// ---------------------------------------------------------------------------
+
+:load tests/repl-protocol/fixtures/ask_reload_v2.bt
+// => Loaded: AskReload
+
+:load tests/repl-protocol/fixtures/ask_reload.bt
+// => Loaded: AskReload
+
+:load tests/repl-protocol/fixtures/ask_reload_v2.bt
+// => Loaded: AskReload
+
+arAsker version
+// => 2
+
+arAsker got isEmpty
+// => true
+
+arWorker release: "first"
+// => #ok
+
+// The answer was sent before `release:` answered, so it is ahead of this send.
+arAsker got last
+// => {2, "ticket", "first"}
+
+// ---------------------------------------------------------------------------
+// A migration that fails suspends the asking actor. The answer waits in its mailbox
+// until a reload fixes the migration.
+// ---------------------------------------------------------------------------
+
+arAsker start: arWorker
+// => nil
+
+:load tests/repl-protocol/fixtures/ask_reload_v3_broken.bt
+// => Loaded: AskReload
+
+arWorker release: "second"
+// => #ok
+
+:load tests/repl-protocol/fixtures/ask_reload_v3.bt
+// => Loaded: AskReload
+
+arAsker got last
+// => {3, true, "second"}
+
+// ---------------------------------------------------------------------------
+// A reload that removes the method warns. The answer is logged and has no effect.
+// ---------------------------------------------------------------------------
+
+arAsker start: arWorker
+// => nil
+
+:load tests/repl-protocol/fixtures/ask_reload_v4.bt
+// => WARNING: 1 instance(s) of AskReload wait for a message that the class has no method for any more: `answered:for:`
+
+arWorker release: "third"
+// => #ok
+
+arAsker version
+// => 4
+
+arAsker got size
+// => 2
+
+// The new method takes the next answer, in the same process.
+arAsker start: arWorker
+// => nil
+
+arWorker release: "fourth"
+// => #ok
+
+arAsker got last
+// => {4, "ticket", "fourth"}
+
+arAsker pid =:= arPid
+// => true

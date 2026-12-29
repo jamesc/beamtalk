@@ -28,6 +28,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               fail_method_source: false,
               fail_lists: false,
               shadowed_alias: false,
+              more_aliases: [],
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -64,6 +65,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               test_classes: nil,
               run_tests_result: nil,
               load_tests_result: nil,
+              load_project_result: nil,
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
@@ -643,6 +645,48 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def project, do: get(:project)
 
+  # The project `my_app` with one dependency, which needs another, and the library.
+  def packages do
+    {:ok,
+     get(:packages) ||
+       [
+         package("my_app", %{"class_count" => 3, "dependencies" => ["HTTP"]}),
+         package("HTTP", %{
+           "version" => "0.3.0",
+           "class_count" => 1,
+           "dependencies" => ["json"],
+           "description" => "An HTTP client.",
+           "licenses" => ["Apache-2.0", "MIT"],
+           "repository" => "https://example.test/me/http",
+           "documentation" => "https://docs.example.test/http/",
+           "fetched_from" => "https://example.test/other/http"
+         }),
+         package("json", %{"fetched_from" => "https://example.test/me/json"}),
+         package("stdlib", %{"class_count" => 133})
+       ]}
+    |> unless_failing()
+  end
+
+  defp package(name, facts) do
+    Map.merge(
+      %{
+        "name" => name,
+        "version" => "1.0.0",
+        "class_count" => 0,
+        "dependencies" => [],
+        "description" => :null,
+        "licenses" => [],
+        "repository" => :null,
+        "documentation" => :null,
+        "fetched_from" => :null
+      },
+      facts
+    )
+  end
+
+  @doc "Test helper: set the rows of `packages/0`."
+  def set_packages(rows), do: put(:packages, rows)
+
   @doc "Test helper: set the workspace's project, or `nil` for none."
   def set_project(project), do: put(:project, project)
 
@@ -782,7 +826,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the standard library has an alias `Tree` too, and it comes first."
   def shadow_alias(shadow?), do: update(:shadowed_alias, fn _ -> shadow? end)
 
+  @doc "Test helper: these type aliases are there too."
+  def add_aliases(rows), do: update(:more_aliases, fn _ -> rows end)
+
   defp shadowed({:value, rows}) do
+    rows = rows ++ get(:more_aliases)
+
     tree = %{
       "name" => "Tree",
       "expansion" => "Integer",
@@ -877,11 +926,32 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def load_tests(run) do
     record({:load_tests})
     put(:test_run_id, run)
+
+    if holder = get(:load_tests_hold) do
+      send(holder, {:loading, self()})
+      receive do: (:go_on -> :ok)
+    end
+
     get(:load_tests_result) || {:ok, default_load_result()}
   end
 
+  def load_project(_pid, run) do
+    record({:load_project})
+    put(:test_run_id, run)
+
+    get(:load_project_result) ||
+      {:ok,
+       %{"classes" => [], "errors" => [], "summary" => "Reloaded 0 of 0 files", "warnings" => []}}
+  end
+
+  @doc "Test helper: what `load_project` answers."
+  def set_load_project(result), do: put(:load_project_result, result)
+
   # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
-  def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
+  def cancel_tests(run),
+    do: record({:cancel_tests, run}) && (get(:cancel_tests_result) || {:ok, 1})
+
+  def set_cancel_tests(result), do: put(:cancel_tests_result, result)
 
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
@@ -897,6 +967,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed the simulated `load_tests` result."
   def set_load_tests(result), do: put(:load_tests_result, result)
+
+  @doc "Test helper: hold every later load until its process, told to `pid`, gets `:go_on`."
+  def hold_load_tests(pid), do: put(:load_tests_hold, pid)
 
   defp default_test_classes do
     [%{"class" => "StubDemoTest", "selectors" => ["testOne", "testTwo"]}]
@@ -1702,6 +1775,24 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def conforming_classes_of(_protocol), do: {:value, %{"sites" => []}}
 
+  # The methods and fields whose types name an alias. Dependencies stand first here,
+  # as the workspace answers by name.
+  def type_users_of("RestartStrategy") do
+    row = %{"class_side" => false, "method" => nil, "field" => nil, "line" => 3}
+
+    {:value,
+     %{
+       "sites" => [
+         Map.merge(row, %{"class" => "HttpClient", "method" => "restart:"}),
+         Map.merge(row, %{"class" => "Ledger", "field" => "strategy"}),
+         Map.merge(row, %{"class" => "Ledger", "class_side" => true, "method" => "with:"})
+       ]
+     }}
+    |> unless_failing()
+  end
+
+  def type_users_of(_name), do: {:value, %{"sites" => []}}
+
   # BT-2669: the native-module "Callers" view (reverse of "go to native
   # source"). Return canned caller rows for the known `beamtalk_subprocess`
   # module so the UI flow (Callers popover render + navigable rows that open the
@@ -1754,12 +1845,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def callers_of_native_module(_module), do: unless_failing({:value, %{"sites" => []}})
 
-  def symbol_index(_scope), do: {:value, %{"classes" => get(:symbols) || []}}
+  def symbol_index(_scope) do
+    if pid = get(:symbols_hold) do
+      send(pid, {:symbols_wait, self()})
+      receive do: (:go_on -> :ok)
+    end
+
+    {:value, %{"classes" => get(:symbols) || []}}
+  end
+
+  @doc "Tell `pid` when the names are asked for, and answer once it says `:go_on`."
+  def hold_symbols(pid), do: put(:symbols_hold, pid)
 
   @doc "Test helper: seed the classes `symbol_index/1` answers."
   def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
 
-  def complete(_pid, _code), do: {:ok, []}
+  def complete(_pid, code), do: record({:complete, code}) && {:ok, []}
 
   # BT-2555: live-image hover docs for the CodeMirror editors. The stub returns
   # docs for a known class name so the UI flow can be exercised, and "" otherwise
@@ -1807,6 +1908,40 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: what every later `statements/2` answers, or a function of the text."
   def put_statements(reply), do: put(:statements, reply)
+
+  # BT-7358: as the fixture says that the workspace and the terminal are tested with.
+  @commands Path.expand(
+              "../../../../runtime/apps/beamtalk_workspace/test/fixtures/repl_commands.json",
+              __DIR__
+            )
+  @external_resource @commands
+  @commands @commands |> File.read!() |> :json.decode()
+
+  def command(line) do
+    listed = %{"kind" => "commands", "commands" => @commands["commands"]}
+
+    case get(:command) || Enum.find(@commands["cases"], &(String.trim(&1["line"]) == line)) do
+      {:error, _} = error -> error
+      _ when line == ":help" -> {:ok, listed}
+      %{"answer" => answer} -> {:ok, Map.reject(answer, fn {_, value} -> value == :null end)}
+      nil -> raise "repl_commands.json has no case for #{line}"
+    end
+  end
+
+  @doc "Test helper: the error that every later `command/1` answers."
+  def put_command_error(reason), do: put(:command, {:error, reason})
+
+  def erlang_help(module, function),
+    do: record({:erlang_help, module, function}) && {:ok, "Erlang module: #{module}\n"}
+
+  # BT-7358: a text that ends in a colon goes on, or what `put_input_finished/1`
+  # says. The real rule is the compiler's.
+  def input_finished(_pid, code) do
+    get(:input_finished) || {:ok, not String.ends_with?(code, ":")}
+  end
+
+  @doc "Test helper: what every later `input_finished/2` answers."
+  def put_input_finished(reply), do: put(:input_finished, reply)
 
   # BT-4583: with a `source_path` the stub answers one info diagnostic naming
   # the path, so a LiveView test can see which file the request was scoped to.
