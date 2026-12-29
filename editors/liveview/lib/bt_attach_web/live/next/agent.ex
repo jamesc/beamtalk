@@ -802,6 +802,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp status(%{questions: [_ | _]}), do: "The agent asks for permission"
   defp status(%{status: :idle}), do: ""
+  defp status(%{summing: true}), do: "The agent sums the conversation up"
   defp status(_agent), do: "The agent works"
 
   defp changed(1), do: "1 unsaved change is the agent's"

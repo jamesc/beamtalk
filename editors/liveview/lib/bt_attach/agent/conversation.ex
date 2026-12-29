@@ -430,6 +430,8 @@ defmodule BtAttach.Agent.Conversation do
   defp begin(state, prompt, servers) do
     state = add(state, %{kind: :question, text: prompt})
     given = Choice.given(state.choice, state.default)
+    same_model? = state.choice.model == state.asked.model
+    state = if same_model?, do: state, else: %{state | memory: Memory.other_model(state.memory)}
 
     # A running Claude Code keeps its model and its servers, and one that isn't signed in
     # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
@@ -682,7 +684,8 @@ defmodule BtAttach.Agent.Conversation do
       questions: state.questions,
       waiting: state.waiting,
       todo: state.todo.tasks,
-      memory: Memory.shown(state.memory),
+      # Another model can hold more or less, and says so only with its first answer.
+      memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
       summing: state.memory.summing,
       entries: Enum.reverse(state.entries)
     }

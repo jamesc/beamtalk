@@ -475,6 +475,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     publish(view, status: :running, summing: true, memory: %{used: 180_000, room: 200_000})
     assert has_element?(view, "#agent-memory.loud summary", "90%")
     assert view |> element("#agent-now") |> render() =~ "Summing the conversation up"
+    assert render(view) =~ "The agent sums the conversation up"
     # A new one can only start when the turn is over.
     refute has_element?(view, "#agent-memory button")
 

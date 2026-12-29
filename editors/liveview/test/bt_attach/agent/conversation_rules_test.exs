@@ -604,6 +604,16 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     send(server, {:agent_turn, worker, :ok})
     assert %{memory: %{used: 20_000}, summing: false} = Conversation.snapshot(server)
 
+    # Not of another model, before its answer and during it. Chosen back, it is known.
+    :ok = Conversation.choose(server, %{model: "haiku"})
+    assert Conversation.snapshot(server).memory == nil
+    :ok = Conversation.choose(server, %{model: nil})
+    assert %{used: 20_000} = Conversation.snapshot(server).memory
+    :ok = Conversation.choose(server, %{model: "haiku"})
+    worker = ask(server)
+    assert Conversation.snapshot(server).memory == nil
+    send(server, {:agent_turn, worker, :ok})
+
     :ok = Conversation.clear(server)
     assert Conversation.snapshot(server).memory == nil
   end

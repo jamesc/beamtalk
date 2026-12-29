@@ -66,6 +66,10 @@ defmodule BtAttach.Agent.Memory do
   def take(memory, message),
     do: if(summed_up?(message), do: %{memory | used: nil, summing: false}, else: memory)
 
+  @doc "The next question goes to another model: how much that one can hold isn't known yet."
+  @spec other_model(t()) :: t()
+  def other_model(memory), do: %{memory | holds: nil}
+
   @doc "Whether Claude Code says that it has summed the conversation up."
   @spec summed_up?(map()) :: boolean()
   def summed_up?(message),
