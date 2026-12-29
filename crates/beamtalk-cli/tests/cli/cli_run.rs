@@ -1650,6 +1650,7 @@ fn startup_failure_fixture_project() -> tempfile::TempDir {
     mode =:= "exit0" ifTrue: [Program exit: 0]
     mode =:= "crash" ifTrue: [self error: "BOOT_SETTING is broken"]
     mode =:= "halt" ifTrue: [Erlang erlang halt: 3]
+    mode =:= "wait" ifTrue: [[File exists: "go"] whileFalse: [Timer sleep: 50]]
     #()
 "#,
     );
@@ -1777,6 +1778,58 @@ fn a_project_opens_without_its_application_bt_7373() {
     beamtalk("crash", &["workspace", "start", "--no-application"])
         .success()
         .stdout(contains("isn't running, as you asked."));
+}
+
+/// BT-7373: while one start waits, another command says so and doesn't wait too.
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn a_second_start_does_not_wait_for_the_first_bt_7373() {
+    use std::time::{Duration, Instant};
+
+    let project = startup_failure_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let beamtalk = |args: &[&str]| {
+        let mut command = cli_common::beamtalk();
+        command
+            .current_dir(project.path())
+            .env("BOOT_MODE", "wait")
+            .args(args);
+        command
+    };
+    let start = ["workspace", "start", "--env", "BOOT_MODE"];
+    beamtalk(&["workspace", "start", "--no-application"])
+        .assert()
+        .success();
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| beamtalk(&start).output().expect("start it"));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let is_starting = || {
+            let status = beamtalk(&["workspace", "status"]).output().expect("ask");
+            String::from_utf8_lossy(&status.stdout).contains("App:       starting")
+        };
+        while !is_starting() {
+            // Else the first one would wait for ever.
+            if Instant::now() > deadline {
+                std::fs::write(project.path().join("go"), "").unwrap();
+                panic!("the application never began to start");
+            }
+        }
+        let second = beamtalk(&start).output().expect("start it again");
+        let run = beamtalk(&["run", "."]).output().expect("run it");
+        std::fs::write(project.path().join("go"), "").unwrap();
+        let said = String::from_utf8_lossy(&second.stdout).into_owned();
+        assert!(said.contains("still starting"), "{said}");
+        let said = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(said.contains("still starting"), "{said}");
+        assert_eq!(run.status.code(), Some(1));
+        let first = first.join().unwrap();
+        let said = String::from_utf8_lossy(&first.stdout).into_owned();
+        assert!(said.contains("runs now."), "{said}");
+    });
 }
 
 /// BT-6929: output queued to a child program that stopped reading its input does not

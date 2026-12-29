@@ -11,8 +11,10 @@
 //! printed, never a value, and nothing is stored.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::beam_compiler::escape_erlang_string;
+use crate::commands::slow_start::SlowStart;
 use crate::commands::util::to_forward_slash;
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_cli::repl_startup::{ApplicationStart, BeamPaths};
@@ -85,6 +87,10 @@ impl ApplicationArgs {
     }
 }
 
+/// What there is to say if a start is asked for while one goes on.
+pub(crate) const STILL_STARTING: &str = "The application is still starting, so nothing was \
+     changed. Try again in a moment, or end it with: beamtalk workspace stop";
+
 /// The workspace a project was opened in, and what runs there.
 pub(crate) struct Opened<'a> {
     pub env: &'a Env,
@@ -119,6 +125,10 @@ impl Opened<'_> {
                     && let Some(app) = self.app
                 {
                     lines.push(format!("The application {app} runs now."));
+                }
+                if started == Started::Starting {
+                    lines.push(STILL_STARTING.to_string());
+                    return Ok(lines);
                 }
                 started == Started::Already
             };
@@ -196,14 +206,14 @@ impl Opened<'_> {
             .map(|name| format!("\"{name}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let output = WorkspaceClient {
+        let client = WorkspaceClient {
             env: self.env,
             paths: self.paths,
             beam_paths: self.beam_paths,
             project_root: self.project_root,
             workspace_id: self.workspace_id,
-        }
-        .eval(&format!(
+        };
+        let eval = format!(
             "Call = fun(M, F, A) -> \
                  case rpc:call('{node}', M, F, A, infinity) of \
                      {{badrpc, Reason}} -> io:format(\"~tp~n\", [Reason]), halt(1); \
@@ -213,6 +223,7 @@ impl Opened<'_> {
              Say = fun(Text) -> io:format(\"~ts~n\", [Text]), halt(0) end, \
              case Call(beamtalk_workspace_application, status, []) of \
                  #{{state := running}} -> {once_it_runs}Say(already); \
+                 #{{state := starting}} -> Say(starting); \
                  _ -> \
                      {before}\
                      [Call(os, putenv, [Name, os:getenv(Name)]) || Name <- [{names}]], \
@@ -229,11 +240,24 @@ impl Opened<'_> {
                              end \
                      end \
              end."
-        ))?;
+        );
+        // A supervisor may wait for as long as it likes. The person hears of it.
+        let output = std::thread::scope(|scope| {
+            let mut slow = SlowStart::new();
+            let answer = scope.spawn(|| client.eval(&eval));
+            while !answer.is_finished() {
+                slow.waiting_for("the application", None);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answer
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })?;
         match String::from_utf8_lossy(&output.stdout).trim() {
             "already" if output.status.success() => Ok(Started::Already),
             "started" if output.status.success() => Ok(Started::Now),
             "failed" if output.status.success() => Ok(Started::Failed),
+            "starting" if output.status.success() => Ok(Started::Starting),
             said => Err(miette!(
                 "Can't start the application in the workspace that runs already.\n\
                  Try stopping the workspace first with: beamtalk workspace stop\n\
@@ -249,6 +273,8 @@ impl Opened<'_> {
 pub(crate) enum Started {
     /// It ran before.
     Already,
+    /// Somebody else's start isn't over yet, so this one did nothing.
+    Starting,
     Now,
     Failed,
 }
