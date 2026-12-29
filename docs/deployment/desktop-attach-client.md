@@ -138,10 +138,11 @@ its window or the app: it may have work to do while nobody looks. It uses memory
 all that time, so stop the ones you no longer need. It ends with your computer's
 shutdown too.
 
-A project that you start in a terminal with `beamtalk repl` or `beamtalk workspace
-start` stops by itself when nobody has used it for four hours, unless you gave it
-another `--idle-timeout`. The list then says *stopped when idle* (from Beamtalk
-0.12 on). Opening such a project in the app while it runs changes nothing about
+A project that you start in a terminal with `beamtalk repl`, `beamtalk ide` (also
+with `--app`) or `beamtalk workspace start` stops by itself when nobody has used it
+for four hours, unless you gave it another `--idle-timeout`. The list then says
+*stopped when idle* (from Beamtalk 0.12 on). A service that you start with
+`beamtalk run .` runs until you stop it. Opening such a project in the app while it runs changes nothing about
 that; while its window is open, it doesn't stop.
 
 ## How the app finds your programs
