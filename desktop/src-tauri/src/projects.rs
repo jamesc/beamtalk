@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 use beamtalk_desktop_broker::cli_ops::{self, BROWSER_IDE_GRACE, BrowserIde, Cli};
@@ -24,10 +24,10 @@ use beamtalk_desktop_broker::{browser, readiness};
 use beamtalk_process::erl::Env;
 use beamtalk_workspace::unsaved_edits::unsaved_edits_notice;
 
-use crate::commands::{detach_internal, emit_progress, locked};
-use crate::dto::{Failure, Help, StopQuestion};
-use crate::ide;
+use crate::commands::{self, detach_internal, emit_progress, locked};
+use crate::dto::{AttachOutcome, Failure, Help, StopQuestion, short};
 use crate::state::AppState;
+use crate::{ide, list_window};
 
 /// Stands for the choice of a folder in [`AppState::closing`]; no id has a space.
 const CHOOSING: &str = "a folder";
@@ -105,8 +105,10 @@ fn choose(
     if !locked(&state.closing).insert(CHOOSING.to_string()) {
         return None;
     }
+    let window = list_window::to_ask_in(app, list_window::LABEL);
+    let asking = state.asking.begin();
     let mut dialog = app.dialog().file();
-    if let Some(window) = app.get_webview_window("picker") {
+    if let Some(window) = window {
         dialog = dialog.set_parent(&window);
     }
     // GTK's dialog else starts at "Recent", where no folder can be chosen. The
@@ -116,6 +118,7 @@ fn choose(
         dialog = dialog.set_directory(home);
     }
     let chosen = show(dialog);
+    drop(asking);
     locked(&state.closing).remove(CHOOSING);
     chosen?.into_path().ok()
 }
@@ -146,7 +149,9 @@ pub fn start(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
-    ensure_running(&app, &state, &workspace_id)
+    list_window::working(&app, &workspace_id, || {
+        ensure_running(&app, &state, &workspace_id)
+    })
 }
 
 /// Start the workspace of a project if it doesn't run.
@@ -157,19 +162,25 @@ pub fn ensure_running(app: &AppHandle, state: &AppState, id: &str) -> Result<(),
         return Ok(());
     }
     let Some(folder) = workspace.project_path else {
-        return Err(failed("it doesn't say which folder is its project's.", &[]));
+        return Err(failed(
+            "its folder is not known. Open that again, with “Open a folder…” in the list.",
+            &[],
+        ));
     };
     if !folder.is_dir() {
-        let gone = format!("the folder {} is not there any more.", folder.display());
-        return Err(failed(&gone, &[]));
+        let gone = format!(
+            "the folder {} is not there any more. If you moved it, open it at its new place.",
+            short(&folder, dirs::home_dir().as_deref())
+        );
+        return Err(failed(&gone, &[Help::Retry]));
     }
     emit_progress(app, id, "starting");
     tracing::info!(workspace_id = id, "starting the workspace");
     with_cli(state, |cli| cli.start_workspace(id, &folder)).map_err(|e| {
         tracing::error!(workspace_id = id, error = %e, "the workspace did not start");
         let helps: &[Help] = match e {
-            BrokerError::CliFailed(..) => &[Help::Log],
-            _ => &[],
+            BrokerError::CliFailed(..) => &[Help::Retry, Help::Log],
+            _ => &[Help::Retry],
         };
         failed(&reason(&e), helps)
     })
@@ -177,7 +188,13 @@ pub fn ensure_running(app: &AppHandle, state: &AppState, id: &str) -> Result<(),
 
 fn find(state: &AppState, id: &str) -> Result<WorkspaceSummary, Failure> {
     all(state)
-        .map_err(|e| Failure::new(e.to_string(), &[]))?
+        .map_err(|e| {
+            tracing::error!(error = %e, "the projects can't be read");
+            Failure::new(
+                "The projects on this computer can't be read.".to_string(),
+                &[],
+            )
+        })?
         .into_iter()
         .find(|workspace| workspace.id == id)
         .ok_or_else(|| Failure::new("It is not on this computer any more.".to_string(), &[]))
@@ -207,37 +224,66 @@ pub fn has_ide_command(state: &AppState) -> bool {
     with_cli(state, |cli| Ok(cli.has_ide())).unwrap_or(false)
 }
 
-/// Stop the workspace and close its window. If that loses edits or the coding
-/// agent is in the middle of a turn, nothing stops unless the person is `sure`:
-/// the answer is what to ask them.
+/// What to ask a person before the workspace stops: if that loses edits, or the
+/// coding agent is in the middle of a turn.
+#[tauri::command(async)]
+pub fn stop_question(workspace_id: String, state: State<'_, AppState>) -> Option<StopQuestion> {
+    let edits = beamtalk_workspace::workspace_dir(&workspace_id)
+        .ok()
+        .and_then(|dir| unsaved_edits_notice(&dir));
+    let message = what_a_stop_loses(edits, agent_works_in(&state, &workspace_id))?;
+    let title = format!("Stop {}?", discovery::workspace_name(&workspace_id));
+    Some(StopQuestion { title, message })
+}
+
+/// Stop the workspace and close its window. The list has asked [`stop_question`].
 #[tauri::command(async)]
 pub fn stop(
     workspace_id: String,
-    sure: bool,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<Option<StopQuestion>, Failure> {
-    if !sure {
-        let edits = beamtalk_workspace::workspace_dir(&workspace_id)
-            .ok()
-            .and_then(|dir| unsaved_edits_notice(&dir));
-        if let Some(message) = stop_question(edits, agent_works_in(&state, &workspace_id)) {
-            let title = format!("Stop {}?", discovery::workspace_name(&workspace_id));
-            return Ok(Some(StopQuestion { title, message }));
-        }
-    }
+) -> Result<(), Failure> {
+    list_window::working(&app, &workspace_id, || {
+        end(&workspace_id, &app, &state)?;
+        let open: Vec<String> = locked(&state.attach)
+            .attached_ids()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        remember(&state, |projects| {
+            projects.stopped(&workspace_id, open.iter().map(String::as_str));
+        });
+        Ok(())
+    })
+}
+
+/// Stop the workspace and open it again. In one, so that it doesn't end halfway
+/// if the list is put away meanwhile.
+#[tauri::command(async)]
+pub fn restart(
+    workspace_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AttachOutcome, Failure> {
+    list_window::working(&app, &workspace_id, || {
+        end(&workspace_id, &app, &state)?;
+        commands::open(&workspace_id, &app, &state)
+    })
+}
+
+fn end(workspace_id: &str, app: &AppHandle, state: &AppState) -> Result<(), Failure> {
     tracing::info!(workspace_id, "stopping the workspace");
-    emit_progress(&app, &workspace_id, "stopping");
-    with_cli(&state, |cli| cli.stop_workspace(&workspace_id))
+    emit_progress(app, workspace_id, "stopping");
+    with_cli(state, |cli| cli.stop_workspace(workspace_id))
         .map_err(|e| Failure::new(format!("Did not stop: {}", reason(&e)), &[Help::Log]))?;
-    locked(&state.versions).remove(&workspace_id);
-    stop_browser_ide(&state, &workspace_id);
-    let _ = detach_internal(&app, &state, &workspace_id);
-    Ok(None)
+    locked(&state.versions).remove(workspace_id);
+    stop_browser_ide(state, workspace_id);
+    let _ = detach_internal(app, state, workspace_id);
+    Ok(())
 }
 
 /// What to say before a workspace stops; `None` if nothing is lost.
-fn stop_question(edits: Option<String>, agent_works: bool) -> Option<String> {
+fn what_a_stop_loses(edits: Option<String>, agent_works: bool) -> Option<String> {
     let agent =
         agent_works.then(|| "The agent is still working in it. Stopping ends that.".to_string());
     let parts: Vec<_> = edits.into_iter().chain(agent).collect();
@@ -265,26 +311,32 @@ pub fn open_in_browser(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
+    list_window::working(&app, &workspace_id, || {
+        in_the_browser(&workspace_id, &app, &state)
+    })
+}
+
+fn in_the_browser(workspace_id: &str, app: &AppHandle, state: &AppState) -> Result<(), Failure> {
     // Not left to `beamtalk ide`: on Windows what that starts ends with it.
-    ensure_running(&app, &state, &workspace_id)?;
+    ensure_running(app, state, workspace_id)?;
     let failed = |why: &str| {
         let message = format!("Did not open in the browser: {why}");
-        Failure::new(message, &[Help::Restart, Help::Log])
+        Failure::new(message, &[Help::Browser, Help::Restart, Help::Log])
     };
-    if !ide::ready_for_browser(&app, &state, &workspace_id).map_err(|why| failed(&why))? {
+    if !ide::ready_for_browser(app, state, workspace_id).map_err(|why| failed(&why))? {
         return Ok(());
     }
     let starting = state.starting.begin();
-    let ide = with_cli(&state, |cli| cli.open_ide(&workspace_id, &state.quitting))
+    let ide = with_cli(state, |cli| cli.open_ide(workspace_id, &state.quitting))
         .map_err(|e| failed(&reason(&e)))?;
     keep(
         locked(&state.browser_ides)
-            .entry(workspace_id.clone())
+            .entry(workspace_id.to_string())
             .or_default(),
         ide,
     );
     drop(starting);
-    remember(&state, |projects| projects.opened(&workspace_id));
+    remember(state, |projects| projects.opened(workspace_id));
     Ok(())
 }
 
@@ -359,34 +411,52 @@ pub fn remember(
     }
 }
 
-/// The workspace that `beamtalk ide --app` asked this app to open, until the list
-/// has heard of it. Apart from [`AppState`], which is ready later than another
-/// start of the app may ask.
-#[derive(Default)]
-pub struct Wanted(Mutex<Option<String>>);
+/// The project to open without a click in the list, until that has heard of it.
+/// Apart from [`AppState`], which is ready later than another start of the app may
+/// ask.
+#[derive(Debug, Default)]
+pub struct Wanted(Mutex<Want>);
 
-impl Wanted {
-    pub fn take(&self) -> Option<String> {
-        locked(&self.0).take()
-    }
+#[derive(Debug, Default)]
+enum Want {
+    #[default]
+    Nothing,
+    /// The one opened last: the app was started, or its icon in the Dock clicked.
+    TheLast,
+    /// The workspace that `beamtalk ide --app` asked for.
+    This(String),
 }
 
-/// Note the workspace that `args` ask to open: `--workspace <id>`, which
-/// `beamtalk ide --app` starts the app with. The list opens it, as if clicked.
-pub fn wanted_by(wanted: &Wanted, args: &[String]) {
-    let mut args = args.iter().skip_while(|arg| *arg != "--workspace");
-    if let Some(id) = args.nth(1) {
+impl Wanted {
+    /// Told once, so that one that fails to open is not tried again.
+    pub fn take(&self, last: impl FnOnce() -> Option<String>) -> Option<String> {
+        match std::mem::take(&mut *locked(&self.0)) {
+            Want::Nothing => None,
+            Want::TheLast => last(),
+            Want::This(id) => Some(id),
+        }
+    }
+
+    pub fn want_the_last(&self) {
+        *locked(&self.0) = Want::TheLast;
+    }
+
+    /// Note the workspace that `args` ask to open: `--workspace <id>`, which
+    /// `beamtalk ide --app` starts the app with. Whether they do.
+    pub fn by(&self, args: &[String]) -> bool {
+        let mut args = args.iter().skip_while(|arg| *arg != "--workspace");
+        let Some(id) = args.nth(1) else {
+            return false;
+        };
         tracing::info!(workspace_id = %id, "asked to open a workspace");
-        *locked(&wanted.0) = Some(id.clone());
+        *locked(&self.0) = Want::This(id.clone());
+        true
     }
 }
 
 /// The menu's *Open a Folder…*: the list asks, so that it shows what comes of it.
 pub fn ask_for_folder(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("picker") {
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    list_window::show(app);
     let _ = app.emit("open-a-folder", ());
 }
 
@@ -405,11 +475,12 @@ fn with_cli<T>(
 /// Why something failed: in the CLI's own words where it has some.
 fn reason(error: &BrokerError) -> String {
     match error {
-        BrokerError::CliFailed(command, _, said) if said.is_empty() => {
-            format!("`beamtalk {command}` failed.")
+        BrokerError::CliFailed(_, _, said) if !said.is_empty() => said.clone(),
+        BrokerError::CliFailed(..) => "Beamtalk did not say why.".to_string(),
+        BrokerError::CliNotFound => {
+            "Beamtalk was not found on this computer. Install it, and try again.".to_string()
         }
-        BrokerError::CliFailed(_, _, said) => said.clone(),
-        other => format!("{other}."),
+        _ => "Beamtalk could not be run.".to_string(),
     }
 }
 
@@ -448,13 +519,25 @@ mod tests {
         let wanted = Wanted::default();
         let asked = |args: &[&str]| {
             let args: Vec<_> = args.iter().map(ToString::to_string).collect();
-            wanted_by(&wanted, &args);
-            wanted.take()
+            wanted.want_the_last();
+            let by_them = wanted.by(&args);
+            (by_them, wanted.take(|| Some("last".to_string())).unwrap())
         };
-        assert_eq!(asked(&["beamtalk-desktop"]), None);
-        assert_eq!(asked(&["beamtalk-desktop", "--workspace"]), None);
-        let id = asked(&["beamtalk-desktop", "--workspace", "3440f4509825"]);
-        assert_eq!(id.as_deref(), Some("3440f4509825"));
+        let last = (false, "last".to_string());
+        assert_eq!(asked(&["beamtalk-desktop"]), last);
+        assert_eq!(asked(&["beamtalk-desktop", "--workspace"]), last);
+        let this = asked(&["beamtalk-desktop", "--workspace", "3440f4509825"]);
+        assert_eq!(this, (true, "3440f4509825".to_string()));
+    }
+
+    #[test]
+    fn what_is_wanted_is_opened_once() {
+        let wanted = Wanted::default();
+        let last = || Some("last".to_string());
+        assert_eq!(wanted.take(last), None);
+        wanted.want_the_last();
+        assert_eq!(wanted.take(last), last());
+        assert_eq!(wanted.take(last), None);
     }
 
     #[test]
@@ -487,11 +570,11 @@ mod tests {
 
     #[test]
     fn a_stop_asks_only_if_something_is_lost() {
-        assert_eq!(stop_question(None, false), None);
+        assert_eq!(what_a_stop_loses(None, false), None);
         let edits = || Some("1 unsaved edit".to_string());
-        assert_eq!(stop_question(edits(), false), edits());
-        assert!(stop_question(None, true).unwrap().contains("The agent"));
-        let both = stop_question(edits(), true).unwrap();
+        assert_eq!(what_a_stop_loses(edits(), false), edits());
+        assert!(what_a_stop_loses(None, true).unwrap().contains("The agent"));
+        let both = what_a_stop_loses(edits(), true).unwrap();
         assert!(both.starts_with("1 unsaved edit\n\nThe agent"), "{both}");
     }
 

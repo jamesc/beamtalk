@@ -91,6 +91,8 @@ pub fn refusal(runs: Option<&str>, ide: Option<&str>) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Help {
+    /// Open it again, and start only what doesn't run.
+    Retry,
     Browser,
     Restart,
     Log,
@@ -178,6 +180,9 @@ pub struct PickerView {
     pub missing: Option<String>,
     /// The id of a project to open now, told once.
     pub wanted: Option<String>,
+    /// The id of a project to put first in the list instead of opening it, because
+    /// the person stopped it by hand; told once too.
+    pub offered: Option<String>,
 }
 
 /// The sentence about programs that are not on `path`. The coding agent is not

@@ -252,7 +252,8 @@ IDE page the "LiveView IDE" section above already covers (ADR 0097 Decision:
 wire protocol"). Every row's LiveView-IDE column applies unchanged to a
 workspace window opened this way. What the desktop app adds sits entirely
 outside the op vocabulary this table tracks: a **list of projects** (BT-7347:
-search, open, start, stop, new project) that reads the local filesystem and,
+search, open, start, stop, new project; BT-7349: also over an open IDE, whose page
+can ask for it with a link but reaches none of the app's commands) that reads the local filesystem and,
 to start or stop a workspace, make a project or open the IDE in the browser,
 runs the installed CLI's `workspace start`, `workspace stop`, `new --app` and
 `ide`. It starts a workspace with an `--idle-timeout` that never ends, so that it

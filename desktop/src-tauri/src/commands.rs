@@ -44,7 +44,9 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 use beamtalk_desktop_broker::cli_ops::BROWSER_IDE_GRACE;
+use beamtalk_desktop_broker::discovery::WorkspaceSummary;
 use beamtalk_desktop_broker::monitor::{self, Monitor};
+use beamtalk_desktop_broker::projects::Projects;
 use beamtalk_desktop_broker::readiness::{self, ProbeTimeouts, ReadinessState};
 use beamtalk_desktop_broker::spawn::{LaunchConfig, page_url};
 use beamtalk_desktop_broker::{cli_ops, discovery, ide_release, reap};
@@ -54,8 +56,9 @@ use crate::dto::{
     AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, Failure, Help, PickerView,
     missing_programs, refusal, workspace_views,
 };
+use crate::failures::{self, did_not_open};
 use crate::state::{AppState, InFlight};
-use crate::{ide, links, menu, projects};
+use crate::{ide, links, list_window, menu, projects};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -128,11 +131,32 @@ pub fn list_workspaces(
     let missing = state
         .known_search_path()
         .and_then(|path| missing_programs(path, cli_ops::resolve_cli_path(path).is_ok()));
+    let mut offered = None;
+    let wanted = wanted.take(|| {
+        let last = last_opened(&summaries, &remembered)?;
+        if remembered.is_stopped_by_hand(last) {
+            offered = Some(last.id.clone());
+            return None;
+        }
+        Some(last.id.clone())
+    });
     Ok(PickerView {
         workspaces,
         missing,
-        wanted: wanted.take(),
+        wanted,
+        offered,
     })
+}
+
+/// The project that was opened last in the app, of those in the list.
+fn last_opened<'a>(
+    listed: &'a [WorkspaceSummary],
+    remembered: &Projects,
+) -> Option<&'a WorkspaceSummary> {
+    listed
+        .iter()
+        .filter(|workspace| remembered.opened_here(&workspace.id).is_some())
+        .max_by_key(|workspace| (remembered.opened_here(&workspace.id), &workspace.id))
 }
 
 /// Attach to `workspace_id`: focus the existing window if already attached
@@ -145,19 +169,30 @@ pub fn attach(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AttachOutcome, Failure> {
+    list_window::working(&app, &workspace_id, || open(&workspace_id, &app, &state))
+}
+
+/// The body of [`attach`] and of the second half of a restart.
+pub fn open(
+    workspace_id: &str,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<AttachOutcome, Failure> {
     // Atomic decide-and-claim (not a separate decide-then-record): closes
     // the exact TOCTOU race the BT-2984 spike found in its own throwaway
     // coordinator, where two near-simultaneous attach clicks for the same
     // workspace both saw "nothing tracked" and both spawned a front. See
     // `beamtalk_desktop_shell::attach`'s module docs.
-    let decision = locked(&state.attach).decide_and_claim(&workspace_id);
+    let decision = locked(&state.attach).decide_and_claim(workspace_id);
     tracing::info!(workspace_id = %workspace_id, ?decision, "attach requested");
 
     let generation = match decision {
         AttachDecision::FocusExisting { window_id, .. } => {
             if let Some(window) = app.get_webview_window(&window_id) {
+                let _ = window.unminimize();
                 let _ = window.set_focus();
             }
+            list_window::project_opened(app);
             return Ok(AttachOutcome::Focused);
         }
         AttachDecision::AlreadyInFlight => return Ok(AttachOutcome::AlreadyAttaching),
@@ -168,25 +203,19 @@ pub fn attach(
     // early returns below) must release the claim on failure, or record the
     // real attachment on success, so a future attach click is never stuck
     // behind a claim nothing will resolve.
-    let opened = projects::ensure_running(&app, &state, &workspace_id)
-        .and_then(|()| attach_and_open_window(&app, &state, &workspace_id, generation));
+    let opened = projects::ensure_running(app, state, workspace_id)
+        .and_then(|()| attach_and_open_window(app, state, workspace_id, generation));
     match opened {
         Ok(outcome) => {
-            projects::remember(&state, |projects| projects.opened(&workspace_id));
+            projects::remember(state, |projects| projects.opened(workspace_id));
+            list_window::project_opened(app);
             Ok(outcome)
         }
         Err(err) => {
-            locked(&state.attach).release_claim(&workspace_id, generation);
+            locked(&state.attach).release_claim(workspace_id, generation);
             Err(err)
         }
     }
-}
-
-/// What may help when a workspace that runs did not open.
-const DID_NOT_OPEN: [Help; 3] = [Help::Browser, Help::Restart, Help::Log];
-
-fn did_not_open(why: &str) -> Failure {
-    Failure::new(format!("Did not open: {why}"), &DID_NOT_OPEN)
 }
 
 /// The claimed part of [`attach`]: spawn, wait for readiness, open a window,
@@ -203,7 +232,8 @@ fn attach_and_open_window(
     workspace_id: &str,
     generation: u64,
 ) -> Result<AttachOutcome, Failure> {
-    let launcher = ide::launcher_for(app, state, workspace_id).map_err(|why| did_not_open(&why))?;
+    let launcher = ide::launcher_for(app, state, workspace_id)
+        .map_err(|_| did_not_open("its IDE was not downloaded.", &[Help::Retry]))?;
     emit_progress(app, workspace_id, "spawning");
     tracing::info!(workspace_id, launcher = %launcher.display(), "spawning front");
 
@@ -219,7 +249,7 @@ fn attach_and_open_window(
         Ok(result) => result,
         Err(err) => {
             tracing::error!(workspace_id, %err, "spawn failed");
-            return Err(did_not_open(&format!("{err}.")));
+            return Err(failures::of_the_start(&err));
         }
     };
     let pid = child.id();
@@ -315,18 +345,21 @@ fn attach_and_open_window(
                     Some(readiness::own_version().to_string())
                 }
                 readiness::FailureReason::WorkspaceTooOld => ide_version,
-                _ => return Err(did_not_open(&format!("{}.", reason.describe()))),
+                _ => return Err(failures::of_the_connection(&reason)),
             };
             let runs = locked(&state.versions).get(workspace_id).cloned();
             return Err(Failure::new(
                 refusal(runs.as_deref(), needs.as_deref()),
-                &DID_NOT_OPEN,
+                &[Help::Browser, Help::Restart, Help::Log],
             ));
         }
         ReadinessState::TimedOut(timed_out_stage) => {
             tracing::error!(workspace_id, ?timed_out_stage, "readiness timed out");
             kill_and_untrack(state, workspace_id, port);
-            return Err(did_not_open("the workspace did not answer in time."));
+            return Err(did_not_open(
+                "the project did not answer in time.",
+                &[Help::Retry, Help::Restart, Help::Log],
+            ));
         }
         // `wait_ready` only ever returns one of the three arms above — but
         // matched exhaustively (not `_`) rather than treated as unreachable,
@@ -356,7 +389,10 @@ fn attach_and_open_window(
             // it — kill it rather than leaking a live, untracked, cookie-
             // bearing process for the rest of this session.
             kill_and_untrack(state, workspace_id, port);
-            return Err(did_not_open(&err));
+            return Err(did_not_open(
+                "its window could not be opened.",
+                &[Help::Retry, Help::Browser],
+            ));
         }
     };
 
@@ -371,7 +407,10 @@ fn attach_and_open_window(
                 std::thread::spawn(move || {
                     let state = app.state::<AppState>();
                     if may_close(&app, &state, &id, std::slice::from_ref(&id)) {
+                        // It may be the last one, and the app end with it.
+                        remember_windows(&app);
                         let _ = detach_internal(&app, &state, &id);
+                        list_window::settle(&app, true);
                     }
                 });
             }
@@ -409,7 +448,7 @@ fn attach_and_open_window(
         );
         let _ = window.destroy();
         kill_and_untrack(state, workspace_id, port);
-        return Err(did_not_open("it was closed meanwhile."));
+        return Err(did_not_open("it was closed meanwhile.", &[Help::Retry]));
     }
     // The child is already tracked in `state.children` (inserted right
     // after spawn, above) — nothing more to do there on the success path.
@@ -436,6 +475,17 @@ fn open_window(
         .parse()
         .map_err(|e| format!("invalid front URL: {e}"))?;
     let home = page.clone();
+    let list_over = |label: &str| {
+        let (app, label) = (app.clone(), label.to_string());
+        move |to: &tauri::Url| {
+            let asked = links::is_to_the_list(to);
+            if asked {
+                list_window::asked_by_page(&app, &label);
+            }
+            asked
+        }
+    };
+    let (by_navigation, by_new_window) = (list_over(label), list_over(label));
     WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
         .title(window_title(&discovery::workspace_name(workspace_id)))
         // Roomy for an IDE, where Tauri's own default is 800x600.
@@ -443,9 +493,11 @@ fn open_window(
         .min_inner_size(720.0, 480.0)
         .center()
         .initialization_script(include_str!("workspace_window.js"))
-        .on_navigation(move |to| links::stays_or_opens_outside(&home, to))
-        .on_new_window(|to, _| {
-            links::open_outside(&to);
+        .on_navigation(move |to| !by_navigation(to) && links::stays_or_opens_outside(&home, to))
+        .on_new_window(move |to, _| {
+            if !by_new_window(&to) {
+                links::open_outside(&to);
+            }
             NewWindowResponse::Deny
         })
         .on_page_load(|window, load| {
@@ -541,7 +593,7 @@ fn may_close(app: &AppHandle, state: &AppState, what: &str, workspace_ids: &[Str
 fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: &[String]) -> bool {
     let (verb, window) = match workspace_ids {
         [id] if what != QUIT => ("Close", window_label(id)),
-        _ => ("Quit", "picker".to_string()),
+        _ => ("Quit", list_window::LABEL.to_string()),
     };
     ask(
         app,
@@ -561,7 +613,8 @@ fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: 
 
 /// A question before something is lost or downloaded.
 pub struct Question<'a> {
-    /// The label of the window it belongs to.
+    /// The label of the window it belongs to, if that can be seen
+    /// ([`list_window::to_ask_in`]).
     pub window: &'a str,
     pub title: &'a str,
     pub message: &'a str,
@@ -574,6 +627,9 @@ pub struct Question<'a> {
 
 /// Ask it and wait for the answer, so never on the main thread, which shows it.
 pub fn ask(app: &AppHandle, question: &Question<'_>) -> bool {
+    let state = app.state::<AppState>();
+    let window = list_window::to_ask_in(app, question.window);
+    let _asking = state.asking.begin();
     let mut dialog = app
         .dialog()
         .message(question.message)
@@ -583,7 +639,7 @@ pub fn ask(app: &AppHandle, question: &Question<'_>) -> bool {
             question.verb.to_string(),
             question.no.to_string(),
         ));
-    if let Some(window) = app.get_webview_window(question.window) {
+    if let Some(window) = window {
         dialog = dialog.parent(&window);
     }
     dialog.blocking_show()
@@ -595,11 +651,15 @@ pub fn ask_and_quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        quit_if_allowed(&app, &state);
+        // A question may have shown the list, with nothing else to be seen.
+        if !quit_if_allowed(&app, &state) {
+            list_window::settle(&app, false);
+        }
     });
 }
 
-fn quit_if_allowed(app: &AppHandle, state: &AppState) {
+/// Whether it quits; `false` also while the question is still on the screen.
+pub fn quit_if_allowed(app: &AppHandle, state: &AppState) -> bool {
     let mut ids: Vec<String> = locked(&state.attach)
         .attached_ids()
         .into_iter()
@@ -608,9 +668,11 @@ fn quit_if_allowed(app: &AppHandle, state: &AppState) {
     ids.extend(locked(&state.browser_ides).keys().cloned());
     ids.sort_unstable();
     ids.dedup();
-    if may_close(app, state, QUIT, &ids) {
+    let may = may_close(app, state, QUIT, &ids);
+    if may {
         quit_app(app, state);
     }
+    may
 }
 
 /// Shared by the `stop` command, "quit" (detach-all), and a workspace
@@ -676,10 +738,8 @@ pub fn detach_internal<R: tauri::Runtime>(
 /// Shared body of "quit the app": detach every tracked workspace (killing
 /// every front process, not just the picker), flush logs, then exit.
 ///
-/// The menu's Quit and closing the picker both end here
-/// ([`quit_if_allowed`]). Closing the picker (BT-3252) counts as quitting,
-/// since it's the app's only always-present window and there is no tray icon or
-/// other affordance to bring it back once closed.
+/// The menu's Quit and, except on macOS, closing the last window end here
+/// ([`quit_if_allowed`], [`list_window::settle`]).
 pub fn quit_app<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     remember_windows(app);
     quit_cleanup(app, state);
@@ -717,8 +777,7 @@ pub fn remember_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
 /// `RuntimeHandle::request_exit` is `unimplemented!()` under `MockRuntime`,
 /// so calling `AppHandle::exit` — even with nothing attached — panics
 /// unconditionally in a test. This function is as close as a test can get
-/// to exercising "the logic the picker's close handler and the Quit button
-/// both run" without hitting either limitation.
+/// to exercising what they all run without hitting either limitation.
 fn quit_cleanup<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     tracing::info!("quit requested");
     detach_all(app, state);
@@ -736,7 +795,7 @@ fn quit_cleanup<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
 }
 
 /// Detach every tracked workspace (kills every front process). Shared by the
-/// menu's Quit, closing the list ([`quit_app`]) and `main.rs`'s
+/// menu's Quit, closing the last window ([`quit_app`]) and `main.rs`'s
 /// `RunEvent::ExitRequested` handler (OS-level quit — `Cmd-Q`, taskbar
 /// close, `SIGTERM`, …) so a front process gets terminated the same way
 /// regardless of *how* the app is asked to exit; without the latter, an
@@ -1091,6 +1150,30 @@ mod tests {
 
         untrack_then(&children, &stops, "missing", |_| panic!("nothing to stop"));
         assert!(stops.wait_idle(Duration::ZERO), "no stop left counted");
+    }
+
+    #[test]
+    fn the_project_opened_last_here_is_the_last_one() {
+        let listed = ["a", "b", "c"].map(|id| WorkspaceSummary {
+            id: id.to_string(),
+            project_path: None,
+            node_name: String::new(),
+            alive: false,
+            version: None,
+            // Used elsewhere since, which doesn't count.
+            last_active: Some(u64::MAX),
+            started: None,
+            stopped_idle: false,
+        });
+        let mut remembered = Projects::default();
+        let last = |listed: &[WorkspaceSummary], remembered: &Projects| {
+            last_opened(listed, remembered).map(|last| last.id.clone())
+        };
+        assert_eq!(last(&listed, &remembered), None);
+        remembered.opened("b");
+        assert_eq!(last(&listed, &remembered).as_deref(), Some("b"));
+        // One that is not in the list: hidden, or its workspace was deleted.
+        assert_eq!(last(&listed[..1], &remembered), None);
     }
 
     /// BT-7349: a front that is still being started is in no list yet when the
