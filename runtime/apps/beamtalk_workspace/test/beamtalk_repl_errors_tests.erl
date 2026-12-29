@@ -359,8 +359,6 @@ ensure_structured_error_method_not_found_atom_selector_test() ->
     ),
     ?assertEqual(increment, Result#beamtalk_error.selector).
 
-%% Selector arriving as a binary (no existing atom to attach to the record)
-%% still renders the canonical quoted wording via generate_message/3.
 %% A class-side question gets near names of the class side, and says so.
 ensure_structured_error_class_method_not_found_test() ->
     Error = beamtalk_repl_errors:ensure_structured_error(
@@ -375,6 +373,8 @@ ensure_structured_error_class_method_not_found_test() ->
         maps:get(?BT_NEAR_KEY, Error#beamtalk_error.details)
     ).
 
+%% Selector arriving as a binary (no existing atom to attach to the record)
+%% still renders the canonical wording via generate_message/3.
 ensure_structured_error_method_not_found_binary_selector_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error(
         {method_not_found, 'Counter', <<"increment">>}

@@ -99,6 +99,10 @@
 :h HelpTestWidget class
 // => "== HelpTestWidget class ==_Class methods:_  create: name :: String -> HelpTestWidget__Inherited class methods from Object (1 methods): delegate_"
 
+// BT-7377: a question that looks on both sides gets the near names of both.
+:help HelpTestWidget craete:
+// => ERROR: HelpTestWidget has no craete:. Did you mean create:?
+
 // BT-7377: the near names of a class-side question are those of the class side.
 Beamtalk help: Actor class selector: #spwan
 // => ERROR: Actor class has no spwan. Did you mean spawn?

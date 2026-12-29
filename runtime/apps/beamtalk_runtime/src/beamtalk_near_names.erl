@@ -26,9 +26,10 @@ them.
 %% A message gives at most this many names.
 -define(MAX_NAMES, 3).
 
+%% `both` for a question that looks on the instance side and then on the class side.
 -type query() ::
     {class, atom() | binary()}
-    | {selector, Class :: atom(), instance | class, atom() | binary()}.
+    | {selector, Class :: atom(), instance | class | both, atom() | binary()}.
 
 -doc """
 The names that the misspelt one of `Query` is probably a slip of, among the classes
@@ -57,7 +58,11 @@ search({class, Name}) ->
 search({selector, Class, instance, Selector}) ->
     near(text(Selector), selectors(beamtalk_class_object:new(Class)));
 search({selector, Class, class, Selector}) ->
-    near(text(Selector), selectors(beamtalk_class_object:new_meta(Class))).
+    near(text(Selector), selectors(beamtalk_class_object:new_meta(Class)));
+search({selector, Class, both, Selector}) ->
+    Instance = selectors(beamtalk_class_object:new(Class)),
+    Meta = selectors(beamtalk_class_object:new_meta(Class)),
+    near(text(Selector), Instance ++ Meta).
 
 %% The selectors of the class, or of its class side for a metaclass object, with the
 %% inherited ones.

@@ -33,6 +33,7 @@ old failure.
 -export([
     track/2,
     timeout_error/2,
+    timeout_error/3,
     failure_text/1,
     is_not_an_actor/1,
     log_reason/2

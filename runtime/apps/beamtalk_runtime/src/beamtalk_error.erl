@@ -1380,11 +1380,11 @@ no_class_message(Name) ->
     format_text("No class is called ~ts.", [Name]).
 
 -doc """
-The error of a question about a method that `Class` does not have on `Side`, such as
-`:help Counter foo`. `Selector` is a binary when no atom of that name exists. `Hint` is shown
+The error of a question about a method that `Class` does not have on its class side, or on
+neither side, such as `:help Counter foo`. `Selector` is a binary when no atom of that name exists. `Hint` is shown
 when no name is near.
 """.
--spec method_not_there(atom(), instance | class, atom() | binary(), binary()) ->
+-spec method_not_there(atom(), both | class, atom() | binary(), binary()) ->
     #beamtalk_error{}.
 method_not_there(Class, Side, Selector, Hint) ->
     Error0 = new(does_not_understand, Class),
@@ -1395,7 +1395,7 @@ method_not_there(Class, Side, Selector, Hint) ->
         end,
     Message =
         case Side of
-            instance -> generate_message(does_not_understand, Class, Selector);
+            both -> generate_message(does_not_understand, Class, Selector);
             class -> class_has_no(Class, Selector)
         end,
     with_near(with_message(Error1, Message), {selector, Class, Side, Selector}, Hint).

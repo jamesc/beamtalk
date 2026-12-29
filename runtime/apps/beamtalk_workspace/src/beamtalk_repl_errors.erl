@@ -156,7 +156,7 @@ The one `session_down` error: the request's REPL session process has died.
 session_down(Hint) ->
     make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
 
--spec method_not_there(atom(), instance | class, atom() | binary()) -> #beamtalk_error{}.
+-spec method_not_there(atom(), both | class, atom() | binary()) -> #beamtalk_error{}.
 method_not_there(ClassName, Side, Selector) ->
     beamtalk_error:method_not_there(
         ClassName,
@@ -335,7 +335,7 @@ ensure_structured_error({invalid_request, Reason}) ->
 ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);
 ensure_structured_error({method_not_found, ClassName, Selector}) ->
-    method_not_there(ClassName, instance, Selector);
+    method_not_there(ClassName, both, Selector);
 ensure_structured_error({class_method_not_found, ClassName, Selector}) ->
     method_not_there(ClassName, class, Selector);
 ensure_structured_error({class_not_found, Expected, Path, Defined}) when is_list(Defined) ->
