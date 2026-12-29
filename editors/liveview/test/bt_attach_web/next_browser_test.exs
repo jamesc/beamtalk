@@ -304,8 +304,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     # The box is shown once the server has answered. Text typed before that goes nowhere.
     defp to_agent(conn) do
       conn
-      |> click(".work-bar .seg button", "Agent")
-      |> assert_has(".work-bar .seg button.on", text: "Agent")
+      |> click("#print-form .which button", "Ask")
+      |> assert_has("#agent-form:not([hidden]) .which button.on", text: "Ask")
     end
 
     # The first question starts the runtime, the agent and `beamtalk-mcp`. When nothing
@@ -340,7 +340,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -361,7 +361,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -394,7 +394,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "sends nothing twice, whatever comes before the server has answered", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -430,9 +430,9 @@ defmodule BtAttachWeb.NextBrowserTest do
       new Promise((resolve) => liveSocket.disconnect(resolve)).then(() =>
         document.getElementById("agent-in").form.requestSubmit())
       """)
-      |> refute_has(".phx-connected .work-bar")
+      |> refute_has(".phx-connected #box")
       |> evaluate("liveSocket.connect()")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> press("#agent-in", "Enter")
       |> assert_has(".next-up li", count: 4)
       # Sent while a waiting message is on its way back into the box.
@@ -449,6 +449,94 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click("#agent-stop")
     end
 
+    test "the box switches with the keyboard, and what is written goes along", %{conn: conn} do
+      value = "document.getElementById('agent-in').value"
+      code = "document.getElementById('work-src').value"
+      focus = "document.activeElement.id || document.activeElement.className"
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "why so?")
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}, #{focus}]", &assert(&1 == ["why so?", "", "agent-in"]))
+      # Each keeps its own if both have something.
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["", "why so?"]))
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '1 + 1'}})"
+      )
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      # The page is loaded again: the mode and both texts are still there.
+      |> visit("/next/changes")
+      |> assert_has(".phx-connected #agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+      # And after a lost connection.
+      |> evaluate("new Promise((resolve) => liveSocket.disconnect(resolve))")
+      |> refute_has(".phx-connected #box")
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected #agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+    end
+
+    test "code runs beside a turn, and a switch leaves both alone", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      |> type("#agent-in", "half a mess")
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '20 + 1'}})"
+      )
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry .value", text: "21")
+      |> assert_has(".may .bt-code", text: "6 * 7")
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate("document.getElementById('agent-in').value", &assert(&1 == "half a mess"))
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+    end
+
+    test "the box keeps its controls whole beside a page and in a narrow window", %{conn: conn} do
+      fits = """
+      (() => {
+        const row = document.querySelector("#agent-form .box-row")
+        const send = document.getElementById("agent-send").getBoundingClientRect()
+        const summary = document.querySelector("#agent-choice summary")
+        const seen = [...row.children].filter((e) => e.offsetWidth > 0).map((e) => e.getBoundingClientRect())
+        const apart = seen.every((r, i) => i === 0 || r.left >= seen[i - 1].right - 1)
+        return [send.width, send.height, summary.scrollWidth <= summary.clientWidth, apart,
+          seen.at(-1).right <= row.getBoundingClientRect().right]
+      })()
+      """
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        "document.querySelector('#agent-choice summary').textContent = 'Sonnet 9.1 · Extra high'"
+      )
+      |> evaluate(fits, &assert(&1 == [25, 25, true, true, true]))
+      |> evaluate("document.querySelector('.work').style.width = '340px'")
+      |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
+    end
+
     # A line's indent is the agent's to choose. It must not move code out of sight while the
     # question can be allowed.
     test "shows all the code it asks about, however far it is indented", %{conn: conn} do
@@ -456,7 +544,7 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
       |> press("#agent-in", "Enter")

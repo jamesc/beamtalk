@@ -101,6 +101,38 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  attr :id, :string, required: true
+  attr :long, :boolean, required: true, doc: "whether there is anything to fold"
+  attr :open, :boolean, required: true
+
+  attr :click, :string,
+    required: true,
+    doc: "the event that folds and unfolds, with `value` as `id`"
+
+  attr :value, :any, required: true
+  attr :more, :string, required: true, doc: "what the button says while it is folded"
+  slot :inner_block, required: true
+
+  @doc "Something long, of which the beginning shows. All of it is in the page, so a copy has it."
+  def folding(assigns) do
+    ~H"""
+    <div class={["folding", (@long and not @open) && "short"]} id={@id}>
+      {render_slot(@inner_block)}
+    </div>
+    <button
+      :if={@long}
+      type="button"
+      class="link small more"
+      phx-click={@click}
+      phx-value-id={@value}
+      aria-expanded={to_string(@open)}
+      aria-controls={@id}
+    >
+      {if @open, do: "Show less", else: @more}
+    </button>
+    """
+  end
+
   attr :lines, :list, required: true, doc: "`Native.lines/1` lines"
   attr :label, :string, required: true
   attr :marked, :any, default: nil, doc: "the range of lines to point out, from 1"

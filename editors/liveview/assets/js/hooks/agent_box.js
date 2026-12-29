@@ -6,13 +6,23 @@
 // grows with its text, and is emptied once the question was taken. A message that waits for
 // the end of a turn comes back into it to be changed (BT-7342).
 
+// What is written is kept in the browser tab, as the code beside it is. The two share one
+// place, and this hook takes a text along when the box changes what it does (BT-7359).
+
+import { BOX, QUESTION, openTab, readTab, writeTab } from "./tab_store"
+
 export const AgentBox = {
   mounted() {
     const touch = window.matchMedia("(pointer: coarse)")
     const fit = () => {
+      writeTab(QUESTION, this.el.value)
       this.el.style.height = "auto"
-      this.el.style.height = `${this.el.scrollHeight}px`
+      // Not shown, it has no height yet: `box_switched` comes back to it.
+      if (this.el.scrollHeight > 0) this.el.style.height = `${this.el.scrollHeight}px`
     }
+    openTab(this.el.dataset.owner)
+    this.el.value = readTab(QUESTION) || this.el.value
+    fit()
     this.el.addEventListener("input", fit)
     this.el.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
@@ -43,6 +53,31 @@ export const AgentBox = {
       if (again && this.el.value.trim() !== "") this.el.form.requestSubmit()
     })
     this.handleEvent("agent_not_asked", () => this.forget())
+    this.handleEvent("box_switched", ({ mode, move }) => {
+      writeTab(BOX, mode)
+      const work = document.getElementById("work-cm")
+      const code = document.getElementById("work-src").value
+      const setCode = (text) =>
+        work.dispatchEvent(new CustomEvent("bt:write", { detail: { text } }))
+      // Each mode keeps its text if the other one has some, too.
+      if (mode === "ask") {
+        if (move && this.el.value.trim() === "" && code.trim() !== "") {
+          this.el.value = code
+          setCode("")
+        }
+        fit()
+        this.el.focus()
+        this.el.setSelectionRange(this.el.value.length, this.el.value.length)
+      } else {
+        // What is on its way to the agent stays until the answer is here.
+        if (move && this.sent === null && code.trim() === "" && this.el.value.trim() !== "") {
+          setCode(this.el.value)
+          this.el.value = ""
+          fit()
+        }
+        work.cmView?.focus()
+      }
+    })
     // A waiting message to change. What was being written stays below it.
     this.handleEvent("agent_text", ({ text }) => {
       // What was sent stays in front, where `agent_asked` takes it away.

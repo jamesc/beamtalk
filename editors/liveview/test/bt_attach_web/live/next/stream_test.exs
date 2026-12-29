@@ -48,8 +48,9 @@ defmodule BtAttachWeb.Live.Next.StreamTest do
 
   test "a text is long by its characters or by its lines" do
     refute Stream.long?("Done.")
-    assert Stream.long?(String.duplicate("word ", 100))
-    assert Stream.long?(String.duplicate("- a\n", 12))
+    refute Stream.long?(String.duplicate("word ", 100))
+    assert Stream.long?(String.duplicate("word ", 300))
+    assert Stream.long?(String.duplicate("- a\n", 20))
   end
 
   describe "the guesses" do

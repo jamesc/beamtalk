@@ -953,7 +953,7 @@
       </div>
     </main>
 
-    <Work.panel
+    <Panel.panel
       :if={work?(@attached, @role)}
       rows={@rows}
       entries={@entries}
@@ -962,20 +962,15 @@
       running={@running}
       pending={@pending}
       owner={WorkspaceSession.scope_token("work", @current_user)}
-      side={@panel}
+      box={@box}
       agent={@agent}
-    >
-      <Agent.conversation
-        :if={@agent}
-        agent={@agent}
-        parts={@agent_parts}
-        whole={@agent_whole}
-        error={@agent_error}
-        open={@work_open and @panel == :agent}
-        rows={@rows}
-        changed={Enum.count(@changes, &(&1.by == "Agent"))}
-      />
-    </Work.panel>
+      about={@agent_about}
+      parts={@agent_parts}
+      whole={@agent_whole}
+      unfolded={@agent_unfolded}
+      error={@agent_error}
+      changed={Enum.count(@changes, &(&1.by == "Agent"))}
+    />
   </div>
 
   <div :if={@finding} class="over" phx-window-keydown="find_close" phx-key="escape">

@@ -22,10 +22,33 @@ provider = "claude"
 ```
 
 For one start, `BT_IDE_AGENT=claude` does the same, and `BT_IDE_AGENT=off` switches it
-off. In `/next`, the panel on the right now has two sides, *Workspace* and *Agent*.
+off. In `/next`, the box of the panel on the right now has a switch, *Run* and *Ask*.
 
 It stays off if the IDE has a sign-in (OIDC) or listens beyond your own machine. The
 IDE's log then says so when it starts.
+
+## One box: Run or Ask
+
+What you run, what you ask, and what the agent says and does stand in one list, in the
+order in which it happened. The box below it does what its switch says:
+
+- ***Run*** evaluates the text as Beamtalk, in your own session.
+- ***Ask*** sends the text to the agent.
+
+⌘. or Ctrl+. switches. The box stays as it is until you switch it, and what you have
+written comes along. It never guesses. If you run a sentence and it fails, a link offers
+*Ask the agent instead*, and at a question that looks like code one offers *Run it
+instead*. Nothing happens until you click.
+
+- **The agent doesn't get what you run**, unless you want that. Point at an entry and click
+  *Ask about this*: its code and its result go along with your next question. A line above
+  the box says so, and the cross there leaves it out.
+- **You and the agent have sessions of your own.** A name you give a value is unknown to the
+  agent, and the other way round. Open a step that ran code and click *Run it here* to
+  run the same in yours. Classes, methods and actors are the same for both.
+- **The round button at the top clears what you ran** from the list. *New conversation* makes
+  the agent forget; what you ran stays.
+- **You can run code while the agent works.**
 
 ## Work with it
 
@@ -35,7 +58,8 @@ IDE's log then says so when it starts.
   out when the turn has ended. Until then the pencil puts it back into the box, and the
   cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
   with the arrow, change it, or take it back. To say something at once, stop the agent first.
-- **Each step is one line.** Click it to see what came back.
+- **Each step is one line,** and steps that follow each other become one line when the agent
+  goes on. Click it to see them, and a step to see what came back. A long answer is folded, too.
 - **For longer work the agent keeps a to-do list.** It is one line above the box, with what
   it does now and how many are done. Click it for all of them. The list is the agent's: it
   decides whether to keep one, and it goes when the turn is over and all is done.
@@ -51,16 +75,17 @@ IDE's log then says so when it starts.
   undo your try first, then the agent's changes. If you switched autoflush on, it waits
   until the agent's changes are saved or undone.
 
-## Ask and Auto
+## Confirm and Auto
 
-The switch in the input box says what the agent may do on its own:
+This switch, in the box while it is on *Ask*, says what the agent may do on its own. Where
+there is little room, one button names what is on; click it to switch.
 
 | | Reads | Changes the program, runs code | Saves to disk with its tools |
 |---|---|---|---|
-| **Ask** (normal) | yes | you decide each time | no |
+| **Confirm** (normal) | yes | you decide each time | no |
 | **Auto** | yes | yes | no |
 
-In *Ask* the agent stops and shows what it wants to do: the code, or an edit as a
+In *Confirm* the agent stops and shows what it wants to do: the code, or an edit as a
 difference to the method that runs now. You can
 
 - **allow it once**;
@@ -77,7 +102,7 @@ with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort
 
-Beside Ask and Auto the box says which model answers, and how hard it thinks. Click it to
+Beside Confirm and Auto the box says which model answers, and how hard it thinks. Click it to
 choose: *Opus*, *Sonnet* or *Haiku*, and an effort from *Low* to *Max*. *Default* is what
 your account uses. The change counts from your next message on, and the conversation goes
 on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.json`.
@@ -152,7 +177,7 @@ want, but **it doesn't protect your machine**. Code it runs in your program can 
 everything you can: write and delete files, start programs, use the network. So:
 
 - In **Auto**, let it work only where you would let it run any command as you.
-- In **Ask**, read the code before you allow it. A method you allow as a change runs
+- In **Confirm**, read the code before you allow it. A method you allow as a change runs
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or

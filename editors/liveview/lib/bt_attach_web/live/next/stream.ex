@@ -11,9 +11,9 @@ defmodule BtAttachWeb.Live.Next.Stream do
   what the box does with a text, the person has chosen before.
   """
 
-  # Longer than this, a text of the agent is folded.
-  @long_chars 420
-  @long_lines 8
+  # Longer than this, a text of the agent is folded. It is more than shows then.
+  @long_chars 600
+  @long_lines 12
 
   # Words of a sentence that are hardly ever a name in code.
   @words ~w(an the is are was were be why how what which where when who does did should
