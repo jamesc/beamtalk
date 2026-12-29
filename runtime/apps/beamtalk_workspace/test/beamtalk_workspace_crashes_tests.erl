@@ -47,6 +47,7 @@ crashes_test_() ->
         fun the_last_crash_is_first/0,
         fun a_normal_end_and_a_kill_are_not_listed/0,
         fun an_actor_started_again_is_one_entry/0,
+        fun other_reasons_of_one_entry_are_counted/0,
         fun two_children_of_a_supervisor_are_two_entries/0,
         fun the_list_is_short/0,
         fun a_storm_is_counted_and_not_described/0,
@@ -98,6 +99,23 @@ an_actor_started_again_is_one_entry() ->
             entries()
         )
     end).
+
+other_reasons_of_one_entry_are_counted() ->
+    Child = #{supervisor => bt7386_sup, name => <<"bt7386_a">>},
+    Note = fun(N, Said) -> note(N, maps:merge(Child, Said)) end,
+    Note(1, #{reason => <<"no file">>}),
+    ?assertMatch([#{count := 1, other_reasons := 0}], entries()),
+    Note(2, #{reason => <<"blown">>}),
+    Note(3, #{reason => <<"blown">>}),
+    ?assertMatch([#{reason := <<"blown">>, count := 3, other_reasons := 1}], entries()),
+    Note(4, #{reason => <<"no file">>}),
+    ?assertMatch([#{reason := <<"no file">>, count := 4, other_reasons := 1}], entries()),
+    %% Of hidden ones only the kind can differ.
+    Note(5, #{reason => hidden}),
+    Note(6, #{reason => hidden, error => <<"TypeError">>}),
+    ?assertMatch([#{reason := hidden, count := 6, other_reasons := 3}], entries()),
+    [Note(N, #{reason => integer_to_binary(N)}) || N <- lists:seq(7, 40)],
+    ?assertMatch([#{count := 40, other_reasons := 20}], entries()).
 
 two_children_of_a_supervisor_are_two_entries() ->
     with_supervisor([bt7386_a, bt7386_b], fun() ->
@@ -225,19 +243,20 @@ with_supervisor(Names, Fun) ->
 
 %% A crash that no process had, past the limit of a second.
 note(N) ->
-    gen_server:cast(
-        ?CRASHES,
-        {crashed, N, #{
-            pid => integer_to_binary(N),
-            supervisor => nil,
-            class => <<"Fuse">>,
-            name => nil,
-            error => <<"Error">>,
-            reason => <<"blown">>,
-            place => nil,
-            held => []
-        }}
-    ).
+    note(N, #{}).
+
+note(N, Said) ->
+    Crash = #{
+        pid => integer_to_binary(N),
+        supervisor => nil,
+        class => <<"Fuse">>,
+        name => nil,
+        error => <<"Error">>,
+        reason => <<"blown">>,
+        place => nil,
+        held => []
+    },
+    gen_server:cast(?CRASHES, {crashed, N, maps:merge(Crash, Said)}).
 
 %% How many messages have come.
 told() ->

@@ -25,7 +25,9 @@ The runtime's own actors, such as the Transcript, are left out.
 - The list has the last `?MAX_ENTRIES`, and only texts of bounded length.
 - An actor that its supervisor starts again and again is one entry with a number: crashes
   of the same class, under the same supervisor's module and with the same registered name.
-  It has what the last of them says, and the pids of the last `?MAX_PIDS`.
+  It has what the last of them says, the pids of the last `?MAX_PIDS`, and how many other
+  reasons there were, as the first is often the cause of the rest. It counts up to
+  `?MAX_REASONS`, and two whose text is hidden differ only by the kind of error.
 - At most `?MAX_A_SECOND` crashes a second are described, in all. Of the rest only
   the number is kept (`left_out`), so a storm costs a crashing actor one addition and never fills
   this process's mailbox.
@@ -51,6 +53,7 @@ This process runs in workspace mode only. The list goes with it.
 
 -define(MAX_ENTRIES, 20).
 -define(MAX_PIDS, 20).
+-define(MAX_REASONS, 20).
 -define(MAX_A_SECOND, 20).
 -define(TELL_EVERY_MS, 1000).
 -define(CALL_TIMEOUT_MS, 5000).
@@ -64,6 +67,8 @@ This process runs in workspace mode only. The list goes with it.
     %% Grows with every crash, so a client can tell what is new to it.
     id := pos_integer(),
     count := pos_integer(),
+    %% How many reasons it had besides this one.
+    other_reasons := non_neg_integer(),
     %% The newest first, as this node prints them.
     pids := [binary()],
     %% Milliseconds since the epoch.
@@ -79,10 +84,12 @@ This process runs in workspace mode only. The list goes with it.
 -type crashes() :: #{entries := [entry()], left_out := non_neg_integer()}.
 
 -type key() :: {supervised, atom(), binary(), binary() | nil} | {single, pos_integer()}.
+%% With the hash of each reason that it had.
+-type listed() :: {key(), entry(), [non_neg_integer()]}.
 -type state() :: #{
     counter := atomics:atomics_ref(),
     last := non_neg_integer(),
-    entries := [{key(), entry()}],
+    entries := [listed()],
     subscribers := #{pid() => reference()},
     %% Whether somebody was told less than `?TELL_EVERY_MS` ago, and what came since.
     quiet := boolean(),
@@ -185,7 +192,7 @@ init([]) ->
 -doc false.
 handle_call(list, _From, #{entries := Entries, counter := Counter} = State) ->
     Crashes = #{
-        entries => [Entry || {_Key, Entry} <- Entries],
+        entries => [Entry || {_Key, Entry, _Reasons} <- Entries],
         left_out => atomics:get(Counter, ?LEFT_OUT)
     },
     {reply, Crashes, State};
@@ -223,24 +230,29 @@ terminate(_Reason, _State) ->
 %%% The list
 
 -spec note(integer(), beamtalk_actor_crash:crash(), state()) -> state().
-note(At, #{pid := Pid, supervisor := Supervisor} = Crash, #{last := Last} = State) ->
+note(At, #{pid := Pid, error := Error, reason := Reason} = Crash, #{last := Last} = State) ->
     #{entries := Entries} = State,
     Id = Last + 1,
     Key = key(Crash, Id),
-    {Count, Pids} =
+    Hash = erlang:phash2({Error, Reason}),
+    {Count, Pids, Others} =
         case lists:keyfind(Key, 1, Entries) of
-            {Key, #{count := N, pids := Earlier}} -> {N + 1, Earlier};
-            false -> {1, []}
+            {Key, #{count := N, pids := Earlier}, Hashes} ->
+                {N + 1, Earlier, lists:delete(Hash, Hashes)};
+            false ->
+                {1, [], []}
         end,
     Entry = (maps:without([pid, supervisor], Crash))#{
         id => Id,
         at => At,
         count => Count,
+        other_reasons => length(Others),
         pids => lists:sublist([Pid | Pids], ?MAX_PIDS),
-        supervised => Supervisor =/= nil
+        supervised => maps:get(supervisor, Crash) =/= nil
     },
-    Others = lists:keydelete(Key, 1, Entries),
-    State#{last := Id, entries := lists:sublist([{Key, Entry} | Others], ?MAX_ENTRIES)}.
+    Listed = {Key, Entry, lists:sublist([Hash | Others], ?MAX_REASONS)},
+    Rest = lists:keydelete(Key, 1, Entries),
+    State#{last := Id, entries := lists:sublist([Listed | Rest], ?MAX_ENTRIES)}.
 
 -spec key(beamtalk_actor_crash:crash(), pos_integer()) -> key().
 key(#{supervisor := nil}, Id) ->
