@@ -58,6 +58,7 @@ defmodule BtAttach.Agent.Kept do
   @spec new_id() :: String.t()
   def new_id, do: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 
+  # Not cut by letters: one can have any number of accents, and the head has to stay short.
   @doc "The first words of a conversation, on one line."
   @spec title(String.t()) :: String.t()
   def title(text) do
@@ -65,7 +66,9 @@ defmodule BtAttach.Agent.Kept do
     |> String.slice(0, 2 * @max_title)
     |> String.split()
     |> Enum.join(" ")
-    |> String.slice(0, @max_title)
+    |> String.codepoints()
+    |> Enum.take(@max_title)
+    |> Enum.join()
   end
 
   @doc "All of them, the latest first."

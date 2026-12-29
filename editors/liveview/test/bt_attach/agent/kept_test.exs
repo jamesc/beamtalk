@@ -132,5 +132,7 @@ defmodule BtAttach.Agent.KeptTest do
   test "the first words are one short line" do
     assert Kept.title("  Why\n does   it?") == "Why does it?"
     assert String.length(Kept.title(String.duplicate("long ", 1_000))) <= 120
+    # One letter with any number of accents.
+    assert byte_size(Kept.title("e" <> String.duplicate("\u0301", 20_000))) <= 480
   end
 end

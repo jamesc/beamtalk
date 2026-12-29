@@ -78,16 +78,41 @@ defmodule BtAttach.Agent.ClosedFiles do
     end)
   end
 
+  # `**/` and `/` in front only say where the file can be. macOS can give a name with its
+  # accents apart.
   defp matches?(name, pattern) do
     glob =
-      Regex.replace(~r/[*?]|[^*?]+/, pattern, fn
-        "*" -> ".*"
-        "?" -> "."
-        text -> Regex.escape(text)
-      end)
+      ~r/\\.|\[[!^]?\]?(?:\\.|[^\]\\])*\]|./su
+      |> Regex.scan(String.replace(pattern, ~r/\A(\*\*)?\//, "") |> String.normalize(:nfc))
+      |> Enum.map_join(fn [part] -> glob(part) end)
 
-    name =~ Regex.compile!("\\A" <> glob <> "\\z", "isu")
+    case Regex.compile("\\A" <> glob <> "\\z", "isu") do
+      {:ok, regex} -> String.normalize(name, :nfc) =~ regex
+      # A range such as `[z-a]`, which has nothing in it.
+      {:error, _} -> false
+    end
   end
+
+  defp glob("*"), do: ".*"
+  defp glob("?"), do: "."
+  defp glob("\\" <> text) when text != "", do: Regex.escape(text)
+
+  defp glob("[" <> rest) when rest != "" do
+    {start, rest} =
+      if rest =~ ~r/\A[!^]/, do: {"[^", binary_slice(rest, 1..-1//1)}, else: {"[", rest}
+
+    inside = Regex.scan(~r/\\.|./su, binary_slice(rest, 0..-2//1))
+    start <> Enum.map_join(inside, fn [part] -> in_class(part) end) <> "]"
+  end
+
+  defp glob(text), do: Regex.escape(text)
+
+  # Only `-` between two others means something.
+  defp in_class("-"), do: "-"
+  defp in_class("\\" <> text) when text != "", do: in_class_escaped(text)
+  defp in_class(text), do: in_class_escaped(text)
+
+  defp in_class_escaped(text), do: if(text =~ ~r/\w/u, do: text, else: "\\" <> text)
 
   @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused

@@ -9,6 +9,11 @@ defmodule BtAttach.Agent.ConversationTest do
   """
   use ExUnit.Case, async: false
 
+  require Logger
+
+  # Modules of the installed Beamtalk, as in `Backend`.
+  @compile {:no_warn_undefined, :beamtalk_class_dispatch}
+
   alias BtAttach.Agent.{ClosedFiles, Conversation, Picture, Runtime, Servers}
   alias BtAttach.Workspace
 
@@ -237,6 +242,56 @@ defmodule BtAttach.Agent.ConversationTest do
     assert log =~ "nobody_takes_this"
     assert log =~ "https://mcp.example.com"
     refute log =~ @key
+  end
+
+  test "a picture is in no log, after a crash of each process that has it, too", context do
+    %{server: server} = context
+    level = Logger.level()
+    Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: level) end)
+    {:ok, picture} = Picture.read("a.gif", <<"GIF89a", 9, 0, 9, 0>> <> "in-the-picture")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Conversation.ask(server, "hang", [picture])
+        until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
+        :ok = Conversation.ask(server, "next", [picture])
+
+        # The backend first, with the picture as the message that it dies of.
+        for {pid, module} <- backends() do
+          turn = {:"startTurn:prompt:pictures:title:", ["", "", [beamtalk(picture)], "IDE"]}
+          status = module.format_status(%{state: :sys.get_state(pid), message: turn})
+          send(self(), :formatted)
+          Logger.error(inspect(status, limit: :infinity, printable_limit: :infinity))
+          :sys.terminate(pid, :forced)
+        end
+
+        until(&(&1.status == :idle))
+        assert %{waiting: [%{pictures: 1}]} = Conversation.snapshot(server)
+        ref = Process.monitor(server)
+        GenServer.cast(server, :nobody_takes_this)
+        assert_receive {:DOWN, ^ref, :process, _, _}, 10_000
+        Logger.flush()
+      end)
+
+    assert_received :formatted
+    assert log =~ "nobody_takes_this"
+    assert log =~ "startTurn:prompt:pictures:title:"
+    # As a text, and as the numbers that Erlang writes for bytes.
+    refute log =~ "in-the-picture"
+    refute log =~ ~r/105,\s*110,\s*45,\s*116,\s*104,\s*101/
+  end
+
+  defp beamtalk(%{data: data, kind: kind}),
+    do: :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [data, kind])
+
+  # The actor of `agents` that talks to Claude Code, with its module.
+  defp backends do
+    for pid <- Process.list(),
+        {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
+        {module, :init, 1} <- [dictionary[:"$initial_call"]],
+        to_string(module) =~ "claude_backend",
+        do: {pid, module}
   end
 
   test "its to-do list is kept without a question and is no step", %{server: server} do

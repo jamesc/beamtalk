@@ -71,6 +71,31 @@ defmodule BtAttach.Agent.PictureTest do
 
     assert ClosedFiles.closed_name?("plan-7.png", ["plan-?.png"])
     refute ClosedFiles.closed_name?("plan-7.png", ["secrets/**", "plan.png", "plan-?.jpg"])
+
+    for {name, pattern} <- [
+          {"token7.png", "token[0-9].png"},
+          {"vault.kdbx", "*.[kK][dD][bB]x"},
+          {"tokenx.png", "token[!0-9].png"},
+          {"token].png", "token[]a].png"},
+          {"token^.png", "token[a^].png"},
+          {"token-.png", "token[a-].png"},
+          {"token\\.png", "token[\\\\].png"},
+          {"private.png", "**/private.png"},
+          {"private.png", "/private.png"},
+          {"a*b.png", "a\\*b.png"},
+          {"a[b.png", "a[b.png"},
+          {"schlu\u0308ssel.png", "schl\u00fcssel.png"}
+        ],
+        do: assert(ClosedFiles.closed_name?(name, [pattern]), pattern)
+
+    for {name, pattern} <- [
+          {"tokenx.png", "token[0-9].png"},
+          {"token7.png", "token[!0-9].png"},
+          {"tokenb.png", "token[a\\-c].png"},
+          {"axb.png", "a\\*b.png"},
+          {"token7.png", "token[9-0].png"}
+        ],
+        do: refute(ClosedFiles.closed_name?(name, [pattern]), pattern)
   end
 
   test "it has a largest size" do
