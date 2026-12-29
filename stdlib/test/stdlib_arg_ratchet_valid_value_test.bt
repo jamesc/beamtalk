@@ -461,6 +461,17 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Collection `flatMap:`, parameter `block` :: `Block(E, List(R))`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Collection is migrated, so a
+  /// non-block now raises type_error.
+  testCollectionFlatMapP1WithUserObjectImpl =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv flatMap: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
   /// Collection `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed a user object
   /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Collection is migrated, so a
   /// non-block now raises type_error.
