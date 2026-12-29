@@ -30,8 +30,11 @@ defmodule BtAttachWeb.Live.Next.About do
   @quoted 2_000
   @selected 4_000
 
+  # The most characters of what the person calls an object.
+  @called 200
+
   @all_of_it "The agent can read all of it, not only what the page shows, until a new " <>
-               "conversation. Fields declared secret are hidden when it is shown"
+               "conversation. Fields declared secret stay hidden"
 
   @type t :: %{:id => integer(), optional(atom()) => term()}
 
@@ -151,9 +154,12 @@ defmodule BtAttachWeb.Live.Next.About do
   defp told(%{kind: :change, name: name, what: what}),
     do: "About the unsaved change to #{name}#{what && " (#{what})"}"
 
-  # Not how the person got to it: that has names of theirs, and keys that anyone can have made.
-  defp told(%{kind: :object, name: name, lent: lent, pid: pid}),
-    do: "About the object #{lent.name}, #{name}#{pid && ", the actor #{pid}"}"
+  # What the person calls it comes last: a key on the way to it can be any text. One that
+  # doesn't show as it is stays out.
+  defp told(%{kind: :object, name: name, lent: lent, pid: pid, from: from}) do
+    called = if Quoted.plain_name?(from), do: ", called #{String.slice(from, 0, @called)}"
+    "About the object #{lent.name}, #{name}#{pid && ", the actor #{pid}"}#{called}"
+  end
 
   # Without a colon after the place, which would read as part of a selector.
   defp told(%{kind: :text} = one) do
@@ -178,7 +184,10 @@ defmodule BtAttachWeb.Live.Next.About do
       else: text
   end
 
-  @doc "What went along with a message, and what the person wrote."
+  @doc """
+  What went along with a message, and what the person wrote. An object is called what the
+  person calls it: the name that the IDE lent it by is for the agent.
+  """
   @spec quoted(String.t(), non_neg_integer()) :: {String.t(), String.t()}
   def quoted(text, pictures) do
     {quoted, rest} = Quoted.split(text)
@@ -186,10 +195,20 @@ defmodule BtAttachWeb.Live.Next.About do
     # With nothing after them they are what the person wrote, unless pictures are the question.
     case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
       rest when is_list(rest) and (rest != [] or pictures > 0) ->
-        {Enum.join(quoted, "\n"), Enum.join(rest, "\n")}
+        {Enum.map_join(quoted, "\n", &by_its_name/1), Enum.join(rest, "\n")}
 
       _ ->
         {"", text}
+    end
+  end
+
+  @object ~r/\AAbout the object asked_[a-z0-9]{12}, (an? .+?)(?:, the actor <[\d.]+>)?(?:, called (.+))?\z/u
+
+  defp by_its_name(line) do
+    case Regex.run(@object, line, capture: :all_but_first) do
+      [what, called] -> "About #{called}, #{what}"
+      [what] -> "About #{what}"
+      nil -> line
     end
   end
 

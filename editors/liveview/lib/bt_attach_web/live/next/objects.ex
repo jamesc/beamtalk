@@ -389,7 +389,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
             value: value,
             term: part.term,
             # A child of a supervisor that isn't running is only a text.
-            asks: part.open or match?({:term, _}, part.shown),
+            # Nor is there anything to ask about at a field that was declared secret.
+            asks:
+              (part.open or match?({:term, _}, part.shown)) and
+                not Workspace.redacted?(part.term),
             to: if(part.open, do: Paths.object(path ++ [part.name]))
           }
         end),
@@ -517,8 +520,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
     do: pointed(assigns, object.term, object.what, object.path)
 
   def pointed(%{object: %{gone: false, rows: rows, path: path}} = assigns, slot) do
-    with %{term: term, asks: true} <- Enum.find(rows, &(&1.name == slot)),
-         do: pointed(assigns, term, [term] |> whats() |> hd(), path ++ [slot])
+    case Enum.find(rows, &(&1.name == slot)) do
+      %{term: term, asks: true} ->
+        pointed(assigns, term, [term] |> whats() |> hd(), path ++ [slot])
+
+      _ ->
+        nil
+    end
   end
 
   def pointed(_assigns, _slot), do: nil

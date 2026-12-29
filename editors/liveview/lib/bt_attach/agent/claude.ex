@@ -53,8 +53,10 @@ defmodule BtAttach.Agent.Claude do
   with the question. `About` names a class, a method or an unsaved change: look it up with \
   your tools (`list_changes` has the changes). `Selected from` says where the text below it \
   stands, which the person selected in the IDE. `About the object` gives a name that \
-  `evaluate` knows, for an object that the person pointed at in the Inspector. You can read all \
-  of it, also what the person did not see. A value is as it was then. An actor is live: it can \
+  `evaluate` knows, for an object that the person pointed at in the Inspector. Speak of it as the person does, \
+  by what stands after `called`, and use the name only in code. You can read all \
+  of it, also what the person did not see, but a field that was declared secret reads \
+  `[redacted]`. A value is as it was then. An actor is live: it can \
   have changed or ended since, and `inspect` with its pid shows what it holds now. Such a name \
   belongs to one conversation. If it is gone, as it can be for one from before, ask the person \
   to point at the object again. `The project's file` is its text for agents: \

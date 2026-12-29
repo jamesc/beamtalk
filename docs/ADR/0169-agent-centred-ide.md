@@ -641,11 +641,12 @@ Decision 3 starts Claude Code without settings files, so it doesn't read the pro
 
 ### What is decided
 
-1. **The front makes a name** for the object, `asked_` and 12 random letters and digits, and the question says it with the object's class and, for an actor, its pid. The person's own name for the object and the way to it are not sent.
+1. **The front makes a name** for the object, `asked_` and 12 random letters and digits, and the question says it with the object's class and, for an actor, its pid. It also says what the person calls the object (the way to it in the Inspector), so that the agent can say that. The conversation shows only this, and not the name that was made.
 2. **It is lent when the question is sent,** not when the person points. A mark that is taken away, a question that is taken back and a tab that is closed leave nothing to undo. If it can't be lent, the question is not sent.
 3. **The names belong to one conversation.** The workspace (`beamtalk_workspace_lent_names`) monitors a process of the front that ends with the conversation. So the names go with *New conversation*, with another conversation, and after a crash of the front or a lost connection, without anything having to run then. A conversation keeps the last 20.
 4. **They are in no list,** and can't be found without being known. Code that uses one that is gone gets an error that says so, also in an older conversation.
-5. **Nothing more is allowed than before.** To use the name is to evaluate code, which asks in Confirm. `inspect` took the pid of any actor already.
+5. **Secret fields stay out.** The workspace replaces those of a value before it lends it, and refuses to lend one by itself, as the Inspector doesn't show them either. An actor is lent as it is.
+6. **Nothing more is allowed than before.** To use the name is to evaluate code, which asks in Confirm. `inspect` took the pid of any actor already.
 
 ### Alternatives
 

@@ -1203,12 +1203,34 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert ["> About the object " <> first, "> About the object " <> second, "", "Why?"] =
                String.split(sent, "\n")
 
-      assert first == "#{counter}, a Counter, the actor <0.901.0>"
+      assert first == "#{counter}, a Counter, the actor <0.901.0>, called c"
       assert String.starts_with?(second, log <> ", a")
-      # Not what the person calls it.
-      refute second =~ "log"
+      assert String.ends_with?(second, ", called c / log")
+
+      # The name is for the agent. The page says what the person calls it.
+      publish(view, entries: [%{id: 1, at: 1, kind: :question, text: sent}])
+      shown = view |> element(".question .quoted") |> render()
+      assert shown =~ "About c, a Counter\nAbout c / log, a"
+      refute shown =~ "asked_"
+      refute shown =~ "0.901.0"
       assert count(view, ".goes-along li") == 0
       assert {"And?", []} = lends(view, "And?")
+    end
+
+    test "a field that was declared secret can't be asked about", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{"token" => "[redacted]", "value" => 3})
+      assert has_element?(view, ".slot [aria-label='Ask the agent about value']")
+      refute has_element?(view, ".slot [aria-label='Ask the agent about token']")
+      about(view, %{"what" => "object", "slot" => "token"})
+      assert count(view, ".goes-along li") == 0
+    end
+
+    test "a name that doesn't show as it is stays out of the question", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{"a\n@b" => 3})
+      about(view, %{"what" => "object", "slot" => "a\n@b"})
+      {sent, [_]} = lends(view, "Why?")
+      assert ["> About the object " <> _, "", "Why?"] = String.split(sent, "\n")
+      refute sent =~ "called"
     end
 
     test "an object that is taken out of the box again is not lent", %{conn: conn} do

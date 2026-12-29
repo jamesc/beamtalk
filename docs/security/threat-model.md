@@ -201,11 +201,15 @@ does. Confirm is consent, not a sandbox:
     Actors were in the agent's reach before; a value that only the person's session held was
     not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
     model's provider.
-  - *Secret fields* are redacted when an object is printed, inspected, traced or named in an
-    error, as for every client. A test reads a lent value, a list with one and an actor in each
-    of these ways. Code that asks the object for the field itself gets it, `Json generate:`
-    writes those of a value (not of an actor) as they are, and a class can print one in its
-    own `printString`.
+  - *Secret fields* of a value, and of the values in it, are replaced in the workspace before
+    it is lent, so no code gets them by the name. The page has no button at a secret field of
+    an actor, and the workspace refuses to lend one. An actor is lent as it is: it shows its
+    secret fields as `[redacted]`, but a method can answer one, and so can a block that has
+    captured it. A test reads a lent value, a list with one and an actor by printing,
+    inspecting, tracing, an error and JSON.
+  - *What the person calls it* goes along: the names and keys on the way to the object, up to
+    200 characters, and none if one of them doesn't show as it is. A key can be a stranger's
+    text. It stands at the end of a quoted line.
   - *Who can use the name:* every session of the workspace, if it knows it. It is in no list,
     and can't be guessed; the table that has it is private to one process. The text of a conversation has it, but
     it stops working when the conversation ends.

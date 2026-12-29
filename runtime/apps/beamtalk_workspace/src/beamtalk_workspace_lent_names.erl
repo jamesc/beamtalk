@@ -43,6 +43,9 @@ This process runs in workspace mode only. Without it every lent name is gone.
 -export([start_link/0, lend/2, lookup/1, mentioned/1, gone_error/1, busy_error/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
+%% More than what the IDE lends at most has (`BtAttach.Agent.Lent`): past it a part of a
+%% value would be replaced as if it was secret.
+-define(MAX_NODES, 20_000_000).
 -define(MAX_NAMES, 20).
 -define(CALL_TIMEOUT_MS, 5000).
 -define(NAME, "asked_[a-z0-9]{12}").
@@ -57,13 +60,22 @@ start_link() ->
 -doc """
 Lend each value under its name for as long as `Owner` lives: all of them or, with an
 error, none. To lend a name again to its own owner gives it the new value.
+
+The secret fields of a value, and of the values in it, are replaced before
+(`beamtalk_value_redaction`), and what is nothing but such a field is refused: the page
+that the person pointed at doesn't show them either. An actor is lent as it is, and
+answers its messages.
 """.
 -spec lend(pid(), [{binary(), term()}]) -> ok | {error, #beamtalk_error{}}.
-lend(Owner, Lent) when is_pid(Owner), is_list(Lent), length(Lent) =< ?MAX_NAMES ->
+lend(Owner, Given) when is_pid(Owner), is_list(Given), length(Given) =< ?MAX_NAMES ->
+    Lent = [{Name, without_secrets(Value)} || {Name, Value} <- Given],
     maybe
         true ?=
             lists:all(fun({Name, _Value}) -> is_lent_name(Name) end, Lent) orelse
             refused(<<"This is no name for a lent object">>),
+        false ?=
+            lists:any(fun({_Name, Value}) -> Value =:= ?BT_REDACTED end, Lent) andalso
+            refused(<<"This is a secret field">>),
         ok ?= beamtalk_eval_limits:try_copies(Lent),
         case call({lend, Owner, [{binary_to_atom(Name), Value} || {Name, Value} <- Lent]}) of
             ok -> ok;
@@ -72,6 +84,10 @@ lend(Owner, Lent) when is_pid(Owner), is_list(Lent), length(Lent) =< ?MAX_NAMES 
             not_running -> refused(<<"This workspace can't lend objects">>)
         end
     end.
+
+-spec without_secrets(term()) -> term().
+without_secrets(Value) ->
+    beamtalk_value_redaction:redact(Value, ?MAX_NODES).
 
 -doc """
 The object that is lent under `Name`. `gone` for a name of this form that isn't lent

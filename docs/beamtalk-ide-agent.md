@@ -54,10 +54,12 @@ instead*. Nothing happens until you click.
   you send the question, the agent gets a name for the object, such as `asked_7fk2q9xw3mpt`,
   and can work with it in code, which asks you first as always. A few things to know:
   - **It can read all of the object**, not only what the page shows, and what it reads goes to
-    the model's provider. Fields declared with `secretState` or `secretFields` show as
-    `[redacted]`, but code that asks for such a field by itself, or that writes a value as
-    JSON, gets it. In *Auto*, nobody
-    asks you before code runs.
+    the model's provider. In *Auto*, nobody asks you before code runs.
+  - **Fields declared secret stay out.** One that is declared with `secretFields` reads
+    `[redacted]` in what the agent gets, and one of an actor (`secretState`) has no speech bubble. A
+    method of an actor can still answer it.
+  - **You and the agent have a name each for it.** The conversation shows yours, which goes along
+    so that the agent can say it. Code that the agent runs has the other one.
   - **An actor is live.** It can have changed or ended when the agent looks. A value is as it
     was when you clicked.
   - **The name lasts as long as the conversation.** With *New conversation*, another

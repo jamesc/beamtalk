@@ -1895,6 +1895,13 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  Whether a field of `inspect_value/1` was declared secret: the workspace answers this text in
+  place of its value (`beamtalk_actor_redaction:redacted/0`).
+  """
+  @spec redacted?(term()) :: boolean()
+  def redacted?(value), do: value == "[redacted]"
+
   # The pid slot of a `{:beamtalk_object | :beamtalk_supervisor, _, _, pid}` handle.
   defp object_pid({_tag, _class, _module, pid}) when is_pid(pid), do: pid
 

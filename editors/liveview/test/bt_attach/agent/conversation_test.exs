@@ -271,12 +271,16 @@ defmodule BtAttach.Agent.ConversationTest do
             one.name <> " printString",
             one.name <> " inspect",
             "x := #{one.name}. x",
-            one.name <> " noSuchMessage"
+            one.name <> " noSuchMessage",
+            "Json generate: " <> one.name
           ],
           do: reads(code)
         ) ++
           [
             reads(token.name, %{trace: true}),
+            # The field itself, too: what is lent doesn't have it.
+            reads(token.name <> " key"),
+            reads("(#{list.name} at: 1) key"),
             reads(actor.name <> " inspect fields"),
             reads("Transcript show: #{token.name} printString"),
             "inspect " <> Jason.encode!(%{actor: to_string(pid)})
@@ -288,6 +292,18 @@ defmodule BtAttach.Agent.ConversationTest do
       assert shown =~ "[redacted]"
       assert shown =~ "ann-owner-marker"
       refute shown =~ "zqxv"
+    end
+
+    test "is not lent when it is a secret field", %{server: server, vault: vault} do
+      assert {:ok, fields} = Workspace.inspect_value(vault)
+      secret = for {name, value} <- fields, Workspace.redacted?(value), do: {name, value}
+      assert [{"verifier", value}] = for({name, value} <- secret, do: {to_string(name), value})
+
+      assert {:error, {:not_lent, why}} =
+               Conversation.ask(server, "Why?", [], [Lent.new(vault), Lent.new(value)])
+
+      assert why =~ "secret field"
+      assert Conversation.snapshot(server).entries == []
     end
 
     test "is in no log after a crash of the conversation", context do

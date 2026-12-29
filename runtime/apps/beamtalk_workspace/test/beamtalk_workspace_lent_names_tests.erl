@@ -22,6 +22,7 @@ lent_test_() ->
         fun one_owner_does_not_take_what_another_has/0,
         fun the_oldest_goes_first/0,
         fun all_are_lent_or_none/0,
+        fun a_secret_field_is_not_lent/0,
         fun names_are_found_by_the_resolver_and_listed_nowhere/0,
         fun a_binding_cannot_take_a_name_over/0,
         fun the_table_can_not_be_read_from_outside/0,
@@ -93,6 +94,21 @@ all_are_lent_or_none() ->
         {error, #beamtalk_error{}}, ?LENT:lend(self(), [{<<(name(1))/binary, "\n">>, one}])
     ),
     ?assertEqual(gone, ?LENT:lookup(atom(1))).
+
+%% A value whose class is not known has all of its fields hidden.
+a_secret_field_is_not_lent() ->
+    Value = #{'$beamtalk_class' => 'NoSuchClassLent', key => <<"s3cret">>},
+    ok = ?LENT:lend(self(), [{name(1), [Value]}]),
+    ?assertEqual({ok, [Value#{key := ?BT_REDACTED}]}, ?LENT:lookup(atom(1))),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = not_lent}},
+        ?LENT:lend(self(), [{name(2), two}, {name(3), ?BT_REDACTED}])
+    ),
+    ?assertEqual(gone, ?LENT:lookup(atom(2))),
+    %% A long list is lent whole.
+    Long = lists:seq(1, 1_100_000),
+    ok = ?LENT:lend(self(), [{name(4), Long}]),
+    ?assertEqual({ok, Long}, ?LENT:lookup(atom(4))).
 
 names_are_found_by_the_resolver_and_listed_nowhere() ->
     Resolve = fun beamtalk_workspace_interface_primitives:resolve_name/2,

@@ -945,8 +945,9 @@ defmodule BtAttachWeb.NextBrowserTest do
          %{conn: conn} do
       shown = "getComputedStyle(document.querySelector('.slot:nth-child(2) .to-ask')).opacity"
 
+      # The agent of the tests says what it got. The question shows what the person calls it.
       name =
-        "document.querySelector('.question .quoted').textContent.match(/asked_[a-z0-9]{12}/)[0]"
+        "document.body.textContent.match(/You said: [^]*?(asked_[a-z0-9]{12}), an? [^]*called held/)[1]"
 
       conn
       |> inspecting()
@@ -959,7 +960,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".goes-along li:nth-child(2)", text: "Object")
       |> type("#agent-in", "say")
       |> press("#agent-in", "Enter")
-      |> assert_has(".question .quoted", text: "About the object asked_", timeout: 40_000)
+      |> assert_has(".question .quoted", text: "About held / 2, a", timeout: 40_000)
+      |> refute_has(".question .quoted", text: "asked_")
       |> refute_has(".goes-along li")
       |> refute_has("#agent-stop")
       |> evaluate(name, &send(self(), {:name, &1}))
