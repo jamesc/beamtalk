@@ -2219,7 +2219,7 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// List `flatMap:`, parameter `block` :: `Block(E, List)`, passed Integer 42.
+  /// List `flatMap:`, parameter `block` :: `Block(E, List(R))`, passed Integer 42.
   testListFlatMapP1 =>
     recv := self id: #(1, 2, 3)
     x0 := self id: 42

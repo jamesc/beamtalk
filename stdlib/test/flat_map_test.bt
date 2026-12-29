@@ -42,7 +42,8 @@ TestCase subclass: FlatMapTest
 
   testString => self twice: "ab" is: #("a", "a", "b", "b")
 
-  testBinary => self twice: (Binary withAll: #(104, 105)) is: #(104, 104, 105, 105)
+  testBinary =>
+    self twice: (Binary withAll: #(104, 105)) is: #(104, 104, 105, 105)
 
   testEnumerable =>
     items := Adr0133EnumerableStdlib new: #{#items => #(1, 2)}

@@ -1503,7 +1503,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// List `flatMap:`, parameter `block` :: `Block(E, List)`, passed a user object implementing
+  /// List `flatMap:`, parameter `block` :: `Block(E, List(R))`, passed a user object implementing
   /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a non-block now raises
   /// type_error.
   testListFlatMapP1WithUserObjectImpl =>
