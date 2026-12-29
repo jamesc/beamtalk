@@ -60,7 +60,7 @@ Proposed with §5 of the ADR:
 
 - **Step 1:** `ci:core-diff` without a difference; the rules of §4 over generated package graphs, `internal` included; a package's source means the same whichever packages have full names.
 - **Step 2:** two children of one supervisor and two JSON mappings, with one short name.
-- **Step 4:** everything this ADR marks as trial, as permanent tests; protocols and aliases; a package that subclasses and conforms across the line; `:sync` and `--upgrade-from` refuse each change of identity (the names of a package, a class that moves in, one that moves out), and running actors go on; a live patch in a release on a machine without the project; `liquid` 0.1.0 with `ofs` 0.1.0.
+- **Step 4:** everything this ADR marks as trial, as permanent tests; protocols and aliases; a package that subclasses and conforms across the line; `:sync` and `--upgrade-from` refuse each change of identity (the names of a package, a class that moves in, one that moves out), and running actors go on, also after a `reload`, a `Workspace load:` and a patch that follow a refused sync; a live patch in a release on a machine without the project; `liquid` 0.1.0 with `ofs` 0.1.0.
 
 ## Prior art
 
