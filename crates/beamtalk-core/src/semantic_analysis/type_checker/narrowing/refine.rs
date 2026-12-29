@@ -50,7 +50,7 @@ impl TypeChecker {
         hint_span: Option<Span>,
     ) -> Option<NarrowingInfo> {
         Self::detect_narrowing(receiver)
-            .map(|info| self.refine_responds_to_narrowing(info))
+            .map(|info| self.refine_responds_to_narrowing(info, env, hierarchy))
             .map(|info| {
                 Self::refine_result_narrowing(
                     info,
@@ -130,27 +130,74 @@ impl TypeChecker {
         )
     }
 
-    /// Refines a `respondsTo:` narrowing from `Dynamic` to a protocol type
-    /// when the protocol registry is available and exactly one protocol
-    /// requires the tested selector (ADR 0068 Phase 2e).
+    /// Refines a `respondsTo:` narrowing from `Dynamic` to the variable's own
+    /// type when that already says who answers the selector (BT-7418), or
+    /// else to a protocol type when the protocol registry is available and
+    /// exactly one protocol requires the tested selector (ADR 0068 Phase 2e).
     ///
     /// If no protocol registry is set, or zero/multiple protocols match the
     /// selector, the narrowing is returned unchanged (stays `Dynamic`).
     pub(in crate::semantic_analysis::type_checker) fn refine_responds_to_narrowing(
         &self,
         mut info: NarrowingInfo,
+        env: &TypeEnv,
+        hierarchy: &ClassHierarchy,
     ) -> NarrowingInfo {
-        // Only refine to a protocol type when the variable is currently Dynamic.
-        // If the variable already has a concrete type (e.g., Integer), narrowing
-        // to a protocol (e.g., Printable) would lose type-specific APIs.
+        let Some(selector) = info.responded_selector.as_deref() else {
+            return info;
+        };
+        let current_ty = self.narrowing_variable_type(&info.variable, env, hierarchy);
+        if let Some(answering) = Self::members_answering(&current_ty, selector, hierarchy) {
+            info.true_type = answering;
+            return info;
+        }
+        // A class without the method: a subclass of it may have one, so all
+        // that is known is the method.
         if matches!(info.true_type, InferredType::Dynamic(_))
-            && let Some(ref selector) = info.responded_selector
             && let Some(ref registry) = self.protocol_registry
             && let Some(protocol_name) = registry.find_unique_protocol_for_selector(selector)
         {
             info.true_type = InferredType::known(protocol_name.clone());
         }
         info
+    }
+
+    /// What is left of `ty` where it answers `selector`: `ty` itself, without
+    /// `nil` if `nil` does not answer it. `None` when `ty` has a member that is
+    /// no known class, or whose class lacks the method (an object of a subclass
+    /// may still answer it).
+    fn members_answering(
+        ty: &InferredType,
+        selector: &str,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<InferredType> {
+        let members = match ty {
+            InferredType::Union { members, .. } => members.as_slice(),
+            other => std::slice::from_ref(other),
+        };
+        let mut answering = Vec::new();
+        for member in members {
+            let class_name = match member {
+                InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                    member.selector_class()?
+                }
+                _ => return None,
+            };
+            if hierarchy.resolves_selector(class_name, selector) {
+                answering.push(member.clone());
+            } else if !WellKnownClass::from_str(class_name)
+                .is_some_and(WellKnownClass::is_nil_class)
+            {
+                return None;
+            }
+        }
+        (!answering.is_empty()).then(|| {
+            if answering.len() == members.len() {
+                ty.clone()
+            } else {
+                InferredType::union_of(&answering)
+            }
+        })
     }
 
     /// Refines a Result `isOk` / `ok` / `isError` narrowing.

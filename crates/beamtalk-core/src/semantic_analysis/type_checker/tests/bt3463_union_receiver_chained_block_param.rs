@@ -272,7 +272,7 @@ typed Actor subclass: Watcher
 /// Design: the two union members' `spawn:` class methods declare
 /// *disagreeing* concrete block-param types (`Block(String, String)` vs
 /// `Block(Integer, Integer)`). If both are correctly consulted, the merge
-/// conservatively falls back to `Dynamic` (two differing concrete types).
+/// is the union of the two (BT-7418).
 /// If `WithInstanceOverride` were skipped, only `Plain` would contribute and the result would be the
 /// single concrete type `Integer` instead — so this test would have failed
 /// before the fix.
@@ -378,11 +378,11 @@ fn union_class_side_send_consults_every_members_class_method() {
         .first()
         .unwrap_or_else(|| panic!("Block type has no type_args: {:?}", arg_types[0]));
     assert!(
-        matches!(param_ty, InferredType::Dynamic(_)),
+        matches!(param_ty, InferredType::Union { members, .. } if members.len() == 2),
         "both union members' class-side `spawn:` methods should be consulted for a \
          class-side send — `WithInstanceOverride`'s instance-only DNU override must \
          not suppress its contribution — so the disagreeing param types (String vs \
-         Integer) should conservatively merge to Dynamic; got: {param_ty:?} (if this \
+         Integer) should merge to their union; got: {param_ty:?} (if this \
          is `Integer`, `WithInstanceOverride` was wrongly skipped)"
     );
 }

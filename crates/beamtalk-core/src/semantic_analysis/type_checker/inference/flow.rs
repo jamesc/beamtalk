@@ -338,29 +338,37 @@ impl TypeChecker {
                     self.narrow_in_position(&segment.value, None, narrow_types, hierarchy, env);
                 }
             }
-            Pattern::Array { elements, .. } => {
-                for e in elements {
-                    self.narrow_in_position(e, None, narrow_types, hierarchy, env);
-                }
+            // BT-5301, BT-7418: over a `List(T)` an element is a `T` and the
+            // tail a `List(T)`. The destructuring form reads an `Array(T)` too,
+            // and its rest is a collection of the same class. It names the
+            // places of a pair (`#[name, value] := pair asArray`), where the
+            // elements of mixed type are not all of either type: those stay
+            // unknown.
+            Pattern::Array {
+                elements,
+                rest: tail,
+                ..
             }
-            // BT-5301: over a `List(T)` an element is a `T` and the tail a
-            // `List(T)`.
-            Pattern::List { elements, tail, .. } => {
-                let list = position
+            | Pattern::List { elements, tail, .. } => {
+                let reads_arrays = matches!(pattern, Pattern::Array { .. });
+                let sequence = position
                     .map(|p| Self::non_nil_type(p, &self.structural_cx()))
                     .filter(|p| {
                         matches!(p, InferredType::Known { class_name, type_args, .. }
-                        if WellKnownClass::List.is(class_name) && type_args.len() == 1)
+                        if type_args.len() == 1
+                            && (WellKnownClass::List.is(class_name)
+                                || (reads_arrays && WellKnownClass::Array.is(class_name))))
                     });
-                let element = match &list {
+                let element = match &sequence {
                     Some(InferredType::Known { type_args, .. }) => type_args.first(),
                     _ => None,
-                };
+                }
+                .filter(|t| !(reads_arrays && matches!(t, InferredType::Union { .. })));
                 for e in elements {
                     self.narrow_in_position(e, element, narrow_types, hierarchy, env);
                 }
                 if let Some(t) = tail {
-                    self.narrow_in_position(t, list.as_ref(), narrow_types, hierarchy, env);
+                    self.narrow_in_position(t, sequence.as_ref(), narrow_types, hierarchy, env);
                 }
             }
             Pattern::Map { pairs, .. } => {
@@ -730,12 +738,30 @@ impl TypeChecker {
         // For `self.<field>` keys, resolve via the class
         // hierarchy using the `self` binding in the env.
         if let EnvKey::SelfField(field_name) = var_key
-            && let Some(InferredType::Known { class_name, .. }) = env.get_local("self")
-            && let Some(field_type) = hierarchy.state_field_type(&class_name, field_name)
+            && let Some(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) = env.get_local("self")
+            && let Some(owner) = hierarchy.field_owner(&class_name, field_name)
+            && let Some(field_type) = owner.state_types.get(field_name)
         {
+            // BT-7418: in `Gen(Template) subclass: Box` the inherited `field:
+            // item :: T` holds a `Template`, as its getter answers one.
+            let subst = if owner.name == class_name {
+                type_resolver::SubstitutionMap::new()
+            } else {
+                Self::build_inherited_substitution_map(
+                    aliases,
+                    hierarchy,
+                    &class_name,
+                    &type_args,
+                    &owner.name,
+                )
+            };
             return aliases.resolve_declared_type(
-                &field_type,
-                &type_resolver::SubstitutionMap::new(),
+                field_type,
+                &subst,
                 protocol_registry,
                 TypeStringContext::Declared,
             );

@@ -141,6 +141,46 @@ impl TypeChecker {
             }
     }
 
+    /// What a `Block` with the type arguments `type_args` (its parameters', then
+    /// its result) answers to `selector`, for the selectors whose result
+    /// follows from the blocks involved, which no annotation can say (BT-7418):
+    /// `value` and its family and `ensure:` answer the block's result, `on:do:`
+    /// that or the handler's. When those two differ, `None`: after
+    /// `e := [x foo] on: Error do: [:e | e]` the code goes on with the error,
+    /// so a warning about the block's own result would be wrong. Neither does
+    /// `Object` count as a type here ([`InferredType::is_open`]).
+    pub(in crate::semantic_analysis::type_checker) fn block_send_result(
+        type_args: &[InferredType],
+        selector: Option<WellKnownSelector>,
+        arg_types: &[InferredType],
+    ) -> Option<InferredType> {
+        let result = type_args.last()?;
+        match selector? {
+            s if s.is_block_value() => Some(result.clone()),
+            WellKnownSelector::Ensure => Some(result.clone()),
+            WellKnownSelector::OnDo => {
+                let InferredType::Known {
+                    class_name,
+                    type_args: handler,
+                    ..
+                } = arg_types.get(1)?
+                else {
+                    return None;
+                };
+                let recovered = handler
+                    .last()
+                    .filter(|_| WellKnownClass::Block.is(class_name))?;
+                let agreed = match (result, recovered) {
+                    (InferredType::Never, other) | (other, InferredType::Never) => other,
+                    (result, recovered) if result == recovered => result,
+                    _ => return None,
+                };
+                (!agreed.is_open()).then(|| agreed.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Whether `receiver_ty` is statically a `Block`, possibly nilable
     /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
     fn is_block_receiver(receiver_ty: &InferredType, cx: &TypeCx<'_>) -> bool {
@@ -1520,10 +1560,11 @@ impl TypeChecker {
     /// every contributing member agrees on — a `Dynamic` contribution (e.g.
     /// from an `at:ifAbsent: [#()]` widening, whose empty-literal
     /// fallback member resolves to `Dynamic`) never blocks agreement, since
-    /// it carries no positive information; only two *concrete* types
-    /// disagreeing does. Falls back to `Dynamic(UnannotatedParam)` when no
-    /// member contributed a concrete type, or concrete types genuinely
-    /// disagree.
+    /// it carries no positive information. Members that each contribute a
+    /// concrete type, but not the same one, give their union (BT-7418): the
+    /// element of a `List(A) | List(B)` is an `A | B`. Falls back to
+    /// `Dynamic(UnannotatedParam)` when no member contributed a concrete type,
+    /// or concrete types disagree next to an unknown one or an `Object`.
     pub(in crate::semantic_analysis::type_checker) fn merge_union_block_param_types(
         contributions: &[Vec<InferredType>],
     ) -> Option<Vec<InferredType>> {
@@ -1534,21 +1575,17 @@ impl TypeChecker {
         Some(
             (0..arity)
                 .map(|slot| {
-                    let mut concrete: Option<&InferredType> = None;
-                    let mut disagreement = false;
-                    for c in contributions {
-                        let ty = &c[slot];
-                        if matches!(ty, InferredType::Dynamic(_)) {
-                            continue;
-                        }
-                        match concrete {
-                            None => concrete = Some(ty),
-                            Some(existing) if existing == ty => {}
-                            Some(_) => disagreement = true,
+                    let mut concrete: Vec<InferredType> = Vec::new();
+                    let mut unknown = false;
+                    for ty in contributions.iter().map(|c| &c[slot]) {
+                        unknown |= ty.is_open();
+                        if !matches!(ty, InferredType::Dynamic(_)) && !concrete.contains(ty) {
+                            concrete.push(ty.clone());
                         }
                     }
-                    match concrete {
-                        Some(ty) if !disagreement => ty.clone(),
+                    match concrete.as_slice() {
+                        [ty] => ty.clone(),
+                        [_, _, ..] if !unknown => InferredType::union_of(&concrete),
                         _ => InferredType::Dynamic(DynamicReason::UnannotatedParam),
                     }
                 })
