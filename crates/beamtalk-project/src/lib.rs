@@ -9,13 +9,16 @@
 //! project roots, package source files, `[dependencies]` parsing
 //! ([`dependencies`]), the on-disk dependency graph ([`dependency_graph`]), the
 //! dependency alias-expansion helpers ([`dependency_aliases`]), the record of what
-//! the compiled dependencies were built from ([`dependency_inputs`]), what each source
+//! the compiled dependencies were built from ([`dependency_inputs`]), the record of what each
+//! source file of the project was compiled against ([`build_record`]), what each source
 //! file declares ([`file_declarations`]) and the `min-beamtalk` check ([`min_beamtalk`]).
 //!
 //! A standalone crate (ADR 0117 Decision step 2) depending only on
 //! `beamtalk-core::file_walker`, so the boundary is `cargo`-enforced rather
 //! than a convention within `beamtalk-core`.
 
+pub mod build_record;
+pub mod content_hash;
 pub mod dependencies;
 pub mod dependency_aliases;
 pub mod dependency_graph;

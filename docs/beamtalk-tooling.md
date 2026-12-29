@@ -640,7 +640,7 @@ Actor(Counter, 0.497.0)
 
 `Workspace load:` takes a single file; passing a directory raises `Failed to read file: eisdir`. To load several files, use `:sync` (the whole project) or one `Workspace load:` per file. Loading a directory is deliberately not provided (BT-5113): `:sync` is the multi-file path and understands `beamtalk.toml`, source roots and incremental reuse, which a bare directory walk would not.
 
-**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed:
+**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed, or something of a dependency that it uses:
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk

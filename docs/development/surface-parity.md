@@ -653,7 +653,9 @@ the LSP has no eval affordance and is unaffected).
   `Workspace sync`, with a session or without) instead loads the protocol and
   then each user, and reports one that does not compile (BT-6964). It checks every
   file against the new version of the others, as `beamtalk build` does (BT-7240,
-  `beamtalk_compiler:batch_interfaces/2`). A user with no
+  `beamtalk_compiler:batch_interfaces/2`). After a change of a dependency it also loads the
+  project files that `beamtalk build` recorded as using it (BT-7365,
+  `beamtalk_compiler:unaffected_files/2`). A user with no
   workspace-tracked source keeps its old code and is only warned about
   (server-side `?LOG_WARNING`, not yet a REPL-visible warning — see the
   note below). A stage-2 install failure (expected to be rare — every

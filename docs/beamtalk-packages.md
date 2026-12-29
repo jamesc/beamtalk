@@ -989,16 +989,16 @@ $ beamtalk repl
 
 ### Changing a Dependency While the Workspace Runs
 
-`:sync`, `Workspace sync` and MCP `load_project` also bring the dependencies up to date. A dependency has changed when `beamtalk.toml` or `beamtalk.lock` did (a new pin, one added or removed), or when a file of a path dependency did. The sync then runs `beamtalk deps build` and loads the new code before anything of the project: first the `native/` modules, then the classes, each dependency after the ones it depends on.
+`:sync`, `Workspace sync` and MCP `load_project` also bring the dependencies up to date. A dependency has changed when `beamtalk.toml` or `beamtalk.lock` did (a new pin, one added or removed), or when a file of a path dependency did. The sync then runs `beamtalk deps build`, which compiles the dependencies that changed and those that depend on them, and loads the new code before anything of the project: first the `native/` modules, then the classes, each dependency after the ones it depends on.
 
 ```text
 > :sync
-Reloaded 3 of 3 files; dependencies reloaded: json, http
+Reloaded 3 of 20 files (17 unchanged); dependencies reloaded: json, http
 ```
 
 - Actors keep their state, as when a class of the project is reloaded: `migrateFromV…:` runs, and processes get time to leave the old code.
 - Classes and `native/` modules that a dependency no longer has are removed. A class that cannot be (it is supervised, say) stays, with a warning.
-- The project's own files are compiled again, since they can contain code of the dependency (the methods of a protocol they use). Edits of a class or protocol that you have not flushed stay.
+- The project's own files are compiled again when they use something of the dependency that changed: a class, a class below it, a protocol or a `type`. The last `beamtalk build` recorded what each file uses. All files are compiled when that can't tell: when a protocol, a `native/` module or a rebar3 package changed, or without a build. Edits of a class or protocol that you have not flushed stay.
 - A live edit of a protocol of the *dependency* reaches the classes of your project, but not the dependency's own classes that use it: the workspace does not compile those. The edit warns and names them.
 - Your live edits of a class or protocol of the *dependency* stay until its code changes. The new version then replaces them: they are no pending changes any more, and the sync's warning names the files that hold their text.
 - It is all or nothing. If a dependency cannot be fetched, built or loaded, nothing is loaded, of the project neither; the old code goes on and the error names the dependency. Every sync reports it until it is fixed.

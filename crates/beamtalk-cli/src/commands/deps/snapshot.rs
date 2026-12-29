@@ -49,6 +49,7 @@ use beamtalk_core::compilation::dep_graph::{
     DepGraphEntry, DepGraphSnapshot, read_dep_graph_snapshot,
 };
 use camino::Utf8Path;
+use std::collections::HashSet;
 use tracing::{debug, warn};
 
 use crate::commands::util::write_atomic;
@@ -103,6 +104,27 @@ pub(super) fn check(project_root: &Utf8Path, all_deps: &[DiscoveredDep]) -> Snap
     }
 
     SnapshotStatus::Stale(describe_difference(&snapshot.deps, &current))
+}
+
+/// The dependencies of `all_deps` that the recorded graph has too, declared with
+/// the same source and with the same dependencies of their own. None when no
+/// usable snapshot was recorded.
+pub(super) fn unchanged(project_root: &Utf8Path, all_deps: &[DiscoveredDep]) -> HashSet<String> {
+    let Ok(recorded) = read_dep_graph_snapshot(snapshot_path(project_root).as_std_path()) else {
+        return HashSet::new();
+    };
+    snapshot_for(all_deps)
+        .deps
+        .into_iter()
+        .filter(|now| {
+            recorded.deps.iter().any(|before| {
+                before.name == now.name
+                    && before.source == now.source
+                    && before.dependencies == now.dependencies
+            })
+        })
+        .map(|now| now.name)
+        .collect()
 }
 
 /// Build a short human-readable summary of how the graph changed, for the

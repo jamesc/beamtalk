@@ -45,7 +45,7 @@ pub use path::collect_dep_ebin_paths;
 use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result, WrapErr};
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::time::SystemTime;
 use tracing::{debug, info};
 
@@ -231,9 +231,6 @@ struct DiscoveredDep {
     overridden: bool,
     /// Everyone who names this dependency, `source`'s manifest first.
     named_by: Vec<beamtalk_project::dependency_graph::NamedBy>,
-    /// This dependency's own package-bundled FFI type stubs directory (ADR
-    /// 0075 layer 2), from its own `beamtalk.toml` `[stubs] path`.
-    stubs_dir: Option<Utf8PathBuf>,
     /// Names of this dependency's own direct dependencies, from its
     /// `beamtalk.toml` — the edges [`collect_fresh_deps`] orders the graph by.
     deps: Vec<String>,
@@ -258,15 +255,9 @@ fn discover_all_dep_roots(
     use beamtalk_core::compilation::DependencySource;
     use beamtalk_project::dependency_graph::{WalkPolicy, walk_dependencies};
 
-    /// The CLI's policy over the shared walk: a non-UTF-8 path is an error, a
-    /// missing checkout is still reported (with no dependencies of its own),
-    /// and each dependency's full manifest is kept so its package-bundled
-    /// stubs (ADR 0075 layer 2, one hop only — never its own deps' stubs)
-    /// can be recorded alongside it.
-    #[derive(Default)]
-    struct CliPolicy {
-        parsed: BTreeMap<String, manifest::ParsedManifest>,
-    }
+    /// The CLI's policy over the shared walk: a non-UTF-8 path is an error, and
+    /// a missing checkout is still reported (with no dependencies of its own).
+    struct CliPolicy;
 
     impl WalkPolicy for CliPolicy {
         type Error = miette::Report;
@@ -291,28 +282,23 @@ fn discover_all_dep_roots(
             name: &str,
             root: &Utf8Path,
         ) -> Option<beamtalk_core::compilation::DependencyMap> {
-            let parsed = match manifest::parse_dependency_manifest_full(&root.join("beamtalk.toml"))
-            {
-                Ok(parsed) => parsed,
+            match manifest::parse_dependency_manifest_full(&root.join("beamtalk.toml")) {
+                Ok(parsed) => Some(parsed.dependencies),
                 Err(e) => {
                     // Not silent (BT-5133): its transitive edges are lost.
                     tracing::warn!(dep = %name, error = %e, "Dependency manifest unreadable; its dependencies are unknown");
-                    return None;
+                    None
                 }
-            };
-            let deps = parsed.dependencies.clone();
-            self.parsed.insert(name.to_string(), parsed);
-            Some(deps)
+            }
         }
     }
 
     let layout = BuildLayout::new(project_root);
-    let mut policy = CliPolicy::default();
     let outcome = walk_dependencies(
         project_root,
         manifest.dependencies.clone(),
         &layout.deps_dir(),
-        &mut policy,
+        &mut CliPolicy,
     )?;
 
     Ok(outcome
@@ -320,10 +306,6 @@ fn discover_all_dep_roots(
         .into_iter()
         .map(|dep| DiscoveredDep {
             is_path_dep: matches!(dep.source, DependencySource::Path { .. }),
-            stubs_dir: policy
-                .parsed
-                .get(&dep.name)
-                .and_then(|m| m.stubs_dir(&dep.root)),
             deps: dep
                 .own_dependencies
                 .map(|own| own.keys().cloned().collect())
@@ -355,7 +337,6 @@ fn collect_fresh_deps(
     project_root: &Utf8Path,
     parsed: &manifest::ParsedManifest,
 ) -> Result<Vec<path::ResolvedDependency>> {
-    let layout = BuildLayout::new(project_root);
     let all_deps = discover_all_dep_roots(project_root, parsed)?;
     let dependencies = all_deps
         .iter()
@@ -371,48 +352,21 @@ fn collect_fresh_deps(
         let Some(dep) = all_deps.iter().find(|dep| dep.name == name) else {
             continue;
         };
-        let ebin_path = layout.dep_ebin_dir(&dep.name);
-
-        // BT-4958: a fresh dependency is not recompiled, so its source-root
-        // marker is not rewritten there. A copied workspace would keep naming
-        // the original tree; refresh it on every build.
-        if dep.is_path_dep && ebin_path.is_dir() {
-            path::write_source_root_marker(&ebin_path, &dep.root)?;
-        }
-
-        // Rebuild class/protocol/alias indexes from source files (fast — no compilation)
-        let (
-            class_module_index,
-            class_infos,
-            protocol_infos,
-            protocol_defs,
-            alias_infos,
-            protocol_sources,
-        ) = path::with_dependency_closure(&mut resolved, &dependencies, &dep.name, |prior| {
-            path::build_dep_class_index(&dep.root, &dep.name, prior)
-        })?;
+        let mut fresh =
+            path::with_dependency_closure(&mut resolved, &dependencies, &dep.name, |prior| {
+                path::index_compiled_dependency(project_root, &dep.root, &dep.name, prior)
+            })?;
+        fresh.is_direct = dep.is_direct;
+        fresh.via_chain.clone_from(&dep.via_chain);
 
         debug!(
             dep = %dep.name,
-            classes = class_module_index.len(),
+            classes = fresh.class_module_index.len(),
             is_direct = dep.is_direct,
             "Loaded fresh dependency class index"
         );
 
-        resolved.push(path::ResolvedDependency {
-            name: dep.name.clone(),
-            root: dep.root.clone(),
-            ebin_path,
-            class_module_index,
-            class_infos,
-            protocol_infos,
-            protocol_defs,
-            protocol_sources,
-            alias_infos,
-            is_direct: dep.is_direct,
-            via_chain: dep.via_chain.clone(),
-            stubs_dir: dep.stubs_dir.clone(),
-        });
+        resolved.push(fresh);
     }
 
     Ok(resolved)
@@ -666,64 +620,122 @@ fn deps_are_fresh(
         }
     }
 
-    let layout = BuildLayout::new(project_root);
     let inputs = dependency_inputs::scan(project_root);
-
     for dep in &all_deps {
-        let ebin_dir = layout.dep_ebin_dir(&dep.name);
-        if !ebin_dir.exists() {
-            debug!(dep = %dep.name, "Dependency ebin directory missing — deps are stale");
-            return false;
-        }
-
-        let stamp_path = layout.dep_stamp_path(&dep.name);
-        let Some(built_at) = last_built(&dep.root, &ebin_dir, &stamp_path) else {
-            debug!(dep = %dep.name, "Dependency has no compiled output — deps are stale");
-            return false;
-        };
-
-        // ADR 0098 Phase 2: provenance gate. A dependency compiled by a different
-        // toolchain (a missing/corrupt/version-mismatched stamp) must be rebuilt,
-        // not reused — this is the beamtalk-http stale-`_build` fix, and it also
-        // treats pre-stamp deps as stale exactly once on the first build after
-        // this ships. mtime cannot detect a toolchain change.
-        if let crate::commands::build_stamp::StampStatus::Stale(reason) =
-            crate::commands::build_stamp::read_stamp_status_with_flags(
-                &stamp_path,
-                crate::commands::build_stamp::current_otp_version(),
-                flags,
-            )
-        {
-            debug!(dep = %dep.name, %reason, "Dependency provenance miss — deps are stale");
-            return false;
-        }
-
-        // Check if the dep's beamtalk.toml is newer than compiled output.
-        // This catches transitive manifest changes (e.g., a dep changing its
-        // own git dep to a new tag) that wouldn't be caught by root mtime checks.
-        let dep_manifest = dep.root.join("beamtalk.toml");
-        if modified(&dep_manifest).is_some_and(|edited| edited > built_at) {
-            debug!(dep = %dep.name, manifest = %dep_manifest, "Dependency manifest is newer than compiled output — deps are stale");
-            return false;
-        }
-
-        // For path deps, check if source files are newer than compiled output.
-        // Git deps don't need mtime checking — the lockfile handles freshness.
-        if dep.is_path_dep && source_newer_than(&dep.root, built_at) {
-            debug!(dep = %dep.name, "Path dependency source is newer than compiled output — deps are stale");
-            return false;
-        }
-
-        // What a modification time does not show: a source that was removed, or
-        // replaced by an older file (BT-6888), and any change in `priv/`, which
-        // is copied when the dependency is compiled (BT-6957).
-        if dep.is_path_dep && dependency_inputs::sources_changed(project_root, &inputs, &dep.name) {
-            debug!(dep = %dep.name, "Path dependency has other sources than its last build — deps are stale");
+        if let Err(reason) = check_output(project_root, dep, &inputs, flags) {
+            debug!(dep = %dep.name, %reason, "Dependency must be compiled — deps are stale");
             return false;
         }
     }
 
     true
+}
+
+/// Whether the compiled output of `dep` is there, comes from this toolchain with
+/// these `flags`, and is not older than what it was compiled from; the error is
+/// why not. `inputs` is what is on disk now.
+fn check_output(
+    project_root: &Utf8Path,
+    dep: &DiscoveredDep,
+    inputs: &dependency_inputs::DependencyInputs,
+    flags: &str,
+) -> std::result::Result<(), String> {
+    let layout = BuildLayout::new(project_root);
+    let ebin_dir = layout.dep_ebin_dir(&dep.name);
+    if !ebin_dir.exists() {
+        return Err("its ebin directory is missing".to_string());
+    }
+
+    let stamp_path = layout.dep_stamp_path(&dep.name);
+    let Some(built_at) = last_built(&dep.root, &ebin_dir, &stamp_path) else {
+        return Err("it has no compiled output".to_string());
+    };
+
+    // ADR 0098 Phase 2: provenance gate. A dependency compiled by a different
+    // toolchain (a missing/corrupt/version-mismatched stamp) must be rebuilt,
+    // not reused — this is the beamtalk-http stale-`_build` fix, and it also
+    // treats pre-stamp deps as stale exactly once on the first build after
+    // this ships. mtime cannot detect a toolchain change.
+    if let crate::commands::build_stamp::StampStatus::Stale(reason) =
+        crate::commands::build_stamp::read_stamp_status_with_flags(
+            &stamp_path,
+            crate::commands::build_stamp::current_otp_version(),
+            flags,
+        )
+    {
+        return Err(format!("its provenance differs: {reason}"));
+    }
+
+    // Check if the dep's beamtalk.toml is newer than compiled output.
+    // This catches transitive manifest changes (e.g., a dep changing its
+    // own git dep to a new tag) that wouldn't be caught by root mtime checks.
+    let dep_manifest = dep.root.join("beamtalk.toml");
+    if modified(&dep_manifest).is_some_and(|edited| edited > built_at) {
+        return Err(format!("{dep_manifest} is newer than its compiled output"));
+    }
+
+    // For path deps, check if source files are newer than compiled output.
+    // Git deps don't need mtime checking — the lockfile handles freshness.
+    if dep.is_path_dep && source_newer_than(&dep.root, built_at) {
+        return Err("a source is newer than its compiled output".to_string());
+    }
+
+    // What a modification time does not show: a source that was removed, or
+    // replaced by an older file (BT-6888), and any change in `priv/`, which
+    // is copied when the dependency is compiled (BT-6957).
+    if dep.is_path_dep && dependency_inputs::sources_changed(project_root, inputs, &dep.name) {
+        return Err("it has other sources than its last build".to_string());
+    }
+
+    Ok(())
+}
+
+/// The dependencies whose compiled output is what compiling them again would
+/// give, when the graph as a whole is not fresh (BT-7365): the same package from
+/// the same source with the same files as when it was last built, and every
+/// dependency below it as well, since a package is compiled against those.
+///
+/// To be asked when everything is on disk. Without a record of the last build
+/// there are none.
+fn still_built(
+    project_root: &Utf8Path,
+    manifest: &manifest::ParsedManifest,
+    options: &beamtalk_core::CompilerOptions,
+) -> HashSet<String> {
+    let Ok(all_deps) = discover_all_dep_roots(project_root, manifest) else {
+        return HashSet::new();
+    };
+    let inputs = dependency_inputs::scan(project_root);
+    let flags = dep_stamp_flags(options);
+    let declared_as_before = snapshot::unchanged(project_root, &all_deps);
+    let same_files = dependency_inputs::with_recorded_files(project_root, &inputs);
+    let mut stale: HashSet<&str> = all_deps
+        .iter()
+        .filter(|dep| {
+            !(declared_as_before.contains(&dep.name)
+                && same_files.contains(&dep.name)
+                && check_output(project_root, dep, &inputs, &flags).is_ok())
+        })
+        .map(|dep| dep.name.as_str())
+        .collect();
+    // What is above a stale one is stale too.
+    loop {
+        let above: Vec<&str> = all_deps
+            .iter()
+            .filter(|dep| !stale.contains(dep.name.as_str()))
+            .filter(|dep| dep.deps.iter().any(|below| stale.contains(below.as_str())))
+            .map(|dep| dep.name.as_str())
+            .collect();
+        if above.is_empty() {
+            break;
+        }
+        stale.extend(above);
+    }
+    all_deps
+        .iter()
+        .filter(|dep| !stale.contains(dep.name.as_str()))
+        .map(|dep| dep.name.clone())
+        .collect()
 }
 
 /// Record the just-resolved dependency graph so the next build's structural
@@ -859,6 +871,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+    use std::collections::BTreeMap;
     use std::collections::HashMap;
     use std::fs;
     use tempfile::TempDir;
@@ -2685,6 +2698,120 @@ mod tests {
         deps.iter()
             .map(|d| (d.name.clone(), d.class_infos.clone()))
             .collect()
+    }
+
+    /// `app` uses `low`, `high`, which uses `low`, and `other`, each with a class.
+    fn layered_project(temp: &TempDir) -> camino::Utf8PathBuf {
+        let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let package = |name: &str, deps: &str, source: &str| {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            write_manifest(dir.as_std_path(), name, "0.1.0", deps);
+            write_source(dir.as_std_path(), &format!("{name}.bt"), source);
+        };
+        let low = "low = { path = \"../low\" }\n";
+        package("low", "", "Object subclass: Low\n\n  one => 1\n");
+        package(
+            "high",
+            &format!("[dependencies]\n{low}"),
+            "Low subclass: High\n\n  two => 2\n",
+        );
+        package("other", "", "Object subclass: Other\n\n  three => 3\n");
+        package(
+            "app",
+            &format!(
+                "[dependencies]\n{low}high = {{ path = \"../high\" }}\n\
+                 other = {{ path = \"../other\" }}\n"
+            ),
+            "Object subclass: App\n",
+        );
+        root.join("app")
+    }
+
+    /// Build the dependencies, and say which of them that compiled.
+    fn compiled_by_a_build(app: &Utf8Path) -> (Result<()>, Vec<&'static str>) {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let layout = BuildLayout::new(app);
+        // Every compile writes the stamp again, and an unchanged output has none removed.
+        let written = |name: &str| modified(&layout.dep_stamp_path(name));
+        let names = ["high", "low", "other"];
+        let before = names.map(written);
+        let options = beamtalk_core::CompilerOptions::default();
+        let result = ensure_deps_resolved(env, app, &options).map(|resolved| {
+            let mut found: Vec<_> = resolved.iter().map(|dep| dep.name.as_str()).collect();
+            found.sort_unstable();
+            assert_eq!(found, names, "all are resolved, compiled or not");
+            assert!(resolved.iter().all(|dep| dep.class_infos.len() == 1));
+        });
+        let compiled = names
+            .into_iter()
+            .zip(before)
+            .filter(|(name, before)| written(name).is_some_and(|now| Some(now) != *before))
+            .map(|(name, _)| name)
+            .collect();
+        (result, compiled)
+    }
+
+    /// BT-7365: a changed dependency is compiled again with those that use it, and
+    /// no other one.
+    #[test]
+    fn only_a_changed_dependency_and_those_above_it_are_compiled() {
+        let temp = TempDir::new().unwrap();
+        let app = layered_project(&temp);
+        let change = |name: &str, source: &str| {
+            let dir = app.parent().unwrap().join(name);
+            write_source(dir.as_std_path(), &format!("{name}.bt"), source);
+        };
+        let build = || {
+            let (result, compiled) = compiled_by_a_build(&app);
+            result.unwrap();
+            compiled
+        };
+        assert_eq!(build(), ["high", "low", "other"]);
+        assert!(build().is_empty());
+
+        change("other", "Object subclass: Other\n\n  three => 33\n");
+        assert_eq!(build(), ["other"]);
+        change("low", "Object subclass: Low\n\n  one => 11\n");
+        assert_eq!(build(), ["high", "low"]);
+        // No dependency is another one, only what the project says about them.
+        fs::remove_file(BuildLayout::new(&app).dep_graph_path()).unwrap();
+        assert_eq!(
+            build(),
+            ["high", "low", "other"],
+            "nothing tells what was built"
+        );
+    }
+
+    /// A build that fails halfway has compiled `low` and not `high`: the next one
+    /// must not take `high` for built from the new `low`.
+    #[test]
+    fn those_above_are_compiled_after_a_build_that_failed_before_them() {
+        let temp = TempDir::new().unwrap();
+        let app = layered_project(&temp);
+        compiled_by_a_build(&app).0.unwrap();
+
+        let root = app.parent().unwrap().to_path_buf();
+        let high = root.join("high");
+        write_source(
+            root.join("low").as_std_path(),
+            "low.bt",
+            "Object subclass: Low\n\n  one => 11\n",
+        );
+        let good = fs::read_to_string(high.join("src/high.bt")).unwrap();
+        write_source(
+            high.as_std_path(),
+            "high.bt",
+            "Low subclass: High\n\n  two => (\n",
+        );
+        let (result, compiled) = compiled_by_a_build(&app);
+        assert!(result.is_err());
+        assert_eq!(compiled, ["low"]);
+
+        write_source(high.as_std_path(), "high.bt", &good);
+        let (result, compiled) = compiled_by_a_build(&app);
+        result.unwrap();
+        assert_eq!(compiled, ["high", "low"]);
     }
 
     /// BT-3684: a dependency's `uses: pkg@Name` flattens `pkg`'s protocol even

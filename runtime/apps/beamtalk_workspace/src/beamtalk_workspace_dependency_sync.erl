@@ -23,6 +23,9 @@ there are two steps, and `beamtalk_workspace_project_sync` calls them in turn:
    and an actor's state are treated as in any other reload
    (`beamtalk_repl_loader_support:install_step/2`).
 
+Of the project's files those are compiled again that the changed code can reach
+(`unaffected/2`, BT-7365).
+
 Either all of it is loaded or none: a failed build loads nothing, and when a module
 fails to load, those loaded before it get their previous code back.
 
@@ -49,7 +52,8 @@ the whole sync is refused instead, before anything is loaded.
     build_if_changed/1,
     load_changed/3,
     loaded_binary/1,
-    project_compiled/1
+    project_compiled/1,
+    unaffected/2
 ]).
 
 -define(TABLE, beamtalk_workspace_dependency_code).
@@ -352,6 +356,8 @@ load_changed(ProjectPath, #{dependencies := Dependencies, packages := Names}, Lo
     | {error, #beamtalk_error{}}.
 load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
     {New, Present} = changed_files(BuildDir, Dependencies),
+    [ok = changed_code(BuildDir, [Code, Previous]) || {Code, Previous} <- New],
+    Packages =/= [] andalso anything_changed(BuildDir),
     New =/= [] andalso load_previous_natives(BuildDir),
     Pending = project_pending(BuildDir),
     Protocols = registered_protocols(),
@@ -368,6 +374,7 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
             not is_map_key(File, Present) andalso stamp(File) =:= undefined
         ],
         lists:foreach(fun({Code, _Previous, _Dropped}) -> loaded(Code) end, Installed),
+        ok = changed_code(BuildDir, Gone),
         {Removed, Warnings, DroppedWithThem} = remove_all(Gone),
         Replaced = [D || {_, _, Ds} <- Installed, D <- Ds] ++ DroppedWithThem,
         %% A sync that was stopped may have loaded classes without getting here.
@@ -380,8 +387,9 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
                 (Changed -- [N || #{name := N} <- Dependencies]) ++
                 lists:usort([N || #code{dependency = N} <- Packages]),
         Order = [N || #{name := N} <- Dependencies],
-        Reloaded =:= [] andalso not Pending andalso not is_reordered(BuildDir, Order) andalso
-            project_loaded(BuildDir),
+        Reordered = is_reordered(BuildDir, Order),
+        Reordered andalso anything_changed(BuildDir),
+        Reloaded =:= [] andalso not Pending andalso not Reordered andalso project_loaded(BuildDir),
         ok = record_order(BuildDir, Order),
         ok = refresh_metadata(BuildDir, Changed),
         Errors = [
@@ -642,8 +650,8 @@ project_pending(BuildDir) ->
     ets:member(?TABLE, {project_pending, BuildDir}).
 
 -doc """
-Say that all files of the project at `ProjectPath` were compiled again, after a
-`load_changed/3` that answered `recompile => true`.
+Say that the files of the project at `ProjectPath` were compiled again, all but those of
+`unaffected/2`, after a `load_changed/3` that answered `recompile => true`.
 """.
 -spec project_compiled(file:filename()) -> ok.
 project_compiled(ProjectPath) ->
@@ -653,6 +661,142 @@ project_compiled(ProjectPath) ->
 project_loaded(BuildDir) ->
     true = ets:delete(?TABLE, {project_pending, BuildDir}),
     ok.
+
+%%% What the project's files are compiled against (BT-7365). The build has recorded what the
+%%% compile of each file looked up. So a file whose code is the build's, and which looked up
+%%% nothing that has changed since, would come out as it is. The names are kept until the
+%%% workspace ends, as the record goes on telling of the build before all of the changes.
+
+%% `names` as the port last answered them, `sources` those it has not seen.
+-type changes() ::
+    #{
+        since := non_neg_integer(),
+        names := [binary()],
+        sources := #{binary() => true}
+    }
+    %% Something changed that has no names: a `native/` module, a rebar3 package.
+    | anything.
+
+-doc """
+Those of `Files`, unchanged `.bt` files of the project at `ProjectPath` with the module of
+each, that need not be compiled again after a `load_changed/3` that answered
+`recompile => true`: no change of a dependency since the workspace started can have reached
+them, and the node runs the code that the last build made of them.
+""".
+-spec unaffected(file:filename(), [{file:filename(), module()}]) -> [file:filename()].
+unaffected(_ProjectPath, []) ->
+    [];
+unaffected(ProjectPath, Files) ->
+    BuildDir = build_dir(ProjectPath),
+    Ebin = filename:join([BuildDir, "dev", "ebin"]),
+    case changes(BuildDir) of
+        anything ->
+            [];
+        Changes ->
+            maybe
+                {ok, [], Names} ?= ask_unaffected(Ebin, Changes, []),
+                Seen = Changes#{
+                    names := lists:usort(Names ++ reached_through(Names)), sources := #{}
+                },
+                true = ets:insert(?TABLE, {changes, {changes, BuildDir}, Seen}),
+                {ok, Unaffected, _} ?= ask_unaffected(Ebin, Seen, Files),
+                ModuleOf = maps:from_list(Files),
+                [
+                    File
+                 || Path <- Unaffected,
+                    File <- [beamtalk_native_text:to_native(Path)],
+                    #{File := Module} <- [ModuleOf],
+                    runs_as_built(Module, Ebin)
+                ]
+            else
+                {error, Reason, Detail} ->
+                    ok = log_no_state("reach all files of the project", Reason, Detail),
+                    []
+            end
+    end.
+
+-spec ask_unaffected(file:filename(), changes(), [{file:filename(), module()}]) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+ask_unaffected(Ebin, #{sources := Sources} = Changes, Files) ->
+    beamtalk_compiler:unaffected_files(beamtalk_native_text:from_native(Ebin), Changes#{
+        sources := maps:keys(Sources),
+        files => [
+            #{path => beamtalk_native_text:from_native(File), module_name => atom_to_binary(Module)}
+         || {File, Module} <- Files
+        ]
+    }).
+
+%% The classes that a change of these classes and protocols reaches without a change of their own
+%% file: those that use the protocol, and all below one that changed.
+-spec reached_through([binary()]) -> [binary()].
+reached_through(Names) ->
+    Users = [User || {User, _} <- beamtalk_repl_loader_protocol:uses_of(Names)],
+    Classes = [Class || Name <- Names, {ok, Class} <- [beamtalk_text:to_existing_atom(Name)]],
+    [
+        atom_to_binary(Class)
+     || Class <-
+            Users ++
+                lists:flatmap(fun beamtalk_class_registry:all_subclasses/1, Users ++ Classes)
+    ].
+
+%% Whether the node runs the module as it is in the project's `Ebin`, and each class of it is
+%% still that module's.
+-spec runs_as_built(module(), file:filename()) -> boolean().
+runs_as_built(Module, Ebin) ->
+    case beam_lib:md5(filename:join(Ebin, atom_to_list(Module) ++ ".beam")) of
+        {ok, {Module, Md5}} ->
+            loaded_md5(Module) =:= Md5 andalso
+                lists:all(
+                    fun({Class, _}) ->
+                        beamtalk_class_metadata:lookup_module(Class) =:= {ok, Module}
+                    end,
+                    proplists:get_value(beamtalk_class, Module:module_info(attributes), [])
+                );
+        _ ->
+            false
+    end.
+
+-spec changes(file:filename()) -> changes().
+changes(BuildDir) ->
+    case ets:lookup(?TABLE, {changes, BuildDir}) of
+        [{changes, _, Changes}] -> Changes;
+        [] -> anything
+    end.
+
+-spec anything_changed(file:filename()) -> ok.
+anything_changed(BuildDir) ->
+    true = ets:insert(?TABLE, {changes, {changes, BuildDir}, anything}),
+    ok.
+
+%% Take in what these files declare. They can be among the changes although they are not loaded
+%% in the end; a file too many is compiled then.
+-spec changed_code(file:filename(), [#code{} | undefined]) -> ok.
+changed_code(BuildDir, Codes) ->
+    Texts = [source_text(Code) || #code{} = Code <- Codes],
+    case changes(BuildDir) of
+        #{sources := Sources} = Changes when Texts =/= [] ->
+            case lists:member(error, Texts) of
+                true ->
+                    anything_changed(BuildDir);
+                false ->
+                    New = maps:from_keys(Texts, true),
+                    Row = Changes#{sources := maps:merge(Sources, New)},
+                    true = ets:insert(?TABLE, {changes, {changes, BuildDir}, Row}),
+                    ok
+            end;
+        _ ->
+            ok
+    end.
+
+%% The source of a class module, as the build put it in the file.
+-spec source_text(#code{}) -> binary() | error.
+source_text(#code{kind = class, binary = Binary}) when is_binary(Binary) ->
+    case beamtalk_source_chunk:read(Binary) of
+        {ok, Text} -> Text;
+        error -> error
+    end;
+source_text(#code{}) ->
+    error.
 
 %% Once nothing can be undone any more: `Code` is what the node runs.
 -spec loaded(#code{}) -> ok.
@@ -770,7 +914,7 @@ changed_file(#code{stamp = Stamp} = Previous, #code{stamp = Stamp, dependency = 
 ->
     ets:insert(?TABLE, Previous#code{dependency = Name}),
     false;
-changed_file(Previous, #code{module = Module, file = File} = Code) ->
+changed_file(Previous, #code{module = Module, build_dir = BuildDir, file = File} = Code) ->
     {ok, Binary} = file:read_file(File),
     {ok, {Module, Md5}} = beam_lib:md5(Binary),
     New = Code#code{binary = Binary, md5 = Md5, source = source_path(Code)},
@@ -782,6 +926,9 @@ changed_file(Previous, #code{module = Module, file = File} = Code) ->
                 Module, Source, New#code.source
             ),
             ets:insert(?TABLE, New#code{field_kinds = Kinds}),
+            %% A type alias leaves no code.
+            source_text(New) =/= source_text(Previous) andalso
+                changed_code(BuildDir, [New, Previous]),
             false;
         undefined ->
             case code:is_loaded(Module) of
@@ -1393,6 +1540,21 @@ record_modules(ProjectPath, BuildDir, Errors) ->
     lists:foreach(
         fun(Module) -> record_module(BuildDir, Ebin, undefined, native, Module, []) end,
         [M || M <- beam_modules(Ebin), not lists:member(atom_to_list(M), Own)]
+    ),
+    %% A build of the project that is older has not seen these.
+    Since = lists:max([
+        0
+        | [
+            Written
+         || #code{file = File} <- rows(BuildDir),
+            {ok, #file_info{mtime = Written}} <- [
+                file:read_file_info(File, [raw, {time, posix}])
+            ]
+        ]
+    ]),
+    true = ets:insert(
+        ?TABLE,
+        {changes, {changes, BuildDir}, #{since => Since, names => [], sources => #{}}}
     ),
     %% From here on, a sync loads what changed.
     true = ets:insert(?TABLE, {activated, BuildDir}),

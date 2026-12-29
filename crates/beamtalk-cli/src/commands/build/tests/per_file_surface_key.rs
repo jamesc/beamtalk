@@ -526,7 +526,7 @@ fn a_file_without_a_stored_surface_keys_on_the_full_hash() {
 
     build(&pkg);
     let hashes = super::super::super::build_cache::load_beam_hash_cache(&build_env.build_dir);
-    let key = super::super::surface_key::consulted_key(&build_env.source_files[0]);
+    let key = beamtalk_project::build_record::consulted_key(&build_env.source_files[0]);
     assert!(
         hashes.contains_key(&key),
         "re-keyed files store their surface"

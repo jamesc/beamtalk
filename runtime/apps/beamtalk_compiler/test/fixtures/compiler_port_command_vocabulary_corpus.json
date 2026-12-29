@@ -35,5 +35,6 @@
   "project_alias_declarations",
   "check_min_beamtalk",
   "dependency_state",
-  "batch_interfaces"
+  "batch_interfaces",
+  "unaffected_files"
 ]
