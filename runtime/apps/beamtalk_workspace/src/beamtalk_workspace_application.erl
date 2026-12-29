@@ -123,7 +123,7 @@ start_required(App) ->
 -doc "Start the application if it doesn't run, and say how it is then.".
 -spec start() -> status().
 start() ->
-    alone(fun() ->
+    to_its_end(fun() ->
         case application:get_env(beamtalk_workspace, ?KEY) of
             {ok, {Config, _}} -> start_again(Config);
             undefined -> status()
@@ -136,7 +136,7 @@ started before the project had any.
 """.
 -spec start(atom()) -> {already | started | failed, status()}.
 start(App) ->
-    alone(fun() ->
+    to_its_end(fun() ->
         Config =
             case application:get_env(beamtalk_workspace, ?KEY) of
                 {ok, {Known, _}} -> Known#{app => App};
@@ -169,6 +169,16 @@ status() ->
     end.
 
 %%% Internal
+
+%% `alone/1` in a process of its own: a start goes on, and how it went is noted, also
+%% when the client that asked for it goes away or interrupts its request.
+-spec to_its_end(fun(() -> T)) -> T.
+to_its_end(Fun) ->
+    {_, Ref} = spawn_monitor(fun() -> exit({?MODULE, alone(Fun)}) end),
+    receive
+        {'DOWN', Ref, process, _, {?MODULE, Result}} -> Result;
+        {'DOWN', Ref, process, _, Reason} -> erlang:error(Reason)
+    end.
 
 %% One start at a time. The report's capture is one for the node, too.
 -spec alone(fun(() -> T)) -> T.

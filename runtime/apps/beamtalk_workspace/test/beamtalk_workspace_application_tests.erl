@@ -40,6 +40,7 @@ application_test_() ->
             required_raises,
             starts_later,
             half_started_one_leaves_nothing,
+            start_outlives_its_caller,
             running_one_is_left_alone,
             asked_not_to_start,
             ended_the_node,
@@ -163,6 +164,20 @@ run_test(half_started_one_leaves_nothing, Log) ->
     ?assertMatch(#{state := running}, beamtalk_workspace_application:start()),
     {ok, Socket} = gen_tcp:connect({127, 0, 0, 1}, Port, []),
     ok = gen_tcp:close(Socket);
+run_test(start_outlives_its_caller, Log) ->
+    shop("raise"),
+    boot(optional, Log),
+    shop("slow"),
+    Caller = spawn(fun() -> beamtalk_workspace_application:start() end),
+    ok = beamtalk_test_wait:until(fun() -> whereis(bt_test_slow) =/= undefined end),
+    exit(Caller, kill),
+    ok = beamtalk_test_wait:dead(Caller),
+    ?assertMatch(#{state := starting}, status()),
+    bt_test_slow ! go,
+    ok = beamtalk_test_wait:until(fun() -> maps:get(state, status()) =:= running end),
+    ok = application:stop(?APP),
+    shop("raise"),
+    ?assertMatch(#{state := failed}, beamtalk_workspace_application:start());
 run_test(running_one_is_left_alone, Log) ->
     boot(optional, Log),
     Before = whereis(?MODULE),
@@ -225,6 +240,11 @@ start(_Type, _Args) ->
         "bytes" ->
             Error = beamtalk_error:new(user_error, 'ShopSupervisor'),
             {error, beamtalk_error:with_message(Error, <<"Caf", 233, " is closed">>)};
+        "slow" ->
+            true = register(bt_test_slow, self()),
+            receive
+                go -> supervisor:start_link({local, ?MODULE}, ?MODULE, [])
+            end;
         "unwrapped port" ->
             Error = beamtalk_error:new(user_error, 'Result'),
             erlang:error(beamtalk_error:with_message(Error, <<"eaddrinuse">>));

@@ -46,6 +46,8 @@ so a message logged just before the node ends is not lost.
 -spec begin_boot() -> ok.
 begin_boot() ->
     ?TABLE = ets:new(?TABLE, [named_table, public, ordered_set]),
+    %% A capture whose process was killed leaves its handler, but no table.
+    _ = logger:remove_handler(?MODULE),
     ok = logger:add_handler(?MODULE, ?MODULE, #{level => error}).
 
 -doc "Record that the node started, and stop capturing.".
