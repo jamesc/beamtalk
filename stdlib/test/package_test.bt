@@ -36,9 +36,16 @@ TestCase subclass: PackageTest
     self assert: (classes includes: #String)
 
   testClassesUnknown =>
-    // Package classes: with unknown package returns empty collection
-    classes := Package classes: "nonexistent_package_xyz_99"
-    self assert: (classes isEmpty)
+    // Package classes: with unknown package raises what named: does
+    self should: [Package classes: "nonexistent_package_xyz_99"] raise: #package_not_found
+
+  testDependenciesUnknown =>
+    self should: [Package dependencies: "nonexistent_package_xyz_99"] raise: #package_not_found
+
+  testClassGivenAsPackage =>
+    // The name of a class says which package it is from
+    hint := [Package classes: "Integer"] on: Error do: [:e | e hint]
+    self assert: (hint includesSubstring: "Integer is a class of the package stdlib")
 
   testDependenciesStdlib =>
     // Package dependencies: returns dependency package names as a collection

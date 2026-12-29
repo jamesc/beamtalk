@@ -92,6 +92,21 @@ named_error_includes_hint_with_loaded_packages_test() ->
         _, _, _, <<"stdlib">>, beamtalk_package:named(<<"nonexistent_package_xyz">>)
     ).
 
+a_class_given_as_a_package_is_named_in_the_hint_test_() ->
+    [
+        {atom_to_list(Function), fun() ->
+            setup(),
+            ?assertBtErrorHintContains(
+                package_not_found,
+                'Package',
+                _,
+                <<"Integer is a class of the package stdlib. Loaded packages: ">>,
+                beamtalk_package:Function(<<"Integer">>)
+            )
+        end}
+     || Function <- [named, classes, dependencies]
+    ].
+
 %%% ============================================================================
 %%% package_name/1 tests
 %%% ============================================================================
@@ -135,10 +150,21 @@ classes_contains_known_classes_test() ->
     ?assert(lists:member('Array', Result)),
     ?assert(lists:member('Dictionary', Result)).
 
-classes_returns_empty_for_unknown_package_test() ->
+classes_raises_error_for_unknown_package_test() ->
     setup(),
-    Result = beamtalk_package:classes(<<"nonexistent_package_xyz">>),
-    ?assertEqual([], Result).
+    ?assertBtError(
+        package_not_found,
+        'Package',
+        'classes:',
+        beamtalk_package:classes(<<"nonexistent_package_xyz">>)
+    ).
+
+classes_if_loaded_test() ->
+    setup(),
+    ?assertEqual([], beamtalk_package:classes_if_loaded(<<"nonexistent_package_xyz">>)),
+    ?assertEqual(
+        beamtalk_package:classes(<<"stdlib">>), beamtalk_package:classes_if_loaded(<<"stdlib">>)
+    ).
 
 classes_returns_atoms_test() ->
     setup(),
@@ -160,10 +186,22 @@ dependencies_accepts_atom_test() ->
     Result = beamtalk_package:dependencies(stdlib),
     ?assert(is_list(Result)).
 
-dependencies_returns_empty_for_unknown_package_test() ->
+dependencies_raises_error_for_unknown_package_test() ->
     setup(),
-    Result = beamtalk_package:dependencies(<<"nonexistent_package_xyz">>),
-    ?assertEqual([], Result).
+    ?assertBtError(
+        package_not_found,
+        'Package',
+        'dependencies:',
+        beamtalk_package:dependencies(<<"nonexistent_package_xyz">>)
+    ).
+
+dependencies_if_loaded_test() ->
+    setup(),
+    ?assertEqual([], beamtalk_package:dependencies_if_loaded(<<"nonexistent_package_xyz">>)),
+    ?assertEqual(
+        beamtalk_package:dependencies(<<"stdlib">>),
+        beamtalk_package:dependencies_if_loaded(<<"stdlib">>)
+    ).
 
 dependencies_returns_strings_test() ->
     setup(),

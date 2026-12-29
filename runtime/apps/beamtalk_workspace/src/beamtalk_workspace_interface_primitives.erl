@@ -861,7 +861,7 @@ dependencies() ->
         undefined ->
             #{};
         PkgName ->
-            DepNames = beamtalk_package:dependencies(PkgName),
+            DepNames = beamtalk_package:dependencies_if_loaded(PkgName),
             maps:from_list(
                 lists:filtermap(
                     fun(DepName) ->
