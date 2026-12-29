@@ -36,7 +36,9 @@ defmodule BtAttachWeb.NextLiveTest do
   defmodule TooSlow do
     use BtAttachWeb.StubClientOverrides
 
-    def eval(_pid, "slow" <> _), do: {:error, {:unreachable, :timeout}, "", []}
+    def eval(_pid, code) when code in ["slow", "Workspace sync"],
+      do: {:error, {:unreachable, :timeout}, "", []}
+
     def eval(pid, code), do: Stub.eval(pid, code)
 
     def interrupt(pid) do
@@ -2765,6 +2767,18 @@ defmodule BtAttachWeb.NextLiveTest do
 
       run_code(view, "1")
       assert has_element?(view, ".entry:last-child .value", "stub-result")
+      refute_received {:interrupted, _}
+    end
+
+    test "a load of the project that takes too long goes on in the workspace", %{conn: conn} do
+      Application.put_env(:bt_attach, :too_slow_test, self())
+      on_exit(fn -> Application.delete_env(:bt_attach, :too_slow_test) end)
+      Application.put_env(:bt_attach, :workspace_client, TooSlow)
+      view = open(conn, "/next")
+
+      render_hook(view, "load_project", %{})
+      render_async(view)
+      assert render(view) =~ "did not respond in time"
       refute_received {:interrupted, _}
     end
 
