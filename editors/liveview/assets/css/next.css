@@ -566,6 +566,8 @@ a.slot:hover { background: var(--side); }
   .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .work { grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
   .work.folded { height: auto; }
+  /* What is asked is to be read before it is answered. */
+  .body:not(.shut:not(.list-open)) .work:not(.folded):has(.ask.may) { height: 70dvh; }
   .work-line { display: none; }
   .shut:not(.list-open) .work { grid-row: 1 / -1; height: auto; }
   .shutter { margin-right: -8px; }

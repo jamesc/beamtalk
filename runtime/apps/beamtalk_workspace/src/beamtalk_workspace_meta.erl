@@ -1449,13 +1449,14 @@ persist_metadata_to_disk(State) ->
             undefined -> Owned;
             PP -> Owned#{<<"project_path">> => PP}
         end,
-    %% The process that stopped, so that it says nothing about a later run.
+    %% The process that stopped, so that it says nothing about a later run. A later
+    %% one removes it: it may get the same process id.
     Owned2 =
         case State#state.stops_idle of
             true -> Owned1#{<<"idle_stop_pid">> => list_to_integer(os:getpid())};
             false -> Owned1
         end,
-    Metadata = maps:merge(read_existing_metadata(Path), Owned2),
+    Metadata = maps:merge(maps:remove(<<"idle_stop_pid">>, read_existing_metadata(Path)), Owned2),
 
     %% Write to disk
     Json = beamtalk_json:prettify_term(Metadata),

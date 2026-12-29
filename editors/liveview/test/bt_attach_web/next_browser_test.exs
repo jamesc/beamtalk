@@ -449,6 +449,45 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".said.step .given", text: "42")
     end
 
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "a question has more room on a phone, and shows its beginning first", %{conn: conn} do
+      height = "Math.round(document.querySelector('.work').getBoundingClientRect().height)"
+
+      # From the top of the list: where the question begins, and whether it ends below it.
+      seen = """
+      new Promise((resolve) => setTimeout(() => {
+        const log = document.getElementById("work-log").getBoundingClientRect()
+        const ask = document.querySelector(".ask.may").getBoundingClientRect()
+        resolve([Math.round(ask.top - log.top), ask.bottom > log.bottom])
+      }, 600))
+      """
+
+      code = Enum.map_join(1..60, "\\n", &"#{&1} printString")
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> evaluate(height, &assert(&1 == 360))
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "#{code}"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("1 printString")
+      |> evaluate(height, &assert(&1 == 560))
+      |> evaluate(seen, &assert(&1 == [8, true]))
+      # Not with `click/3`: that scrolls the list on its way to the button, and a list that
+      # someone scrolled stays where it is.
+      |> evaluate("document.querySelector('.may button.link').click()")
+      |> assert_has(".may button", text: "Allow once")
+      |> evaluate(seen, &assert(&1 == [8, true]))
+      # Below the class list, too, that is open over a closed page.
+      |> visit("/next/code/Collection?page=closed")
+      |> assert_has(".phx-connected .body.shut .may")
+      |> evaluate(height, &assert(&1 > 600))
+      |> click(".bar .phone", "Classes")
+      |> assert_has(".body.shut.list-open .may")
+      |> evaluate(height, &assert(&1 == 560))
+    end
+
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
       conn
       |> visit("/next")
