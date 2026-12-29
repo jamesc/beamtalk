@@ -43,6 +43,16 @@ use super::visitors::{Writes, expr_may_write_fields, expr_writes};
 pub(crate) struct Facts(Vec<(EnvKey, InferredType)>);
 
 impl Facts {
+    /// The single fact that `key` is a `ty`.
+    pub(crate) fn one(key: EnvKey, ty: InferredType) -> Self {
+        Self(vec![(key, ty)])
+    }
+
+    /// The narrowed type of `key`, if it has one.
+    pub(crate) fn get(&self, key: &EnvKey) -> Option<&InferredType> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, ty)| ty)
+    }
+
     /// Whether no variable is narrowed.
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()

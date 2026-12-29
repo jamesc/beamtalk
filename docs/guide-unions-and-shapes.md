@@ -80,6 +80,19 @@ Sizes new weightOf: #(7, 8, 9)        // => 3
 | `[test] whileFalse: [A]` | false at the start of `A`, true after the loop |
 | `x ifNotNil: [:v \| …]`, also with `ifNil:` | `v` is not `nil` |
 
+### Assigning in a Block
+
+After a conditional, a variable that a block assigned has the type from each way through it: the assigned type where the block ran, and what the test says of the old value where it didn't. So a default replaces the `nil`:
+
+```beamtalk
+names := #{"a" => "Ann"}
+name := names at: "b" ifAbsent: [nil]          // String | Nil
+(name isNil or: [name isEmpty]) ifTrue: [name := "nobody"]
+name size                                      // => 6
+```
+
+`name` is a `String` in the last line. The same holds for `name ifNil: [name := "nobody"]`. If the test says nothing about the variable, its old type stays part of the new one. That is also so for a block that isn't an arm of a conditional, such as the one of `do:`.
+
 ### Tests with and: and or:
 
 - **`a and: [b]` is true:** both tests hold. `(a notNil and: [k isKindOf: Foo]) ifTrue: […]` narrows `a` and `k`.

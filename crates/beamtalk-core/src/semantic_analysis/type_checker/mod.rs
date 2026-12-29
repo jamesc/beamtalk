@@ -764,6 +764,10 @@ pub struct TypeChecker {
     /// [`Self::defer_block_widening`] is set.
     pub(in crate::semantic_analysis::type_checker) deferred_block_widenings:
         Vec<inference::block_outer_writes::DeferredBlockWrite>,
+    /// BT-7433: set for a send that is a later message of a cascade. Its
+    /// receiver was evaluated before the earlier messages ran, so what it
+    /// proves of a local may be out of date (`apply_send_block_widenings`).
+    pub(super) later_cascade_message: bool,
     /// BT-5298: the spans of the block literals that run at most once per
     /// evaluation of their send (`ifTrue:` arms, a `value` receiver, ...).
     /// Every other block literal's body starts from the loop-head join of
@@ -828,6 +832,7 @@ impl TypeChecker {
             self_send_epoch: 0,
             in_value_type_body: false,
             deferred_block_widenings: Vec::new(),
+            later_cascade_message: false,
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
             loop_conditions: HashMap::new(),
@@ -871,6 +876,7 @@ impl TypeChecker {
             self_send_epoch: 0,
             in_value_type_body: false,
             deferred_block_widenings: Vec::new(),
+            later_cascade_message: false,
             run_once_blocks: std::collections::HashSet::new(),
             loop_siblings: HashMap::new(),
             loop_conditions: HashMap::new(),
