@@ -135,6 +135,19 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     end
   end
 
+  @doc "The key of the group of the package `name`."
+  def key_of(name, project), do: name |> named(project) |> package_key()
+
+  @doc "How many classes the list has for the package `name`."
+  def count(places, name, project) do
+    package = named(name, project)
+    Enum.count(places, fn {_class, place} -> place.package == package end)
+  end
+
+  defp named("stdlib", _project), do: :stdlib
+  defp named(name, %{name: name}), do: :project
+  defp named(name, _project), do: name
+
   defp package_key(:project), do: "project"
   defp package_key(:stdlib), do: "stdlib"
   defp package_key(name), do: "package:#{name}"
@@ -147,10 +160,11 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   # ── The groups ──────────────────────────────────────────────────────────────
 
   @doc """
-  The list as groups, one below the other: `%{key, title, level, open, count, rows}`.
-  `level` is how deep a group stands in others, and `open` is `nil` for a heading that
-  does not fold. Each row is `%{name, depth, to, note}`. A closed group has no rows, and
-  what is below it is left out.
+  The list as groups, one below the other: `%{key, title, to, level, open, count, rows}`.
+  `to` is the page of a package, `nil` for a group that is none. `level` is how deep a
+  group stands in others, and `open` is `nil` for a heading that does not fold. Each row
+  is `%{name, depth, to, note}`. A closed group has no rows, and what is below it is left
+  out.
 
   With a filter there is one group, of everything whose name matches. `order` is one of
   `orders/1`, `project` is `Workspace.project/0`, and `others` are the rows of the type
@@ -206,10 +220,21 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     open = if classes[:project], do: open, else: MapSet.put(open, "stdlib")
 
     show = fn package, title, level ->
+      to =
+        case package do
+          :project -> project[:name] && Paths.package(project.name)
+          :stdlib -> Paths.package("stdlib")
+          name -> name && Paths.package(name)
+        end
+
       rows = classes[package] || []
       # The tree of the library says something, and it has no folders.
       order = if package == :stdlib and order == "folders", do: "tree", else: order
-      package(package, title, level, rows, others[package] || [], places, order, open)
+
+      [group | below] =
+        package(package, title, level, rows, others[package] || [], places, order, open)
+
+      [%{group | to: to} | below]
     end
 
     names = (Map.keys(classes) ++ Map.keys(others)) |> Enum.uniq()
@@ -315,7 +340,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp group(key, title, level, open, count, rows) do
     open = open && MapSet.member?(open, key)
     rows = if open == false, do: [], else: rows.()
-    %{key: key, title: title, level: level, open: open, count: count, rows: rows}
+    %{key: key, title: title, to: nil, level: level, open: open, count: count, rows: rows}
   end
 
   defp ordered(rows, "az"),
@@ -367,7 +392,28 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           {group.title} <span :if={group.count} class="tally">{group.count}</span>
         </span>
         <button
-          :if={group.open != nil}
+          :if={group.open != nil and group.to}
+          type="button"
+          class="fold"
+          phx-click="toggle_group"
+          phx-value-key={group.key}
+          aria-expanded={to_string(group.open)}
+          aria-label={"Contents of the package #{group.title}"}
+        >
+          <.chevron />
+        </button>
+        <.link
+          :if={group.open != nil and group.to}
+          patch={group.to}
+          title={group.title}
+          class={["to", group.to == @shown && "on"]}
+          aria-current={group.to == @shown && "page"}
+        >
+          <span class="sr">Package </span><span class="cut">{group.title}</span>
+          <span :if={group.count} class="tally">{group.count}</span>
+        </.link>
+        <button
+          :if={group.open != nil and group.to == nil}
           type="button"
           class="fold"
           phx-click="toggle_group"

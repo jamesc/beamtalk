@@ -88,6 +88,13 @@ pub enum Help {
     Log,
 }
 
+/// What the list asks before a project stops.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StopQuestion {
+    pub title: String,
+    pub message: String,
+}
+
 /// What failed in a row: a sentence, and what may help.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Failure {
@@ -159,13 +166,17 @@ pub struct PickerView {
     pub workspaces: Vec<WorkspaceView>,
     /// What to tell about programs that were not found.
     pub missing: Option<String>,
+    /// The id of a project to open now, told once.
+    pub wanted: Option<String>,
 }
 
 /// The sentence about programs that are not on `path`. The coding agent is not
 /// among them: it is optional, and its panel says where it looked for it.
 pub fn missing_programs(path: &OsStr, beamtalk_found: bool) -> Option<String> {
     let beamtalk = (!beamtalk_found).then_some("`beamtalk`");
-    let erl = (!search_path::has_program(path, "erl")).then_some("`erl`");
+    let erl = search_path::program(path, "erl")
+        .is_none()
+        .then_some("`erl`");
     let names: Vec<_> = beamtalk.into_iter().chain(erl).collect();
     (!names.is_empty()).then(|| {
         format!(

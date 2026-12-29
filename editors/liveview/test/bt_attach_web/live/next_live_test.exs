@@ -3264,6 +3264,119 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "a package" do
+    defp fact(view, label) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find(".facts .sec")
+      |> Enum.find_value(fn sec ->
+        if sec |> Floki.find("h2") |> Floki.text() == label,
+          do: sec |> Floki.find("p") |> Floki.text(sep: " ") |> String.split()
+      end)
+    end
+
+    test "its name in the list leads to its page and opens it, the arrow only folds",
+         %{conn: conn} do
+      view = open(conn, "/next")
+      fold = &~s(.fold[phx-value-key="package:HTTP"][aria-expanded="#{&1}"])
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert_patch(view, "/next/package/HTTP")
+      assert has_element?(view, ".list .to.on", "HTTP")
+      # For a screen reader the row says that it is a package, and is not a folder's.
+      assert has_element?(view, ".list .to .sr", "Package")
+      assert has_element?(view, ~s(.fold[aria-label="Contents of the package HTTP"]))
+      assert has_element?(view, ".list .item", "HttpClient")
+
+      # What the reader folds stays so when the page is read again.
+      view |> element(fold.(true)) |> render_click()
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.(false))
+      assert has_element?(view, "h1", "HTTP")
+
+      # A click on the name opens it again, on its page and after another one.
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+      view |> element(fold.(true)) |> render_click()
+      render_patch(view, "/next/tests")
+      assert has_element?(view, fold.(false))
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+
+      view |> element(".list .to", "Standard library") |> render_click()
+      assert_patch(view, "/next/package/stdlib")
+      # The same number as in the list, not the one of its application file.
+      [classes] = fact(view, "Classes")
+      assert has_element?(view, ".list .to.on .tally", classes)
+      refute classes == "133"
+      assert has_element?(view, ~s(.fold[phx-value-key="stdlib"][aria-expanded="true"]))
+    end
+
+    test "says what it is, what it needs and who needs it", %{observer: conn} do
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".title", "0.3.0")
+      assert has_element?(view, ".facts", "An HTTP client.")
+      assert fact(view, "Licenses") == ["Apache-2.0,", "MIT"]
+      assert fact(view, "Needs") == ["json"]
+      assert fact(view, "Needed by") == ["my_app"]
+      assert fact(view, "Classes") == ["1"]
+
+      assert has_element?(
+               view,
+               ~s(.facts a[href="https://example.test/me/http"][rel~="noopener"])
+             )
+
+      assert has_element?(view, ~s(.facts a[href="https://docs.example.test/http/"]))
+      assert fact(view, "Fetched from") == nil
+
+      # Without an address of its own there is the one it came from.
+      view |> element(".facts a", "json") |> render_click()
+      assert_patch(view, "/next/package/json")
+      assert ["example.test/me/json" | _] = fact(view, "Fetched from")
+      assert fact(view, "Source") == nil
+
+      for label <- ["License", "Licenses", "Needs", "Documentation"],
+          do: refute(fact(view, label))
+    end
+
+    test "only an https address is a link", %{conn: conn} do
+      on_exit(fn -> Stub.set_packages(nil) end)
+
+      for address <- [
+            "javascript:alert(1)",
+            "http://example.test/x",
+            "https://me:pw@example.test/x",
+            "https:///x",
+            "https://a b/"
+          ] do
+        # A workspace that is too old says no more than this.
+        Stub.set_packages([%{"name" => "http", "version" => "1.0.0", "repository" => address}])
+        view = open(conn, "/next/package/http")
+        assert fact(view, "Source") == String.split(address)
+        refute has_element?(view, ".facts a")
+      end
+    end
+
+    test "that isn't loaded, or can't be read, says so", %{conn: conn} do
+      view = open(conn, "/next/package/nope")
+      assert has_element?(view, ".trouble", "No package with this name is loaded.")
+      refute has_element?(view, ".facts")
+
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, "section .trouble")
+      refute has_element?(view, ".trouble", "No package with this name is loaded.")
+    end
+
+    test "is one click from a class of it", %{conn: conn} do
+      view = open(conn, "/next/code/HttpClient")
+      view |> element(".title a", "HTTP") |> render_click()
+      assert_patch(view, "/next/package/HTTP")
+      refute has_element?(view, "h1", "HttpClient")
+    end
+  end
+
   describe "type aliases and Erlang modules" do
     test "are folded in the package they are from", %{conn: conn} do
       Stub.clear_calls()

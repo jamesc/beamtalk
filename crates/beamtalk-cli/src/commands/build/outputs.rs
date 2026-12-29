@@ -118,6 +118,7 @@ pub(crate) fn generate_package_outputs(
         outputs.hex_dep_names,
         &alias_metadata,
         application_supervisor.as_deref(),
+        None,
     )?;
     info!(name = %pkg.name, "Generated .app file");
 

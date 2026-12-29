@@ -5,7 +5,7 @@
 // commands. It talks to the Rust side only through `pickerIpc`
 // (`tauri-bridge.js`, loaded first).
 
-import { projectList, stillHolds } from "./list.js";
+import { oneByOne, projectList, stillHolds } from "./list.js";
 
 const { invoke, listen } = window.pickerIpc;
 
@@ -20,6 +20,7 @@ const box = byId("rows");
 const none = byId("none");
 const says = byId("says");
 const missing = byId("missing");
+const asks = byId("ask");
 
 const onMac = navigator.platform.startsWith("Mac");
 byId("folder-key").textContent = onMac ? "⌘O" : "Ctrl+O";
@@ -102,21 +103,24 @@ function show(view, before) {
   if (empty !== wasEmpty) (empty ? byId("folder-first") : field).focus();
   wasEmpty = empty;
   draw();
+  const { wanted } = view;
+  if (wanted) run(wanted, "opening", () => open(wanted));
 }
 
 // Do something with the project `id`, one thing at a time; `what` it is stands
-// in its row meanwhile.
-async function run(id, what, work, { keepsFailure = false } = {}) {
+// in its row meanwhile. A failure stays while a `quiet` thing is done, unless
+// it is that thing's own: `quiet` is its name.
+async function run(id, what, work, quiet) {
   if (busy.has(id)) return;
   busy.set(id, what);
-  if (!keepsFailure) failures.delete(id);
+  if (!quiet || failures.get(id)?.of === quiet) failures.delete(id);
   say("");
   draw();
   try {
     await work();
   } catch (error) {
     const failure = error?.message ? error : { message: String(error), helps: [] };
-    failures.set(id, { failure });
+    failures.set(id, { failure, of: quiet });
   } finally {
     busy.delete(id);
     draw();
@@ -129,9 +133,32 @@ async function open(workspaceId) {
   list.reset();
 }
 
+// Ask in this window. What has the focus, and Escape, is *Cancel*. Two projects
+// may have a question at once, and an answer is for the one that it names.
+const ask = oneByOne(({ title, message }) => {
+  byId("ask-title").textContent = title;
+  byId("ask-text").textContent = message;
+  asks.returnValue = "";
+  asks.showModal();
+  byId("ask-no").focus();
+  return new Promise((resolve) => {
+    asks.addEventListener("close", () => resolve(asks.returnValue === "yes"), {
+      once: true,
+    });
+  });
+});
+
+// Whether the project has stopped: the person may be asked, and say no.
+async function stop(workspaceId) {
+  const question = await invoke("stop", { workspaceId, sure: false });
+  if (!question) return true;
+  if (!(await ask(question))) return false;
+  await invoke("stop", { workspaceId, sure: true });
+  return true;
+}
+
 function act(name, { id }) {
   const workspaceId = id;
-  const quiet = { keepsFailure: true };
   switch (name) {
     case "open":
       return run(id, "opening", () => open(id));
@@ -139,29 +166,29 @@ function act(name, { id }) {
       return run(id, "starting", () => invoke("start", { workspaceId }));
     // It may ask first, and says when it begins to stop.
     case "stop":
-      return run(id, "", () => invoke("stop", { workspaceId }), quiet);
+      return run(id, "", () => stop(id), name);
     case "restart":
       return run(
         id,
         "",
         async () => {
-          if (!(await invoke("stop", { workspaceId }))) return;
+          if (!(await stop(id))) return;
           failures.delete(id);
           await open(id);
         },
-        quiet,
+        name,
       );
     case "browser":
       return run(
         id,
         "opening",
         () => invoke("open_in_browser", { workspaceId }),
-        quiet,
+        name,
       );
     case "folder":
-      return run(id, "", () => invoke("show_folder", { workspaceId }), quiet);
+      return run(id, "", () => invoke("show_folder", { workspaceId }), name);
     case "log":
-      return run(id, "", () => invoke("show_log", { workspaceId }), quiet);
+      return run(id, "", () => invoke("show_log", { workspaceId }), name);
     case "hide":
       return run(id, "", () => invoke("hide", { workspaceId }));
   }
@@ -189,6 +216,7 @@ byId("new").addEventListener("click", () => choose("new_project"));
 field.addEventListener("input", () => say(""));
 document.addEventListener("keydown", (event) => {
   const held = onMac ? event.metaKey : event.ctrlKey;
+  if (asks.open) return;
   if (held && event.key.toLowerCase() === "o") {
     event.preventDefault();
     chooseFolder();
@@ -197,6 +225,9 @@ document.addEventListener("keydown", (event) => {
 
 // The menu's *Open a Folder…*, on macOS.
 listen("open-a-folder", chooseFolder);
+
+// `beamtalk ide --app`, while the app runs: the list says which project.
+listen("open-the-wanted", refresh);
 
 listen("attach-progress", ({ payload }) => {
   if (!busy.has(payload.workspace_id)) return;

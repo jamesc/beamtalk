@@ -25,14 +25,17 @@ files, to each GitHub (pre-)release. Every leg has been run end to end via
 [`desktop/README.md`](../../desktop/README.md)'s "What was and wasn't
 verified"): macOS signing and notarization with real Apple secrets, and the
 installed app on Linux and Windows; Windows installers are never code-signed.
-There are three ways to get the app:
+There are four ways to get the app:
 
-1. **Download the installer** from the GitHub release page.
-2. **Trigger the release workflow manually** (`gh workflow run
+1. **On macOS, `beamtalk ide --app`** in a project's folder: it installs the app
+   and opens the project in it. See [below](#on-macos-from-the-terminal).
+2. **Download the installer** from the GitHub release page. On macOS see [the
+   question it asks](#what-macos-asks) first.
+3. **Trigger the release workflow manually** (`gh workflow run
    "Desktop App Release"` or the Actions tab) and download the resulting
    `beamtalk-desktop-<version>-<platform>` artifact — a 7-day-retention CI
    artifact.
-3. **Build it yourself**, on a machine with the [Tauri
+4. **Build it yourself**, on a machine with the [Tauri
    prerequisites](https://v2.tauri.app/start/prerequisites/) installed:
 
    ```bash
@@ -44,13 +47,55 @@ There are three ways to get the app:
 
    The bundle lands in `desktop/src-tauri/target/release/bundle/`.
 
-Either way, the app bundles its own `bt_attach` ERTS release (Elixir/OTP
+However you get it, the app bundles its own `bt_attach` ERTS release (Elixir/OTP
 included) — it needs **no** Elixir/Mix installed to run. It does **not**
 bundle the `beamtalk` compiler/CLI toolchain; that stays a separate install
 (see the main [README](../../README.md)) because the desktop app *attaches*
 to workspaces. When it starts or stops one, your installed `beamtalk` does it,
 and the workspace keeps running when you quit the app (ADR 0097 "What this is
 NOT").
+
+### On macOS, from the terminal
+
+`beamtalk ide --app` fetches the app that was published for the version of your
+`beamtalk`, asks first (`--download` doesn't), checks it against its published
+checksum and puts it into `~/Applications`. After you updated Beamtalk, the same
+command updates the app: the new one takes the old one's place in one step, so
+that a download that fails leaves the old one as it was. It then opens the
+project in the app.
+
+It replaces nothing else and never while it could hurt:
+
+- An app that **runs** is not updated. The command says so, and opens the project
+  in it; quit the app and run the command again for the update. An app older than
+  0.12.0 can't be told which project to open: it shows its list, and the command
+  says to pick the project there.
+- Something in `~/Applications/Beamtalk.app` that is not the Beamtalk app, or a
+  link, stays, and the command says so. So does a newer app.
+- A copy in **`/Applications`** is not touched. If it is your `beamtalk`'s version
+  or a newer one, and there is none in `~/Applications`, the command opens it and
+  downloads nothing; else it says that the copy is there when it installs. If one
+  of the two runs already, that one opens the project.
+
+Only releases have a published app. With a nightly or a build from source, the
+command opens the app that is installed, else it says how to get one. On Linux
+and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, on
+Windows also the one that the installer put in its usual place, or says where the
+installer is.
+
+### What macOS asks
+
+The app is not signed with an Apple developer certificate, only with an ad-hoc
+signature, which names nobody. What macOS makes of that depends on how the app
+got onto your Mac:
+
+- **With `beamtalk ide --app`**, or built on your Mac, it opens without a
+  question (tried with 0.11.0 on Apple silicon, fetched with `curl` as the command
+  does).
+- **With a browser**, the download is marked as *quarantined*, and macOS refuses
+  to open it at first. If you trust it, allow it under *System Settings → Privacy
+  & Security → Open Anyway*. Beamtalk never removes that mark, nor turns off a
+  check of macOS.
 
 ## The list of projects
 
@@ -69,6 +114,7 @@ what else you can do with the picked one, and **←** hides it:
 
 - **Stop**. If there are edits that are not in your files yet, or the [coding
   agent](../beamtalk-ide-agent.md) is at work, the app says so and asks first.
+  *Cancel* has the focus, so Enter and Escape leave the project running.
 - **Start without opening**.
 - **Show the folder**.
 - **Remove from the list**. This only hides it: the project, its edits and its
@@ -149,7 +195,8 @@ source, a nightly other than the one you have installed, Windows), or if the ver
 project. If the two can't work together, the app refuses and the row says why.
 *Stop and start again* helps if you updated Beamtalk since the project started,
 else *Open in the browser*. The app itself also speaks one version of the
-protocol: a project with another one needs another version of the app.
+protocol: a project with another one needs another version of the app, which on
+macOS [`beamtalk ide --app`](#on-macos-from-the-terminal) installs.
 
 Opening a project that is open already focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.

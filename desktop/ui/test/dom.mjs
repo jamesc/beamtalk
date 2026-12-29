@@ -114,7 +114,9 @@ class Element {
   fire(type, event = {}) {
     let used = false;
     const sent = { target: this, preventDefault: () => (used = true), ...event };
-    for (let e = this; e; e = e.parent) {
+    const { document } = globalThis;
+    const above = (e) => e.parent ?? (e === document ? null : document);
+    for (let e = this; e; e = above(e)) {
       for (const listener of e.listeners[type] ?? []) listener(sent);
     }
     return used;
@@ -124,7 +126,14 @@ class Element {
 export function page() {
   const createElement = (tag) => new Element(tag);
   const body = createElement("body");
-  globalThis.document = { createElement, activeElement: body };
+  globalThis.document = {
+    body,
+    createElement,
+    activeElement: body,
+    listeners: {},
+    addEventListener: body.addEventListener,
+    querySelector: (selector) => body.querySelector(selector),
+  };
   const [field, box] = [createElement("input"), createElement("ul")];
   body.append(field, box);
   field.focus();

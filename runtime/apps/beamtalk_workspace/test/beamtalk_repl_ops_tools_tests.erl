@@ -168,6 +168,16 @@ packages_answers_details() ->
     ?assertEqual(length(eval(<<"Package all">>)), length(Rows)),
     [Stdlib] = [R || #{<<"name">> := <<"stdlib">>} = R <- Rows],
     ?assertMatch(#{<<"version">> := V, <<"dependencies">> := []} when is_binary(V), Stdlib),
+    ?assertMatch(
+        #{
+            <<"description">> := <<_, _/binary>>,
+            <<"licenses">> := [<<"Apache-2.0">>],
+            <<"repository">> := <<"https://", _/binary>>,
+            <<"documentation">> := <<"https://", _/binary>>,
+            <<"fetched_from">> := null
+        },
+        Stdlib
+    ),
     ?assertEqual(
         eval(<<"(Package classes: \"stdlib\") size">>), maps:get(<<"class_count">>, Stdlib)
     ).

@@ -16,6 +16,7 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def erlang(class, side, selector), do: join(["erlang", class, side, selector])
   def module(module), do: join(["module", module])
   def alias(name), do: join(["alias", name])
+  def package(name), do: join(["package", name])
   def uses(selector), do: join(["uses", selector])
   def objects, do: join(["objects"])
   def object(path) when is_list(path), do: join(["objects" | path])

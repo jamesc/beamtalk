@@ -60,6 +60,12 @@ mod tests {
         std::fs::create_dir(tmp.path().join("runtime")).unwrap();
         std::fs::write(tmp.path().join("runtime/rebar.config"), "").unwrap();
         assert_eq!(source_tree_from_exe_path(&exe).as_deref(), Some(tmp.path()));
+        // `just dist` puts a copy into the tree.
+        let copy = tmp.path().join("dist/bin/beamtalk");
+        assert_eq!(
+            source_tree_from_exe_path(&copy).as_deref(),
+            Some(tmp.path())
+        );
     }
 
     #[test]

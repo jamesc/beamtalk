@@ -9,23 +9,19 @@
 //! **DDD Context:** Desktop Shell
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use beamtalk_process::erl::Env;
 use beamtalk_process::file_lock::{locking_disabled, open_and_lock};
-use beamtalk_workspace::sha256_hex;
 use miette::{Context, IntoDiagnostic, Result, miette};
 
 use crate::ide_release::{embedded_version, same_build, version_file};
+use crate::published::{RELEASES, fetch_checked, is_version, release_number};
 use crate::reap;
 use crate::spawn::LAUNCHER_IN_RELEASE;
 
 /// The folder `just dist-liveview` builds the IDE into.
 const BUILD_FOLDER: &str = "dist-liveview";
-
-/// Where the IDE archives are published.
-const RELEASES: &str = "https://github.com/jamesc/beamtalk/releases";
 
 /// Prefix of the folders a download is unpacked in, before it is put in place.
 const STAGING_PREFIX: &str = ".download-";
@@ -134,26 +130,16 @@ pub fn ide_home(root: &Path) -> PathBuf {
     root.join("ide")
 }
 
-/// Whether `text` has the form of a version. It becomes the name of a folder
-/// and a part of an address, and the app takes it from a workspace's files.
-fn is_version(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_digit())
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
-}
-
-/// The first release whose IDE the desktop app takes from anywhere but itself. Earlier ones were
-/// never opened in its window, and those before 0.10 lack the page it shows.
-const FIRST_FOR_THE_APP: (u32, u32) = (0, 11);
+/// The first release whose IDE the desktop app takes from anywhere but itself.
+/// Earlier ones were never opened in its window, and those before 0.10 lack the
+/// page it shows.
+const FIRST_FOR_THE_APP: (u32, u32, u32) = (0, 11, 0);
 
 /// Whether the IDE of `version` works in a window of the desktop app.
 fn works_in_the_app(version: &str) -> bool {
-    let mut numbers = version.split('.').map(str::parse);
-    match (numbers.next(), numbers.next()) {
-        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= FIRST_FOR_THE_APP,
-        _ => false,
-    }
+    // A nightly's number is the one of the next release.
+    let number = version.split('-').next().and_then(release_number);
+    number.is_some_and(|number| number >= FIRST_FOR_THE_APP)
 }
 
 /// The variable that names the folder of a built IDE to `beamtalk ide`.
@@ -179,8 +165,8 @@ pub enum Choice {
 
 /// The IDE that fits a workspace running Beamtalk `version`: the build in
 /// `source_tree`, else the download, else the app's own in `bundled`, else the
-/// published one for `platform` (see [`platform`]). Of a version whose IDE never
-/// worked in the app, only its own.
+/// published one for `platform` (see [`platform`](crate::published::platform)).
+/// Of a version whose IDE never worked in the app, only its own.
 ///
 /// Unlike [`find`], it takes no build of another version: there the person asks
 /// for the IDE of the tree, here for a project that may run anything.
@@ -271,7 +257,8 @@ impl Archive {
         self.tag == "nightly"
     }
 
-    /// The archive published for `cli_version` on `platform` (see [`platform`]).
+    /// The archive published for `cli_version` on `platform` (see
+    /// [`platform`](crate::published::platform)).
     ///
     /// # Errors
     ///
@@ -382,19 +369,7 @@ impl Archive {
         }
         remove_leftovers(&home);
 
-        let checksum = fetch(&format!("{}.sha256", self.url()))?;
-        let expected = published_checksum(&checksum, &self.file_name())?;
-        let bytes = fetch(&self.url())?;
-        let actual = sha256_hex(&bytes);
-        if actual != expected {
-            return Err(miette!(
-                help = "try again; a nightly may have been replaced during the download",
-                "{} doesn't match its published checksum (expected {expected}, got {actual}); \
-                 nothing was unpacked",
-                self.file_name()
-            ));
-        }
-
+        let bytes = fetch_checked(&self.url(), &self.file_name(), fetch)?;
         let staging = tempfile::Builder::new()
             .prefix(STAGING_PREFIX)
             .tempdir_in(&home)
@@ -428,35 +403,6 @@ impl Archive {
             root: target,
             ..ide
         })
-    }
-}
-
-/// This computer in the words of the archive names (`linux-x86_64`).
-#[must_use]
-pub fn platform() -> String {
-    let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "arm64",
-        (_, arch) => arch,
-    };
-    format!("{}-{arch}", std::env::consts::OS)
-}
-
-/// The checksum in a published `.sha256` file (`<hex>  <file name>`), which
-/// must be the one of `file_name`.
-fn published_checksum(content: &[u8], file_name: &str) -> Result<String> {
-    let text = String::from_utf8_lossy(content);
-    let mut words = text.split_whitespace();
-    match (words.next(), words.next(), words.next()) {
-        (Some(hex), Some(name), None)
-            if hex.len() == 64
-                && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                && name.trim_start_matches('*') == file_name =>
-        {
-            Ok(hex.to_ascii_lowercase())
-        }
-        _ => Err(miette!(
-            "the published checksum of {file_name} can't be read; nothing was unpacked"
-        )),
     }
 }
 
@@ -523,50 +469,10 @@ fn remove_old_downloads(root: &Path, current: &str) {
     }
 }
 
-/// Fetch `url` with `curl`, over HTTPS only.
-///
-/// # Errors
-///
-/// If `curl` is missing or the download fails.
-pub fn fetch(url: &str) -> Result<Vec<u8>> {
-    // A file, not a pipe: after a stall curl can start it anew.
-    let file = tempfile::NamedTempFile::new().into_diagnostic()?;
-    let output = Command::new("curl")
-        .args(["--proto", "=https", "--proto-redir", "=https"])
-        .args(["--fail", "--location", "--silent", "--show-error"])
-        // A transfer that stalls ends too: others wait for it.
-        .args([
-            "--connect-timeout",
-            "30",
-            "--speed-limit",
-            "1",
-            "--speed-time",
-            "60",
-        ])
-        .args(["--retry", "3", "--output"])
-        .arg(file.path())
-        .args(["--", url])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            miette!(
-                help = "install curl, or download the archive yourself and name its folder with \
-                        `--ide-dir`",
-                "cannot run `curl` to download the IDE: {e}"
-            )
-        })?;
-    if output.status.success() {
-        return std::fs::read(file.path()).into_diagnostic();
-    }
-    Err(miette!(
-        "cannot download {url}: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_workspace::sha256_hex;
     use std::cell::RefCell;
     use std::time::Duration;
 

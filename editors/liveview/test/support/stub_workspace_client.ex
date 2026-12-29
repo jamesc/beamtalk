@@ -644,6 +644,48 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def project, do: get(:project)
 
+  # The project `my_app` with one dependency, which needs another, and the library.
+  def packages do
+    {:ok,
+     get(:packages) ||
+       [
+         package("my_app", %{"class_count" => 3, "dependencies" => ["HTTP"]}),
+         package("HTTP", %{
+           "version" => "0.3.0",
+           "class_count" => 1,
+           "dependencies" => ["json"],
+           "description" => "An HTTP client.",
+           "licenses" => ["Apache-2.0", "MIT"],
+           "repository" => "https://example.test/me/http",
+           "documentation" => "https://docs.example.test/http/",
+           "fetched_from" => "https://example.test/other/http"
+         }),
+         package("json", %{"fetched_from" => "https://example.test/me/json"}),
+         package("stdlib", %{"class_count" => 133})
+       ]}
+    |> unless_failing()
+  end
+
+  defp package(name, facts) do
+    Map.merge(
+      %{
+        "name" => name,
+        "version" => "1.0.0",
+        "class_count" => 0,
+        "dependencies" => [],
+        "description" => :null,
+        "licenses" => [],
+        "repository" => :null,
+        "documentation" => :null,
+        "fetched_from" => :null
+      },
+      facts
+    )
+  end
+
+  @doc "Test helper: set the rows of `packages/0`."
+  def set_packages(rows), do: put(:packages, rows)
+
   @doc "Test helper: set the workspace's project, or `nil` for none."
   def set_project(project), do: put(:project, project)
 

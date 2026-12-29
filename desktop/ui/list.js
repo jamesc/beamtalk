@@ -28,6 +28,16 @@ const LABELS = {
   log: "Show the log",
 };
 
+// `ask`, one question at a time: the next one waits for the answer.
+export function oneByOne(ask) {
+  let last = Promise.resolve();
+  return (question) => {
+    const answer = last.then(() => ask(question));
+    last = answer.catch(() => {});
+    return answer;
+  };
+}
+
 const DAY = 24 * 60 * 60 * 1000;
 
 // When something last was, `seconds` since 1970, as one says it at `now`.
@@ -264,9 +274,12 @@ export function projectList({ field, box, act }) {
 
   function onKey(event) {
     if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-    const inField = event.target === field;
+    if (document.querySelector("dialog[open]")) return;
+    // After a click on what failed, nothing has the focus.
+    const inField = event.target === field || event.target === document.body;
     const at = buttons().indexOf(event.target);
     if (!inField && at < 0) return;
+    if (inField) field.focus();
     const atEnd =
       field.selectionStart === field.value.length &&
       field.selectionEnd === field.value.length;
@@ -305,14 +318,15 @@ export function projectList({ field, box, act }) {
     picked = null;
     draw();
   });
-  field.addEventListener("keydown", onKey);
-  box.addEventListener("keydown", onKey);
+  document.addEventListener("keydown", onKey);
   // A click leaves the focus where it is, in the field, but what failed can be
   // selected and copied.
   box.addEventListener("mousedown", (event) => {
     if (!event.target.closest(".bad")) event.preventDefault();
   });
   box.addEventListener("contextmenu", (event) => {
+    // There the system's own menu, with Copy, is of more use.
+    if (event.target.closest(".bad")) return;
     const id = event.target.closest(".row")?.dataset.id;
     event.preventDefault();
     if (!id) return;

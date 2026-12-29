@@ -103,7 +103,7 @@
         open={@open_groups}
         project={@project}
         others={@others}
-        shown={shown_row(%{alias: @alias, erlang: @erlang, page: @page})}
+        shown={shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})}
       />
     </nav>
 
@@ -163,7 +163,7 @@
         <section
           :if={
             @view == :code and @place != :tests and @page == nil and @uses == nil and
-              @erlang == nil and @alias == nil and @attached
+              @erlang == nil and @alias == nil and @package == nil and @attached
           }
           class="empty"
         >
@@ -209,9 +209,13 @@
               <Tests.outcome of={@page.name} state={assigns} />
             <% end %>
             <span :if={@page.origin != "project"} class="mute">
-              {if @page.origin == "stdlib",
-                do: "Standard library",
-                else: @page.package || "Dependency"}
+              <%= if name = if(@page.origin == "stdlib", do: "stdlib", else: @page.package) do %>
+                <.link patch={Paths.package(name)} class="link">
+                  {if @page.origin == "stdlib", do: "Standard library", else: name}
+                </.link>
+              <% else %>
+                Dependency
+              <% end %>
             </span>
             <span :if={@page.erlang} class="mute">
               In Erlang:
@@ -463,6 +467,12 @@
             </p>
           </div>
         </section>
+
+        <Packages.page
+          :if={@view == :code and @package}
+          package={@package}
+          listed={ClassList.count(@places, @package.name, @project)}
+        />
 
         <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>
         <section :if={@view == :code and @erlang}>
