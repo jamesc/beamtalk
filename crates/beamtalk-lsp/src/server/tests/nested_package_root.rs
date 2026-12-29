@@ -41,7 +41,7 @@ fn unresolved_class_diagnostics(backend: &Backend, path: &Utf8PathBuf) -> Vec<St
     svc.diagnostics(path)
         .into_iter()
         .map(|d| d.message.to_string())
-        .filter(|m| m.contains("Unresolved class"))
+        .filter(|m| m.contains("No class is called"))
         .collect()
 }
 

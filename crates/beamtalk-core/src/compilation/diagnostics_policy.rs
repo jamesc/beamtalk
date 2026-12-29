@@ -20,6 +20,7 @@ use crate::ast::{
     ExpectCategory, Expression, ExpressionStatement, MethodDefinition, Module, body_exprs,
 };
 use crate::ast_walker::{expression_contains_block, walk_expression};
+use crate::semantic_analysis::near_names::no_class_message;
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
@@ -568,6 +569,11 @@ fn enrich_unresolved_class_hints(
             && let Some(exports) = registry.lookup(class_name)
             && let Some(export) = exports.first()
         {
+            // The class itself is a better answer than one with a similar name.
+            let message = no_class_message(class_name);
+            if diag.message.starts_with(message.as_str()) {
+                diag.message = message;
+            }
             diag.hint = Some(
                 format!(
                     "Did you mean `{class_name}` from dependency '{}'? \

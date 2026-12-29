@@ -452,14 +452,10 @@ Object subclass: Client
         .expect("an unknown selector on a known Actor must emit a DNU diagnostic");
     assert_eq!(
         dnu.message.as_str(),
-        "Logger does not understand 'logg:'",
+        "Logger has no `logg:`. Did you mean `log:`?",
         "cross-process DNU wording must match the unified local-send format"
     );
-    assert_eq!(
-        dnu.hint.as_deref(),
-        Some("Did you mean 'log:'?"),
-        "the did-you-mean hint must survive the process boundary"
-    );
+    assert_eq!(dnu.hint, None);
 }
 
 /// ADR 0135 §1 (BT-3962): `spawnWith:` on a `Supervisor` / `DynamicSupervisor`
@@ -491,7 +487,7 @@ Pool spawn
     assert!(
         diags
             .iter()
-            .all(|d| !d.message.contains("state key") && !d.message.contains("does not understand")),
+            .all(|d| !d.message.contains("state key") && !d.message.contains(" has no ")),
         "supervisor spawnWith: keys and the spawn family must be clean: {diags:?}"
     );
 }

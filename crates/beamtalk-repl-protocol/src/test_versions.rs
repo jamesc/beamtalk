@@ -29,6 +29,16 @@ pub fn matching_versions() -> Value {
     })
 }
 
+/// The `versions` map of a node of another build that speaks this checkout's
+/// protocol (BT-7416).
+#[must_use]
+pub fn other_build_versions() -> Value {
+    json!({"beamtalk": OTHER_BUILD, "protocol": crate::handshake::PROTOCOL_VERSION})
+}
+
+/// The Beamtalk version in [`other_build_versions`].
+pub const OTHER_BUILD: &str = "0.0.1-other";
+
 /// The JSON reply a node sends to the `describe` `request`: echoes its
 /// `id`, carries `versions`, or no `versions` map at all (like a node
 /// predating the version handshake) when `None`.

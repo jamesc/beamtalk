@@ -56,9 +56,10 @@ fn bt2627_singleton_union_annotation_flows_to_type_checker() {
     // `Integer` does not understand `size`; the diagnostic names the full union,
     // which is only possible if the singleton-union annotation actually formed.
     assert!(
-        result.diagnostics.iter().any(|d| {
-            d.message.contains("understand") && d.message.contains("Integer | #infinity")
-        }),
+        result
+            .diagnostics
+            .iter()
+            .any(|d| { d.message.contains(" no ") && d.message.contains("Integer | #infinity") }),
         "expected a union-send diagnostic naming `Integer | #infinity`, got: {:?}",
         result.diagnostics
     );

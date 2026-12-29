@@ -45,7 +45,7 @@ an_unknown_cast_fails_the_test_it_was_logged_in_test() ->
         ok = beamtalk_test_report:unknown_cast(#{class => 'Worker', selector => 'typo:'})
     end),
     {fail, testIt, Text} = beamtalk_test_report:judge(Relay, Passed),
-    ?assertNotEqual(nomatch, binary:match(Text, <<"Worker does not understand 'typo:'">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"Worker has no `typo:`">>)),
     ?assertNotEqual(nomatch, binary:match(Text, <<"allowUnknownCast: #typo:">>)),
     ?assertEqual(nomatch, binary:match(Text, <<"fine">>)),
     %% A test that ended another way keeps its outcome.

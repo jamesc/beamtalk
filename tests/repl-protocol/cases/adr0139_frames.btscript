@@ -119,7 +119,7 @@ Adr0139Hpack fromErlang
 // A class-side frame in raw mode shows the compiler-made name beside the
 // display name, and only there.
 Adr0139Hpack encode: 1
-// => ERROR: does not understand
+// => ERROR: has no 
 
 :raw-mfa on
 // => raw-mfa on

@@ -2262,6 +2262,12 @@ gen-op-table-fixture: build-erlang
     escript scripts/gen_op_table_fixture.escript runtime/_build/default/lib/beamtalk_runtime/ebin runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json
     @echo "✅ Wrote runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json"
 
+# Record a compatible change of the REPL protocol, such as a new op, in the contract of
+# its number (BT-7416). Refuses an incompatible one until `?PROTOCOL_VERSION` changes.
+[unix]
+bless-protocol-contract:
+    BEAMTALK_BLESS_PROTOCOL_CONTRACT=1 cargo test -p beamtalk-repl-protocol --test protocol_contract
+
 # Bare `rebar3 eunit` (no --app/--module) runs the `eunit_tests` set that
 # runtime/rebar.config.script generates: every app's source modules + their
 # `_tests` companions, plus every standalone test-dir suite (BT-3896). Never

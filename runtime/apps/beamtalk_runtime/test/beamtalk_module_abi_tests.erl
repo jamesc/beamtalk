@@ -311,7 +311,16 @@ mixed_mode_test_() ->
                         )
                     end,
                     Define = <<"Define BT5950Refused with: Object subclass: BT5950Refused">>,
-                    HintHas(<<"it was removed, or it is not loaded">>, Send),
+                    NoHint = fun() ->
+                        ?assertBtErrorWith(
+                            class_not_found,
+                            'BT5950Refused',
+                            foo,
+                            fun(Error) -> ?assertEqual(undefined, Error#beamtalk_error.hint) end,
+                            Send()
+                        )
+                    end,
+                    NoHint(),
                     HintHas(Define, Typed),
                     Old = subclass_binary(Mod, 'BT5950Refused', 'Object', ", module_abi => 6"),
                     ?assertMatch({error, on_load_failure}, load(Mod, Old)),
@@ -324,7 +333,7 @@ mixed_mode_test_() ->
                     %% not blamed on the refusal.
                     New = subclass_binary(Mod, 'BT5950Refused', 'Object', current_abi_entry()),
                     ?assertMatch({module, Mod}, load(Mod, New)),
-                    HintHas(<<"it was removed, or it is not loaded">>, Send),
+                    NoHint(),
                     HintHas(Define, Typed)
                 end},
             {"an old superclass is refused and never joins its new subclass's chain", fun() ->

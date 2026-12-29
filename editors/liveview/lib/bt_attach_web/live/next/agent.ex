@@ -16,7 +16,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
+    only: [
+      clock: 1,
+      code: 1,
+      cross: 1,
+      diff: 1,
+      doc: 1,
+      folding: 1,
+      pencil: 1,
+      trouble: 1,
+      words: 1
+    ]
 
   import Phoenix.LiveView,
     only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entry: 3, push_event: 3]
@@ -869,13 +879,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
   def older(assigns) do
     ~H"""
     <div id="agent-older" class="older" phx-window-keydown="agent_older" phx-key="Escape">
-      <.trouble :if={@error}>{@error}</.trouble>
+      <.trouble :if={@error}><.words text={@error} /></.trouble>
       <p :if={@older == []} class="mute">There are no older conversations yet.</p>
       <ul :if={@older != []} aria-label="Older conversations">
         <li :for={one <- @older} id={"agent-older-#{one.id}"}>
           <button type="button" class="words" phx-click="agent_open" phx-value-id={one.id}>
             <span class="what">{one.title}</span>
-            <time class="mute" datetime={DateTime.to_iso8601(DateTime.from_unix!(one.at))}>{at(one.at)}</time>
+            <time class="mute" datetime={DateTime.to_iso8601(DateTime.from_unix!(one.at))}>{clock(
+              one.at
+            )}</time>
           </button>
           <button
             type="button"
@@ -893,22 +905,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </div>
     """
   end
-
-  # In the time of this machine, which is the person's: there is no agent elsewhere.
-  defp at(seconds, now \\ :calendar.local_time()) do
-    {{year, month, day}, {hour, minute, _}} =
-      :calendar.system_time_to_local_time(seconds, :second)
-
-    date = Date.new!(year, month, day)
-
-    case now do
-      {{^year, ^month, ^day}, _} -> "#{two(hour)}:#{two(minute)}"
-      {{^year, _, _}, _} -> Calendar.strftime(date, "%-d %b")
-      _ -> Calendar.strftime(date, "%-d %b %Y")
-    end
-  end
-
-  defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
 
   defp up(assigns) do
     ~H"""
@@ -1461,7 +1457,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
+  defp entry(%{entry: %{kind: :error}} = assigns),
+    do: ~H|<.trouble><.words text={@entry.text} /></.trouble>|
+
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
 
   defp with_guide(%{guide_gone: true, guide: name}), do: "#{name} no longer applies"

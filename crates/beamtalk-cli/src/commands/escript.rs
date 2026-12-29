@@ -611,12 +611,13 @@ fn generate_boot_module(
          \x20               [length(ActivationErrors), ActivationErrors])\n\
          \x20   end,\n\
          {arg_binding}\
-         \x20   case beamtalk_class_registry:class_exists('{class_name}') of\n\
-         \x20       false ->\n\
-         \x20           beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []),\n\
-         \x20           halt(1);\n\
-         \x20       true ->\n\
-         \x20           beamtalk_script_harness:dispatch('{class_name}', '{selector}', {dispatch_args})\n\
+         \x20   case beamtalk_class_lookup:find(<<\"{class_name}\">>) of\n\
+         \x20       {{ok, EntryClass}} ->\n\
+         \x20           beamtalk_script_harness:dispatch(EntryClass, '{selector}', {dispatch_args});\n\
+         \x20       _ ->\n\
+         \x20           beamtalk_script_harness:write_error(\"Error: ~ts~n\",\n\
+         \x20               [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]),\n\
+         \x20           halt(1)\n\
          \x20   end.\n\
          \n\
          %% Also called when the escript is packed, to see which modules it uses.\n\
@@ -992,7 +993,7 @@ mod tests {
         );
         assert!(src.contains("['dep', 'gun']),"), "{src}");
         assert!(src.contains("BinArgs = [beamtalk_native_text:argument(A) || A <- Args]"));
-        assert!(src.contains("dispatch('Greeter', 'main:', [BinArgs])"));
+        assert!(src.contains("dispatch(EntryClass, 'main:', [BinArgs])"));
     }
 
     #[test]
@@ -1007,7 +1008,7 @@ mod tests {
                 ..Bootstrap::default()
             },
         );
-        assert!(src.contains("dispatch('Main', 'run', [])"));
+        assert!(src.contains("dispatch(EntryClass, 'run', [])"));
         assert!(!src.contains("BinArgs"));
     }
 

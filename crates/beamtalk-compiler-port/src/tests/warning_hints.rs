@@ -8,8 +8,9 @@
 
 use super::*;
 
-/// A DNU near a real selector gets a "Did you mean" hint.
-const HINTED_EXPR: &str = "\"abc\" sizee";
+/// A cascade that drops a result gets a hint.
+const HINTED_EXPR: &str = "0 max: 1; max: 2";
+const HINTED: &str = "the result of `max:` is discarded";
 
 /// The warning whose message mentions `needle`, or a panic listing them all.
 fn warning_containing(response: &Term, needle: &str) -> crate::diagnostics::Warning {
@@ -29,10 +30,11 @@ fn expression_warning_carries_its_hint() {
         Some("ok"),
         "{response:?}"
     );
-    let w = warning_containing(&response, "does not understand 'sizee'");
-    assert_eq!(w.hint.as_deref(), Some("Did you mean 'size'?"));
+    let w = warning_containing(&response, HINTED);
+    let hint = w.hint.as_deref().expect("a hint");
+    assert!(hint.contains("use a pipeline"), "{hint}");
     assert!(
-        !w.message.contains("Did you mean"),
+        !w.message.contains("pipeline"),
         "the hint is not folded into the message: {w:?}"
     );
 }
@@ -42,24 +44,38 @@ fn expression_warning_without_hint_has_no_hint_key() {
     // A selector with no near miss to suggest: the warning has no hint.
     let source = "Object subclass: Bt4449A\n  foo => \"abc\" zzqxwv\n";
     let response = handle_compile_expression(&compile_expression_request(source));
-    let w = warning_containing(&response, "does not understand 'zzqxwv'");
+    let w = warning_containing(&response, "has no `zzqxwv`.");
     assert_eq!(w.hint, None);
 }
 
 #[test]
 fn file_compile_warning_carries_its_hint() {
-    let source = "Object subclass: Bt4449B\n  run => \"abc\" sizee\n";
+    let source = "Object subclass: Bt4449B\n  run => 0 max: 1; max: 2\n";
     let response = handle_compile(&compile_request(source));
     assert_eq!(response_status(&response).as_deref(), Some("ok"));
-    let w = warning_containing(&response, "does not understand 'sizee'");
-    assert_eq!(w.hint.as_deref(), Some("Did you mean 'size'?"));
+    let w = warning_containing(&response, HINTED);
+    let hint = w.hint.as_deref().expect("a hint");
+    assert!(hint.contains("use a pipeline"), "{hint}");
+    assert!(
+        !w.message.contains("pipeline"),
+        "the hint is not folded into the message: {w:?}"
+    );
 }
 
 #[test]
 fn file_compile_warning_without_hint_has_no_hint_key() {
     let source = "Object subclass: Bt4449C\n  run => \"abc\" zzqxwv\n";
     let response = handle_compile(&compile_request(source));
-    let w = warning_containing(&response, "does not understand 'zzqxwv'");
+    let w = warning_containing(&response, "has no `zzqxwv`.");
+    assert_eq!(w.hint, None);
+}
+
+/// BT-7377: near names are part of the message, so no surface leaves them out.
+#[test]
+fn near_names_are_in_the_message() {
+    let response = handle_compile_expression(&compile_expression_request("\"abc\" sizee"));
+    let w = warning_containing(&response, "sizee");
+    assert_eq!(w.message, "String has no `sizee`. Did you mean `size`?");
     assert_eq!(w.hint, None);
 }
 
@@ -67,15 +83,42 @@ fn file_compile_warning_without_hint_has_no_hint_key() {
 #[test]
 fn file_compile_warning_carries_its_line() {
     let source = "Object subclass: Bt6983A\n\n  run => \"abc\" zzqxwv\n";
-    let w = warning_containing(&handle_compile(&compile_request(source)), "'zzqxwv'");
+    let w = warning_containing(
+        &handle_compile(&compile_request(source)),
+        "has no `zzqxwv`.",
+    );
     assert_eq!((w.line, w.file), (Some(3), None));
 }
 
 #[test]
 fn expression_warning_has_no_line() {
     let response = handle_compile_expression(&compile_expression_request(HINTED_EXPR));
-    let w = warning_containing(&response, "'sizee'");
+    let w = warning_containing(&response, HINTED);
     assert_eq!((w.line, w.file), (None, None));
+}
+
+/// BT-7377: the REPL knows by it that the error the code then raises says the same.
+#[test]
+fn warning_term_carries_its_subject() {
+    use beamtalk_core::source_analysis::DiagnosticSubject;
+    let subject = |subject| {
+        let terms = crate::respond::build_warning_terms(&[crate::diagnostics::Warning {
+            subject,
+            ..crate::diagnostics::Warning::message_only("m")
+        }]);
+        let Term::Map(warning) = &terms[0] else {
+            panic!("expected map: {:?}", terms[0]);
+        };
+        map_get(warning, "subject").cloned()
+    };
+    assert_eq!(subject(None), None);
+    let Some(Term::Map(unknown)) = subject(Some(DiagnosticSubject::UnknownSelector {
+        selector: "sizee".into(),
+    })) else {
+        panic!("a subject map");
+    };
+    assert_eq!(map_get(&unknown, "kind"), Some(&atom("unknown_selector")));
+    assert_eq!(map_get(&unknown, "selector"), Some(&binary("sizee")));
 }
 
 #[test]

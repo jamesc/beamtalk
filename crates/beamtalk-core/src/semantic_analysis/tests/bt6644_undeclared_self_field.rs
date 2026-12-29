@@ -38,10 +38,11 @@ fn value_read_of_method_name_suggests_unary_send() {
 
 #[test]
 fn actor_read_of_undeclared_state_is_error() {
-    let hits =
-        unknown_fields("Actor subclass: Counter\n  state: count :: Integer = 0\n  bad => self.cnt");
+    let hits = unknown_fields(
+        "Actor subclass: Counter\n  state: count :: Integer = 0\n  bad => self.cuont",
+    );
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].0, "unknown field `cnt` on `Counter`");
+    assert_eq!(hits[0].0, "unknown field `cuont` on `Counter`");
     assert!(hits[0].1.contains("did you mean `self.count`?"), "{hits:?}");
 }
 

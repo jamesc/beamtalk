@@ -32,9 +32,6 @@ completes and lists its commands without a workspace;
 
 -export([handle/4, handle_term/4, answer/1, commands/0]).
 
-%% Nearer than this, the nearest name is worth saying.
--define(NEAR, 0.75).
-
 -type kind() :: run | client | unsupported.
 
 -doc "WebSocket-edge wrapper: encodes the term result to JSON.".
@@ -169,10 +166,10 @@ answer(Kind, Name, More) ->
 
 -spec nearest(binary()) -> binary() | null.
 nearest(Word) ->
-    Scored = [{string:jaro_similarity(Word, Name), Name} || {Name, _, _, _} <- table()],
-    case lists:max(Scored) of
-        {Score, Name} when Score >= ?NEAR -> Name;
-        _ -> null
+    Names = [Name || {<<":", Name/binary>>, _, _, _} <- table()],
+    case beamtalk_near_names:near(string:trim(Word, leading, ":"), Names) of
+        [Name | _] -> <<":", Name/binary>>;
+        [] -> null
     end.
 
 -spec table() -> [{Name :: binary(), Aliases :: [binary()], kind(), Help :: binary()}].

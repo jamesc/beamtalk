@@ -19,7 +19,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [chevron: 1]
+  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, words: 1]
 
   alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.Next.Code
@@ -438,7 +438,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
         {@unsure || "Nothing matches."}
       </p>
     </div>
-    <p :if={@error} class="trouble" role="alert">{@error}</p>
+    <p :if={@error} class="trouble" role="alert"><.words text={@error} /></p>
     """
   end
 end

@@ -15,7 +15,7 @@ fn diagnostics_for(body: &str) -> Vec<Diagnostic> {
 fn dnu(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
     diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect()
 }
 

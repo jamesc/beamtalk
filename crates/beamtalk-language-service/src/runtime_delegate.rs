@@ -188,6 +188,10 @@ pub struct NavSymbolClass {
     /// when rendering outline rows.
     pub name: EcoString,
 
+    /// The package the class is from, or `None` when the runtime can't tell.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub package: Option<EcoString>,
+
     /// Absolute path of the `.bt` file backing the class, or `None` for
     /// stdlib / bootstrap / `ClassBuilder` (dynamic) classes. The LSP
     /// `document_symbol` handler filters by URI equivalence; the
@@ -247,6 +251,7 @@ impl NavSymbolClass {
     ) -> Self {
         Self {
             name: EcoString::from(name),
+            package: None,
             source_file,
             line,
             methods,
@@ -452,6 +457,7 @@ mod tests {
     fn nav_symbol_class_construction_preserves_source_file() {
         let class = NavSymbolClass {
             name: EcoString::from("Counter"),
+            package: Some(EcoString::from("tally")),
             source_file: Some("/abs/path/counter.bt".to_string()),
             line: Some(1),
             methods: vec![NavSymbolMethod {
@@ -476,6 +482,7 @@ mod tests {
         // detail rather than dropping the row.
         let class = NavSymbolClass {
             name: EcoString::from("MyRunner"),
+            package: None,
             source_file: None,
             line: None,
             methods: vec![],

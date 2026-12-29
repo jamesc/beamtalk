@@ -31,6 +31,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -export([
     all_class_names/0,
     class_exists/1,
+    find_class/1,
     user_classes/0,
     inherits_from/2,
     class_object_tag/1,
@@ -172,6 +173,11 @@ all_class_names() ->
 -spec class_exists(atom()) -> boolean().
 class_exists(ClassName) ->
     beamtalk_class_registry:class_exists(ClassName).
+
+-doc "The loaded class a text names: `Parser`, or `json@Parser` if it is package `json`'s.".
+-spec find_class(binary() | atom()) -> beamtalk_class_lookup:found().
+find_class(Text) ->
+    beamtalk_class_lookup:find(Text).
 
 -spec user_classes() -> [beamtalk_class_registry:user_class_entry()].
 user_classes() ->

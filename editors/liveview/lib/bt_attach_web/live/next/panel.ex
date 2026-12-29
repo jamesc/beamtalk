@@ -13,7 +13,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, trouble: 1]
+  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, trouble: 1, words: 1]
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias BtAttachWeb.Live.Next.About
@@ -210,7 +210,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
           class={["one", if(@ask?, do: "asks", else: "runs")]}
           hidden={@older != nil}
         >
-          <.trouble :if={@error}>{@error}</.trouble>
+          <.trouble :if={@error}><.words text={@error} /></.trouble>
           <Agent.over_box agent={@agent} />
           <About.marks :if={@ask? and @about != []} about={@about} />
           <Work.box running={@running} owner={@owner} placeholder="Run Beamtalk" hidden={@ask?}>

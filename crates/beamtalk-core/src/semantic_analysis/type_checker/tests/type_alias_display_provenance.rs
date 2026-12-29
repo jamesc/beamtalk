@@ -7,8 +7,8 @@
 //! (`compute_hover` is the hover entry point, not part of this crate's
 //! `semantic_analysis::type_checker`). This file covers the diagnostic side:
 //! membership-violation wording naming the alias (with a "did you mean"
-//! suggestion, reusing `validation/`'s `edit_distance` "did you mean"
-//! machinery), and the core `TypeProvenance::Aliased` display mechanics that
+//! suggestion, from the near-name rule),
+//! and the core `TypeProvenance::Aliased` display mechanics that
 //! back both surfaces.
 //!
 //! This also covers the *structural correctness* of the three `EcoString`-
@@ -26,7 +26,7 @@ fn singleton_comparison_against_alias_names_alias_and_suggests_correction() {
     // declared type is `RestartStrategy`, so the diagnostic must render
     // `RestartStrategy (#temporary | #transient | #permanent)`, not the bare
     // expansion — and, since the union is closed, a "did you mean" typo
-    // suggestion (mirroring `validation/`'s `closest_state_slot`).
+    // suggestion (`near_names`).
     let source = r"
 type RestartStrategy = #temporary | #transient | #permanent
 

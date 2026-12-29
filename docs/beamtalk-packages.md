@@ -829,7 +829,7 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
 
 ```text
-error: Class 'json@Ctr' not found
+error: No class is called `json@Ctr`.
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
 
@@ -839,13 +839,33 @@ In a type, the errors say the same of a class, a protocol or a type alias, and a
 error: Unknown package 'foo' in type 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 
-error: No class is called json@Parsr.
+error: No class is called `json@Parsr`.
    = help: Package 'json' has no public class, protocol or type alias of this name
 ```
 
 Writing the package gives no access to an `internal` class: `json@Tokenizer` as a type is the same error as `Tokenizer` when `Tokenizer` is internal to `json`.
 
 Where the compiler does not know which package a class is from, such as at the prompt, the check is made when the code runs and raises the same error (`class_not_found`).
+
+### Naming a Class to a Tool
+
+`Beamtalk classNamed:`, `Beamtalk help:`, `beamtalk run`, and every command of the REPL, MCP tool, editor command and IDE page that takes a class read its name the same way. `Parser` is the loaded class of exactly that name. `json@Parser` is that class only if it is from package `json`:
+
+```beamtalk
+Beamtalk classNamed: "stdlib@Integer"
+// => Integer
+Beamtalk classNamed: "json@Integer"
+// => nil
+```
+
+Where a class is needed, the wrong package is an error that says so:
+
+```text
+No class is called `json@Integer`.
+Hint: The loaded class Integer is not from package 'json'
+```
+
+The search boxes (`workspace/symbol` in an editor, the IDE's "Go to anything") look for a part of a name; after `json@` they look in that package only.
 
 ## Collision Detection
 
@@ -876,7 +896,7 @@ You need both `json` and `utils`, and both have a `Parser`. You can settle that 
 
 1. **Copy one of the packages** next to your project, for example `json` to `../json-renamed`. A git fork works too.
 2. **Rename the class in the copy**, in every place that uses it: `Parser` becomes `JsonParser`. Leave the package's name in its `beamtalk.toml` as it is.
-3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``Unresolved class `Parser` `` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
+3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``No class is called `Parser`.`` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
 4. **Put the copy in the package's place** in your project's `beamtalk.toml`:
 
    ```toml
@@ -888,7 +908,7 @@ You need both `json` and `utils`, and both have a `Parser`. You can settle that 
    json = { path = "../json-renamed" }
    ```
 
-Your project now has `JsonParser` and `Parser`. This also works for a package that only another package brings in.
+Your project now has `JsonParser` and `Parser`. If your own code already used the `Parser` of `json`, change it to `JsonParser` there too: a plain `Parser` now means the one of `utils`, and the build doesn't warn about it. This also works for a package that only another package brings in.
 
 **If another package in the graph uses the renamed class,** it needs the same change: a copy of it with the new name, and a line of its own under `[overrides]`. Check that copy on its own as well, with `json` in its `[dependencies]` pointing at your renamed copy.
 
@@ -1046,7 +1066,7 @@ $ beamtalk repl
 ```
 
 - Dependency classes are immediately available by name
-- Qualified names (`json@Parser`) work in expressions, `:help`, and chain completion
+- Qualified names (`json@Parser`) work in expressions, `:help`, chain completion, and wherever a tool asks for a class (`Beamtalk classNamed:`, `beamtalk run`, the MCP tools, the editor and the IDE). See [Naming a Class to a Tool](#naming-a-class-to-a-tool)
 - If two packages in the graph define the same class name the package does not compile (see [Collision Detection](#collision-detection)); the REPL reports the collision and starts without the package's classes
 
 ### Changing a Dependency While the Workspace Runs

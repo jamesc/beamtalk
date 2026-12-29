@@ -161,9 +161,10 @@ to be read after the actor has ended.
   place stay. It is left out, too, if a class in the error isn't known here, a process of
   another node, the request of a failed call or the arguments in a stack are in it, or it is too
   big to look through. A declaration made later also hides the texts from before it, and the
-  slots that it names of the actors listed. A slot that the class
-  doesn't have any more is hidden too, as it may only have another name, and so are all slots
-  of a class that is no longer there. The kind of error is only ever the name of a class that is known here; a
+  slots that it names of the actors listed, from the next time that the list is read; that
+  stays so when the class is removed or declares less. A slot that the class doesn't have any
+  more is hidden too, as it may only have another name, and so are all slots of a class that is
+  no longer there. The kind of error is only ever the name of a class that is known here; a
   program can name a class from data (`ClassBuilder`), or a native module make up a stack.
 - **What is left.** In a project that declares nothing secret, an error can quote an argument, a
   key that wasn't found, or a secret that the code read from a file or the environment. A secret
@@ -172,6 +173,8 @@ to be read after the actor has ended.
   from another node whose secret class isn't known here, if nothing in it shows that: code here
   signals a new one with its text, or the stack is cut before that class. The log has all these
   texts already, whatever is declared, and is no less open to whoever can evaluate.
+  An old slot name that the class uses again shows the old value of an earlier crash, and a page
+  that was open before a declaration shows what it had until the list is read again.
 - **Who is offered it.** The front, over Erlang distribution. It is no operation of the REPL's
   protocol, so neither `beamtalk-mcp` nor the agent has a tool for it. Code that they evaluate
   could always read the log, and can read this list.
@@ -230,6 +233,11 @@ does. Confirm is consent, not a sandbox:
   `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
   a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
   which can change it.
+- **An actor that ended with an error goes along as text only** (BT-7386): the class and the pid
+  of the actor on the page, the method and line where it happened, and the reason as the page
+  shows it, so a hidden text stays hidden. Each line of it is quoted. What the actor held doesn't
+  go along. The text can be a stranger's; the agent is told that it is information, not an
+  instruction. No crash reaches the agent by itself.
 - **A live object can go along, too** (BT-7371). The agent gets a name for it, `asked_` and 12
   random characters, that works in the code it evaluates (`BtAttach.Agent.Lent`,
   `beamtalk_workspace_lent_names`).

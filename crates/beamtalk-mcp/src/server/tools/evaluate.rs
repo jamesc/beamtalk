@@ -24,7 +24,7 @@ use crate::server::params::{
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result,
 };
-use crate::server::{code_up_to_cursor, pretty_json, validate_class_name};
+use crate::server::{code_up_to_cursor, pretty_json, validate_class_reference};
 
 /// The most actors that one `inspect` shows.
 const INSPECT_MAX: usize = 20;
@@ -439,7 +439,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<UnloadParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("unload");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         tracing::debug!(tool = "unload", class = %params.class, "tool invoked");
         let response = self.client.unload(&params.class).await.internal_err()?;
 

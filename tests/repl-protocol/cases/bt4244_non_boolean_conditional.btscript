@@ -12,20 +12,20 @@ x := 0
 // => 0
 
 nil ifTrue: [x := 1]
-// => ERROR: does not understand 'ifTrue:'
+// => ERROR: has no `ifTrue:`
 
 x
 // => 0
 
 3 ifFalse: [x := 1]
-// => ERROR: does not understand 'ifFalse:'
+// => ERROR: has no `ifFalse:`
 
 nil ifTrue: [x := 1] ifFalse: [x := 2]
-// => ERROR: does not understand 'ifTrue:ifFalse:'
+// => ERROR: has no `ifTrue:ifFalse:`
 
 x
 // => 0
 
 // Pure-block control: the same send.
 nil ifTrue: [1]
-// => ERROR: does not understand 'ifTrue:'
+// => ERROR: has no `ifTrue:`

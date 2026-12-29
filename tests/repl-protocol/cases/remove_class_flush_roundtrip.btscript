@@ -234,7 +234,7 @@ Object allSubclasses includes: _removedClassRef
 // "Undefined variable" a plain unbound local gets (see
 // `lazy_name_resolution.btscript`).
 RemoveClassRoundTripDemo
-// => ERROR: Class 'RemoveClassRoundTripDemo' not found
+// => ERROR: No class is called `RemoveClassRoundTripDemo`.
 
 // And a fresh compiler/REPL re-run against the (now-deleted) source path
 // finds nothing to load — the file-level half of "no longer sees the class".

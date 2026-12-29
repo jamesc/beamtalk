@@ -43,8 +43,7 @@ kept so the client can resume it, then stops itself after its idle period
     <<"liveview">>,
     <<"ide">>,
     <<"attach">>,
-    %% VS Code extension workspace client (BT-4373): version-gated on
-    %% `protocol_version` only — see `beamtalk_ws_handler:check_client_versions/2`.
+    %% VS Code extension workspace client (BT-4373).
     <<"vscode">>,
     %% Version-exempt admin surface (BT-4327): `workspace stop` connects as
     %% `shutdown`. Its sessions are restricted to the `shutdown` op by

@@ -410,10 +410,7 @@ Object subclass: Box(T)
     let mismatches: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not match declared")
-                || d.message.contains("does not understand")
-        })
+        .filter(|d| d.message.contains("does not match declared") || d.message.contains(" has no "))
         .collect();
     assert!(
         mismatches.is_empty(),

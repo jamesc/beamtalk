@@ -8,7 +8,8 @@ use super::super::convert::{
     encode_semantic_tokens, path_to_uri, span_to_folding_range, span_to_range, to_lsp_symbol,
 };
 use super::super::nav::{
-    class_source_is_stdlib, runtime_class_to_document_symbol, runtime_class_to_workspace_symbol,
+    ClassQuery, class_source_is_stdlib, runtime_class_to_document_symbol,
+    runtime_class_to_workspace_symbol,
 };
 use crate::server::lock::{LockRecover, RwLockRecover};
 use std::collections::HashSet;
@@ -230,17 +231,19 @@ impl Backend {
     ///   are excluded so the result mirrors the MCP `list_classes`
     ///   "user" scope.
     ///
+    /// `json@Par` looks in package `json` only.
+    ///
     /// An empty query returns every user class; this matches MCP
     /// behaviour and the editor's "Ctrl-T with empty filter" UX.
     pub(in crate::server) async fn handle_symbol(
         &self,
         params: WorkspaceSymbolParams,
     ) -> Result<Option<Vec<SymbolInformation>>> {
-        let query_lower = params.query.to_ascii_lowercase();
+        let query = ClassQuery::parse(&params.query);
 
         // AST fallback path, so cold-file mode stays byte-for-byte identical
         // regardless of the runtime-delegate flag.
-        let query_for_fallback = query_lower.clone();
+        let query_for_fallback = query.clone();
         let ast_fallback = || -> Vec<SymbolInformation> {
             let svc = self.service.read_recover();
             let mut out: Vec<SymbolInformation> = Vec::new();
@@ -256,6 +259,7 @@ impl Backend {
                     continue;
                 };
                 let symbols = svc.document_symbols(&file);
+                let package = svc.project_index().package_for_file(&file);
                 let Some(uri) = path_to_uri(&file) else {
                     continue;
                 };
@@ -269,9 +273,7 @@ impl Backend {
                         .strip_suffix(" (class)")
                         .unwrap_or(sym.name.as_str())
                         .to_string();
-                    if !query_for_fallback.is_empty()
-                        && !name.to_ascii_lowercase().contains(&query_for_fallback)
-                    {
+                    if !query_for_fallback.matches(&name, package.as_deref()) {
                         continue;
                     }
                     let range = span_to_range(sym.span, &source);
@@ -315,21 +317,17 @@ impl Backend {
             guard.clone()
         };
 
-        let to_lsp =
-            move |classes: Vec<NavSymbolClass>, roots: &[PathBuf]| -> Vec<SymbolInformation> {
-                classes
-                    .iter()
-                    .filter(|c| !class_source_is_stdlib(c, roots, &stdlib_paths))
-                    .filter_map(|c| {
-                        runtime_class_to_workspace_symbol(
-                            c,
-                            &query_lower,
-                            roots,
-                            workspace_root_uri.as_ref(),
-                        )
-                    })
-                    .collect()
-            };
+        let to_lsp = move |classes: Vec<NavSymbolClass>,
+                           roots: &[PathBuf]|
+              -> Vec<SymbolInformation> {
+            classes
+                .iter()
+                .filter(|c| !class_source_is_stdlib(c, roots, &stdlib_paths))
+                .filter_map(|c| {
+                    runtime_class_to_workspace_symbol(c, &query, roots, workspace_root_uri.as_ref())
+                })
+                .collect()
+        };
 
         // `scope = "all"` — workspace/symbol's headline win is showing
         // source-less classes (REPL-loaded, dynamically built). Letting

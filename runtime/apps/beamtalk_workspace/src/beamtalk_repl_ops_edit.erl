@@ -426,14 +426,9 @@ run_refactor(Op, Class, ClassObject, Author, Fun) ->
 -spec class_object(binary()) ->
     {ok, beamtalk_class_object:class_object()} | {error, #beamtalk_error{}}.
 class_object(Class) ->
-    Resolved =
-        case beamtalk_text:to_existing_atom(Class) of
-            {ok, Name} -> beamtalk_class_registry:resolve_class_object(Name);
-            error -> undefined
-        end,
-    case Resolved of
-        undefined -> {error, beamtalk_repl_errors:class_not_found(Class, repl)};
-        ClassObject -> {ok, ClassObject}
+    case beamtalk_runtime_api:find_class(Class) of
+        {ok, Name} -> {ok, beamtalk_class_object:new(Name)};
+        _ -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
     end.
 
 %% `Counter` for the instance side, `Counter class` for the class side: the

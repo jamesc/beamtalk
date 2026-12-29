@@ -11,7 +11,7 @@ use super::common::*;
 fn dnu_messages(source: &str) -> Vec<String> {
     diags_parse_ok(source)
         .into_iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.to_string())
         .collect()
 }
@@ -27,9 +27,8 @@ typed Value subclass: Tv
 ";
     let dnus = dnu_messages(source);
     assert!(
-        dnus.iter()
-            .any(|m| m.contains("Number does not understand 'bitAnd:'")),
-        "expected `Number does not understand 'bitAnd:'`, got: {dnus:?}"
+        dnus.iter().any(|m| m.contains("Number has no `bitAnd:`.")),
+        "expected Number has no `bitAnd:`, got: {dnus:?}"
     );
 }
 
@@ -85,8 +84,7 @@ typed Value subclass: TvNum
 ";
     let dnus = dnu_messages(source);
     assert!(
-        dnus.iter()
-            .any(|m| m.contains("Number does not understand 'bitAnd:'")),
+        dnus.iter().any(|m| m.contains("Number has no `bitAnd:`.")),
         "got: {dnus:?}"
     );
 }
@@ -130,7 +128,7 @@ typed Value subclass: TvDyn
     assert!(
         dnu_messages(dynamic)
             .iter()
-            .any(|m| m.contains("Number does not understand 'bitAnd:'")),
+            .any(|m| m.contains("Number has no `bitAnd:`.")),
         "an untyped step must keep the Number parameter"
     );
     let negative = r"

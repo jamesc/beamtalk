@@ -51,7 +51,7 @@ fn sample_reload_finding() -> crate::runtime::ReloadFinding {
         classification: "signature_change".to_string(),
         severity: "warning".to_string(),
         category: Some("Dnu".to_string()),
-        message: "String does not understand '+'".to_string(),
+        message: "String has no `+`.".to_string(),
         note: None,
         sites: vec![crate::runtime::ReloadSite {
             method: "refresh".to_string(),
@@ -287,7 +287,7 @@ fn runtime_class_to_workspace_symbol_applies_query_filter() {
     let root_uri = Url::from_file_path(&tmp).ok();
     let s = runtime_class_to_workspace_symbol(
         &class,
-        "",
+        &ClassQuery::parse(""),
         std::slice::from_ref(&tmp),
         root_uri.as_ref(),
     )
@@ -297,7 +297,7 @@ fn runtime_class_to_workspace_symbol_applies_query_filter() {
     // Case-insensitive substring — `count` matches `Counter`.
     let s2 = runtime_class_to_workspace_symbol(
         &class,
-        "count",
+        &ClassQuery::parse("count"),
         std::slice::from_ref(&tmp),
         root_uri.as_ref(),
     )
@@ -307,11 +307,21 @@ fn runtime_class_to_workspace_symbol_applies_query_filter() {
     // Non-matching query.
     let s3 = runtime_class_to_workspace_symbol(
         &class,
-        "zzzz",
+        &ClassQuery::parse("zzzz"),
         std::slice::from_ref(&tmp),
         root_uri.as_ref(),
     );
     assert!(s3.is_none(), "non-matching query must drop the row");
+}
+
+#[test]
+fn a_class_query_with_a_package_matches_in_that_package_only() {
+    let query = ClassQuery::parse("json@Par");
+    assert!(query.matches("Parser", Some("json")));
+    assert!(!query.matches("Parser", Some("xml")));
+    assert!(!query.matches("Parser", None));
+    assert!(!query.matches("Writer", Some("json")));
+    assert!(ClassQuery::parse("par").matches("Parser", None));
 }
 
 #[test]
@@ -325,9 +335,13 @@ fn runtime_class_to_workspace_symbol_surfaces_source_less_classes() {
     let root_uri = Url::from_file_path(&tmp).expect("root → uri");
 
     let class = NSClass::new("MyRunner", None, None, vec![]);
-    let s =
-        runtime_class_to_workspace_symbol(&class, "", std::slice::from_ref(&tmp), Some(&root_uri))
-            .expect("source-less class still surfaces");
+    let s = runtime_class_to_workspace_symbol(
+        &class,
+        &ClassQuery::parse(""),
+        std::slice::from_ref(&tmp),
+        Some(&root_uri),
+    )
+    .expect("source-less class still surfaces");
     assert_eq!(s.name, "MyRunner");
     assert_eq!(s.location.range.start, Position::new(0, 0));
     // `container_name` carries the `(no source file)` marker (we
@@ -399,7 +413,7 @@ fn runtime_class_to_workspace_symbol_drops_source_less_without_root() {
     // No workspace root configured → nowhere safe to anchor the
     // source-less row, so drop it rather than emit an invalid URI.
     let class = NSClass::new("Orphan", None, None, vec![]);
-    let s = runtime_class_to_workspace_symbol(&class, "", &[], None);
+    let s = runtime_class_to_workspace_symbol(&class, &ClassQuery::parse(""), &[], None);
     assert!(
         s.is_none(),
         "source-less class without a root URI must drop the row"

@@ -702,7 +702,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{class} spawn"})
 
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} triple"})
-    assert dnu_html =~ "does_not_understand" or dnu_html =~ "does not understand"
+    assert dnu_html =~ "has no `triple`."
 
     # The LiveView is still live and interactive after the removal (no crash /
     # disconnect): a follow-up eval still round-trips.
@@ -731,7 +731,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # Sanity: the class exists and is spawnable before removal.
     name = "rc_#{suffix}"
     spawn_html = submit_and_settle(view, "#eval-form", %{expr: "#{name} := #{class} spawn"})
-    refute spawn_html =~ "does_not_understand"
+    refute spawn_html =~ "has no `spawn`"
     refute spawn_html =~ "beamtalk_error"
 
     # Click "Remove Class": dispatches the `remove-class` op, the one the MCP
@@ -758,7 +758,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     name2 = "rc2_#{suffix}"
     gone_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{class} spawn"})
 
-    assert gone_html =~ "Class &#39;#{class}&#39; not found (while resolving &#39;spawn&#39;)"
+    assert gone_html =~ "No class is called `#{class}`."
 
     # The LiveView is still live and interactive after the removal (no crash /
     # disconnect): a follow-up eval still round-trips.
@@ -853,7 +853,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # Sanity: the class exists and is spawnable before renaming.
     name = "rncls_#{suffix}"
     spawn_html = submit_and_settle(view, "#eval-form", %{expr: "#{name} := #{class} spawn"})
-    refute spawn_html =~ "does_not_understand"
+    refute spawn_html =~ "has no `spawn`"
     refute spawn_html =~ "beamtalk_error"
 
     # Click "Rename Class" to open the Rename modal, then submit the new name.
@@ -891,11 +891,11 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     new_spawn_html =
       submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{new_name} spawn"})
 
-    refute new_spawn_html =~ "does_not_understand"
+    refute new_spawn_html =~ "No class is called"
     refute new_spawn_html =~ "beamtalk_error"
 
     old_html = submit_and_settle(view, "#eval-form", %{expr: "#{class}"})
-    assert old_html =~ "not found" or old_html =~ "does_not_understand"
+    assert old_html =~ "No class is called `#{class}`."
 
     # The LiveView is still live and interactive after the rename.
     assert submit_and_settle(view, "#eval-form", %{expr: "6 * 7"}) =~ "42"
@@ -972,7 +972,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     assert tripled_html =~ "3"
 
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} triple"})
-    assert dnu_html =~ "does_not_understand" or dnu_html =~ "does not understand"
+    assert dnu_html =~ "has no `triple`."
 
     # The LiveView is still live and interactive after the rename.
     assert submit_and_settle(view, "#eval-form", %{expr: "6 * 7"}) =~ "42"
@@ -1165,7 +1165,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     name = "rrm_#{suffix}"
     submit_and_settle(view, "#eval-form", %{expr: "#{name} := #{class} spawn"})
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name} greeting"})
-    assert dnu_html =~ "does_not_understand" or dnu_html =~ "does not understand"
+    assert dnu_html =~ "has no `greeting`."
 
     # BT-3194: before this fix, `"remove-method"` was missing from the revert
     # button's `c.kind in [...]` gate (workspace_live.ex), so this row rendered

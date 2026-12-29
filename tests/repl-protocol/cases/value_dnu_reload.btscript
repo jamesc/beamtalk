@@ -23,16 +23,16 @@ sub := DnuReloadProxySub new
 // => _
 
 DnuReloadCaller typed: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller untyped: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller performed: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller untyped: sub
-// => ERROR: does not understand
+// => ERROR: has no 
 
 // Add the override by reloading the class.
 :load tests/repl-protocol/fixtures/dnu_reload_proxy_v2.bt
@@ -75,13 +75,13 @@ DnuReloadCaller untyped: sub
 // => Loaded: DnuReloadProxy
 
 DnuReloadCaller typed: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller untyped: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller performed: p
-// => ERROR: does not understand
+// => ERROR: has no 
 
 DnuReloadCaller untyped: sub
-// => ERROR: does not understand
+// => ERROR: has no 

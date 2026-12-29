@@ -647,14 +647,9 @@ classify_receiver_token(Receiver, Bindings) ->
                 {error, _} -> undefined
             end;
         _ ->
-            case beamtalk_repl_errors:resolve_qualified_class_name(Receiver) of
-                {ok, ClassName} ->
-                    case beamtalk_runtime_api:class_exists(ClassName) of
-                        false -> undefined;
-                        true -> {class, ClassName}
-                    end;
-                {error, _} ->
-                    undefined
+            case beamtalk_runtime_api:find_class(Receiver) of
+                {ok, ClassName} -> {class, ClassName};
+                _ -> undefined
             end
     end.
 

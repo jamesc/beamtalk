@@ -15,8 +15,9 @@ error, and writes it in the process that ends. `crashed/1` and `describe/2` are 
 logger handler, so they run in that process, too: what its dictionary says about it can
 still be read. A normal end, a shutdown and a kill make no such report.
 
-Nothing here runs user code or waits for another process, and an answer holds texts and
-names only, never a term of the actor.
+Nothing here runs user code or sends a message to another process (it reads what its
+supervisor's process info says), and an answer holds texts and names only, never a term
+of the actor.
 
 ## What is hidden
 

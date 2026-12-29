@@ -420,10 +420,9 @@ lookup_alias(Name, AliasTable) ->
 
 -spec is_loaded_class(binary()) -> boolean().
 is_loaded_class(Name) ->
-    try binary_to_existing_atom(Name, utf8) of
-        Atom -> beamtalk_class_registry:class_exists(Atom)
-    catch
-        error:badarg -> false
+    case beamtalk_runtime_api:find_class(Name) of
+        {ok, _} -> true;
+        _ -> false
     end.
 
 -spec lookup_project_alias(binary()) -> {ok, beamtalk_repl_state:alias_entry()} | error.
@@ -597,14 +596,9 @@ resolve_entry(ClassNameBin, SelectorBin, Context) ->
 
 -spec resolve_entry_receiver(binary()) -> {ok, entry_receiver()} | error.
 resolve_entry_receiver(ClassNameBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
-        {ok, Name} ->
-            case beamtalk_runtime_api:class_exists(Name) of
-                false -> error;
-                true -> {ok, {class, Name}}
-            end;
-        {error, _} ->
-            error
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
+        {ok, Name} -> {ok, {class, Name}};
+        _ -> error
     end.
 
 %% Send a resolved entry class-side; the method runs in this process.
@@ -1220,27 +1214,22 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
 %% class is `none' so the normal compile path surfaces its own error.
 -spec stdlib_class_module(binary()) -> {ok, module()} | none.
 stdlib_class_module(ClassNameBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
         {ok, ClassName} ->
             try
-                case beamtalk_runtime_api:class_exists(ClassName) of
-                    false ->
-                        none;
-                    true ->
-                        Module = beamtalk_protocol_registry:defining_module(
-                            ClassName, beamtalk_runtime_api:module_name(ClassName)
-                        ),
-                        case beamtalk_class_registry:is_builtin_module(Module) of
-                            true -> {ok, Module};
-                            false -> none
-                        end
+                Module = beamtalk_protocol_registry:defining_module(
+                    ClassName, beamtalk_runtime_api:module_name(ClassName)
+                ),
+                case beamtalk_class_registry:is_builtin_module(Module) of
+                    true -> {ok, Module};
+                    false -> none
                 end
             catch
                 %% The class can be removed between the look-up and the read: treat it as
                 %% "not stdlib" and let the normal compile path surface its own error.
                 error:#{error := #beamtalk_error{kind = class_not_found}} -> none
             end;
-        {error, _} ->
+        _ ->
             none
     end.
 
@@ -1712,11 +1701,41 @@ strip_internal_bindings(Bindings) ->
 inject_output({ok, Result, State}, Output, Warnings) ->
     {ok, Result, Output, Warnings, State};
 inject_output({error, Reason, State}, Output, Warnings) ->
-    {error, Reason, Output, Warnings, State};
+    {error, Reason, Output, not_told_by(Reason, Warnings), State};
 %% Connected-session `Program exit:` — carry the status alongside any
 %% output captured before the exit signal fired.
 inject_output({script_exit, Code, State}, Output, Warnings) ->
     {script_exit, Code, Output, Warnings, State}.
+
+%% The compiler and the running code can notice the same mistake. The error then tells it,
+%% and the warning that says the same is left out (BT-7377). When none has just these words, the
+%% only one about this name is: the compiler may know the receiver by another class. With
+%% several, which of them failed is not known, and all stay.
+-spec not_told_by(term(), [beamtalk_repl_protocol:warning()]) -> [beamtalk_repl_protocol:warning()].
+not_told_by({eval_error, _Class, #{error := #beamtalk_error{message = Message} = Error}}, Warnings) ->
+    Text = beamtalk_error:render_text(Message),
+    Length = byte_size(Text),
+    About = [W || W <- Warnings, is_about(W, Error)],
+    Same = [W || #{message := <<Start:Length/binary, _/binary>>} = W <- About, Start =:= Text],
+    case Same of
+        [] when length(About) =:= 1 -> Warnings -- About;
+        [] -> Warnings;
+        _ -> Warnings -- Same
+    end;
+not_told_by(_Reason, Warnings) ->
+    Warnings.
+
+-spec is_about(beamtalk_repl_protocol:warning(), #beamtalk_error{}) -> boolean().
+is_about(#{subject := #{kind := unresolved_class, class := Name}}, #beamtalk_error{
+    kind = class_not_found, class = Class
+}) ->
+    atom_to_binary(Class) =:= Name;
+is_about(#{subject := #{kind := unknown_selector, selector := Name}}, #beamtalk_error{
+    kind = does_not_understand, selector = Selector
+}) ->
+    atom_to_binary(Selector) =:= Name;
+is_about(_Warning, _Error) ->
+    false.
 
 -doc """
 BT-5418: an evaluation whose output went past the workspace limit answers the
