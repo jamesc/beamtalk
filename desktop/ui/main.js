@@ -26,8 +26,10 @@ const onMac = navigator.platform.startsWith("Mac");
 byId("folder-key").textContent = onMac ? "⌘O" : "Ctrl+O";
 
 // What this window knows about projects besides what `list_workspaces` tells,
-// by id: what is being done, what failed, and whose connection is lost.
+// by id: what is being done, what failed, whose connection is lost, and what is
+// about to open.
 const busy = new Map();
+const opens = new Set();
 const failures = new Map();
 const lost = new Set();
 
@@ -106,7 +108,7 @@ function show(view, before) {
   const { wanted } = view;
   if (!wanted) return;
   // Such as the question before it stops.
-  if (busy.has(wanted) && busy.get(wanted) !== "opening") {
+  if (busy.has(wanted) && !opens.has(wanted)) {
     say("The project can't be opened while it is busy. Pick it in the list when that is done.");
   } else {
     run(wanted, "opening", () => open(wanted));
@@ -135,7 +137,12 @@ async function run(id, what, work, quiet) {
 }
 
 async function open(workspaceId) {
-  await invoke("attach", { workspaceId });
+  opens.add(workspaceId);
+  try {
+    await invoke("attach", { workspaceId });
+  } finally {
+    opens.delete(workspaceId);
+  }
   list.reset();
 }
 
