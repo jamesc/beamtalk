@@ -529,6 +529,7 @@ defmodule BtAttach.WorkspaceTest do
 
     test "conforming_classes_of against an unreachable workspace returns an unreachable error" do
       assert {:error, {:unreachable, _}} = Workspace.conforming_classes_of("Printable")
+      assert {:error, {:unreachable, _}} = Workspace.type_users_of("StageMode")
     end
 
     test "the protocol-action wrappers reject non-binary arguments (guard contract)" do

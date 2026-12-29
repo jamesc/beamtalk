@@ -110,6 +110,9 @@ defmodule BtAttach.FacadeTest do
     def conforming_classes_of(protocol),
       do: record({:conforming_classes_of, protocol}) && {:value, %{"sites" => []}}
 
+    def type_users_of(name),
+      do: record({:type_users_of, name}) && {:value, %{"sites" => []}}
+
     # BT-2669: native-module callers (reverse FFI nav-query kind).
     def callers_of_native_module(module),
       do: record({:callers_of_native_module, module}) && {:value, %{"sites" => []}}
@@ -223,7 +226,7 @@ defmodule BtAttach.FacadeTest do
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
                      list_tests
-                     senders implementors required_methods conforming_classes
+                     senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
                      autoflush project)a do
@@ -517,6 +520,12 @@ defmodule BtAttach.FacadeTest do
 
       assert {:required_methods_of, "Awaitable"} in RecordingClient.calls()
       assert {:conforming_classes_of, "TimeoutToken"} in RecordingClient.calls()
+    end
+
+    test "type_users asks the client for the name, and only for text" do
+      assert Facade.dispatch(:type_users, %{name: "StageMode"}) == {:value, %{"sites" => []}}
+      assert {:type_users_of, "StageMode"} in RecordingClient.calls()
+      assert Facade.dispatch(:type_users, %{name: :StageMode}) == {:error, :invalid_params}
     end
 
     test "a non-binary protocol is invalid params, with no dist call" do

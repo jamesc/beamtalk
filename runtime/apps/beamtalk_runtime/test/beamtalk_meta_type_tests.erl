@@ -75,6 +75,27 @@ member_classes_test_() ->
         ]
     ].
 
+%% `mentions/2`, for the flat atom and the structured term.
+mentions_test_() ->
+    Alias = 'StageMode',
+    [
+        ?_assertEqual(Expected, beamtalk_meta_type:mentions(Type, Alias))
+     || {Expected, Type} <- [
+            {true, Alias},
+            {true, {union, [Alias, {singleton, service}]}},
+            {true, {generic, 'List', [{generic, 'Tree', [Alias]}]}},
+            {true, {intersection, 'Symbol', Alias}},
+            {true, {difference, 'Symbol', Alias}},
+            {true, 'List(StageMode) | Nil'},
+            {false, none},
+            {false, 'StageModeKind'},
+            {false, {singleton, Alias}},
+            {false, {type_param, Alias, 0}},
+            {false, 'Symbol \\ #StageMode'},
+            {false, {future, Alias}}
+        ]
+    ].
+
 member_classes_creates_no_atom_test() ->
     Type = {union, ['Integer', 'Nil', {singleton, metaTypeMemberClassProbe}]},
     ?assertEqual(['Integer', 'Nil'], beamtalk_meta_type:member_classes(Type)),

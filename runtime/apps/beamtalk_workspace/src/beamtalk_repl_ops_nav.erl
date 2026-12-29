@@ -27,11 +27,12 @@ Request shape:
 ```
 {"op": "nav-query", "id": "...",
   "kind": "<senders|implementors|references|required_methods|conforming_classes|
-            callers_of_native_module|keyword_selector>",
+            type_users|callers_of_native_module|keyword_selector>",
   "selector": "increment"            // for senders/implementors (Beamtalk selector)
   "class":    "Counter"              // for references            (Beamtalk class name)
                                      //  and required_methods/conforming_classes
                                      //  (the *protocol* name)
+                                     //  and type_users (a type alias or a class)
   "module":   "lists"                // for callers_of_native_module
                                      //  (the native Erlang module name)
 }
@@ -48,6 +49,12 @@ The protocol kinds are the protocol equivalent of senders/implementors
 lists the classes that structurally conform to it. Both take `class` (the
 protocol name) and back the System Browser's protocol-definition action row,
 mirroring how `senders`/`implementors` back the method-editor action row.
+
+The `type_users` kind lists the methods and fields that have a type with the name
+in it, such as a type alias (ADR 0108). A row of a field has `field` and no `method`.
+It reads the types that the compiler left in the class. Not found are a type inside a
+method's body, one in the shape of a map (compiled to `Dictionary`), one in the
+signature of a protocol, and the methods the compiler derives from a field.
 
 Response shape (success):
 ```
@@ -112,6 +119,8 @@ handle_term(<<"nav-query">>, Params, _Msg, _SessionPid) ->
         {ok, {conforming_classes, ProtocolName}} ->
             Classes = beamtalk_protocol_registry:conforming_classes(ProtocolName),
             {value, conforming_classes_value(Classes, ProtocolName)};
+        {ok, {type_users, Name}} ->
+            {value, #{<<"sites">> => type_users(Name)}};
         {ok, {keyword_selector, {Before, Code, Suffix}}} ->
             %% Editor go-to-definition (BT-4455): the clicked keyword part's full
             %% send selector, from the SAME recognizer cockpit hover uses
@@ -160,6 +169,7 @@ describe_ops() ->
         | references
         | required_methods
         | conforming_classes
+        | type_users
         | callers_of_native_module
         | keyword_selector,
         atom() | {binary(), binary(), binary()}
@@ -177,6 +187,8 @@ validate_params(Params) ->
             with_class(Params, required_methods);
         <<"conforming_classes">> ->
             with_class(Params, conforming_classes);
+        <<"type_users">> ->
+            with_class(Params, type_users);
         <<"callers_of_native_module">> ->
             with_module(Params);
         <<"keyword_selector">> ->
@@ -188,7 +200,8 @@ validate_params(Params) ->
                     Other,
                     <<
                         "` (expected senders/implementors/references/"
-                        "required_methods/conforming_classes/callers_of_native_module/keyword_selector)"
+                        "required_methods/conforming_classes/type_users/"
+                        "callers_of_native_module/keyword_selector)"
                     >>
                 ])};
         _ ->
@@ -231,8 +244,9 @@ with_selector(Params, Kind) ->
             {error, <<"`selector` (non-empty string) is required for senders/implementors">>}
     end.
 
--spec with_class(map(), references | required_methods | conforming_classes) ->
-    {ok, {references | required_methods | conforming_classes, atom()}} | {error, binary()}.
+-spec with_class(map(), references | required_methods | conforming_classes | type_users) ->
+    {ok, {references | required_methods | conforming_classes | type_users, atom()}}
+    | {error, binary()}.
 with_class(Params, Kind) ->
     %% See with_selector/2. For the protocol kinds an unknown protocol name
     %% likewise yields the sentinel — `required_methods`/`conforming_classes`
@@ -245,9 +259,12 @@ with_class(Params, Kind) ->
             {error, with_class_error(Kind)}
     end.
 
--spec with_class_error(references | required_methods | conforming_classes) -> binary().
+-spec with_class_error(references | required_methods | conforming_classes | type_users) ->
+    binary().
 with_class_error(references) ->
     <<"`class` (non-empty string) is required for references">>;
+with_class_error(type_users) ->
+    <<"`class` (non-empty name of a type alias or a class) is required for type_users">>;
 with_class_error(_ProtocolKind) ->
     <<"`class` (non-empty protocol name) is required for required_methods/conforming_classes">>.
 
@@ -395,6 +412,73 @@ conforming_class_to_row(Cls) ->
         <<"line">> => null,
         <<"source_file">> => beamtalk_repl_row:class_source_file(Cls),
         <<"source_origin">> => beamtalk_repl_row:source_origin_of(Cls)
+    }.
+
+%% The fields, then the methods, of every class whose types name `Name`.
+-spec type_users(atom()) -> [map()].
+type_users(Name) ->
+    lists:flatmap(
+        fun(Class) -> field_users(Class, Name) ++ method_users(Class, Name) end,
+        lists:sort(beamtalk_runtime_api:all_class_names())
+    ).
+
+-spec field_users(atom(), atom()) -> [map()].
+field_users(Class, Name) ->
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(Class),
+        {ok, #{field_types := Types}} ?= beamtalk_class_metadata:read_meta(Module),
+        [
+            (type_user_row(Class, false))#{
+                <<"field">> => atom_to_binary(Field, utf8),
+                <<"line">> => line_or_null(beamtalk_xref:state_var_line(Class, Field))
+            }
+         || {Field, Type} <- lists:sort(maps:to_list(Types)),
+            beamtalk_meta_type:mentions(Type, Name)
+        ]
+    else
+        _ -> []
+    end.
+
+-spec method_users(atom(), atom()) -> [map()].
+method_users(Class, Name) ->
+    [
+        (type_user_row(Class, Side =:= class))#{
+            <<"method">> => atom_to_binary(Selector, utf8),
+            <<"line">> => beamtalk_repl_row:method_line(Class, Side =:= class, Selector)
+        }
+     || Side <- [instance, class],
+        {Selector, #{info := #{} = Info}} <-
+            lists:sort(
+                maps:to_list(beamtalk_class_metadata:lookup_method_records(Class, Side))
+            ),
+        lists:any(
+            fun(Type) -> beamtalk_meta_type:mentions(Type, Name) end,
+            [maps:get(return_type, Info, none) | maps:get(param_types, Info, [])]
+        ),
+        not is_derived(Class, Side =:= class, Selector)
+    ].
+
+%% An accessor or constructor that the compiler made: its field is in the list.
+-spec is_derived(atom(), boolean(), atom()) -> boolean().
+is_derived(Class, ClassSide, Selector) ->
+    case beamtalk_xref:method_info(Class, ClassSide, Selector) of
+        #{source_status := synthetic} -> true;
+        _ -> false
+    end.
+
+-spec line_or_null(pos_integer() | undefined) -> pos_integer() | null.
+line_or_null(undefined) -> null;
+line_or_null(Line) -> Line.
+
+-spec type_user_row(atom(), boolean()) -> map().
+type_user_row(Class, ClassSide) ->
+    #{
+        <<"class">> => atom_to_binary(Class, utf8),
+        <<"class_side">> => ClassSide,
+        <<"method">> => null,
+        <<"field">> => null,
+        <<"source_file">> => beamtalk_repl_row:class_source_file(Class),
+        <<"source_origin">> => beamtalk_repl_row:source_origin_of(Class)
     }.
 
 -spec site_to_row(beamtalk_xref:site()) -> map().
