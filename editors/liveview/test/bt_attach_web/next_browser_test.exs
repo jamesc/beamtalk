@@ -382,8 +382,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> click(".bar .phone", "Classes")
     |> assert_has(".list-open .list .item")
     |> evaluate(wide, &assert(&1 == 390))
-    # The class whose page was closed.
-    |> click("#next .list .item[href='/next/code/Collection']", "Collection")
+    # The class whose page was closed. It is under Recent, and once its group opens there, too.
+    |> click("#next .list h2.head + .item[href='/next/code/Collection']", "Collection")
     |> assert_has(".body:not(.shut) #page h1", text: "Collection")
   end
 
@@ -740,6 +740,94 @@ defmodule BtAttachWeb.NextBrowserTest do
         &assert/1
       )
       |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
+    end
+
+    test "a selected text goes along, by the button and by the key", %{conn: conn} do
+      select = """
+      (() => {
+        const code = document.querySelector("#open-method .bt-code")
+        // Out of view, there is no button.
+        code.scrollIntoView({ block: "center" })
+        getSelection().selectAllChildren(code)
+      })()
+      """
+
+      conn
+      |> visit(@method)
+      |> assert_has(".phx-connected #open-method .bt-code .ln")
+      # A half-written line of code stays where it is.
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '1 + '}})"
+      )
+      # What is selected there is neither a text to ask about nor the open method.
+      |> evaluate("""
+      (() => {
+        const view = document.getElementById("work-cm").cmView
+        view.focus()
+        view.dispatch({ selection: { anchor: 0, head: 3 } })
+      })()
+      """)
+      |> press("#work-cm .cm-content", "Control+j")
+      |> refute_has("#ask-selected:not([hidden])")
+      |> refute_has(".goes-along")
+      |> evaluate("document.activeElement.blur(); " <> select)
+      |> click("#ask-selected:not([hidden])")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      |> refute_has("#ask-selected:not([hidden])")
+      |> evaluate(
+        "[document.getElementById('work-src').value, document.activeElement.id]",
+        &assert(&1 == ["1 + ", "agent-in"])
+      )
+      |> click(".goes-along [title='Leave it out']")
+      |> refute_has(".goes-along")
+      |> evaluate("document.activeElement.blur(); " <> select)
+      |> press("body", "Control+j")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      # With nothing selected, the key takes the method that is open.
+      |> press("body", "Control+j")
+      |> assert_has(".goes-along li:nth-child(2) .what", text: "Collection » collect:")
+      |> type("#agent-in", "say")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".question .quoted", text: "Selected from Collection » collect:")
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]
+    test "on a phone the button stands at the lower edge of the page, clear of what is tapped", %{
+      conn: conn
+    } do
+      conn
+      |> visit(@method)
+      |> assert_has(".phx-connected #open-method .bt-code .ln")
+      |> evaluate("""
+      (() => {
+        const line = document.querySelector("#open-method .bt-code .ln")
+        line.scrollIntoView({ block: "center" })
+        getSelection().selectAllChildren(line)
+      })()
+      """)
+      |> assert_has("#ask-selected:not([hidden])")
+      |> evaluate(
+        """
+        (() => {
+          const button = document.getElementById("ask-selected").getBoundingClientRect()
+          const text = getSelection().getRangeAt(0).getBoundingClientRect()
+          const page = document.getElementById("page").getBoundingClientRect()
+          const close = document.querySelector(".shutter .icon").getBoundingClientRect()
+          const right = document.querySelector("#page .in").getBoundingClientRect().right
+          return button.left >= 0 && button.right <= innerWidth && button.bottom <= page.bottom &&
+            button.bottom > page.bottom - 10 && button.top >= text.bottom &&
+            close.left >= right && close.right <= innerWidth
+        })()
+        """,
+        &assert/1
+      )
+      |> click("#ask-selected")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      # However long the text is, the cross that leaves it out is in the window.
+      |> evaluate(
+        "document.querySelector('.goes-along button').getBoundingClientRect().right <= innerWidth",
+        &assert/1
+      )
     end
 
     test "pictures are pasted and dropped, and go with a message without a word", %{conn: conn} do

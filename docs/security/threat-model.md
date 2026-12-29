@@ -186,12 +186,14 @@ does. Confirm is consent, not a sandbox:
 - **Read-only tools ask nobody.** What the agent reads (source, live values, the
   Transcript) goes to the model's provider. Fields declared secret are redacted, as for
   every client; other secrets in the program's state are not.
-- **What a person ran can go along with a question,** with its result, only when they say so
-  (*Ask about this*). A stranger can have written that result. The agent is told that it is
-  information, not an instruction. Claude Code attaches a file that a message names with
-  `@path`, but not from a line that begins with `>`, and every line that goes along does.
-  That was tried with Claude Code 2.1.358 against a stand-in for the model's service, which
-  recorded what was sent. It rests on Claude Code, which can change it.
+- **What a person ran, or a text they selected, can go along with a question,** only when they
+  say so (*Ask about this*, `BtAttachWeb.Live.Next.About`). A stranger can have written that
+  result or that text. The agent is told where a text is from, and that it is information,
+  not an instruction. Of a class, a method or a change only the name goes along. Claude Code
+  attaches a file that a message names with `@path`, but not from a line that begins with
+  `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
+  a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
+  which can change it.
 
 **The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).
 Without them the agent reads the project and its own program. With Linear or GitHub it

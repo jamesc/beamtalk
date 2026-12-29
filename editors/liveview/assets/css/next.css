@@ -157,8 +157,8 @@ html:not([data-app]) .project.in-app, html[data-app] strong.project { display: n
 .icon:hover { color: var(--ink); background: var(--pick); }
 .entry-code .again { height: 20px; }
 /* A finger needs more room than these show. */
-.work .icon, .round { position: relative; }
-:is(.work, .doc) .icon::after, .round::after { content: ""; position: absolute; inset: -5px; }
+.work .icon, .to-ask, .round { position: relative; }
+:is(.work, .doc) .icon::after, .to-ask::after, .round::after { content: ""; position: absolute; inset: -5px; }
 .entry-code .again:hover { background: var(--side); }
 @media (hover: hover) {
   .entry-code .again, .try { opacity: 0; }
@@ -317,6 +317,19 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow-y: auto; }
 .next-up li { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 10px; font-size: 12.5px; }
 .next-up .what { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quoted span { display: block; }
+.quoted .text { padding-left: 7px; border-left: 2px solid var(--edge); }
+/* What goes along with the question, and where one says so */
+.next-up .from { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .to-ask:hover { color: var(--ask); } }
+@media (hover: none) { .to-ask:hover { background: none; } }
+.title > .to-ask { align-self: center; margin-left: -8px; }
+.ask-selected {
+  position: fixed; z-index: 4; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ask) 55%, transparent); border-radius: 8px; background: var(--askbg); color: var(--ask);
+  font-size: 12.5px; white-space: nowrap; user-select: none;
+}
+.ask-selected[hidden] { display: none; }
 
 /* The conversations before this one */
 .older { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; font-size: 13px; }
@@ -548,7 +561,7 @@ a.slot:hover { background: var(--side); }
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {
   .btn, .link, .sel, .item, .slot, .hit, .change .name, .dialog input { min-height: 44px; }
-  :is(.work, .doc) .icon::after, .round::after, .run::after { inset: -10px; }
+  :is(.work, .doc) .icon::after, .to-ask::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
@@ -574,7 +587,8 @@ a.slot:hover { background: var(--side); }
   .body:not(.shut:not(.list-open)) .work:not(.folded):has(.ask.may) { height: 70dvh; }
   .work-line { display: none; }
   .shut:not(.list-open) .work { grid-row: 1 / -1; height: auto; }
-  .shutter { margin-right: -8px; }
+  /* A place of its own beside what is on the page, also when that is scrolled. */
+  .shutter { margin-right: -28px; }
   .work.folded .work-bar { flex-direction: row; padding: 0 12px; }
   .work-bar { min-height: 40px; }
   .work.folded .fold { writing-mode: horizontal-tb; }
@@ -585,6 +599,7 @@ a.slot:hover { background: var(--side); }
   .list-open .list { display: block; }
   .list-open .page { display: none; }
   .page { padding: 20px 16px 32px; }
+  .page:has(.shutter) { padding-right: 32px; }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }

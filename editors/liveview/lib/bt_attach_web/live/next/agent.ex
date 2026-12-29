@@ -32,19 +32,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.Tools
   alias BtAttach.Facade
   alias BtAttach.Rbac
+  alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Stream
-  alias BtAttachWeb.Live.Next.Workspace
   alias BtAttachWeb.Live.RequestContext
 
   # What a question shows before *Show all*: lines as wide as the panel.
   @shown_lines 16
   @panel_width 56
-
-  # How many runs go along with a question, and how much of each text of one.
-  @most_along 5
-  @quoted 2_000
 
   def init_assigns,
     do: %{
@@ -61,7 +57,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       agent_older: nil,
       # The long answers shown in full, by their id.
       agent_unfolded: MapSet.new(),
-      # What the person ran that goes along with the next question, oldest first.
+      # What goes along with the next question (`About`), oldest first.
       agent_about: []
     }
 
@@ -184,7 +180,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
     pictures = Enum.map(socket.assigns.agent_pictures, &%{&1 | id: nil})
     nothing? = String.trim(prompt) == "" and pictures == []
-    text = if nothing?, do: "", else: quotes(socket.assigns.agent_about) <> prompt
+    text = if nothing?, do: "", else: About.quotes(socket.assigns.agent_about) <> prompt
 
     case call(fn -> Conversation.ask(Conversation, text, pictures) end) do
       :ok ->
@@ -228,20 +224,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  defp handle(socket, "about", %{"id" => id}) do
-    about = socket.assigns.agent_about
-    entry = run(socket, id)
+  # Something goes along with the next question. What is written in the box stays.
+  defp handle(socket, "about", params) do
+    {about, why} = About.add(socket.assigns.agent_about, params, socket.assigns)
 
-    cond do
-      entry == nil or Enum.any?(about, &(&1.id == entry.id)) ->
-        Panel.box(socket, :ask)
-
-      length(about) == @most_along ->
-        socket |> Panel.box(:ask) |> trouble("No more than #{@most_along} go along at once.")
-
-      true ->
-        socket |> assign(:agent_about, about ++ [entry]) |> Panel.box(:ask)
-    end
+    socket
+    |> assign(agent_about: about, agent_older: nil)
+    |> Panel.box(:ask)
+    |> assign(:agent_error, why)
   end
 
   defp handle(socket, "alone", %{"id" => id}),
@@ -382,49 +372,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
     Enum.any?(waiting, &(&1.text == text)) or
       Enum.any?(said, &(&1.kind == :question and &1.text == text and &1.at > run.id))
-  end
-
-  # The runs that go along, as quoted lines in front of the question. The agent is told what
-  # they are (`BtAttach.Agent.Claude`), and `quoted/1` finds them again.
-  # Every line needs its `>`: what follows an `@` on another line is a file that Claude Code
-  # brings in by itself, and a result can have been written by anyone.
-  defp quotes([]), do: ""
-
-  defp quotes(runs) do
-    for(run <- runs, line <- run |> told() |> String.split(~r/\r\n|\r|\n/), do: "> #{line}\n")
-    |> Enum.join()
-    |> Kernel.<>("\n")
-  end
-
-  defp told(run) do
-    given =
-      for {name, mark} <- [output: "", value: "→ ", error: "→ ", warnings: ""],
-          text = run[name],
-          do: mark <> clip(text)
-
-    Enum.join([clip(run.code) | given], "\n")
-  end
-
-  defp clip(text) do
-    {text, cut?} = Workspace.shown(text)
-
-    if cut? or String.length(text) > @quoted,
-      do: String.slice(text, 0, @quoted) <> " …",
-      else: text
-  end
-
-  defp quoted(text, pictures) do
-    {quoted, rest} =
-      text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
-
-    # With nothing after them they are what the person wrote, unless pictures are the question.
-    case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
-      rest when is_list(rest) and (rest != [] or pictures > 0) ->
-        {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
-
-      _ ->
-        {"", text}
-    end
   end
 
   # The box sends nothing more until it has an answer.
@@ -599,7 +546,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # question show something else than what runs.
   @hidden ~r/[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{061C}\x{180E}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}\x{E0000}-\x{E0FFF}]/u
 
-  defp visible(text) do
+  @doc false
+  def visible(text) do
     Regex.replace(@hidden, text, fn <<char::utf8>> ->
       "⟨U+#{char |> Integer.to_string(16) |> String.pad_leading(4, "0")}⟩"
     end)
@@ -873,30 +821,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
 
-  attr :entry, :map, required: true
-
-  @doc "A run that goes along with the next question, on one line."
-  def along(assigns) do
-    ~H"""
-    <li id={"agent-with-#{@entry.id}"}>
-      <span class="mute">With</span>
-      <span class="what mono" title="Its code and its result are sent along">{first_line(@entry)}</span>
-      <button
-        type="button"
-        class="icon"
-        phx-click="agent_alone"
-        phx-value-id={@entry.id}
-        title="Leave it out"
-        aria-label="Leave it out"
-      >
-        <.cross />
-      </button>
-    </li>
-    """
-  end
-
-  defp first_line(entry), do: entry.code |> String.split("\n", parts: 2) |> hd()
-
   defp up(assigns) do
     ~H"""
     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
@@ -957,14 +881,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # A message that waits, on one line.
   defp waiting(assigns) do
-    {quoted, text} = quoted(assigns.message.text, assigns.message.pictures)
+    {quoted, text} = About.quoted(assigns.message.text, assigns.message.pictures)
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
     <li id={"agent-next-#{@message.id}"}>
       <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
       <span class="what" title={@text}>{@text}</span>
-      <span :if={@quoted != ""} class="mute" title={@quoted}>+ code</span>
+      <span :if={@quoted != ""} class="mute" title={@quoted}>+ context</span>
       <span :if={@message.pictures > 0} class="mute">+ {count(@message.pictures)}</span>
       <button
         :if={@message.held}
@@ -1193,7 +1117,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
   @doc "One thing of the conversation: what was asked, said or done."
   def said(assigns) do
     ~H"""
-    <div id={"agent-#{@entry.id}"} class={["said", @entry.kind]}>
+    <div
+      id={"agent-#{@entry.id}"}
+      class={["said", @entry.kind]}
+      data-from={if @entry.kind == :question, do: "an earlier question", else: "the agent’s answer"}
+    >
       <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} foldable={@foldable} />
     </div>
     """
@@ -1259,11 +1187,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp entry(%{entry: %{kind: :question}} = assigns) do
-    {quoted, text} = quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
+    {quoted, text} = About.quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
-    <p :if={@quoted != ""} class="quoted mono" phx-no-format>{@quoted}</p>
+    <p :if={@quoted != ""} class="quoted mono" phx-no-format><%= for {text?, part} <- About.parts(@quoted) do %><span class={text? && "text"}>{part}</span><% end %></p>
     <p :if={@text != ""} class="lines" phx-no-format>{@text}</p>
     <p :if={Map.get(@entry, :pictures, 0) > 0} class="mute small">{count(@entry.pictures)}</p>
     """

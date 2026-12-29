@@ -11,7 +11,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [code: 1, doc: 1, folding: 1, pencil: 1]
+  import BtAttachWeb.Live.Next.Components,
+    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1]
+
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
   alias BtAttach.HelpText
@@ -191,15 +193,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
           title="Ask about this"
           aria-label="Ask the agent about this"
         >
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
-            <path
-              d="M3 2.7h10a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3H7.6L4.6 13.6v-2.7H3a1.3 1.3 0 0 1-1.3-1.3V4A1.3 1.3 0 0 1 3 2.7Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.4"
-              stroke-linejoin="round"
-            />
-          </svg>
+          <.bubble />
         </button>
         <button
           type="button"

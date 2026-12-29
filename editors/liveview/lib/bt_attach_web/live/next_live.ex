@@ -29,6 +29,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttach.HelpText
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Changes
@@ -495,6 +496,12 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  # The panel opens for it, and what it is about must not go because of that.
+  def handle_event("agent_about", params, socket) do
+    socket = if shut?(socket.assigns), do: socket, else: page_back(socket)
+    {:noreply, Agent.event(socket, "about", params)}
+  end
+
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
 
@@ -942,6 +949,7 @@ defmodule BtAttachWeb.NextLive do
   attr :form, :any, required: true
   attr :structure_error, :any, required: true
   attr :ours, :boolean, required: true
+  attr :ask, :boolean, required: true, doc: "whether there is an agent to ask about it"
 
   # One method, open in place: its comment, its code or the editor, and who has
   # and sends the same name.
@@ -974,6 +982,7 @@ defmodule BtAttachWeb.NextLive do
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
       </button>
+      <About.button :if={@ask} method={@method} />
       <span :if={@draft} class="amber small">You typed something here and did not accept it.</span>
       <span :if={@ours} class="end">
         <button type="button" class="link" phx-click="structure" phx-value-what="rename-method">
@@ -1100,6 +1109,7 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-from={About.edited(@editing)}
     >
       <div
         id={"edit-cm-#{@editing.rev}"}

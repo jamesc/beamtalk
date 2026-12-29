@@ -237,7 +237,7 @@
           <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
         </section>
 
-        <section :if={@view == :code and match?(%{sections: _}, @page)}>
+        <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
           <nav :if={@page.line != []} class="crumbs" aria-label="Superclasses">
             <%= for class <- @page.line do %>
               <.link patch={Paths.class(class)} class="link mono">{class}</.link><span
@@ -248,6 +248,7 @@
           </nav>
           <div class="title">
             <h1>{@page.name}</h1>
+            <About.button :if={@agent} class={@page.name} />
             <%= if Tests.test_class?(@rows, @page.name) do %>
               <Tests.control of={@page.name} id="run-class" state={assigns} />
               <Tests.outcome of={@page.name} state={assigns} />
@@ -428,6 +429,7 @@
               :if={section.from == nil and Enum.any?(section.methods, &same_method?(@method, &1))}
               class="open"
               id="open-method"
+              data-from={About.name(@method)}
             >
               <.method
                 method={@method}
@@ -443,6 +445,7 @@
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
                 structure_error={@structure_error}
                 ours={@page.origin == "project"}
+                ask={@agent != nil}
               />
             </div>
           </div>
@@ -921,6 +924,7 @@
             rows={@rows}
             closed={@closed_changes}
             role={@role}
+            ask={@agent != nil}
           />
           <p
             :if={said = @changes_error == nil && Changes.autoflush(@autoflush, @changes)}
@@ -1077,6 +1081,8 @@
       changed={Enum.count(@changes, &(&1.by == "Agent"))}
     />
   </div>
+
+  <About.selected :if={@agent} />
 
   <div :if={@finding} class="over" phx-window-keydown="find_close" phx-key="escape">
     <.focus_wrap
