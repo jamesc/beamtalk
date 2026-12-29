@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: a pool of actors whose `initialize` calls the pool.
+// See stdlib/test/actor_start_cycle_test.bt.
+
+DynamicSupervisor(Bt4033InitParentCaller) subclass: InitParentCallerPool
+
+  childClass => Bt4033InitParentCaller
+
+  maxChildren => self args

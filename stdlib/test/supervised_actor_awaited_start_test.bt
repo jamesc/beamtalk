@@ -80,11 +80,15 @@ TestCase subclass: SupervisedActorAwaitedStartTest
     self assert: child parentCount equals: 1
     sup stop
 
-  // The hang rule: `initialize` calling its parent blocks until the 5 s init
-  // timeout (the parent is waiting for that `initialize`), and the start
-  // fails with a hint that names the rule.
-  testChildInitializeCallingParentFailsStartNamingHangRule =>
+  // The hang rule: the parent waits for that `initialize`, so a call to it
+  // from there can't be answered. The start fails at once and says so (BT-7442).
+  testChildInitializeCallingParentFailsStartNamingDeadlock =>
     r := Bt4033InitCallerSup supervise
     self assert: r error kind equals: #supervisor_start_failed
-    self assert: (r error hint includesSubstring: "hang rule")
-    self assert: (r error hint includesSubstring: "continueWith:")
+    cause :: Error := r error reason
+    self
+      assert: cause kind
+      equals: #deadlock_detected
+    self
+      assert: r error hint
+      equals: "`Bt4033InitCallerSup` can't answer `count` now: it waits until its child has started. Call it in a `continueWith:` step."

@@ -27,12 +27,8 @@ recorded child MFAs call keep their module and name there.
 %% BT-4033: the hint for a supervised actor child whose `initialize` did not
 %% return within the start timeout (`?BT_INITIALIZE_TIMEOUT`, formatted in).
 -define(ACTOR_CHILD_INIT_TIMEOUT_HINT_FMT,
-    "initialize did not return within ~b ms. A supervisor waits for each actor "
-    "child's initialize, so a synchronous call from initialize to the child's "
-    "supervisor or any ancestor (which:, childWithId:, children, a send to a "
-    "sibling not yet started), or to the actor or class that is starting the "
-    "supervisor or calling startChild, blocks until this timeout (ADR 0135 "
-    "hang rule). Move such calls, and slow setup, into a continueWith: step."
+    "`initialize` did not return within ~b ms, and the supervisor waits for it. "
+    "Move slow setup into a `continueWith:` step."
 ).
 
 -doc """
@@ -106,7 +102,7 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% `#supervisor_start_failed` / `#child_start_failed` hint carries the
 %% child's own error (`start_failed_error/4` unwraps it) and the error's kind
 %% is never mistaken for the start's own (an `initialize` that itself hits a
-%% `#name_registered`). An init timeout names the ADR 0135 hang rule. A stop
+%% `#name_registered`). An init timeout names the `continueWith:` step. A stop
 %% reason with no structured error (a hand-written gen_server's own) is kept.
 -spec actor_child_start_error(module(), term()) -> term().
 

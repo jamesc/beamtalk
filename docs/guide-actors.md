@@ -106,9 +106,11 @@ bob friend: ann
 
 Avoid such cycles. Use `!` to tell another actor something without needing an answer.
 
-**In `initialize`** it is the same: the actor that spawns waits for it. If `initialize` sends to that actor, or to one that waits for it, the send raises `deadlock_detected` and the spawn fails. Use `!`, or send in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message).
+**In `initialize`** it is the same: the actor that spawns waits for it. If `initialize`, or a field's default value, sends to that actor or to one that waits for it, the send raises `deadlock_detected` and the spawn fails. That also holds when a supervisor starts the actor (`startChild:`, `supervise`), and for `spawnOn:`. Use `!`, or send in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message).
 
-**Not noticed** is a cycle through a supervisor, such as a child whose `initialize` sends to its supervisor or to the actor that waits for `startChild`, and one in an `initialize` on another node (`spawnOn:`). Such a send times out.
+**Not noticed** is a cycle back to an actor that waits for `restartChild:`, or for a `startChild:` to a pool on another node. Such a send times out.
+
+**A timeout** can be at most 4294967295 ms (49 days). A larger one raises a `type_error`. Use `#infinity` for no limit.
 
 ## When the Other Actor Is Gone
 

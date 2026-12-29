@@ -31,5 +31,12 @@
 %% child's start, and tells genuinely untokened starts (remote callers,
 %% direct `supervisor:start_child/2`) apart from replays.
 -define(MAX_CHILDREN_TOKEN, beamtalk_max_children_token).
+%% BT-7442: process-dictionary key of an uncapped pool whose template takes a start
+%% token. A pool started by an older release has no such key and gets no token.
+-define(START_TOKEN_KEY, '$beamtalk_takes_start_token').
+%% BT-7442: `{?START_TOKEN, Used, Waiting}` is the first start arg for such a pool.
+%% `Waiting` are the processes that wait for the start. `Used` is an `atomics` array:
+%% a restart gets the same args again and finds it set, because then nobody waits.
+-define(START_TOKEN, beamtalk_start_token).
 
 -endif.

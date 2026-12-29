@@ -1,0 +1,130 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442: a call from an actor that starts to somebody who waits for that start, where a
+// supervisor or a field's default value is on the way. It raises `deadlock_detected` at
+// once, as a call from `initialize` to the spawner does (actor_init_call_back_test.bt),
+// instead of a `timeout` after 5 s.
+//
+// Fixtures: stdlib/test/fixtures/start_cycle_owner.bt, init_call_back_*.bt,
+//           default_call_*.bt, init_parent_caller_pool.bt
+
+TestCase subclass: ActorStartCycleTest
+  field: owner = nil
+
+  setUp => self.owner := (StartCycleOwner spawnAs: #bt7442_owner) unwrap
+
+  tearDown => self.owner stop
+
+  assertDeadlock: result =>
+    self assert: result isError
+    self assert: result error reason kind equals: #deadlock_detected
+
+  // === A field's default value ===
+  testDefaultValueCallsTheSpawner =>
+    self assert: (self.owner spawnError: DefaultCallBackActor) kind equals: #deadlock_detected
+
+  testDefaultValueCallsTheSpawnerThroughAnotherActor =>
+    self assert: (self.owner spawnError: DefaultCallRelayActor) kind equals: #deadlock_detected
+
+  // Somebody else starts it, so the owner can answer.
+  testDefaultValueMayCallAnActorThatDoesNotWait =>
+    actor := DefaultCallBackActor spawn
+    self assert: actor answer equals: #pong
+    actor stop
+
+  testDefaultValueInAPoolCallsTheCallerOfStartChild =>
+    pool := DefaultCallPool spawn
+    self assertDeadlock: (self.owner startIn: pool)
+    pool stop
+
+  // === `startChild` ===
+  testUncappedPool =>
+    pool := InitCallBackPool spawnWith: #infinity
+    self assertDeadlock: (self.owner startIn: pool how: #direct)
+    self assertDeadlock: (self.owner startIn: pool how: #relay)
+    self assertDeadlock: (self.owner startIn: pool how: #direct name: #bt7442_child)
+    pool stop
+
+  testCappedPool =>
+    pool := InitCallBackPool spawnWith: 1
+    self assertDeadlock: (self.owner startIn: pool how: #direct)
+    self assertDeadlock: (self.owner startIn: pool how: #relay)
+    self assertDeadlock: (self.owner startIn: pool how: #direct name: #bt7442_child)
+    // A start that failed takes no place in the pool.
+    self assert: (self.owner startIn: pool how: #none) isOk
+    self assert: (self.owner startIn: pool how: #none) error kind equals: #max_children
+    pool stop
+
+  testCallerOfTheCaller =>
+    other := StartCycleOwner spawn
+    pool := InitCallBackPool spawnWith: #infinity
+    self assertDeadlock: (self.owner ask: other toStartIn: pool)
+    pool stop
+    other stop
+
+  // The pool waits for one start only.
+  testNextStartHasOtherCallers =>
+    other := StartCycleOwner spawn
+    #(#infinity, 5) do: [:max |
+      pool := InitCallBackPool spawnWith: max
+      self assertDeadlock: (self.owner startIn: pool how: #direct)
+      self assert: (pool startChild: #{#parent => self.owner}) unwrap outcome equals: #pong
+      self assert: (other startIn: pool for: self.owner) unwrap outcome equals: #pong
+      pool stop
+    ]
+    other stop
+
+  // Nobody waits for a restart but the supervisor, although it repeats the start.
+  testRestartedChildMayCallTheEarlierCaller =>
+    #(#infinity, 5) do: [:max |
+      pool := InitCallBackPool spawnWith: max
+      child := (self.owner startIn: pool how: #continue name: #bt7442_child) unwrap
+      self waitUntil: [child outcome notNil]
+      self assert: child outcome equals: #pong
+      child kill
+      self waitUntil: [
+        found := InitCallBackActor named: #bt7442_child
+        found isOk and: [found unwrap pid /= child pid]
+      ]
+      again := (InitCallBackActor named: #bt7442_child) unwrap
+      self waitUntil: [again outcome notNil]
+      self assert: again outcome equals: #pong
+      pool stop
+    ]
+
+  // === A supervisor with a fixed set of children ===
+  testSupervise =>
+    self assertDeadlock: (self.owner superviseHow: #direct)
+    self assertDeadlock: (self.owner superviseHow: #relay)
+
+  testStepOfASupervisedActorMayCallTheStarter =>
+    sup := (self.owner superviseHow: #continue) unwrap
+    child :: InitCallBackActor := (sup childWithId: #second) unwrap
+    self waitUntil: [child outcome notNil]
+    self assert: child outcome equals: #pong
+    sup stop
+
+  // The start of the supervisor is over: a restart may call its starter.
+  testRestartInASupervisorMayCallTheStarter =>
+    sup := InitCallBackSup spawnWith: #{#parent => self.owner}
+    first :: InitCallBackActor := (sup childWithId: #first) unwrap
+    first kill
+    self waitUntil: [(sup childWithId: #first) isOk]
+    child :: InitCallBackActor := (sup childWithId: #second) unwrap
+    self assert: child outcome equals: #pong
+    sup stop
+
+  testSupervisorInAPool =>
+    pool := InitCallBackSupPool spawn
+    self assertDeadlock: (self.owner startSupervisorIn: pool)
+    pool stop
+
+  // === A call to the supervisor itself ===
+  testInitializeCallsItsPool =>
+    #(#infinity, 5) do: [:max |
+      pool := InitParentCallerPool spawnWith: max
+      self assertDeadlock: (pool startChild: #{#parent => pool})
+      self assert: pool count equals: 0
+      pool stop
+    ]

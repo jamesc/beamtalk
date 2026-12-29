@@ -15,6 +15,10 @@ check (`checked_dynamic_start_n/2`), the caller-side token handshake
 without enforcement state. Split out of `beamtalk_supervisor` (BT-4705); a
 pure move with no behaviour change.
 
+A start token also says who waits for the start, so that a child that calls one of them
+back gets `deadlock_detected` (BT-7442). That is why an uncapped pool has a wrapped
+template too.
+
 `checked_dynamic_start/1..4` stay exported from `beamtalk_supervisor` as thin
 delegates to `checked_dynamic_start_n/2`: `wrap_capped_child_spec/3` installs
 `{beamtalk_supervisor, checked_dynamic_start, [Params]}` in the OTP child
@@ -32,6 +36,7 @@ name must not change.
     max_children/1,
     with_child_capacity/6,
     init_child_capacity/1,
+    wrap_uncapped_child_spec/1,
     wrap_capped_child_spec/3,
     release_child_capacity/2,
     checked_dynamic_start_n/2
@@ -68,26 +73,42 @@ check_max_children(ClassName, Other) ->
         )}.
 
 -spec checked_dynamic_start_n(map(), [term()]) -> {ok, pid()} | {error, term()}.
+checked_dynamic_start_n(#{max := infinity, m := M, f := F, args := StaticArgs}, Extra) ->
+    {Waiting, RealExtra} =
+        case Extra of
+            [{?START_TOKEN, Used, Callers} | Rest] ->
+                case atomics:exchange(Used, 1, 1) of
+                    0 -> {Callers, Rest};
+                    1 -> {[], Rest}
+                end;
+            _ ->
+                {[], Extra}
+        end,
+    beamtalk_start_waiters:while_waited_for(Waiting, fun() ->
+        apply(M, F, StaticArgs ++ RealExtra)
+    end);
 checked_dynamic_start_n(
     #{tid := Tid, max := Max, monitor := MonPid, m := M, f := F, args := StaticArgs}, Extra
 ) ->
-    {Manual, RealExtra} =
+    {Manual, Waiting, RealExtra} =
         case Extra of
             [{?MAX_CHILDREN_TOKEN, _Ref} = Token | Rest] ->
                 case ets:take(Tid, {manual, Token}) of
+                    [{_, Callers}] ->
+                        {true, Callers, Rest};
                     [_] ->
-                        {true, Rest};
+                        {true, [], Rest};
                     [] ->
                         %% A consumed token: an OTP restart replay of a
                         %% manual start. Strip the token so the child
                         %% restarts with its original args.
-                        {false, Rest}
+                        {false, [], Rest}
                 end;
             _ ->
                 %% Genuinely untokened (a remote caller, which
                 %% `with_child_capacity/5` never tokens, or a direct
                 %% `supervisor:start_child/2`): admit like a restart.
-                {false, Extra}
+                {false, [], Extra}
         end,
     Admitted =
         case Manual of
@@ -103,8 +124,12 @@ checked_dynamic_start_n(
                 end
         end,
     case Admitted of
-        true -> run_capped_start(Tid, MonPid, M, F, StaticArgs ++ RealExtra);
-        false -> {error, {?MAX_CHILDREN_REFUSED, Max}}
+        true ->
+            beamtalk_start_waiters:while_waited_for(Waiting, fun() ->
+                run_capped_start(Tid, MonPid, M, F, StaticArgs ++ RealExtra)
+            end);
+        false ->
+            {error, {?MAX_CHILDREN_REFUSED, Max}}
     end.
 
 -doc """
@@ -194,7 +219,7 @@ when
 with_child_capacity(SupClass, Selector, SupPid, MaxChildren, ExtraArgs, StartFun) ->
     case MaxChildren of
         infinity ->
-            StartFun(ExtraArgs);
+            StartFun(start_token(SupPid) ++ ExtraArgs);
         Max ->
             case child_capacity_state(SupPid) of
                 {ok, {Tid, _MonPid}} ->
@@ -204,7 +229,9 @@ with_child_capacity(SupClass, Selector, SupPid, MaxChildren, ExtraArgs, StartFun
                     %% `with_live_supervisor/3` reports `stale_handle`.
                     _ =
                         try
-                            ets:insert(Tid, {{manual, Token}})
+                            ets:insert(
+                                Tid, {{manual, Token}, beamtalk_actor_send:waiting_chain()}
+                            )
                         catch
                             _:_ -> ok
                         end,
@@ -219,6 +246,19 @@ with_child_capacity(SupClass, Selector, SupPid, MaxChildren, ExtraArgs, StartFun
                         SupClass, Selector, SupPid, Max, ExtraArgs, StartFun
                     )
             end
+    end.
+
+%% The start token for an uncapped pool that takes one. A pool on another node gets none:
+%% an `atomics` array works on its own node only.
+-spec start_token(pid()) -> [tuple()].
+start_token(SupPid) when node(SupPid) =/= node() ->
+    [];
+start_token(SupPid) ->
+    case beamtalk_process_dictionary:read(SupPid, ?START_TOKEN_KEY) of
+        {ok, true} ->
+            [{?START_TOKEN, atomics:new(1, []), beamtalk_actor_send:waiting_chain()}];
+        _ ->
+            []
     end.
 
 -doc """
@@ -305,7 +345,7 @@ caller, so it dies with the pool, and the monitor exits with it.
 
 Returns `none` for an uncapped pool, else `{Tid, MonPid}` for
 `?MAX_CHILDREN_STATE_KEY`. The table holds `{count, N}` plus transient
-`{{manual, Token}}` rows (one per in-flight manual start, consumed by the
+`{{manual, Token}, Waiting}` rows (one per in-flight manual start, consumed by the
 wrapper) and `{{child, Pid}}` rows (one per live child, taken exactly once
 when its slot is released). A token left behind by a caller that died
 mid-start is inert: references are never re-minted, and the table dies with
@@ -369,6 +409,17 @@ stop_child_capacity_monitor(MonPid) when is_pid(MonPid) ->
     ok;
 stop_child_capacity_monitor(_) ->
     ok.
+
+-doc """
+Rewrite an uncapped pool's child template, so that a start can say who waits for it
+(BT-7442). Must run in the pool, from `dynamic_init/3`: it also notes there that the
+template takes a token.
+""".
+-spec wrap_uncapped_child_spec(map()) -> map().
+wrap_uncapped_child_spec(#{start := {M, F, A}} = Spec) ->
+    _ = put(?START_TOKEN_KEY, true),
+    Params = #{max => infinity, m => M, f => F, args => A},
+    Spec#{start => {beamtalk_supervisor, checked_dynamic_start, [Params]}}.
 
 -doc """
 Rewrite a capped pool's `simple_one_for_one` child template so starts go

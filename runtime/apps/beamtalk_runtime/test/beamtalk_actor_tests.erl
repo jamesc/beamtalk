@@ -4306,8 +4306,10 @@ actor_wire_delegates_exported_test() ->
         {pid_class_name, 1},
         {remote_spawn_target, 2},
         {remote_spawn_target, 3},
+        {remote_spawn_target, 4},
         {remote_spawn_with_target, 3},
         {remote_spawn_with_target, 4},
+        {remote_spawn_with_target, 5},
         {remote_named_target, 2},
         {'allRegistered', 1},
         {unregister, 1}

@@ -136,6 +136,36 @@ TestCase subclass: ActorStopWithTest
     self assert: server isAlive
     server stop
 
+  // BT-7442: more than an Erlang timer can take. The message names the limit.
+  testStopWithTimeoutRejectsATimeoutAboveTheLimit =>
+    server := StopWithServer spawn
+    error := [server stopWith: #normal timeout: 4294967296] on: Error do: [:e | e]
+    self
+      assert: error kind
+      equals: #type_error
+    self
+      assert: error message
+      equals: "A timeout must be from 0 to 4294967295 ms, or `#infinity`. This one is 4294967296."
+    self assert: server isAlive
+    self assert: (server stopWith: #normal timeout: 4294967295) equals: #ok
+
+  // It was an `actor_dead`, although the actor lived.
+  testSendRejectsATimeoutAboveTheLimit =>
+    counter := Counter spawn
+    error := [counter perform: #getValue withArguments: #() timeout: 4294967296]
+      on: Error
+      do: [:e | e]
+    self
+      assert: error kind
+      equals: #type_error
+    self
+      assert: error message
+      equals: "A timeout must be from 0 to 4294967295 ms, or `#infinity`. This one is 4294967296."
+    self
+      assert: (counter perform: #getValue withArguments: #() timeout: 4294967295)
+      equals: 0
+    counter stop
+
   // === #transient supervision: clean vs crash reasons ===
   testTransientChildNotRestartedForShutdownTuple =>
     sup := (StopWithTransientSup supervise) unwrap

@@ -12,6 +12,9 @@ Actor subclass: InitCallBackActor
   state: log = nil
   state: outcome = nil
 
+  // Under a supervisor (BT-7442), so that a test can have it started again.
+  class supervisionPolicy -> RestartStrategy => #permanent
+
   initialize =>
     self.how == #direct ifTrue: [self.outcome := self.parent ping]
     self.how == #relay ifTrue: [self.outcome := InitCallRelay spawn relayPingTo: self.parent]

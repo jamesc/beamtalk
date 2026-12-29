@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: a pool of supervisors. See stdlib/test/actor_start_cycle_test.bt.
+
+DynamicSupervisor(InitCallBackSup) subclass: InitCallBackSupPool
+
+  childClass => InitCallBackSup
