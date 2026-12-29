@@ -2110,6 +2110,167 @@ fn late_lookahead_unaffected_by_comment_before_keyword() {
     );
 }
 
+// ========================================================================
+// `internal` fields (ADR 0071, BT-7391)
+// ========================================================================
+
+#[test]
+fn parse_internal_field_and_state_with_late_in_either_order() {
+    use crate::ast::SlotKind::{Eager, Late};
+    let module = parse_ok(
+        "Actor subclass: Machine
+  state: speed = 0
+  /// The gears.
+  internal state: gears = 1
+  internal late state: engine :: Engine
+  late internal state: pump :: Pump
+  turn: x => x
+  internal field: afterAMethod :: List(Integer) = #()
+  stop: x => x",
+    );
+    let class = &module.classes[0];
+    let slots: Vec<_> = class
+        .state
+        .iter()
+        .map(|s| (s.name.name.as_str(), s.is_internal, s.slot_kind))
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            ("speed", false, Eager),
+            ("gears", true, Eager),
+            ("engine", true, Late),
+            ("pump", true, Late),
+            ("afterAMethod", true, Eager),
+        ]
+    );
+    assert_eq!(class.state[1].doc_comment.as_deref(), Some("The gears."));
+    // The method before the last field ends where the field starts, and the
+    // keyword method after it isn't read as part of a header `field:stop:`.
+    let methods: Vec<_> = class.methods.iter().map(|m| m.selector.name()).collect();
+    assert_eq!(methods, ["turn:", "stop:"]);
+}
+
+#[test]
+fn internal_before_a_method_named_like_a_declaration_is_the_method_modifier() {
+    let module = parse_ok(
+        "Object subclass: Foo
+  internal field: x => x
+  internal state: x :: Integer other: y -> Integer => x
+  internal => 1
+  bar => 2",
+    );
+    let class = &module.classes[0];
+    assert!(class.state.is_empty());
+    let methods: Vec<_> = class
+        .methods
+        .iter()
+        .map(|m| (m.selector.name().to_string(), m.is_internal))
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            ("field:".to_string(), true),
+            ("state:other:".to_string(), true),
+            ("internal".to_string(), false),
+            ("bar".to_string(), false),
+        ]
+    );
+}
+
+#[test]
+fn internal_and_late_stay_variables_in_a_method_body() {
+    // The declaration needs a line of its own at the column of the members.
+    for word in ["internal", "late"] {
+        let source = format!(
+            "Object subclass: Foo
+  a: {word} =>
+    q := 5
+    {word} state: q
+  b: {word} => {word} field: 3
+  c => 1"
+        );
+        let module = parse_ok(&source);
+        let class = &module.classes[0];
+        assert!(class.state.is_empty(), "{source}");
+        let bodies: Vec<_> = class.methods.iter().map(|m| m.body.len()).collect();
+        assert_eq!(bodies, [2, 1, 1], "{source}");
+
+        let source = format!(
+            "Foo >> a: {word} => {word} state: 3
+Foo >> b: {word} =>
+  q := 5
+  {word} field: q"
+        );
+        let module = parse_ok(&source);
+        assert!(module.expressions.is_empty(), "{source}");
+        let bodies: Vec<_> = module
+            .method_definitions
+            .iter()
+            .map(|m| m.method.body.len())
+            .collect();
+        assert_eq!(bodies, [1, 2], "{source}");
+
+        let source = format!(
+            "Protocol define: Bar
+  a: {word} =>
+    {word} state: 3
+  b: {word} => {word} field: 3"
+        );
+        let module = parse_ok(&source);
+        let bodies: Vec<_> = module.protocols[0]
+            .provided_methods
+            .iter()
+            .map(|m| m.body.len())
+            .collect();
+        assert_eq!(bodies, [1, 1], "{source}");
+    }
+}
+
+#[test]
+fn what_follows_an_internal_declaration_line() {
+    // An indented second part belongs to the header, a line at the column of the
+    // members starts the next one, also a binary method.
+    let module = parse_ok(
+        "Object subclass: Foo
+  internal state: a
+    from: b => a + b",
+    );
+    let class = &module.classes[0];
+    assert!(class.state.is_empty());
+    assert_eq!(class.methods[0].selector.name(), "state:from:");
+
+    let module = parse_ok(
+        "Actor subclass: Foo
+  internal state: g :: Integer | Nil
+  -> other => self.g",
+    );
+    let class = &module.classes[0];
+    assert_eq!(class.state.len(), 1);
+    assert_eq!(class.methods[0].selector.name(), "->");
+}
+
+#[test]
+fn a_slot_modifier_twice_is_an_error() {
+    let errors = parse_err("Object subclass: Foo\n  internal internal field: x = 1\n");
+    assert!(!errors.is_empty());
+}
+
+#[test]
+fn internal_class_state_gets_the_adr_0153_error() {
+    let errors = parse_err("Actor subclass: Foo\n  internal classState: x = 1\n\n  bar => 1");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.starts_with("`classState:` was removed"));
+}
+
+#[test]
+fn an_internal_field_in_a_protocol_gets_the_stateless_error() {
+    let errors =
+        parse_err("Protocol define: P\n  internal field: x :: Integer\n  size -> Integer\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.starts_with("protocols are stateless"));
+}
+
 #[test]
 fn legacy_colon_state_annotation_produces_error_and_parses_type() {
     // Legacy `state: name : String` (single colon) must NOT be silently dropped.

@@ -14,7 +14,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::ops::ControlFlow;
 
 use super::ClassHierarchy;
-use super::class_info::{ClassInfo, DirectConstructors, InitializeAssignsSummary, MethodInfo};
+use super::class_info::{
+    AutoConstructors, ClassInfo, DirectConstructors, InitializeAssignsSummary, MethodInfo,
+};
 use super::declared_type::DeclaredType;
 
 impl ClassHierarchy {
@@ -547,15 +549,17 @@ impl ClassHierarchy {
         // We don't have the AST, so we build synthetic slot info from ClassInfo.
         for class_name in &classes_to_fix {
             // Extract state and existing selectors without holding a mutable borrow.
-            let slot_data: Option<Vec<(EcoString, Option<DeclaredType>)>> = self
+            let slot_data: Option<Vec<StoredSlot>> = self
                 .classes
                 .get_unrecorded(class_name.as_str())
                 .map(|info| {
                     info.state
                         .iter()
-                        .map(|s| {
-                            let ty = info.state_types.get(s).cloned();
-                            (s.clone(), ty)
+                        .map(|s| StoredSlot {
+                            name: s.clone(),
+                            ty: info.state_types.get(s).cloned(),
+                            is_internal: info.internal_state.contains(s),
+                            has_default: info.state_has_default.get(s).copied().unwrap_or(false),
                         })
                         .collect()
                 });
@@ -592,9 +596,9 @@ impl ClassHierarchy {
                 // carries (e.g. a generated stdlib builtin's, decided from its
                 // AST); otherwise leave `None` (fail closed).
                 if info.auto_ctors.is_none()
-                    && let KeywordDecision::Known(keyword_constructor) = keyword_decision
+                    && let KeywordDecision::Known(constructors) = keyword_decision
                 {
-                    info.record_constructor_anchor(keyword_constructor);
+                    info.record_constructor_anchor(constructors);
                 }
             }
         }
@@ -849,59 +853,88 @@ impl ClassHierarchy {
     /// caller leaves the anchor unset.
     pub(super) fn synthesize_auto_methods_from_state(
         class_name: &EcoString,
-        slots: &[(EcoString, Option<DeclaredType>)],
+        slots: &[StoredSlot],
         existing_instance_selectors: &HashSet<EcoString>,
         existing_class_selectors: &HashSet<EcoString>,
         instance_methods: &mut Vec<MethodInfo>,
         class_methods: &mut Vec<MethodInfo>,
     ) -> KeywordDecision {
-        for (slot_name, slot_type) in slots {
+        for StoredSlot {
+            name: slot_name,
+            ty: slot_type,
+            is_internal,
+            ..
+        } in slots
+        {
             // Auto-getter
             if !existing_instance_selectors.contains(slot_name) {
-                instance_methods.push(MethodInfo::synthesized(
+                let getter = MethodInfo::synthesized(
                     slot_name.clone(),
                     class_name.clone(),
                     slot_type.clone(),
                     vec![],
                     Some(EcoString::from("*(compiler-generated)*")),
-                ));
+                );
+                instance_methods.push(getter.with_internal(*is_internal));
             }
 
             // Auto with*: setter
             let with_sel =
                 EcoString::from(crate::synthetic_selectors::with_star_selector(slot_name));
             if !existing_instance_selectors.contains(&with_sel) {
-                instance_methods.push(MethodInfo::synthesized(
+                let copier = MethodInfo::synthesized(
                     with_sel,
                     class_name.clone(),
                     Some(crate::synthetic_selectors::synthesized_copy_return_type()),
                     vec![slot_type.clone()],
                     Some(EcoString::from("*(compiler-generated)*")),
-                ));
+                );
+                instance_methods.push(copier.with_internal(*is_internal));
             }
+        }
+
+        let mut push_constructor = |selector: EcoString, slots: &[&StoredSlot]| {
+            let constructor = MethodInfo::synthesized(
+                selector,
+                class_name.clone(),
+                Some(crate::synthetic_selectors::synthesized_constructor_return_type()),
+                slots.iter().map(|slot| slot.ty.clone()).collect(),
+                Some(EcoString::from("*(compiler-generated)*")),
+            );
+            class_methods
+                .push(constructor.with_internal(slots.iter().any(|slot| slot.is_internal)));
+        };
+
+        // The constructor over the public slots of a class with internal ones.
+        let constructor_slots: Vec<_> = slots.iter().map(StoredSlot::constructor_slot).collect();
+        let public_constructor =
+            crate::synthetic_selectors::synthesized_public_constructor(&constructor_slots, |sel| {
+                existing_class_selectors.contains(sel)
+            })
+            .map(EcoString::from);
+        if let Some(selector) = &public_constructor {
+            let public: Vec<_> = slots.iter().filter(|slot| !slot.is_internal).collect();
+            push_constructor(selector.clone(), &public);
         }
 
         // Keyword constructor (class method). Without the AST, a selector
         // already on the class side is either a user collision or an earlier
         // synthesis: the keyword decision is not derivable, so no anchor.
         if slots.is_empty() {
-            return KeywordDecision::Known(None);
+            return KeywordDecision::Known(AutoConstructors::default());
         }
         let Some(kw_sel) = crate::synthetic_selectors::synthesized_keyword_constructor(
-            slots.iter().map(|(name, _)| name.as_str()),
+            slots.iter().map(|slot| slot.name.as_str()),
             |sel| existing_class_selectors.contains(sel),
         ) else {
             return KeywordDecision::Ambiguous;
         };
         let kw_sel = EcoString::from(kw_sel);
-        class_methods.push(MethodInfo::synthesized(
-            kw_sel.clone(),
-            class_name.clone(),
-            Some(crate::synthetic_selectors::synthesized_constructor_return_type()),
-            slots.iter().map(|(_, ty)| ty.clone()).collect(),
-            Some(EcoString::from("*(compiler-generated)*")),
-        ));
-        KeywordDecision::Known(Some(kw_sel))
+        push_constructor(kw_sel.clone(), &slots.iter().collect::<Vec<_>>());
+        KeywordDecision::Known(AutoConstructors {
+            keyword_constructor: Some(kw_sel),
+            public_constructor,
+        })
     }
 
     /// Returns true if `class_name` is a numeric type (Integer, Float, Number,
@@ -937,6 +970,33 @@ impl ClassHierarchy {
             }
         }
         state
+    }
+
+    /// The class whose declaration of the field `field_name` holds for
+    /// `class_name`: the nearest one, as for [`Self::all_state`].
+    #[must_use]
+    pub fn field_owner(&self, class_name: &str, field_name: &str) -> Option<&ClassInfo> {
+        self.ancestors(class_name)
+            .find(|info| info.state.iter().any(|s| s == field_name))
+    }
+
+    /// The class and the package that declare the field `field_name` of
+    /// `class_name` as `internal` (ADR 0071), when `package` is another one
+    /// and so may not name the field.
+    ///
+    /// `None` when the declaring class has no known package: a class of the
+    /// REPL, where nothing is enforced.
+    #[must_use]
+    pub fn field_internal_elsewhere(
+        &self,
+        class_name: &str,
+        field_name: &str,
+        package: &str,
+    ) -> Option<(&EcoString, &EcoString)> {
+        let owner = self.field_owner(class_name, field_name)?;
+        let owner_package = owner.package.as_ref()?;
+        (owner.internal_state.contains(field_name) && owner_package != package)
+            .then_some((&owner.name, owner_package))
     }
 
     /// Shared superclass-chain walk behind [`Self::state_field_type`] and
@@ -1107,7 +1167,7 @@ impl ClassHierarchy {
         class: &ClassDefinition,
         instance_methods: &mut Vec<MethodInfo>,
         class_methods: &mut Vec<MethodInfo>,
-    ) -> Option<EcoString> {
+    ) -> AutoConstructors {
         let user_instance_selectors: HashSet<EcoString> = instance_methods
             .iter()
             .map(|m| m.selector.clone())
@@ -1129,13 +1189,40 @@ impl ClassHierarchy {
                 m.param_types,
                 Some(m.doc.into()),
             )
+            .with_internal(m.is_internal)
         };
 
         instance_methods.extend(synthesized.instance.into_iter().map(to_info));
-        let ctor = synthesized.constructor?;
-        let kw_sel = EcoString::from(ctor.selector.as_str());
-        class_methods.push(to_info(ctor));
-        Some(kw_sel)
+        let mut add_constructor = |ctor: Option<crate::synthetic_selectors::SynthesizedMethod>| {
+            let info = to_info(ctor?);
+            let selector = info.selector.clone();
+            class_methods.push(info);
+            Some(selector)
+        };
+        let public_constructor = add_constructor(synthesized.public_constructor);
+        AutoConstructors {
+            keyword_constructor: add_constructor(synthesized.constructor),
+            public_constructor,
+        }
+    }
+}
+
+/// A slot of a [`ClassInfo`], for the synthesis that has no AST
+/// ([`ClassHierarchy::synthesize_auto_methods_from_state`]).
+pub(super) struct StoredSlot {
+    pub(super) name: EcoString,
+    pub(super) ty: Option<DeclaredType>,
+    pub(super) is_internal: bool,
+    pub(super) has_default: bool,
+}
+
+impl StoredSlot {
+    fn constructor_slot(&self) -> crate::synthetic_selectors::ConstructorSlot<'_> {
+        crate::synthetic_selectors::ConstructorSlot {
+            name: &self.name,
+            is_internal: self.is_internal,
+            has_default: self.has_default,
+        }
     }
 }
 
@@ -1249,9 +1336,9 @@ impl<'a> Iterator for AncestorsOrObject<'a> {
 /// [`ClassHierarchy::synthesize_auto_methods_from_state`] can derive it from
 /// stored state (BT-4132).
 pub(super) enum KeywordDecision {
-    /// The decision is known: the synthesized selector, or `None` when the
-    /// class has no keyword constructor.
-    Known(Option<EcoString>),
+    /// The decision is known: the synthesized selectors, which are `None` when
+    /// the class has no such constructor.
+    Known(AutoConstructors),
     /// The class side already holds the selector (a user method or an
     /// earlier synthesis): not derivable, so no anchor.
     Ambiguous,

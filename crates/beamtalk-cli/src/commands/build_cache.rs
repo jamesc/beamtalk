@@ -74,7 +74,8 @@ pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 /// v14: `ClassInfo` gained `resource_methods` (BT-7199).
 /// v15: `ClassInfo` lost `in_caller_constructors` and the cache its
 /// `constructor_rule` (BT-7201): every constructor runs in the caller.
-const CACHE_VERSION: u32 = 15;
+/// v16: `ClassInfo` gained `internal_state` (BT-7391).
+const CACHE_VERSION: u32 = 16;
 
 /// On-disk representation of the Pass 1 metadata cache.
 ///
