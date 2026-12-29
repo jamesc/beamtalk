@@ -36,7 +36,10 @@ use crate::client::ReplClient;
 mod lint;
 mod outputs;
 mod params;
+mod starting;
 mod tools;
+
+pub use starting::StartingMcp;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -431,9 +434,14 @@ impl ServerHandler for BeamtalkMcp {
         crate::client::in_tool_call(Self::tool_router().call(call)).await
     }
 
-    /// Return server metadata and capabilities advertised to MCP clients.
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        server_config()
+    }
+}
+
+/// The server metadata and capabilities advertised to MCP clients.
+fn server_config() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
                 "beamtalk-mcp",
                 beamtalk_repl_protocol::handshake::build_id(),
@@ -463,5 +471,4 @@ impl ServerHandler for BeamtalkMcp {
                  'describe', 'flush', 'remove_class' and 'rename_class' name the attached \
                  workspace in their output.",
             )
-    }
 }
