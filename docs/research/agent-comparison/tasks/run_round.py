@@ -86,8 +86,8 @@ def mcp_alive(lang, folder, port):
 INSIDE = r"""set -e
 mkdir -p /mnt/me; mount --bind "$RUN" /mnt/me; mount -t tmpfs none /opt/trial/runs; mkdir -p "$RUN"; mount --bind /mnt/me "$RUN"; umount /mnt/me
 for d in /home/user /tmp /root/.claude/projects /opt/trial/results /opt/trial/src; do mount -t tmpfs none $d; done
-W=/root/.beamtalk/workspaces; id=$(cd "$1" && beamtalk workspace status 2>/dev/null | sed -n 's/^Workspace: *//p'); mkdir -p /mnt/ws $W; [ ! -d "$W/$id" ] || mount --bind "$W/${id:-none}" /mnt/ws
-mount -t tmpfs none $W; [ -z "$id" ] || { mkdir -p "$W/$id"; mount --bind /mnt/ws "$W/$id"; }
+W=/root/.beamtalk/workspaces; id=$(cd "$1" && beamtalk workspace status 2>/dev/null | sed -n 's/^Workspace: *//p'); mkdir -p /mnt/ws $W; [ -d "$W/$id" ] || id=
+[ -z "$id" ] || mount --bind "$W/$id" /mnt/ws; mount -t tmpfs none $W; [ -z "$id" ] || { mkdir -p "$W/$id"; mount --bind /mnt/ws "$W/$id"; }
 for d in docs ops; do mount --bind /opt/trial/$d /opt/trial/$d; mount -o remount,ro,bind /opt/trial/$d; done
 cp /etc/hosts /tmp/.hosts; echo "127.0.0.1 github.com api.github.com" >> /tmp/.hosts; mount --bind /tmp/.hosts /etc/hosts; mount --bind /bin/false /usr/local/bin/gh
 export NO_PROXY="$NO_PROXY,localhost,127.0.0.1,github.com,api.github.com"; export no_proxy="$NO_PROXY"
@@ -156,8 +156,9 @@ def read(name):
                     if re.search(pat, s): hits.append(s[:160])
         if d.get("type") == "result": r.update(usd=d.get("total_cost_usd"), turns=d.get("num_turns"), end=d.get("subtype"), out=d["usage"]["output_tokens"], cached=d["usage"].get("cache_read_input_tokens"))
     if "usd" not in r and msgs: r.update(usd=round(sum(map(price, msgs.values())), 2), turns=len(msgs), end="cut off")
-    c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL|INVALID).*", c, re.M) or ["none"])[0][:14]
+    c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL|INVALID).*", c, re.M) or ["none"])[0][:15]
     if arm == "live" and (not r.get("live_ok") or r.get("servers") != ["connected"]): r["check"] = "INVALID"      # a run without its live tool isn't a loss
+    if "usd" not in r and "seconds" in r: r["check"] = "INVALID"          # the agent never began
     r.update(tools=tools, hits=hits); return r
 def line(name):
     r = read(name); live = sum(n for t, n in r["tools"].items() if t.startswith("mcp__"))
