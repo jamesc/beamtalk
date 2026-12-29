@@ -258,7 +258,7 @@ The new screens live in `editors/liveview` at their own address (`/next`), with 
 - **The redirect is a temporary one (302).** Browsers keep a permanent one, and tomorrow an IDE of an older version may answer at the same `localhost:4000`, with the old screens at `/`.
 - What `/next` still lacks and people need is added next. It is for browsing, trying and reviewing, with an agent for the edits, so it does not get every editing feature of the old screens.
 
-**Step 2, later: the deletion,** a decision of its own. The old screens, their tests and their styles are deleted when:
+**Step 2: the deletion.** *Amended on 2026-12-29: the owner decided it (BT-7459), with the dropped rows of the tables below. `/classic` leads to `/next`.* The first version of this decision wanted, before the old screens, their tests and their styles are deleted, that:
 
 1. Every operation in the facade's `@ops` list is reachable from the new screens, or is listed as dropped with a reason.
 2. An Observer can use them, and sees nothing they cannot do.
@@ -321,7 +321,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | Theme, accent, density, fonts, dragged and hidden panels | Light and dark follow the system, and the panel beside the page folds. **Dropped:** the rest |
 | Replies with an unexpected shape, crafted events, lost messages | Yes, for the new screens' own events |
 
-What still speaks against the deletion: condition 6 is the owner's to say, there is no push yet (condition 4), and the dropped rows above are a proposal until people have worked without them for a while.
+There is no push yet (condition 4); the old screens had none either.
 
 ### What the trial answered
 
@@ -465,13 +465,13 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | **3c. More than the first version** | Conversations kept, limits, what the person is looking at goes along with a turn, the desktop app's question before a window closes during a turn, Codex. | LiveView, desktop | LiveView suite | L |
 | **3b. Review** | A large change sorted by thought needed. | LiveView | LiveView suite | M |
 | **4. Remote** | Agent sign-in from the browser, the list of systems, and push once decided. | LiveView, desktop, workspace | LiveView, desktop | M |
-| **5. Switch** | `/` leads to `/next`, the old screens are at `/classic` (BT-7339). Later, after the checklist in Decision 8, they are deleted. | LiveView | Whole suite | M |
+| **5. Switch** | `/` leads to `/next`, and so does `/classic` (BT-7339, BT-7459). The old screens are deleted. | LiveView | Whole suite | M |
 
 **Where it stands** (2026-12-28): Phase 0 is done for Claude Code, and 1, 2a, 2b and 3a are built (BT-7274 was the last part of 2a, BT-7277 is 3a). Of the gate in Decision 2, whole sessions in a built release on Linux and on macOS and the reload in the workspace are done ([evidence](0169-agent-trial-evidence.md) §12), and a whole session in the desktop app is done on Linux with a stand-in for Claude Code (§13 there), not yet on a Mac. Of 3c, the desktop app's question before a window closes is built (BT-7338). Of 2c, the turn on an entry and its undo are built (BT-7372, Amendment 5); the token and what depends on it are not. The others have not begun. **Phase 3a now comes before 2c**, since the questions go through Claude Code and need no token; it needs the parts of 2a named in Decision 3 and nothing of 2c. 2c is needed before anyone but the owner of the machine gets an agent, so also before the agent parts of 4. Phase 3b needs 2b but not 3a.
 
 ## Migration Path
 
-- **People using the IDE:** since the switch the IDE opens with the new screens, and every address under `/next` stays as it was. A bookmark of `/` leads to them too; the old screens are at `/classic`. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
+- **People using the IDE:** since the switch the IDE opens with the new screens, and every address under `/next` stays as it was. A bookmark of `/` or `/classic` leads to them too. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
 - **Protocol clients:** a grant of `execute` keeps its meaning. A client that reads access classes from the operation table must accept `change` and `save`; the protocol documentation and its generated table change in the same commit.
 - **ChangeLogs on disk:** entries without a turn or person stay valid and show as "unknown".
 
