@@ -53,7 +53,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "the cockpit root declares the workspace-wide shortcut bindings", %{conn: conn} do
-    {:ok, _view, html} = live(owner_conn(conn), "/classic")
+    {:ok, _view, html} = live(owner_conn(conn), "/old-screens")
 
     # The root element carries the window-scoped KeyboardShortcuts hook with
     # Esc/⌘W → tab_close_active and ⌘/ → toggle_doc. The JSON rides the DOM
@@ -69,7 +69,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "tab_close_active closes the focused editor tab", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
     html = render_click(view, "browser_open_definition", %{"class" => "Counter"})
     assert html =~ "Counter ▸ def"
@@ -79,7 +79,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "tab_close_active closes only the focused tab, refocusing its neighbour", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
     render_click(view, "browser_open_definition", %{"class" => "Counter"})
     html = render_click(view, "browser_open_definition", %{"class" => "Ledger"})
@@ -93,7 +93,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "tab_close_active is a no-op while the New Class modal is open", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
     html = render_click(view, "browser_open_definition", %{"class" => "Counter"})
     assert html =~ "Counter ▸ def"
@@ -112,7 +112,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "tab_close_active is a no-op while the settings dropdown is open", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
     html = render_click(view, "browser_open_definition", %{"class" => "Counter"})
     assert html =~ "Counter ▸ def"
@@ -127,7 +127,7 @@ defmodule BtAttachWeb.WorkspaceKeyboardShortcutsTest do
   end
 
   test "tab_close_active with no open tab is a no-op", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
     html = render_click(view, "tab_close_active", %{})
     assert html =~ ~s(id="workspace-shortcuts")

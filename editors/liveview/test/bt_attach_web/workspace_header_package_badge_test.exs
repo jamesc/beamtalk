@@ -62,7 +62,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
 
   describe "class-definition tab package badge (BT-2642)" do
     test "a project class shows the bare project package name", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # BT-3315: await the mount-time class-tree load before selecting a row —
       # otherwise this races start_async(:mount_load, …) under scheduler load.
@@ -80,7 +80,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
     end
 
     test "a dependency class shows a DEP · <pkg> badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # BT-2661: the tree defaults to the Project filter, so switch to Deps to make
@@ -97,7 +97,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
     end
 
     test "a stdlib class shows a STDLIB badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # BT-2661: default is Project — switch to Stdlib to open the stdlib row.
@@ -115,7 +115,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
 
   describe "method tab package badge (BT-2642)" do
     test "a project method tab shows the project package name", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -135,7 +135,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
     end
 
     test "a dependency method tab shows DEP · <pkg>", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # BT-2661: default is Project — switch to Deps to open the dependency row.
@@ -157,7 +157,7 @@ defmodule BtAttachWeb.WorkspaceHeaderPackageBadgeTest do
 
   describe "class tree unaffected (BT-2642)" do
     test "a project class still shows no badge in the class tree", %{conn: conn} do
-      {:ok, _view, html} = live(owner_conn(conn), "/classic")
+      {:ok, _view, html} = live(owner_conn(conn), "/old-screens")
 
       tree_tag =
         html

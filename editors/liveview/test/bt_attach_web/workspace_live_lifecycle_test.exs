@@ -158,7 +158,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a `workspace_token` connect param registers a resumable session", %{conn: conn} do
       token = unique_token()
 
-      {:ok, _view, html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, _view, html} = conn |> connect_with(token) |> live("/old-screens")
 
       assert html =~ "Beamtalk Workspace"
       assert [%{session_id: session_id, pid: pid}] = sessions()
@@ -171,8 +171,8 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a connect param that is not a `workspace_token` binary disables resume", %{conn: conn} do
       params = %{"workspace_token" => 42}
 
-      {:ok, _first, _html} = conn |> put_connect_params(params) |> live("/classic")
-      {:ok, _second, _html} = build_conn() |> put_connect_params(params) |> live("/classic")
+      {:ok, _first, _html} = conn |> put_connect_params(params) |> live("/old-screens")
+      {:ok, _second, _html} = build_conn() |> put_connect_params(params) |> live("/old-screens")
 
       # A non-binary token collapses to nil rather than crashing the mount, and
       # a nil token registers nothing — so each connect gets its own,
@@ -187,10 +187,10 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       put_workspace_node(to_string(node()))
       token = unique_token()
 
-      {:ok, _first, _html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, _first, _html} = conn |> connect_with(token) |> live("/old-screens")
       assert [%{session_id: session_id}] = sessions()
 
-      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/classic")
+      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/old-screens")
 
       assert html =~ "Beamtalk Workspace"
       # Resumed: the reconnect re-bound the SAME session rather than starting a
@@ -205,10 +205,10 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       put_workspace_node("beamtalk_workspace_gone@localhost")
       token = unique_token()
 
-      {:ok, _first, _html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, _first, _html} = conn |> connect_with(token) |> live("/old-screens")
       assert [%{session_id: first_id}] = sessions()
 
-      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/classic")
+      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/old-screens")
 
       assert html =~ "Beamtalk Workspace"
       assert [%{session_id: ^first_id}, %{session_id: second_id}] = sessions()
@@ -227,10 +227,10 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :workspace_client) end)
       token = unique_token()
 
-      {:ok, _first, _html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, _first, _html} = conn |> connect_with(token) |> live("/old-screens")
       assert [%{session_id: first_id}] = sessions()
 
-      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/classic")
+      {:ok, _second, html} = build_conn() |> connect_with(token) |> live("/old-screens")
 
       assert html =~ "Beamtalk Workspace"
       assert [%{session_id: ^first_id}, %{session_id: second_id}] = sessions()
@@ -243,7 +243,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       # classes and reload_check subscriptions to the bus's monitor (up to
       # `net_ticktime` of pushes to a dead pid). It now asks the subscription
       # facade to drop the pid from every stream, so a later stream is covered too.
-      {:ok, view, _} = live(conn, "/classic")
+      {:ok, view, _} = live(conn, "/old-screens")
       pid = view.pid
 
       Process.flag(:trap_exit, true)
@@ -257,7 +257,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "closing a tokened tab stashes its desk and defers teardown", %{conn: conn} do
       token = unique_token()
 
-      {:ok, view, _html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, view, _html} = conn |> connect_with(token) |> live("/old-screens")
       assert [%{session_id: session_id, pid: session_pid}] = sessions()
 
       # A LiveView `terminate/2` fires on a real tab close AND a transient
@@ -279,7 +279,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a workspace that will not accept a connection renders the attach error", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, UnreachableClient)
 
-      {:ok, _view, html} = live(conn, "/classic")
+      {:ok, _view, html} = live(conn, "/old-screens")
 
       assert html =~ "Not attached."
       assert html =~ "attach failed:"
@@ -293,7 +293,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a workspace that cannot start a session renders the session-start error", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, NoSessionClient)
 
-      {:ok, _view, html} = live(conn, "/classic")
+      {:ok, _view, html} = live(conn, "/old-screens")
 
       assert html =~ "Not attached."
       assert html =~ "session start failed:"
@@ -306,7 +306,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a structured session-start error shows its message and hint (BT-5728)", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, StructuredNoSessionClient)
 
-      {:ok, _view, html} = live(conn, "/classic")
+      {:ok, _view, html} = live(conn, "/old-screens")
 
       assert html =~ "session start failed: Too many sessions\nHint: Close an idle tab"
       refute html =~ "beamtalk_error"
@@ -315,7 +315,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "a failed Transcript subscribe tears the session down (untokened tab)", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, NoTranscriptClient)
 
-      {:ok, _view, html} = live(conn, "/classic")
+      {:ok, _view, html} = live(conn, "/old-screens")
 
       assert html =~ "Not attached."
       assert html =~ "subscribe failed: The workspace is not reachable"
@@ -332,7 +332,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       Application.put_env(:bt_attach, :workspace_client, NoBindingsStreamClient)
       token = unique_token()
 
-      {:ok, _view, html} = conn |> connect_with(token) |> live("/classic")
+      {:ok, _view, html} = conn |> connect_with(token) |> live("/old-screens")
 
       assert html =~ "Not attached."
       assert html =~ "subscribe failed:"
@@ -344,7 +344,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     test "the best-effort push streams and the findings snapshot degrade, not fail", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, DegradedPushClient)
 
-      {:ok, view, html} = live(conn, "/classic")
+      {:ok, view, html} = live(conn, "/old-screens")
 
       # Neither the class-lifecycle nor the reload-check subscribe is load
       # bearing, and an unreadable findings snapshot degrades to an empty panel:
@@ -359,7 +359,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
 
   describe "session metadata carries the authenticated user" do
     test "a bare binary claim is used verbatim", %{conn: conn} do
-      {:ok, _view, _html} = conn |> user_conn("alice") |> live("/classic")
+      {:ok, _view, _html} = conn |> user_conn("alice") |> live("/old-screens")
 
       assert [%{meta: meta}] = sessions()
       assert meta.user == "alice"
@@ -368,19 +368,19 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     end
 
     test "a claims map with a username uses it", %{conn: conn} do
-      {:ok, _view, _html} = conn |> user_conn(%{username: "bob"}) |> live("/classic")
+      {:ok, _view, _html} = conn |> user_conn(%{username: "bob"}) |> live("/old-screens")
 
       assert [%{meta: %{user: "bob"}}] = sessions()
     end
 
     test "a claims map with only an id stringifies it", %{conn: conn} do
-      {:ok, _view, _html} = conn |> user_conn(%{id: 42}) |> live("/classic")
+      {:ok, _view, _html} = conn |> user_conn(%{id: 42}) |> live("/old-screens")
 
       assert [%{meta: %{user: "42"}}] = sessions()
     end
 
     test "an unauthenticated mount carries no user", %{conn: conn} do
-      {:ok, _view, _html} = live(conn, "/classic")
+      {:ok, _view, _html} = live(conn, "/old-screens")
 
       assert [%{meta: meta}] = sessions()
       refute Map.has_key?(meta, :user)

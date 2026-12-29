@@ -76,7 +76,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
 
   describe "F1: non-blocking test run/load (start_async, BT-2597)" do
     test "Run all resolves off-socket and renders per-case pass/fail", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Opening the Tests tab discovers the stub catalogue — kicks off a
       # `:test_discover` `start_async` (BT-2599), so await it (BT-3322: the
@@ -97,7 +97,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "Load tests resolves off-socket and refreshes the catalogue", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Await the tab-open's own `:test_discover` catalogue read (BT-3322's
       # pattern, same as "Run all" above) before firing `load_tests`: its
@@ -123,7 +123,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # into `tests_error` and the socket survives (no per-case results shown).
       StubWorkspaceClient.set_run_tests({:error, :workspace_unreachable})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
 
       render_click(view, "run_tests")
@@ -138,7 +138,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # clause rather than crashing handle_async on an unmatched shape.
       StubWorkspaceClient.set_run_tests(:bogus)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Await the tab-open's own discovery first (BT-3328): `apply_test_result/2`
       # writes `tests_error` on this path too (not just `load_tests`'s), so an
@@ -159,7 +159,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # socket survives (symmetric with the run-error path).
       StubWorkspaceClient.set_load_tests({:error, :unauthorized})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Await the tab-open's own discovery first — see the "Load tests
       # resolves off-socket..." test above for why (BT-3328).
@@ -184,7 +184,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
          }}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
@@ -215,7 +215,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
          }}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
@@ -232,7 +232,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # clause rather than crashing handle_async on an unmatched shape.
       StubWorkspaceClient.set_load_tests(:bogus)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Await the tab-open's own discovery first — see the "Load tests
       # resolves off-socket..." test above for why (BT-3328).
@@ -264,7 +264,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       StubWorkspaceClient.set_load_tests({:error, :unauthorized})
       :ok = StubWorkspaceClient.arm_discover_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Opens the Tests tab, starting the tab-open :test_discover task — its
       # list_tests read is now blocked on the gate.
@@ -295,7 +295,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       StubWorkspaceClient.set_run_tests({:error, :unauthorized})
       :ok = StubWorkspaceClient.arm_discover_gate()
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
 
       render_click(view, "run_tests")
@@ -317,7 +317,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # one must still be able to clear the error and show fresh results.
       StubWorkspaceClient.set_load_tests({:error, :unauthorized})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       _ = render_async(view, 2_000)
 
@@ -335,7 +335,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
 
   describe "F4: non-blocking catalogue discovery (start_async, BT-2599)" do
     test "opening the Tests tab discovers off-socket and renders the catalogue", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # The first open seeds the nil sentinel ("Loading tests…") and kicks off the
       # `:test_discover` async task; the catalogue lands once it resolves.
@@ -348,7 +348,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "Refresh re-discovers off-socket without blocking the socket", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
 
@@ -362,7 +362,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "a class loaded later is listed without a refresh", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
 
@@ -374,7 +374,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "a class loaded before the tab was opened discovers nothing", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       _ = render_async(view, 2_000)
       send(view.pid, :do_source_refresh)
       _ = render_async(view, 2_000)
@@ -383,7 +383,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
 
     test "shows a discovering state, not the empty state, until discovery resolves",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Immediately after opening the tab (before render_async drains the task),
       # the pane shows the nil-sentinel "Loading tests…" — not the misleading
@@ -401,7 +401,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # shows the error, not the empty-state.
       StubWorkspaceClient.set_test_classes({:error, :workspace_unreachable})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       html = render_async(view, 2_000)
 
@@ -415,7 +415,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # clause rather than crashing handle_async on an unmatched shape.
       StubWorkspaceClient.set_test_classes(:bogus)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       html = render_async(view, 2_000)
 
@@ -428,7 +428,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       # runs — degrade to a pane error rather than taking down the socket.
       StubWorkspaceClient.set_list_tests_raise(true)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       html = render_async(view, 2_000)
 
@@ -438,7 +438,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "a clean Load tests re-discovers the freshly-loaded catalogue", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
 
@@ -467,7 +467,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
         {:ok, %{"errors" => [%{"path" => "test/foo.bt", "message" => "boom"}]}}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "tests"})
       assert render_async(view, 2_000) =~ "StubDemoTest"
 
@@ -487,7 +487,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
 
   describe "F2: source filter clears a now-hidden selection (BT-2597)" do
     test "switching to a filter that hides the selected class clears it", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # BT-3315: await the mount-time class-tree load before selecting a row —
       # otherwise this races start_async(:mount_load, …) under scheduler load.
@@ -505,7 +505,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "switching to a filter that still shows the class keeps the selection", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -521,7 +521,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
 
   describe "F3: source filter renders as a compact dropdown (BT-2603)" do
     test "renders a <select name=src> instead of a segmented control", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       # BT-2591: await the async class load — that fold is also when the BT-2661
       # initial default (Project) is applied to the filter.
       html = render_async(view, 5_000)
@@ -543,7 +543,7 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
     end
 
     test "changing the dropdown dispatches the browser_source event", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 

@@ -33,25 +33,22 @@ defmodule BtAttachWeb.RbacWebTest do
     })
   end
 
-  defp screen("/classic"), do: "Beamtalk Workspace"
-  defp screen("/next"), do: ~s(<div id="next")
-
   test "an Observer may view the IDE (HTTP render)", %{conn: conn} do
-    for path <- [~p"/classic", ~p"/next"] do
-      conn = conn |> session(["beamtalk-observers"]) |> get(path)
-      assert html_response(conn, 200) =~ screen(path)
-      assert conn.assigns.role == :observer
-    end
+    for path <- [~p"/", ~p"/classic"],
+        do:
+          assert(
+            conn |> session(["beamtalk-observers"]) |> get(path) |> redirected_to() == ~p"/next"
+          )
 
-    assert conn |> session(["beamtalk-observers"]) |> get(~p"/") |> redirected_to() == ~p"/next"
+    conn = conn |> session(["beamtalk-observers"]) |> get(~p"/next")
+    assert html_response(conn, 200) =~ ~s(<div id="next")
+    assert conn.assigns.role == :observer
   end
 
   test "an Owner may view the IDE (HTTP render)", %{conn: conn} do
-    for path <- [~p"/classic", ~p"/next"] do
-      conn = conn |> session(["beamtalk-owners"]) |> get(path)
-      assert html_response(conn, 200) =~ screen(path)
-      assert conn.assigns.role == :owner
-    end
+    conn = conn |> session(["beamtalk-owners"]) |> get(~p"/next")
+    assert html_response(conn, 200) =~ ~s(<div id="next")
+    assert conn.assigns.role == :owner
   end
 
   test "an authenticated user matching no role is refused (403), fail closed", %{conn: conn} do

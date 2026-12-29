@@ -65,7 +65,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
 
   describe "class-level modifier badges (BT-2605)" do
     test "a class-definition tab badges a sealed class", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # BT-3315: await the mount-time start_async(:mount_load, …) — otherwise this
       # races the class-tree/browser-classes load under scheduler load or --cover.
@@ -84,7 +84,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "an abstract class badges Abstract", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Shape"})
 
@@ -95,7 +95,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "a typed class badges Typed", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Vector"})
 
@@ -107,7 +107,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "a plain class shows no class-modifier badges", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -122,7 +122,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "a native: class badges Native on its definition tab", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -135,7 +135,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "a transient class-definition fetch failure keeps the prior badges", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Open the sealed Ledger definition — the Sealed badge shows.
       html = render_click(view, "browser_open_definition", %{"class" => "Ledger"})
@@ -153,7 +153,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
 
   describe "method-side + class-modifier badges (BT-2605)" do
     test "a class-side method badges Class plus the owning class's modifiers", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -176,7 +176,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
     end
 
     test "an instance-side method on a plain class shows no badges", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -198,7 +198,7 @@ defmodule BtAttachWeb.WorkspaceModifierBadgeTest do
 
   describe "badge visibility by role (BT-2605)" do
     test "an observer sees the modifier badges too", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/classic")
+      {:ok, view, _html} = live(observer_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 

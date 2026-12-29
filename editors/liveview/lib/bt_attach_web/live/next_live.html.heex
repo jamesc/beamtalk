@@ -153,7 +153,6 @@
              do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
         }
       />
-      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
     <nav :if={@view == :objects} class="list" aria-label="Objects">
@@ -210,7 +209,6 @@
         </.link>
         <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
       </div>
-      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and

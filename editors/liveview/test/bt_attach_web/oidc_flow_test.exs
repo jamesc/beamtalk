@@ -70,7 +70,6 @@ defmodule BtAttachWeb.OidcFlowTest do
   describe "OIDC disabled (default localhost story)" do
     test "the IDE is reachable without authentication", %{conn: conn} do
       # No :oidc app env → auth not enforced.
-      assert html_response(get(conn, ~p"/classic"), 200) =~ "Beamtalk Workspace"
       assert html_response(get(conn, ~p"/next"), 200) =~ ~s(<div id="next")
     end
 
@@ -135,8 +134,6 @@ defmodule BtAttachWeb.OidcFlowTest do
       assert conn.resp_cookies["_bt_attach_key"].same_site == "Strict"
 
       # The session now satisfies the gate.
-      authed = conn |> recycle() |> get(~p"/classic")
-      assert html_response(authed, 200) =~ "Beamtalk Workspace"
       assert conn |> recycle() |> get(~p"/") |> redirected_to() == ~p"/next"
       assert conn |> recycle() |> get(~p"/next") |> html_response(200) =~ ~s(<div id="next")
     end

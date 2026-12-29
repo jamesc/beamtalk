@@ -134,7 +134,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
   end
 
   defp mount_cockpit(conn) do
-    {:ok, view, _html} = live(conn, "/classic")
+    {:ok, view, _html} = live(conn, "/old-screens")
     # The mount-time reads run off-socket (BT-2591) — settle them so the panes
     # hold real data before a test drives them.
     render_async(view, 5_000)
@@ -292,7 +292,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
     test "a crashed mount load leaves the panes in their empty state", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, CrashingMountClient)
 
-      {:ok, view, _html} = live(conn, "/classic")
+      {:ok, view, _html} = live(conn, "/old-screens")
       render_async(view, 5_000)
 
       assert render(view) =~ "No classes in the image yet."
