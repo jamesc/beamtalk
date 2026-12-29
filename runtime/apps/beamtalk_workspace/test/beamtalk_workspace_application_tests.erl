@@ -36,6 +36,7 @@ application_test_() ->
             needed_package_fails,
             only_needed_packages,
             only_needed_packages_required,
+            needed_package_is_tried_again,
             message_that_is_no_text,
             required_raises,
             starts_later,
@@ -131,6 +132,14 @@ run_test(only_needed_packages, Log) ->
     no_application(optional, Log);
 run_test(only_needed_packages_required, Log) ->
     no_application(required, Log);
+run_test(needed_package_is_tried_again, Log) ->
+    shop("raise"),
+    Config = (config(optional, Log))#{app := undefined, needs := [?APP]},
+    ok = beamtalk_workspace_application:boot(Config),
+    ?assertMatch(#{state := failed, name := undefined}, status()),
+    shop("run"),
+    ?assertMatch(#{state := none}, beamtalk_workspace_application:start()),
+    ?assert(lists:keymember(?APP, 1, application:which_applications()));
 run_test(message_that_is_no_text, Log) ->
     shop("bytes"),
     boot(optional, Log),

@@ -217,7 +217,11 @@ impl Opened<'_> {
                      {before}\
                      [Call(os, putenv, [Name, os:getenv(Name)]) || Name <- [{names}]], \
                      case '{app}' of \
-                         undefined -> Say(started); \
+                         undefined -> \
+                             case Call(beamtalk_workspace_application, start, []) of \
+                                 #{{state := failed}} -> Say(failed); \
+                                 _ -> Say(started) \
+                             end; \
                          App -> \
                              case Call(beamtalk_workspace_application, start, [App]) of \
                                  {{failed, _}} -> Say(failed); \
