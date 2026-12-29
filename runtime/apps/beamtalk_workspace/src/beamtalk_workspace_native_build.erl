@@ -231,7 +231,7 @@ The directory holding generated native headers (e.g. beamtalk_classes.hrl):
 """.
 -spec native_generated_include_dir(string()) -> string().
 native_generated_include_dir(ProjectRoot) ->
-    filename:join([ProjectRoot, "_build", "dev", "native", "include"]).
+    filename:join([beamtalk_module_activation:build_dir(ProjectRoot), "dev", "native", "include"]).
 
 -doc """
 Regenerate the `beamtalk_classes.hrl` header from the live class→module index.

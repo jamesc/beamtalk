@@ -34,6 +34,7 @@ source text) are handled via the `on_activate` callback in activation options.
     activate_ebin/2,
     activate_dependencies/1,
     activate_dependencies/2,
+    build_dir/1,
     activate_module/1,
     activate_module/2,
     activate_modules/2,
@@ -126,6 +127,20 @@ activate_ebin(EbinDir, Opts) ->
     end.
 
 -doc """
+The folder of the project at `ProjectPath` that holds what a build compiled:
+`_build`, or a folder in it that `beamtalk run Class selector` names in the
+application variable `build_subdir`. It does so beside a workspace of another
+build, which loads its code from `_build` itself (BT-7416).
+""".
+-spec build_dir(file:filename()) -> file:filename().
+build_dir(ProjectPath) ->
+    Build = filename:join(ProjectPath, "_build"),
+    case application:get_env(beamtalk_runtime, build_subdir) of
+        {ok, Subdir} -> filename:join(Build, Subdir);
+        undefined -> Build
+    end.
+
+-doc """
 Activate all dependency packages and native ebin paths for a project.
 
 Scans `{ProjectPath}/_build/deps/*/ebin/` for compiled dependency packages,
@@ -151,7 +166,7 @@ Returns a (possibly empty) list of `{Name, Reason}` error pairs, where
 """.
 -spec activate_dependencies(file:filename(), opts()) -> [{atom(), term()}].
 activate_dependencies(ProjectPath, Opts) ->
-    DepsDir = filename:join([ProjectPath, "_build", "deps"]),
+    DepsDir = filename:join(build_dir(ProjectPath), "deps"),
     DepErrors =
         case filelib:is_dir(DepsDir) of
             false ->
@@ -172,7 +187,7 @@ activate_dependencies(ProjectPath, Opts) ->
                 end
         end,
     %% Add native ebin paths for FFI modules.
-    NativeEbin = filename:join([ProjectPath, "_build", "dev", "native", "ebin"]),
+    NativeEbin = filename:join([build_dir(ProjectPath), "dev", "native", "ebin"]),
     case filelib:is_dir(NativeEbin) of
         true ->
             _ = code:add_pathz(NativeEbin),
@@ -181,7 +196,7 @@ activate_dependencies(ProjectPath, Opts) ->
             ok
     end,
     %% Add rebar3 hex dependency ebin paths (cowboy, gun, etc.).
-    Rebar3LibDir = filename:join([ProjectPath, "_build", "dev", "native", "default", "lib"]),
+    Rebar3LibDir = filename:join([build_dir(ProjectPath), "dev", "native", "default", "lib"]),
     case filelib:is_dir(Rebar3LibDir) of
         false ->
             ok;

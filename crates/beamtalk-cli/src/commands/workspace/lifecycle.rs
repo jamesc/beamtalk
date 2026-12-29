@@ -1410,14 +1410,30 @@ pub(super) fn workspaces_of_project(
     paths: &BeamtalkPaths,
     project_path: &Path,
 ) -> Result<Vec<String>> {
+    let target_canon = beamtalk_core::paths::canonicalize(project_path).ok();
+    workspaces_where(paths, |project| {
+        // Compare canonicalized paths to handle symlinks/relative paths
+        match (
+            &target_canon,
+            beamtalk_core::paths::canonicalize(project).ok(),
+        ) {
+            (Some(a), Some(b)) => a == &b,
+            _ => project_path == project,
+        }
+    })
+}
+
+/// The IDs of the workspaces whose stored `project_path` is one that `wanted` takes.
+pub(super) fn workspaces_where(
+    paths: &BeamtalkPaths,
+    wanted: impl Fn(&Path) -> bool,
+) -> Result<Vec<String>> {
     let workspaces_dir = workspaces_base_dir(paths)?;
 
     let mut found = Vec::new();
     if !workspaces_dir.exists() {
         return Ok(found);
     }
-
-    let target_canon = beamtalk_core::paths::canonicalize(project_path).ok();
 
     let entries = fs::read_dir(&workspaces_dir).into_diagnostic()?;
     for entry in entries {
@@ -1451,16 +1467,7 @@ pub(super) fn workspaces_of_project(
             continue;
         }
 
-        // Compare canonicalized paths to handle symlinks/relative paths
-        let matches = match (
-            &target_canon,
-            beamtalk_core::paths::canonicalize(&metadata.project_path).ok(),
-        ) {
-            (Some(a), Some(b)) => a == &b,
-            _ => project_path == metadata.project_path,
-        };
-
-        if matches {
+        if wanted(&metadata.project_path) {
             found.push(ws_id);
         }
     }

@@ -867,3 +867,10 @@ erlang_modules(App) ->
      || Name <- [filename:basename(Beam, ".beam") || Beam <- Beams],
         not lists:prefix("bt@", Name)
     ].
+
+%% The variable is set by `beamtalk run Class selector` beside a workspace of another build.
+build_dir_test() ->
+    ?assertEqual("project/_build", beamtalk_module_activation:build_dir("project")),
+    beamtalk_test_boot:with_app_env(beamtalk_runtime, build_subdir, "separate", fun() ->
+        ?assertEqual("project/_build/separate", beamtalk_module_activation:build_dir("project"))
+    end).

@@ -89,7 +89,7 @@ activate_project_modules(ProjectPath) when is_binary(ProjectPath), byte_size(Pro
     %% reference them immediately at startup, not only after :sync.
     _ = activate_dependency_modules(AbsPath),
     EbinDir = filename:absname(
-        filename:join([AbsPath, "_build", "dev", "ebin"])
+        filename:join([beamtalk_module_activation:build_dir(AbsPath), "dev", "ebin"])
     ),
     %% Seed the `:sync` baseline only from artifacts this toolchain built
     %% (one stamp read for the whole ebin, not one per module).

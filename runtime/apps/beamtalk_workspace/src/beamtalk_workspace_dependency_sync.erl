@@ -1856,7 +1856,7 @@ rows(BuildDir) ->
 %% The project's `_build`, in one spelling whether the path ends in `/.` or not.
 -spec build_dir(file:filename()) -> file:filename().
 build_dir(ProjectPath) ->
-    filename:join([beamtalk_source_path:absname(ProjectPath), "_build"]).
+    beamtalk_module_activation:build_dir(beamtalk_source_path:absname(ProjectPath)).
 
 -spec native_ebin(file:filename()) -> file:filename().
 native_ebin(BuildDir) ->
