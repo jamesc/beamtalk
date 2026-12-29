@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -181,6 +182,33 @@ class RegistryEntryFixture(unittest.TestCase):
         self.assertFalse(pr.version_listed(text, "0.1.3"))
 
 
+class WebAddressFixture(unittest.TestCase):
+    """The same addresses are refused as in a manifest (see web_address.rs)."""
+
+    def setUp(self):
+        self.cases = tomllib.loads((FIXTURES / "web-address-cases.toml").read_text())
+
+    def test_accepted(self):
+        self.assertTrue(self.cases["accepted"])
+        for address in self.cases["accepted"]:
+            with self.subTest(address):
+                self.assertIsNone(pr.web_address_problem(address))
+
+    def test_refused_with_the_reason_and_without_the_address(self):
+        self.assertEqual(len(self.cases["refused"]), 4)
+        for reason, addresses in self.cases["refused"].items():
+            for address in addresses:
+                with self.subTest(address):
+                    with self.assertRaises(pr.ReleaseError) as caught:
+                        pr.check_web_addresses({"documentation": address})
+                    self.assertIn(reason, str(caught.exception))
+                    self.assertIn("[package] documentation", str(caught.exception))
+                    self.assertNotIn("s3cret", str(caught.exception))
+
+    def test_only_a_string_is_an_address(self):
+        self.assertEqual(pr.web_address_problem(["https://x.test"]), "it is not a string")
+
+
 class RegistryCommand(Scratch):
     def run_registry(self, version, *extra, name="agents"):
         reg = self.registry()
@@ -249,7 +277,36 @@ class RegistryCommand(Scratch):
         self.assertIn('min-beamtalk = "0.7.0"\n', (reg / "packages/agents.toml").read_text())
 
 
+    def test_a_bad_address_is_not_written(self):
+        reg = self.registry()
+        for version, name in (("0.2.0", "agents"), ("0.1.0", "newpkg")):
+            with self.subTest(name):
+                man = self.write_manifest(
+                    version, name=name, extra='repository = "https://me:s3cret@x.test/"\n'
+                )
+                code, out = run_cli(
+                    "registry", "--manifest", str(man), "--repository", "jamesc/beamtalk-agents",
+                    "--registry-dir", str(reg),
+                )
+                self.assertEqual(code, 1)
+                self.assertNotIn("s3cret", out)
+        self.assertFalse((reg / "packages/newpkg.toml").exists())
+        self.assertEqual(
+            (reg / "packages/agents.toml").read_text(),
+            (FIXTURES / "registry/packages/agents.toml").read_text(),
+        )
+
+
 class CheckCommand(Scratch):
+    def test_a_bad_address_is_refused_before_the_tag(self):
+        man = self.write_manifest(
+            "0.1.3", extra='repository = "git@github.com:jamesc/x.git"\n'
+        )
+        code, out = run_cli("check", "--manifest", str(man))
+        self.assertEqual(code, 1)
+        self.assertIn("::error::beamtalk.toml [package] repository", out)
+        self.assertNotIn("tag=", out)
+
     def test_free_tag_passes_and_reports_outputs(self):
         man = self.write_manifest("0.1.3")
         code, out = run_cli("check", "--manifest", str(man))

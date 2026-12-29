@@ -643,7 +643,7 @@ jobs:
 
 A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the warnings, the tag step, the release notes it would use and the registry diff, and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
 
-The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides.
+The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides, and `web-address-cases.toml` beside it does so for the check of `repository` and `documentation`. A manifest with a bad address there is refused before the tag is made.
 
 #### Changelog and release notes
 

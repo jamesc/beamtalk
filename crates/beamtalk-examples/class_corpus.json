@@ -6435,7 +6435,7 @@
       {
         "selector": "source",
         "signature": "source",
-        "doc": "The description of the package's OTP application. It has nothing to do\nwith where the source is: that is `repository`.\n\nIt is the text of `description`, or \"A beamtalk package\" for a package\nthat has none. Use `description` to tell the two apart.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") source\n// => _\n```"
+        "doc": "The description of the package's OTP application. It has nothing to do\nwith where the source is: that is `repository`.\n\nFor a package that `beamtalk build` built it is the text of\n`description`, or \"A beamtalk package\" if there is none. Use\n`description` for what the `beamtalk.toml` says.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") source\n// => _\n```"
       },
       {
         "selector": "description",

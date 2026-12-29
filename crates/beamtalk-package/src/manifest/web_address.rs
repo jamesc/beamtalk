@@ -114,6 +114,7 @@ fn is_host_and_port(authority: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
+        && port.bytes().all(|b| b.is_ascii_digit())
         && port.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
@@ -121,54 +122,44 @@ fn is_host_and_port(authority: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// `scripts/ci/package_release.py` checks the addresses of a release that
+    /// is made from CI. Both sides run the cases of this fixture.
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        accepted: Vec<String>,
+        refused: std::collections::BTreeMap<String, Vec<String>>,
+    }
+
+    fn cases() -> Cases {
+        toml::from_str(include_str!(
+            "../../../../scripts/ci/fixtures/package-release/web-address-cases.toml"
+        ))
+        .unwrap()
+    }
+
     #[test]
     fn plain_https_addresses_are_accepted() {
-        for address in [
-            "https://github.com/jamesc/beamtalk-http",
-            "https://example.test",
-            "https://example.test:8443/a/b?c=d&e=%20#f",
-            "https://example.test/~someone/@scope/x",
-        ] {
-            validate_web_address("repository", address)
+        let accepted = cases().accepted;
+        assert!(!accepted.is_empty());
+        for address in accepted {
+            validate_web_address("repository", &address)
                 .unwrap_or_else(|e| panic!("{address}: {e}"));
         }
     }
 
     #[test]
     fn other_addresses_are_refused_with_the_reason() {
-        for (address, reason) in [
-            ("", "does not start with https://"),
-            ("http://github.com/jamesc/x", "does not start with https://"),
-            ("javascript:alert(1)", "does not start with https://"),
-            (
-                "git@github.com:jamesc/x.git",
-                "does not start with https://",
-            ),
-            ("https://", "no valid host name"),
-            ("https:///x", "no valid host name"),
-            ("https://-x.test/", "no valid host name"),
-            ("https://a..test/", "no valid host name"),
-            ("https://x.test:0/", "no valid host name"),
-            ("https://x.test:http/", "no valid host name"),
-            ("https://x.test/a b", "a character that a URL cannot have"),
-            (
-                "https://x.test/\"onclick",
-                "a character that a URL cannot have",
-            ),
-            (
-                "https://x.test\\@y.test/",
-                "a character that a URL cannot have",
-            ),
-            ("https://x.test/ü", "a character that a URL cannot have"),
-            ("https://me:s3cret@x.test/", "a user name or password"),
-            ("https://s3cret@x.test/", "a user name or password"),
-        ] {
-            let message = validate_web_address("documentation", address)
-                .expect_err(address)
-                .to_string();
-            assert!(message.contains(reason), "{address}: {message}");
-            assert!(message.contains("[package] documentation"), "{message}");
-            assert!(!message.contains("s3cret"), "{message}");
+        let refused = cases().refused;
+        assert_eq!(refused.len(), 4);
+        for (reason, addresses) in refused {
+            for address in addresses {
+                let message = validate_web_address("documentation", &address)
+                    .expect_err(&address)
+                    .to_string();
+                assert!(message.contains(&reason), "{address}: {message}");
+                assert!(message.contains("[package] documentation"), "{message}");
+                assert!(!message.contains("s3cret"), "{message}");
+            }
         }
     }
 

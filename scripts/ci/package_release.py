@@ -8,7 +8,8 @@ A package repo calls the reusable workflow on a push to main that touches
 tested instead of living in YAML:
 
   detect    did `[package] version` change since a base commit?
-  check     is the version publishable (X.Y.Z) and is the tag still free?
+  check     is the version publishable (X.Y.Z), are the addresses plain https,
+            and is the tag still free?
   registry  add the version to `packages/<name>.toml` in a registry checkout.
   warnings  what `beamtalk publish --dry-run` warns about, as annotations (BT-7241).
   notes     the release body: the `## <version>` section of CHANGELOG.md (BT-6384).
@@ -17,7 +18,8 @@ The registry entry is the one `beamtalk publish` writes (`render_*` in
 crates/beamtalk-cli/src/commands/publish.rs). Python and Rust cannot share the
 code, so both render the cases in
 scripts/ci/fixtures/package-release/registry-entry-cases.json and a test on
-each side fails if the output drifts.
+each side fails if the output drifts. web-address-cases.toml does the same for
+the check of `repository` and `documentation`.
 
 Nothing here pushes. `--dry-run` also leaves the registry checkout untouched.
 """
@@ -36,6 +38,12 @@ EXACT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Keys of `[package]` that a release's `[[versions]]` block repeats, in order.
 OPTIONAL_KEYS = ("min-beamtalk", "repository", "documentation")
+# The keys of `[package]` that are addresses for people.
+WEB_ADDRESS_KEYS = ("repository", "documentation")
+# The characters of RFC 3986, and `%`.
+URL_TEXT = re.compile(r"[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*")
+HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
+PORT = re.compile(r"[0-9]+")
 ZERO_SHA = "0" * 40
 
 
@@ -120,6 +128,37 @@ def package_name(package):
     return name
 
 
+def web_address_problem(address):
+    """Why a manifest with `address` is refused, None if it is fine.
+
+    Same rule as `validate_web_address` in beamtalk-package.
+    """
+    if not isinstance(address, str):
+        return "it is not a string"
+    if not address.startswith("https://"):
+        return "it does not start with https://"
+    if not URL_TEXT.fullmatch(address):
+        return "it has a character that a URL cannot have"
+    authority = re.split(r"[/?#]", address[len("https://"):], maxsplit=1)[0]
+    if "@" in authority:
+        return "it has a user name or password in it"
+    host, colon, port = authority.partition(":")
+    port_ok = not colon or (PORT.fullmatch(port) and 0 < int(port) < 65536)
+    if not port_ok or not all(HOST_LABEL.fullmatch(label) for label in host.split(".")):
+        return "it has no valid host name"
+    return None
+
+
+def check_web_addresses(package):
+    """Refuse a bad address. The message leaves it out: it can hold a password."""
+    for key in WEB_ADDRESS_KEYS:
+        problem = web_address_problem(package[key]) if key in package else None
+        if problem:
+            raise ReleaseError(
+                f"beamtalk.toml [package] {key} is not a plain https address: {problem}"
+            )
+
+
 def version_listed(entry_text, version):
     entry = tomllib.loads(entry_text)
     return any(v.get("version") == version for v in entry.get("versions", []))
@@ -138,9 +177,11 @@ def plan_entry(existing_text, package, git_url):
             raise ReleaseError(f"packages/{name}.toml does not parse: {e}")
         if listed:
             return existing_text, True
+        check_web_addresses(package)
         return append_version_block(
             existing_text, version, git_url, tag, package
         ), False
+    check_web_addresses(package)
     licenses = package.get("licenses") or []
     return render_new_entry(
         name, package.get("description"), licenses, version, git_url, tag,
@@ -212,6 +253,7 @@ def cmd_check(args):
     package = read_package(Path(args.manifest).read_text())
     version = exact_version(package)
     name = package_name(package)
+    check_web_addresses(package)
     tag = f"v{version}"
     tag_sha = tag_commit(args.repository, tag) if args.repository and not args.tag_exists else None
     exists = args.tag_exists or tag_sha is not None
