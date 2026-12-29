@@ -100,9 +100,9 @@ One object, printed also when the build fails (exit `1`). Not available with
   "success": false,
   "error": "Failed to compile './src/bad.bt'",
   "diagnostics": [
-    { "file": "./src/bad.bt", "line": 3, "column": 1,
+    { "file": "./src/bad.bt", "line": 2, "column": 22,
       "severity": "error", "code": null,
-      "message": "Unexpected token: expected expression, found <eof>",
+      "message": "`+` needs a value after it",
       "hint": null, "notes": [] }
   ],
   "summary": {
@@ -144,9 +144,9 @@ smaller `summary`. `diagnostics` has exactly the record shape documented for
   "success": false,
   "error": "check failed: 1 of 3 file(s) contain errors",
   "diagnostics": [
-    { "file": "./src/bad.bt", "line": 3, "column": 1,
+    { "file": "./src/bad.bt", "line": 2, "column": 22,
       "severity": "error", "code": null,
-      "message": "Unexpected token: expected expression, found <eof>",
+      "message": "`+` needs a value after it",
       "hint": null, "notes": [] }
   ],
   "summary": { "files_checked": 3, "errors": 1, "warnings": 0, "hints": 0 }

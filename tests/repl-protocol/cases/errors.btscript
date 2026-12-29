@@ -53,7 +53,7 @@ undefinedVar + 5
 
 // Invalid message selector (incomplete expression)
 123 +
-// => ERROR: expected expression, found <eof>
+// => ERROR: `+` needs a value after it
 
 // ===========================================================================
 // RUNTIME ERRORS (need REPL substring matching for non-beamtalk errors)
@@ -106,7 +106,7 @@ Counter spawn]
 
 // Incomplete keyword message (missing argument after colon)
 obj foo:
-// => ERROR: expected expression, found <eof>
+// => ERROR: `foo:` needs a value after it
 
 // Missing closing parenthesis
 (1 + 2

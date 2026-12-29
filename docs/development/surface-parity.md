@@ -97,6 +97,15 @@ This is `surface-specific` UX routing — it adds no op vocabulary and
 changes no op output (the underlying capability is still the same `eval` /
 `browse_*` ops these panes already use).
 
+The **Workspace of `/next`** (BT-7357) has one of these commands, `:help` (also `:h`
+and `:?`), with the forms of the CLI's: it runs the same `Beamtalk help:` or
+`Beamtalk erlangHelp:` message. Which message each form is lives in both, and
+`crates/beamtalk-cli/tests/fixtures/help_command_cases.json` tests both
+(`help_request_for` and `BtAttach.HelpText.command/1`). `surface-specific`: the text
+that these messages answer is shown as documentation, and a String with several lines
+is shown with them, where the REPL prints the text or the String as it is written. Any
+other `:cmd` is refused by name.
+
 **BT-3083:** `repl_meta_command/1`'s `cmd in [...]` guards are a third,
 independent copy of a subset of the CLI's meta-command vocabulary (alongside
 the CLI's `commands::REPL_COMMAND_TABLE` and the Erlang REPL's own concerns)

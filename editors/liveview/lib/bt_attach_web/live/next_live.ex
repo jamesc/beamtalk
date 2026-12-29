@@ -26,6 +26,7 @@ defmodule BtAttachWeb.NextLive do
   import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Facade
+  alias BtAttach.HelpText
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Agent
@@ -363,9 +364,17 @@ defmodule BtAttachWeb.NextLive do
   # The code editor asks for completions, hovers and squiggles under these names.
   # The handler finds the class that `self` means in `:tabs`, by the editor's tab
   # id: here there is one editor, whose class the open edit names.
-  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"],
-    do:
-      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
+  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"] do
+    # A command such as `:help Counter` is not code, so nothing is wrong with it.
+    if event == "diagnostics" and command?(params),
+      do: {:reply, %{"diagnostics" => []}, socket},
+      else:
+        SystemBrowser.handle_event(
+          event,
+          params,
+          assign(socket, :tabs, edited_tab(socket.assigns))
+        )
+  end
 
   # ⌘-click in the editor: the class, or everything that has the selector.
   def handle_event("goto_definition", %{"token" => token} = params, socket)
@@ -431,6 +440,9 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
+
+  def handle_event("work_unfold", %{"id" => id}, socket),
+    do: {:noreply, Work.unfold(socket, id)}
 
   def handle_event("work_again", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
@@ -599,16 +611,27 @@ defmodule BtAttachWeb.NextLive do
   defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
     do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
 
-  # A workspace that cannot tell runs the text as one piece.
+  # A workspace that cannot tell runs the text as one piece. A command is no code.
   defp statements(pid, code, ctx) do
-    case Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
+    case HelpText.command(code) == nil and
+           Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
       {:ok, [_ | _] = statements} -> statements
       _ -> [code]
     end
   end
 
   defp evaluate(pid, kind, code, ctx) do
-    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+    case kind == :print and HelpText.command(code) do
+      {:run, expression} -> evaluate(pid, kind, code, expression, ctx)
+      {:say, text} -> {code, {:ok, nil}, text, []}
+      {:unknown, text} -> {code, {:error, text}, nil, []}
+      _code -> evaluate(pid, kind, code, code, ctx)
+    end
+  end
+
+  # What runs is `source`; it is listed as `code`.
+  defp evaluate(pid, kind, code, source, ctx) do
+    case Facade.dispatch(:eval, %{session_pid: pid, code: source}, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
@@ -650,6 +673,7 @@ defmodule BtAttachWeb.NextLive do
     outcome = %{
       code: code,
       object: object,
+      form: with({:ok, term} <- answer, do: Work.form(code, term)),
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
@@ -794,6 +818,12 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  # Only the Workspace panel takes commands, and its box is no tab.
+  defp command?(%{"code" => code} = params) when is_binary(code),
+    do: params["tab_id"] == nil and HelpText.command(code) != nil
+
+  defp command?(_params), do: false
 
   defp edited_tab(%{editing: %{key: {class, side, _}}}),
     do: [%{id: "next", kind: :method, class: class, side: side}]

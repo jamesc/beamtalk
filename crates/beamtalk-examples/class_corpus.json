@@ -1070,7 +1070,7 @@
       {
         "selector": "help:selector:",
         "signature": "help: aClass selector: aSelector",
-        "doc": "Show detailed documentation for a specific method on a class.\n\n## Examples\n```beamtalk\nBeamtalk help: Counter selector: #increment\n```",
+        "doc": "Show detailed documentation for a specific method on a class.\nAccepts a Class reference, a Symbol class name, or a String class name.\n\n## Examples\n```beamtalk\nBeamtalk help: Counter selector: #increment\nBeamtalk help: #Counter selector: #increment\n```",
         "class_side": true
       },
       {

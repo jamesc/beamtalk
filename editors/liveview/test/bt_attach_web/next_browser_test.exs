@@ -190,6 +190,57 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".entry .value", text: "Collection")
   end
 
+  test "help is documentation, and a String keeps its lines but is copied as it is written", %{
+    conn: conn
+  } do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", ":help Package classes:")
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Package >> classes:")
+    |> assert_has(".entry:nth-child(1) .doc pre", text: "-> List(Symbol)")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Examples")
+    |> refute_has(".cm-lintRange-error")
+    |> type("#work-cm .cm-content", ~S("say ""a""\nb"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> evaluate(
+      """
+      new Promise((resolve) => {
+        const look = () => {
+          const text = document.querySelector(".string-lines")
+          if (!text) return setTimeout(look, 50)
+          const copy = (from, to) => {
+            const range = document.createRange()
+            range.setStart(from, 0)
+            range.setEnd(to, to.childNodes.length)
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            const clipboardData = new DataTransfer()
+            text.dispatchEvent(
+              new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+            )
+            return clipboardData.getData("text/plain")
+          }
+          const entry = text.closest(".entry")
+          resolve([
+            text.textContent,
+            copy(text, text),
+            // With the arrow, as a triple click has it, and with the code: the browser's.
+            copy(text.closest("p"), text.closest(".folding")),
+            copy(entry, entry),
+          ])
+        }
+        look()
+      })
+      """,
+      fn found ->
+        written = ~S("say ""a""\nb")
+        assert found == [~s("say ""a""\nb"), written, written, ""]
+      end
+    )
+  end
+
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do
     conn
     |> visit("/next")
