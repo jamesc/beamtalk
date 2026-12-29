@@ -226,7 +226,7 @@ w isOpen                 // => false
 
 - Reading an unset slot raises `UninitializedStateError`, with `self.file` and with `fieldAt: #file`.
 - `hasField: #file` tells whether it is set, `clearField: #file` unsets it.
-- A value in `spawnWith:` sets it too, which is handy to inject a substitute in a test: see [Actor Message Passing](guide-actors.md#actor-message-passing).
+- A value in `spawnWith:` sets it too, which is handy to inject a substitute in a test: see [Actor Message Passing](guide-actors.md#defining-and-using-an-actor).
 - Set means that something was stored, not that it fits: a `nil` that arrives by `fieldAt:put:`, `perform:` or a non-literal `spawnWith:` map counts, and the read answers `nil`.
 - Changing a slot to or from `late` changes the shape of the state: bump `shapeVersion:`, see [Chain and reconcile semantics](guide-live-code.md#chain-and-reconcile-semantics).
 

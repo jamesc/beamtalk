@@ -10,7 +10,7 @@ Part of the [language guide](beamtalk-language-features.md): sending messages, c
 | to send the next message to the **result** | `p withX: 5 \|> withY: 10` |
 | to send several messages to the **same** object | `Transcript show: "a"; cr` |
 | the value as an argument, in the middle of a pipeline | `\|> then: [:x \| Report on: x]` |
-| to send to an actor and not wait | `counter increment!`, see [Actors](guide-actors.md#explicit-async-cast-) |
+| to send to an actor and not wait | `counter increment!`, see [Actors](guide-actors.md#sending-without-waiting) |
 | to compare | `=:=` strict, `==` with `5 == 5.0` true, `equals:` where a class decides |
 | `+`, `<` or `++` for your own class | [define it as a method](#operators-for-your-own-class) |
 

@@ -37,18 +37,23 @@ Value subclass: SafeInteger
 
 ### Qualified Names
 
-`package@Class` says which package a class is from. It is the same class as the short name. You can use it in expressions and for the superclass, not in type annotations:
+`package@Class` says which package a class is from. It is the same class as the short name. You can use it wherever a class name is: in expressions, for the superclass, in every [type](guide-types.md) and in a [type pattern](guide-pattern-matching.md#type-patterns). There it names protocols and type aliases too:
 
 ```beamtalk
 stdlib@Value subclass: Celsius
-  degrees => 21
+  degrees -> stdlib@Integer => 21
+
+  class name: x :: stdlib@Object -> String =>
+    x match: [n :: stdlib@Integer -> "a number"; _ -> "something else"]
 
 Celsius new degrees               // => 21
+Celsius name: 3                   // => "a number"
 stdlib@Integer == Integer         // => true
 ```
 
 - The package must be your own, `stdlib` or a declared dependency: otherwise "Unknown package 'json' in superclass reference 'json@Parser'". If the class is from another package, the error is "No class is called `json@Parser`". For a class that no package has, there is only the warning "Unknown superclass".
-- If the compiler can't know the package of the class, as for one defined at the prompt, it is checked when the subclass is loaded, or when a superclass that is still missing arrives.
+- In a type, a name that the package doesn't have is an error too. `json@Parser` gives no access to a class that is `internal` in `json`.
+- If the compiler can't know the package of a superclass, as for one defined at the prompt, it is checked when the subclass is loaded, or when a superclass that is still missing arrives.
 - A single file without a `beamtalk.toml` has no list of packages, so an unknown one isn't reported there.
 
 More is in [Qualified Names](beamtalk-packages.md#qualified-names-packageclass).
@@ -125,7 +130,7 @@ These are errors in another package:
 - **If all internal fields have a default,** the class also gets a constructor with only the public fields, such as `Template name: "x"`. If one has none, give it a default (`= nil` for a type such as `Node | Nil`), or offer a class method such as `parse:`.
 - **Its type can be an internal class:** `internal field: nodes :: List(Node)`.
 - **A method that you write wins:** with a method `nodes` in `Template`, `t nodes` is public and answers what the method answers.
-- **It is no protection for a secret.** `printString`, the Inspector and `:help` show the field, and `perform:`, `fieldAt:`, a receiver of unknown type and the prompt aren't checked. Use [`secretState`](guide-actors.md#secret-state-and-selectors-bt-4567) or [`secretFields`](guide-classes-and-values.md#secret-fields) for that.
+- **It is no protection for a secret.** `printString`, the Inspector and `:help` show the field, and `perform:`, `fieldAt:`, a receiver of unknown type and the prompt aren't checked. Use [`secretState`](guide-actors.md#secrets-in-logs) or [`secretFields`](guide-classes-and-values.md#secret-fields) for that.
 - A public field can't become internal in a subclass, not even in the same package.
 - It goes with `late`: `internal late state:`.
 - Beamtalk before 0.12.0 can't read it. A package that uses it sets `min-beamtalk = "0.12.0"` in `beamtalk.toml`.
