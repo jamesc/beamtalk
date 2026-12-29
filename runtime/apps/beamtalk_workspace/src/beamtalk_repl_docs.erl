@@ -47,6 +47,10 @@ Method docs are retrieved via `>> #selector` (CompiledMethod maps).
 ]).
 -endif.
 
+%% An own method in a class's help: its selector, signature, doc and modifiers.
+-type own_method() ::
+    {atom(), binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}.
+
 -doc """
 Format documentation for a class, including method listing.
 Returns `{ok, FormattedBinary}` or `{error, Reason}`.
@@ -379,7 +383,7 @@ doc_to_null(Doc) when is_binary(Doc) -> Doc.
 -spec get_method_signatures_with_modifiers(
     atom(), [{atom(), [beamtalk_hierarchy_docs:method_tag()]}]
 ) ->
-    [{atom(), binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}].
+    [own_method()].
 get_method_signatures_with_modifiers(Class, Methods) ->
     lists:map(
         fun({Selector, Tags}) ->
@@ -464,16 +468,13 @@ group_by_class(Methods) ->
         )
     ).
 
--doc """
-Format the complete class documentation output.
-ADR 0071 Phase 5: OwnDocs may be 5-tuples with internal flag.
-""".
+-doc "Format the complete class documentation output.".
 -spec format_class_output(
     atom(),
     atom() | none,
     map(),
     binary() | none,
-    [{atom(), binary(), binary() | none, boolean(), boolean()}],
+    [own_method()],
     [{atom(), [atom()]}],
     [{atom(), binary()}]
 ) -> binary().
@@ -580,9 +581,7 @@ format_modifiers(Modifiers) ->
     end.
 
 -doc "Format a single method line in the class doc method listing.".
--spec format_method_line(
-    {atom(), binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}
-) -> binary().
+-spec format_method_line(own_method()) -> binary().
 format_method_line({_Sel, Sig, _Doc, Tags}) ->
     beamtalk_hierarchy_docs:append_tags(<<"  ", Sig/binary>>, Tags).
 
