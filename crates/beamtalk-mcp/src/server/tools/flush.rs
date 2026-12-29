@@ -168,7 +168,7 @@ impl BeamtalkMcp {
     /// `Workspace changes` holds. Pair with `dirty_methods` for the per-class
     /// breakdown.
     #[tool(
-        description = "List the workspace's pending changes: what runs in memory but is not on disk yet. Returns a JSON array, oldest first, each with seq, className, selector, side, kind, authorKind ('human' or 'agent'), flushable, sourceFile and the diff against the file. The same view as 'Workspace changes'. Pair with 'dirty_methods' for the per-class breakdown or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
+        description = "List the workspace's pending changes: what runs in memory but is not on disk yet. Returns a JSON array, oldest first, each with seq, className, selector, side, kind, authorKind ('human' or 'agent'), turn (the question to the IDE's agent it was made for, if known), flushable, sourceFile and the diff against the file. The same view as 'Workspace changes'. Pair with 'dirty_methods' for the per-class breakdown or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_changes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -294,7 +294,7 @@ fn keep_newest_diffs(pending: &mut [serde_json::Value]) -> usize {
 
 /// What a reader needs of a pending entry; absent values are left out.
 fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
-    const KEYS: [&str; 12] = [
+    const KEYS: [&str; 13] = [
         "seq",
         "className",
         "selector",
@@ -302,6 +302,7 @@ fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
         "kind",
         "intent",
         "authorKind",
+        "turn",
         "flushable",
         "sourceFile",
         "oldClass",

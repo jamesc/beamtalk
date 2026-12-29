@@ -47,6 +47,7 @@ pub fn all(state: &AppState) -> Result<Vec<WorkspaceSummary>, BrokerError> {
         last_active: None,
         started: None,
         stopped_idle: false,
+        no_application: None,
     }));
     Ok(found)
 }
@@ -510,6 +511,7 @@ mod tests {
             last_active: None,
             started: None,
             stopped_idle: false,
+            no_application: None,
         }
     }
 

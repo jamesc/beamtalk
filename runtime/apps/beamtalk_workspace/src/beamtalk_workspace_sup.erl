@@ -31,6 +31,7 @@ beamtalk_workspace_sup
   ├─ beamtalk_alias_xref          % Alias-name -> dependent-class index (ADR 0108)
   ├─ beamtalk_workspace_shape_recheck_worker % Serialised shape re-check queue (ADR 0105)
   ├─ beamtalk_workspace_findings_store % Reload-induced findings store (ADR 0105)
+  ├─ beamtalk_workspace_turns     % The question a hosted agent works on (ADR 0169)
   │   -- mode => workspace, or mode => release with console => true --
   ├─ 'Transcript' (TranscriptStream) % REPL stream (ADR 0129 §5)
   ├─ beamtalk_session_sup         % Supervises session shell processes (before repl_server)
@@ -539,6 +540,17 @@ live_development_child_specs() ->
             modules => [beamtalk_workspace_findings_store]
         },
 
+        %% The question that the IDE's agent works on (ADR 0169 Decision 4), read
+        %% for each request of its connection. An agent is hosted for a workspace
+        %% only, where its edits are recorded.
+        #{
+            id => beamtalk_workspace_turns,
+            start => {beamtalk_workspace_turns, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_turns]
+        },
         %% The objects that the IDE lends to its agent (ADR 0169, BT-7371). Only a
         %% workspace has an agent.
         #{

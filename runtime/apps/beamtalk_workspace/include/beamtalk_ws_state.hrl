@@ -33,6 +33,9 @@
     %% cookie grants every class unless the `auth` message asks for fewer
     %% (`access`); `handle_protocol/3` checks each op against it.
     grant = [read, change, save, admin] :: [beamtalk_repl_op_table:access_class()],
+    %% The key of a hosted agent's connection, by which the workspace knows the question
+    %% that the agent works on (`turns` in `auth`, `beamtalk_workspace_turns`).
+    turns :: beamtalk_workspace_turns:key() | undefined,
     %% BT-5185: monitor on the connection-cap table's owner; when it goes the
     %% table is recreated empty, so this connection closes rather than live on
     %% uncounted (`beamtalk_ws_conn_cap`).

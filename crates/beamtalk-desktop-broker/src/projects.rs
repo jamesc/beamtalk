@@ -160,6 +160,7 @@ mod tests {
             last_active,
             started: None,
             stopped_idle: false,
+            no_application: None,
         }
     }
 

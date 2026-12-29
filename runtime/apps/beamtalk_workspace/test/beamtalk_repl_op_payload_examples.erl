@@ -433,6 +433,7 @@ examples() ->
                 ],
                 <<"conflicts">> => []
             }}},
+        {<<"agent-turn">>, <<"agent-turn">>, {value, #{<<"turn">> => <<"5f2c">>}}},
         {<<"changes">>, <<"changes">>,
             {value, #{
                 <<"entries">> => [
@@ -445,6 +446,8 @@ examples() ->
                         <<"intent">> => <<"durable">>,
                         <<"flushable">> => true,
                         <<"authorKind">> => <<"human">>,
+                        <<"turn">> => null,
+                        <<"loggedAt">> => 1790000000000,
                         <<"sourceFile">> => <<"src/counter.bt">>,
                         <<"orphan">> => false,
                         <<"priorEpoch">> => false,
@@ -461,6 +464,7 @@ examples() ->
                     }
                 ],
                 <<"truncated">> => false,
+                <<"open_turns">> => [<<"5f2c">>],
                 <<"pending_truncated">> => false,
                 <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},

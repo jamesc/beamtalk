@@ -240,6 +240,9 @@ defmodule BtAttach.Facade do
     load_tests: :change,
     # BT-7358: `:sync` in the Workspace. It compiles and loads the project's code.
     load_project: :change,
+    # BT-7373: how the project's application is, and "Try again" when it doesn't run.
+    application: :read,
+    start_application: :change,
     # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
@@ -343,6 +346,8 @@ defmodule BtAttach.Facade do
     cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
     load_project: ["load-project"],
+    application: ["info"],
+    start_application: ["start-application"],
     git_status: ["git-status"],
     git_diff: ["git-diff"],
     git_log: ["git-log"],
@@ -774,6 +779,10 @@ defmodule BtAttach.Facade do
 
   # `nil` when there is no project or the workspace does not say, never an error.
   defp invoke(:project, _params, _ctx), do: client().project()
+
+  defp invoke(:application, _params, _ctx), do: client().application()
+
+  defp invoke(:start_application, _params, _ctx), do: client().start_application()
   defp invoke(:packages, _params, _ctx), do: client().packages()
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
