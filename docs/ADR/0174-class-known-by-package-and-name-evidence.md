@@ -1,6 +1,6 @@
 # ADR 0174 Evidence: Two Packages with a Class of the Same Name
 
-What was tried, measured and only read for [ADR 0174](0174-class-known-by-package-and-name.md). A snapshot of 2026-12-29 that is not kept up to date. None of the trial's code is in the repository.
+What was tried, measured and only read for [ADR 0174](0174-class-known-by-package-and-name.md). The trials, counts and measurements are a snapshot of 2026-12-29 that is not kept up to date. Four sections belong to the decision and change with the ADR: [special cases of plain names](#plain-names-special-cases), [places that compile](#places-that-compile), [places that take or give a name](#places-that-take-or-give-a-name) and [tests for each step](#tests-for-each-step). None of the trial's code is in the repository.
 
 ## Setup
 

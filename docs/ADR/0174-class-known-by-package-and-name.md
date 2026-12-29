@@ -118,7 +118,7 @@ It holds for a whole package, not for one class, and nothing else changes a clas
 
 **From birth, it costs nobody anything.** No class has ever had another name, the class has one identity in every project, and users write no line.
 
-**A library that is taken out of an application** isn't new in this sense. `Counter` has running actors and stored values, and in the library it would be `counters@Counter`. Whoever does that with a system in production should delete the line that `beamtalk new` wrote. `:sync` and `--upgrade-from` say so when a short `Counter` goes and a `counters@Counter` comes. Likewise for an application that others begin to depend on.
+**A library that is taken out of an application** isn't new in this sense. `Counter` has running actors and stored values, and in the library it would be `counters@Counter`. Whoever does that with a system in production should delete the line that `beamtalk new` wrote. `:sync` and `--upgrade-from` refuse it, as described below, when a short `Counter` goes and a `counters@Counter` comes. Likewise for an application that others begin to depend on.
 
 **A package that is published already** changes the identity of all its classes if it adds the line. For its users that is a breaking change: a new series (ADR 0171), and for a system in production what is said below about packages in use. It can stay with short names for good.
 
@@ -135,7 +135,7 @@ true
 
 **Two kinds of clash are not so easy**, because every package in them is already in use: an update of one brings a name that another has, or the project adds a class of its own that a dependency has. In the second case the project can choose another name. In the first, a package in use has to be renamed as a whole, or the update has to wait. **The line then belongs on the package that newly brought the name, never on the one that had it.** If an update of `liquid` brings a `Scope` and `liquid` gets full names, old values of `ofs`'s `Scope` keep their meaning, and old values of `liquid`'s other classes can't be read. If `ofs` got them instead, its old values would be taken for `liquid`'s `Scope`, without an error. So:
 
-- `:sync` refuses to give another identity to the classes of a package that is loaded, and says that the workspace has to be restarted. Everything else in the project still loads. **This is the one exception to "hot loading always works"**, accepted with this ADR and to be looked at again when the step is built. The alternative is to go through all actors and values and rename their classes, which can't reach what is on disk.
+- `:sync` refuses to give another identity to a loaded class, and says that the workspace has to be restarted. That is so when the names of a loaded package change, and when a class goes while one with the same short name comes in a package with full names. It can't know whether the two are the same class. If they aren't, removing the one and adding the other in two steps works; the message says so. `--upgrade-from` pairs classes in the same way. Everything else in the project still loads. **This is the one exception to "hot loading always works"**, accepted with this ADR and to be looked at again when the step is built. The alternative is to go through all actors and values and rename their classes, which can't reach what is on disk.
 - `beamtalk release --upgrade-from` refuses in the same way if a class of the old release has another identity in the new one, because its running actors would no longer be instances of it. It names the pairs and compares the shapes by the old names. An option can allow it, for a system that is stopped for the upgrade and has no stored values of these classes. (A class that only moved from one package with short names to another keeps its identity, as today.) Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
 - Values that are stored have to be dealt with by hand. So do nodes that disagree: a node could compare names with its peer when they connect and log a warning, as it does for shapes (`NodeShapeSkew`).
 
@@ -406,8 +406,8 @@ Decided by the owner on 2026-12-29. They chose the direction (a class that is kn
 1. **The direction is accepted. Built now is step 0 only.** The rest waits for one of the two occasions and begins with the throwaway trial.
 2. **The package decides**, with `full-names = true`, which `beamtalk new` will write into libraries. The project's `[names]` is for older packages.
 3. **A user can settle a clash alone.** The command that keeps a renamed copy isn't built.
-4. **`:sync` refuses to change the names of a loaded package** and asks for a restart. It is the one exception to hot loading, and is looked at again when the step is built.
-5. **`name` stays short, `fullName` is beside it, and `printString` shows the full one.**
+4. **`:sync` refuses to change the identity of a loaded class** and asks for a restart: when the names of its package change, or when it moves into a package with full names. It is the one exception to hot loading, and is looked at again when the step is built.
+5. **`name` stays short, `fullName` is beside it, and `printString` shows the identity**: `package@Name` for a class of a package with full names, otherwise the short name.
 6. **An ambiguous plain name is an error**, and one's own class wins over a dependency's with a warning. `willow` would have to change 41 lines once if it had both `Scope`s. The other way was that one package wins silently.
 
 ## References
