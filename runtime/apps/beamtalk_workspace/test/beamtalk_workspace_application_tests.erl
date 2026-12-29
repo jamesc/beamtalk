@@ -33,6 +33,9 @@ application_test_() ->
             port_in_use,
             unwrapped_port_in_use,
             needed_package_fails,
+            only_needed_packages,
+            only_needed_packages_required,
+            message_that_is_no_text,
             required_raises,
             starts_later,
             running_one_is_left_alone,
@@ -109,6 +112,15 @@ run_test(needed_package_fails, Log) ->
         },
         status()
     );
+run_test(only_needed_packages, Log) ->
+    no_application(optional, Log);
+run_test(only_needed_packages_required, Log) ->
+    no_application(required, Log);
+run_test(message_that_is_no_text, Log) ->
+    shop("bytes"),
+    boot(optional, Log),
+    ?assertMatch(#{state := failed, reason := <<"Caf…"/utf8>>}, status()),
+    ?assertMatch(#{<<"reason">> := <<"Caf…"/utf8>>}, file(Log));
 run_test(required_raises, Log) ->
     shop("raise"),
     ?assertError(
@@ -180,6 +192,9 @@ start(_Type, _Args) ->
             throw({beamtalk_script_exit, 1});
         "exit" ->
             throw({beamtalk_script_exit, 3});
+        "bytes" ->
+            Error = beamtalk_error:new(user_error, 'ShopSupervisor'),
+            {error, beamtalk_error:with_message(Error, <<"Caf", 233, " is closed">>)};
         "unwrapped port" ->
             Error = beamtalk_error:new(user_error, 'Result'),
             erlang:error(beamtalk_error:with_message(Error, <<"eaddrinuse">>));
@@ -194,6 +209,16 @@ stop(_State) -> ok.
 init([]) -> {ok, {#{}, []}}.
 
 %%% Helpers
+
+%% A project with packages to start and no application: nothing "runs", and one that it
+%% gets later is started.
+no_application(How, Log) ->
+    ok = beamtalk_workspace_application:boot(
+        (config(How, Log))#{app := undefined, needs := [sasl]}
+    ),
+    ?assertMatch(#{state := none, name := undefined}, status()),
+    ?assertMatch(#{state := none}, beamtalk_workspace_application:start()),
+    ?assertMatch({started, #{state := running}}, beamtalk_workspace_application:start(?APP)).
 
 setup() ->
     {ok, _} = application:ensure_all_started(beamtalk_runtime),

@@ -81,7 +81,7 @@ boot_alone(#{how := required, app := App, needs := Needs} = Config) ->
     note(Config, state(starting)),
     lists:foreach(fun(Name) -> {ok, _} = application:ensure_all_started(Name) end, Needs),
     ok = start_required(App),
-    note(Config, state(running));
+    note(Config, started(App));
 boot_alone(#{how := optional, log := undefined} = Config) ->
     beamtalk_boot_report:capture(fun() -> run(Config) end),
     say(status());
@@ -213,7 +213,7 @@ run(#{app := App, needs := Needs} = Config) ->
     note(Config, state(starting)),
     case start_each(Needs ++ [App || App =/= undefined]) of
         ok ->
-            note(Config, state(running));
+            note(Config, started(App));
         {error, Name, Class, Error, Stack} ->
             #{reason := Reason, lines := Lines, log := Log} =
                 beamtalk_boot_report:explain(Class, Error, Stack),
@@ -233,6 +233,11 @@ run(#{app := App, needs := Needs} = Config) ->
                 missing => missing_in(Lines)
             })
     end.
+
+%% A project without an application may still have packages to start.
+-spec started(atom() | undefined) -> map().
+started(undefined) -> state(none);
+started(_App) -> state(running).
 
 -spec start_each([atom()]) -> ok | {error, atom(), error | exit | throw, term(), list()}.
 start_each([]) ->
