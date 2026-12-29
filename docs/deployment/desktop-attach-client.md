@@ -252,7 +252,9 @@ A workspace that goes away while attached (stopped from the CLI, or the BEAM
 node crashes) shows as visibly disconnected — a marked window, and "connection
 lost" in its row — rather than a wall of connection-error noise or
 a silently-hung UI. If the workspace comes back (or the machine wakes from
-sleep, which drops the connection), the window reconnects.
+sleep, which drops the connection), the window reconnects. A workspace that stopped
+while its window was open starts again when you pick it in the list, and the window
+goes on with it.
 
 **The attach front is a hidden Erlang node.** Each `bt_attach` process turns
 distribution on lazily when it first connects, and it starts as a **hidden**
