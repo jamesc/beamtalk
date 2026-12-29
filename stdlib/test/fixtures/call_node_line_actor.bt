@@ -1,0 +1,33 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Reads its own slot by name, which raises while the slot has no value (BT-7386).
+Actor subclass: CallNodeLineActor
+  late state: slot :: Integer
+  state: pair = nil
+
+  readSlot =>
+    self fieldAt: #slot
+    nil
+
+  readTyped =>
+    next := self.slot + 1
+    next * 2
+
+  /// The stack of the error, which a method of this actor raised.
+  traceOfRead => [self readSlot] on: Exception do: [:e | e stackTrace]
+
+  traceOfTyped => [self readTyped] on: Exception do: [:e | e stackTrace]
+
+  /// The slot is written before the value is taken apart.
+  takeApart: value in: flag =>
+    sum := 0
+    flag ifTrue: [
+      sum := 1
+      {a, b} := (self.pair := value)
+      sum := a + b
+    ]
+    sum
+
+  traceOfPair =>
+    [self takeApart: 3 in: true] on: Exception do: [:e | e stackTrace]
