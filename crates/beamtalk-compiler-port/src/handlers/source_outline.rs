@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use beamtalk_core::ast::{ClassDefinition, MethodDefinition, StandaloneMethodDefinition};
 use beamtalk_core::method_source_walker::{
-    field_references, find_all_references_in_source, find_all_sends_in_source,
+    declaration_references, find_all_references_in_source, find_all_sends_in_source,
+    shared_references,
 };
 use beamtalk_core::source_analysis::{Severity, Span, definition_span, lex_with_eof, parse};
 use beamtalk_etf::{atom, binary_from_str as binary, int_term, map_get, term_to_string};
@@ -21,14 +22,15 @@ use crate::respond::error_response;
 /// Request fields:
 /// - `source` (binary): the text of a `.bt` file
 ///
-/// Response: `#{status => ok, complete => Boolean, shared => Boolean, classes => [Class]}`. `complete`
+/// Response: `#{status => ok, complete => Boolean, shared => Boolean, references => [Name],
+/// classes => [Class]}`. `complete`
 /// is false when the file has an error, so that something may be missing. `shared` is true when it
 /// has more than classes (a protocol, a type), which other files can need without naming a class of
-/// it. A class is `#{name, line, abstract, definition, comment, methods, references}`, with
+/// it, and `references` are the classes that this names. A class is `#{name, line, abstract, definition, comment, methods, references}`, with
 /// `superclass`, without its package, when it has one. Its methods are also those that the file has
 /// outside of it (`Counter >> up => …`). `definition` is its text without the
 /// methods, `comment` is empty without a doc comment, and `references` has the classes that its
-/// methods and fields name, sorted. A method is `#{selector, class_side, line, source, sends}`, where `source`
+/// methods, its fields and the types in its declaration name, sorted. A method is `#{selector, class_side, line, source, sends}`, where `source`
 /// begins with its doc comment and `sends` are `#{selector, line}` as `find_all_sends_in_source`
 /// counts them. Every line is one of the file.
 pub(crate) fn handle_outline_source(request: &Map) -> Term {
@@ -45,6 +47,8 @@ pub(crate) fn handle_outline_source(request: &Map) -> Term {
         .iter()
         .map(|class| class_term(class, &module.method_definitions, &source))
         .collect();
+    let references: BTreeSet<String> = shared_references(&module).into_iter().collect();
+    let references: Vec<Term> = references.iter().map(|name| binary(name)).collect();
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (
@@ -52,6 +56,7 @@ pub(crate) fn handle_outline_source(request: &Map) -> Term {
             atom(if broken { "false" } else { "true" }),
         ),
         (atom("shared"), atom(if shared { "true" } else { "false" })),
+        (atom("references"), Term::from(List::from(references))),
         (atom("classes"), Term::from(List::from(classes))),
     ]))
 }
@@ -83,7 +88,7 @@ fn class_term(
             method_term(method, class_side, span, source, &mut references)
         })
         .collect();
-    references.extend(field_references(class));
+    references.extend(declaration_references(class));
     let references: Vec<Term> = references.iter().map(|name| binary(name)).collect();
     let mut entries = vec![
         (atom("name"), binary(&class.name.name)),

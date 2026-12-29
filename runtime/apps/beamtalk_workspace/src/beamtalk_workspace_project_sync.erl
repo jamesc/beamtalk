@@ -206,10 +206,10 @@ add_warnings(New, {ok, #{warnings := Warnings} = Result}) ->
 add_warnings(_New, {error, _} = Error) ->
     Error.
 
--doc "Core sync logic, called after validating beamtalk.toml exists.".
 %% Which files of test/ a sync loads.
 -type tests() :: false | all | [string()].
 
+-doc "Core sync logic, called after validating beamtalk.toml exists.".
 -spec do_sync_project(
     string(), tests(), boolean(), pid() | undefined, binary() | undefined, progress()
 ) ->

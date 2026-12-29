@@ -34,7 +34,7 @@
 
 use crate::ast::{
     CascadeMessage, ClassDefinition, Expression, Identifier, MessageSelector, MethodDefinition,
-    Module, Pattern, TypeAnnotation,
+    Module, ParameterDefinition, Pattern, TypeAnnotation,
 };
 use crate::ast_walker::WalkNode;
 use crate::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
@@ -1136,11 +1136,17 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
         .collect()
 }
 
-/// Every class that the fields of `class` name, on either side, in a type or a
-/// default value. [`find_all_references_in_source`] has those of a method.
+/// Every class that `class` names outside of its methods: in the types and
+/// default values of its fields, on either side, and in the type arguments of
+/// its superclass and its `uses:`. [`find_all_references_in_source`] has those
+/// of a method.
 #[must_use]
-pub fn field_references(class: &ClassDefinition) -> Vec<String> {
+pub fn declaration_references(class: &ClassDefinition) -> Vec<String> {
     let mut hits = Vec::new();
+    let used = class.uses.iter().flat_map(|used| &used.type_args);
+    for annotation in class.superclass_type_args.iter().chain(used) {
+        collect_all_type_refs(annotation, &mut hits);
+    }
     for field in &class.state {
         if let Some(annotation) = &field.type_annotation {
             collect_all_type_refs(annotation, &mut hits);
@@ -1152,6 +1158,54 @@ pub fn field_references(class: &ClassDefinition) -> Vec<String> {
     hits.into_iter().map(|(class, _)| class).collect()
 }
 
+/// Every class that the protocols and type aliases of `module` name, also in
+/// the methods that a protocol provides.
+#[must_use]
+pub fn shared_references(module: &Module) -> Vec<String> {
+    let mut hits = Vec::new();
+    for protocol in &module.protocols {
+        for signature in protocol
+            .method_signatures
+            .iter()
+            .chain(&protocol.class_method_signatures)
+        {
+            collect_signature(
+                &signature.parameters,
+                signature.return_type.as_ref(),
+                &mut hits,
+            );
+        }
+        for method in &protocol.provided_methods {
+            collect_method(method, &mut hits);
+        }
+    }
+    for alias in &module.type_aliases {
+        collect_all_type_refs(&alias.annotation, &mut hits);
+    }
+    hits.into_iter().map(|(class, _)| class).collect()
+}
+
+fn collect_signature(
+    parameters: &[ParameterDefinition],
+    return_type: Option<&TypeAnnotation>,
+    hits: &mut Vec<(String, Span)>,
+) {
+    for annotation in parameters
+        .iter()
+        .filter_map(|param| param.type_annotation.as_ref())
+        .chain(return_type)
+    {
+        collect_all_type_refs(annotation, hits);
+    }
+}
+
+fn collect_method(method: &MethodDefinition, hits: &mut Vec<(String, Span)>) {
+    collect_signature(&method.parameters, method.return_type.as_ref(), hits);
+    for stmt in &method.body {
+        collect_all_references(&stmt.expression, hits);
+    }
+}
+
 /// Every class name written in the methods and expressions of `module`, with
 /// its span.
 fn class_references(module: &Module) -> Vec<(String, Span)> {
@@ -1159,19 +1213,6 @@ fn class_references(module: &Module) -> Vec<(String, Span)> {
 
     // Hit order is part of the result: inline methods, then the module's own
     // expressions, then standalone definitions.
-    let collect_method = |method: &MethodDefinition, hits: &mut Vec<(String, Span)>| {
-        for param in &method.parameters {
-            if let Some(ann) = &param.type_annotation {
-                collect_all_type_refs(ann, hits);
-            }
-        }
-        if let Some(ret) = &method.return_type {
-            collect_all_type_refs(ret, hits);
-        }
-        for stmt in &method.body {
-            collect_all_references(&stmt.expression, hits);
-        }
-    };
     for class in &module.classes {
         for method in class.methods.iter().chain(class.class_methods.iter()) {
             collect_method(method, &mut hits);

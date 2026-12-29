@@ -447,28 +447,9 @@ fn mcp_remote_over_stub_ssh_answers_a_tool_call() {
         &["--remote", &address, "--start"],
         &env,
     );
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-ssh","version":"0"}}}"#,
-    );
-    let init = mcp.reply(1, Duration::from_secs(150));
-    assert!(init.get("error").is_none(), "initialize failed: {init}");
-    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"evaluate","arguments":{"code":"6 * 7"}}}"#,
-    );
-    let eval = mcp.reply(2, Duration::from_mins(1));
-    assert_eq!(
-        eval["result"]["isError"],
-        serde_json::Value::Bool(false),
-        "evaluate: {eval}"
-    );
-    assert!(
-        eval["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("42"),
-        "unexpected evaluate result: {eval}"
-    );
+    mcp.initialize("bt-ssh");
+    let text = mcp.evaluate("6 * 7");
+    assert!(text.contains("42"), "unexpected evaluate result: {text}");
     mcp.close_and_expect_eof(Duration::from_secs(30));
 }
 

@@ -61,9 +61,11 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc """
-Start `Work` as the load of `Of` with the id `Run`, unless one is under way. Answers that one, or the new one.
+Start `Work` as the load of `Of` with the id `Run`, unless one is under way. Answers that one, or the
+new one. `stopped` when `cancel-tests` came first: it records its stop before it calls `stop/1`, so
+one of the two sees the other (`beamtalk_repl_test_runs`, "Stop before start").
 """.
--spec start(binary(), all | binary(), work()) -> load().
+-spec start(binary(), all | binary(), work()) -> load() | stopped.
 start(Run, Of, Work) ->
     Marked = beamtalk_refactor_support:keep_save_mark(fun() -> Work(fun progress/3) end),
     gen_server:call(?MODULE, {start, Run, Of, Marked}).
@@ -90,10 +92,17 @@ init([]) ->
     beamtalk_logging_config:set_domain(runtime),
     {ok, #state{}}.
 
-handle_call({start, Run, Of, Work}, _From, #state{worker = none}) ->
-    Load = #{run => Run, 'of' => Of, state => starting, done => 0, total => 0, stopping => false},
-    Worker = spawn_monitor(?MODULE, work, [Work]),
-    {reply, Load, #state{load = Load, worker = Worker}};
+handle_call({start, Run, Of, Work}, _From, #state{worker = none} = State) ->
+    case beamtalk_repl_test_stops:consume(Run) of
+        true ->
+            {reply, stopped, State};
+        false ->
+            Load = #{
+                run => Run, 'of' => Of, state => starting, done => 0, total => 0, stopping => false
+            },
+            Worker = spawn_monitor(?MODULE, work, [Work]),
+            {reply, Load, State#state{load = Load, worker = Worker}}
+    end;
 handle_call({start, _Run, _Of, _Work}, _From, #state{load = Load} = State) ->
     {reply, Load, State};
 handle_call({stop, Run}, _From, #state{load = #{run := Run} = Load, worker = {_, _}} = State) ->

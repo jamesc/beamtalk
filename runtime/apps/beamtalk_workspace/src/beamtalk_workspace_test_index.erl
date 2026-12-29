@@ -54,13 +54,14 @@ A class that is loaded is here too, as its file has it.
     classes := [class()],
     %% The files with an error, of which not everything is known.
     broken := [binary()],
-    %% The files with more than classes, which others can need without naming a class of theirs.
-    shared := [binary()]
+    %% The files with more than classes, which others can need without naming a class of theirs, and
+    %% the classes that this names.
+    shared := #{binary() => [binary()]}
 }.
 -export_type([known/0, class/0, method/0]).
 
 -type stamp() :: beamtalk_workspace_project_files:file_stamp().
--type outline() :: #{complete := boolean(), shared := boolean(), classes := [class()]}.
+-type outline() :: #{complete := boolean(), shared := none | [binary()], classes := [class()]}.
 
 -record(state, {
     files = #{} :: #{string() => {stamp(), outline()}},
@@ -109,16 +110,16 @@ read_class(Name) ->
 -doc """
 The test files that the class `Name` needs, its own first: those of its superclasses and of the
 classes that these name, and what else could be needed. Waits until all files are read. `unknown`
-when no test file has the class or the files can't be read.
+when no test file has the class, `unreadable` when the files can't be read now.
 """.
--spec files_for(binary()) -> {ok, [binary()]} | unknown.
+-spec files_for(binary()) -> {ok, [binary()]} | unknown | unreadable.
 files_for(Name) ->
     case known() of
         #{state := reading} ->
             timer:sleep(?WAIT_MS),
             files_for(Name);
         #{state := failed} ->
-            unknown;
+            unreadable;
         #{state := ready, classes := Classes, shared := Shared} ->
             Needs = maps:groups_from_list(
                 fun(#{name := N}) -> N end,
@@ -127,10 +128,12 @@ files_for(Name) ->
                 end,
                 Classes
             ),
-            InShared = [N || #{name := N, file := File} <- Classes, lists:member(File, Shared)],
+            SharedFiles = maps:keys(Shared),
+            InShared = [N || #{name := N, file := File} <- Classes, is_map_key(File, Shared)],
+            FromShared = lists:append([Name | InShared], lists:append(maps:values(Shared))),
             case Needs of
                 #{Name := [{File, _} | _]} ->
-                    Files = needed([Name | InShared], Needs, #{}, Shared),
+                    Files = needed(FromShared, Needs, #{}, SharedFiles),
                     {ok, [File | lists:usort(Files) -- [File]]};
                 #{} ->
                     unknown
@@ -264,11 +267,11 @@ read_file(Path, Mtime, Index) ->
             {ok, Source, Stamp} ->
                 case beamtalk_primitive:is_utf8(Source) of
                     true -> {Stamp, outline(Path, Source, Index)};
-                    false -> {Stamp, #{complete => false, shared => false, classes => []}}
+                    false -> {Stamp, #{complete => false, shared => none, classes => []}}
                 end;
             %% Not to be read, or gone since: then the next call finds it no more.
             {error, _} ->
-                {Mtime, #{complete => false, shared => false, classes => []}}
+                {Mtime, #{complete => false, shared => none, classes => []}}
         end,
     Index ! {read, self(), Path, Read},
     ok.
@@ -277,10 +280,16 @@ read_file(Path, Mtime, Index) ->
 outline(Path, Source, Index) ->
     File = beamtalk_native_text:from_native(Path),
     case beamtalk_compiler:outline_source(Source) of
-        {ok, #{complete := Complete, shared := Shared, classes := Classes}} ->
+        {ok, #{
+            complete := Complete, shared := Shared, references := References, classes := Classes
+        }} ->
             #{
                 complete => Complete,
-                shared => Shared,
+                shared =>
+                    case Shared of
+                        true -> [copy(Reference) || Reference <- References];
+                        false -> none
+                    end,
                 classes => [kept(Class, File) || Class <- Classes]
             };
         {error, Reason, Message} when
@@ -290,7 +299,7 @@ outline(Path, Source, Index) ->
             Index ! {unanswered, self(), Path},
             exit({compiler, Path, Reason, Message});
         {error, _, _} ->
-            #{complete => false, shared => false, classes => []}
+            #{complete => false, shared => none, classes => []}
     end.
 
 %% Without the texts. What is kept is copied, as it would otherwise keep the whole answer.
@@ -342,8 +351,9 @@ answer(ToRead, #state{files = Files, reader = Reader}) ->
             beamtalk_native_text:from_native(Path)
          || {Path, #{complete := false}} <- Outlines
         ],
-        shared => [
-            beamtalk_native_text:from_native(Path)
-         || {Path, #{shared := true}} <- Outlines
-        ]
+        shared =>
+            #{
+                beamtalk_native_text:from_native(Path) => References
+             || {Path, #{shared := References}} <- Outlines, is_list(References)
+            }
     }.
