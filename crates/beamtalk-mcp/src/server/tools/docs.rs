@@ -21,7 +21,7 @@ use crate::server::params::{
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, pretty_json,
 };
-use crate::server::{validate_class_name, validate_erlang_module_name, validate_selector};
+use crate::server::{validate_class_reference, validate_erlang_module_name, validate_selector};
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::dependency_classes::dependency_layout;
@@ -174,6 +174,7 @@ fn discover_package_corpora_in(
 /// the narrower scope is both the correct filter and a smaller reply to
 /// pull over the wire on an image with many loaded classes.
 async fn doc_method_categories(client: &ReplClient, class: &str) -> Option<serde_json::Value> {
+    let (_package, class) = beamtalk_core::source_analysis::split_class_reference(class)?;
     let response = client.nav_symbols(Some("user")).await.ok()?;
     if response.is_error() {
         return None;
@@ -253,7 +254,7 @@ impl BeamtalkMcp {
             .map(|sel| sel.strip_prefix('#').unwrap_or(sel));
         let response = match (&params.class, &params.erlang_module) {
             (Some(class), None) => {
-                validate_class_name(class)?;
+                validate_class_reference(class)?;
                 selector.map(validate_selector).transpose()?;
                 self.client.class_help(class, selector).await
             }

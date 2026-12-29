@@ -776,31 +776,25 @@ answers a structured class_not_found error too.
     binary(), binary() | undefined
 ) -> beamtalk_repl_ops:op_result().
 show_codegen_class_method(ClassBin, SelectorBin) ->
-    %% Support package-qualified class names (e.g. "json@Parser")
-    case beamtalk_repl_errors:resolve_qualified_class_name(ClassBin) of
-        {error, badarg} ->
-            {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
+    case beamtalk_runtime_api:find_class(ClassBin) of
         {ok, ClassAtom} ->
-            case beamtalk_runtime_api:class_exists(ClassAtom) of
-                false ->
-                    {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
-                true ->
-                    try
-                        case
-                            validate_selector_if_present(
-                                ClassBin, ClassAtom, SelectorBin
-                            )
-                        of
-                            {error, Err} ->
-                                {error, Err};
-                            ok ->
-                                compile_class_source(ClassBin, ClassAtom)
-                        end
-                    catch
-                        error:#{error := #beamtalk_error{kind = class_not_found}} ->
-                            {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)}
-                    end
-            end
+            try
+                case
+                    validate_selector_if_present(
+                        ClassBin, ClassAtom, SelectorBin
+                    )
+                of
+                    {error, Err} ->
+                        {error, Err};
+                    ok ->
+                        compile_class_source(ClassBin, ClassAtom)
+                end
+            catch
+                error:#{error := #beamtalk_error{kind = class_not_found}} ->
+                    {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)}
+            end;
+        _ ->
+            {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)}
     end.
 
 -doc """
@@ -1218,31 +1212,25 @@ Each entry is a map with <<"name">>, <<"selector">>, <<"side">>, <<"line">>,
 """.
 -spec list_class_methods_for_ws(binary()) -> [map()].
 list_class_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
-    %% Support package-qualified class names (e.g. "json@Parser")
-    case beamtalk_repl_errors:resolve_qualified_class_name(ClassBin) of
-        {error, badarg} ->
-            [];
+    case beamtalk_runtime_api:find_class(ClassBin) of
         {ok, ClassName} ->
-            case beamtalk_runtime_api:class_exists(ClassName) of
-                false ->
-                    [];
-                true ->
-                    InstanceSelectors = lists:sort(
-                        beamtalk_runtime_api:local_instance_methods(ClassName)
-                    ),
-                    ClassSelectors = lists:sort(
-                        beamtalk_runtime_api:local_class_methods(ClassName)
-                    ),
-                    InstanceEntries = [
-                        method_ws_entry(ClassName, false, S)
-                     || S <- InstanceSelectors
-                    ],
-                    ClassEntries = [
-                        method_ws_entry(ClassName, true, S)
-                     || S <- ClassSelectors
-                    ],
-                    InstanceEntries ++ ClassEntries
-            end
+            InstanceSelectors = lists:sort(
+                beamtalk_runtime_api:local_instance_methods(ClassName)
+            ),
+            ClassSelectors = lists:sort(
+                beamtalk_runtime_api:local_class_methods(ClassName)
+            ),
+            InstanceEntries = [
+                method_ws_entry(ClassName, false, S)
+             || S <- InstanceSelectors
+            ],
+            ClassEntries = [
+                method_ws_entry(ClassName, true, S)
+             || S <- ClassSelectors
+            ],
+            InstanceEntries ++ ClassEntries;
+        _ ->
+            []
     end.
 
 -doc """
@@ -1262,20 +1250,15 @@ Each entry has the same shape as `method_ws_entry/3` plus a
 """.
 -spec list_inherited_methods_for_ws(binary()) -> [map()].
 list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
-    case beamtalk_repl_errors:resolve_qualified_class_name(ClassBin) of
-        {error, badarg} ->
-            [];
+    case beamtalk_runtime_api:find_class(ClassBin) of
         {ok, ClassName} ->
-            case beamtalk_runtime_api:class_exists(ClassName) of
-                false ->
-                    [];
-                true ->
-                    FlatInstance = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
-                    FlatClass = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
-                    InstanceEntries = inherited_ws_entries(ClassName, false, FlatInstance),
-                    ClassEntries = inherited_ws_entries(ClassName, true, FlatClass),
-                    InstanceEntries ++ ClassEntries
-            end
+            FlatInstance = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
+            FlatClass = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
+            InstanceEntries = inherited_ws_entries(ClassName, false, FlatInstance),
+            ClassEntries = inherited_ws_entries(ClassName, true, FlatClass),
+            InstanceEntries ++ ClassEntries;
+        _ ->
+            []
     end.
 
 -doc """
@@ -1362,35 +1345,30 @@ method_ws_entry(ClassName, ClassSide, Selector) ->
 
 -spec list_state_vars_for_ws(binary()) -> [map()].
 list_state_vars_for_ws(ClassBin) when is_binary(ClassBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassBin) of
-        {error, badarg} ->
-            [];
+    case beamtalk_runtime_api:find_class(ClassBin) of
         {ok, ClassName} ->
-            case beamtalk_runtime_api:class_exists(ClassName) of
-                false ->
-                    [];
-                true ->
-                    IVars = lists:sort(beamtalk_runtime_api:instance_variables(ClassName)),
-                    [
-                        #{
-                            <<"name">> => atom_to_binary(V, utf8),
-                            %% Real declaration line when the class
-                            %% was compiled with this feature (via
-                            %% beamtalk_xref:register_state_vars/2); `null`
-                            %% for a ClassBuilder-built class with no
-                            %% compiler to derive one from, or a class
-                            %% compiled before this feature landed —
-                            %% `beamtalk.navigateToStateVar` falls back to
-                            %% its source-text regex guess in that case.
-                            <<"line">> =>
-                                case beamtalk_xref:state_var_line(ClassName, V) of
-                                    undefined -> null;
-                                    Line -> Line
-                                end
-                        }
-                     || V <- IVars
-                    ]
-            end
+            IVars = lists:sort(beamtalk_runtime_api:instance_variables(ClassName)),
+            [
+                #{
+                    <<"name">> => atom_to_binary(V, utf8),
+                    %% Real declaration line when the class
+                    %% was compiled with this feature (via
+                    %% beamtalk_xref:register_state_vars/2); `null`
+                    %% for a ClassBuilder-built class with no
+                    %% compiler to derive one from, or a class
+                    %% compiled before this feature landed —
+                    %% `beamtalk.navigateToStateVar` falls back to
+                    %% its source-text regex guess in that case.
+                    <<"line">> =>
+                        case beamtalk_xref:state_var_line(ClassName, V) of
+                            undefined -> null;
+                            Line -> Line
+                        end
+                }
+             || V <- IVars
+            ];
+        _ ->
+            []
     end.
 
 -doc """

@@ -62,8 +62,7 @@ Used by protocol handlers and op modules.
     from_raise/4,
     format_name/1,
     normalize_diagnostic/1,
-    safe_to_existing_atom/1,
-    resolve_qualified_class_name/1
+    safe_to_existing_atom/1
 ]).
 
 -type class_not_found_context() :: repl | tracing | connect | release.
@@ -166,6 +165,8 @@ name. The hint depends on where the lookup failed (`Context`):
 - `connect`: the class must be loaded into the running workspace first
 - `release`: a release launcher (`bin/<name> rpc|eval`) — name a class compiled
   into the release; no REPL, workspace or `--connect` advice applies
+
+For `json@Parser` when the loaded `Parser` is another package's, the hint says that instead.
 """.
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
@@ -173,7 +174,7 @@ class_not_found(Name, Context) ->
         class_not_found,
         class_not_found_source(Context),
         iolist_to_binary([<<"Unknown class: ">>, format_name(Name)]),
-        class_not_found_hint(Context)
+        class_not_found_hint(Name, Context)
     ),
     beamtalk_error:with_details(Err, #{class => format_name(Name)}).
 
@@ -193,6 +194,18 @@ class_not_found_source(tracing) -> 'Tracing';
 class_not_found_source(connect) -> 'Program';
 class_not_found_source(release) -> 'Program';
 class_not_found_source(_) -> 'REPL'.
+
+%% A wrong package is told in every context (BT-7398).
+-spec class_not_found_hint(term(), class_not_found_context()) -> binary().
+class_not_found_hint(Name, Context) when is_binary(Name) ->
+    case beamtalk_runtime_api:find_class(Name) of
+        {other_package, Class, Package} ->
+            beamtalk_class_lookup:not_from_package_hint(Class, Package);
+        _ ->
+            class_not_found_hint(Context)
+    end;
+class_not_found_hint(_Name, Context) ->
+    class_not_found_hint(Context).
 
 -spec class_not_found_hint(class_not_found_context()) -> binary().
 class_not_found_hint(tracing) ->
@@ -494,38 +507,3 @@ normalize_diagnostic(D) when is_binary(D) ->
     #{message => D};
 normalize_diagnostic(D) ->
     #{message => beamtalk_error:term_text(D)}.
-
--doc """
-Resolve a class name that may be package-qualified (ADR 0070 Phase 6).
-
-Parses `<<"json@Parser">>` into `{ok, 'Parser'}` by looking up the
-package-qualified BEAM module name (`bt@json@parser`) in the class registry.
-Plain class names (`<<"Counter">>`) are resolved directly via `safe_to_existing_atom`.
-
-Returns `{ok, ClassAtom}` on success, or `{error, badarg}` if the class
-is not found (whether qualified or unqualified).
-""".
--spec resolve_qualified_class_name(binary()) -> {ok, atom()} | {error, badarg}.
-resolve_qualified_class_name(ClassBin) when is_binary(ClassBin) ->
-    case binary:match(ClassBin, <<"@">>) of
-        nomatch ->
-            %% Plain class name — existing behavior
-            safe_to_existing_atom(ClassBin);
-        {Pos, _Len} ->
-            %% Package-qualified: "json@Parser" → package=json, class=Parser
-            PkgBin = binary:part(ClassBin, 0, Pos),
-            ClassNameBin = binary:part(ClassBin, Pos + 1, byte_size(ClassBin) - Pos - 1),
-            %% Convert class name to snake_case module name: bt@{pkg}@{snake_case}
-            %% Delegates to beamtalk_module_name, the single
-            %% Erlang-side authority for the ClassName ⇄ bt@[pkg@]snake_case
-            %% convention. Never creates an atom for the untrusted ClassBin —
-            %% to_qualified_module_atom/2 only checks list_to_existing_atom.
-            SnakeCase = beamtalk_module_name:camel_to_snake(binary_to_list(ClassNameBin)),
-            case beamtalk_module_name:to_qualified_module_atom(SnakeCase, PkgBin) of
-                undefined ->
-                    {error, badarg};
-                _ModAtom ->
-                    %% Module name atom exists — now resolve the class name atom
-                    safe_to_existing_atom(ClassNameBin)
-            end
-    end.

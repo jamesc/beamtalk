@@ -61,6 +61,27 @@ fn validate_class_name_accepts_and_rejects() {
 }
 
 #[test]
+fn validate_class_reference_accepts_and_rejects() {
+    let rejected: Vec<(&str, String)> = ["", "counter", "json@", "@Parser", "json@parser", "My-Class"]
+        .into_iter()
+        .map(|n| {
+            (
+                n,
+                format!(
+                    "Invalid class name: '{n}'. Must be an uppercase-starting identifier, optionally with a package: 'package@Name'."
+                ),
+            )
+        })
+        .collect();
+    check(
+        "validate_class_reference",
+        validate_class_reference,
+        &["Counter", "json@Parser"],
+        &rejected,
+    );
+}
+
+#[test]
 fn validate_erlang_module_name_accepts_and_rejects() {
     let rejected: Vec<(&str, String)> = [
         "_private", // underscore-leading identifiers are variables, not atoms

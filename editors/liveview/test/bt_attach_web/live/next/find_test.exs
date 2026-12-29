@@ -34,6 +34,17 @@ defmodule BtAttachWeb.Live.Next.FindTest do
       assert found(classes, " ") == []
     end
 
+    test "looks in one package when the name is typed with it" do
+      from = fn name, package -> Map.put(class(name, ["parse"]), "package", package) end
+      classes = [from.("Parser", "json"), from.("ParserError", "json"), from.("XmlParser", "xml")]
+
+      assert found(classes, "json@Parser") == ["Parser", "ParserError"]
+      assert found(classes, " json@par") == ["Parser", "ParserError"]
+      assert found(classes, "yaml@Parser") == []
+      assert found(classes, "json@parse:") == []
+      assert found(classes, "json@") == []
+    end
+
     test "takes the words in any order, those in their own order first" do
       classes = [class("StoreOfFactoryRuns"), class("RunFactoryStore")]
       assert found(classes, "store run factory") == ["RunFactoryStore", "StoreOfFactoryRuns"]

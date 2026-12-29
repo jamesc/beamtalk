@@ -186,6 +186,7 @@ class_to_row(Name, Scope, Selectors) ->
                     <<"name">> => atom_to_binary(Name, utf8),
                     <<"source_file">> => SourceFile,
                     <<"source_origin">> => beamtalk_repl_row:source_origin_of(Name),
+                    <<"package">> => beamtalk_repl_row:package_of(Name),
                     <<"line">> => ClassLine,
                     <<"methods">> => Methods
                 }}

@@ -900,6 +900,7 @@ cold-file mode) can't see either.
     "classes": [
       {
         "name": "Counter",
+        "package": "examples",
         "source_file": "/abs/path/examples/counter.bt",
         "line": 1,
         "methods": [
@@ -909,6 +910,7 @@ cold-file mode) can't see either.
       },
       {
         "name": "MyReplRunner",
+        "package": null,
         "source_file": null,
         "line": null,
         "methods": [
@@ -923,6 +925,7 @@ cold-file mode) can't see either.
 | Field                     | Type                       | Description                                                                                                                                       |
 |---------------------------|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `classes[].name`          | string                     | Bare class name — no `(class)` suffix; consumers add disambiguators.                                                                              |
+| `classes[].package`       | string \| null             | The package the class is from; `null` when nothing tells.                                                                                        |
 | `classes[].source_file`   | string \| null             | Absolute path of the `.bt` file backing the class, or `null` for stdlib / bootstrap / `ClassBuilder` (dynamic) classes.                           |
 | `classes[].line`          | integer \| null            | 1-based line number of the class header in `source_file` (best-effort — minimum known method line). `null` when no xref entry resolves a line.    |
 | `classes[].methods`       | array                      | One entry per locally-defined selector (instance + class-side combined). Inherited selectors are not included — mirrors `Behaviour methods`.      |

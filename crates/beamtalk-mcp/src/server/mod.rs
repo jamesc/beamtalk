@@ -349,6 +349,19 @@ fn validate_class_name(name: &str) -> Result<(), rmcp::ErrorData> {
     Ok(())
 }
 
+/// Validate the name of a class that is there: `Counter`, or `json@Parser` with its package.
+fn validate_class_reference(name: &str) -> Result<(), rmcp::ErrorData> {
+    if beamtalk_core::source_analysis::split_class_reference(name).is_none() {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!(
+                "Invalid class name: '{name}'. Must be an uppercase-starting identifier, optionally with a package: 'package@Name'."
+            ),
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// Validate that a string is a valid Erlang module name.
 ///
 /// Erlang module names are unquoted atoms: start with a lowercase letter,

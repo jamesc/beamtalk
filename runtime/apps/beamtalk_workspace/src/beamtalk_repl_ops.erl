@@ -533,9 +533,11 @@ route_async(Op, Params, Msg, SessionPid, Subscriber) ->
             _ = code:ensure_loaded(Handler),
             case erlang:function_exported(Handler, handle_async, 5) of
                 true ->
-                    case check_required(Op, Params) of
-                        ok -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
-                        {error, _} = Err -> Err
+                    case checked_params(Op, Handler, Params) of
+                        {ok, Checked} ->
+                            Handler:handle_async(Op, Checked, Msg, SessionPid, Subscriber);
+                        {error, _} = Err ->
+                            Err
                     end;
                 false ->
                     unknown_op(Op)
@@ -555,13 +557,52 @@ route(Op, Params, Msg, SessionPid) ->
         {ok, beamtalk_ws_handler} ->
             unknown_op(Op);
         {ok, Handler} ->
-            case check_required(Op, Params) of
-                ok -> Handler:handle_term(Op, Params, Msg, SessionPid);
+            case checked_params(Op, Handler, Params) of
+                {ok, Checked} -> Handler:handle_term(Op, Checked, Msg, SessionPid);
                 {error, _} = Err -> Err
             end;
         error ->
             unknown_op(Op)
     end.
+
+-spec checked_params(binary(), module(), map()) -> {ok, map()} | {error, #beamtalk_error{}}.
+checked_params(Op, Handler, Params) ->
+    case check_required(Op, Params) of
+        ok -> unqualify_class(Op, Handler, Params);
+        {error, _} = Err -> Err
+    end.
+
+%% Every op that takes a class takes `json@Parser` too (BT-7398). The package is checked here,
+%% once, and the handler gets the name of the class.
+-spec unqualify_class(binary(), module(), map()) -> {ok, map()} | {error, #beamtalk_error{}}.
+unqualify_class(Op, Handler, Params) ->
+    Key = class_param(Op),
+    case Params of
+        #{Key := Text} when is_binary(Text) ->
+            case beamtalk_class_lookup:is_qualified(Text) of
+                true ->
+                    case beamtalk_runtime_api:find_class(Text) of
+                        {ok, Name} ->
+                            {ok, Params#{Key := atom_to_binary(Name)}};
+                        _ ->
+                            Context = class_context(Handler),
+                            {error, beamtalk_repl_errors:class_not_found(Text, Context)}
+                    end;
+                false ->
+                    {ok, Params}
+            end;
+        _ ->
+            {ok, Params}
+    end.
+
+%% `unload` takes its class as `module`.
+-spec class_param(binary()) -> binary().
+class_param(<<"unload">>) -> <<"module">>;
+class_param(_Op) -> <<"class">>.
+
+-spec class_context(module()) -> repl | tracing.
+class_context(beamtalk_repl_ops_perf) -> tracing;
+class_context(_Handler) -> repl.
 
 %% The one required-param check (BT-6243): each op's required params are the
 %% table's `params`. A param is missing when its key is absent; a value that is

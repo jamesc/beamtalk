@@ -226,12 +226,7 @@ is_loaded(#{name := Name}) ->
 
 -spec loaded_class(binary()) -> {ok, atom()} | none.
 loaded_class(Name) ->
-    try binary_to_existing_atom(Name, utf8) of
-        Class ->
-            case beamtalk_runtime_api:class_exists(Class) of
-                true -> {ok, Class};
-                false -> none
-            end
-    catch
-        error:badarg -> none
+    case beamtalk_runtime_api:find_class(Name) of
+        {ok, _} = Found -> Found;
+        _ -> none
     end.

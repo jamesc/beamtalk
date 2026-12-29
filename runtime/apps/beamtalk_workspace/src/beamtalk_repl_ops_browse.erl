@@ -556,10 +556,9 @@ source_links(null) ->
 
 -spec is_class_name(binary()) -> boolean().
 is_class_name(Name) ->
-    try
-        beamtalk_runtime_api:class_exists(binary_to_existing_atom(Name, utf8))
-    catch
-        error:badarg -> false
+    case beamtalk_runtime_api:find_class(Name) of
+        {ok, _} -> true;
+        _ -> false
     end.
 
 %% The method's editable source, `///` doc-comment, and signature — all read
@@ -1307,18 +1306,9 @@ validate_selector(Params) ->
 %% unknown class is a structured not-found error, not an atom-table growth.
 -spec resolve_class(binary()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 resolve_class(Cls) ->
-    case
-        beamtalk_repl_params:existing_atom_param(
-            Cls, {error, fun unknown_class/1}
-        )
-    of
-        {ok, Name} ->
-            case beamtalk_runtime_api:class_exists(Name) of
-                false -> {error, unknown_class(Cls)};
-                true -> {ok, Name}
-            end;
-        {error, _} = Err ->
-            Err
+    case beamtalk_runtime_api:find_class(Cls) of
+        {ok, _} = Found -> Found;
+        _ -> {error, unknown_class(Cls)}
     end.
 
 -spec unknown_class(binary()) -> #beamtalk_error{}.
