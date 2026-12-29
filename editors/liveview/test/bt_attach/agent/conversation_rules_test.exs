@@ -435,9 +435,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.stop(server)
       read(server, worker, "k1")
       assert [{"Not read", false, true}, {"On its way", false, true}] = waits(server)
-      Conversation.subscribe()
       Process.exit(worker, :kill)
-      assert_receive {:agent, %{status: :idle, waiting: [_, _]}}
+      assert eventually_idle(server) =~ "Stopped."
+      assert %{waiting: [_, _]} = snapshot(server)
       assert questions(server) == ["Why?", "Read"]
       refute_received {:worker, _}
     end
@@ -559,9 +559,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.stop(server)
       :ok = Conversation.release(server, id)
       assert {:error, :slow} = Conversation.take_back(server, id)
-      Conversation.subscribe()
       Process.exit(worker, :kill)
-      assert_receive {:agent, %{status: :idle, waiting: [%{text: "Two", held: true}]}}
+      assert eventually_idle(server) =~ "Stopped."
+      assert %{waiting: [%{text: "Two", held: true}]} = snapshot(server)
       refute_received {:worker, _}
     end
 
@@ -1679,6 +1679,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     ask(server)
   end
 
+  # A broadcast comes only after the conversation is written to the disk, which can take longer
+  # than `assert_receive` waits. A question to the server waits as long as that takes.
   defp eventually_idle(server, tries \\ 200) do
     case snapshot(server) do
       %{status: :idle} ->

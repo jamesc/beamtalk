@@ -31,7 +31,7 @@ use super::node_state::{
     answers_on_port, is_node_running, recorded_process_alive, unresponsive_node_error,
     workspace_node_may_be_live,
 };
-use super::process::{is_starting, start_detached_node};
+use super::process::{is_starting, settle_cut_off_start, start_detached_node};
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
     get_node_info, get_workspace_metadata, is_unused, mark_unused, mark_used, read_port_file,
@@ -309,7 +309,9 @@ impl<'a> ProjectStart<'a> {
             }
             if let Err(e) = create_workspace_impl(paths, &workspace_id, project_path) {
                 // It may belong to a node that runs without its metadata.
-                mark_used(paths, &workspace_id)?;
+                if let Err(mark) = mark_used(paths, &workspace_id) {
+                    errln!("warning: workspace '{workspace_id}' stays marked as unused: {mark}");
+                }
                 return Err(e);
             }
         }
@@ -424,6 +426,8 @@ pub fn get_or_start_workspace(
 
     // Create the workspace if it is gone again (under lock)
     create_workspace_impl(paths, &workspace_id, project_path)?;
+
+    settle_cut_off_start(paths, &workspace_id)?;
 
     // Check if node is already running (under lock)
     if let Some(node_info) = get_node_info(paths, &workspace_id)? {
