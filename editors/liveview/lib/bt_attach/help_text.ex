@@ -89,13 +89,13 @@ defmodule BtAttach.HelpText do
   end
 
   @inherited ~r/^(Inherited (?:class methods )?from \S+ \(\d+ methods\): )(.+)$/
-  @more ~r/^Use (Beamtalk help: .+) for method details\.$/
+  @more ~r/^Use (:help .+) for method details, or (Beamtalk help: .+) in code\.$/
 
   defp closing?(line), do: line =~ @inherited or line =~ @more
 
   defp closing(line) do
     line = Regex.replace(@inherited, line, "\\1`\\2`")
-    Regex.replace(@more, line, "Use `\\1` for method details.")
+    Regex.replace(@more, line, "Use `\\1` for method details, or `\\2` in code.")
   end
 
   # The indented lines at the end, under `title`. `lines` begins with the last one.

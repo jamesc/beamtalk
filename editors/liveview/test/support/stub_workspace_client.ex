@@ -948,7 +948,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def set_load_project(result), do: put(:load_project_result, result)
 
   # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
-  def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
+  def cancel_tests(run),
+    do: record({:cancel_tests, run}) && (get(:cancel_tests_result) || {:ok, 1})
+
+  def set_cancel_tests(result), do: put(:cancel_tests_result, result)
 
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)

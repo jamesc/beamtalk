@@ -106,7 +106,10 @@ defmodule BtAttachWeb.Live.Next.Panel do
           type="button"
           class="icon clear"
           phx-click="work_clear"
-          title={if @agent, do: "Clear what you ran from the list", else: "Clear the list"}
+          title={
+            if(@agent, do: "Clear what you ran from the list.", else: "Clear the list.") <>
+              " The names you gave stay."
+          }
           aria-label={if @agent, do: "Clear what you ran from the list", else: "Clear the list"}
         >
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">

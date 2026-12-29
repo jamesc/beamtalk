@@ -1962,6 +1962,19 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:cancel_tests, Stub.last_test_run_id()} in Stub.calls()
     end
 
+    test "a Stop that did not reach the command says so and can be pressed again", %{conn: conn} do
+      Stub.set_cancel_tests({:error, {:unreachable, :timeout}})
+      Stub.hold_load_tests(self())
+      view = open(conn, "/next")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      assert_receive {:loading, loader}, 1_000
+      view |> element("#work-stop") |> render_click()
+      assert has_element?(view, ".entry .bad")
+      assert has_element?(view, "#work-stop")
+      send(loader, :go_on)
+      for _ <- 1..2, do: render_async(view)
+    end
+
     test "`:sync` says what it loaded in words", %{conn: conn} do
       synced = fn classes, errors ->
         {:ok,

@@ -560,11 +560,18 @@ defmodule BtAttachWeb.NextLive do
     # nothing to interrupt.
     socket = assign(socket, :work_stopped, true)
 
-    # Files that a command loads do not run in the session.
-    if load = socket.assigns.work_load,
-      do: Facade.dispatch(:cancel_tests, %{run: load}, RequestContext.build(socket))
+    ctx = RequestContext.build(socket)
 
-    case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
+    # Files that a command loads, and its tests, do not run in the session.
+    cancelled =
+      if load = socket.assigns.work_load,
+        do: Facade.dispatch(:cancel_tests, %{run: load}, ctx),
+        else: {:ok, 0}
+
+    interrupted = Facade.dispatch(:interrupt, %{session_pid: pid}, ctx)
+
+    # What was not stopped goes on, so it is said, and Stop is still there to press again.
+    case if(match?({:ok, _}, cancelled), do: interrupted, else: cancelled) do
       :ok ->
         {:noreply, socket}
 

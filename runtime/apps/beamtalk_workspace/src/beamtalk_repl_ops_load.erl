@@ -122,33 +122,6 @@ handle_term(<<"save-section">>, Params, _Msg, _SessionPid) ->
 
 %%% Internal helpers
 
--doc """
-Save (edit → compile → reload → write-back) a project-owned native `.erl` module.
-
-The flow, in order, is fail-safe — the on-disk `.erl` is only overwritten after a
-clean compile, and gets its previous content back if the load refuses the module:
-
-  1. **Authorize** server-side via `native_module_editable_target/1`: resolve the
-     module to its on-disk `.erl` path from its *own* compile info and confirm it
-     is a project-owned native. A deps/stdlib native, an unknown module, or a
-     `.beam`-only module is rejected with a structured `#beamtalk_error{}` — the
-     client's `editable` flag is never trusted.
-  2. **Compile** the edited buffer to a temp `.erl` alongside the real one (so the
-     erlc include path — `native/include` + the generated header — resolves) via
-     `check_native_erl_file/3`, which loads nothing. On error, return the structured
-     `format_erl_compile_errors/2` maps for inline display; the real `.erl` is
-     left untouched.
-  3. **Write-back**: overwrite the real `.erl` with the edited source, atomically
-     (temp file + rename).
-  4. **Reload** from the real `.erl` via `compile_native_erl_files/2`, once, so the
-     live VM runs the new code; it also refreshes the compile-mtime so the
-     incremental native build does not see the file as stale (freshness).
-
-Returns `{value, Map}` — `Map` carries `module`, `source_file`, and either
-`ok => true` (clean) or `errors => [ErrMap]` (compile errors, same shape as the
-load path). A bad request (missing/blank module or source) returns
-`{error, #beamtalk_error{}}`.
-""".
 -spec load_project(map(), pid()) -> beamtalk_repl_ops:op_result().
 load_project(Params, SessionPid) ->
     PathBin = maps:get(<<"path">>, Params, <<".">>),
@@ -181,6 +154,33 @@ load_project(Params, SessionPid) ->
                 Warnings}
     end.
 
+-doc """
+Save (edit → compile → reload → write-back) a project-owned native `.erl` module.
+
+The flow, in order, is fail-safe — the on-disk `.erl` is only overwritten after a
+clean compile, and gets its previous content back if the load refuses the module:
+
+  1. **Authorize** server-side via `native_module_editable_target/1`: resolve the
+     module to its on-disk `.erl` path from its *own* compile info and confirm it
+     is a project-owned native. A deps/stdlib native, an unknown module, or a
+     `.beam`-only module is rejected with a structured `#beamtalk_error{}` — the
+     client's `editable` flag is never trusted.
+  2. **Compile** the edited buffer to a temp `.erl` alongside the real one (so the
+     erlc include path — `native/include` + the generated header — resolves) via
+     `check_native_erl_file/3`, which loads nothing. On error, return the structured
+     `format_erl_compile_errors/2` maps for inline display; the real `.erl` is
+     left untouched.
+  3. **Write-back**: overwrite the real `.erl` with the edited source, atomically
+     (temp file + rename).
+  4. **Reload** from the real `.erl` via `compile_native_erl_files/2`, once, so the
+     live VM runs the new code; it also refreshes the compile-mtime so the
+     incremental native build does not see the file as stale (freshness).
+
+Returns `{value, Map}` — `Map` carries `module`, `source_file`, and either
+`ok => true` (clean) or `errors => [ErrMap]` (compile errors, same shape as the
+load path). A bad request (missing/blank module or source) returns
+`{error, #beamtalk_error{}}`.
+""".
 -spec save_native_source(binary(), binary()) ->
     {value, map()} | {error, #beamtalk_error{}}.
 save_native_source(<<>>, _Source) ->

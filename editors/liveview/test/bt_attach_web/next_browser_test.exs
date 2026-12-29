@@ -283,7 +283,17 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".entry .value", text: "42")
     |> type("#work-cm .cm-content", ":")
     |> assert_has(".cm-tooltip-autocomplete li", text: ":test")
-    |> assert_has(".cm-tooltip-autocomplete li", text: "local binding names")
+    |> assert_has(".cm-tooltip-autocomplete li", text: "List the names you gave")
+    |> evaluate(
+      """
+      (() => {
+        const list = document.querySelector(".cm-tooltip-autocomplete").getBoundingClientRect()
+        const panel = document.querySelector(".work").getBoundingClientRect()
+        return list.left >= panel.left && list.right <= panel.right
+      })()
+      """,
+      &assert(&1, "the offer is wider than the panel")
+    )
     |> type("#work-cm .cm-content", "bi")
     |> assert_has(".cm-tooltip-autocomplete li[aria-selected]", text: ":bindings")
     # The first Enter takes it, once the list has been there for 75 ms. The second runs.

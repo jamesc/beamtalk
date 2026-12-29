@@ -70,7 +70,7 @@ defmodule BtAttach.HelpTextTest do
         startingAt: n
       Inherited from Actor (2 methods): pid, stop
       Inherited class methods from Class (1 methods): name
-      Use Beamtalk help: ClassName selector: #method for method details.\
+      Use :help ClassName selector for method details, or Beamtalk help: ClassName selector: #method in code.\
       """
 
       assert HelpText.to_markdown(text) == """
@@ -107,7 +107,7 @@ defmodule BtAttach.HelpTextTest do
 
              Inherited class methods from Class (1 methods): `name`
 
-             Use `Beamtalk help: ClassName selector: #method` for method details.\
+             Use `:help ClassName selector` for method details, or `Beamtalk help: ClassName selector: #method` in code.\
              """
     end
 

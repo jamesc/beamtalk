@@ -59,7 +59,7 @@ impl ReplCommandSpec {
 pub(crate) const HELP: ReplCommandSpec = ReplCommandSpec {
     name: ":help",
     aliases: &[":h", ":?"],
-    help: "Show help, or `:help <Class>` / `:help <Class> <selector>` for docs",
+    help: "Show help; add a class or method for its docs",
     takes_class_expr_arg: true,
 };
 
@@ -80,7 +80,7 @@ pub(crate) const RAW_MFA: ReplCommandSpec = ReplCommandSpec {
 pub(crate) const CLEAR: ReplCommandSpec = ReplCommandSpec {
     name: ":clear",
     aliases: &[],
-    help: "Clear the current session's local bindings",
+    help: "Forget the names you gave",
     takes_class_expr_arg: false,
 };
 
@@ -94,14 +94,14 @@ pub(crate) const JOIN: ReplCommandSpec = ReplCommandSpec {
 pub(crate) const BINDINGS: ReplCommandSpec = ReplCommandSpec {
     name: ":bindings",
     aliases: &[":b"],
-    help: "List the current session's local binding names",
+    help: "List the names you gave",
     takes_class_expr_arg: false,
 };
 
 pub(crate) const SYNC: ReplCommandSpec = ReplCommandSpec {
     name: ":sync",
     aliases: &[":s"],
-    help: "Sync the workspace with the project on disk (takes no arguments)",
+    help: "Load what changed on disk",
     takes_class_expr_arg: false,
 };
 
@@ -115,7 +115,7 @@ pub(crate) const UNLOAD: ReplCommandSpec = ReplCommandSpec {
 pub(crate) const TEST: ReplCommandSpec = ReplCommandSpec {
     name: ":test",
     aliases: &[":t"],
-    help: "Run tests, optionally scoped to one class: `:test [<ClassName>]`",
+    help: "Run the tests, or those of one class",
     takes_class_expr_arg: true,
 };
 

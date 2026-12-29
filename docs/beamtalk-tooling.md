@@ -718,7 +718,7 @@ Hint: Use Workspace classes to see loaded classes.
 │ Inherited from ProtoObject (3 methods): ==, doesNotUnderstand:args:, perform:withArguments:timeout:
 │ Inherited class methods from Object (1 methods): delegate
 │ Inherited class methods from Value (2 methods): new, new:
-│ Use Beamtalk help: ClassName selector: #method for method details.nil
+│ Use :help ClassName selector for method details, or Beamtalk help: ClassName selector: #method in code.nil
 
 > :help Integer +
 == Integer >> + ==
@@ -910,7 +910,7 @@ without `save` access is pending (see
 | Command | Description |
 |---------|-------------|
 | `:interrupt` / `:int` | Cancel a running evaluation (out-of-band interrupt over a separate connection) |
-| `:clear` | Clear all variable bindings |
+| `:clear` | Forget the names you gave |
 | `:raw-mfa [on\|off]` | Per-session: list every stack frame of an error (hidden ones too) with its raw `module:function/arity`; bare `:raw-mfa` toggles. Affects only this session |
 | `:exit` / `:quit` / `:q` | Exit the REPL (Ctrl+D also works) |
 
