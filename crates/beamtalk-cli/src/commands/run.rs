@@ -302,16 +302,22 @@ fn prepare_eval_environment(
     let pid = std::process::id();
     let workspace_id = format!("run_{pid}");
 
-    let eval_cmd = build_script_eval_cmd(
-        &workspace_id,
-        &project_path_escaped,
-        class_name,
-        selector,
-        args,
-        &beam_env.otp_apps,
-        root_package,
-        raw_mfa,
-    );
+    // The node looks for the classes there.
+    let build_subdir = beamtalk_core::build_layout::separate_dir_in_use()
+        .map_or_else(String::new, |dir| {
+            format!("application:set_env(beamtalk_runtime, build_subdir, \"{dir}\"), ")
+        });
+    let eval_cmd = build_subdir
+        + &build_script_eval_cmd(
+            &workspace_id,
+            &project_path_escaped,
+            class_name,
+            selector,
+            args,
+            &beam_env.otp_apps,
+            root_package,
+            raw_mfa,
+        );
 
     // BEAM code-path + `-eval` invocation args (distinct from the program `args`
     // above, which were embedded into `eval_cmd`).

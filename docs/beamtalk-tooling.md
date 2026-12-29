@@ -343,7 +343,7 @@ All build output goes under `_build/` in the project root. The `BuildLayout` str
     separate/                      — a second dev/ and deps/, see below
 ```
 
-If a workspace of another Beamtalk version runs from the project, `beamtalk build`, `test`, `check`, `lint`, `type-coverage`, `run <Class> <selector>`, `release`, `publish` and `deps` leave its files alone. They write to `_build/separate/` and say so. The workspace doesn't load anything from there: to take up a new dependency, stop it and start it with the version you use. `beamtalk clean` empties both places. A release always goes to `_build/release/`.
+If a workspace of another Beamtalk version runs from the project, `beamtalk build`, `test`, `check`, `lint`, `type-coverage`, `run <Class> <selector>`, `release`, `publish` and `deps` leave its files alone. They write to `_build/separate/` and say so. The workspace doesn't load anything from there, and the editor and `beamtalk-mcp` don't read it either: to take up a new dependency, stop it and start it with the version you use. `beamtalk clean` empties both places. A release always goes to `_build/release/`.
 
 For single-file builds (no `beamtalk.toml`), output goes to `build/` alongside the source file instead of `_build/dev/ebin/`.
 

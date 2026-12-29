@@ -66,6 +66,13 @@ pub fn use_separate_dir() {
     let _ = SEPARATE.set(());
 }
 
+/// The folder in `_build/` that this process compiles to, if [`use_separate_dir`] was
+/// called: a node that loads the result has to know it.
+#[must_use]
+pub fn separate_dir_in_use() -> Option<&'static str> {
+    SEPARATE.get().map(|()| SEPARATE_DIR_NAME)
+}
+
 /// `Some(<project>)` when `dir` is a fetched dependency checkout
 /// `<project>/_build/deps/<name>` — the inverse of
 /// [`BuildLayout::dep_checkout_dir`] for a directory path.

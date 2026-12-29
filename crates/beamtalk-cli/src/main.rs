@@ -794,12 +794,12 @@ fn run() -> Result<i32> {
     if let Some(code) = run_remote(&command, &env)? {
         return Ok(code);
     }
-    if let Some(dir) = compiles_for_itself(&command) {
+    if let Some((dir, build)) = compiles_for_itself(&command) {
         // Absolute, as the project of `test/` is the folder above it. A path that is
         // not there is for the command to report.
         if let Ok(dir) = beamtalk_core::paths::canonicalize(std::path::Path::new(dir)) {
             let project = beamtalk_project::discover_project_root(&dir);
-            commands::workspace::compile_beside_other_builds(&env, &paths, &project);
+            commands::workspace::compile_beside_other_builds(&env, &paths, &project, build);
         }
     }
     dispatch_command(command, &env, &paths).map(|()| 0)
@@ -807,26 +807,27 @@ fn run() -> Result<i32> {
 
 /// The path of a command that compiles a project, but not to start or use its
 /// workspace. (`repl`, `run .`, `ide` and `workspace start` claim the project.)
-fn compiles_for_itself(command: &Command) -> Option<&str> {
+fn compiles_for_itself(command: &Command) -> Option<(&str, commands::workspace::OwnBuild)> {
     use commands::deps::cli::DepsCommand;
+    use commands::workspace::OwnBuild;
     match command {
-        Command::Build { path, .. }
-        | Command::Check { path, .. }
+        Command::Check { path, .. }
         | Command::Lint { path, .. }
         | Command::Test { path, .. }
-        | Command::TypeCoverage { path, .. }
-        | Command::Release { path, .. } => Some(path),
+        | Command::TypeCoverage { path, .. } => Some((path, OwnBuild::Folder)),
+        Command::Build { path, .. } | Command::Release { path, .. } => {
+            Some((path, OwnBuild::Project))
+        }
         Command::Run {
             class_or_dot,
             connect: false,
             workspace: None,
             ..
-        } if class_or_dot != "." => Some("."),
-        // These two only read.
+        } if class_or_dot != "." => Some((".", OwnBuild::Project)),
         Command::Deps {
             action: DepsCommand::List { .. } | DepsCommand::Outdated { .. },
-        } => None,
-        Command::Publish { .. } | Command::Deps { .. } => Some("."),
+        } => Some((".", OwnBuild::Read)),
+        Command::Publish { .. } | Command::Deps { .. } => Some((".", OwnBuild::Project)),
         _ => None,
     }
 }

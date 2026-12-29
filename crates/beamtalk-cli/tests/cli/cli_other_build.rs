@@ -283,7 +283,12 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
     let test = "TestCase subclass: HelloTest\n\n  testOne => self assert: 1 equals: 1\n";
     cli_common::write_files(
         &setup.project(),
-        &[("src/Hello.bt", hello), ("test/HelloTest.bt", test)],
+        &[
+            ("src/Hello.bt", hello),
+            // The workspace has no such class.
+            ("src/Later.bt", &hello.replace("Hello", "Later")),
+            ("test/HelloTest.bt", test),
+        ],
     );
 
     let version = other_version(true);
@@ -295,6 +300,7 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
         (&["lint"], ""),
         (&["type-coverage"], ""),
         (&["run", "Hello", "run"], "from disk"),
+        (&["run", "Later", "run"], "from disk"),
     ] {
         let out = setup.run(&other, args, "");
         let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));

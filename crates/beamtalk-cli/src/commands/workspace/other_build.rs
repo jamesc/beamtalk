@@ -17,12 +17,13 @@
 use std::path::{Path, PathBuf};
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_core::build_layout::{BUILD_DIR_NAME, BuildLayout};
 use beamtalk_process::errln;
 use beamtalk_repl_protocol::handshake;
 use miette::{Result, miette};
 
 use super::lifecycle::{workspaces_of_project, workspaces_where};
-use super::storage::{NodeInfo, lock_workspace_announcing};
+use super::storage::{NodeInfo, get_workspace_metadata, lock_workspace_announcing};
 use super::{
     get_node_info, is_node_running, read_workspace_cookie, unresponsive_node_error,
     workspace_id_for_project,
@@ -143,40 +144,87 @@ fn other_build_once_started(
     running_other_build(paths, workspace_id)
 }
 
-/// Before a command that compiles the projects in `dir` for itself: if a workspace of
-/// one of them runs and is of another build, have this process write what it compiles
-/// to `_build/separate/`, and say so. So the command works while a service goes on.
+/// What a command that doesn't use the workspace has to do with the files of a project.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnBuild {
+    /// It compiles the project.
+    Project,
+    /// It compiles the project, or each one in the folder.
+    Folder,
+    /// It only reads what such commands wrote.
+    Read,
+}
+
+/// Before a command that compiles the project in `dir` for itself: if a workspace of it
+/// runs and is of another build, have this process write what it compiles to
+/// `_build/separate/`, and say so. So the command works while a service goes on.
 ///
 /// A workspace that doesn't say what it is counts as one of another build.
-pub(crate) fn compile_beside_other_builds(env: &Env, paths: &BeamtalkPaths, dir: &Path) {
-    if let Some((id, versions)) = other_build_in(env, paths, dir) {
-        beamtalk_core::build_layout::use_separate_dir();
+pub(crate) fn compile_beside_other_builds(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    dir: &Path,
+    build: OwnBuild,
+) {
+    if build == OwnBuild::Read && !has_separate_build(dir) {
+        return;
+    }
+    let Some(other) = other_build_in(env, paths, dir, build) else {
+        return;
+    };
+    beamtalk_core::build_layout::use_separate_dir();
+    if build != OwnBuild::Read {
         errln!(
-            "{versions}\nThe workspace {id} loads its code from `_build`, so this command writes to \
-             `_build/separate`."
+            "{versions}\nThe workspace {id} loads its code from `{dir}`, so this command writes \
+             to `{dir}/separate`.",
+            versions = other.versions,
+            id = other.workspace_id,
+            dir = other.build_dir.display()
         );
     }
 }
 
-/// The id of a running workspace of another build in `dir`, and a sentence that says so.
-fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path) -> Option<(String, String)> {
+fn has_separate_build(project: &Path) -> bool {
+    camino::Utf8Path::from_path(project)
+        .is_some_and(|root| BuildLayout::new(root).separate().compiled_dir().is_dir())
+}
+
+/// A running workspace of another build beside a command.
+#[derive(Debug, PartialEq)]
+struct Beside {
+    workspace_id: String,
+    /// A sentence with the two versions.
+    versions: String,
+    /// From the folder of the command.
+    build_dir: PathBuf,
+}
+
+fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path, build: OwnBuild) -> Option<Beside> {
     // A first start in progress may have no workspace yet. A project whose workspace
     // was never started has no lock file, and a build doesn't make one.
     let _started = project_lock_path(paths, dir)
         .is_ok_and(|path| path.is_file())
         .then(|| lock_project(env, paths, dir));
     let dir = beamtalk_core::paths::canonicalize(dir).ok()?;
-    let inside = |project: &Path| {
-        beamtalk_core::paths::canonicalize(project).is_ok_and(|project| project.starts_with(&dir))
+    let below = |project: &Path| {
+        let project = beamtalk_core::paths::canonicalize(project).ok()?;
+        let below = project.strip_prefix(&dir).ok()?.to_owned();
+        (build == OwnBuild::Folder || below.as_os_str().is_empty()).then_some(below)
     };
-    let workspaces = workspaces_where(paths, inside).ok()?;
+    let workspaces = workspaces_where(paths, |project| below(project).is_some()).ok()?;
     workspaces.into_iter().find_map(|id| {
         // Most have never run, or not for long.
         get_node_info(paths, &id).ok()??;
-        match other_build_once_started(env, paths, &id) {
-            Ok(other) => other.map(|other| (id, other.versions().to_owned())),
-            Err(_) => Some((id, "It did not say which Beamtalk it runs.".to_owned())),
-        }
+        let versions = match other_build_once_started(env, paths, &id) {
+            Ok(other) => other?.versions().to_owned(),
+            Err(_) => "It did not say which Beamtalk it runs.".to_owned(),
+        };
+        let project = get_workspace_metadata(paths, &id).ok()?.project_path;
+        Some(Beside {
+            workspace_id: id,
+            versions,
+            build_dir: below(&project)?.join(BUILD_DIR_NAME),
+        })
     })
 }
 
@@ -420,22 +468,34 @@ mod tests {
         let other = spawn_auth_ok_server_of(Some(other_build_versions()), hang_up);
         let two = Two::new(closed_port(), other);
         let project = two.project.path();
-        let sees = |dir: &Path| other_build_in(&env, two.home.paths(), dir);
-        // Also from a folder that holds several projects.
-        for dir in [project, project.parent().unwrap()] {
-            let (id, versions) = sees(dir).unwrap();
-            assert_eq!(id, two.other.id);
-            assert!(versions.contains(OTHER_BUILD), "{versions}");
+        let sees = |dir: &Path, build| other_build_in(&env, two.home.paths(), dir, build);
+        let folder = project.parent().unwrap();
+        let name = beamtalk_core::paths::canonicalize(project).unwrap();
+        let name = Path::new(name.file_name().unwrap());
+        for (dir, build, build_dir) in [
+            (project, OwnBuild::Project, PathBuf::from("_build")),
+            (folder, OwnBuild::Folder, name.join("_build")),
+        ] {
+            let other = sees(dir, build).unwrap();
+            assert_eq!(other.workspace_id, two.other.id);
+            assert_eq!(other.build_dir, build_dir);
+            assert!(other.versions.contains(OTHER_BUILD), "{other:?}");
         }
-        assert_eq!(sees(tempfile::tempdir().unwrap().path()), None);
+        assert_eq!(sees(folder, OwnBuild::Project), None, "it isn't compiled");
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(sees(elsewhere.path(), OwnBuild::Folder), None);
 
+        let of = |two: &Two| {
+            other_build_in(
+                &env,
+                two.home.paths(),
+                two.project.path(),
+                OwnBuild::Project,
+            )
+        };
         let same = Two::new(closed_port(), spawn_auth_ok_server(hang_up));
-        assert_eq!(
-            other_build_in(&env, same.home.paths(), same.project.path()),
-            None
-        );
+        assert_eq!(of(&same), None);
         let silent = Two::new(closed_port(), spawn_auth_error_server("Invalid cookie"));
-        let (_, why) = other_build_in(&env, silent.home.paths(), silent.project.path()).unwrap();
-        assert!(why.contains("did not say"), "{why}");
+        assert!(of(&silent).unwrap().versions.contains("did not say"));
     }
 }
