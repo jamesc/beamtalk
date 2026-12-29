@@ -109,13 +109,6 @@ impl Opened<'_> {
     /// If the workspace can't be told about the variables.
     pub(crate) fn lines(&self, args: &ApplicationArgs, is_new: bool) -> Result<Vec<String>> {
         let mut lines = Vec::new();
-        if !is_new && args.no_application && !args.pass_env.is_empty() {
-            lines.push(
-                "The workspace runs already, so `--env` changed nothing. Leave out \
-                 `--no-application` to pass the variable on and start the application."
-                    .to_string(),
-            );
-        }
         let asked = args.no_application || !args.pass_env.is_empty();
         if !is_new && asked {
             let runs = if args.no_application {
@@ -140,6 +133,12 @@ impl Opened<'_> {
                      workspace stop` ends it.",
                     self.app.unwrap_or("of the project")
                 ));
+            } else if args.no_application && !args.pass_env.is_empty() {
+                lines.push(
+                    "The workspace runs already, so `--env` changed nothing. Leave out \
+                     `--no-application` to pass the variable on and start the application."
+                        .to_string(),
+                );
             }
         }
         lines.extend(self.notice());
@@ -285,7 +284,12 @@ fn notice(
         .map(String::as_str)
         .filter(|name| !is_for_the_node(name) && env.var_os(name).is_some())
         .collect();
-    let missing: Vec<&str> = application.missing.iter().map(String::as_str).collect();
+    let missing: Vec<&str> = application
+        .missing
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !is_for_the_node(name))
+        .collect();
     if !here.is_empty() {
         let (is, them) = if here.len() == 1 {
             ("is", "it")
@@ -378,6 +382,13 @@ mod tests {
             "Set A_B, C_D in this shell, then: beamtalk workspace start --workspace front \
              --env A_B --env C_D"
         );
+    }
+
+    #[test]
+    fn a_variable_that_would_be_refused_is_not_advised() {
+        let shop = failed("ERL_KEY is not set", &["ERL_KEY"], &["ERL_KEY"]);
+        let lines = notice(&none(), &shop, Some("shop"), None);
+        assert!(!lines.concat().contains("--env"), "{lines:?}");
     }
 
     #[test]
