@@ -145,10 +145,20 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> type("#work-cm .cm-content", "#[1, 2]")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has(".entry:nth-child(1) .value", text: "#[1, 2]")
+    # The browser has the cursor on the new line as soon as there is one, so that no key
+    # goes to the old one.
+    |> evaluate("""
+    window.addEventListener("phx:work_newline", () => {
+      const at = getSelection().anchorNode
+      const last = document.querySelector("#work-cm .cm-line:last-child")
+      document.body.dataset.cursor = last.contains(at) && document.hasFocus()
+    })
+    """)
     # Three lines, the second further in, and the third as far as the second.
     |> type("#work-cm .cm-content", "#(4,")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line", count: 2)
+    |> evaluate("document.body.dataset.cursor", &assert(&1 == "true"))
     |> type("#work-cm .cm-content", "  5,")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line", count: 3)
@@ -828,6 +838,48 @@ defmodule BtAttachWeb.NextBrowserTest do
         "document.querySelector('.goes-along button').getBoundingClientRect().right <= innerWidth",
         &assert/1
       )
+    end
+
+    test "while nobody looks, the title says that it waits, and no longer once it doesn't",
+         %{conn: conn} do
+      # A page in a test has the focus always.
+      focus = fn has? ->
+        """
+        document.hasFocus = () => #{has?}
+        window.dispatchEvent(new Event("#{if has?, do: "focus", else: "blur"}"))
+        """
+      end
+
+      title = &evaluate(&1, "document.title", fn title -> assert title == &2 end)
+      waits = "● Waiting for you · "
+
+      conn
+      |> visit("/next/code/Collection")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> assert_has(".ask.may")
+      |> title.("Collection · Beamtalk")
+      |> evaluate(focus.(false))
+      |> title.(waits <> "Collection · Beamtalk")
+      |> evaluate(focus.(true))
+      |> title.("Collection · Beamtalk")
+      |> evaluate(focus.(false))
+      # Without the server nobody can answer, also when one looks and goes away again.
+      |> evaluate("window.liveSocket.disconnect()")
+      |> assert_has("title", text: "Collection · Beamtalk", exact: true)
+      |> evaluate(focus.(true))
+      |> evaluate(focus.(false))
+      |> title.("Collection · Beamtalk")
+      |> evaluate("window.liveSocket.connect()")
+      |> assert_has("title", text: waits <> "Collection · Beamtalk")
+      |> click("#next .tabs a", "Changes")
+      |> assert_has("title", text: waits <> "Changes · Beamtalk")
+      |> click(".ask.may button", "Don’t")
+      |> assert_has("title", text: "Changes · Beamtalk", exact: true)
+      # What is only named like it can't show the sign.
+      |> visit("/next/code/" <> URI.encode(waits, &URI.char_unreserved?/1))
+      |> evaluate("document.title", &refute(String.contains?(&1, "●")))
     end
 
     test "pictures are pasted and dropped, and go with a message without a word", %{conn: conn} do

@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -58,7 +58,7 @@ use crate::dto::{
 };
 use crate::failures::{self, did_not_open};
 use crate::state::{AppState, InFlight};
-use crate::{ide, links, list_window, menu, projects};
+use crate::{ide, links, list_window, menu, projects, waits};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -401,7 +401,11 @@ fn attach_and_open_window(
     {
         let app_for_close = app.clone();
         let workspace_id_for_close = workspace_id.to_string();
+        let waiting = window.clone();
         window.on_window_event(move |event| {
+            if let WindowEvent::Destroyed = event {
+                waits::gone(&waiting);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let app = app_for_close.clone();
@@ -503,8 +507,12 @@ fn open_window(
             NewWindowResponse::Deny
         })
         .on_page_load(|window, load| {
+            if load.event() == PageLoadEvent::Started {
+                waits::gone(&window);
+            }
             menu::page_shown(window.app_handle(), window.label(), load.url().path());
         })
+        .on_document_title_changed(|window, title| waits::title_changed(&window, &title))
         .build()
         .map_err(|e| e.to_string())
 }

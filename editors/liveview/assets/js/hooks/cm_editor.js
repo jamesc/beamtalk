@@ -229,6 +229,9 @@ export const CmEditor = {
           ),
           scrollIntoView: true,
         })
+        // LiveView took the focus away to send. Without it the browser still has the cursor
+        // on the old line, and the next key would go there.
+        this.view.focus()
       })
       // An example goes below what is written, once: a second click finds it there.
       this.handleEvent("work_add", ({ text }) => {

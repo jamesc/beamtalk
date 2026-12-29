@@ -32,6 +32,7 @@
 //   WorkLog           — keeps the end of a list in `/next`'s panel in view
 //   AgentBox          — the box a question to the agent is written in
 //   AskAbout          — "Ask about this" for selected text, and its key
+//   AgentWaits        — the title of `/next` while the agent waits and nobody looks
 //
 // The Workspace dock and method editor (later Phase 1 issues) build on these.
 
@@ -49,6 +50,7 @@ import { NextFind } from "./next_find"
 import { WorkLog } from "./work_log"
 import { AgentBox } from "./agent_box"
 import { AskAbout } from "./ask_about"
+import { AgentWaits } from "./agent_waits"
 
 export const Hooks = {
   CmEditor,
@@ -65,4 +67,5 @@ export const Hooks = {
   WorkLog,
   AgentBox,
   AskAbout,
+  AgentWaits,
 }

@@ -1,4 +1,12 @@
 <div id="next" class="next" phx-hook="NextPage">
+  <div
+    :if={@agent}
+    id="agent-waits"
+    phx-hook="AgentWaits"
+    data-waits={to_string(@agent.questions != [])}
+    hidden
+  >
+  </div>
   <header class="bar">
     <strong class="project">{@project[:name] || "Beamtalk"}</strong>
     <%!-- In the desktop app, which opens its list of projects for this address
