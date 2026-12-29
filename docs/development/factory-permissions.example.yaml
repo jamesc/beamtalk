@@ -84,20 +84,28 @@ push:
     askFor:
       - factory/
       - .github/
-      - AGENTS.md
-      - CLAUDE.md
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - "**/.mcp.json"
       - .claude/
+      - docs/agents/
       - Justfile
       - "**/*.just"
       - scripts/
+      - .config/
+      - .githooks/
+      - .devcontainer/
       - "**/Cargo.toml"
       - "**/Cargo.lock"
       - .cargo/
       - "**/build.rs"
       - rust-toolchain.toml
       - mise.toml
+      - .tool-versions
       - otp-support.toml
+      - runtime/tools/
       - "**/rebar.config"
+      - "**/rebar.config.script"
       - "**/rebar.lock"
       - "**/package.json"
       - "**/package-lock.json"
