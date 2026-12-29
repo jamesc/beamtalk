@@ -409,7 +409,7 @@
 
         <%!-- ── Code: a type alias ───────────────────────────────────── --%>
         <section :if={@view == :code and @alias}>
-          <h1 class="mono">{@alias.name}</h1>
+          <h1>{@alias.name}</h1>
           <.trouble :if={@alias.error}>{@alias.error}</.trouble>
           <div :for={a <- @alias.declared}>
             <p class="mute">
