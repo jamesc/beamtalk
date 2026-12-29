@@ -11,7 +11,7 @@ use super::common::*;
 fn dnu_on(diags: &[Diagnostic], needle: &str) -> bool {
     diags
         .iter()
-        .any(|d| d.message.contains(needle) && d.message.contains("does not understand"))
+        .any(|d| d.message.contains(needle) && d.message.contains(" has no "))
 }
 
 /// An unannotated method that answers a symbol has `#ok` as its inferred
@@ -29,7 +29,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok does not understand 'foo'"),
+        dnu_on(&diags, "#ok has no `foo`."),
         "the cached `#ok` return should drive a DNU on the caller, got: {diags:#?}"
     );
 }
@@ -49,7 +49,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok does not understand 'bar'"),
+        dnu_on(&diags, "#ok has no `bar`."),
         "`A` should bind to `#ok`, got: {diags:#?}"
     );
 }
@@ -69,7 +69,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok does not understand 'baz'"),
+        dnu_on(&diags, "#ok has no `baz`."),
         "the `#ok` binding should survive a Dynamic sibling, got: {diags:#?}"
     );
 }

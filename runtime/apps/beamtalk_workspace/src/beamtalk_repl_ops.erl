@@ -243,14 +243,20 @@ with_formatted_text(Result) ->
 put_formatted(#beamtalk_error{details = Details} = Err) ->
     %% `format/1` failing leaves the text out, so a client falls back to the
     %% record's message and hint rather than showing a term dump.
-    try beamtalk_error:format(Err) of
-        Text ->
+    try beamtalk_error:format_with_near(Err) of
+        {Text, Near} ->
+            %% `near`, the names of its "Did you mean", which the IDE makes clickable.
+            More =
+                case Near of
+                    none -> #{formatted => Text};
+                    _ -> #{formatted => Text, near => Near}
+                end,
             try
-                Err#beamtalk_error{details = Details#{formatted => Text}}
+                Err#beamtalk_error{details = maps:merge(Details, More)}
             catch
                 %% A record built without `details` (an FFI module that leaves
                 %% the field unset) still gets its text, never a crash.
-                error:{badmap, _} -> Err#beamtalk_error{details = #{formatted => Text}}
+                error:{badmap, _} -> Err#beamtalk_error{details = More}
             end
     catch
         _:_ -> Err
@@ -392,7 +398,7 @@ The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
 Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
 `beamtalk-mcp` gets no more than before.
 """.
--spec crashes() -> beamtalk_workspace_crashes:crashes().
+-spec crashes() -> beamtalk_workspace_crashes:crashes() | {error, unavailable}.
 crashes() ->
     beamtalk_workspace_crashes:list().
 

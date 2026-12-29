@@ -28,7 +28,7 @@ rdcX c
 // => 2
 
 rdcX m
-// => ERROR: does not understand 'm'
+// => ERROR: has no `m`
 
 RdcNew spawn beta
 // => #beta
@@ -41,7 +41,7 @@ RdcOld spawn gamma
 // => #gamma
 
 rdcX gamma
-// => ERROR: does not understand 'gamma'
+// => ERROR: has no `gamma`
 
 rdcX beta
 // => #beta

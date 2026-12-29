@@ -102,7 +102,7 @@ result first
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -127,7 +127,7 @@ result first
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -167,7 +167,7 @@ result onlyOnC
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -217,7 +217,7 @@ Value subclass: User
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -282,7 +282,7 @@ typed Value subclass: Spec
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -328,7 +328,7 @@ Value subclass: Driver
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),

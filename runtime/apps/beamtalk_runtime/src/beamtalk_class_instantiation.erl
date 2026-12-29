@@ -1472,10 +1472,7 @@ resolve_spawn_module_or_raise(ClassName, Selector, Kind) ->
             end;
         not_found ->
             raise_wrapped(
-                beamtalk_error:with_hint(
-                    beamtalk_error:new(class_not_found, ClassName, Selector),
-                    <<"The class is not loaded; it may have been removed after this code was compiled">>
-                )
+                beamtalk_class_dispatch:no_class_error(ClassName, Selector)
             )
     end.
 

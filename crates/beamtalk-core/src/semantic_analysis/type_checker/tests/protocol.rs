@@ -21,7 +21,7 @@ fn test_behaviour_protocol_superclass_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -42,7 +42,7 @@ fn test_behaviour_protocol_methods_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -63,7 +63,7 @@ fn test_behaviour_protocol_subclasses_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -84,7 +84,7 @@ fn test_behaviour_protocol_all_superclasses_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -105,7 +105,7 @@ fn test_class_protocol_name_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -126,7 +126,7 @@ fn test_class_protocol_is_class_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -147,7 +147,7 @@ fn test_unknown_class_side_message_still_warns() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu_warnings.len(),
@@ -173,7 +173,7 @@ fn test_behaviour_protocol_can_understand_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -1405,9 +1405,7 @@ fn generic_state_default_dnu_diagnosed_once_not_twice() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not understand") && d.message.contains("bogusSelectorBt3481")
-        })
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("bogusSelectorBt3481"))
         .collect();
     assert_eq!(
         dnu_warnings.len(),

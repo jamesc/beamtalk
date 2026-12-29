@@ -178,7 +178,7 @@ fn project_with_a_warning() -> tempfile::TempDir {
     project
 }
 
-const WARNING_TEXT: &str = "does not understand 'frobnicate'";
+const WARNING_TEXT: &str = "has no `frobnicate`.";
 
 /// Each call gets its own project: `build` replays cached diagnostics for
 /// unchanged files, so reusing one project would hide the flag under test.

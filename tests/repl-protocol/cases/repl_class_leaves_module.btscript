@@ -43,13 +43,13 @@ MvSub new sum
 // => 17
 
 (MvSub new: #{#c => 6}) c
-// => ERROR: does not understand
+// => ERROR: has no 
 
 MvSub new extra
 // => #extra
 
 MvSub new p
-// => ERROR: MvSub does not understand 'p'
+// => ERROR: MvSub has no `p`
 
 MvSub new respondsTo: #extra
 // => true
@@ -76,7 +76,7 @@ MvAsk base
 // => #three
 
 MvSub new extra
-// => ERROR: MvSub does not understand 'extra'
+// => ERROR: MvSub has no `extra`
 
 // === A class compiled below two ClassBuilder classes ===
 
@@ -102,7 +102,7 @@ MvLow k
 // => #k
 
 MvLow new nothing
-// => ERROR: MvLow does not understand 'nothing'
+// => ERROR: MvLow has no `nothing`
 
 // === Actors: the state and `initialize` come through a ClassBuilder class ===
 
@@ -228,7 +228,7 @@ MvD new onlyB
 // => #onlyB
 
 MvD new onlyA
-// => ERROR: MvD does not understand 'onlyA'
+// => ERROR: MvD has no `onlyA`
 
 MvD new isKindOf: MvA
 // => false

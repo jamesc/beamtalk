@@ -86,6 +86,9 @@ The canonical copy of this table is the module doc of `beamtalk_repl_ops`
   A reply from `request/3,4` carries its full display text in
   `details.formatted` (`beamtalk_error:format/1`, computed on the workspace;
   BT-5801), so a distribution-attached client renders it without a remote call.
+  When that text ends in "Did you mean …?", `details.near` has the misspelt name and the
+  near ones (`#{name => <<"Acount">>, near => [<<"Account">>]}`), so that a client can offer
+  them (BT-7377).
   A request that omits a required param (the op table's `params`) is refused by
   `dispatch/4` with kind `missing_parameter` and `details` holding `op` and
   `parameter` (BT-6243), before the handler runs.

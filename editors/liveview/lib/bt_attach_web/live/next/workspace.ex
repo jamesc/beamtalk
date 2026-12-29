@@ -17,7 +17,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1]
+    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1, words: 1]
 
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
@@ -26,6 +26,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   alias BtAttachWeb.Live.Next.Runs
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Crashes
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
@@ -117,6 +119,18 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   def lost(%{assigns: %{pending: code, pending_rest: rest}} = socket) do
     error = "The connection was lost while this ran, so its result is not known."
     add(socket, %{code: code, error: error}, rest)
+  end
+
+  @doc "Tell below the latest result that an actor has ended with an error (`Crashes`)."
+  def crashed(%{assigns: %{entries: []}} = socket, _crashed), do: socket
+
+  def crashed(socket, crashed) do
+    socket
+    |> update(
+      :entries,
+      &List.update_at(&1, -1, fn entry -> Map.put(entry, :crashed, crashed) end)
+    )
+    |> keep()
   end
 
   @doc "Clear the list, and forget what is kept, whichever page ran it."
@@ -317,12 +331,17 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     end
   end
 
-  # As the workspace itself writes the pid: seen from here, its first number is the
-  # workspace's node.
-  defp address(pid) do
+  @doc """
+  A pid as the workspace itself writes it: seen from here, its first number is the
+  workspace's node.
+  """
+  def pid_text(pid) do
     [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
-    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
+    "<0.#{id}.#{serial}"
   end
+
+  # The address of its page.
+  defp address(pid), do: Paths.object([pid |> pid_text() |> String.slice(1..-2//1)])
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"
@@ -359,8 +378,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       </div>
       <.given :if={@entry[:output]} class="out" text={@entry.output} />
       <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
-      <.given :if={@entry[:error]} class="bad" text={@entry.error} />
+      <.failure :if={@entry[:error]} entry={@entry} />
       <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
+      <Crashes.line :if={@entry[:crashed]} crashed={@entry.crashed} />
       <p :if={@entry.rest != []} class="note mute small">
         {not_run(length(@entry.rest))}
       </p>
@@ -380,6 +400,42 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     </div>
     """
   end
+
+  attr :entry, :map, required: true
+
+  # The error, in which a near name puts what was run, corrected, into the box.
+  defp failure(%{entry: %{near: [_ | _] = near, error: error}} = assigns) do
+    assigns = assign(assigns, parts: Near.parts(error, Enum.map(near, & &1.name)))
+
+    ~H"""
+    <p class="given mono bad" phx-no-format><.piece :for={part <- @parts} part={part} id={@entry.id} /></p>
+    """
+  end
+
+  defp failure(assigns), do: ~H|<.given class="bad" text={@entry.error} />|
+
+  defp piece(%{part: {:name, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+
+    ~H"""
+    <button
+      type="button"
+      class="link"
+      phx-click="work_near"
+      phx-value-id={@id}
+      phx-value-name={@name}
+      title="Put the code into the box with this name"
+      phx-no-format
+    >{@name}</button>
+    """
+  end
+
+  defp piece(%{part: {:code, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+    ~H|<code>{@name}</code>|
+  end
+
+  defp piece(assigns), do: ~H|{@part}|
 
   attr :running, :any, required: true
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
@@ -561,10 +617,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # One thing a run gave. A long one is cut: the page has to stay usable.
   defp given(assigns) do
     {text, cut?} = shown(assigns.text)
-    assigns = assign(assigns, text: text, cut?: cut?)
+    # What the program gave is shown as it is, backticks too.
+    assigns = assign(assigns, text: text, cut?: cut?, said?: assigns.class in ["bad", "amber"])
 
     ~H"""
-    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span><span :if={@gone} class="mute"> · {@gone}</span></p>
+    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}><.words :if={@said?} text={@text} />{if !@said?, do: @text}</span><span :if={@gone} class="mute"> · {@gone}</span></p>
     <.cut :if={@cut?} />
     """
   end

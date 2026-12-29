@@ -71,7 +71,7 @@ fn a_class_with_neither_selector_reports_the_selector_as_written() {
     );
     assert_eq!(
         msgs,
-        vec!["Neither does not understand 'ifFalse:ifTrue:'".to_string()],
+        vec!["Neither has no `ifFalse:ifTrue:`.".to_string()],
         "the DNU must name the selector as written"
     );
 }

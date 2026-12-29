@@ -128,9 +128,7 @@ class_named(ClassName) when is_atom(ClassName) ->
                     class_not_found,
                     ClassName,
                     undefined,
-                    beamtalk_class_dispatch:no_class_hint(
-                        ClassName, <<"No class of this name is loaded">>
-                    )
+                    beamtalk_class_dispatch:no_class_hint(ClassName)
                 )};
         ClassObject ->
             {ok, ClassObject}

@@ -20,12 +20,11 @@ TestCase subclass: Bt7068BlockArityTest
       aBlock value
       nil
     ] on: Error do: [:x | x]
-    self
-      assert: e kind
-      equals: #arity_mismatch
-    self
-      assert: e message
-      equals: "Wrong number of arguments: block expects {expected} but was called with {given}"
+    self assert: e kind equals: #arity_mismatch
+    takes := expected =:= 0 ifTrue: ["no"] ifFalse: [expected printString]
+    s := expected =:= 1 ifTrue: [""] ifFalse: ["s"]
+    got := given =:= 0 ifTrue: ["none"] ifFalse: [given printString]
+    self assert: e message equals: "This block takes {takes} argument{s}, but got {got}."
 
   /// `receiver selector: ... block`, with the block last, through `perform:`.
   perform: selector on: receiver with: arguments given: given =>

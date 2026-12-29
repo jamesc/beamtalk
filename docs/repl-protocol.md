@@ -1549,7 +1549,7 @@ Clients subscribe automatically on connection.
         "classification": "signature_change",
         "severity": "warning",
         "category": "Dnu",
-        "message": "String does not understand '+'",
+        "message": "String has no `+`.",
         "note": null,
         "sites": [{"method": "refresh", "classSide": false, "line": 14}],
         "start": 0,
@@ -1593,7 +1593,7 @@ Errors are reported with structured messages:
 ```json
 {
   "id": "msg-001",
-  "error": "Integer does not understand 'foo'\nHint: Check spelling or use 'respondsTo:' to verify method exists",
+  "error": "Integer has no `foo`.",
   "error_kind": "does_not_understand",
   "status": ["done", "error"]
 }

@@ -35,12 +35,12 @@ TestCase subclass: EmptyCollectionAccessTest
   testListFirstMessageNamesTheCondition =>
     message := [#() first] on: Error do: [:e | e message]
     self assert: (message includesSubstring: "is empty")
-    self deny: (message includesSubstring: "does not understand")
+    self deny: (message includesSubstring: " has no ")
 
   testListAtMessageNamesTheCondition =>
     message := [#() at: 1] on: Error do: [:e | e message]
     self assert: (message includesSubstring: "is empty")
-    self deny: (message includesSubstring: "does not understand")
+    self deny: (message includesSubstring: " has no ")
 
   // empty_collection is catchable as a RuntimeError, so `on:do:` can
   // discriminate it from an unrelated failure in the same block.

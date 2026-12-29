@@ -556,7 +556,7 @@ typed Object subclass: Caller
     let dnu_warnings: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -615,7 +615,7 @@ typed Object subclass: Caller
     let dnu_warnings: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         !dnu_warnings.is_empty(),

@@ -77,6 +77,7 @@ mod class_hierarchy_and_method_validators;
 mod class_state_removed;
 mod dead_code_super_and_shadowing;
 mod flattened_provision_diagnostics;
+mod forgotten_self;
 mod hierarchy_injection_and_singleton_types;
 mod local_threading;
 mod match_arm_analysis;

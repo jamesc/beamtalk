@@ -23,8 +23,8 @@ calls this with the keys it reads.
 -doc """
 Answer `nil` when every key of `Options` is in `Known`, and raise an
 `argument_error` otherwise. It names the first unknown key (in term order, so
-the same Dictionary always reports the same one) and the known key nearest to
-it, and its hint lists them all. The values are never in the error.
+the same Dictionary always reports the same one) and the known keys near it,
+and its hint lists them all. The values are never in the error.
 """.
 -spec check(atom(), atom(), [atom(), ...], map()) -> nil | no_return().
 check(Class, Selector, Known, Options) ->
@@ -36,12 +36,20 @@ check(Class, Selector, Known, Options) ->
 -spec refuse(atom(), atom(), [atom(), ...], term()) -> no_return().
 refuse(Class, Selector, Known, Key) ->
     Text = key_text(Key),
-    Nearest = nearest(Text, Known),
-    Message = beamtalk_error:format_text(
-        "Unknown option ~ts for ~ts '~ts': did you mean #~ts?",
-        [shown(Key), Class, Selector, Nearest]
+    KnownTexts = [atom_to_binary(K) || K <- Known],
+    Near =
+        case lists:member(Text, KnownTexts) of
+            %% The right name, as a String.
+            true -> [Text];
+            false -> beamtalk_near_names:near(Text, KnownTexts)
+        end,
+    Message = beamtalk_near_names:with_near(
+        beamtalk_error:format_text(
+            "Unknown option `~ts` for ~ts `~ts`.", [shown(Key), Class, Selector]
+        ),
+        [<<"#", Name/binary>> || Name <- Near]
     ),
-    Names = lists:join(<<", ">>, [<<"#", (atom_to_binary(K))/binary>> || K <- Known]),
+    Names = lists:join(<<", ">>, [shown(K) || K <- Known]),
     Hint = iolist_to_binary([<<"The options are ">>, Names, <<" (Symbols)">>]),
     Error0 = beamtalk_error:new(argument_error, Class, Selector),
     Error1 = beamtalk_error:with_message(Error0, Message),
@@ -55,15 +63,3 @@ key_text(Key) when is_atom(Key) -> atom_to_binary(Key);
 key_text({beamtalk_string, Bin}) when is_binary(Bin) -> Bin;
 key_text(Key) when is_binary(Key) -> Key;
 key_text(Key) -> beamtalk_error:term_text(Key).
-
-nearest(Text, Known) ->
-    Scored = [{string:jaro_similarity(Text, atom_to_binary(K)), K} || K <- Known],
-    {_, Best} = lists:foldl(
-        fun
-            ({Score, K}, {Top, _}) when Score > Top -> {Score, K};
-            (_, Acc) -> Acc
-        end,
-        hd(Scored),
-        tl(Scored)
-    ),
-    Best.

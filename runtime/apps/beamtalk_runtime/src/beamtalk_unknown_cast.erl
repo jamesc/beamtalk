@@ -45,7 +45,7 @@ handled(Selector, #beamtalk_error{kind = does_not_understand, selector = Selecto
     Class = beamtalk_tagged_map:class_of(State),
     Source = beamtalk_actor_waits:arriving(),
     ?LOG_ERROR(
-        "~ts does not understand '~ts', ~ts. It had no effect",
+        "~ts has no `~ts`, ~ts. It had no effect",
         [Class, Selector, source_text(Source)],
         #{class => Class, selector => Selector, source => Source, domain => [beamtalk, runtime]}
     ),

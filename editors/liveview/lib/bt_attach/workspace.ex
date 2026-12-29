@@ -1695,6 +1695,26 @@ defmodule BtAttach.Workspace do
     rpc(:beamtalk_repl_subscriptions, :subscribe, [:reload_check, pid])
   end
 
+  @doc """
+  Tell `pid` when an actor ends with an error: it gets `:beamtalk_crashes_changed`, at most
+  about once a second, and reads `crashes/0` again (BT-7386). It ends with `pid`.
+  """
+  def subscribe_crashes(pid) when is_pid(pid) do
+    rpc(:beamtalk_repl_subscriptions, :subscribe_crashes, [pid])
+  end
+
+  @doc """
+  The last actors that ended with an error, the newest first (`beamtalk_workspace_crashes`,
+  BT-7386), or `{:error, reason}`, as from a workspace that is older than this list.
+  """
+  def crashes do
+    case rpc(:beamtalk_repl_ops, :crashes, []) do
+      %{entries: entries} when is_list(entries) -> {:ok, entries}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
   @doc "Unsubscribe `pid` from the reload-check push stream via the facade."
   def unsubscribe_reload_check(pid) when is_pid(pid) do
     rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:reload_check, pid])

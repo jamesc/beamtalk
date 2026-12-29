@@ -16,7 +16,7 @@
 
 use crate::ast::{Literal, MatchArm, Pattern};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
-use crate::semantic_analysis::string_utils::edit_distance;
+use crate::semantic_analysis::near_names::nearest_name;
 use crate::semantic_analysis::validators::is_concrete_leaf_class;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
@@ -133,11 +133,8 @@ impl TypeChecker {
     }
 
     /// Finds the closest singleton member of `ty` (a closed singleton union)
-    /// to `target` by edit distance, for the "did you mean" suggestion in
-    /// [`check_impossible_singleton_comparison`]. Mirrors
-    /// `validation/`'s `closest_state_slot` thresholding (distance > 0,
-    /// distance ≤ 3, distance less than half the target's length) so typo
-    /// suggestions read consistently across the checker. Returns `None` for
+    /// to `target` (`near_names`), for the "did you mean" suggestion in
+    /// [`check_impossible_singleton_comparison`]. Returns `None` for
     /// anything other than a closed singleton union (including `Symbol`
     /// itself, `Negation`, and every other shape `type_admits_singleton`
     /// already lets through unchanged).
@@ -145,25 +142,11 @@ impl TypeChecker {
         let InferredType::Union { members, .. } = ty else {
             return None;
         };
-        // Distances are over the source spelling (`#foo`), so the threshold
-        // counts the `#` as it always has.
-        let target = eco_format!("#{target}");
-        let mut best: Option<(EcoString, usize)> = None;
-        for member in members {
-            let InferredType::Singleton { name, .. } = member else {
-                continue;
-            };
-            let spelled = eco_format!("#{name}");
-            let dist = edit_distance(target.as_str(), spelled.as_str());
-            if dist > 0
-                && dist <= 3
-                && dist < target.len() / 2 + 1
-                && best.as_ref().is_none_or(|(_, d)| dist < *d)
-            {
-                best = Some((spelled, dist));
-            }
-        }
-        best.map(|(name, _)| name)
+        let names = members.iter().filter_map(|member| match member {
+            InferredType::Singleton { name, .. } => Some(name),
+            _ => None,
+        });
+        nearest_name(target, names).map(|name| eco_format!("#{name}"))
     }
 
     /// ADR 0102 §2: whether the singleton `singleton` (`#foo`) could

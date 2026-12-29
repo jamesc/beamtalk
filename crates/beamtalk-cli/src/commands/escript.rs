@@ -615,7 +615,8 @@ fn generate_boot_module(
          \x20       {{ok, EntryClass}} ->\n\
          \x20           beamtalk_script_harness:dispatch(EntryClass, '{selector}', {dispatch_args});\n\
          \x20       _ ->\n\
-         \x20           beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []),\n\
+         \x20           beamtalk_script_harness:write_error(\"Error: ~ts~n\",\n\
+         \x20               [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]),\n\
          \x20           halt(1)\n\
          \x20   end.\n\
          \n\

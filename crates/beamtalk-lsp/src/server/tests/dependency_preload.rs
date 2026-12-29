@@ -84,7 +84,7 @@ async fn diagnostics_for_main(app: &Path, main_source: &str) -> Vec<String> {
 fn dnu_for<'a>(messages: &'a [String], selector: &str) -> Vec<&'a String> {
     messages
         .iter()
-        .filter(|m| m.contains("does not understand") && m.contains(&format!("'{selector}'")))
+        .filter(|m| m.contains(&format!(" has no `{selector}`.")))
         .collect()
 }
 

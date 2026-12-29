@@ -42,6 +42,7 @@ Used by protocol handlers and op modules.
     {class_not_found, 2},
     {class_not_found, 4},
     {method_not_found, 3},
+    {class_method_not_found, 3},
     {method_span_unresolved, 3},
     {core_compile_error, 2}
 ]).
@@ -154,10 +155,21 @@ The one `session_down` error: the request's REPL session process has died.
 session_down(Hint) ->
     make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
 
+-spec method_not_there(atom(), both | class, atom() | binary()) -> #beamtalk_error{}.
+method_not_there(ClassName, Side, Selector) ->
+    beamtalk_error:method_not_there(
+        ClassName,
+        Side,
+        Selector,
+        iolist_to_binary([
+            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
+        ])
+    ).
+
 -doc """
 The one constructor for a `class_not_found` error, used by every op.
 
-The message is always `Unknown class: Name` and `details` carries the class
+The message is always "No class is called `Name`." and `details` carries the class
 name. The hint depends on where the lookup failed (`Context`):
 
 - `repl`: point at `Workspace classes`
@@ -170,13 +182,24 @@ For `json@Parser` when the loaded `Parser` is another package's, the hint says t
 """.
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
-    Err = make(
-        class_not_found,
-        class_not_found_source(Context),
-        iolist_to_binary([<<"Unknown class: ">>, format_name(Name)]),
-        class_not_found_hint(Name, Context)
+    NameBin = format_name(Name),
+    Err = beamtalk_error:with_details(
+        make(
+            class_not_found,
+            class_not_found_source(Context),
+            beamtalk_error:no_class_message(NameBin)
+        ),
+        #{class => NameBin}
     ),
-    beamtalk_error:with_details(Err, #{class => format_name(Name)}).
+    case beamtalk_runtime_api:find_class(NameBin) of
+        %% A wrong package is told in every context (BT-7398).
+        {other_package, Class, Package} ->
+            beamtalk_error:with_hint(
+                Err, beamtalk_class_lookup:not_from_package_hint(Class, Package)
+            );
+        _ ->
+            beamtalk_error:with_near(Err, {class, NameBin}, class_not_found_hint(Context))
+    end.
 
 -doc """
 The refusal of an edit to a class whose source the workspace does not have (a
@@ -194,18 +217,6 @@ class_not_found_source(tracing) -> 'Tracing';
 class_not_found_source(connect) -> 'Program';
 class_not_found_source(release) -> 'Program';
 class_not_found_source(_) -> 'REPL'.
-
-%% A wrong package is told in every context (BT-7398).
--spec class_not_found_hint(term(), class_not_found_context()) -> binary().
-class_not_found_hint(Name, Context) when is_binary(Name) ->
-    case beamtalk_runtime_api:find_class(Name) of
-        {other_package, Class, Package} ->
-            beamtalk_class_lookup:not_from_package_hint(Class, Package);
-        _ ->
-            class_not_found_hint(Context)
-    end;
-class_not_found_hint(_Name, Context) ->
-    class_not_found_hint(Context).
 
 -spec class_not_found_hint(class_not_found_context()) -> binary().
 class_not_found_hint(tracing) ->
@@ -331,29 +342,9 @@ ensure_structured_error({invalid_request, Reason}) ->
 ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);
 ensure_structured_error({method_not_found, ClassName, Selector}) ->
-    %% canonical DNU message — call beamtalk_error:generate_message/3
-    %% (via with_selector/2 when Selector is an atom) instead of hand-rolling
-    %% the "does not understand" text a third time.
-    Err0 = beamtalk_error:new(does_not_understand, ClassName),
-    Err1 =
-        case Selector of
-            S when is_atom(S) ->
-                beamtalk_error:with_selector(Err0, S);
-            _ ->
-                %% Selector arrived as a binary (e.g. no existing atom for it,
-                %% so the caller couldn't safely mint one) — still render via
-                %% generate_message/3 rather than reimplementing the quoting.
-                beamtalk_error:with_message(
-                    Err0,
-                    beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
-                )
-        end,
-    beamtalk_error:with_hint(
-        Err1,
-        iolist_to_binary([
-            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
-        ])
-    );
+    method_not_there(ClassName, both, Selector);
+ensure_structured_error({class_method_not_found, ClassName, Selector}) ->
+    method_not_there(ClassName, class, Selector);
 ensure_structured_error({class_not_found, Expected, Path, Defined}) when is_list(Defined) ->
     %% beamtalk_repl_loader_reload:verify_class_present/3: the file compiled but does
     %% not define the class the caller expected.

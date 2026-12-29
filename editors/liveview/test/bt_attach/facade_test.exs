@@ -22,6 +22,8 @@ defmodule BtAttach.FacadeTest do
     # BT-5199: the wire `kill`, `actors` and `sessions` operations.
     def kill_actor(term), do: record({:kill, term}) && :ok
     def actors, do: record({:actors}) && {:ok, []}
+    def crashes, do: record({:crashes}) && {:ok, []}
+    def subscribe_crashes(pid), do: record({:sub_crashes, pid}) && :ok
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
 
     # BT-5825: the Processes pane's tree (per scope) and node list.
@@ -235,7 +237,7 @@ defmodule BtAttach.FacadeTest do
       # :save (Owner-only, like flush).
       assert Facade.capability(:save_native_source) == :save
 
-      for read <- ~w(inspect bindings actors complete hover
+      for read <- ~w(inspect bindings actors crashes subscribe_crashes complete hover
                      diagnostics
                      subscribe_transcript subscribe_bindings
                      subscribe_classes
@@ -347,6 +349,12 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:actors, %{}, observer) == {:ok, []}
       assert RecordingClient.calls() == [{:actors}]
     end
+  end
+
+  test "an Observer may read the actors that crashed, and hear of the next (BT-7386)" do
+    observer = %{role: :observer}
+    assert Facade.dispatch(:crashes, %{}, observer) == {:ok, []}
+    assert Facade.dispatch(:subscribe_crashes, %{pid: self()}, observer) == :ok
   end
 
   describe "live-Inspector per-object tracking ops (ADR 0095 §5 / BT-2489)" do

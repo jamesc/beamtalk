@@ -278,7 +278,7 @@ Actor subclass: ActorThreadingCorpus
   // StateAcc}` tuple instead of unpacking it, so the very next read of the
   // local in the same block invocation returned a tuple instead of the
   // mutated scalar (BT-3162's original repro used the tuple as a binary `+`
-  // operand and crashed with `Tuple does not understand '+'`).
+  // operand and crashed with `Tuple has no +`).
   //
   // BT-3173 then fixed the remaining, deeper gap: `analyze_block` only
   // propagated a nested block's local writes to the *enclosing* block for

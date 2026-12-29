@@ -14,7 +14,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [doc: 1, trouble: 1]
+  import BtAttachWeb.Live.Next.Components, only: [doc: 1, trouble: 1, words: 1]
 
   alias BtAttach.Agent.Quoted
   alias BtAttach.DocFormat
@@ -57,7 +57,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
       <div class="title">
         <h1>{@text.name}</h1>
       </div>
-      <.trouble :if={@text.error}>{@text.error}</.trouble>
+      <.trouble :if={@text.error}><.words text={@text.error} /></.trouble>
       <.doc text={@text.text} try={@try} rows={@rows} named all />
       <details
         :if={@text.text != ""}
