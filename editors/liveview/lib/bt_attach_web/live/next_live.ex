@@ -180,6 +180,7 @@ defmodule BtAttachWeb.NextLive do
      |> Find.close()
      |> Structure.close()
      |> clear_unread()
+     |> Code.forget_package()
      |> read()
      |> Code.leave_note()
      |> Tests.keep()

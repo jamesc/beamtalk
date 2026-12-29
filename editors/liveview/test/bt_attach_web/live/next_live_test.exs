@@ -3294,6 +3294,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, fold.(false))
       assert has_element?(view, "h1", "HTTP")
 
+      # A click on the name opens it again, on its page and after another one.
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+      view |> element(fold.(true)) |> render_click()
+      render_patch(view, "/next/tests")
+      assert has_element?(view, fold.(false))
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+
       view |> element(".list .to", "Standard library") |> render_click()
       assert_patch(view, "/next/package/stdlib")
       # The same number as in the list, not the one of its application file.

@@ -188,7 +188,10 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
-  @doc "Open the group of the package `name`, once when the page turns to it, as `reveal/2`."
+  @doc """
+  Open the group of the package `name` when the page turns to it. Reading the page again
+  leaves the group as it is: see `forget_package/1`.
+  """
   def reveal_package(%{assigns: %{revealed: {:package, name}}} = socket, name), do: socket
 
   def reveal_package(%{assigns: %{project: project}} = socket, name) do
@@ -196,6 +199,12 @@ defmodule BtAttachWeb.Live.Next.Code do
     |> update(:open_groups, &MapSet.put(&1, ClassList.key_of(name, project)))
     |> assign(:revealed, {:package, name})
   end
+
+  @doc "The reader goes somewhere: a click on a package's name opens its group again."
+  def forget_package(%{assigns: %{revealed: {:package, _name}}} = socket),
+    do: assign(socket, :revealed, nil)
+
+  def forget_package(socket), do: socket
 
   # ── A class page ────────────────────────────────────────────────────────────
 

@@ -162,8 +162,9 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   @doc """
   The list as groups, one below the other: `%{key, title, to, level, open, count, rows}`.
   `to` is the page of a package, `nil` for a group that is none. `level` is how deep a
-  group stands in others, and `open` is `nil` for a heading that does not fold. Each row is `%{name, depth, to, note}`. A closed group has no rows, and
-  what is below it is left out.
+  group stands in others, and `open` is `nil` for a heading that does not fold. Each row
+  is `%{name, depth, to, note}`. A closed group has no rows, and what is below it is left
+  out.
 
   With a filter there is one group, of everything whose name matches. `order` is one of
   `orders/1`, `project` is `Workspace.project/0`, and `others` are the rows of the type
