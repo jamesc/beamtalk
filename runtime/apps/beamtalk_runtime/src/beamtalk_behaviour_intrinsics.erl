@@ -923,8 +923,15 @@ Answers `Value isKindOf: Class` for an instance of any representation, from the
 class table (`beamtalk_class_derived_cache:inherits_from/2`), without sending a
 message: a match arm must not run user code. An
 unregistered class name answers `false`.
+
+A class is an instance of `Class` and what `Class` inherits, as for
+`objectIsKindOf/2` (BT-7403).
 """.
 -spec valueIsKindOfClass(term(), atom()) -> boolean().
+valueIsKindOfClass(Value, Class) when
+    is_atom(Class), (?IS_CLASS_OBJECT(Value) orelse ?IS_METACLASS_OBJECT(Value))
+->
+    beamtalk_class_derived_cache:inherits_from('Class', Class);
 valueIsKindOfClass(Value, Class) when is_atom(Class) ->
     beamtalk_class_derived_cache:inherits_from(beamtalk_primitive:class_of(Value), Class).
 

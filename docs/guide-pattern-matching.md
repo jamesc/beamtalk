@@ -54,7 +54,7 @@ n match: [
 | Tuple | `{a, b}` | a tuple of exactly this size, but not an actor reference, a `String` or a supervisor. A trailing comma is allowed |
 | Array | `#[a, b]` | an `Array` of exactly this size |
 | List | `#()`, `#(a, b)`, `#(h \| t)` | a `List`. See [List Patterns](#list-patterns) |
-| Map | `#{#k => v}`, `#{"k" => v}` | a `Dictionary`, or a `Value` with such fields, that has these keys; others are ignored. See [Map Patterns](#map-patterns) |
+| Map | `#{#k => v}`, `#{"k" => v}` | a `Dictionary`, or a `Value` with such fields, that has these keys; others are ignored. `#{}` matches any `Dictionary` and nothing else. See [Map Patterns](#map-patterns) |
 | Result | `Result ok: v`, `Result error: e` | a `Result`. There are no such patterns for other classes |
 | Binary | `<<n:8, rest/binary>>` | bytes and bits. See [Binaries](#binaries) |
 
@@ -144,11 +144,11 @@ It works for every class, built-in or your own, also for actors, supervisors and
 | an abstract class with no subclass that your package can see | is a compile error, even if a package that uses yours has one |
 | `EtsTid`, `IoDevice`, `ZlibStream` | never match, and the compiler warns: at run time these are plain Erlang values |
 | `List(Integer)` and the like | type arguments are a compile error. Write `List` |
-| `Class`, `Behaviour` | never match. A class as the value, such as `Integer` itself, matches no type pattern, not even `x :: Object`. Test it with `isKindOf: Class` |
 | `Symbol` | doesn't match `nil`, `true` or `false` |
 | `Binary` | matches a `String` too. To tell them apart, put `s :: String` first |
 | `Bitstring` | matches only bits that are no whole number of bytes, never a `Binary` |
 
+- **A class as the value,** such as `Integer` itself, matches `_ :: Class`, `_ :: Behaviour` and `_ :: Object`, but not `_ :: Integer`.
 - **Inside another pattern** the form is matched first (size, keys, `ok:` or `error:`), then the types from left to right, then the guard. The next arm is tried if any of them fails. So the guard `n > 5` after `n :: Integer` never sees anything else.
 - **Not together with a binary:** a pattern that has both a binary and a type pattern inside it is a compile error. Split the match in two.
 - **Later arms know what is left.** After `s :: String` the value's type no longer includes `String`, and after `nil` no `Nil`. With `pair :: Tuple(Symbol, String | Nil)`, the arm `{e, path}` after `{_, nil}` has `path` as a `String`. An arm with a guard, or one where two elements decide (`{#a, nil}`), rules out nothing.
@@ -205,7 +205,7 @@ answer                         // => 42
 - **The length must be exact,** for tuples, arrays and lists, as in an arm. End the pattern with `...rest` if there may be [more elements](#the-rest-of-the-elements).
 - **The kind must fit:** `{a, b}` reads a `Tuple`, `#[a, b]` and `#(a, b)` read an `Array` or a `List`, and `#(h | t)` and `#()` read a `List` only.
 - **When it doesn't fit,** it is a compile error if the length or the kind of a literal is known, or the length of a `Tuple(A, B, C)`. If only the declared type has another kind, it is a warning in the category `type`. Otherwise `#pattern_mismatch` is raised, before any name is bound.
-- **Maps:** a missing key raises `#key_error`, and a value that is no map raises `#type_error`. A key whose value is `_` isn't checked at all.
+- **Maps:** a missing key raises `#key_error`, also if its value is `_`. A value that is no map, which includes an `Array`, a `Set` and a `Bag`, raises `#type_error`. `#{} := v` checks that `v` is a `Dictionary`.
 - **Every name may occur only once.**
 
 ### What Differs from an Arm
@@ -263,7 +263,8 @@ pull match: [#{"head" => #{"repo" => #{"full_name" => name}}} -> name; _ -> "non
 
 - The arm matches only if every level does. A `nil` on the way, or anything that is no map, is a miss.
 - Put into one pattern what must be there together. Give a part that may be missing a `match:` of its own, as above.
-- Other keys are ignored at every level, so `#{"head" => #{}}` matches any map under `"head"`, and also an `Array`, a `Set` or a value object. For a `Dictionary` only, write `_ :: Dictionary`.
+- Other keys are ignored at every level, so `#{"head" => #{}}` matches any `Dictionary` under `"head"`, but no `Value`.
+- An `Array`, a `Set` and a `Bag` match no map pattern.
 - With `:=` take two steps: `#{"head" => head} := pull`, then `#{"sha" => sha} := head`.
 - A `Value` that was built before a [hot reload](beamtalk-tooling.md#values-built-before-a-reload) added a field has the default of that field.
 
