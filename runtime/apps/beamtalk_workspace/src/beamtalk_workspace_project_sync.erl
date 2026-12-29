@@ -284,7 +284,7 @@ do_sync_project_clean(
         beamtalk_workspace_project_files:scan(filename:join(AbsPath, "src"), ".bt"),
     #{files := TestFound, left_out := TestLeftOut} =
         case IncludeTests of
-            true -> beamtalk_workspace_project_files:scan(filename:join(AbsPath, "test"), ".bt");
+            true -> beamtalk_workspace_project_files:scan_tests(AbsPath);
             false -> #{files => [], left_out => []}
         end,
     BtFound = SrcFound ++ TestFound,

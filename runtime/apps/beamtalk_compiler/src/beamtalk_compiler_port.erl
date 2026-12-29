@@ -52,6 +52,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_definition_selector_spans/6,
     build_class_module_index_in_source/4,
     module_name_for_path/4,
+    outline_source/2,
     scan_source_dependencies/2,
     project_alias_declarations/2,
     check_min_beamtalk/2,
@@ -65,6 +66,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     add_compile_options/2
 ]).
 
+-export_type([source_outline/0]).
 -export_type([class_replacement/0, class_hierarchy/0]).
 
 -ifdef(TEST).
@@ -1476,6 +1478,62 @@ handle_replace_class_definition_response(#{status := error, reason := _} = Resp)
 handle_replace_class_definition_response(Other) ->
     unexpected_port_response("Unexpected class-replacement response", Other).
 
+-doc """
+What `outline_source/2` answers. `complete` is false when the file has an error, so that something
+may be missing. `definition` is the text of the class without its methods. Every line is one of the
+file.
+""".
+-type source_outline() :: #{
+    complete := boolean(),
+    classes := [
+        #{
+            name := binary(),
+            superclass => binary(),
+            line := pos_integer(),
+            abstract := boolean(),
+            definition := binary(),
+            comment := binary(),
+            references := [binary()],
+            methods := [
+                #{
+                    selector := binary(),
+                    class_side := boolean(),
+                    line := pos_integer(),
+                    source := binary(),
+                    sends := [#{selector := binary(), line := pos_integer()}]
+                }
+            ]
+        }
+    ]
+}.
+
+-doc "The classes and methods in `Source`, and what they send and refer to, without a compile (BT-7374).".
+-spec outline_source(port(), binary()) ->
+    {ok, source_outline()} | {error, atom(), binary()}.
+outline_source(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => outline_source, source => Source},
+        outline_source,
+        ?PORT_TIMEOUT_MS,
+        fun handle_outline_source_response/1,
+        port
+    );
+outline_source(_Port, _Source) ->
+    {error, bad_argument, <<"outline_source: source must be a binary">>}.
+
+-spec handle_outline_source_response(term()) ->
+    {ok, source_outline()} | {error, atom(), binary()}.
+handle_outline_source_response(#{status := ok, complete := Complete, classes := Classes}) when
+    is_boolean(Complete), is_list(Classes)
+->
+    {ok, #{complete => Complete, classes => Classes}};
+handle_outline_source_response(#{status := error, reason := Reason} = Resp) ->
+    Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
+    {error, Reason, Message};
+handle_outline_source_response(Other) ->
+    unexpected_port_response("Unexpected outline-source response", Other).
+
 -doc "What `scan_source_dependencies/2` reports of a source file.".
 -type source_scan() :: #{
     classes := [map()],
@@ -1849,6 +1907,7 @@ fails if an atom in the fixture does not exist in a fresh VM once this module is
 -spec reply_atoms() -> [atom()].
 reply_atoms() ->
     [
+        abstract,
         alias_name,
         aliases,
         allowed,
@@ -1863,7 +1922,10 @@ reply_atoms() ->
         class_name,
         class_not_found,
         class_refs,
+        class_side,
         classes,
+        comment,
+        complete,
         core_erlang,
         current,
         declaration_parse_error,
@@ -1923,6 +1985,7 @@ reply_atoms() ->
         packages,
         param_types,
         params,
+        references,
         pre_loaded_alias_collision,
         prev_source,
         previous,

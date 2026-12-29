@@ -5,6 +5,8 @@ Accepted (2026-11-24)
 
 This **supersedes the cross-file part of [ADR 0066](0066-open-class-extension-methods.md)**: a `Class >> selector => ...` definition in a file that does not define `Class`. Superseded: §2 (the `Class+Feature.bt` file convention), §3 (ETS dispatch with interleaved lookup), §4 (compile-time conflict detection and type metadata), §6 (load order), §7 (ETS table lifecycle), and the BT-5002, BT-5060 and BT-5061 lookup-order amendments. Also superseded: §5 (sealed classes can be extended), because neither remaining form of `>>` can reach a stdlib class. Kept: the `>>` syntax (§1) for same-file methods and for live method definition, and the `>>` reflection operator.
 
+> **To be amended by [ADR 0174](0174-class-known-by-package-and-name.md) (accepted 2026-12-29, not built yet).** `package@Class >> method` comes back at the prompt only, to patch one of two classes with the same name. In files it stays an error.
+
 The first draft of this ADR proposed replacing cross-file `>>` with retroactive protocol implementations (`Proto implementFor: Class`). The owner decided to remove first and defer the replacement until a concrete need appears, and to remove without a deprecation period, because no package uses the feature. That design is kept under [Future direction](#future-direction-retroactive-protocol-implementations).
 
 **How to read the evidence.** A claim marked *(read)* was checked by reading the cited code on `main` at `9dcf825`. A claim marked *(inferred)* follows from that reading but was not checked directly. A claim marked *(reviewer)* was reported by an adversarial review pass and spot-checked, not read in full. Nothing in this ADR was verified by running the system.

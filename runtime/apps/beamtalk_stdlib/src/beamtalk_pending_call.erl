@@ -287,10 +287,10 @@ result(Self, Response, Method) ->
 value_or_raise(#{receiver := Receiver, selector := Selector, class := Class}, {reply, Reply}) ->
     beamtalk_actor_send:read_reply(Receiver, Reply, Selector, Class);
 value_or_raise(Self, {error, {Reason, _Dest}}) ->
-    raise_down(Self, Reason).
+    down(Self, Reason).
 
--spec raise_down(t(), term()) -> no_return().
-raise_down(#{receiver := Receiver, selector := Selector, name := Name}, Reason) ->
+-spec down(t(), term()) -> term().
+down(#{receiver := Receiver, selector := Selector, class := Class, name := Name}, Reason) ->
     NoProc =
         case Name of
             undefined -> actor_dead;
@@ -301,7 +301,7 @@ raise_down(#{receiver := Receiver, selector := Selector, name := Name}, Reason) 
             undefined -> {?NOBODY, node()};
             _ -> Receiver
         end,
-    beamtalk_actor_send:raise_receiver_down(Reason, Dest, Selector, NoProc).
+    beamtalk_actor_send:receiver_down(Reason, Dest, Selector, Class, NoProc).
 
 -doc """
 `cancel`: stop waiting. `true` if the call was still waiting, `false` if its answer

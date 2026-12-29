@@ -650,6 +650,50 @@ Run all loaded TestCase subclasses and return aggregated results. Each test entr
 {"id": "msg-052", "results": {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "duration": 0.0, "tests": []}, "status": ["done"]}
 ```
 
+#### `project-tests` — What Is in the Project's Test Files (BT-7374)
+
+The classes of the project's `test/` files, whether they are loaded or not: a project opens without its
+tests, and loading them takes a while in a big one. The files are read; nothing is compiled, loaded or
+run.
+
+**Request:** `kind` says what is asked.
+
+```json
+{"op": "project-tests", "id": "msg-054", "kind": "classes"}
+{"op": "project-tests", "id": "msg-055", "kind": "senders", "selector": "increment"}
+{"op": "project-tests", "id": "msg-056", "kind": "tests-of", "class": "Counter"}
+{"op": "project-tests", "id": "msg-057", "kind": "class", "class": "CounterTest"}
+```
+
+* `classes`: the classes that are **not loaded**, each `{name, superclass, comment, abstract,
+  source_file, source_origin, line, tests, methods}`. `tests` has the selectors that `beamtalk test`
+  would run, inherited ones included; it is empty for a helper, an abstract class and a sample in
+  `test/fixtures/`.
+* `senders`: `sites`, the methods of the classes that are not loaded that send `selector`, as
+  `nav-query` has them.
+* `tests-of`: `tests`, the test classes whose methods name `class`, each `{class, loaded, tests}`,
+  loaded or not.
+* `class`: `class`, a row as for `classes` with the `definition`, the whole `comment` and the `source`
+  of each method; `null` for a class that is loaded or in no test file.
+
+**Response:**
+```json
+{
+  "id": "msg-056",
+  "value": {
+    "state": "ready",
+    "broken": [],
+    "tests": [{"class": "CounterTest", "loaded": false, "tests": ["testIncrement"]}]
+  },
+  "status": ["done"]
+}
+```
+
+`state` is `reading` until all files are read, from the first request on, and after a file changed: what
+is missing in the answer may still be there. Ask again a moment later. It is `failed` when the compiler,
+which parses the files, doesn't answer. `broken` lists the files with an error, of which something may be
+missing.
+
 #### `load-tests` — Load the Project's Test Files (BT-2557)
 
 Load the project's `test/` `.bt` files into the live image so subsequent
@@ -1013,6 +1057,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
+| `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
 | `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
@@ -1037,6 +1082,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `changes` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `agent-turn` | `key` | `turn`, `owner` | `workspace` | `admin` | `beamtalk_repl_ops_state` |
 | `info` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
+| `project-text` | `name` | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `start-application` | — | — | `workspace` | `change` | `beamtalk_repl_ops_state` |
 | `git-status` | — | — | `always` | `read` | `beamtalk_repl_ops_git` |
 | `git-diff` | `path` | — | `always` | `read` | `beamtalk_repl_ops_git` |
@@ -1232,10 +1278,10 @@ contract; the table gives the shape per operation family.
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `agent-turn`, `info`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns}` (`open_turns` lists the questions that an IDE's agent works on now; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
+| Workspace state | `flush`, `changes`, `agent-turn`, `info`, `project-text`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns}` (`open_turns` lists the questions that an IDE's agent works on now; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

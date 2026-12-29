@@ -1791,7 +1791,7 @@ Common uses:
 
   It also stays silent when the same method, or the same native function, gives such a resource up again (`ets:delete/1`, `port_close`, `cancel_timer`, `Ets delete`). The development check finds some of the rest.
 
-  **The development check.** A build without `--optimize`, and a class compiled in the REPL's workspace, checks each `new`, `new:`, `startLink` and `startLink:` when it runs, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The process that a `startLink` or `startLink:` answers may be linked. `beamtalk release`, an escript and `--optimize` builds contain no check. What it can't see:
+  **The development check.** A build without `--optimize`, and a class compiled in the REPL's workspace, checks each `new`, `new:`, `startLink` and `startLink:` when it runs, and a `Value`'s generated `new`, or its generated constructor over the public fields, when a field default that it fills in runs code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The process that a `startLink` or `startLink:` answers may be linked. `beamtalk release`, an escript and `--optimize` builds contain no check. What it can't see:
     - a constructor that nobody ran, or one that raised;
     - a timer;
     - who made a link: one that another process makes to the caller at the same moment is reported as the constructor's;
@@ -10166,6 +10166,8 @@ Internal class 'TokenBuffer' appears in public signature of 'Parser >> tokenize:
 
 All methods on an internal class are effectively internal. The method-level modifier is only meaningful on public classes. The check applies equally to a same-file `>>` method (`Parser >> tokenize: …`) and to a live `>>` patch.
 
+The files of the package's `test/` folder are left out of this check: nothing outside the package can use what they declare, so a test class or a fixture may name the package's internal classes in its signatures and fields. An internal class of another package stays an error there too (`E0401`).
+
 #### Metadata
 
 Visibility is recorded in `__beamtalk_meta/0` as a compile-time constant atom (`public` or `internal`); internal fields are listed under `internal_fields`. Tooling (LSP, REPL completions) uses this field to filter internal items from cross-package suggestions while still showing them in `:help` output.
@@ -10254,7 +10256,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | Class | Description |
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
-| **Subprocess**, **ReactiveSubprocess** | OS process execution ([ADR 0051](ADR/0051-subprocess-execution.md)) |
+| **Subprocess**, **ReactiveSubprocess** | OS process execution; `close` ends the program and its actor ([ADR 0051](ADR/0051-subprocess-execution.md)) |
 | **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](#jsonmapping--declarative-json-field-mapping) |

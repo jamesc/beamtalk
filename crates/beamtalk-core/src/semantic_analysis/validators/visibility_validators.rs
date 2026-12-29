@@ -43,11 +43,16 @@ use std::collections::{HashMap, HashSet};
 ///
 /// `current_package` is the package being compiled. When `None` (REPL / script),
 /// no visibility checks are run — there is no cross-package context.
+///
+/// `is_test_source` leaves out the leaked-visibility check (E0402): a test
+/// source is no part of what the package offers, so its signatures may name the
+/// package's internal classes (BT-7390). Another package's stay refused (E0401).
 pub fn check_class_visibility(
     module: &Module,
     hierarchy: &ClassHierarchy,
     alias_registry: &AliasRegistry,
     current_package: Option<&str>,
+    is_test_source: bool,
     provision_packages: &HashMap<EcoString, EcoString>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -76,7 +81,7 @@ pub fn check_class_visibility(
         }
 
         // E0402: leaked visibility — only applies to public classes
-        if !class.is_internal {
+        if !class.is_internal && !is_test_source {
             check_leaked_visibility_class(
                 class,
                 alias_registry,
@@ -145,15 +150,24 @@ pub fn check_class_visibility(
         }
     }
 
-    check_standalone_method_visibility(module, current_pkg, hierarchy, alias_registry, diagnostics);
+    check_standalone_method_visibility(
+        module,
+        current_pkg,
+        hierarchy,
+        alias_registry,
+        is_test_source,
+        diagnostics,
+    );
 }
 
-/// E0401 and E0402 for the standalone (`Class >> selector`) methods of `module`.
+/// E0401 and E0402 for the standalone (`Class >> selector`) methods of `module`;
+/// for `is_test_source`, see [`check_class_visibility`].
 fn check_standalone_method_visibility(
     module: &Module,
     current_pkg: &str,
     hierarchy: &ClassHierarchy,
     alias_registry: &AliasRegistry,
+    is_test_source: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // E0401: extension method targets
@@ -182,13 +196,15 @@ fn check_standalone_method_visibility(
             check_expression_cross_package(&stmt.expression, current_pkg, hierarchy, diagnostics);
         }
 
-        check_standalone_signature_leaked(
-            method_def,
-            current_pkg,
-            hierarchy,
-            alias_registry,
-            diagnostics,
-        );
+        if !is_test_source {
+            check_standalone_signature_leaked(
+                method_def,
+                current_pkg,
+                hierarchy,
+                alias_registry,
+                diagnostics,
+            );
+        }
     }
 }
 
@@ -1574,6 +1590,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1613,6 +1630,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1638,6 +1656,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1670,6 +1689,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1694,6 +1714,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1716,6 +1737,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1738,6 +1760,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             None,
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1758,6 +1781,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1781,6 +1805,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1804,6 +1829,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("my_app"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1833,6 +1859,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1861,6 +1888,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1889,6 +1917,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1918,6 +1947,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1950,6 +1980,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -1967,6 +1998,41 @@ mod tests {
         );
     }
 
+    /// BT-7390: what a test source declares is no part of the package's surface.
+    /// Another package's internal class stays refused there.
+    #[test]
+    fn a_test_source_reports_e0401_but_no_e0402() {
+        let module = parse_bt(
+            "internal Object subclass: TokenBuffer\n  data => nil\n\n\
+             Value subclass: ParserTest\n\
+             \x20 field: buffer :: TokenBuffer = nil\n\
+             \x20 tokenize: input :: TokenBuffer -> TokenBuffer => nil\n\
+             \x20 state -> ParserState => nil\n\n\
+             ParserTest >> more -> TokenBuffer => nil",
+        );
+        let mut h = build_hierarchy_with_internal_class(&module, "ParserState", "other");
+        h.stamp_package("json");
+        let messages = |is_test_source| {
+            let mut diags = Vec::new();
+            check_class_visibility(
+                &module,
+                &h,
+                &AliasRegistry::new(),
+                Some("json"),
+                is_test_source,
+                &HashMap::new(),
+                &mut diags,
+            );
+            let count = |text: &str| diags.iter().filter(|d| d.message.contains(text)).count();
+            (
+                count("Internal class 'TokenBuffer'"),
+                count("'ParserState' is internal to package 'other'"),
+            )
+        };
+        assert_eq!(messages(false), (4, 1));
+        assert_eq!(messages(true), (0, 1));
+    }
+
     #[test]
     fn e0402_no_check_without_current_package() {
         let module = parse_bt(
@@ -1981,6 +2047,7 @@ mod tests {
             &h,
             &AliasRegistry::new(),
             None,
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -2025,6 +2092,7 @@ mod tests {
             &h,
             &alias_registry,
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
@@ -2052,6 +2120,7 @@ mod tests {
             &h,
             &alias_registry,
             Some("json"),
+            false,
             &HashMap::new(),
             &mut diags,
         );
