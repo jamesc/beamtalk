@@ -28,6 +28,8 @@ the `initialize` step passes its result through
   `self stopWith:` in a continuation).
 - `exit_normal` (BT-4104) — as `stop_continue`, but the step stops with
   reason `normal` (a `self stopWith: #normal` straight after `initialize`).
+- `{call, Actor}` (BT-7442) — `initialize` sends `getValue` to `Actor`, and fails as
+  a generated actor does when that raises.
 - `fail_after_first` (BT-4033) — bumps the `counters` ref in `starts` and
   succeeds only on the first start; every later start (an OTP restart,
   which replays the same args) fails its `initialize` like `crash`.
@@ -66,6 +68,13 @@ handle_continue(initialize = Continue, #{mode := crash_slow_exit} = State) ->
 handle_continue(initialize = Continue, #{mode := {raise, Class, Error}} = State) ->
     Stack = [{?MODULE, initialize, 2, [{file, "test_init_ack_actor.erl"}, {line, 1}]}],
     beamtalk_actor:ack_initialized(Continue, {stop, {Class, Error, Stack}, State});
+handle_continue(initialize = Continue, #{mode := {call, Actor}} = State) ->
+    try beamtalk_actor:sync_send(Actor, getValue, []) of
+        _ -> beamtalk_actor:ack_initialized(Continue, {noreply, State})
+    catch
+        Class:Error:Stack ->
+            beamtalk_actor:ack_initialized(Continue, {stop, {Class, Error, Stack}, State})
+    end;
 handle_continue(slow = Continue, #{delay := Delay} = State) ->
     %% sleep: simulates slow continue (class 2)
     timer:sleep(Delay),

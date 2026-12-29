@@ -19,14 +19,14 @@ connection failures to `#beamtalk_error{}`; and, for spawn/lookup, a
 
 The `*_target` functions are `erpc` targets, so their module name is part of
 the wire contract between nodes. `beamtalk_actor` keeps one-line delegates
-for `remote_spawn_target/2,3`, `remote_spawn_with_target/3,4` and
-`remote_named_target/2` (BT-5861 added the trailing author argument; the
-old arities spawn with no author, so an older origin can still drive this
-node), and every `erpc:call/5` made from this module names
+for `remote_spawn_target/2,3,4`, `remote_spawn_with_target/3,4,5` and
+`remote_named_target/2` (BT-5861 added the trailing author argument, BT-7442
+after it the processes that wait for the start; the old arities spawn without
+them, so an older origin can still drive this node), and every `erpc:call/5` made from this module names
 `beamtalk_actor` (`?BT_ACTOR_WIRE_MODULE`), so a node running this release
 can drive a peer that predates the split and vice versa. The delegates stay
-for at least one release. A new origin retries at the old arity, without the author, only when a peer
-answers `undef` for the new one and a probe confirms the peer does not export it (an `undef`
+for at least one release. A new origin retries at the next older arity only when a peer
+answers `undef` for the newer one and a probe confirms the peer does not export it (an `undef`
 raised inside a peer that has it is not retried; remote spawn is not idempotent).
 """.
 
@@ -41,9 +41,11 @@ raised inside a peer that has it is not retried; remote spawn is not idempotent)
     remote_spawn/4,
     remote_spawn_target/2,
     remote_spawn_target/3,
+    remote_spawn_target/4,
     remote_spawn_with/5,
     remote_spawn_with_target/3,
     remote_spawn_with_target/4,
+    remote_spawn_with_target/5,
     remote_failure_error/4,
     remote_timeout_error_record/3
 ]).
@@ -103,7 +105,12 @@ remote_spawn_target(ClassName, NameOrUndefined) ->
 -spec remote_spawn_target(atom(), atom() | undefined, term()) ->
     {ok, pid()} | {error, term()}.
 remote_spawn_target(ClassName, NameOrUndefined, Author) ->
-    with_origin_author(Author, fun() -> do_remote_spawn_target(ClassName, NameOrUndefined) end).
+    remote_spawn_target(ClassName, NameOrUndefined, Author, []).
+
+-spec remote_spawn_target(atom(), atom() | undefined, term(), [pid()]) ->
+    {ok, pid()} | {error, term()}.
+remote_spawn_target(ClassName, NameOrUndefined, Author, Waiting) ->
+    for_origin(Author, Waiting, fun() -> do_remote_spawn_target(ClassName, NameOrUndefined) end).
 
 do_remote_spawn_target(ClassName, NameOrUndefined) ->
     case beamtalk_actor_ffi:class_mod_for(ClassName) of
@@ -164,7 +171,12 @@ remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
 -spec remote_spawn_with_target(atom(), atom() | undefined, term(), term()) ->
     {ok, pid()} | {error, term()}.
 remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
-    with_origin_author(Author, fun() ->
+    remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author, []).
+
+-spec remote_spawn_with_target(atom(), atom() | undefined, term(), term(), [pid()]) ->
+    {ok, pid()} | {error, term()}.
+remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author, Waiting) ->
+    for_origin(Author, Waiting, fun() ->
         do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs)
     end).
 
@@ -172,11 +184,12 @@ remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
 %% `set_propagated_author/1`) for the spawn's `initialize`. BT-5863: afterwards
 %% restore whatever author the caller held before (a throwaway erpc worker held
 %% none), so a caller's own propagated author survives the scoped set.
-with_origin_author(Author, Fun) ->
+%% BT-7442: `Waiting` are the processes on the origin that wait for the start.
+for_origin(Author, Waiting, Fun) ->
     Prior = beamtalk_refactor_support:propagated_author(),
     ok = beamtalk_refactor_support:set_propagated_author(Author),
     try
-        Fun()
+        beamtalk_start_waiters:while_waited_for(Waiting, Fun)
     after
         ok = beamtalk_refactor_support:set_propagated_author(Prior)
     end.
@@ -256,27 +269,9 @@ is_named_answer(_) -> false.
 ) -> {ok, pid()} | {error, #beamtalk_error{}}.
 remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, ExtraArgs) ->
     Base = [ClassName, NameOrUndefined | ExtraArgs],
-    %% BT-5861: the author rides last. A peer that predates it has only the old
-    %% arity and answers `undef`; retry there without the author (losing the
-    %% author is acceptable, losing the spawn is not). BT-5863: retry only when
-    %% the peer lacks the new function itself, never for an `undef` raised
-    %% inside it (remote spawn is not idempotent).
-    NewArgs = Base ++ [beamtalk_refactor_support:session_author()],
-    Result =
-        case erpc_spawn(Node, TargetFun, NewArgs) of
-            {error, {other, undef}} = Undef ->
-                case peer_exports_target(Node, TargetFun, length(NewArgs)) of
-                    {ok, false} -> erpc_spawn(Node, TargetFun, Base);
-                    {ok, true} -> Undef;
-                    %% Probe could not reach the peer: report that, not `undef`.
-                    {error, {node_down, _}} = Down -> Down;
-                    {error, timeout} = Timeout -> Timeout;
-                    {error, {no_room, _}} = Full -> Full;
-                    {error, {other, _}} -> Undef
-                end;
-            Answered ->
-                Answered
-        end,
+    WithAuthor = Base ++ [beamtalk_refactor_support:session_author()],
+    WithWaiting = WithAuthor ++ [beamtalk_actor_send:waiting_chain()],
+    Result = erpc_spawn_newest(Node, TargetFun, [WithWaiting, WithAuthor, Base]),
     case Result of
         {ok, {ok, Pid}} ->
             {ok, Pid};
@@ -463,6 +458,30 @@ peer_exports_target(Node, TargetFun, Arity) ->
         [?BT_ACTOR_WIRE_MODULE, TargetFun, Arity],
         ?BT_REMOTE_CALL_TIMEOUT
     ).
+
+%% Spawn with the first of these argument lists that the peer has a function for, newest
+%% first. A peer that predates an argument answers `undef`; losing the author (BT-5861)
+%% or the processes that wait (BT-7442) is acceptable, losing the spawn is not. The next
+%% list is tried only when the peer lacks the function itself, never for an `undef`
+%% raised inside it: remote spawn is not idempotent (BT-5863).
+-spec erpc_spawn_newest(node(), atom(), [[term()], ...]) -> term().
+erpc_spawn_newest(Node, TargetFun, [Oldest]) ->
+    erpc_spawn(Node, TargetFun, Oldest);
+erpc_spawn_newest(Node, TargetFun, [Args | Older]) ->
+    case erpc_spawn(Node, TargetFun, Args) of
+        {error, {other, undef}} = Undef ->
+            case peer_exports_target(Node, TargetFun, length(Args)) of
+                {ok, false} -> erpc_spawn_newest(Node, TargetFun, Older);
+                {ok, true} -> Undef;
+                %% Probe could not reach the peer: report that, not `undef`.
+                {error, {node_down, _}} = Down -> Down;
+                {error, timeout} = Timeout -> Timeout;
+                {error, {no_room, _}} = Full -> Full;
+                {error, {other, _}} -> Undef
+            end;
+        Answered ->
+            Answered
+    end.
 
 -spec erpc_spawn(node(), atom(), [term()]) -> term().
 erpc_spawn(Node, TargetFun, Args) ->

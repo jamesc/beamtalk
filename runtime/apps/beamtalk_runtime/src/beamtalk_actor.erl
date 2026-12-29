@@ -170,6 +170,7 @@ decode/encode helpers and the pending-action helpers.
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-4090: the `ReplyTo` handle (runtime-minted, `'$beamtalk_class'`-tagged).
@@ -368,10 +369,10 @@ decode/encode helpers and the pending-action helpers.
 -export([
     delegate_error/1,
     do_announce_actor_lifecycle/2,
-    is_stop_timeout/1,
+    is_wait_timeout/1,
     normalize_stop_reason/1,
     request_continuation/4,
-    stop_timeout_type_error/1,
+    wait_timeout_type_error/3,
     sync_stop/4
 ]).
 
@@ -393,8 +394,10 @@ decode/encode helpers and the pending-action helpers.
     pid_class_name/1,
     remote_spawn_target/2,
     remote_spawn_target/3,
+    remote_spawn_target/4,
     remote_spawn_with_target/3,
     remote_spawn_with_target/4,
+    remote_spawn_with_target/5,
     remote_named_target/2,
     'allRegistered'/1,
     unregister/1
@@ -939,19 +942,23 @@ sync_stop(ActorPid, Reason, Timeout, Selector) ->
             )
     end.
 
--doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".
--spec is_stop_timeout(term()) -> boolean().
-is_stop_timeout(infinity) -> true;
-is_stop_timeout(Timeout) -> is_integer(Timeout) andalso Timeout >= 0.
+-doc """
+Whether a stop or a send can wait for `Timeout`: a number of milliseconds that
+`receive ... after` takes, or `infinity`.
+""".
+-spec is_wait_timeout(term()) -> boolean().
+is_wait_timeout(infinity) -> true;
+is_wait_timeout(Ms) -> is_integer(Ms) andalso Ms >= 0 andalso Ms =< ?MAX_TIMEOUT_MS.
 
--spec stop_timeout_type_error(atom()) -> #beamtalk_error{}.
-stop_timeout_type_error(Selector) ->
-    beamtalk_error:new(
-        type_error,
-        unknown,
-        Selector,
-        <<"Timeout must be a non-negative integer (milliseconds) or #infinity">>
-    ).
+-doc "The error for a `Timeout` that `is_wait_timeout/1` refuses.".
+-spec wait_timeout_type_error(atom(), atom(), term()) -> #beamtalk_error{}.
+wait_timeout_type_error(Class, Selector, Timeout) ->
+    Error = beamtalk_error:with_message_fmt(
+        beamtalk_error:new(type_error, Class, Selector),
+        "A timeout must be from 0 to ~b ms, or `#infinity`. This one is ~ts.",
+        [?MAX_TIMEOUT_MS, beamtalk_primitive:print_string(Timeout)]
+    ),
+    beamtalk_error:with_details(Error, #{value => Timeout}).
 
 -doc """
 BT-3967: record a deferred self-stop. The first request in a dispatch wins
@@ -2193,6 +2200,9 @@ remote_spawn_with_target(A1, A2, A3) -> beamtalk_actor_remote:remote_spawn_with_
 remote_spawn_target(A1, A2, A3) -> beamtalk_actor_remote:remote_spawn_target(A1, A2, A3).
 remote_spawn_with_target(A1, A2, A3, A4) ->
     beamtalk_actor_remote:remote_spawn_with_target(A1, A2, A3, A4).
+remote_spawn_target(A1, A2, A3, A4) -> beamtalk_actor_remote:remote_spawn_target(A1, A2, A3, A4).
+remote_spawn_with_target(A1, A2, A3, A4, A5) ->
+    beamtalk_actor_remote:remote_spawn_with_target(A1, A2, A3, A4, A5).
 remote_named_target(A1, A2) -> beamtalk_actor_remote:remote_named_target(A1, A2).
 'allRegistered'(A1) -> beamtalk_actor_ffi:'allRegistered'(A1).
 unregister(A1) -> beamtalk_actor_ffi:unregister(A1).

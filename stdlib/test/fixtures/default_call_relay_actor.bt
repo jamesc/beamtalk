@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: as `DefaultCallBackActor`, through another actor.
+// See stdlib/test/actor_start_cycle_test.bt.
+
+Actor subclass: DefaultCallRelayActor
+  state: answer = InitCallRelay spawn relayPingTo: (StartCycleOwner named: #bt7442_owner) unwrap

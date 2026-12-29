@@ -624,10 +624,12 @@ The new child stays linked to the calling supervisor.
 """.
 -spec start_supervisor_child(module(), term()) -> {ok, pid()} | ignore | {error, term()}.
 start_supervisor_child(Module, Args) ->
-    case exports(Module, start_link, 1) of
-        true -> Module:start_link(Args);
-        false -> Module:start_link()
-    end.
+    beamtalk_start_waiters:child_start(fun() ->
+        case exports(Module, start_link, 1) of
+            true -> Module:start_link(Args);
+            false -> Module:start_link()
+        end
+    end).
 
 -doc """
 `start_supervisor_child/2` for a `withName:` child: `start_link/2` registers
@@ -636,6 +638,13 @@ falls back to `start_link/0`.
 """.
 -spec start_supervisor_child(module(), term(), atom()) -> {ok, pid()} | ignore | {error, term()}.
 start_supervisor_child(Module, Args, Name) ->
+    beamtalk_start_waiters:child_start(fun() ->
+        start_named_supervisor_child(Module, Args, Name)
+    end).
+
+-spec start_named_supervisor_child(module(), term(), atom()) ->
+    {ok, pid()} | ignore | {error, term()}.
+start_named_supervisor_child(Module, Args, Name) ->
     case beamtalk_actor_registry:reserved_name(Name) of
         true ->
             %% Same reserved-name policy as `spawnAs:` (ADR 0079).
@@ -862,6 +871,7 @@ static_init(Module, ClassName, Args) ->
     Specs = beamtalk_supervisor_init_config:config_step(ClassName, childSpecs, fun() ->
         build_child_specs(Children)
     end),
+    ok = beamtalk_start_waiters:until_started(length(Specs)),
     ChildIds = [maps:get(id, S) || S <- Specs],
     ?LOG_DEBUG("Supervisor static init", #{
         supervisor => ClassName,
@@ -961,12 +971,14 @@ dynamic_init(Module, ClassName, Args) ->
     %% exactly one child spec, so the value covers every dynamic child.
     Specs = beamtalk_supervisor_init_config:config_step(ClassName, childClass, fun() ->
         [
-            beamtalk_supervisor_capacity:wrap_capped_child_spec(
+            wrap_pool_child_spec(
                 beamtalk_supervisor_spec:apply_child_shutdown(S, ChildShutdown), MaxC, Capacity
             )
          || S <- remember_pool_global_name(build_child_specs([ChildClass], dynamic))
         ]
     end),
+    %% A pool starts no child in its own start.
+    ok = beamtalk_start_waiters:until_started(0),
     ?LOG_DEBUG("DynamicSupervisor init", #{
         supervisor => ClassName,
         strategy => simple_one_for_one,
@@ -977,6 +989,13 @@ dynamic_init(Module, ClassName, Args) ->
         domain => [beamtalk, runtime]
     }),
     {ok, {SupFlags, Specs}}.
+
+-spec wrap_pool_child_spec(map(), non_neg_integer() | infinity, none | {ets:tid(), pid()}) ->
+    map().
+wrap_pool_child_spec(Spec, _MaxC, none) ->
+    beamtalk_supervisor_capacity:wrap_uncapped_child_spec(Spec);
+wrap_pool_child_spec(Spec, MaxC, Capacity) ->
+    beamtalk_supervisor_capacity:wrap_capped_child_spec(Spec, MaxC, Capacity).
 
 -doc """
 Return a supervisor's start args (`self args`, ADR 0135 §2).
@@ -1909,8 +1928,8 @@ Returns `{ok, nil}` once the supervisor has stopped; `{error, BtError}` with:
 * `kind = stale_handle` when the supervisor process is already dead,
   `kind = node_down` when its node cannot be reached (via
   `with_live_supervisor/3`, as `stop/1`);
-* `kind = type_error` when `Ms` is neither a non-negative integer nor
-  `infinity` (Beamtalk `#infinity`), as `Actor stopWith:timeout:`.
+* `kind = type_error` when `Ms` is neither an integer from 0 to
+  `?MAX_TIMEOUT_MS` nor `infinity` (Beamtalk `#infinity`), as `Actor stopWith:timeout:`.
 """.
 -spec stopWithin(term(), term()) -> {ok, nil} | {error, #beamtalk_error{}}.
 stopWithin(Self, Ms) ->
@@ -1948,25 +1967,16 @@ stopWithin(Self, Ms) ->
 -doc """
 Validate a `stopWithin:` wait (BT-4047).
 
-Accepts a non-negative integer (milliseconds) or `infinity` (Beamtalk
-`#infinity`); anything else is a `type_error` carrying the offending value in
-`details`, as `Actor stopWith:timeout:` reports it.
+Takes what `Actor stopWith:timeout:` takes (`beamtalk_actor:is_wait_timeout/1`);
+anything else is the same `type_error`, with the value in `details`.
 """.
 -spec check_stop_timeout(atom(), term()) ->
     {ok, non_neg_integer() | infinity} | {error, #beamtalk_error{}}.
-check_stop_timeout(_ClassName, infinity) ->
-    {ok, infinity};
-check_stop_timeout(_ClassName, Ms) when is_integer(Ms), Ms >= 0 ->
-    {ok, Ms};
-check_stop_timeout(ClassName, Other) ->
-    {error,
-        beamtalk_error:bad_value(
-            ClassName,
-            'stopWithin:',
-            "stopWithin: ms must be a non-negative Integer or #infinity, got ~tp",
-            [Other],
-            Other
-        )}.
+check_stop_timeout(ClassName, Ms) ->
+    case beamtalk_actor:is_wait_timeout(Ms) of
+        true -> {ok, Ms};
+        false -> {error, beamtalk_actor:wait_timeout_type_error(ClassName, 'stopWithin:', Ms)}
+    end.
 
 -doc """
 Build OTP child specs from a list of class objects or SupervisionSpec values.
@@ -2036,6 +2046,9 @@ past the cap are refused with `{error, {?MAX_CHILDREN_REFUSED, Max}}` (OTP
 passes it back through `supervisor:start_child/2` verbatim); restarts are
 always admitted, because refusing one would send OTP into its try-again
 loop, burning restart intensity until the supervisor shut down.
+
+An uncapped pool's `Params` is `#{max => infinity, m, f, args}`, and its token only says
+who waits for the start (BT-7442).
 
 A start that fails (or raises) releases its slot before returning, so a
 failing child never consumes capacity. A refused manual start likewise
@@ -2193,6 +2206,12 @@ Selector is in compiled form (e.g., `class_create:value:`).
 -spec start_child_via_class_method(atom(), module(), atom(), [term()]) ->
     {ok, pid()} | {error, term()}.
 start_child_via_class_method(ClassName, Module, Selector, Args) ->
+    beamtalk_start_waiters:child_start(fun() ->
+        run_child_factory(ClassName, Module, Selector, Args)
+    end).
+
+-spec run_child_factory(atom(), module(), atom(), [term()]) -> {ok, pid()} | {error, term()}.
+run_child_factory(ClassName, Module, Selector, Args) ->
     %% Mark this process as running a
     %% withClassMethod: child's factory directly in the real OTP supervisor
     %% process, so that any `self spawn`/`self spawnWith:`/`self spawnAs:`/
@@ -2303,11 +2322,15 @@ start_actor_child(ChildModule, Args) ->
 -spec start_actor_child(module(), term(), none | {local | global, atom()}) ->
     {ok, pid()} | ignore | {error, term()}.
 start_actor_child(ChildModule, Args, none) ->
-    actor_child_result(ChildModule, beamtalk_actor:safe_spawn_linked(ChildModule, Args));
+    beamtalk_start_waiters:child_start(fun() ->
+        actor_child_result(ChildModule, beamtalk_actor:safe_spawn_linked(ChildModule, Args))
+    end);
 start_actor_child(ChildModule, Args, {local, LocalName}) ->
-    actor_child_result(
-        ChildModule, beamtalk_actor_registry:'spawnAs'(LocalName, ChildModule, Args)
-    );
+    beamtalk_start_waiters:child_start(fun() ->
+        actor_child_result(
+            ChildModule, beamtalk_actor_registry:'spawnAs'(LocalName, ChildModule, Args)
+        )
+    end);
 start_actor_child(ChildModule, Args, {global, GlobalName}) ->
     start_global_child(ChildModule, Args, GlobalName, nil).
 
@@ -2316,9 +2339,11 @@ start_actor_child(ChildModule, Args, {global, GlobalName}) ->
 -spec start_global_child(module(), term(), atom(), atom() | integer() | nil) ->
     {ok, pid()} | ignore | {error, term()}.
 start_global_child(ChildModule, Args, GlobalName, ChildId) ->
-    actor_child_result(
-        ChildModule, start_global_actor_child(GlobalName, ChildModule, Args, ChildId, 1)
-    ).
+    beamtalk_start_waiters:child_start(fun() ->
+        actor_child_result(
+            ChildModule, start_global_actor_child(GlobalName, ChildModule, Args, ChildId, 1)
+        )
+    end).
 
 -spec actor_child_result(module(), {ok, pid()} | ignore | {error, term()}) ->
     {ok, pid()} | ignore | {error, term()}.
@@ -2571,6 +2596,9 @@ those came from some other call `Fun` made.
 
 ## Inner fun contract
 
+A supervisor that waits for the calling process, because a child of it is starting
+there, would never answer: that raises `deadlock_detected`, as a send does (BT-7442).
+
 Each inner fun returns `{ok, Value}` on success and
 `{error, #beamtalk_error{}}` on application-level failure.
 `with_live_supervisor/3` returns whichever tagged tuple Fun produced, or the
@@ -2581,6 +2609,7 @@ a Beamtalk `Result` for the stdlib method body.
 -spec with_live_supervisor(tuple(), atom(), fun(() -> term())) ->
     term() | {error, #beamtalk_error{}}.
 with_live_supervisor(Self, Selector, Fun) ->
+    ok = beamtalk_actor_send:check_not_waiting(element(4, Self), element(2, Self), Selector),
     try
         Fun()
     catch

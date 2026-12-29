@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: an actor whose field has a default value that sends to the actor which
+// starts it. See stdlib/test/actor_start_cycle_test.bt.
+
+Actor subclass: DefaultCallBackActor
+  state: answer = (StartCycleOwner named: #bt7442_owner) unwrap ping
+
+  answer => self.answer

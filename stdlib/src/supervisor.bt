@@ -26,10 +26,10 @@ type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne
 /// - **Never synchronously call a supervisor from code it is waiting on**:
 ///   its configuration methods, those of its nested supervisor children, or
 ///   the `initialize` of any actor child. A call to an ancestor from there
-///   hangs during start, every OTP restart and every `DynamicSupervisor
-///   startChild:` (from a child's `initialize`, until the 5 s start timeout,
-///   which then fails the start). Make a child's first call to its parent
-///   from a `continueWith:` step, which runs after its start has returned.
+///   raises `deadlock_detected` and fails the start: the first one, an OTP
+///   restart or a `DynamicSupervisor startChild:`. Make a child's first call
+///   to its parent from a `continueWith:` step, which runs after its start
+///   has returned.
 /// - **A child's `initialize` completes before its start returns** (BT-4033):
 ///   children start in order, each waiting for its `initialize`, as OTP
 ///   `init/1` does. An `initialize` that raises fails the supervisor's start
@@ -497,7 +497,8 @@ abstract Object subclass: Supervisor
   /// negative (or non-Integer, non-`#infinity`) `ms` `#type_error`.
   /// Sealed, like `stop` (BT-3984); `stop` stays unbounded.
   ///
-  /// `ms` is an Integer of milliseconds, a `Duration`, or `#infinity`.
+  /// `ms` is an Integer of milliseconds (at most 4294967295), a `Duration`,
+  /// or `#infinity`.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->

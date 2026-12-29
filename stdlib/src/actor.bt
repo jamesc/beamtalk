@@ -838,10 +838,11 @@ Object subclass: Actor
   ///
   /// Whoever starts the actor waits for `initialize`, so `initialize` must not
   /// send to it and wait for the answer. A send to the actor that spawned this
-  /// one, or to an actor that waits for that one, raises `deadlock_detected` at
-  /// once. A call to the supervisor (or any ancestor), or to the actor that
-  /// asked the supervisor for this child, is not detected: it blocks until the
-  /// 5 s timeout and fails the start. Make such calls, and slow setup, in a
+  /// one, to its supervisor, or to an actor that waits for one of them, raises
+  /// `deadlock_detected` at once and the start fails. The same holds for the
+  /// default value of a field. Only an actor that waits for `restartChild:`, or
+  /// for a `startChild:` to a pool on another node, is not noticed: a send to it
+  /// blocks until the 5 s timeout. Make such calls, and slow setup, in a
   /// `continueWith:` step, which runs after the start has returned, or send
   /// with `!`.
   ///
@@ -1040,7 +1041,8 @@ Object subclass: Actor
   sealed stopWith: reason :: Object -> Symbol => @intrinsic "actorStopWith"
 
   /// Stop this actor with a chosen exit reason, waiting up to `timeout`
-  /// milliseconds (or `#infinity`) for it to terminate (`gen_server:stop/3`).
+  /// milliseconds (at most 4294967295, or `#infinity`) for it to terminate
+  /// (`gen_server:stop/3`).
   ///
   /// Same semantics as `stopWith:`; raises `timeout` if the actor has not
   /// terminated within `timeout` (it may still stop in the background), and
