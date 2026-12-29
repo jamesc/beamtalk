@@ -87,7 +87,10 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_ops, :attach_session, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_bindings, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_bind, :operation_layer, :permanent},
-    {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent}
+    {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent},
+
+    # Lending an object to the agent: it is a term of the Inspector (BT-7371).
+    {:beamtalk_repl_ops, :lend, :operation_layer, :permanent}
   ]
 
   # Calls whose module is not a literal but is known: `{file, receiver source}`

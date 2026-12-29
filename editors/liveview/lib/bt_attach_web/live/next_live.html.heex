@@ -677,6 +677,7 @@
               {@object.what}
             </.link>
             <span :if={!@object.about.known} class="mute">{@object.what}</span>
+            <About.button :if={@agent} object={@object.name} />
             <button
               :if={@object.actor and @role == :owner}
               type="button"
@@ -714,10 +715,11 @@
           </p>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
-            <div :for={row <- @object.rows} class="slot">
+            <div :for={row <- @object.rows} class={["slot", @agent && "asks"]}>
               <span class="mono mute">{row.name}</span>
               <.link :if={row.to} patch={row.to} class="mono ref">{row.value}</.link>
               <span :if={row.to == nil} class="mono">{row.value}</span>
+              <About.button :if={@agent && row.asks} object={@object.name} slot={row.name} />
             </div>
           </div>
           <p :if={@object.rows == [] and @object.actor and @object.note == nil} class="mute">

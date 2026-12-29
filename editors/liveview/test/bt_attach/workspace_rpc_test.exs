@@ -204,6 +204,42 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "lend/2 — live terms for the agent (BT-7371)" do
+    test "lends all of them, or says why not" do
+      pairs = [{"asked_k7q2m9x4ab01", 3}]
+      test = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :lend} => fn args ->
+          send(test, args)
+          :ok
+        end
+      })
+
+      assert Workspace.lend(self(), pairs) == :ok
+      assert_received [^test, ^pairs]
+
+      error = {:beamtalk_error, :not_lent, :REPL, :undefined, "No.", :undefined, %{}}
+      mock_rpc(%{{:beamtalk_repl_ops, :lend} => {:error, error}})
+      assert Workspace.lend(self(), pairs) == {:error, error}
+    end
+
+    test "never passes on what a failed call came with: it can have the terms in it" do
+      stack = [{:beamtalk_repl_ops, :lend, [self(), [{"asked_k7q2m9x4ab01", "s3cret"}]], []}]
+
+      for {reply, reason} <- [
+            {{:badrpc, {:EXIT, {:undef, stack}}}, :workspace_too_old},
+            {{:badrpc, {:EXIT, {:badarg, stack}}}, :noconnection},
+            {{:badrpc, :timeout}, :timeout},
+            {{:badrpc, :nodedown}, :noconnection},
+            {{:odd, stack}, :noconnection}
+          ] do
+        mock_rpc(%{{:beamtalk_repl_ops, :lend} => reply})
+        assert Workspace.lend(self(), []) == {:error, reason}
+      end
+    end
+  end
+
   describe "start_session/1,2 — session creation (all rpc branches)" do
     test "start_session/2 returns the remote session pid on success" do
       pid = self()

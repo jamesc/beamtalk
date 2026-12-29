@@ -54,6 +54,7 @@ defmodule BtAttach.Agent.Conversation do
     ClosedFiles,
     Guide,
     Kept,
+    Lent,
     Memory,
     Permission,
     Picture,
@@ -83,6 +84,9 @@ defmodule BtAttach.Agent.Conversation do
             mode: :ask,
             questions: [],
             waiting: [],
+            # The processes that the names of the lent objects belong to (`Lent`), one for each
+            # question that has any, with their number, the newest first.
+            lent: [],
             todo: %Todo{},
             memory: %Memory{},
             # The kinds the person allowed for the rest of this turn.
@@ -130,16 +134,27 @@ defmodule BtAttach.Agent.Conversation do
 
   `:brings_in` means that it would bring in a text of one of the person's servers with
   nobody asked (`BtAttach.Agent.Servers.brings_in?/2`).
-  """
-  @spec ask(GenServer.server(), String.t(), [Picture.t()]) ::
-          :ok | {:error, :empty | :too_long | :too_many | :too_many_pictures | :brings_in}
-  def ask(server \\ __MODULE__, prompt, pictures \\ [])
-      when is_binary(prompt) and is_list(pictures),
-      do: GenServer.call(server, {:ask, String.trim(prompt), pictures})
 
-  @doc "Take a waiting message back. The reply has its text and its pictures."
+  `objects` are live objects that the text names (`BtAttach.Agent.Lent`). They are lent to
+  the agent when the message is sent, until this conversation ends. If that fails, nothing
+  is sent, and `{:not_lent, sentence}` says why.
+  """
+  @spec ask(GenServer.server(), String.t(), [Picture.t()], [Lent.t()]) ::
+          :ok
+          | {:error,
+             :empty
+             | :too_long
+             | :too_many
+             | :too_many_pictures
+             | :brings_in
+             | {:not_lent, String.t()}}
+  def ask(server \\ __MODULE__, prompt, pictures \\ [], objects \\ [])
+      when is_binary(prompt) and is_list(pictures) and is_list(objects),
+      do: GenServer.call(server, {:ask, String.trim(prompt), pictures, objects})
+
+  @doc "Take a waiting message back. The reply has its text, its pictures and its objects."
   @spec take_back(GenServer.server(), pos_integer()) ::
-          {:ok, String.t(), [Picture.t()]} | {:error, :gone}
+          {:ok, String.t(), [Picture.t()], [Lent.t()]} | {:error, :gone}
   def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
 
   @doc "Send a held message after all: now, or when the turn that runs has ended."
@@ -253,12 +268,12 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
-  def handle_call({:ask, "", []}, _from, state), do: {:reply, {:error, :empty}, state}
+  def handle_call({:ask, "", [], _objects}, _from, state), do: {:reply, {:error, :empty}, state}
 
-  def handle_call({:ask, prompt, _}, _from, state) when byte_size(prompt) > @max_prompt,
+  def handle_call({:ask, prompt, _, _}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt, pictures}, _from, state) do
+  def handle_call({:ask, prompt, pictures, objects}, _from, state) do
     servers = configured(state)
 
     cond do
@@ -269,13 +284,17 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :brings_in}, state}
 
       state.status == :idle ->
-        {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
+        case lend(state, objects) do
+          {:ok, state} -> {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
+          {:error, sentence} -> {:reply, {:error, {:not_lent, sentence}}, state}
+        end
 
       length(state.waiting) >= @max_waiting ->
         {:reply, {:error, :too_many}, state}
 
       true ->
-        message = %{id: state.next, text: prompt, held: false, pictures: pictures}
+        message = %{id: state.next, text: prompt, held: false}
+        message = Map.merge(message, %{pictures: pictures, objects: objects})
         state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
         {:reply, :ok, publish(state)}
     end
@@ -284,7 +303,8 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:take_back, id}, _from, state) do
     case Enum.split_with(state.waiting, &(&1.id == id)) do
       {[message], rest} ->
-        {:reply, {:ok, message.text, message.pictures}, publish(%{state | waiting: rest})}
+        reply = {:ok, message.text, message.pictures, message.objects}
+        {:reply, reply, publish(%{state | waiting: rest})}
 
       {[], _} ->
         {:reply, {:error, :gone}, state}
@@ -549,6 +569,7 @@ defmodule BtAttach.Agent.Conversation do
 
   # Another conversation, with what the person chose and wrote.
   defp another(state) do
+    for {owner, _count} <- state.lent, do: Lent.give_back(owner)
     kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
     struct!(new(state.opts), kept)
   end
@@ -811,14 +832,50 @@ defmodule BtAttach.Agent.Conversation do
         servers = configured(state)
 
         # The person may have named another server since it was written.
-        if Servers.brings_in?(servers, message.text) do
-          text = "A waiting message was not sent: it would bring in a server's text by itself."
-          state |> add(%{kind: :error, text: text}) |> hold()
-        else
+        with false <- Servers.brings_in?(servers, message.text),
+             {:ok, state} <- lend(state, message.objects) do
           state = %{state | waiting: List.delete(state.waiting, message)}
           begin(state, message.text, message.pictures, servers)
+        else
+          true -> not_sent(state, "it would bring in a server's text by itself.")
+          {:error, sentence} -> not_sent(state, sentence)
         end
     end
+  end
+
+  defp not_sent(state, why) do
+    state |> add(%{kind: :error, text: "A waiting message was not sent: #{why}"}) |> hold()
+  end
+
+  # The names belong to this conversation, and go when another one takes its place.
+  defp lend(state, []), do: {:ok, state}
+
+  defp lend(state, objects) do
+    owner = Lent.owner()
+
+    case Keyword.get(state.opts, :lend, &Lent.lend/2).(owner, objects) do
+      :ok ->
+        {:ok, %{state | lent: newest([{owner, length(objects)} | state.lent])}}
+
+      {:error, _} = error ->
+        Lent.give_back(owner)
+        error
+    end
+  end
+
+  # Those of the oldest questions go when there are too many.
+  defp newest(lent) do
+    {kept, _count} =
+      Enum.flat_map_reduce(lent, 0, fn {owner, count} = one, before ->
+        if before + count <= Lent.most() do
+          {[one], before + count}
+        else
+          Lent.give_back(owner)
+          {[], Lent.most()}
+        end
+      end)
+
+    kept
   end
 
   # What waits was written for a turn that went on.
@@ -957,7 +1014,10 @@ defmodule BtAttach.Agent.Conversation do
       guide: state.guide,
       servers: servers(state),
       questions: state.questions,
-      waiting: Enum.map(state.waiting, &%{&1 | pictures: length(&1.pictures)}),
+      waiting:
+        for one <- state.waiting do
+          one |> Map.delete(:objects) |> Map.put(:pictures, length(one.pictures))
+        end,
       todo: state.todo.tasks,
       # Another model can hold more or less, and says so only with its first answer.
       memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
