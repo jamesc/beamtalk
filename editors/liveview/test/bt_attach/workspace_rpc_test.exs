@@ -1900,7 +1900,22 @@ defmodule BtAttach.WorkspaceRpcTest do
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
       "settings" => %{"autoflush" => true},
-      "project" => %{"name" => "bank", "dependencies" => ["http"]}
+      "project" => %{"name" => "bank", "dependencies" => ["http"]},
+      "application" => %{
+        "state" => "failed",
+        "name" => "bank",
+        "reason" => "BANK_DB is not set",
+        "report" => "BANK_DB is not set",
+        "unset" => ["BANK_DB"],
+        "missing" => ["BANK_DB"]
+      }
+    }
+    @application %{
+      state: "failed",
+      name: "bank",
+      reason: "BANK_DB is not set",
+      report: "BANK_DB is not set",
+      missing: ["BANK_DB"]
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1925,8 +1940,67 @@ defmodule BtAttach.WorkspaceRpcTest do
                node: "workspace@host",
                workspace_id: "ws-1",
                settings: %{autoflush: true},
-               project: %{name: "bank", dependencies: ["http"]}
+               project: %{name: "bank", dependencies: ["http"]},
+               application: @application
              }
+    end
+
+    test "application/0 answers nil without one, or from a workspace too old to say" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
+      assert Workspace.application() == Map.put(@application, :workspace, "ws-1")
+
+      # The id of a workspace that nobody named.
+      mock_rpc(
+        decode_ok(
+          {:beamtalk_repl_ops, :request},
+          {:value, %{@info | "workspace_id" => "a3b7a356f72b"}}
+        )
+      )
+
+      assert Workspace.application() == Map.put(@application, :workspace, nil)
+
+      none = %{"state" => "none", "name" => nil}
+
+      for reply <- [
+            {:value, %{@info | "application" => none}},
+            {:value, Map.delete(@info, "application")}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.application() == nil
+      end
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
+      assert Workspace.application() == {:error, {:unreachable, :mock_scripted}}
+    end
+
+    test "application/0 answers for a needed package without an application, too" do
+      failed = %{@info["application"] | "name" => nil}
+
+      mock_rpc(
+        decode_ok({:beamtalk_repl_ops, :request}, {:value, %{@info | "application" => failed}})
+      )
+
+      assert %{state: "failed", name: nil, reason: "BANK_DB is not set"} = Workspace.application()
+    end
+
+    test "start_application/0 answers how the application is then" do
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "start-application"} end,
+          {:value, @info["application"]}
+        )
+      )
+
+      assert Workspace.start_application() == {:ok, @application}
+
+      for {reply, answer} <- [
+            {{:error, :denied}, {:error, :denied}},
+            {{:badrpc, :timeout}, {:error, {:unreachable, :timeout}}},
+            {:odd, {:error, {:unexpected_reply, :odd}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.start_application() == answer
+      end
     end
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do

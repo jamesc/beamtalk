@@ -1634,7 +1634,6 @@ Every op in the REPL op table must have a sender: a `RequestBuilder` call outsid
 | REPL op | Sender | Notes |
 |---------|--------|-------|
 | `load-source` | none in the tree | Kept for WebSocket clients that send class source with no file behind it (BT-5825 decided to keep it). In the tree, `Workspace load:` through `eval` covers loading a file, and the runtime's own tests use the op. LiveView's sender was the uncalled `load_source` facade op, removed in BT-5728. |
-| `start-application` | BT-7373 | "Try again" in the IDE, where the project's application didn't start. The IDE's part of BT-7373 adds it. |
 
 ## Drift Check (CI)
 
