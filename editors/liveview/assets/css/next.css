@@ -121,6 +121,7 @@ html:not([data-app]) .project.in-app, html[data-app] strong.project { display: n
 .banner .wide { flex: 0 0 100%; min-width: 0; padding-bottom: 2px; }
 .banner .wide code { font-size: 12px; overflow-wrap: anywhere; }
 .banner .wide .link { display: inline; min-height: 0; }
+.on-narrow { display: none; }
 .banner summary { width: fit-content; color: var(--mute); cursor: pointer; }
 .banner pre { margin: 4px 0 0; max-height: 40vh; overflow-y: auto; }
 .body { flex: 1; min-height: 0; display: grid; }
@@ -601,7 +602,9 @@ a.slot:hover { background: var(--side); }
   .project.in-app { flex: 0 1 auto; margin-right: auto; }
   .tabs { order: 1; flex: 1; gap: 0; }
   .phone { display: inline-flex; order: 2; }
-  .find kbd { display: none; }
+  .find kbd, .on-wide { display: none; }
+  .on-narrow { display: revert; }
+  .banner { padding: 6px 12px; }
   .bar .old { margin-left: 0; }
   .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }

@@ -121,7 +121,13 @@ impl Opened<'_> {
             let runs = if args.no_application {
                 self.application().is_some_and(|a| !a.is_down())
             } else {
-                self.start(&args.pass_env)? == Started::Already
+                let started = self.start(&args.pass_env)?;
+                if started == Started::Now
+                    && let Some(app) = self.app
+                {
+                    lines.push(format!("The application {app} runs now."));
+                }
+                started == Started::Already
             };
             if runs {
                 let option = if args.no_application {

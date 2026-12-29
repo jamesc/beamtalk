@@ -1761,6 +1761,7 @@ fn a_project_opens_without_its_application_bt_7373() {
     beamtalk("start", &start)
         .success()
         .stdout(contains("already running on port"))
+        .stdout(contains("runs now."))
         .stdout(contains("isn't running").not());
     beamtalk("", &["run", "."])
         .success()

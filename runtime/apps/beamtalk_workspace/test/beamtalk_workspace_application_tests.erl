@@ -32,6 +32,7 @@ application_test_() ->
             program_exit_leaves_the_node,
             port_in_use,
             unwrapped_port_in_use,
+            port_named_by_the_application,
             needed_package_fails,
             only_needed_packages,
             only_needed_packages_required,
@@ -100,6 +101,18 @@ run_test(unwrapped_port_in_use, Log) ->
     boot(optional, Log),
     ?assertMatch(
         #{reason := <<"A port it wants to listen on is in use already (eaddrinuse).">>}, status()
+    );
+run_test(port_named_by_the_application, Log) ->
+    shop("named port"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{
+            reason :=
+                <<"The shop can't open port 4000. A port it wants to listen on is in use already (eaddrinuse).">>,
+            report :=
+                <<"The shop can't open port 4000\nA port it wants to listen on is in use already (eaddrinuse).">>
+        },
+        status()
     );
 run_test(needed_package_fails, Log) ->
     shop("raise"),
@@ -215,6 +228,9 @@ start(_Type, _Args) ->
         "unwrapped port" ->
             Error = beamtalk_error:new(user_error, 'Result'),
             erlang:error(beamtalk_error:with_message(Error, <<"eaddrinuse">>));
+        "named port" ->
+            ?LOG_ERROR("The shop can't open port 4000", [], #{domain => [beamtalk, user]}),
+            {error, eaddrinuse};
         "port" ->
             {error, {shutdown, {failed_to_start_child, web, {listen_error, http, eaddrinuse}}}};
         _ ->

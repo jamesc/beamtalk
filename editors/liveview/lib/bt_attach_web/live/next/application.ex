@@ -55,12 +55,24 @@ defmodule BtAttachWeb.Live.Next.Application do
   attr :error, :string, required: true, doc: "why the request itself failed, if it did"
   attr :owner, :boolean, required: true
 
+  # A narrow window has the first sentence and the button only, and the rest below "More".
   def banner(assigns) do
+    {first, rest} = why(assigns.application)
+
+    assigns =
+      assign(assigns,
+        first: first,
+        rest: rest,
+        hint: assigns.owner and assigns.application.missing != [],
+        report: more?(assigns.application)
+      )
+
     ~H"""
     <section class="banner calm" aria-label="The application">
       <p :if={@application.state == "starting"} role="status">The application is starting…</p>
       <p :if={@application.state != "starting"} class="why" role="status">
-        <strong>{title(@application.state)}</strong> {why(@application)}
+        <strong>{title(@application.state)}</strong> {@first}
+        <span :if={@rest} class="on-wide">{@rest}</span>
         <span :if={@error} class="bad">{@error}</span>
       </p>
       <button
@@ -71,33 +83,55 @@ defmodule BtAttachWeb.Live.Next.Application do
       >
         {if @application.state == "failed", do: "Try again", else: "Start it"}
       </button>
-      <p :if={@owner and @application.missing != []} class="small wide">
-        To pass {them(@application)} on from your terminal, run in the project's folder: <code>{command(@application)}</code>, or <button
-          type="button"
-          class="link"
-          phx-click="work_try"
-          phx-value-code={set(@application.missing)}
-          phx-no-format
-        >set {them(@application)} in the Workspace</button> and try again.
-      </p>
-      <details :if={more?(@application)} class="wide">
-        <summary class="small">The whole report</summary>
-        <pre class="lines mono">{@application.report}</pre>
+      <.hint :if={@hint} application={@application} class="on-wide" />
+      <details :if={@report or @hint or @rest} class={["wide", !@report && "on-narrow"]}>
+        <summary class="small">
+          <span class="on-wide">The whole report</span><span class="on-narrow">More</span>
+        </summary>
+        <p :if={@rest} class="on-narrow">{@rest}</p>
+        <.hint :if={@hint} application={@application} class="on-narrow" />
+        <pre :if={@report} class="lines mono">{@application.report}</pre>
       </details>
     </section>
+    """
+  end
+
+  attr :application, :map, required: true
+  attr :class, :string, required: true
+
+  defp hint(assigns) do
+    ~H"""
+    <p class={["small wide", @class]}>
+      To pass {them(@application)} on from your terminal, run in the project's folder: <code>{command(@application)}</code>, or <button
+        type="button"
+        class="link"
+        phx-click="work_try"
+        phx-value-code={set(@application.missing)}
+        phx-no-format
+      >set {them(@application)} in the Workspace</button> and try again.
+    </p>
     """
   end
 
   defp title("stopped"), do: "The application has stopped."
   defp title(_failed), do: "The application isn't running."
 
-  defp why(%{state: "failed", reason: reason}) when is_binary(reason), do: reason
-  defp why(%{state: "not_started"}), do: "The project was opened without it."
-  defp why(_stopped), do: nil
+  # The first sentence, and the others.
+  defp why(%{state: "failed", reason: reason}) when is_binary(reason) do
+    case String.split(reason, ~r/(?<=[.!?]) (?=[A-Z])/, parts: 2) do
+      [first, rest] -> {first, rest}
+      [all] -> {all, nil}
+    end
+  end
 
-  # The report only repeats a reason that is all there is.
+  defp why(%{state: "not_started"}), do: {"The project was opened without it.", nil}
+  defp why(_stopped), do: {nil, nil}
+
+  # Whether the report says more than the line does.
   defp more?(%{report: report, reason: reason}),
-    do: is_binary(report) and String.trim(report) != reason
+    do: is_binary(report) and words(report) != words(reason || "")
+
+  defp words(text), do: Regex.scan(~r/[\p{L}\p{N}]+/u, text)
 
   defp command(%{missing: names} = application) do
     workspace =

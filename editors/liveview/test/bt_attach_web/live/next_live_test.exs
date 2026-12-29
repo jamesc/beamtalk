@@ -521,7 +521,9 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".banner code", "beamtalk workspace start --env BANK_DB")
       assert has_element?(view, ".banner details pre", "BankSupervisor")
 
-      view |> element(".banner button", "set it in the Workspace") |> render_click()
+      # Once for a wide window, and once below "More" for a narrow one.
+      assert has_element?(view, ".banner details .on-narrow button", "set it in the Workspace")
+      view |> element(".banner > .on-wide button", "set it in the Workspace") |> render_click()
       assert_push_event(view, "work_add", %{text: ~s|System setEnv: "BANK_DB" value: ""|})
 
       view |> element(".banner button", "Try again") |> render_click()
@@ -558,6 +560,20 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.set_application(%{@failed | state: "running"})
       send(view.pid, {:beamtalk_announcement, make_ref(), :ApplicationChanged, nil, %{}})
       refute has_element?(view, ".banner")
+    end
+
+    test "a report that says nothing more than the line is left out", %{conn: conn} do
+      Stub.set_application(%{
+        @failed
+        | reason: "The bank can't open port 4000. It is in use already.",
+          report: "The bank can't open port 4000\nIt is in use already.",
+          missing: []
+      })
+
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner .why .on-wide", "It is in use already.")
+      refute has_element?(view, ".banner pre")
+      assert has_element?(view, ".banner details.on-narrow", "It is in use already.")
     end
 
     test "a request that failed says why, and the line stays", %{conn: conn} do

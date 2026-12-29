@@ -114,8 +114,8 @@ explain(Class, Reason, Stacktrace) ->
                 ]),
                 {hd(Logged ++ [Exit]), Logged, []};
             none ->
-                Error = whole(plain_text(Reason)),
-                {Error, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
+                {Said0, Error} = said(Reason, Logged),
+                {Said0, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
         end,
     Log = [
         "\n=== startup report ===\n",
@@ -258,18 +258,41 @@ find_first(Find, [Term | Rest]) ->
         Found -> Found
     end.
 
-%% `error_text/1`, with words for the common reasons that Erlang gives as an atom.
--spec plain_text(term()) -> unicode:chardata().
-plain_text(Reason) ->
+%% What is said first about a start that failed, and its error. A common reason, such as
+%% a port in use, doesn't say which one. The application's own last message may, so that
+%% stands before it.
+-spec said(term(), [binary()]) -> {binary(), binary()}.
+said(Reason, Logged) ->
+    case known_text(Reason) of
+        none ->
+            Error = whole(error_text(Reason)),
+            {Error, Error};
+        {ok, Known} when Logged =:= [] ->
+            {whole(Known), whole(Known)};
+        {ok, Known} ->
+            Error = whole(Known),
+            {<<(sentence(lists:last(Logged)))/binary, " ", Error/binary>>, Error}
+    end.
+
+-spec sentence(binary()) -> binary().
+sentence(Text) ->
+    Trimmed = string:trim(Text),
+    case re:run(Trimmed, "[.!?:]$", [dollar_endonly]) of
+        nomatch -> <<Trimmed/binary, ".">>;
+        _ -> Trimmed
+    end.
+
+%% Words for the common reasons that Erlang gives as an atom.
+-spec known_text(term()) -> {ok, unicode:chardata()} | none.
+known_text(Reason) ->
     Known =
         case find_error(Reason) of
             {ok, Error} -> known_message(beamtalk_error:format_safe(Error));
             none -> find_known(Reason)
         end,
     case Known of
-        {ok, {Words, Atom}} -> [Words, " (", atom_to_binary(Atom), ")."];
-        {ok, Words} -> Words;
-        none -> error_text(Reason)
+        {ok, {Words, Atom}} -> {ok, [Words, " (", atom_to_binary(Atom), ")."]};
+        Other -> Other
     end.
 
 %% What `unwrap` of a Result raises for such an atom says nothing but its name.
