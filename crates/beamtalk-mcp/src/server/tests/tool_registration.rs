@@ -238,3 +238,61 @@ fn method_tools_say_when_the_body_needs_the_header() {
         }
     }
 }
+
+/// Every agent pays for this text at the start of every session, before it asks
+/// anything (BT-7408: it was 40,700 bytes, about 17,000 tokens). Say in a description
+/// what one needs in order to choose the tool. The rest belongs in its answer, in an
+/// error or in `docs/beamtalk-tooling.md`. Shorten another text before you raise a limit.
+#[tokio::test]
+async fn the_tool_list_stays_small() {
+    const TOTAL: usize = 14_000;
+    const ONE_TOOL: usize = 1_100;
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+    let mut total = mcp.get_info().instructions.unwrap().len();
+    for tool in BeamtalkMcp::tool_router().list_all() {
+        let size = tool.name.len()
+            + tool.description.as_deref().unwrap_or_default().len()
+            + serde_json::to_string(&tool.input_schema).unwrap().len();
+        assert!(
+            size <= ONE_TOOL,
+            "{}: {size} bytes, limit {ONE_TOOL}",
+            tool.name
+        );
+        total += size;
+    }
+    assert!(total <= TOTAL, "all tools: {total} bytes, limit {TOTAL}");
+}
+
+/// The marks for reading and changing don't reach every model, so the words must say it.
+#[test]
+fn descriptions_say_what_runs_code_or_changes_files() {
+    let tools = BeamtalkMcp::tool_router().list_all();
+    let text = |name: &str| {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        format!(
+            "{} {}",
+            tool.description.as_deref().unwrap_or_default(),
+            serde_json::to_string(&tool.input_schema).unwrap()
+        )
+    };
+    for (tool, words) in [
+        ("evaluate", "Run Beamtalk code"),
+        ("profile", "Run code"),
+        ("test", "runs the project's code"),
+        ("remove_method", "Beamtalk code to run"),
+        ("read_method", "Runs no code"),
+        ("precheck_method", "Runs no code"),
+        ("flush", "DESTRUCTIVE with confirm_destructive"),
+        ("flush", "deletes the .bt file"),
+        ("remove_class", "stop its actors"),
+        ("remove_class", "confirm_destructive"),
+        ("rename_class", "confirm_destructive"),
+        ("rename_method", "confirm_destructive"),
+        ("unload", "stop its running actors"),
+        ("supervision_tree", "privileged"),
+        ("save_method", "overwrite somebody's edit"),
+        ("try_method", "replaces whatever runs"),
+    ] {
+        assert!(text(tool).contains(words), "{tool}: {words}");
+    }
+}

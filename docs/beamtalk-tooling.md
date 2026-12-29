@@ -1430,8 +1430,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `load_file` | Compile and hot-load a `.bt` file |
 | `load_project` | Load all project files in dependency order |
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
-| `unload` | Unload a class from the workspace (running actors are unaffected) |
-| `list_classes` | List loaded Beamtalk classes (optional `superclass` filter, optional `scope`: `stdlib` or `user`) |
+| `unload` | Remove a class from the workspace and stop its running actors. Its file stays. Refuses stdlib classes and classes with subclasses |
+| `list_classes` | List loaded Beamtalk classes (optional `filter`: a superclass, `stdlib` or `user`) |
 | `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). Runs no code, so `read` access is enough |
 | `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
@@ -1447,23 +1447,23 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103). With `base_version`, the version `read_method` or the last save answered, the save is refused when somebody has changed the method since, and a whole method is taken as it is: a comment left out is deleted. Without it the save replaces whatever runs and says so (BT-7274) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
-| `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |
-| `remove_class` | Remove a class entirely (ADR 0113): wraps `removeFromSystem`, returns the resulting `remove-class` ChangeEntry |
-| `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references |
-| `rename_method` | Rename a method on a class (ADR 0114): wraps `renameSelector:to:` (instance-side only), auto-rewriting only structurally-safe self/super sends |
-| `flush` | Write pending durable changes to disk (ADR 0082): wraps `Workspace flush` (optional `class` / `file` / `kind` argument selects a subset). Pass `confirm_destructive: true` to include Tier 2 entries (`remove-class`/`rename-class`/`rename-method` — file deletion or multi-file rewrite) |
+| `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with an optional `if_absent` fallback: Beamtalk code that runs, and whose value is answered, when the class itself has no such method; blank answers `nil`. Instance side only. Refused for a class without recorded source, such as a stdlib class |
+| `remove_class` | Remove a class entirely (ADR 0113): wraps `removeFromSystem`, in memory only: stops its actors, and a later `flush` with `confirm_destructive` deletes the file. Refuses stdlib classes and classes with subclasses |
+| `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references. Files change only with a later `flush` with `confirm_destructive`. Refuses stdlib and dependency classes and a name that is taken |
+| `rename_method` | Rename a method on a class (ADR 0114): wraps `renameSelector:to:` (instance-side only), auto-rewriting only structurally-safe self/super sends; other callers are yours to change. A class-side rename goes through `evaluate`: `Counter class renameSelector: #old to: #new` |
+| `flush` | Write pending durable changes to disk (ADR 0082): wraps `Workspace flush` (optional `class`, `file` or `kind` selects a subset, one of them at a time; `selector` selects one method, alone or with `class`; an empty text is refused). An edit whose file was changed on disk meanwhile is listed as a conflict and stays pending; what isn't written for another reason is listed as skipped, with the reason. Pass `confirm_destructive: true` to include Tier 2 entries (`remove-class`/`rename-class`/`rename-method` — file deletion or multi-file rewrite) |
 | `list_changes` | The pending changes of `Workspace changes`, as a JSON array: class, selector, kind, who made it and its diff. Runs no code, so `read` access is enough |
 | `dirty_methods` | The per-class dirty selectors of `Workspace changes dirtyMethods`, as a JSON object. Runs no code, so `read` access is enough |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
 | `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
-| `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |
+| `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only, and counts only actor sends. The code runs as the body of a block: it can read session variables but not assign them, and its brackets must pair, as a stray one can end the block early and run the rest outside the profile. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |
 | `enable_stats` | Record the per-class aggregates only: exact counts and durations, no per-actor rows or trace events. Off by default, so actor sends do no tracing work until this or `enable_tracing` (BT-5984) |
 | `disable_stats` | Stop recording the per-class aggregates; `actor_stats` then says stats are off |
-| `get_traces` | Retrieve trace events with optional filters (actor, selector, class, outcome, duration) |
-| `export_traces` | Export trace events to a JSON file |
+| `get_traces` | Retrieve trace events with optional filters (`actor`, `selector`, `class`, `outcome`, `min_duration_ns`) and a `limit`, newest first |
+| `export_traces` | Export trace events to a JSON file, with the filters of `get_traces`. `path` defaults to a new file with the time in its name in the current directory |
 | `actor_stats` | Get aggregate per-class (and, while tracing, per-actor), per-method statistics (call counts, durations, error rates). Says so when stats are off instead of answering an empty map |
-| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it. Runs no code, so `read` access is enough |
-| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures. Runs no code, so `read` access is enough |
+| `precheck_method` | Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit and report would-be-stale dependents without installing it (`findings`, `checked`, `totalCandidates`, `notChecked`, `capNote`, `checkedOwners`; empty when the signature stays the same). Instance side only. Runs no code, so `read` access is enough |
+| `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures (`checked`, `stale`, `findings`). The check after a save covers only the dependents of the changed method, and at most a fixed number. Runs no code, so `read` access is enough |
 | `diagnostic_summary` | Aggregated diagnostic counts by category/severity plus type-coverage stats (offline) |
 
 Every read-only tool works on a server started with `--access read` (BT-7274); `supervision_tree` with `scope: "system"`, which shows every process on the node, needs `change`. `evaluate`, and `remove_method` with `if_absent`, run code.

@@ -56,16 +56,10 @@ The MCP server is automatically available when configured in your MCP settings.
 
 ## Available Tools
 
-| Tool | Description |
-|------|-------------|
-| `evaluate` | Evaluate a beamtalk expression in the live REPL |
-| `complete` | Get autocompletion suggestions for partial input |
-| `load_file` | Load a `.bt` source file into the workspace |
-| `inspect` | Inspect a running actor's state by PID |
-| `list_actors` | List all running actors with class and PID |
-| `list_modules` | List all loaded modules with source and actor count |
-| `reload_module` | Hot-reload a module (recompile + migrate actors) |
-| `docs` | Get documentation for a class or method |
+Every tool, with what it does and refuses, is listed in
+[Tooling: MCP Server](../../docs/beamtalk-tooling.md#mcp-server-ai-agent-interface).
+An agent reads the tools' own descriptions at the start of each session, so they are
+kept short, and `the_tool_list_stays_small` limits their total.
 
 > **Session state** (variable bindings) is read and reset through `evaluate`, not
 > a dedicated tool. The `get_bindings` and `clear` tools were removed in BT-2369
