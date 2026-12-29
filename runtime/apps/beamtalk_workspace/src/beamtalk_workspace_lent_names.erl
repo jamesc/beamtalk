@@ -63,7 +63,7 @@ lend(Owner, Lent) when is_pid(Owner), is_list(Lent), length(Lent) =< ?MAX_NAMES 
     maybe
         true ?=
             lists:all(fun({Name, _Value}) -> is_lent_name(Name) end, Lent) orelse
-                refused(<<"This is no name for a lent object">>),
+            refused(<<"This is no name for a lent object">>),
         ok ?= beamtalk_eval_limits:try_copies(Lent),
         case call({lend, Owner, [{binary_to_atom(Name), Value} || {Name, Value} <- Lent]}) of
             ok -> ok;
@@ -107,7 +107,10 @@ gone_error(Name) ->
     beamtalk_repl_errors:make(
         undefined_variable,
         'REPL',
-        <<(atom_to_binary(Name))/binary, " is gone: the IDE lent this object and has taken it back">>,
+        <<
+            (atom_to_binary(Name))/binary,
+            " is gone: the IDE lent this object and has taken it back"
+        >>,
         <<
             "It was lent for one conversation, and the oldest of more than ",
             (integer_to_binary(?MAX_NAMES))/binary,
