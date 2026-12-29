@@ -37,6 +37,8 @@ sealed typed Value subclass: ChangeEntry
   field: shadowed :: Boolean = false
   field: clean :: Boolean = false
   field: diff :: String | Nil = nil
+  field: turn :: String | Nil = nil
+  field: loggedAt :: Integer = 0
 
   /// The monotonic sequence number assigned when the entry was logged.
   ///
@@ -120,6 +122,19 @@ sealed typed Value subclass: ChangeEntry
 
   /// Whether the change came from a human (REPL / browser).
   isHuman -> Boolean => self.authorKind =:= #human
+
+  /// The question to the IDE's agent that the change was made for: its id, which
+  /// all changes for one question share. It is nil for every other change, and for
+  /// one of the agent's that can't be assigned for certain.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Workspace changes select: [:e | e turn notNil]   // => _
+  /// ```
+  turn -> String | Nil => self.turn
+
+  /// When the entry was logged, in milliseconds since 1970 (UTC).
+  loggedAt -> Integer => self.loggedAt
 
   /// The recorded source file path (String), or nil for stdlib / dynamic
   /// classes that have no on-disk source.

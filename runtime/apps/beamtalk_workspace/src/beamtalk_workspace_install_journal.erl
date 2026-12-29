@@ -125,8 +125,8 @@ write the method. To undo it again finishes the job.
     %% The process that recovers the entry if the job dies: the job's wrapper, or the one
     %% that took its place (`adopt/0`).
     wrapper => pid(),
-    %% Whether the job was for a request that may save (ADR 0169 Decision 4).
-    may_save => boolean(),
+    %% Whether the job was for a request that may save, and for which turn (ADR 0169 Decision 4).
+    save_mark => beamtalk_refactor_support:save_mark(),
     %% The step's ChangeLog entries (`logged/1`) when it was opened: a job killed between
     %% writing its entry and marking `logged` must not have it written twice.
     logged_before => [non_neg_integer()],
@@ -186,7 +186,7 @@ open(Step0) ->
             Step = Step1#{
                 wrapper => beamtalk_workspace_install_job:wrapper(),
                 %% Recovery runs in another process, and its entry is for the same request.
-                may_save => beamtalk_refactor_support:may_save()
+                save_mark => beamtalk_refactor_support:save_mark()
             },
             Id = make_ref(),
             true = ets:insert(?TABLE, {Id, self(), journaled, Step}),
@@ -417,8 +417,10 @@ recover_entry({Id, _Owner, Marker, Step}) ->
     Outcome =
         try
             case Step of
-                #{may_save := false} ->
-                    beamtalk_refactor_support:without_save(fun() -> recover_step(Marker, Step) end);
+                #{save_mark := Mark} ->
+                    beamtalk_refactor_support:with_save_mark(Mark, fun() ->
+                        recover_step(Marker, Step)
+                    end);
                 _ ->
                     recover_step(Marker, Step)
             end
