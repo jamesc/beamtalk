@@ -677,7 +677,9 @@
           <p :if={@object[:busy]}>
             {@object.waits_for} is busy, so what it holds cannot be read yet.
           </p>
-          <p :if={!@object[:busy] && @object[:what]}>This {@object.what} has ended.</p>
+          <p :if={!@object[:busy] && @object[:what]}>
+            This {@object.what} has ended{if @object[:pid], do: " (#{@object.pid})"}.
+          </p>
           <p :if={!@object[:busy] && !@object[:what]}>
             It is not there any more. It stopped, or the name now means something else.
           </p>

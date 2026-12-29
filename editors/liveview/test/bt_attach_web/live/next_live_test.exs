@@ -1779,7 +1779,14 @@ defmodule BtAttachWeb.NextLiveTest do
       # One that ended without an error isn't in the list.
       Stub.put_crashes([])
       view = open(conn, "/next/objects/c")
-      assert has_element?(view, "p", "This Counter has ended.")
+      ended = "This Counter has ended (#{pid |> String.slice(1..-2//1)})."
+      assert has_element?(view, "p", ended)
+
+      # Also if the list of actors still has it.
+      Stub.put_actors([%{row | pid_text: pid}])
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "p", ended)
+      refute has_element?(view, "button", "Stop it")
       refute has_element?(view, "#ended-why")
     end
 
@@ -1881,7 +1888,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(".ask button", "Stop it") |> render_click()
       assert {:kill_actor, term} in Stub.calls()
-      assert has_element?(view, "p", "This Counter has ended.")
+      assert has_element?(view, "p", "This Counter has ended (")
     end
 
     test "nothing is stopped without the question", %{conn: conn} do

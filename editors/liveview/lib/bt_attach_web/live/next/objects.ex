@@ -284,13 +284,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  # A name, and what holds an actor, keep it when it has ended.
+  # A name, and what holds an actor, keep it when it has ended. The list of actors on the page
+  # can be from before that.
   defp ended?(socket, {:beamtalk_object, _, _, pid} = term) when is_pid(pid) do
-    running(socket.assigns.actors, term) == nil and
-      match?(
-        {:ok, %{"alive" => false}},
-        Facade.dispatch(:pid_stats, %{term: term}, RequestContext.build(socket))
-      )
+    match?(
+      {:ok, %{"alive" => false}},
+      Facade.dispatch(:pid_stats, %{term: term}, RequestContext.build(socket))
+    )
   end
 
   defp ended?(_socket, _term), do: false
@@ -308,8 +308,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
       end
 
     crash = Crashes.find(socket.assigns.crashes, pid)
-    object = %{path: path, gone: true, ended: crash, what: class(term) || was}
+    object = %{path: path, gone: true, ended: crash, what: class(term) || was, pid: bare(pid)}
     socket |> assign(:object, object) |> watch(nil)
+  end
+
+  # `0.971.0`, and nil for the name of something that isn't there.
+  defp bare(text) do
+    case Regex.run(~r/\A<(\d+\.\d+\.\d+)>\z/, text) do
+      [_, pid] -> pid
+      nil -> nil
+    end
   end
 
   # `name` is the step of `path` that leads to the busy actor. `busy` of the object is
@@ -722,7 +730,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
       :ok ->
-        socket |> watch(nil) |> load() |> assign(:object, %{path: path, gone: true, what: what})
+        pid = term |> pid() |> Work.pid_text() |> bare()
+        object = %{path: path, gone: true, what: what, pid: pid}
+        socket |> watch(nil) |> load() |> assign(:object, object)
 
       other ->
         update(socket, :object, &%{&1 | note: "It still runs: " <> Code.error_text(other)})
