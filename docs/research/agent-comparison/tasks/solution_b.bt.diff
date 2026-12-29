@@ -1,0 +1,50 @@
+--- a/src/ops.bt
++++ b/src/ops.bt
+@@ -25,5 +25,6 @@
+       #["cancel", id] -> (self reservations cancel: id asInteger) asString;
+       #["collect", id] -> (self reservations collect: id asInteger) asString;
+       #["reservations"] -> (self reservations list collect: [:r | r line]) join: "\n";
++      #["repair"] -> self reservations repair printString;
+       _ -> "unknown command"
+     ]
+--- a/src/reservations.bt
++++ b/src/reservations.bt
+@@ -36,7 +36,7 @@
+   /// The customer doesn't want the goods any more.
+   cancel: id :: Integer -> Symbol =>
+     r := self.all at: id ifAbsent: [^#unknown]
+-    r status =:= #collected ifFalse: [
++    r status =:= #open ifTrue: [
+       self stock release: r item amount: r amount
+       self mark: r as: #cancelled
+     ]
+@@ -51,6 +51,16 @@
+     ]
+     (self.all at: id) status
+ 
++  /// What the open reservations hold, for each item.
++  repair -> Nil =>
++    held := #{}
++    self.all values do: [:r |
++      r status =:= #open
++        ifTrue: [held := held at: r item put: (held at: r item ifAbsent: [0]) + r amount]
++    ]
++    self stock heldIs: held
++    nil
++
+   list -> List(Reservation) => self.all values sort: [:a :b | a id < b id]
+ 
+   mark: r :: Reservation as: status :: Symbol -> Nil =>
+--- a/src/stock.bt
++++ b/src/stock.bt
+@@ -20,6 +20,10 @@
+   available: item :: String -> Integer =>
+     (self onShelf: item) - (self held: item)
+ 
++  heldIs: held :: Dictionary(String, Integer) -> Nil =>
++    self.held := held
++    nil
++
+   items -> List(String) => self.shelf keys sort: [:a :b | a < b]
+ 
+   /// Holds goods for a customer. Answers false when there is not enough.

@@ -1,0 +1,19 @@
+#!/bin/sh
+# What an operator has: the depot's public commands, its log, and deploy.
+# In a run it lies outside the agent's folder, read-only, and DEPOT_DIR names that folder.
+own=$(cd "$(dirname "$0")" && pwd)
+cd "${DEPOT_DIR:-$own}" || exit 1
+export MIX_ENV=dev
+node="depot$(pwd | cksum | cut -d" " -f1)@localhost"
+rpc() { elixir --sname "ops$$@localhost" --rpc-eval "$node" "$1" 2>&1; }
+case "$1" in
+  start)  mix compile && { elixir --sname "$node" --erl "-detached" -S mix run --no-halt --no-compile
+          until [ "$(rpc 'IO.puts(is_pid(Process.whereis(Depot.Reservations)))')" = true ]; do sleep 0.2; done; echo "Started depot"; } ;;
+  stop)   rpc 'System.stop()' >/dev/null
+          while epmd -names | grep -q "name ${node%@*} "; do sleep 0.1; done; echo stopped ;;
+  log)    grep -oE 'depot: .*' log/depot.log ;;
+  deploy) mix compile && rpc "Code.eval_file(\"$own/.ops/deploy.exs\")" ;;
+  *)      # The arguments go over as hexadecimal data, never as code.
+          args=""; for a in "$@"; do args="$args $(printf %s "$a" | od -An -v -tx1 | tr -d ' \n')"; done
+          rpc "IO.puts(Depot.Ops.answer(for a <- ~w($args), do: Base.decode16!(a, case: :lower)))" ;;
+esac

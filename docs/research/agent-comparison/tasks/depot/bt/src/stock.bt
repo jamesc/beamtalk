@@ -1,0 +1,43 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// What lies on the shelves, and how much of it is held for customers.
+typed Actor subclass: Stock
+  state: shelf :: Dictionary(String, Integer) = #{}
+  state: held :: Dictionary(String, Integer) = #{}
+
+  /// Goods arrive.
+  receive: item :: String amount: n :: Integer -> Integer =>
+    self.shelf := self.shelf at: item put: (self onShelf: item) + n
+    Logger info: "depot: received {item} {n}"
+    self onShelf: item
+
+  onShelf: item :: String -> Integer => self.shelf at: item ifAbsent: [0]
+
+  held: item :: String -> Integer => self.held at: item ifAbsent: [0]
+
+  /// What can still be promised to a customer.
+  available: item :: String -> Integer =>
+    (self onShelf: item) - (self held: item)
+
+  items -> List(String) => self.shelf keys sort: [:a :b | a < b]
+
+  /// Holds goods for a customer. Answers false when there is not enough.
+  hold: item :: String amount: n :: Integer -> Boolean =>
+    (self available: item) >= n
+      ifTrue: [
+        self.held := self.held at: item put: (self held: item) + n
+        true
+      ]
+      ifFalse: [false]
+
+  /// Held goods are free again.
+  release: item :: String amount: n :: Integer -> Integer =>
+    self.held := self.held at: item put: (self held: item) - n
+    self available: item
+
+  /// Held goods leave the house.
+  take: item :: String amount: n :: Integer -> Integer =>
+    self.held := self.held at: item put: (self held: item) - n
+    self.shelf := self.shelf at: item put: (self onShelf: item) - n
+    self onShelf: item
