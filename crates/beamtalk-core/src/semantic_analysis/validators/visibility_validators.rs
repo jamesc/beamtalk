@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 //!
-//! Validates two rules:
+//! Validates three rules:
 //!
 //! - **E0401 (cross-package internal reference):** Code in package A must not
 //!   reference an internal class from package B. Checked at all reference
@@ -19,9 +19,9 @@
 //! - **E0404 (internal field from another package):** Code outside package B
 //!   must not read, write or redeclare a field that B declares `internal`. This
 //!   module checks `self.field` in a subclass or a standalone method, and the
-//!   redeclaration; the type checker checks the construction sites. The
-//!   generated getter, `with…:` method and constructor of such a field are
-//!   internal methods (E0403).
+//!   redeclaration; the type checker checks the construction sites and map
+//!   patterns. The generated getter, `with…:` method and constructor of such a
+//!   field are internal methods (E0403).
 //!
 //! ADR 0108 Phase 5 extends E0402 to `internal type` aliases in two
 //! ways: a public class/protocol signature directly naming an internal alias
