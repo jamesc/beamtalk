@@ -1266,3 +1266,42 @@ crash_log_hides_a_value_in_a_secret_slot_and_its_secret_fields_test() ->
     ?assertEqual(nomatch, string:find(Text, "in-secret-slot")),
     ?assertEqual(nomatch, string:find(Text, "in-open-slot")),
     ?assertEqual(nomatch, string:find(Text, "in-secret-send")).
+
+%% BT-7436: a class outlives its superclass when only the superclass's file is removed. Its
+%% declaration then can't be read, so it counts as one that has secrets, and
+%% `forget_secrets/0` removes it instead of raising.
+class_whose_superclass_module_is_gone_test_() ->
+    {setup, fun() -> beamtalk_test_boot:start_app(beamtalk_runtime) end, fun(_) -> ok end, fun() ->
+        Class = 'Bt7436Orphan',
+        Module = 'bt@bt7436_orphan',
+        ok = load_orphan(Module, 'bt@bt7436_gone'),
+        Class = beamtalk_test_class:start(Class, #{module => Module, superclass => 'Object'}),
+        try
+            ?assertError(undef, Module:'__beamtalk_secrets'()),
+            ?assert(beamtalk_actor_redaction:module_has_secrets(Module)),
+            ?assert(beamtalk_actor_redaction:class_has_secrets(Class)),
+            ?assert(beamtalk_actor_redaction:project_may_have_secrets()),
+            ok = beamtalk_test_class:forget_secrets(),
+            ?assertNot(beamtalk_class_registry:class_exists(Class)),
+            ?assertEqual(false, code:is_loaded(Module))
+        after
+            ok = beamtalk_test_class:stop(Class),
+            _ = code:purge(Module),
+            _ = code:delete(Module)
+        end
+    end}.
+
+%% Loads a class module that asks `Gone`, its superclass's module, for the secrets it inherits.
+load_orphan(Module, Gone) ->
+    Forms = [
+        {attribute, 1, module, Module},
+        {attribute, 1, export, [{'__beamtalk_secrets', 0}]},
+        {function, 1, '__beamtalk_secrets', 0, [
+            {clause, 1, [], [], [
+                {call, 1, {remote, 1, {atom, 1, Gone}, {atom, 1, '__beamtalk_secrets'}}, []}
+            ]}
+        ]}
+    ],
+    {ok, Module, Binary} = compile:forms(Forms),
+    {module, Module} = code:load_binary(Module, atom_to_list(Module), Binary),
+    ok.

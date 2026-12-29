@@ -301,19 +301,24 @@ project_has_secrets() ->
 
 -doc """
 Whether the class module `Module`, or the native module behind it, declares secret slots,
-selectors or fields. Raises if its metadata can't be read.
+selectors or fields. Yes also if that can't be read, as for a class whose superclass was
+removed: its `'__beamtalk_secrets'/0` calls the superclass's module, which is gone (BT-7436).
 """.
 -spec module_has_secrets(module()) -> boolean().
 module_has_secrets(Module) ->
-    has_secrets(Module) orelse
-        (case backing_module(Module) of
-            none -> false;
-            Native -> has_secrets(Native)
-        end) orelse
-        (case beamtalk_class_metadata:read_meta_detailed(Module) of
-            {ok, Meta} -> maps:get(secret_fields, Meta, []) =/= [];
-            none -> false
-        end).
+    try
+        has_secrets(Module) orelse
+            (case backing_module(Module) of
+                none -> false;
+                Native -> has_secrets(Native)
+            end) orelse
+            (case beamtalk_class_metadata:read_meta_detailed(Module) of
+                {ok, Meta} -> maps:get(secret_fields, Meta, []) =/= [];
+                none -> false
+            end)
+    catch
+        _:_ -> true
+    end.
 
 -doc """
 Whether `Class` declares secret slots, selectors or fields, or inherits them. Yes also if that
