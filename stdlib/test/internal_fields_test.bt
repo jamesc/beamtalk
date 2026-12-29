@@ -40,6 +40,15 @@ TestCase subclass: InternalFieldsTest
     self assert: (t printString includesSubstring: "own")
     self assert: (t fieldAt: #nodes) equals: #("own")
 
+  testActorThatDoesNotSetItsInternalStateSaysSo =>
+    // The compiler warns about this `spawn` too.
+    @expect all
+    hint := [InternalFieldsEmptyMachine spawn] on: Exception do: [:e | e hint]
+    self assert: (hint
+      includesSubstring: "field 'oil' (:: Integer) was not initialized. The field is internal"
+    )
+    self assert: (hint includesSubstring: "has to give it a default or assign it in 'initialize'")
+
   testActorState =>
     m := InternalFieldsMachine spawnWith: #{#speed => 3}
     self assert: m total equals: 10

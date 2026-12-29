@@ -42,6 +42,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
@@ -115,6 +116,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(ProjectApplication.init_assigns())
 
     if connected?(socket),
       do:
@@ -145,6 +147,7 @@ defmodule BtAttachWeb.NextLive do
       |> Code.load_rows()
       |> Changes.load()
       |> Changes.load_findings()
+      |> ProjectApplication.load()
     else
       failure -> socket |> assign(:attached, false) |> failed(failure) |> look_again(tries)
     end
@@ -358,6 +361,9 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("reconnect", _params, socket), do: {:noreply, back(socket, 0)}
   def handle_event("back_seen", _params, socket), do: {:noreply, assign(socket, :back, nil)}
+
+  def handle_event("start_application", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, ProjectApplication.start(socket)}
 
   def handle_event("toggle_list", _params, socket),
     do: {:noreply, update(socket, :list_open, &(not &1))}
@@ -845,6 +851,9 @@ defmodule BtAttachWeb.NextLive do
      )}
   end
 
+  def handle_async(:start_application, result, socket),
+    do: {:noreply, ProjectApplication.started(socket, result)}
+
   def handle_async(:test_op, result, socket) do
     {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
     {:noreply, Tests.finish(socket, result)}
@@ -920,6 +929,12 @@ defmodule BtAttachWeb.NextLive do
       Process.send_after(self(), :next_code, @code_refresh_ms)
       {:noreply, assign(socket, :code_stale, true)}
     end
+  end
+
+  # The project's application started, failed to, or is about to (BT-7373).
+  def handle_info({:beamtalk_announcement, _ref, :ApplicationChanged, _handler, _event}, socket) do
+    socket = ProjectApplication.load(socket)
+    {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
   end
 
   # A change was checked against its callers: some may not fit any more, or fit again.

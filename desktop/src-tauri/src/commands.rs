@@ -1185,6 +1185,7 @@ mod tests {
             last_active: Some(u64::MAX),
             started: None,
             stopped_idle: false,
+            no_application: None,
         });
         let mut remembered = Projects::default();
         let last = |listed: &[WorkspaceSummary], remembered: &Projects| {

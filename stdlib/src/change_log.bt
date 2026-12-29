@@ -215,6 +215,14 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
   /// // => ERROR: nothing to undo
   /// ```
+  ///
+  /// Everything that one question to the IDE's agent changed:
+  /// ```beamtalk
+  /// question := "the turn of one of its entries"
+  /// changed := Workspace changes select: [:e | e isActive and: [e turn =:= question]]
+  /// Workspace changes revertAll: changed
+  /// // => ERROR: nothing to undo
+  /// ```
   revertAll: entries :: List(ChangeEntry) -> Dictionary =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogRevertAll: entries
 

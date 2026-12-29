@@ -539,11 +539,13 @@ A method that the class itself defines wins over a generated one, as before. So 
 
 **Construction.** The constructor over every field names the internal ones, so only the package can send it. If each internal field declares a default, the class also gets a public constructor over its public fields: `Template name: "x"`, which gives the internal fields their defaults. If one has no default, there is nothing it could be set to. Then `Template name: "x"`, `Template new` and `Template new: #{...}` from another package are errors that name the field, and the package offers a class method instead. The default has to be written: `internal field: root :: Node | Nil` is not enough, `= nil` is. A default that is only implied would make the class constructible from outside by accident. A class method that the class defines with the same selector wins over the generated constructor.
 
-An actor's internal `state:` without a default is not refused at `spawn`, since `initialize` may set it.
+An actor's internal `state:` without a default is not refused at `spawn`, since `initialize` may set it. If nothing sets it, the warning at `spawn` and the error at run time name the field and say that it is internal, so that nobody tries to pass it.
 
 **Metadata.** `__beamtalk_meta/0` lists the names under `internal_fields`, when there are any. `field_types` still has the field, and changing `internal` doesn't change the shape of the object: hot reload and `migrate:from:` see no difference.
 
 **Not enforced**, for the reasons in [Visibility Controls Dependency, Not Knowledge](#visibility-controls-dependency-not-knowledge): `perform:`, `fieldAt:`, a receiver whose type the compiler doesn't know, the arguments in a supervision spec (`withArgs:`), and code at the prompt. `printString`, the Inspector and `:help` show an internal field like any other.
+
+So `internal` is no protection for a secret: a crash report, a log or `printString` shows the value. For that, name the field in `class secretState` of an actor or `class secretFields` of a value; see [Secret State and Selectors](../beamtalk-language-features.md#secret-state-and-selectors-bt-4567) and [Secret Fields of a Value](../beamtalk-language-features.md#secret-fields-of-a-value-bt-6812).
 
 ### Alternatives
 

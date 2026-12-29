@@ -5,6 +5,7 @@
 //! with an `internal` field of a class in another package, and in its own.
 
 use super::common::*;
+use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::{AnalysisContext, PackageContext, analyse_full};
 use crate::source_analysis::Severity;
 
@@ -53,6 +54,19 @@ typed Actor subclass: Machine
   speed -> Integer => self.speed
 ";
 
+/// The diagnostics of `source` in the package `package`, which uses `classes`.
+fn diagnostics_with(package: &str, source: &str, classes: Vec<ClassInfo>) -> Vec<Diagnostic> {
+    let context = PackageContext::new().with_classes(classes);
+    analyse_full(
+        &parse_ok(source),
+        AnalysisContext::default()
+            .with_package(&context)
+            .with_current_package(package),
+    )
+    .result
+    .diagnostics
+}
+
 /// The errors and warnings of `source` in the package `package`, which uses `lib`, as
 /// `line: message`, sorted. Missing annotations are left out: every subclass of a
 /// `typed` class needs them.
@@ -61,24 +75,16 @@ fn findings(package: &str, source: &str) -> Vec<String> {
     for class in &mut classes {
         class.package = Some("lib".into());
     }
-    let context = PackageContext::new().with_classes(classes);
-    let mut found: Vec<(usize, String)> = analyse_full(
-        &parse_ok(source),
-        AnalysisContext::default()
-            .with_package(&context)
-            .with_current_package(package),
-    )
-    .result
-    .diagnostics
-    .into_iter()
-    .filter(|d| {
-        d.severity != Severity::Hint && d.category != Some(DiagnosticCategory::TypeAnnotation)
-    })
-    .map(|d| {
-        let line = source[..d.span.start() as usize].matches('\n').count() + 1;
-        (line, d.message.to_string())
-    })
-    .collect();
+    let mut found: Vec<(usize, String)> = diagnostics_with(package, source, classes)
+        .into_iter()
+        .filter(|d| {
+            d.severity != Severity::Hint && d.category != Some(DiagnosticCategory::TypeAnnotation)
+        })
+        .map(|d| {
+            let line = source[..d.span.start() as usize].matches('\n').count() + 1;
+            (line, d.message.to_string())
+        })
+        .collect();
     found.sort();
     found
         .into_iter()
@@ -208,6 +214,63 @@ fn an_internal_field_without_a_default_blocks_construction_from_outside() {
         [
             message(4, "Mine", "label:"),
             message(5, "Mine", "label:extra:"),
+        ]
+    );
+}
+
+#[test]
+fn an_own_constructor_wins_over_the_generated_one_without_a_warning() {
+    let class = |more: &str| {
+        format!(
+            "typed Value subclass: Page
+  field: name :: String = \"none\"
+{more}  internal field: size :: Integer = 0
+  class name: name :: String -> Page => self new: #{{#name => name, #size => 9}}
+"
+        )
+    };
+    let uses = |selectors: &str| format!("{}  class use => Page {selectors}\n", class(""));
+    assert_eq!(findings("lib", &uses("name: \"x\"")), [""; 0]);
+
+    // The own constructor stays when a public field is added; the generated
+    // one then has another selector, as for a class without internal fields.
+    let public = |source: &str| {
+        let infos = ClassHierarchy::extract_class_infos(&parse_ok(source));
+        let page = infos.iter().find(|info| info.name == "Page").unwrap();
+        let mut names: Vec<_> = page
+            .class_methods
+            .iter()
+            .filter(|method| !method.is_internal)
+            .map(|method| method.selector.to_string())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(public(&class("")), ["name:"]);
+    assert_eq!(
+        public(&class("  field: title :: String = \"\"\n")),
+        ["name:", "name:title:"]
+    );
+}
+
+#[test]
+fn an_internal_state_that_nothing_sets_is_named_at_spawn() {
+    let mut classes = ClassHierarchy::extract_class_infos(&parse_ok(
+        "typed Actor subclass: Pump\n  internal state: oil :: Integer\n",
+    ));
+    for class in &mut classes {
+        class.package = Some("lib".into());
+    }
+    let found = diagnostics_with(
+        "app",
+        "Object subclass: Use\n  class a => Pump spawn\n",
+        classes,
+    );
+    let hints: Vec<_> = found.iter().filter_map(|d| d.hint.as_deref()).collect();
+    assert_eq!(
+        hints,
+        [
+            "`oil` is internal to another package, which has to give it a default value or assign it in `initialize`"
         ]
     );
 }

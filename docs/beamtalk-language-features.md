@@ -7467,7 +7467,8 @@ that cannot be written, under `#skipped` with the reason in brackets
 
 Each `ChangeEntry` carries the patch's body, prior body, byte span, class,
 selector, intent (`durable` / `ephemeral`), flushable flag, `authorKind`
-(`#human` / `#agent`), and source-file reference. Bodies are stored as plain
+(`#human` / `#agent`), source-file reference, and `turn`: the id of the question
+to the IDE's agent that the patch was made for, or `nil`. `loggedAt` is when it was logged. Bodies are stored as plain
 `.bt` files under `<workspace>/changes/sources/`; metadata lives in
 `<workspace>/changes/changes.jsonl`. `cat`, `less`, `diff`, and `beamtalk fmt` all
 work on the source files directly.
@@ -10093,7 +10094,7 @@ If an internal field has no default value, another package can't create an insta
 
 A method that you write yourself wins over a generated one. With a method `nodes` in `Template`, `aTemplate nodes` is public again and answers what that method answers.
 
-As with methods, the compiler checks what it knows: not `perform:`, `fieldAt:` or a receiver without a type, and nothing at the prompt. `printString`, the Inspector and `:help` show an internal field like any other.
+As with methods, the compiler checks what it knows: not `perform:`, `fieldAt:` or a receiver without a type, and nothing at the prompt. `printString`, the Inspector and `:help` show an internal field like any other. So `internal` doesn't protect a secret: use [`secretState`](#secret-state-and-selectors-bt-4567) or [`secretFields`](#secret-fields-of-a-value-bt-6812) for that.
 
 `internal` can be combined with `late`, in either order; `beamtalk fmt` writes `internal late state:`.
 
