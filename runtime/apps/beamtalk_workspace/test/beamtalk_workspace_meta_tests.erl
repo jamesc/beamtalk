@@ -1322,7 +1322,13 @@ an_idle_stop_is_written_down_with_its_process_test() ->
         ?assertEqual(list_to_integer(os:getpid()), Read()),
         gen_server:stop(Pid),
         beamtalk_test_wait:dead(Pid),
-        ?assertEqual(ok, beamtalk_workspace_meta:stopping_idle())
+        ?assertEqual(ok, beamtalk_workspace_meta:stopping_idle()),
+        {ok, Later} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WsId, created_at => 1700000000
+        }),
+        ?assertEqual(missing, Read()),
+        gen_server:stop(Later),
+        beamtalk_test_wait:dead(Later)
     after
         _ = file:delete(MetaFile)
     end.
