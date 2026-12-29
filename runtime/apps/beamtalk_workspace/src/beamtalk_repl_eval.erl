@@ -420,10 +420,9 @@ lookup_alias(Name, AliasTable) ->
 
 -spec is_loaded_class(binary()) -> boolean().
 is_loaded_class(Name) ->
-    try binary_to_existing_atom(Name, utf8) of
-        Atom -> beamtalk_class_registry:class_exists(Atom)
-    catch
-        error:badarg -> false
+    case beamtalk_runtime_api:find_class(Name) of
+        {ok, _} -> true;
+        _ -> false
     end.
 
 -spec lookup_project_alias(binary()) -> {ok, beamtalk_repl_state:alias_entry()} | error.
@@ -597,14 +596,9 @@ resolve_entry(ClassNameBin, SelectorBin, Context) ->
 
 -spec resolve_entry_receiver(binary()) -> {ok, entry_receiver()} | error.
 resolve_entry_receiver(ClassNameBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
-        {ok, Name} ->
-            case beamtalk_runtime_api:class_exists(Name) of
-                false -> error;
-                true -> {ok, {class, Name}}
-            end;
-        {error, _} ->
-            error
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
+        {ok, Name} -> {ok, {class, Name}};
+        _ -> error
     end.
 
 %% Send a resolved entry class-side; the method runs in this process.
@@ -1220,27 +1214,22 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
 %% class is `none' so the normal compile path surfaces its own error.
 -spec stdlib_class_module(binary()) -> {ok, module()} | none.
 stdlib_class_module(ClassNameBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
         {ok, ClassName} ->
             try
-                case beamtalk_runtime_api:class_exists(ClassName) of
-                    false ->
-                        none;
-                    true ->
-                        Module = beamtalk_protocol_registry:defining_module(
-                            ClassName, beamtalk_runtime_api:module_name(ClassName)
-                        ),
-                        case beamtalk_class_registry:is_builtin_module(Module) of
-                            true -> {ok, Module};
-                            false -> none
-                        end
+                Module = beamtalk_protocol_registry:defining_module(
+                    ClassName, beamtalk_runtime_api:module_name(ClassName)
+                ),
+                case beamtalk_class_registry:is_builtin_module(Module) of
+                    true -> {ok, Module};
+                    false -> none
                 end
             catch
                 %% The class can be removed between the look-up and the read: treat it as
                 %% "not stdlib" and let the normal compile path surface its own error.
                 error:#{error := #beamtalk_error{kind = class_not_found}} -> none
             end;
-        {error, _} ->
+        _ ->
             none
     end.
 

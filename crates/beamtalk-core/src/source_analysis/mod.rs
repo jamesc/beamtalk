@@ -109,6 +109,21 @@ pub fn is_valid_class_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Splits a class as a person names it, `Parser` or `json@Parser`, into its package and
+/// its name (BT-7398). `None` when either part has the wrong shape.
+///
+/// Whether there is such a class, and whether it is that package's, is for the runtime
+/// to say (`beamtalk_class_lookup`).
+pub fn split_class_reference(text: &str) -> Option<(Option<&str>, &str)> {
+    let (package, name) = match text.split_once('@') {
+        Some((package, name)) => (Some(package), name),
+        None => (None, text),
+    };
+    // A package name has the shape of an Erlang module name.
+    (is_valid_class_name(name) && package.is_none_or(is_valid_erlang_module_name))
+        .then_some((package, name))
+}
+
 /// Returns `true` if `name` is a valid Erlang unquoted-atom module name.
 ///
 /// A valid Erlang module name:
@@ -527,6 +542,32 @@ mod completion_word_boundary_tests {
                 expected,
                 "corpus mismatch for char {ch:?} ({why})"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod class_reference_tests {
+    use super::split_class_reference;
+
+    #[test]
+    fn a_class_may_be_named_with_its_package() {
+        assert_eq!(split_class_reference("Parser"), Some((None, "Parser")));
+        assert_eq!(
+            split_class_reference("json@Parser"),
+            Some((Some("json"), "Parser"))
+        );
+        for bad in [
+            "",
+            "@",
+            "json@",
+            "@Parser",
+            "Json@Parser",
+            "json@parser",
+            "a@b@C",
+            "a b@C",
+        ] {
+            assert_eq!(split_class_reference(bad), None, "{bad:?}");
         }
     }
 }

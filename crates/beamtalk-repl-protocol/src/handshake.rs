@@ -240,25 +240,31 @@ pub fn nonce_for_dialled_port(
 pub const IDENTITY_MISMATCH: &str = "the process on this port did not prove it is the workspace \
      the port file names (a dead workspace's port may have been reused); the cookie was not sent";
 
-/// Verify a workspace node's `describe` versions against this client's.
+/// Verify a workspace node's `describe` versions against this client's, and
+/// return the node's Beamtalk version.
 ///
 /// `versions` is the `versions` map from a `describe` response (`protocol`
-/// and `beamtalk` keys). This is the client side of the version lock: the
-/// server gates new clients at `auth`, but an older node predating the gate
-/// ignores the new `auth` fields, so the client must refuse the stale node
-/// itself here. Exact match on both, mirroring the server's check.
+/// and `beamtalk` keys). The server refuses a client of another protocol at
+/// `auth`, but a node predating that gate ignores the `auth` fields, so the
+/// client must refuse it itself here.
+///
+/// Only the protocol must be the same (BT-7416): the workspace compiles and
+/// answers, so what counts is that the two understand each other. A client
+/// that needs the same build, because it starts the node or answers with a
+/// compiler of its own, checks the returned version with
+/// [`require_same_build`]; the others tell the person ([`other_build_note`]).
 ///
 /// # Errors
 ///
 /// Returns a version-mismatch message (naming both sides, how to stop the
 /// stale node, and how to get matching toolchains — see
-/// [`version_mismatch_remedy`]) when `versions` is absent or either version
-/// differs.
+/// [`version_mismatch_remedy`]) when `versions` is absent, a version is
+/// missing or the protocol differs.
 pub fn verify_server_versions(
     versions: Option<&Value>,
     beamtalk_version: &str,
     protocol_version: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let versions = versions.ok_or_else(|| {
         format!(
             "{NODE_WITHOUT_VERSIONS} (describe has no versions map) — \
@@ -270,19 +276,74 @@ pub fn verify_server_versions(
     let server_beamtalk = versions.get("beamtalk").and_then(Value::as_str);
     let server_protocol = versions.get("protocol").and_then(Value::as_str);
     match (server_beamtalk, server_protocol) {
-        (Some(bt), Some(p)) if bt == beamtalk_version && p == protocol_version => Ok(()),
-        _ => Err(format!(
-            "{CLIENT_VERSION_MISMATCH} node reports beamtalk {}, protocol {}; \
-             this client is beamtalk {beamtalk_version}, protocol {protocol_version}. {}",
-            server_beamtalk.unwrap_or("<missing>"),
-            server_protocol.unwrap_or("<missing>"),
-            version_mismatch_remedy(beamtalk_version, server_beamtalk),
+        (Some(server), Some(p)) if p == protocol_version => Ok(server.to_string()),
+        _ => Err(client_version_mismatch(
+            server_beamtalk,
+            server_protocol,
+            beamtalk_version,
+            protocol_version,
         )),
     }
 }
 
+fn client_version_mismatch(
+    server_beamtalk: Option<&str>,
+    server_protocol: Option<&str>,
+    beamtalk_version: &str,
+    protocol_version: &str,
+) -> String {
+    format!(
+        "{CLIENT_VERSION_MISMATCH} node reports beamtalk {}, protocol {}; \
+         this client is beamtalk {beamtalk_version}, protocol {protocol_version}. {}",
+        server_beamtalk.unwrap_or("<missing>"),
+        server_protocol.unwrap_or("<missing>"),
+        version_mismatch_remedy(beamtalk_version, server_beamtalk),
+    )
+}
+
+/// For a client that needs a workspace of its own build: `workspace_version`,
+/// from [`verify_server_versions`], must be this toolchain's.
+///
+/// # Errors
+///
+/// The version-mismatch message, if the builds differ.
+pub fn require_same_build(workspace_version: &str) -> Result<(), String> {
+    if workspace_version == beamtalk_version() {
+        return Ok(());
+    }
+    Err(client_version_mismatch(
+        Some(workspace_version),
+        Some(PROTOCOL_VERSION),
+        beamtalk_version(),
+        PROTOCOL_VERSION,
+    ))
+}
+
+/// What to tell the person once if the workspace, of `workspace_version`, is
+/// of another build than `program` ("this REPL"). `None` if it is the same.
+#[must_use]
+pub fn other_build_note(workspace_version: &str, program: &str) -> Option<String> {
+    let own = beamtalk_version();
+    (workspace_version != own).then(|| {
+        format!(
+            "Workspace runs Beamtalk {workspace_version}, {program} is {own}. \
+             {COMPILED_WITH} {workspace_version}."
+        )
+    })
+}
+
+const COMPILED_WITH: &str = "Your code is compiled and run with";
+
+/// The part of an [`other_build_note`] that names the two versions, for a command
+/// that stops because of them.
+#[must_use]
+pub fn versions_of_note(note: &str) -> &str {
+    let end = note.find(COMPILED_WITH).unwrap_or(note.len());
+    note[..end].trim_end()
+}
+
 /// How a node's own version-mismatch refusal starts
-/// (`beamtalk_ws_handler:check_client_versions/1`, a node of any version).
+/// (`beamtalk_ws_handler:check_client_versions/2`, a node of any version).
 const NODE_VERSION_MISMATCH: &str = "Version mismatch:";
 
 /// How [`verify_server_versions`]'s errors start.
@@ -360,10 +421,10 @@ fn is_dev_version(version: &str) -> bool {
     version.contains("-dev")
 }
 
-/// Client side of the version lock over any async transport (BT-4327,
+/// Client side of the version check over any async transport (BT-4327,
 /// BT-4382): send a `describe` request, wait for the reply echoing its id,
-/// and check its versions with [`verify_server_versions`] against this
-/// toolchain's [`beamtalk_version`] and [`PROTOCOL_VERSION`].
+/// and check its versions with [`verify_server_versions`] and
+/// [`require_same_build`]: the callers answer with a compiler of their own.
 ///
 /// A node predating the server gate ignores the `auth` version fields, so
 /// without this check a new client would silently compile against a stale
@@ -408,11 +469,12 @@ pub async fn verify_server_versions_via_describe<T>(
         let parsed: crate::ReplResponse = serde_json::from_str(&response)
             .map_err(|e| format!("failed to decode describe response: {e}"))?;
         if want_id.is_some() && parsed.id == want_id {
-            return verify_server_versions(
+            let workspace_version = verify_server_versions(
                 parsed.versions.as_ref(),
                 beamtalk_version(),
                 PROTOCOL_VERSION,
-            );
+            )?;
+            return require_same_build(&workspace_version);
         }
         // Anything else (actor-snapshot pushes queued ahead of our reply)
         // is not our answer — keep waiting.
@@ -914,12 +976,28 @@ mod tests {
         assert!(verify_server_versions(Some(&versions), "0.4.0", "2.0").is_ok());
     }
 
+    /// BT-7416: another build is told, not refused, in both directions.
     #[test]
-    fn verify_server_versions_rejects_beamtalk_mismatch() {
-        let versions = serde_json::json!({"protocol": "2.0", "beamtalk": "0.3.0"});
-        let err = verify_server_versions(Some(&versions), "0.4.0", "2.0").unwrap_err();
-        assert!(err.contains("0.3.0"), "{err}");
-        assert!(err.contains("beamtalk workspace stop <id>"), "{err}");
+    fn another_build_of_the_same_protocol_is_accepted_and_named() {
+        for other in ["0.0.1", "99.0.0-dev+abc1234"] {
+            let versions = serde_json::json!({"protocol": PROTOCOL_VERSION, "beamtalk": other});
+            let found =
+                verify_server_versions(Some(&versions), beamtalk_version(), PROTOCOL_VERSION)
+                    .unwrap();
+            assert_eq!(found, other);
+            let note = other_build_note(&found, "this REPL").unwrap();
+            assert!(note.contains(other), "{note}");
+            let own = beamtalk_version();
+            let versions = format!("Workspace runs Beamtalk {other}, this REPL is {own}.");
+            assert_eq!(versions_of_note(&note), versions);
+            let rest = format!(" Your code is compiled and run with {other}.");
+            assert_eq!(note, versions + &rest);
+            let refused = require_same_build(&found).unwrap_err();
+            assert!(version_mismatch(&refused).is_some(), "{refused}");
+            assert!(refused.contains(other), "{refused}");
+        }
+        assert_eq!(other_build_note(beamtalk_version(), "this REPL"), None);
+        assert_eq!(require_same_build(beamtalk_version()), Ok(()));
     }
 
     /// In-memory transport for [`verify_server_versions_via_describe`]: the
@@ -994,7 +1072,7 @@ mod tests {
     /// when either side is a `-dev` build, never between two releases.
     #[test]
     fn verify_server_versions_suggests_just_build_only_for_dev_versions() {
-        let release = serde_json::json!({"protocol": "2.0", "beamtalk": "0.3.0"});
+        let release = serde_json::json!({"protocol": "1.0", "beamtalk": "0.3.0"});
         let err = verify_server_versions(Some(&release), "0.4.0", "2.0").unwrap_err();
         assert!(!err.contains("just build"), "{err}");
         assert!(err.contains("same beamtalk release"), "{err}");
@@ -1002,7 +1080,7 @@ mod tests {
         let err = verify_server_versions(Some(&release), "0.4.0-dev+abc1234", "2.0").unwrap_err();
         assert!(err.contains("just build"), "{err}");
 
-        let dev_node = serde_json::json!({"protocol": "2.0", "beamtalk": "0.4.0-dev+abc1234"});
+        let dev_node = serde_json::json!({"protocol": "1.0", "beamtalk": "0.4.0-dev+abc1234"});
         let err = verify_server_versions(Some(&dev_node), "0.4.0", "2.0").unwrap_err();
         assert!(err.contains("just build"), "{err}");
 

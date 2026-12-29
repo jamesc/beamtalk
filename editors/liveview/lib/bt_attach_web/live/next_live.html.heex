@@ -16,7 +16,9 @@
     </a>
     <nav class="tabs" aria-label="Views">
       <.tab to={Paths.code()} on={@view == :code}>Code</.tab>
-      <.tab to={Paths.objects()} on={@view == :objects}>Inspector</.tab>
+      <.tab to={Paths.objects()} on={@view == :objects}>
+        Inspector<Crashes.mark crashes={@crashes} seen={@crashes_seen} />
+      </.tab>
       <.tab to={Paths.changes()} on={@view == :changes}>
         Changes<span :if={@changes != []} class="count">{length(@changes)}</span>
       </.tab>
@@ -192,6 +194,7 @@
         </.link>
         <p :if={@actors == []} class="mute pad small">None.</p>
       </div>
+      <Crashes.group crashes={@crashes} object={if not shut?(assigns), do: @object} />
       <div class="group">
         <h2 class="head">Named values</h2>
         <.link
@@ -681,6 +684,7 @@
             </div>
             <p :if={more > 0} class="mute small">and {more} more</p>
           </div>
+          <Crashes.rows crashes={@crashes} />
           <div :if={Objects.values(@names, @actors) != []}>
             <h2 class="part">Named values</h2>
             <div class="rows" id="named">
@@ -697,12 +701,21 @@
           </div>
         </section>
 
-        <section :if={@place == :object and match?(%{gone: true}, @object)}>
+        <section :if={@place == :object and match?(%{gone: true, ended: %{}}, @object)}>
+          <Crashes.page object={@object} agent={@agent} rows={@rows} />
+        </section>
+
+        <section :if={
+          @place == :object and match?(%{gone: true}, @object) and @object[:ended] == nil
+        }>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
           <p :if={@object[:busy]}>
             {@object.waits_for} is busy, so what it holds cannot be read yet.
           </p>
-          <p :if={!@object[:busy]}>
+          <p :if={!@object[:busy] && @object[:what]}>
+            This {@object.what} has ended{if @object[:pid], do: " (#{@object.pid})"}.
+          </p>
+          <p :if={!@object[:busy] && !@object[:what]}>
             It is not there any more. It stopped, or the name now means something else.
           </p>
           <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
@@ -800,6 +813,7 @@
               <button type="submit" class="btn" disabled={@running != nil}>Send</button>
             </form>
             <.outcome :if={@sent} outcome={@sent} />
+            <Crashes.line :if={@sent[:crashed]} crashed={@sent.crashed} />
             <p :if={@sent && Objects.new_value?(@object, @sent)} class="line" id="new-value">
               <span class="mute">
                 This is a new {@object.what}. <span class="mono">{@object.receiver}</span>

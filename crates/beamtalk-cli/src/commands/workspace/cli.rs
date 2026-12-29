@@ -431,27 +431,32 @@ pub(crate) fn start_project_workspace(
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
     } = beamtalk_cli::repl_startup::discover_beam_paths()?;
-    let start = ProjectStart::begin(env, paths, project_root, name, &beam_paths)?;
-    let extra_code_paths = auto_compile_package(env, project_root, format);
-    let hex_dep_names = collect_hex_dep_names_for_project(project_root)?;
     let otp_app_name = otp_app_name_for(project_root);
-    let root_package = root_package_for(project_root);
-
-    let config = super::WorkspaceConfig {
-        port: 0,
-        bind_addr: Some(resolve_bind_addr(None)?),
-        auto_cleanup: true,
-        max_idle_seconds: idle_timeout,
-        log_level: "info",
-        otp_app_name: otp_app_name.as_deref(),
-        root_package: root_package.as_deref(),
-        hex_dep_names: &hex_dep_names,
-        application: application.start(),
-        caller_env: false,
-        pass_env: &application.pass_env,
+    let mut start = ProjectStart::begin(env, paths, project_root, name, &beam_paths)?;
+    let mut note = None;
+    let (node_info, is_new, workspace_id) = if let Some(other) = start.claim_project()? {
+        drop(start);
+        note = Some(other.note);
+        (other.node_info, false, other.workspace_id)
+    } else {
+        let extra_code_paths = auto_compile_package(env, project_root, format);
+        let hex_dep_names = collect_hex_dep_names_for_project(project_root)?;
+        let root_package = root_package_for(project_root);
+        let config = super::WorkspaceConfig {
+            port: 0,
+            bind_addr: Some(resolve_bind_addr(None)?),
+            auto_cleanup: true,
+            max_idle_seconds: idle_timeout,
+            log_level: "info",
+            otp_app_name: otp_app_name.as_deref(),
+            root_package: root_package.as_deref(),
+            hex_dep_names: &hex_dep_names,
+            application: application.start(),
+            caller_env: false,
+            pass_env: &application.pass_env,
+        };
+        get_or_start_workspace(start, &beam_paths, &extra_code_paths, &config)?
     };
-    let (node_info, is_new, workspace_id) =
-        get_or_start_workspace(start, &beam_paths, &extra_code_paths, &config)?;
 
     human_line(
         format,
@@ -461,6 +466,9 @@ pub(crate) fn start_project_workspace(
             node_info.port
         ),
     );
+    if let Some(note) = note {
+        human_line(format, &note);
+    }
     let opened = super::application::Opened {
         env,
         paths,

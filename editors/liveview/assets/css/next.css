@@ -404,6 +404,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 }
 .item:hover { background: var(--pick); }
 .item.on { background: var(--pick); font-weight: 600; }
+/* One line: the note gives way first, and the name only when nothing is left of the note. */
+.item :is(.cut, .why) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .why { flex-shrink: 1000000; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 .order { margin: 8px 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
 .order .seg button { padding: 0 5px; font-size: 13px; }
@@ -546,7 +549,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
   .slot:hover > .to-ask, .slot > .to-ask:focus-visible { opacity: 1; }
 }
 .short { max-height: 1.6em; overflow: hidden; }
-.does { display: flex; flex-wrap: wrap; gap: 0 14px; padding-top: 2px; }
+.does { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; padding-top: 2px; }
 .messages summary { padding: 4px 0; color: var(--mute); cursor: pointer; }
 a.slot:hover { background: var(--side); }
 .printed { padding-top: 6px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }

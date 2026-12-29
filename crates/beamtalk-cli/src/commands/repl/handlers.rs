@@ -480,7 +480,11 @@ fn handle_workspace_command(line: &str, client: &mut ReplClient) {
     if response.is_error() {
         if response.error_kind() == Some("unknown_op") {
             let word = line.split_whitespace().next().unwrap_or(line);
-            errln!("{word} needs a newer workspace. {RESTART_WORKSPACE}");
+            let version = client.workspace_version().unwrap_or("an older version");
+            errln!(
+                "This workspace runs Beamtalk {version}, which doesn't have {word}. To use it, \
+                 stop this workspace (`beamtalk workspace list` shows its id) and start it again."
+            );
         } else if let Some(msg) = response.error_message() {
             errln!("{}", display::format_error(msg));
         }
@@ -521,8 +525,6 @@ fn newer_workspace(line: &str) -> String {
     let word = line.split_whitespace().next().unwrap_or(line);
     format!("{word} needs a newer `beamtalk`: this workspace runs a later version.")
 }
-
-const RESTART_WORKSPACE: &str = "This one was started by an older Beamtalk: leave with :exit, stop it with `beamtalk workspace stop`, and start `beamtalk repl` again.";
 
 /// Show the documentation that `help_expr` answers (`:help <topic>`).
 ///

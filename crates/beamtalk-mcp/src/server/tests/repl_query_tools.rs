@@ -500,6 +500,11 @@ async fn inspect_takes_several_and_shows_each_once() {
 }
 
 #[tokio::test]
+async fn inspect_of_one_ignores_a_comma_after_it() {
+    assert_eq!(call_text(&inspect("<0.1.0>,").await), "state of <0.1.0>");
+}
+
+#[tokio::test]
 async fn inspect_of_several_keeps_the_others_when_one_is_gone() {
     let result = inspect("<0.9.0>,<0.1.0>").await;
     assert_eq!(result.is_error, Some(false));
@@ -540,8 +545,10 @@ async fn inspect_of_a_class_has_a_limit_and_names_the_rest() {
         .unwrap();
     let text = call_text(&result);
     assert!(text.len() < 22_000, "{}", text.len());
-    assert!(text.contains("too long: <0.6.0>, <0.7.0>"), "{text}");
-    assert!(text.ends_with("<0.29.0>"), "{text}");
+    let end = text.lines().last().unwrap();
+    assert!(end.contains("short: <0.6.0>, <0.7.0>"), "{end}");
+    let rest = "<0.25.0> and 4 more; 'list_actors' shows them";
+    assert!(end.ends_with(rest), "{end}");
 }
 
 // --- list_actors ---

@@ -12,7 +12,9 @@ use beamtalk_repl_protocol::FlushScope;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
 use crate::server::params::FlushParams;
-use crate::server::{BeamtalkMcp, InternalErr, ToolTimer, check_response, validate_class_name};
+use crate::server::{
+    BeamtalkMcp, InternalErr, ToolTimer, check_response, validate_class_reference,
+};
 
 #[tool_router(router = flush_tool_router, vis = "pub(crate)")]
 impl BeamtalkMcp {
@@ -100,14 +102,14 @@ impl BeamtalkMcp {
             params.kind.as_deref(),
         ) {
             (Some(class), None, None) if selector.is_some() => {
-                validate_class_name(class)?;
+                validate_class_reference(class)?;
                 FlushScope::ClassSelector(class, selector.unwrap_or_default())
             }
             (None, None, None) if selector.is_some() => {
                 FlushScope::Selector(selector.unwrap_or_default())
             }
             (Some(class), None, None) => {
-                validate_class_name(class)?;
+                validate_class_reference(class)?;
                 FlushScope::Class(class)
             }
             (None, Some(file), None) => FlushScope::File(file),

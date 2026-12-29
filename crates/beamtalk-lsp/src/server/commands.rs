@@ -286,13 +286,19 @@ pub(in crate::server) fn expect_string_arg(
     }
 }
 /// Validate that a class name argument is a Beamtalk identifier
-/// (`PascalCase`, ASCII-only, underscores OK). Prevents an injection-shaped
+/// (`PascalCase`, ASCII-only, underscores OK), with or without its package
+/// (`json@Parser`). Prevents an injection-shaped
 /// argument like `"X. delete Workspace; X"` from being concatenated into an
 /// expression. Tight on purpose — Beamtalk class names are a closed
 /// alphabet.
 pub(in crate::server) fn validate_class_name(name: &str) -> std::result::Result<(), String> {
-    if beamtalk_core::source_analysis::is_valid_class_name(name) {
+    if beamtalk_core::source_analysis::split_class_reference(name).is_some() {
         return Ok(());
+    }
+    if name.contains('@') {
+        return Err(format!(
+            "class name '{name}' must be a package and a class, as in json@Parser"
+        ));
     }
     if name.is_empty() {
         return Err("class name must not be empty".to_string());
@@ -302,13 +308,13 @@ pub(in crate::server) fn validate_class_name(name: &str) -> std::result::Result<
             "class name '{name}' must start with an uppercase letter"
         ));
     }
-    // is_valid_class_name returned false, name is non-empty with uppercase start,
+    // No valid class name, and name is non-empty with uppercase start,
     // so there must be at least one disallowed character.
     let c = name
         .chars()
         .find(|c| !(c.is_ascii_alphanumeric() || *c == '_'))
         .expect(
-            "invariant: is_valid_class_name=false, non-empty, starts-uppercase → must have bad char",
+            "invariant: not a valid class name, non-empty, starts-uppercase → must have bad char",
         );
     Err(format!(
         "class name '{name}' contains invalid character '{c}' (allowed: letters, digits, underscore)"

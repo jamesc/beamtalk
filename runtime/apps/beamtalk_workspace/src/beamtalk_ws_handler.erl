@@ -692,32 +692,11 @@ handle_auth_message(Decoded, State) ->
             CookieValid = beamtalk_ws_cookie:valid(ProvidedCookie),
             case CookieValid of
                 true ->
-                    %% Version lock (BT-4327): the client must have been built
-                    %% from the same checkout as this node — same
-                    %% `BEAMTALK_VERSION` (exact, including any `-dev+<sha>`
-                    %% suffix) and same `?PROTOCOL_VERSION`. A stale binary
-                    %% attaching to a newer node (or vice versa) previously
-                    %% failed in confusing ways far from the cause; reject it
-                    %% here, before any session exists, with a message naming
-                    %% both sides. OTP is deliberately NOT part of this gate:
-                    %% mixed OTP releases are governed by the support window
-                    %% (`beamtalk_cli::otp_support`), not an exact match.
-                    %%
-                    %% The `shutdown` admin surface (`workspace stop`) is
-                    %% exempt: stopping a stale node must work precisely when
-                    %% its versions do not match. Shutdown loads no code, and
-                    %% the resulting connection is restricted to the
-                    %% `shutdown` op by `handle_protocol/3`, so the
-                    %% exemption grants no compilation or eval capability.
-                    %% (The `shutdown` op re-validates the cookie from the op
-                    %% body, in `beamtalk_repl_ops_session`.)
-                    %%
-                    %% The `vscode` surface (BT-4373) is checked on
-                    %% `protocol_version` only: the extension compiles no
-                    %% code (its `eval` is compiled here, by this node's own
-                    %% compiler), and it ships separately on the marketplace,
-                    %% so an exact toolchain match would break it on every
-                    %% rebuild. See `check_client_versions/2`.
+                    %% The client must speak this node's protocol; another
+                    %% build is no reason to refuse it (BT-7416). See
+                    %% `check_client_versions/2`, also for `workspace stop`,
+                    %% which is exempt. (The `shutdown` op re-validates the
+                    %% cookie from the op body, in `beamtalk_repl_ops_session`.)
                     ClientSurface = maps:get(<<"client">>, AuthMsg, undefined),
                     ShutdownOnly = ClientSurface =:= <<"shutdown">>,
                     VersionCheck = check_client_versions(ClientSurface, AuthMsg),
@@ -855,90 +834,61 @@ admit_and_start(Target, Meta, State) ->
     end.
 
 -doc """
-Apply the version gate for the connecting client's declared surface.
+Whether a client may connect: `protocol_version` must equal
+`?PROTOCOL_VERSION`. A missing one counts as another (BT-4327).
 
-- `shutdown` (`workspace stop`, BT-4327): exempt — it must be able to stop
-  a stale node, and its connection is restricted to the `shutdown` op.
-- `vscode` (the VS Code extension's workspace client, BT-4373): only
-  `protocol_version` must match. The extension never compiles code — every
-  `eval` it sends is compiled inside this node by this node's compiler — so
-  the toolchain-identity half of the lock guards nothing for it, while an
-  exact `-dev+<sha>` match would break a marketplace-installed extension on
-  every rebuild.
-- every other surface (CLI REPL, MCP, LSP, …): full toolchain lock via
-  `check_client_versions/1`.
+Its Beamtalk version doesn't matter (BT-7416): the code that a client sends
+is compiled and run here, so a client only has to understand the answers. A
+client that needs the same build, because it has just started this node or
+answers with a compiler of its own, asks `describe` for the version.
+
+`shutdown` (`workspace stop`) is exempt: it must be able to stop any node, and
+`handle_protocol/3` restricts its connection to the `shutdown` op.
 """.
 -spec check_client_versions(term(), map()) -> ok | {error, binary()}.
 check_client_versions(<<"shutdown">>, _AuthMsg) ->
     ok;
-check_client_versions(<<"vscode">>, AuthMsg) ->
-    check_client_protocol(AuthMsg);
-check_client_versions(_ClientSurface, AuthMsg) ->
-    check_client_versions(AuthMsg).
-
--doc """
-Protocol-only gate (the `vscode` surface): `protocol_version` must equal
-`?PROTOCOL_VERSION`. A missing field counts as a mismatch.
-""".
--spec check_client_protocol(map()) -> ok | {error, binary()}.
-check_client_protocol(AuthMsg) ->
-    ClientProtocol = maps:get(<<"protocol_version">>, AuthMsg, undefined),
-    case ClientProtocol =:= ?PROTOCOL_VERSION of
-        true ->
-            ok;
-        false ->
-            {error,
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "Protocol mismatch: the VS Code extension speaks workspace "
-                        "protocol ~ts, this workspace node (beamtalk ~ts) speaks "
-                        "protocol ~ts. Update the Beamtalk extension or the "
-                        "beamtalk toolchain so they agree, then restart the "
-                        "workspace.",
-                        [
-                            display_vsn(ClientProtocol),
-                            display_vsn(beamtalk_version:app_vsn(beamtalk_workspace)),
-                            display_vsn(?PROTOCOL_VERSION)
-                        ]
-                    )
-                )}
+check_client_versions(ClientSurface, AuthMsg) ->
+    case maps:get(<<"protocol_version">>, AuthMsg, undefined) of
+        ?PROTOCOL_VERSION -> ok;
+        ClientProtocol -> {error, protocol_mismatch(ClientSurface, ClientProtocol, AuthMsg)}
     end.
 
--doc """
-Compare the connecting client's toolchain versions against this node's.
-
-Both `beamtalk_version` (this node's `beamtalk_workspace` app `vsn`, from
-`scripts/version.escript`) and `protocol_version` (`?PROTOCOL_VERSION`)
-must match exactly. A missing field counts as a mismatch — it means the
-client predates the version handshake (BT-4327) and must be rebuilt.
-""".
--spec check_client_versions(map()) -> ok | {error, binary()}.
-check_client_versions(AuthMsg) ->
+-spec protocol_mismatch(term(), term(), map()) -> binary().
+protocol_mismatch(<<"vscode">>, ClientProtocol, _AuthMsg) ->
+    beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "Protocol mismatch: the VS Code extension speaks workspace "
+            "protocol ~ts, this workspace node (beamtalk ~ts) speaks "
+            "protocol ~ts. Update the Beamtalk extension or the "
+            "beamtalk toolchain so they agree, then restart the "
+            "workspace.",
+            [
+                display_vsn(ClientProtocol),
+                display_vsn(beamtalk_version:app_vsn(beamtalk_workspace)),
+                display_vsn(?PROTOCOL_VERSION)
+            ]
+        )
+    );
+protocol_mismatch(_ClientSurface, ClientProtocol, AuthMsg) ->
     ServerBeamtalk = beamtalk_version:app_vsn(beamtalk_workspace),
     ClientBeamtalk = maps:get(<<"beamtalk_version">>, AuthMsg, undefined),
-    ClientProtocol = maps:get(<<"protocol_version">>, AuthMsg, undefined),
-    case ClientBeamtalk =:= ServerBeamtalk andalso ClientProtocol =:= ?PROTOCOL_VERSION of
-        true ->
-            ok;
-        false ->
-            {error,
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "Version mismatch: client is beamtalk ~ts protocol ~ts, "
-                        "this workspace node is beamtalk ~ts protocol ~ts. "
-                        "Stop this node with `beamtalk workspace stop ~ts`, "
-                        "then ~ts and restart the workspace.",
-                        [
-                            display_vsn(ClientBeamtalk),
-                            display_vsn(ClientProtocol),
-                            display_vsn(ServerBeamtalk),
-                            display_vsn(?PROTOCOL_VERSION),
-                            this_workspace_id(),
-                            version_remedy(ClientBeamtalk, ServerBeamtalk)
-                        ]
-                    )
-                )}
-    end.
+    beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "Version mismatch: client is beamtalk ~ts protocol ~ts, "
+            "this workspace node is beamtalk ~ts protocol ~ts. "
+            "Stop this node with `beamtalk workspace stop ~ts`, "
+            "then ~ts and restart the workspace.",
+            [
+                display_vsn(ClientBeamtalk),
+                display_vsn(ClientProtocol),
+                display_vsn(ServerBeamtalk),
+                display_vsn(?PROTOCOL_VERSION),
+                this_workspace_id(),
+                version_remedy(ClientBeamtalk, ServerBeamtalk)
+            ]
+        )
+    ).
 
 -doc """
 How to get matching toolchains (BT-4382): `just build` is a source-checkout

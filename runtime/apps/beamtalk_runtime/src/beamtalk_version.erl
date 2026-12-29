@@ -85,8 +85,8 @@ dist_versions() ->
 Look up an application's version as a binary, or `<<"unknown">>` if unavailable.
 
 Shared by `get/0` (the `runtime_version` field), the REPL `describe` op's
-`beamtalk` version, and the WebSocket auth version gate
-(`beamtalk_ws_handler:check_client_versions/1`) — one home for the
+`beamtalk` version, and the messages that name this node's build
+(`beamtalk_ws_handler`, `beamtalk_repl_ops`) — one home for the
 `application:get_key(App, vsn)` shape instead of a copy per call site.
 """.
 -spec app_vsn(atom()) -> binary().

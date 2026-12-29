@@ -162,6 +162,9 @@ fn connect_and_run(
     };
 
     outln!("Connected to REPL backend on port {port}.");
+    if let Some(note) = client.other_build_note(super::repl::client::THIS_REPL) {
+        outln!("{note}");
+    }
     match join {
         Join::Own => outln!("{BINDING_SCOPE_NOTE}"),
         Join::Session(id) => outln!("{}", JOIN_NOTE.replace("{id}", id)),

@@ -1,0 +1,1614 @@
+{
+  "protocol": "2.0",
+  "ops": {
+    "actor-stats": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "actor"
+      ]
+    },
+    "actors": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "agent-turn": {
+      "access": "admin",
+      "required": [
+        "key"
+      ],
+      "optional": [
+        "owner",
+        "turn"
+      ]
+    },
+    "browse-alias-source": {
+      "access": "read",
+      "required": [
+        "name"
+      ],
+      "optional": [
+        "package"
+      ]
+    },
+    "browse-categories": {
+      "access": "read",
+      "required": [
+        "class"
+      ],
+      "optional": []
+    },
+    "browse-class-definition": {
+      "access": "read",
+      "required": [
+        "class"
+      ],
+      "optional": []
+    },
+    "browse-classes": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "browse-method-source": {
+      "access": "read",
+      "required": [
+        "class",
+        "selector",
+        "side"
+      ],
+      "optional": []
+    },
+    "browse-native-modules": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "browse-native-source": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "class",
+        "module",
+        "selector",
+        "side"
+      ]
+    },
+    "browse-protocols": {
+      "access": "read",
+      "required": [
+        "class",
+        "side"
+      ],
+      "optional": []
+    },
+    "browse-type-aliases": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "cancel-tests": {
+      "access": "change",
+      "required": [
+        "run"
+      ],
+      "optional": []
+    },
+    "changes": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "children": {
+      "access": "read",
+      "required": [
+        "supervisor"
+      ],
+      "optional": []
+    },
+    "close": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "command": {
+      "access": "read",
+      "required": [
+        "line"
+      ],
+      "optional": []
+    },
+    "complete": {
+      "access": "read",
+      "required": [
+        "code"
+      ],
+      "optional": [
+        "cursor"
+      ]
+    },
+    "describe": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "diagnostics": {
+      "access": "read",
+      "required": [
+        "code"
+      ],
+      "optional": [
+        "mode",
+        "source_path"
+      ]
+    },
+    "disable-stats": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "disable-tracing": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "enable-stats": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "enable-tracing": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "erlang-complete": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "module",
+        "prefix"
+      ]
+    },
+    "erlang-help": {
+      "access": "read",
+      "required": [
+        "module"
+      ],
+      "optional": [
+        "function"
+      ]
+    },
+    "eval": {
+      "access": "change",
+      "required": [
+        "code"
+      ],
+      "optional": [
+        "trace"
+      ]
+    },
+    "export-traces": {
+      "access": "save",
+      "required": [],
+      "optional": [
+        "actor",
+        "class",
+        "limit",
+        "min_duration_ns",
+        "outcome",
+        "path",
+        "selector"
+      ]
+    },
+    "flush": {
+      "access": "save",
+      "required": [],
+      "optional": [
+        "class",
+        "confirm_destructive",
+        "file",
+        "kind",
+        "selector"
+      ]
+    },
+    "get-traces": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "actor",
+        "class",
+        "limit",
+        "min_duration_ns",
+        "outcome",
+        "selector"
+      ]
+    },
+    "git-commit": {
+      "access": "save",
+      "required": [
+        "message"
+      ],
+      "optional": []
+    },
+    "git-diff": {
+      "access": "read",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "git-log": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "count"
+      ]
+    },
+    "git-revert-file": {
+      "access": "save",
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "shown"
+      ]
+    },
+    "git-stage": {
+      "access": "save",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "git-status": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "git-unstage": {
+      "access": "save",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "health": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "help": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "class",
+        "module",
+        "selector"
+      ]
+    },
+    "hover": {
+      "access": "read",
+      "required": [
+        "code"
+      ],
+      "optional": [
+        "before",
+        "class",
+        "side",
+        "suffix"
+      ]
+    },
+    "info": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "inherited-methods": {
+      "access": "read",
+      "required": [
+        "class"
+      ],
+      "optional": []
+    },
+    "input-finished": {
+      "access": "read",
+      "required": [
+        "code"
+      ],
+      "optional": []
+    },
+    "inspect": {
+      "access": "read",
+      "required": [
+        "actor"
+      ],
+      "optional": []
+    },
+    "interrupt": {
+      "access": "change",
+      "required": [],
+      "optional": [
+        "target"
+      ]
+    },
+    "kill": {
+      "access": "admin",
+      "required": [
+        "actor"
+      ],
+      "optional": []
+    },
+    "list-classes": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "filter"
+      ]
+    },
+    "list-tests": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "load-path": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "load-project": {
+      "access": "change",
+      "required": [],
+      "optional": [
+        "force",
+        "include_tests",
+        "package_name",
+        "path",
+        "run"
+      ]
+    },
+    "load-source": {
+      "access": "change",
+      "required": [
+        "source"
+      ],
+      "optional": []
+    },
+    "load-tests": {
+      "access": "change",
+      "required": [],
+      "optional": [
+        "background",
+        "class",
+        "run"
+      ]
+    },
+    "methods": {
+      "access": "read",
+      "required": [
+        "class"
+      ],
+      "optional": []
+    },
+    "nav-query": {
+      "access": "read",
+      "required": [
+        "kind"
+      ],
+      "optional": [
+        "before",
+        "class",
+        "code",
+        "module",
+        "selector",
+        "suffix"
+      ]
+    },
+    "nav-symbols": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "scope"
+      ]
+    },
+    "nodes": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "package-classes": {
+      "access": "read",
+      "required": [
+        "package"
+      ],
+      "optional": []
+    },
+    "packages": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "pid-stats": {
+      "access": "read",
+      "required": [
+        "actor"
+      ],
+      "optional": []
+    },
+    "precheck-method": {
+      "access": "read",
+      "required": [
+        "class",
+        "selector",
+        "source"
+      ],
+      "optional": []
+    },
+    "process-info": {
+      "access": "read",
+      "required": [
+        "pid"
+      ],
+      "optional": [
+        "supervision"
+      ]
+    },
+    "process-tree": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "process-tree-system": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "profile": {
+      "access": "change",
+      "required": [
+        "code"
+      ],
+      "optional": [
+        "top"
+      ]
+    },
+    "project-tests": {
+      "access": "read",
+      "required": [
+        "kind"
+      ],
+      "optional": [
+        "class",
+        "selector"
+      ]
+    },
+    "project-text": {
+      "access": "read",
+      "required": [
+        "name"
+      ],
+      "optional": []
+    },
+    "recheck-image": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "reload-class": {
+      "access": "change",
+      "required": [
+        "class"
+      ],
+      "optional": []
+    },
+    "reload-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "reload-findings": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "remove-class": {
+      "access": "change",
+      "required": [
+        "class"
+      ],
+      "optional": [
+        "author",
+        "author_kind"
+      ]
+    },
+    "remove-method": {
+      "access": "change",
+      "required": [
+        "class",
+        "selector"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "side"
+      ]
+    },
+    "rename-class": {
+      "access": "change",
+      "required": [
+        "class",
+        "new_name"
+      ],
+      "optional": [
+        "author",
+        "author_kind"
+      ]
+    },
+    "rename-method": {
+      "access": "change",
+      "required": [
+        "class",
+        "new_selector",
+        "selector"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "side"
+      ]
+    },
+    "revert-entries": {
+      "access": "change",
+      "required": [
+        "seqs"
+      ],
+      "optional": []
+    },
+    "revert-method": {
+      "access": "change",
+      "required": [
+        "class",
+        "selector"
+      ],
+      "optional": [
+        "side"
+      ]
+    },
+    "run-entry": {
+      "access": "change",
+      "required": [
+        "class",
+        "selector"
+      ],
+      "optional": [
+        "args"
+      ]
+    },
+    "save-class": {
+      "access": "change",
+      "required": [
+        "path",
+        "source"
+      ],
+      "optional": [
+        "author",
+        "author_kind"
+      ]
+    },
+    "save-method": {
+      "access": "change",
+      "required": [
+        "class",
+        "selector",
+        "source"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version",
+        "side"
+      ]
+    },
+    "save-native-source": {
+      "access": "save",
+      "required": [
+        "module",
+        "source"
+      ],
+      "optional": []
+    },
+    "save-section": {
+      "access": "save",
+      "required": [
+        "class",
+        "new_name"
+      ],
+      "optional": [
+        "before_selector",
+        "before_side",
+        "old_name"
+      ]
+    },
+    "sessions": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
+    "show-codegen": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "class",
+        "code",
+        "selector"
+      ]
+    },
+    "shutdown": {
+      "access": "admin",
+      "required": [],
+      "optional": [
+        "cookie"
+      ]
+    },
+    "start-application": {
+      "access": "change",
+      "required": [],
+      "optional": []
+    },
+    "statements": {
+      "access": "read",
+      "required": [
+        "code"
+      ],
+      "optional": []
+    },
+    "stdin": {
+      "access": "change",
+      "required": [
+        "value"
+      ],
+      "optional": []
+    },
+    "subscribe-logs": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "level"
+      ]
+    },
+    "test": {
+      "access": "change",
+      "required": [],
+      "optional": [
+        "class",
+        "file",
+        "profile",
+        "propertyCases",
+        "propertyReplay",
+        "propertySeed",
+        "run"
+      ]
+    },
+    "test-all": {
+      "access": "change",
+      "required": [],
+      "optional": [
+        "profile",
+        "propertyCases",
+        "propertyReplay",
+        "propertySeed",
+        "run"
+      ]
+    },
+    "try-method": {
+      "access": "change",
+      "required": [
+        "class",
+        "selector",
+        "source"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "side"
+      ]
+    },
+    "unload": {
+      "access": "change",
+      "required": [
+        "module"
+      ],
+      "optional": []
+    },
+    "unsubscribe-logs": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    }
+  },
+  "frames": {
+    "actors": {
+      "actors": "array",
+      "actors[]": "object",
+      "actors[].class": "string",
+      "actors[].module": "string",
+      "actors[].pid": "string",
+      "actors[].spawned_at": "null|number",
+      "actors[].system": "boolean",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "agent-turn": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.turn": "string"
+    },
+    "browse-alias-source": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.content": "string",
+      "value.editable": "boolean",
+      "value.name": "string",
+      "value.package": "string",
+      "value.source_file": "string",
+      "value.source_origin": "string"
+    },
+    "browse-classes": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "array",
+      "value[]": "object",
+      "value[].abstract": "boolean",
+      "value[].category": "string",
+      "value[].comment": "string",
+      "value[].internal": "boolean",
+      "value[].is_protocol": "boolean",
+      "value[].is_test": "boolean",
+      "value[].name": "string",
+      "value[].origin": "string",
+      "value[].package": "string",
+      "value[].sealed": "boolean",
+      "value[].source_file": "string",
+      "value[].source_origin": "string",
+      "value[].superclass": "string",
+      "value[].typed": "boolean"
+    },
+    "browse-protocols": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.protocols": "array",
+      "value.protocols[]": "object",
+      "value.protocols[].name": "string",
+      "value.protocols[].selectors": "array",
+      "value.protocols[].selectors[]": "object",
+      "value.protocols[].selectors[].doc": "null",
+      "value.protocols[].selectors[].line": "number",
+      "value.protocols[].selectors[].origin": "string",
+      "value.protocols[].selectors[].package": "string",
+      "value.protocols[].selectors[].selector": "string",
+      "value.protocols[].selectors[].signature": "null",
+      "value.protocols[].selectors[].source_origin": "string",
+      "value.protocols[].selectors[].source_status": "string",
+      "value.side": "string"
+    },
+    "browse-type-aliases": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "array",
+      "value[]": "object",
+      "value[].doc": "null",
+      "value[].expansion": "string",
+      "value[].internal": "boolean",
+      "value[].name": "string",
+      "value[].package": "string",
+      "value[].source_file": "string",
+      "value[].source_origin": "string"
+    },
+    "changes": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.defined_classes": "object",
+      "value.defined_classes.5f2c": "array",
+      "value.defined_classes.5f2c[]": "string",
+      "value.dirty": "object",
+      "value.dirty.Counter": "array",
+      "value.dirty.Counter[]": "string",
+      "value.entries": "array",
+      "value.entries[]": "object",
+      "value.entries[].active": "boolean",
+      "value.entries[].authorKind": "string",
+      "value.entries[].className": "string",
+      "value.entries[].clean": "boolean",
+      "value.entries[].diff": "string",
+      "value.entries[].files": "array",
+      "value.entries[].files[]": "string",
+      "value.entries[].flushable": "boolean",
+      "value.entries[].flushed": "boolean",
+      "value.entries[].hiddenByTries": "array",
+      "value.entries[].holdsAutoflush": "boolean",
+      "value.entries[].intent": "string",
+      "value.entries[].kind": "string",
+      "value.entries[].loggedAt": "number",
+      "value.entries[].oldClass": "null",
+      "value.entries[].oldSelector": "null",
+      "value.entries[].orphan": "boolean",
+      "value.entries[].priorEpoch": "boolean",
+      "value.entries[].selector": "string",
+      "value.entries[].seq": "number",
+      "value.entries[].shadowed": "boolean",
+      "value.entries[].side": "string",
+      "value.entries[].sourceFile": "string",
+      "value.entries[].turn": "null",
+      "value.open_turns": "array",
+      "value.open_turns[]": "string",
+      "value.pending_truncated": "boolean",
+      "value.truncated": "boolean"
+    },
+    "children": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.children": "array",
+      "value.children[]": "object",
+      "value.children[].childCount": "number",
+      "value.children[].className": "null|string",
+      "value.children[].handle": "null|object",
+      "value.children[].handle.class": "string",
+      "value.children[].handle.kind": "string",
+      "value.children[].handle.pid": "string",
+      "value.children[].isSupervisor": "boolean",
+      "value.children[].kind": "string",
+      "value.children[].label": "string",
+      "value.children[].pid": "string",
+      "value.children[].registeredName": "null",
+      "value.truncated": "boolean"
+    },
+    "close": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "string"
+    },
+    "close/not-found-error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "command": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.command": "string",
+      "value.kind": "string",
+      "value.requests": "array",
+      "value.requests[]": "object",
+      "value.requests[].code": "string",
+      "value.requests[].include_tests": "boolean",
+      "value.requests[].op": "string"
+    },
+    "command/usage": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.command": "string",
+      "value.kind": "string",
+      "value.message": "string"
+    },
+    "complete": {
+      "completions": "array",
+      "completions[]": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "describe": {
+      "capabilities": "object",
+      "capabilities.request_jobs": "boolean",
+      "id": "string",
+      "ops": "object",
+      "ops.eval": "object",
+      "ops.eval.optional": "array",
+      "ops.eval.optional[]": "string",
+      "ops.eval.params": "array",
+      "ops.eval.params[]": "string",
+      "ops.health": "object",
+      "ops.health.params": "array",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "versions": "object",
+      "versions.beamtalk": "string",
+      "versions.protocol": "string"
+    },
+    "describe/duplicate_request_id_error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "describe/job_interrupted_error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "diagnostics": {
+      "diagnostics": "array",
+      "diagnostics[]": "object",
+      "diagnostics[].end": "number",
+      "diagnostics[].message": "string",
+      "diagnostics[].severity": "string",
+      "diagnostics[].start": "number",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "erlang-help": {
+      "docs": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "eval": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "number",
+      "value_type": "string"
+    },
+    "eval/error": {
+      "error": "string",
+      "frames": "array",
+      "frames[]": "object",
+      "frames[].arity": "number",
+      "frames[].display": "string",
+      "frames[].file": "null|string",
+      "frames[].function": "string",
+      "frames[].hidden": "boolean",
+      "frames[].line": "null|number",
+      "frames[].module": "string",
+      "hint": "string",
+      "id": "string",
+      "line": "number",
+      "output": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "warning_details": "array",
+      "warning_details[]": "object",
+      "warning_details[].hint": "string",
+      "warning_details[].message": "string",
+      "warnings": "array",
+      "warnings[]": "string"
+    },
+    "eval/interrupted_edit_landed_error": {
+      "edit_landed": "boolean",
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "eval/output_and_warnings": {
+      "id": "string",
+      "output": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "string",
+      "value_type": "string",
+      "warning_details": "array",
+      "warning_details[]": "object",
+      "warning_details[].hint": "string",
+      "warning_details[].message": "string",
+      "warnings": "array",
+      "warnings[]": "string"
+    },
+    "eval/script_exit": {
+      "exit_code": "number",
+      "id": "string",
+      "output": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "null"
+    },
+    "eval/trace": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "steps": "array",
+      "steps[]": "object",
+      "steps[].src": "string",
+      "steps[].value": "number"
+    },
+    "flush": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.conflicts": "array",
+      "value.files": "array",
+      "value.files[]": "string",
+      "value.flushed": "number",
+      "value.newClasses": "number",
+      "value.removedClasses": "number",
+      "value.skipped": "array",
+      "value.skipped[]": "object",
+      "value.skipped[].class": "string",
+      "value.skipped[].reason": "string",
+      "value.skipped[].seq": "number"
+    },
+    "get-traces/error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "git-commit": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.committed": "boolean"
+    },
+    "git-diff": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.staged": "string",
+      "value.truncated": "boolean",
+      "value.version": "string",
+      "value.worktree": "string"
+    },
+    "git-diff/missing-parameter-error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "op": "string",
+      "parameter": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "git-log": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.commits": "array",
+      "value.commits[]": "object",
+      "value.commits[].author": "string",
+      "value.commits[].sha": "string",
+      "value.commits[].short_sha": "string",
+      "value.commits[].subject": "string",
+      "value.commits[].ts": "string",
+      "value.limit": "number"
+    },
+    "git-stage": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string"
+    },
+    "git-status": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.ahead": "number",
+      "value.behind": "number",
+      "value.branch": "string",
+      "value.files": "array",
+      "value.files[]": "object",
+      "value.files[].index": "string",
+      "value.files[].path": "string",
+      "value.files[].worktree": "string",
+      "value.truncated": "boolean",
+      "value.upstream": "string"
+    },
+    "handshake: auth_error": {
+      "message": "string",
+      "type": "string"
+    },
+    "handshake: auth_ok": {
+      "type": "string"
+    },
+    "handshake: auth_request": {
+      "beamtalk_version": "string",
+      "client": "string",
+      "cookie": "string",
+      "protocol_version": "string",
+      "type": "string"
+    },
+    "handshake: auth_request_with_resume": {
+      "beamtalk_version": "string",
+      "client": "string",
+      "cookie": "string",
+      "protocol_version": "string",
+      "resume": "string",
+      "type": "string"
+    },
+    "handshake: auth_required": {
+      "op": "string"
+    },
+    "handshake: identify_request": {
+      "challenge": "string",
+      "type": "string"
+    },
+    "handshake: identity_reply": {
+      "proof": "string",
+      "type": "string"
+    },
+    "handshake: session_started": {
+      "op": "string",
+      "session": "string"
+    },
+    "health": {
+      "id": "string",
+      "nonce": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "workspace_id": "string"
+    },
+    "info": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.application": "object",
+      "value.application.missing": "array",
+      "value.application.missing[]": "string",
+      "value.application.name": "string",
+      "value.application.reason": "string",
+      "value.application.report": "string",
+      "value.application.state": "string",
+      "value.application.unset": "array",
+      "value.application.unset[]": "string",
+      "value.node": "string",
+      "value.project": "object",
+      "value.project.dependencies": "array",
+      "value.project.dependencies[]": "string",
+      "value.project.name": "string",
+      "value.project.supervisor": "string",
+      "value.project.texts": "array",
+      "value.project.texts[]": "string",
+      "value.settings": "object",
+      "value.settings.autoflush": "boolean",
+      "value.version": "object",
+      "value.version.erts_version": "string",
+      "value.version.otp_release": "string",
+      "value.version.protocol_version": "string",
+      "value.version.runtime_version": "string",
+      "value.workspace_id": "string"
+    },
+    "inherited-methods": {
+      "id": "string",
+      "methods": "array",
+      "methods[]": "object",
+      "methods[].defining_class": "string",
+      "methods[].doc": "null",
+      "methods[].line": "null",
+      "methods[].name": "string",
+      "methods[].selector": "string",
+      "methods[].side": "string",
+      "methods[].signature": "null",
+      "methods[].source_status": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "input-finished": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.finished": "boolean"
+    },
+    "inspect": {
+      "id": "string",
+      "session": "string",
+      "state": "object",
+      "state.count": "number",
+      "state.name": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "list-classes": {
+      "class_list": "array",
+      "class_list[]": "object",
+      "class_list[].abstract": "boolean",
+      "class_list[].actor_count": "number",
+      "class_list[].doc": "null|string",
+      "class_list[].internal": "boolean",
+      "class_list[].name": "string",
+      "class_list[].sealed": "boolean",
+      "class_list[].source_file": "null|string",
+      "class_list[].source_origin": "string",
+      "class_list[].superclass": "null|string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "list-tests": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.classes": "array",
+      "value.classes[]": "object",
+      "value.classes[].class": "string",
+      "value.classes[].selectors": "array",
+      "value.classes[].selectors[]": "string"
+    },
+    "load-project": {
+      "classes": "array",
+      "classes[]": "string",
+      "errors": "array",
+      "errors[]": "object",
+      "errors[].kind": "string",
+      "errors[].message": "string",
+      "errors[].path": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "summary": "string"
+    },
+    "load-source": {
+      "classes": "array",
+      "classes[]": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "warning_details": "array",
+      "warning_details[]": "object",
+      "warning_details[].hint": "string",
+      "warning_details[].message": "string",
+      "warnings": "array",
+      "warnings[]": "string"
+    },
+    "load-tests": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.classes": "array",
+      "value.classes[]": "string",
+      "value.errors": "array",
+      "value.summary": "string"
+    },
+    "methods": {
+      "id": "string",
+      "methods": "array",
+      "methods[]": "object",
+      "methods[].doc": "null|string",
+      "methods[].line": "null|number",
+      "methods[].name": "string",
+      "methods[].selector": "string",
+      "methods[].side": "string",
+      "methods[].signature": "null|string",
+      "methods[].source_status": "string",
+      "session": "string",
+      "state_vars": "array",
+      "state_vars[]": "object",
+      "state_vars[].line": "null|number",
+      "state_vars[].name": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "nav-query": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.sites": "array",
+      "value.sites[]": "object",
+      "value.sites[].class": "string",
+      "value.sites[].class_side": "boolean",
+      "value.sites[].line": "number",
+      "value.sites[].method": "string",
+      "value.sites[].source_file": "string",
+      "value.sites[].source_origin": "string"
+    },
+    "nav-symbols": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.classes": "array",
+      "value.classes[]": "object",
+      "value.classes[].line": "number",
+      "value.classes[].methods": "array",
+      "value.classes[].methods[]": "object",
+      "value.classes[].methods[].class_side": "boolean",
+      "value.classes[].methods[].line": "number",
+      "value.classes[].methods[].selector": "string",
+      "value.classes[].name": "string",
+      "value.classes[].source_file": "string",
+      "value.classes[].source_origin": "string"
+    },
+    "packages": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.packages": "array",
+      "value.packages[]": "object",
+      "value.packages[].class_count": "number",
+      "value.packages[].dependencies": "array",
+      "value.packages[].description": "string",
+      "value.packages[].documentation": "string",
+      "value.packages[].fetched_from": "null",
+      "value.packages[].licenses": "array",
+      "value.packages[].licenses[]": "string",
+      "value.packages[].name": "string",
+      "value.packages[].repository": "string",
+      "value.packages[].version": "string"
+    },
+    "process-info": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.alive": "boolean",
+      "value.memory": "number",
+      "value.message_queue_len": "number",
+      "value.pid": "string",
+      "value.reductions": "number",
+      "value.status": "string"
+    },
+    "project-tests": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.broken": "array",
+      "value.classes": "array",
+      "value.classes[]": "object",
+      "value.classes[].abstract": "boolean",
+      "value.classes[].comment": "string",
+      "value.classes[].line": "number",
+      "value.classes[].methods": "array",
+      "value.classes[].methods[]": "object",
+      "value.classes[].methods[].class_side": "boolean",
+      "value.classes[].methods[].line": "number",
+      "value.classes[].methods[].selector": "string",
+      "value.classes[].name": "string",
+      "value.classes[].source_file": "string",
+      "value.classes[].source_origin": "string",
+      "value.classes[].superclass": "string",
+      "value.classes[].tests": "array",
+      "value.classes[].tests[]": "string",
+      "value.state": "string"
+    },
+    "project-text": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.name": "string",
+      "value.text": "string",
+      "value.truncated": "boolean"
+    },
+    "reload-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.classes": "array",
+      "value.classes[]": "string"
+    },
+    "reload-findings": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.findings": "array",
+      "value.findings[]": "object",
+      "value.findings[].category": "null",
+      "value.findings[].changedClass": "string",
+      "value.findings[].classification": "string",
+      "value.findings[].end": "number",
+      "value.findings[].message": "string",
+      "value.findings[].note": "null",
+      "value.findings[].owner": "string",
+      "value.findings[].selector": "string",
+      "value.findings[].severity": "string",
+      "value.findings[].sites": "array",
+      "value.findings[].sites[]": "object",
+      "value.findings[].sites[].classSide": "boolean",
+      "value.findings[].sites[].line": "number",
+      "value.findings[].sites[].method": "string",
+      "value.findings[].start": "number"
+    },
+    "remove-method": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.selector": "string",
+      "value.side": "string"
+    },
+    "remove-method/selector-not-found-error": {
+      "error": "string",
+      "error_kind": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "revert-entries": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.left": "array",
+      "value.left[]": "object",
+      "value.left[].class": "string",
+      "value.left[].edited_by": "string",
+      "value.left[].reason": "string",
+      "value.left[].selector": "string",
+      "value.reverted": "number"
+    },
+    "revert-method": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.selector": "string"
+    },
+    "save-class": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string"
+    },
+    "save-method": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.selector": "string",
+      "value.version": "string"
+    },
+    "sessions": {
+      "id": "string",
+      "session": "string",
+      "sessions": "array",
+      "sessions[]": "object",
+      "sessions[].id": "string",
+      "status": "array",
+      "status[]": "string"
+    },
+    "show-codegen": {
+      "core_erlang": "string",
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "warnings": "array",
+      "warnings[]": "string"
+    },
+    "start-application": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.missing": "array",
+      "value.name": "string",
+      "value.reason": "null",
+      "value.report": "null",
+      "value.state": "string",
+      "value.unset": "array"
+    },
+    "statements": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.statements": "array",
+      "value.statements[]": "string"
+    },
+    "test": {
+      "id": "string",
+      "results": "object",
+      "results.duration": "number",
+      "results.failed": "number",
+      "results.passed": "number",
+      "results.skipped": "number",
+      "results.tests": "array",
+      "results.tests[]": "object",
+      "results.tests[].class": "string",
+      "results.tests[].error": "string",
+      "results.tests[].name": "string",
+      "results.tests[].reason": "string",
+      "results.tests[].status": "string",
+      "results.total": "number",
+      "session": "string",
+      "status": "array",
+      "status[]": "string"
+    }
+  }
+}

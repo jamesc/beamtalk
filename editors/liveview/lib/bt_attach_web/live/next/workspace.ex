@@ -26,6 +26,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   alias BtAttachWeb.Live.Next.Runs
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -118,6 +119,18 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   def lost(%{assigns: %{pending: code, pending_rest: rest}} = socket) do
     error = "The connection was lost while this ran, so its result is not known."
     add(socket, %{code: code, error: error}, rest)
+  end
+
+  @doc "Tell below the latest result that an actor has ended with an error (`Crashes`)."
+  def crashed(%{assigns: %{entries: []}} = socket, _crashed), do: socket
+
+  def crashed(socket, crashed) do
+    socket
+    |> update(
+      :entries,
+      &List.update_at(&1, -1, fn entry -> Map.put(entry, :crashed, crashed) end)
+    )
+    |> keep()
   end
 
   @doc "Clear the list, and forget what is kept, whichever page ran it."
@@ -221,9 +234,12 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # The code is kept whole, because it can be edited again. A documentation is kept as the
   # String it is, not laid out: many of them would hold up the page that begins with them.
   defp texts(entry) do
-    lines? = entry[:form] == :lines or match?({:help, _}, entry[:form])
-    # Cut as it is shown. Doing it to one that has its line ends changes nothing.
-    value = if lines?, do: line_ends(entry.value), else: entry[:value]
+    help? = match?({:help, _}, entry[:form])
+    lines? = help? or entry[:form] == :lines
+    # Cut as it is shown. `:help` answers with the text itself, not with a String as
+    # Beamtalk writes it.
+    literal? = lines? and (not help? or HelpText.asks?(entry.code))
+    value = if literal?, do: line_ends(entry.value), else: entry[:value]
 
     %{
       "id" => entry.id,
@@ -250,7 +266,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       error: run["error"],
       output: run["output"],
       warnings: run["warnings"],
-      form: if(run["lines"] and run["value"] != nil, do: :lines),
+      form: if(run["lines"] and run["value"] != nil, do: :text),
       # The page of one that may still run says whether it does.
       object: if(now in [:runs, :unknown], do: object),
       gone: now && gone(name(run["code"]), now)
@@ -315,12 +331,17 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     end
   end
 
-  # As the workspace itself writes the pid: seen from here, its first number is the
-  # workspace's node.
-  defp address(pid) do
+  @doc """
+  A pid as the workspace itself writes it: seen from here, its first number is the
+  workspace's node.
+  """
+  def pid_text(pid) do
     [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
-    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
+    "<0.#{id}.#{serial}"
   end
+
+  # The address of its page.
+  defp address(pid), do: Paths.object([pid |> pid_text() |> String.slice(1..-2//1)])
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"
@@ -359,6 +380,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
       <.failure :if={@entry[:error]} entry={@entry} />
       <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
+      <Crashes.line :if={@entry[:crashed]} crashed={@entry.crashed} />
       <p :if={@entry.rest != []} class="note mute small">
         {not_run(length(@entry.rest))}
       </p>
@@ -532,8 +554,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   # The String as Beamtalk writes it, but with real line ends, which it can have too.
   # `code_paint.js` writes them as `\n` again when it is copied.
-  defp answer(%{entry: %{form: :lines}} = assigns) do
-    {text, cut?} = assigns.entry.value |> line_ends() |> shown()
+  # `:text` is one that is listed again, and has them already.
+  defp answer(%{entry: %{form: form}} = assigns) when form in [:lines, :text] do
+    value = assigns.entry.value
+    {text, cut?} = shown(if form == :lines, do: line_ends(value), else: value)
     assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text), open_lines: @open_lines)
 
     ~H"""
