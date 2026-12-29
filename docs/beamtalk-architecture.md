@@ -416,7 +416,7 @@ The generated `dispatch/4` calls the class's `doesNotUnderstand:args:` method
 lookup fails. An inherited one is looked up per message in the superclass walk
 (`beamtalk_dispatch:super/5`), so adding or removing it by a reload counts for running
 actors. Without one, the caller of a synchronous send gets a `does_not_understand`
-`#beamtalk_error{}` and the actor keeps running. For a `!` cast there is no caller to hand an error to, so an error in the method (a does-not-understand included) terminates the actor ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)).
+`#beamtalk_error{}` and the actor keeps running. For a `!` cast there is no caller to hand an error to, so an error raised in the method (an unknown message sent there included) terminates the actor ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)). A cast that the actor itself has no method for is logged as an error, and the actor carries on ([ADR 0172](ADR/0172-messages-between-actors-arrive-at-methods.md)).
 
 A `Value` works the same way. Its `dispatch/3` chain ends at `ProtoObject`, whose
 default clause calls `beamtalk_dispatch:value_not_understood/3`: that looks up the

@@ -104,9 +104,15 @@ fixes only and is to be removed later.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
   Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
+  `:help Counter` shows the documentation of a class, `:help Counter increment` that of
+  one method, and `:help Erlang lists` that of an Erlang module; it is the only `:` command
+  here. A String with several lines is shown with its line breaks, and an answer of more
+  than 15 lines is folded.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts
   the example into the panel, ready to run. The panel stays folded or open after a reload and
   in a new tab.
+- **The agent:** on your own machine, Claude Code can work beside the Workspace. It is off
+  by default and not available with sign-in; see [The Agent in the IDE](../beamtalk-ide-agent.md).
 
 Every page has its own address, so back, reload and a copied link work.
 

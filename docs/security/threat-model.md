@@ -167,8 +167,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Ask* a person sees that code before it runs, in *Auto* nobody
-does. Ask is consent, not a sandbox:
+programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
+does. Confirm is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.

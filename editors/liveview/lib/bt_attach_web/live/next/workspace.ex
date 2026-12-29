@@ -3,15 +3,15 @@
 
 defmodule BtAttachWeb.Live.Next.Workspace do
   @moduledoc """
-  The Workspace panel of `/next` (BT-7041): where code is written and run, and the
-  list of what was run. It stays beside every view, so it never changes because
-  another place is opened, and the list is kept with the tab's session, so it is
+  What is run in the panel of `/next` (BT-7041): the box code is written in, and the
+  list of what was run. The panel (`Panel`) stays beside every view, so it never changes
+  because another place is opened, and the list is kept with the tab's session, so it is
   still there after a lost connection or a reload.
   """
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1, doc: 1, pencil: 1]
+  import BtAttachWeb.Live.Next.Components, only: [code: 1, doc: 1, folding: 1, pencil: 1]
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
   alias BtAttach.HelpText
@@ -38,6 +38,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       pending: nil,
       pending_rest: [],
       work_open: true,
+      # What the box does: `:run`, or `:ask` with an agent (`Panel`).
+      box: :run,
       # The row of statements ends with the one that runs now.
       work_stopped: false,
       # The session has gone to another page, and had not when the row began.
@@ -49,9 +51,12 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   def open(socket, open?),
     do: socket |> assign(:work_open, open?) |> push_event("work_open", %{open: open?})
 
-  @doc "Begin as the browser has it: folded when it was left folded, else open."
-  def restore_open(socket),
-    do: assign(socket, :work_open, get_connect_params(socket)["work_folded"] != true)
+  @doc "Begin as the browser has it: folded or open, and the box in its mode."
+  def restore_open(socket) do
+    params = get_connect_params(socket)
+    box = if params["work_box"] == "ask", do: :ask, else: :run
+    assign(socket, work_open: params["work_folded"] != true, box: box)
+  end
 
   @doc """
   Add what a run gave at the end of the list; nothing runs then. `rest` are the
@@ -166,167 +171,138 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     end
   end
 
-  attr :entries, :list, required: true
-  attr :dropped, :integer, required: true
-  attr :open, :boolean, required: true
-  attr :running, :any, required: true
-  attr :pending, :string, required: true
-  attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
-
-  attr :side, :atom, default: :workspace, doc: "what is shown: `:workspace` or `:agent`"
+  attr :entry, :map, required: true
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"
-  attr :agent, :map, default: nil, doc: "the agent's conversation; `nil` without an agent"
-  slot :inner_block, doc: "the agent's side"
+  attr :about, :boolean, required: true, doc: "whether there is an agent to ask about it"
+  slot :inner_block, doc: "what follows the result"
 
-  def panel(assigns) do
+  @doc "One thing that was run, and what it gave."
+  def entry(assigns) do
     ~H"""
-    <section class={["work", !@open && "folded"]} aria-label="Workspace">
-      <div class="work-bar">
+    <div id={"entry-#{@entry.id}"} class="entry">
+      <div :if={@entry.code != ""} class="entry-code">
+        <.source text={@entry.code} />
         <button
+          :if={@about}
           type="button"
-          class="fold"
-          phx-click="work_fold"
-          aria-expanded={to_string(@open)}
-          aria-controls={if @side == :agent, do: "agent-side", else: "work-in"}
-          aria-label={@agent && "Panel"}
+          class="icon again"
+          phx-click="agent_about"
+          phx-value-id={@entry.id}
+          title="Ask about this"
+          aria-label="Ask the agent about this"
         >
-          <.chevron />
-          <strong :if={!@agent}>Workspace</strong>
-        </button>
-        <div :if={@agent} class="seg" role="group" aria-label="Panel">
-          <button
-            :for={{side, label} <- [workspace: "Workspace", agent: "Agent"]}
-            type="button"
-            class={@open && @side == side && "on"}
-            aria-pressed={to_string(@open and @side == side)}
-            phx-click="panel"
-            phx-value-side={side}
-          >
-            {label}<.news :if={side == :agent} agent={@agent} />
-          </button>
-        </div>
-        <button :if={!@open} type="button" class="last mono" phx-click="work_fold" tabindex="-1">
-          {last(List.last(@entries))}
-        </button>
-        <button
-          :if={@open and @side == :agent and @agent.status == :idle and @agent.entries != []}
-          type="button"
-          class="link small end"
-          phx-click="agent_new"
-        >
-          New conversation
-        </button>
-        <button
-          :if={@open and @side == :workspace and @entries != []}
-          type="button"
-          class="icon end"
-          phx-click="work_clear"
-          title="Clear the list"
-          aria-label="Clear the list"
-        >
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
             <path
-              d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM3.8 3.8l8.4 8.4"
+              d="M3 2.7h10a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3H7.6L4.6 13.6v-2.7H3a1.3 1.3 0 0 1-1.3-1.3V4A1.3 1.3 0 0 1 3 2.7Z"
               fill="none"
               stroke="currentColor"
               stroke-width="1.4"
+              stroke-linejoin="round"
             />
           </svg>
         </button>
+        <button
+          type="button"
+          class="icon again"
+          phx-click="work_again"
+          phx-value-id={@entry.id}
+          title="Edit again"
+          aria-label="Edit again"
+        >
+          <.pencil />
+        </button>
       </div>
-      <div :if={@agent} class="work-in" id="agent-side" hidden={!@open or @side != :agent}>
-        {render_slot(@inner_block)}
-      </div>
-      <div class="work-in" id="work-in" hidden={!@open or @side != :workspace}>
-        <div class="work-log" id="work-log" phx-hook="WorkLog" role="log" aria-label="What was run">
-          <p :if={@dropped > 0} class="mute small">{dropped(@dropped)}</p>
-          <p :if={@entries == [] and @pending == nil} class="mute">
-            What you run is listed here, with its result.
-          </p>
-          <div :for={entry <- @entries} id={"entry-#{entry.id}"} class="entry">
-            <div :if={entry.code != ""} class="entry-code">
-              <.source text={entry.code} />
-              <button
-                type="button"
-                class="icon again"
-                phx-click="work_again"
-                phx-value-id={entry.id}
-                title="Edit again"
-                aria-label="Edit again"
-              >
-                <.pencil />
-              </button>
-            </div>
-            <.given :if={entry[:output]} class="out" text={entry.output} />
-            <.answer :if={entry[:value]} entry={entry} rows={@rows} />
-            <.given :if={entry[:error]} class="bad" text={entry.error} />
-            <.given :if={entry[:warnings]} class="amber" text={entry.warnings} />
-            <p :if={entry.rest != []} class="note mute small">
-              {not_run(length(entry.rest))}
-            </p>
-          </div>
-          <div :if={@pending} id="entry-now" class="entry" data-end>
-            <div class="entry-code"><.source text={@pending} /></div>
-            <p class="note now mute" aria-hidden="true">Running…</p>
-          </div>
-        </div>
-        <form id="print-form" class="work-form run-box" phx-submit="print">
-          <div
-            id="work-cm"
-            class="cm-wrap"
-            phx-hook="CmEditor"
-            data-autocomplete="true"
-            data-wrap="true"
-            data-run="true"
-            data-owner={@owner}
-            data-placeholder="Write Beamtalk here"
-            data-label="Code to run. Enter runs it and Shift-Enter makes a new line; on a touch device Enter makes a new line and Control-Enter runs. To leave with the Tab key, press Escape first."
-          >
-            <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
-            <div id="work-host" class="cm-host" phx-update="ignore"></div>
-            <div class="work-do">
-              <button
-                :if={@running == nil}
-                id="work-run"
-                type="submit"
-                class="round"
-                title="Run (Enter). New line: Shift+Enter"
-                aria-label="Run"
-              >
-                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-                  <path d="M4 2.2v9.6L12 7z" fill="currentColor" />
-                </svg>
-              </button>
-              <button
-                :if={@running != nil}
-                id="work-stop"
-                type="button"
-                class="round stop"
-                phx-click="stop"
-                title="Stop"
-                aria-label="Stop"
-              >
-                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-                  <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <span class="sr" role="status">{if @running != nil, do: "Running"}</span>
-        </form>
-      </div>
-    </section>
+      <.given :if={@entry[:output]} class="out" text={@entry.output} />
+      <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
+      <.given :if={@entry[:error]} class="bad" text={@entry.error} />
+      <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
+      <p :if={@entry.rest != []} class="note mute small">
+        {not_run(length(@entry.rest))}
+      </p>
+      {render_slot(@inner_block)}
+    </div>
     """
   end
 
-  attr :agent, :map, required: true
+  attr :code, :string, required: true
 
-  # On every page: that the agent waits for an answer, or works.
-  defp news(%{agent: %{questions: [_ | _]}} = assigns),
-    do: ~H|<span class="count" title="The agent asks">{length(@agent.questions)}</span>|
+  @doc "What runs now."
+  def now(assigns) do
+    ~H"""
+    <div id="entry-now" class="entry" data-end>
+      <div class="entry-code"><.source text={@code} /></div>
+      <p class="note now mute" aria-hidden="true">Running…</p>
+    </div>
+    """
+  end
 
-  defp news(%{agent: %{status: :idle}} = assigns), do: ~H||
-  defp news(assigns), do: ~H|<span class="dot running" title="The agent works"></span>|
+  attr :running, :any, required: true
+  attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
+  attr :placeholder, :string, required: true
+  attr :hidden, :boolean, default: false
+  slot :inner_block, doc: "what else stands in the box, on a line below the text"
+
+  @doc "The box code is written and run in."
+  def box(assigns) do
+    ~H"""
+    <form id="print-form" class="work-form run-box" phx-submit="print" hidden={@hidden}>
+      <div
+        id="work-cm"
+        class="cm-wrap"
+        phx-hook="CmEditor"
+        data-autocomplete="true"
+        data-wrap="true"
+        data-run="true"
+        data-owner={@owner}
+        data-placeholder={@placeholder}
+        data-label="Code to run. Enter runs it and Shift-Enter makes a new line; on a touch device Enter makes a new line and Control-Enter runs. To leave with the Tab key, press Escape first."
+      >
+        <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
+        <div id="work-host" class="cm-host" phx-update="ignore"></div>
+        <.run_button :if={@inner_block == []} running={@running} />
+      </div>
+      <div :if={@inner_block != []} class="box-row">
+        {render_slot(@inner_block)}
+        <.run_button running={@running} />
+      </div>
+      <span class="sr" role="status">{if @running != nil, do: "Running"}</span>
+    </form>
+    """
+  end
+
+  attr :running, :any, required: true
+
+  defp run_button(assigns) do
+    ~H"""
+    <div class="work-do">
+      <button
+        :if={@running == nil}
+        id="work-run"
+        type="submit"
+        class="round"
+        title="Run (Enter). New line: Shift+Enter"
+        aria-label="Run"
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <path d="M4 2.2v9.6L12 7z" fill="currentColor" />
+        </svg>
+      </button>
+      <button
+        :if={@running != nil}
+        id="work-stop"
+        type="button"
+        class="round stop"
+        phx-click="stop"
+        title="Stop"
+        aria-label="Stop"
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
+        </svg>
+      </button>
+    </div>
+    """
+  end
 
   attr :text, :string, required: true
 
@@ -347,10 +323,26 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   defp answer(%{entry: %{form: {:help, text}}} = assigns) do
     {text, cut?} = shown(text)
-    assigns = assign(assigns, text: HelpText.to_markdown(text), cut?: cut?, lines: lines(text))
+
+    assigns =
+      assign(assigns,
+        text: HelpText.to_markdown(text),
+        cut?: cut?,
+        lines: lines(text),
+        open_lines: @open_lines
+      )
 
     ~H"""
-    <.folding entry={@entry} lines={@lines}><.doc text={@text} try rows={@rows} /></.folding>
+    <.folding
+      id={"answer-#{@entry.id}"}
+      long={@lines > @open_lines}
+      open={@entry[:unfolded] == true}
+      click="work_unfold"
+      value={@entry.id}
+      more={"Show all #{@lines} lines"}
+    >
+      <.doc text={@text} try rows={@rows} />
+    </.folding>
     <.cut :if={@cut?} />
     <.link :if={@entry[:object]} patch={@entry.object} class="link small more">
       Open the String
@@ -362,10 +354,17 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # `code_paint.js` writes them as `\n` again when it is copied.
   defp answer(%{entry: %{form: :lines}} = assigns) do
     {text, cut?} = assigns.entry.value |> line_ends() |> shown()
-    assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text))
+    assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text), open_lines: @open_lines)
 
     ~H"""
-    <.folding entry={@entry} lines={@lines}>
+    <.folding
+      id={"answer-#{@entry.id}"}
+      long={@lines > @open_lines}
+      open={@entry[:unfolded] == true}
+      click="work_unfold"
+      value={@entry.id}
+      more={"Show all #{@lines} lines"}
+    >
       <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
     </.folding>
     <.cut :if={@cut?} />
@@ -387,33 +386,6 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   end
 
   defp lines(text), do: length(String.split(text, "\n"))
-
-  attr :entry, :map, required: true
-  attr :lines, :integer, required: true
-  slot :inner_block, required: true
-
-  # All of the text is in the page, so that a copy has all of it.
-  defp folding(assigns) do
-    assigns =
-      assign(assigns, long?: assigns.lines > @open_lines, open?: assigns.entry[:unfolded] == true)
-
-    ~H"""
-    <div class={["folding", (@long? and not @open?) && "short"]} id={"answer-#{@entry.id}"}>
-      {render_slot(@inner_block)}
-    </div>
-    <button
-      :if={@long?}
-      type="button"
-      class="link small more"
-      phx-click="work_unfold"
-      phx-value-id={@entry.id}
-      aria-expanded={to_string(@open?)}
-      aria-controls={"answer-#{@entry.id}"}
-    >
-      {if @open?, do: "Show less", else: "Show all #{@lines} lines"}
-    </button>
-    """
-  end
 
   attr :text, :string, required: true
   attr :class, :string, required: true
@@ -456,16 +428,17 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     {start, byte_size(start) < byte_size(text)}
   end
 
-  defp dropped(1), do: "One older entry was dropped."
-  defp dropped(count), do: "#{count} older entries were dropped."
+  @doc false
+  def dropped(1), do: "One older entry was dropped."
+  def dropped(count), do: "#{count} older entries were dropped."
 
   defp not_run(1), do: "The statement after it did not run."
   defp not_run(count), do: "The #{count} statements after it did not run."
 
-  # What the folded panel says: the latest run on one line.
-  defp last(nil), do: nil
+  @doc "What the folded panel says: the latest run on one line."
+  def last(nil), do: nil
 
-  defp last(entry) do
+  def last(entry) do
     result = entry[:value] || entry[:error] || ""
     Enum.map_join([entry.code, result], "  →  ", &first_line/1)
   end
