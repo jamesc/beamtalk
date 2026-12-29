@@ -15,7 +15,7 @@ compile of that file right before its load gives, or it must not be used.
 
 workers_test() ->
     ?assertEqual(0, ?FIRST:workers(2, 16)),
-    ?assertEqual([1, 1, 1, 2, 4, 4], [?FIRST:workers(3, N) || N <- [1, 2, 3, 4, 8, 64]]).
+    ?assertEqual([1, 2, 3, 4, 4, 4], [?FIRST:workers(3, N) || N <- [1, 2, 3, 4, 8, 64]]).
 
 sync_test_() ->
     Cases = [

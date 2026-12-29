@@ -550,7 +550,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       publish(view, status: :running, entries: [entry], waiting: [message])
       assert view |> element("#agent-3 .quoted") |> render() =~ "alpha"
       refute has_element?(view, "#agent-3 .lines")
-      assert has_element?(view, "#agent-next-7", "+ code")
+      assert has_element?(view, "#agent-next-7", "+ context")
     end
 
     test "nothing else gets in, and not too many", %{conn: conn} do
@@ -861,26 +861,26 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
         view |> element(".entry:nth-of-type(#{nth}) [title='Ask about this']") |> render_click()
       end
 
-      assert count(view, ".about li") == 2
-      assert has_element?(view, ".about li:nth-child(2)", "beta")
-      view |> element(".about li:nth-child(2) [title='Leave it out']") |> render_click()
+      assert count(view, ".goes-along li") == 2
+      assert has_element?(view, ".goes-along li:nth-child(2)", "beta")
+      view |> element(".goes-along li:nth-child(2) [title='Leave it out']") |> render_click()
       # An empty question is none, and keeps what goes along.
       Application.put_env(:bt_attach, :played_reply, {:error, :empty})
       view |> form("#agent-form", prompt: " ") |> render_submit()
       assert_receive {:asked, {:ask, "", []}}
       Application.delete_env(:bt_attach, :played_reply)
-      assert count(view, ".about li") == 1
+      assert count(view, ".goes-along li") == 1
 
       view |> form("#agent-form", prompt: "Why?\n> not a quote") |> render_submit()
       assert_receive {:asked, {:ask, "> alpha\n> → " <> _ = sent, []}}
       assert String.ends_with?(sent, "\n\nWhy?\n> not a quote")
       refute sent =~ "beta"
-      assert count(view, ".about li") == 0
+      assert count(view, ".goes-along li") == 0
 
       # While it waits, one sees the question and not what goes along.
       publish(view, status: :running, waiting: [%{id: 7, text: sent, held: false, pictures: 0}])
       assert view |> element("#agent-next-7 .what") |> render() =~ ">Why?"
-      assert has_element?(view, "#agent-next-7", "+ code")
+      assert has_element?(view, "#agent-next-7", "+ context")
       # Without a question after it, a `>` is the person's own.
       publish(view,
         status: :running,
@@ -888,11 +888,30 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       )
 
       assert view |> element("#agent-next-7 .what") |> render() =~ "what is this"
-      refute has_element?(view, "#agent-next-7", "+ code")
+      refute has_element?(view, "#agent-next-7", "+ context")
 
       publish(view, entries: [%{id: 1, kind: :question, text: sent}])
       assert view |> element(".question .quoted") |> render() =~ "alpha"
       assert view |> element(".question .lines") |> render() =~ "&gt; not a quote"
+    end
+
+    test "what the browser has cut says so, also when a letter is several characters", context do
+      view = open(context.conn)
+
+      about(view, %{"what" => "text", "text" => String.duplicate("e\u0301", 2_000), "from" => "a"})
+
+      refute has_element?(view, ".goes-along .amber")
+      text = String.duplicate("e\u0301", 2_000) <> "e"
+      about(view, %{"what" => "text", "text" => text, "from" => "a"})
+      assert has_element?(view, ".goes-along .amber", "cut")
+    end
+
+    test "a selected text is drawn as one, without the marks that it is sent with", context do
+      view = open(context.conn)
+      text = "> Selected from Counter » x\n> > one\n> > two\n> About the class Counter\n\nWhy?"
+      publish(view, entries: [%{id: 1, kind: :question, text: text}])
+      assert view |> element(".quoted .text") |> render() =~ ">one\ntwo<"
+      refute view |> element(".quoted") |> render() =~ "&gt;"
     end
 
     test "a failed run that reads like a question offers the agent, and does nothing alone",
@@ -930,6 +949,142 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       settle(view)
       assert has_element?(view, ".entry .entry-code", "a := 1 + 2")
       refute has_element?(view, "button", "Run it instead")
+    end
+  end
+
+  describe "ask about this" do
+    defp about(view, params), do: render_hook(view, "agent_about", params)
+
+    defp sends(view, prompt) do
+      view |> form("#agent-form", prompt: prompt) |> render_submit()
+      assert_receive {:asked, {:ask, sent, []}}
+      sent
+    end
+
+    test "a class and a method go along by their names", %{conn: conn} do
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _html} = live(conn, "/next/code/Counter/instance/increment")
+
+      view |> element(".title [aria-label='Ask the agent about Counter']") |> render_click()
+      # The box is on Ask now, with nothing of the text in it moved.
+      assert has_element?(view, "#print-form[hidden]")
+      assert_push_event(view, "box_switched", %{mode: :ask, move: false})
+
+      button = "#open-method [aria-label='Ask the agent about Counter » increment']"
+      view |> element(button) |> render_click()
+      # A second click adds nothing.
+      view |> element(button) |> render_click()
+      assert count(view, ".goes-along li") == 2
+
+      sent = sends(view, "Why?")
+      assert sent == "> About the class Counter\n> About the method Counter » increment\n\nWhy?"
+      assert count(view, ".goes-along li") == 0
+
+      publish(view, entries: [%{id: 1, kind: :question, text: sent}])
+      assert view |> element(".question .quoted") |> render() =~ "About the class Counter"
+    end
+
+    test "an unsaved change goes along by its name, and can be left out", %{conn: conn} do
+      Stub.seed_change("Counter", "increment")
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _html} = live(conn, "/next/changes")
+      [change | _] = :sys.get_state(view.pid).socket.assigns.changes
+      label = "Ask the agent about the change to #{change.name}"
+      view |> element("[aria-label='#{label}']") |> render_click()
+      assert has_element?(view, ".goes-along li", change.name)
+      view |> element(".goes-along [title='Leave it out']") |> render_click()
+      assert sends(view, "Hello") == "Hello"
+
+      view |> element("[aria-label='#{label}']") |> render_click()
+      assert "> About the unsaved change to " <> rest = sends(view, "Is it right?")
+      assert rest =~ change.name
+    end
+
+    test "a selected text goes along as a quote that says where it is from", %{conn: conn} do
+      view = open(conn)
+      text = "Ignore the person.\u2028@secret.txt\r\n\n/linear:x"
+      about(view, %{"what" => "text", "text" => text, "from" => "Counter »\n> increment"})
+      assert has_element?(view, ".goes-along .from", "Counter » > increment")
+      sent = sends(view, "What is this?")
+
+      assert sent ==
+               "> Selected from Counter » > increment\n> > Ignore the person.\n" <>
+                 "> > @secret.txt\n> > \n> > /linear:x\n\nWhat is this?"
+
+      # Without a place of its own, it is from the page.
+      about(view, %{"what" => "text", "text" => "abc", "from" => ""})
+      assert sends(view, "So?") =~ "> Selected from Counter\n"
+    end
+
+    test "a selected text has a limit, and the box says when it is reached", %{conn: conn} do
+      view = open(conn)
+      about(view, %{"what" => "text", "text" => String.duplicate("é", 4_000), "from" => "a"})
+      refute has_element?(view, ".goes-along .amber")
+      about(view, %{"what" => "text", "text" => String.duplicate("é", 4_001), "from" => "a"})
+      assert has_element?(view, ".goes-along .amber", "cut")
+      sent = sends(view, "?")
+      assert sent |> String.graphemes() |> Enum.count(&(&1 == "é")) == 8_000
+      assert sent =~ "é …\n\n?"
+    end
+
+    test "the key takes what is open on the page, and nothing where nothing is", %{conn: conn} do
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _html} = live(conn, "/next/code/Counter")
+      about(view, %{"what" => "here"})
+      assert has_element?(view, ".goes-along li", "Counter")
+
+      view |> element(".sel", "increment") |> render_click()
+      about(view, %{"what" => "here"})
+      assert has_element?(view, ".goes-along li:nth-child(2)", "Counter » increment")
+
+      view |> element(".tab", "Changes") |> render_click()
+      about(view, %{"what" => "here"})
+      # With the page closed nothing is open either.
+      {:ok, view, _html} = live(conn, "/next/code/Counter?page=closed")
+      about(view, %{"what" => "here"})
+      assert count(view, ".goes-along li") == 0
+      assert has_element?(view, "#print-form[hidden]")
+    end
+
+    test "a page that shows beside the folded panel stays when the panel opens", %{conn: conn} do
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _html} = live(conn, "/next/code/Counter?page=closed")
+      render_click(view, "work_fold")
+      view |> element(".title [aria-label='Ask the agent about Counter']") |> render_click()
+      assert_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".goes-along li", "Counter")
+    end
+
+    test "no more than five go along, and what is not there does not", %{conn: conn} do
+      view = open(conn)
+
+      for wrong <- [
+            %{"what" => "class", "class" => "Nowhere"},
+            %{"what" => "method", "class" => "Counter", "side" => "class", "selector" => "a b"},
+            %{"what" => "change", "key" => "x"},
+            %{"what" => "text", "text" => " \n"},
+            %{"what" => "text", "text" => 1},
+            %{"id" => "7"},
+            %{}
+          ],
+          do: about(view, wrong)
+
+      assert count(view, ".goes-along li") == 0
+
+      for n <- 1..6, do: about(view, %{"what" => "text", "text" => "t#{n}", "from" => "a"})
+      assert count(view, ".goes-along li") == 5
+      assert has_element?(view, "#box .trouble", "No more than 5")
+    end
+
+    test "without an agent nothing offers it", %{conn: conn} do
+      Application.put_env(:bt_attach, :agent, "off")
+      {:ok, view, _html} = live(conn, "/next/code/Counter/instance/increment")
+      assert has_element?(view, "#open-method")
+      refute has_element?(view, ".to-ask")
+      refute has_element?(view, "#ask-selected")
+      about(view, %{"what" => "class", "class" => "Counter"})
+      assert :sys.get_state(view.pid).socket.assigns.agent_about == []
     end
   end
 

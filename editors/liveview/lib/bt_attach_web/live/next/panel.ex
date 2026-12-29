@@ -16,6 +16,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
   import BtAttachWeb.Live.Next.Components, only: [chevron: 1, trouble: 1]
   import Phoenix.LiveView, only: [push_event: 3]
 
+  alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Stream
@@ -49,7 +50,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"
   attr :box, :atom, required: true, doc: "what the box does: `:run` or `:ask`"
   attr :agent, :map, required: true, doc: "the agent's conversation; `nil` without an agent"
-  attr :about, :list, required: true, doc: "the runs that go along with the next question"
+  attr :about, :list, required: true, doc: "what goes along with the next question"
   attr :parts, :map, required: true, doc: "what each open question shows"
   attr :whole, :any, required: true, doc: "the questions shown in full"
   attr :unfolded, :any, required: true, doc: "the long answers shown in full"
@@ -126,6 +127,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
           phx-hook="WorkLog"
           hidden={@agent != nil and @older != nil}
           role="log"
+          data-from="the Workspace"
           aria-label={if @agent, do: "What was run and asked", else: "What was run"}
         >
           <p :if={@dropped > 0} class="mute small">{Work.dropped(@dropped)}</p>
@@ -190,9 +192,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
         >
           <.trouble :if={@error}>{@error}</.trouble>
           <Agent.over_box agent={@agent} />
-          <ul :if={@ask? and @about != []} class="next-up about" aria-label="Goes along">
-            <Agent.along :for={entry <- @about} entry={entry} />
-          </ul>
+          <About.marks :if={@ask? and @about != []} about={@about} />
           <Work.box running={@running} owner={@owner} placeholder="Run Beamtalk" hidden={@ask?}>
             <.modes ask={false} />
           </Work.box>
