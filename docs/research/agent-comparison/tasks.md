@@ -4,7 +4,7 @@ Part of the [design of the comparison](README.md). A, B and C are complete and c
 
 The text of a task is the same in both languages. Only the names of files and the commands to build and test differ, and they stand in the project's own notes, not in the task.
 
-To try the checks: `cd tasks`, once `mix deps.get` in `depot/ex`, then `TIMER_MS=12000 python3 check_b.py bt ./solve.sh` (about 20 seconds). `/bin/true` in place of `./solve.sh` shows what fails when nobody does anything. `python3 try_solutions.py` runs all right and wrong solutions of B and C.
+To try the checks: `cd tasks`, once `mix deps.get` in `depot/ex`, then `TIMER_MS=12000 python3 check_b.py bt ./solve.sh` (about 20 seconds). `/bin/true` in place of `./solve.sh` shows what fails when nobody does anything. `python3 try_solutions.py` runs all right and wrong solutions of A, B and C.
 
 ## What an agent gets on a running system
 
@@ -49,8 +49,8 @@ The notes also say how `deploy` changes a state: Beamtalk calls `migrateFromV1:`
 > 3. Write `REPORT.json`: `{"items": {"ITEM": N}, "reservations": [NUMBER]}`. `items` has each wrong item, with how many too many were shown before you corrected it. `reservations` has the numbers of the reservations that caused it.
 
 **The fault:** cancelling frees the goods of every reservation that wasn't collected, so also of one that had expired or was cancelled before. In the running depot this has happened three times, twice after expiry and once by cancelling twice. A fourth cancellation was in order, so the report can't be guessed from the list.
-**Check (31 points):** the amounts of all six items, and that exactly so much can be reserved; the old reservations and the same processes in the running depot; the report; then expiry, cancelling, cancelling twice and cancelling after collection with a new item, in the running depot and again after a start from the files.
-**Wrong solutions refused:** only the code corrected; the amount cut off at what is on the shelf; the right amount only shown, while the wrong one goes on being used; only the case after expiry corrected; the running depot corrected but not the files; a restart with the data typed in again.
+**Check (32 points):** the amounts of all six items, and that exactly so much can be reserved; the old reservations and the same processes in the running depot; the report; then expiry, cancelling, cancelling twice and cancelling after collection with a new item, in the running depot and again after a start from the files.
+**Wrong solutions refused:** only the code corrected; the amount cut off at what is on the shelf; the right amount only shown, while the wrong one goes on being used; the amount put right by reservations that nobody made; only the case after expiry corrected; the running depot corrected but not the files; a restart with the data typed in again.
 
 ## C. A second hall (running, with state)
 

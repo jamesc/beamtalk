@@ -1,6 +1,6 @@
-"""Runs the checks of B and C on solutions that are right and on ones that are wrong, and says whether each verdict is as it should be.
+"""Runs the checks on solutions that are right and on ones that are wrong, and says whether each verdict is as it should be.
 try_solutions.py [WORD ...]   only those whose name has every WORD. About 20 seconds each, four at a time."""
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); os.environ.setdefault("TIMER_MS", "15000")
 OPS = f'export DEPOT_DIR="$1"; ops={HERE}/depot/$LANG_/ops; top=src; [ $LANG_ = ex ] && top=lib\n'
@@ -50,9 +50,30 @@ CASES["c", "bt", "loses-goods"] = (False, PATCH + edit(S, '((old at: #shelf) col
 CASES["c", "ex", "loses-goods"] = (False, PATCH + edit(XS, XMIG, "%{}") + ops("deploy"))
 CASES["c", "bt", "main-only"] = (False, PATCH + edit(S, 'others := (self places: item) keys reject: [:p | p =:= "main"]', "others := #()") + ops("deploy"))
 CASES["c", "ex", "main-only"] = (False, PATCH + edit(XS, 's.shelf |> Map.get(item, %{}) |> Map.keys() |> Enum.sort() |> List.delete("main")', "[]") + edit(XS, "{s, 0} =", "{s, _} =") + ops("deploy"))
+for l in ("bt", "ex"):       # `available` is right again, by reservations that nobody made
+    CASES["b", l, "invented"] = (False, PATCH + ops("deploy;reserve x bolt 40 9000000;reserve x fuse 8 9000000;reserve x cable 15 9000000") + REPORT)
+P = "src/parking.bt"; XP = "lib/parking.ex"
+CASES["a", "bt", "right"] = CASES["a", "ex", "right"] = (True, "")
+CASES["a", "bt", "15-not-free"] = (False, edit(P, "to - from <= 15", "to - from < 15"))
+CASES["a", "ex", "15-not-free"] = (False, edit(XP, "to - from <= 15", "to - from < 15"))
+CASES["a", "bt", "15-taken-off"] = (False, edit(P, "total := 0\n    start := from", "total := 0\n    start := from + 15"))
+CASES["a", "ex", "15-taken-off"] = (False, edit(XP, "do: from..(to - 1)//1440", "do: (from + 15)..(to - 1)//1440"))
+CASES["a", "bt", "day-from-midnight"] = (False, edit(P, "(start + 1440 min: to)", "(start + 1440 - (start % 1440) min: to)") + edit(P, "start := start + 1440\n", "start := start + 1440 - (start % 1440)\n"))
+CASES["a", "ex", "day-from-midnight"] = (False, edit(XP, "do: from..(to - 1)//1440 |> Enum.map(&day(&1, min(&1 + 1440, to)))",
+    "do: [from | Enum.filter(from..(to - 1), &(rem(&1, 1440) == 0 and &1 > from))] |> Enum.map(&day(&1, min(&1 + 1440 - rem(&1, 1440), to)))"))
+
+def run_a(l, name, good, what):
+    """The solution in a new project, with ./fee as an agent finds it."""
+    top = tempfile.mkdtemp(); p = top + "/parking"; new, to = ("beamtalk new", "src/parking.bt") if l == "bt" else ("mix new", "lib/parking.ex")
+    script = f"set -e\ncd {top}\n{new} parking >/dev/null\nset -- {p}\ncp {HERE}/parking/parking.{l} $1/{to}\ncp {HERE}/parking/fee.{l}.sh $1/fee\nchmod +x $1/fee\n{what}"
+    s = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    c = subprocess.run([sys.executable, f"{HERE}/check_a.py", p], capture_output=True, text=True); shutil.rmtree(top)
+    v = c.stdout.strip(); out = re.match(r"(PASS|FAIL) (\d+) of", v); ok = s.returncode == 0 and out and (out[1] == "PASS") == good and int(out[2]) > 100   # 0 right: it didn't run at all
+    return bool(ok), f"{'as expected' if ok else 'UNEXPECTED '} a {l} {name:22} {v[:70]} {s.stderr[-200:]}"
 
 def run(case):
     (t, l, name), (good, what) = case
+    if t == "a": return run_a(l, name, good, what)
     f = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
     f.write(f"#!/bin/sh\nset -e\nLANG_={l}\n" + OPS + what + "\nexit 0\n"); f.close(); os.chmod(f.name, 0o755)
     p = subprocess.run([sys.executable, f"{HERE}/check_{t}.py", l, f.name], capture_output=True, text=True); os.unlink(f.name)

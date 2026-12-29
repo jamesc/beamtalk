@@ -52,7 +52,7 @@ The same in all four arms: the model and its settings, the task's text, the limi
 
 The checks talk to both languages through the same commands, so one script judges both.
 
-**What I tried.** For B and C, [`try_solutions.py`](tasks/try_solutions.py) runs the checks on 12 right solutions and 24 wrong ones, in both languages, and each verdict is as it should be. For A, both solutions pass and three wrong ones in each language are refused. The depot has 157 lines in Beamtalk and 188 in Elixir, and the solutions change about as much.
+**What I tried.** [`try_solutions.py`](tasks/try_solutions.py) runs the checks on 14 right solutions and 32 wrong ones, in both languages, and each verdict is as it should be. The depot has 157 lines in Beamtalk and 188 in Elixir, and the solutions change about as much.
 
 ## What is measured
 
@@ -133,7 +133,7 @@ Written before the first run, so that nobody can choose the reading afterwards:
 - **As good:** the interval excludes a loss of more than 20 points, and more than a third more effort.
 - **Not shown:** everything else. **For our claims this counts like a loss:** we don't say what we couldn't show.
 
-If one arm solves more but costs more, "solved" decides and the cost is named with it.
+If a small loss is both "worse" and "as good", it is **worse**; a small gain is **better**. If one arm solves more but costs more, "solved" decides and the cost is named with it.
 
 | Result | What we do |
 |---|---|

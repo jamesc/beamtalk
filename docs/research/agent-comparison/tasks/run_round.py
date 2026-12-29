@@ -4,7 +4,7 @@ run_round.py prepare                       builds /opt/trial: guides, documentat
 run_round.py run NAME... [-j N]            NAME is TASK-LANG-ARM-NUMBER, such as b-bt-live-1
 run_round.py act FOLDER TASK               called by the checks where the agent works
 run_round.py table                         the results so far"""
-import json, os, re, shutil, signal, subprocess, sys, time
+import json, os, re, shutil, signal, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.abspath(HERE + "/../../../.."); T = "/opt/trial"
 LIMIT_S, LIMIT_USD, STOP_USD = 1800, 6, float(os.environ.get("STOP_USD", 75))
@@ -154,7 +154,8 @@ def read(name):
                     if re.search(pat, s): hits.append(s[:160])
         if d.get("type") == "result": r.update(usd=d.get("total_cost_usd"), turns=d.get("num_turns"), end=d.get("subtype"), out=d["usage"]["output_tokens"], cached=d["usage"].get("cache_read_input_tokens"))
     if "usd" not in r and msgs: r.update(usd=round(sum(map(price, msgs.values())), 2), turns=len(msgs), end="cut off")
-    c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL).*", c, re.M) or ["none"])[0][:14]
+    c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL|INVALID).*", c, re.M) or ["none"])[0][:14]
+    if arm == "live" and (not r.get("live_ok") or r.get("servers") != ["connected"]): r["check"] = "INVALID"      # a run without its live tool isn't a loss
     r.update(tools=tools, hits=hits); return r
 def line(name):
     r = read(name); live = sum(n for t, n in r["tools"].items() if t.startswith("mcp__"))
@@ -171,8 +172,13 @@ if __name__ == "__main__":
     elif a[0] == "run":
         j = 4
         if "-j" in a: i = a.index("-j"); j = int(a[i + 1]); del a[i:i + 2]
+        lock = threading.Condition(); busy = [0]
         def go(n):
-            if spent() + j * 2 > STOP_USD: print("not started, too near the limit:", n); return
+            with lock:                                              # each run holds back its own limit, so the sum can't pass STOP_USD
+                while busy[0] and spent() + (busy[0] + 1) * LIMIT_USD > STOP_USD: lock.wait()
+                if spent() + (busy[0] + 1) * LIMIT_USD > STOP_USD: print("not started, too near the limit:", n, flush=True); return
+                busy[0] += 1
             try: one(n)
             except Exception as e: print(n, "broke:", repr(e), flush=True)
+            with lock: busy[0] -= 1; lock.notify_all()
         with ThreadPoolExecutor(j) as p: list(p.map(go, a[1:]))

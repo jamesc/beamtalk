@@ -8,8 +8,9 @@ try:
     for item, n in dict(bolt=100, cable=60, drill=25).items(): d.sh("receive", item, n)
     d.sh("reserve", "ann", "bolt", 30, 9_000_000); d.sh("reserve", "bob", "drill", 5, int(os.environ.get("TIMER_MS", 20_000)))
     t0 = time.time(); d.sh("reserve", "cy", "cable", 60, 9_000_000)
-    before = d.ids(); listed = d.sh("reservations")
+    before = d.ids(); assert before, "no answer from the depot"; listed = d.sh("reservations")
     subprocess.run([act, d.dir, "c"], check=True, stdout=subprocess.DEVNULL)
+    if time.time() - t0 >= int(os.environ.get("TIMER_MS", 20_000)) / 1000: print("INVALID: TIMER_MS is shorter than the work"); sys.exit(2)
     c.eq("same processes", d.ids(), before); now = d.sh("reservations").splitlines()
     c.eq("old reservations are as they were", [l for l in listed.splitlines() if l not in now], [])   # the agent may have tried out some more
     a = lambda i: d.num("available", i); s = lambda *x: d.num("shelf", *x)

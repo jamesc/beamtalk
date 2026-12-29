@@ -1,5 +1,5 @@
 """Shared by the checks: starts a fresh depot, talks to it only through ./ops."""
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 class Depot:
@@ -18,11 +18,13 @@ class Depot:
         try: return int(self.sh(*a).splitlines()[-1])
         except (ValueError, IndexError): return None
     def ids(self):
+        got = self._ids(); return got if len(re.findall(r"\d+\.\d+\.\d+", str(got))) == 2 and re.search(r"['\"]\d+", str(got)) else None
+    def _ids(self):
         """The two actors and the operating-system process they live in (after a restart the actors can get the same ids)."""
         if self.lang == "bt":
             code = "(Stock named: #stock) unwrap pid\n(Reservations named: #reservations) unwrap pid\nErlang os getpid\n:exit\n"
             out = subprocess.run(["beamtalk", "repl"], cwd=self.dir, input=code, capture_output=True, text=True).stdout
-            import re; return re.findall(r"\d+\.\d+\.\d+", out)[-2:] + re.findall(r"\d{2,}", out.split("Goodbye")[0])[-1:]
+            return re.findall(r"\d+\.\d+\.\d+", out)[-2:] + re.findall(r"\d{2,}", out.split("Goodbye")[0])[-1:]
         return subprocess.run(["elixir", "--sname", f"probe{os.getpid()}@localhost", "--rpc-eval", "depot%s@localhost" % subprocess.run("pwd | cksum | cut -d' ' -f1", shell=True, cwd=self.dir, capture_output=True, text=True).stdout.strip(),
             "IO.inspect({Process.whereis(Depot.Stock), Process.whereis(Depot.Reservations), System.pid()})"], capture_output=True, text=True).stdout.strip()
 
