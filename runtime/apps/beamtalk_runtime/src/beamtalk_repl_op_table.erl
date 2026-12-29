@@ -114,7 +114,7 @@ ops() ->
             [],
             compiler,
             read,
-            <<"Whether `code`, as typed, needs no further line. A blank last line ends a class without methods or a protocol.">>
+            <<"Whether `code`, as typed, needs no further line. A blank last line ends a class without methods, a protocol, or a method that ends at its `=>`.">>
         ),
         %% What a `:` line means. Runs nothing: a command's requests are ops of their own.
         e(
