@@ -2412,15 +2412,23 @@ defmodule BtAttach.Workspace do
   How the project's application is (BT-7373): its `state` (`"starting"`, `"running"`,
   `"stopped"`, `"failed"` or `"not_started"`), its `name`, the `reason` in a line and the
   whole `report` if it doesn't run, and the environment variables that the report says are
-  `missing`. `nil` for a project without one, or when the workspace does not say.
+  `missing`; and the name its `workspace` was opened by, if that isn't the project's own.
+  `nil` for a project without one, or when the workspace does not say.
   """
   @spec application() :: map() | nil
   def application do
     case info() do
-      {:ok, %{application: application}} -> application
-      _other -> nil
+      {:ok, %{application: %{} = application, workspace_id: id}} ->
+        Map.put(application, :workspace, chosen_name(id))
+
+      _other ->
+        nil
     end
   end
+
+  # An id that Beamtalk made up from the project's folder has 12 hex digits.
+  defp chosen_name(id) when is_binary(id), do: if(id =~ ~r/\A[0-9a-f]{12}\z/, do: nil, else: id)
+  defp chosen_name(_unknown), do: nil
 
   @doc """
   Start the project's application if it doesn't run, through the `start-application`

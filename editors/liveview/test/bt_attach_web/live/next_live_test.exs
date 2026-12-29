@@ -530,6 +530,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:start_application} in Stub.calls()
     end
 
+    test "the command names a workspace that was opened by a name", %{conn: conn} do
+      Stub.set_application(Map.put(@failed, :workspace, "staging"))
+      view = open(conn, "/next")
+
+      assert has_element?(
+               view,
+               ".banner code",
+               "beamtalk workspace start --workspace staging --env BANK_DB"
+             )
+    end
+
     test "while it starts there is no button, and a new failure stands there after it", %{
       conn: conn
     } do

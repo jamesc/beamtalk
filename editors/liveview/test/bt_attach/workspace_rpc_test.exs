@@ -1911,7 +1911,17 @@ defmodule BtAttach.WorkspaceRpcTest do
 
     test "application/0 answers nil without one, or from a workspace too old to say" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.application() == @application
+      assert Workspace.application() == Map.put(@application, :workspace, "ws-1")
+
+      # The id of a workspace that nobody named.
+      mock_rpc(
+        decode_ok(
+          {:beamtalk_repl_ops, :request},
+          {:value, %{@info | "workspace_id" => "a3b7a356f72b"}}
+        )
+      )
+
+      assert Workspace.application() == Map.put(@application, :workspace, nil)
 
       none = %{"state" => "none", "name" => nil}
 

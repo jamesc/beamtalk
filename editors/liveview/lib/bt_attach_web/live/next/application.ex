@@ -72,7 +72,7 @@ defmodule BtAttachWeb.Live.Next.Application do
         {if @application.state == "failed", do: "Try again", else: "Start it"}
       </button>
       <p :if={@owner and @application.missing != []} class="small wide">
-        To pass {them(@application)} on from your terminal, run in the project's folder: <code>{command(@application.missing)}</code>, or <button
+        To pass {them(@application)} on from your terminal, run in the project's folder: <code>{command(@application)}</code>, or <button
           type="button"
           class="link"
           phx-click="work_try"
@@ -99,7 +99,12 @@ defmodule BtAttachWeb.Live.Next.Application do
   defp more?(%{report: report, reason: reason}),
     do: is_binary(report) and String.trim(report) != reason
 
-  defp command(names), do: "beamtalk workspace start" <> Enum.map_join(names, &" --env #{&1}")
+  defp command(%{missing: names} = application) do
+    workspace =
+      with name when is_binary(name) <- application[:workspace], do: " --workspace #{name}"
+
+    "beamtalk workspace start#{workspace}" <> Enum.map_join(names, &" --env #{&1}")
+  end
 
   defp set(names), do: Enum.map_join(names, "\n", &~s|System setEnv: "#{&1}" value: ""|)
 
