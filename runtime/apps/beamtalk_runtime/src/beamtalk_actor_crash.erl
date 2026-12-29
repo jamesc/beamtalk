@@ -115,20 +115,18 @@ hide_declared(Crashes) ->
                     true -> hidden;
                     false -> Reason
                 end,
-            held := hide_slots(Held, beamtalk_actor_redaction:slots_to_hide(Class))
+            held := show_slots(Held, beamtalk_actor_redaction:slots_to_show(Class))
         }
      || #{class := Class, reason := Reason, held := Held} = Crash <- Crashes
     ].
 
--spec hide_slots([{binary(), binary()}], [atom()] | all) -> [{binary(), binary()}].
-hide_slots(Held, all) ->
-    [{Name, ?BT_REDACTED} || {Name, _Value} <- Held];
-hide_slots(Held, Slots) ->
-    Secret = [atom_to_binary(Slot) || Slot <- Slots],
+-spec show_slots([{binary(), binary()}], [atom()]) -> [{binary(), binary()}].
+show_slots(Held, Slots) ->
+    Shown = [atom_to_binary(Slot) || Slot <- Slots],
     [
-        case lists:member(Name, Secret) of
-            true -> {Name, ?BT_REDACTED};
-            false -> Slot
+        case lists:member(Name, Shown) of
+            true -> Slot;
+            false -> {Name, ?BT_REDACTED}
         end
      || {Name, _Value} = Slot <- Held
     ].

@@ -232,37 +232,31 @@ a_project_with_secrets_shows_no_reason() ->
 %% An entry can be from a time when its class declared less, also one whose text was hidden
 %% for another reason.
 a_later_declaration_hides_earlier_values() ->
-    Shown = fun(Class, Reason, Slot) ->
-        Crash = #{
-            class => Class, reason => Reason, held => [{Slot, <<"3">>}, {<<"other">>, <<"4">>}]
-        },
+    Shown = fun(Class, Reason, Slots) ->
+        Crash = #{class => Class, reason => Reason, held => [{Slot, <<"3">>} || Slot <- Slots]},
         [#{reason := Now, held := Held}] = beamtalk_actor_crash:hide_declared([Crash]),
-        {Now, Held}
+        {Now, [Value || {_Slot, Value} <- Held]}
     end,
-    Other = {<<"other">>, <<"4">>},
     Hidden = <<"[redacted]">>,
-    ?assertEqual(
-        {<<"blown">>, [{<<"amps">>, <<"3">>}, Other]},
-        Shown(<<"FuseActor">>, <<"blown">>, <<"amps">>)
-    ),
+    Fuse = [<<"amps">>, <<"label">>],
+    ?assertEqual({<<"blown">>, [<<"3">>, <<"3">>]}, Shown(<<"FuseActor">>, <<"blown">>, Fuse)),
     with_vault(fun() ->
-        {[Slot | _], _Selectors} = 'bt@secret_vault_actor':'__beamtalk_secrets'(),
-        Name = atom_to_binary(Slot),
         [
             ?assertEqual(
-                {hidden, [{Name, Hidden}, Other]}, Shown(<<"SecretVaultActor">>, Reason, Name)
+                {hidden, [<<"3">>, Hidden]},
+                Shown(<<"SecretVaultActor">>, Reason, [<<"count">>, <<"verifier">>])
             )
          || Reason <- [<<"blown">>, hidden]
         ],
         %% Another class declared it.
-        ?assertEqual(
-            {hidden, [{<<"amps">>, <<"3">>}, Other]}, Shown(<<"FuseActor">>, hidden, <<"amps">>)
-        )
+        ?assertEqual({hidden, [<<"3">>, <<"3">>]}, Shown(<<"FuseActor">>, hidden, Fuse))
     end),
-    %% Nobody can say what a class that isn't there declared.
+    %% Nobody can say what a slot was that has another name now, or a class that isn't there.
     ?assertEqual(
-        {hidden, [{<<"amps">>, Hidden}, {<<"other">>, Hidden}]},
-        Shown(<<"Bt7386NoSuchClass">>, hidden, <<"amps">>)
+        {hidden, [<<"3">>, Hidden]}, Shown(<<"FuseActor">>, hidden, [<<"amps">>, <<"oldName">>])
+    ),
+    ?assertEqual(
+        {hidden, [Hidden, Hidden]}, Shown(<<"Bt7386NoSuchClass">>, hidden, Fuse)
     ).
 
 %%% Reasons that no Beamtalk code makes
