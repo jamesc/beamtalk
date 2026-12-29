@@ -64,6 +64,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
       assign(assigns,
         blocks: blocks,
         last: List.last(blocks),
+        asked: asked(assigns.agent),
         ask?: assigns.agent != nil and assigns.box == :ask,
         run_instead: run_instead(assigns, List.last(blocks)),
         ask_instead: ask_instead(assigns, List.last(blocks))
@@ -136,6 +137,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
               rows={@rows}
               agent={@agent}
               unfolded={@unfolded}
+              asked={@asked}
               working={block == @last and @agent != nil and @agent.status != :idle}
               ask_instead={@ask_instead}
               run_instead={@run_instead}
@@ -226,6 +228,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :rows, :list, required: true
   attr :agent, :map, required: true
   attr :unfolded, :any, required: true
+  attr :asked, :integer, required: true, doc: "when the latest question was sent"
   attr :working, :boolean, required: true, doc: "whether the agent is at this block now"
   attr :ask_instead, :any, required: true
   attr :run_instead, :any, required: true
@@ -272,7 +275,13 @@ defmodule BtAttachWeb.Live.Next.Panel do
     assigns = assign(assigns, :entry, entry)
 
     ~H"""
-    <Agent.said entry={@entry} rows={@rows} idle={@idle} unfolded={@entry.id in @unfolded} />
+    <Agent.said
+      entry={@entry}
+      rows={@rows}
+      idle={@idle}
+      unfolded={@entry.id in @unfolded}
+      foldable={@entry.at < @asked}
+    />
     <button
       :if={@entry.id == @run_instead}
       type="button"
@@ -285,6 +294,12 @@ defmodule BtAttachWeb.Live.Next.Panel do
     </button>
     """
   end
+
+  # What came after it is being read, so it is not folded.
+  defp asked(nil), do: 0
+
+  defp asked(%{entries: said}),
+    do: said |> Enum.filter(&(&1.kind == :question)) |> Enum.map(& &1.at) |> Enum.max(fn -> 0 end)
 
   defp said?({kind, _}), do: kind in [:said, :steps]
   defp said?(nil), do: false

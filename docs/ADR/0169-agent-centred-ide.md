@@ -576,7 +576,7 @@ As built, the panel had two sides, *Workspace* and *Agent*, each with a list and
 
 ### What is decided
 
-1. **One stream.** What the person ran, what they asked, and what the agent said and did stand in one list, in the order in which it happened. Steps that follow each other are folded into one line, and so is a long answer.
+1. **One stream.** What the person ran, what they asked, and what the agent said and did stand in one list, in the order in which it happened. Steps that follow each other are folded into one line. A long answer is folded when the next question is sent, unless the person has opened it; the newest one is always shown in full.
 2. **One box with a mode, *Run* or *Ask*.** The mode shows in the box itself, by its font, colour and placeholder, and in a small switch. One key changes it (⌘. or Ctrl+.). It stays until the person changes it, and a text that is already written moves along.
 3. **The box never guesses.** What Enter does is what the mode says. After an error, a text that reads like a question gets a link, *Ask the agent instead*; a question that reads like code gets *Run it instead*. The guess only shows the link.
 4. **What the person ran goes to the agent only on purpose:** with *Ask about this* at an entry. It then stands above the box, where it can be taken out before the message is sent. A result can hold a secret, so nothing goes along by itself.

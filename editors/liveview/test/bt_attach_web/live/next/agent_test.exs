@@ -633,13 +633,23 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, ".steps #step-2")
     end
 
-    test "a long answer is folded, and opens", %{conn: conn} do
+    test "a long answer is folded once the next question is sent, and stays open if opened", %{
+      conn: conn
+    } do
       view = open(conn)
       long = Enum.map_join(1..40, "\n\n", &"Line #{&1}.")
-      publish(view, entries: [%{id: 5, kind: :text, text: long}])
+      answer = %{id: 5, kind: :text, text: long}
+      publish(view, entries: [@asked, answer])
+      refute has_element?(view, "#text-5.short")
+      refute has_element?(view, "#agent-5 button")
+
+      entries = [@asked, answer, %{@asked | id: 6}]
+      publish(view, entries: entries)
       assert has_element?(view, "#text-5.short")
       view |> element("#agent-5 button", "Show all") |> render_click()
+      publish(view, entries: entries ++ [%{answer | id: 7}, %{@asked | id: 8}])
       refute has_element?(view, "#text-5.short")
+      assert has_element?(view, "#text-7.short")
       view |> element("#agent-5 button", "Show less") |> render_click()
       assert has_element?(view, "#text-5.short")
     end

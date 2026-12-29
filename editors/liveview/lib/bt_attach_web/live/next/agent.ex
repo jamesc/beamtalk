@@ -879,12 +879,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :rows, :list, required: true
   attr :idle, :boolean, required: true, doc: "whether something can be run now"
   attr :unfolded, :boolean, default: false
+  attr :foldable, :boolean, default: false, doc: "not for the answer to the latest question"
 
   @doc "One thing of the conversation: what was asked, said or done."
   def said(assigns) do
     ~H"""
     <div id={"agent-#{@entry.id}"} class={["said", @entry.kind]}>
-      <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} />
+      <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} foldable={@foldable} />
     </div>
     """
   end
@@ -893,6 +894,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :rows, :list, required: true
   attr :idle, :boolean, required: true
   attr :unfolded, :boolean, required: true
+  attr :foldable, :boolean, required: true
 
   defp entry(%{entry: %{kind: :step}} = assigns) do
     ~H"""
@@ -927,7 +929,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp entry(%{entry: %{kind: :text}} = assigns) do
-    assigns = assign(assigns, :long?, Stream.long?(assigns.entry.text))
+    assigns = assign(assigns, :long?, assigns.foldable and Stream.long?(assigns.entry.text))
 
     ~H"""
     <.folding

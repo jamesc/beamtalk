@@ -59,7 +59,8 @@ instead*. Nothing happens until you click.
   cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
   with the arrow, change it, or take it back. To say something at once, stop the agent first.
 - **Each step is one line,** and steps that follow each other become one line when the agent
-  goes on. Click it to see them, and a step to see what came back. A long answer is folded, too.
+  goes on. Click it to see them, and a step to see what came back. A long answer is
+  folded when you send your next question.
 - **For longer work the agent keeps a to-do list.** It is one line above the box, with what
   it does now and how many are done. Click it for all of them. The list is the agent's: it
   decides whether to keep one, and it goes when the turn is over and all is done.
