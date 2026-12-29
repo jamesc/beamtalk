@@ -457,6 +457,13 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp class_count([_]), do: "1 test class"
   defp class_count(classes), do: "#{length(classes)} test classes"
 
+  # Where nothing is known but how many there are.
+  defp only_count(%{of: :all, state: %{rows: rows}}) do
+    if classes(rows) != [], do: {"mute", "#{rows |> classes() |> class_count()}."}
+  end
+
+  defp only_count(_one), do: nil
+
   # What there is before anything was run, and what a load that did not get to its end left.
   defp not_loaded_text(%{rows: rows, test_load: load}) do
     count = rows |> classes() |> class_count()
@@ -571,7 +578,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
         loading:
           TestFiles.loading?(assigns.state) and
             (assigns.of == :all or assigns.state.test_load["of"] == assigns.of or running),
-        said: said(assigns.state, assigns.of)
+        said: said(assigns.state, assigns.of) || if(not assigns.where, do: only_count(assigns))
       )
 
     ~H"""

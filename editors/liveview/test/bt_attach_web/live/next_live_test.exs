@@ -4591,12 +4591,25 @@ defmodule BtAttachWeb.NextLiveTest do
       row = %{"superclass" => "TestCase", "is_test" => true, "source_origin" => "project"}
       tests = for name <- ["StubDemoTest", "LowerTest"], do: Map.put(row, "name", name)
       Stub.set_browse_classes(tests)
+
+      # They are loaded, and nothing was run in this window.
+      for {state, more?} <- [{"ready", false}, {"failed", true}] do
+        Stub.put_test_files([], state)
+        view = open(conn, "/next")
+        render_async(view)
+        assert says.(view, "2 test classes.")
+        assert says.(view, "There may be more.") == more?
+      end
+
       Stub.put_test_files([])
       results([{"StubDemoTest", "testA", "pass"}, {"LowerTest", "testB", "fail"}])
       view = open(conn, "/next/tests")
       click_run(view, "#run-tests")
       render_patch(view, "/next")
       assert says.(view, "1 of 2 tests failed.")
+
+      lose_session(view)
+      assert row(view, "Tests") == nil
     end
 
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do

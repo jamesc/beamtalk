@@ -132,7 +132,8 @@ defmodule BtAttachWeb.Live.Next.Home do
     new? = a.last == nil and length(classes) <= @new_project and not assigns.unloaded
     try = if("Main" in classes, do: "Main", else: main_class(a.project, a.rows))
     # Nothing is said of tests while it isn't known that there are any.
-    tests? = Tests.classes(a.rows) != [] or a.test_files.state == "failed"
+    some? = Tests.classes(a.rows) != []
+    tests? = some? or a.test_files.state == "failed"
 
     steps = %{
       make: empty? and a.role == :owner,
@@ -147,7 +148,8 @@ defmodule BtAttachWeb.Live.Next.Home do
         last: last,
         reading: reading(a.project, a.rows),
         changes: changes(a),
-        tests?: tests?,
+        tests?: a.attached and tests?,
+        more?: some? and (TestFiles.unsure(a.test_files) != nil or a.test_files.broken != []),
         steps: if(new? and Enum.any?(Map.values(steps)), do: steps)
       )
 
@@ -165,6 +167,7 @@ defmodule BtAttachWeb.Live.Next.Home do
       <h2>Tests</h2>
       <p>
         <Tests.outcome of={:all} state={@state} where={false} />
+        <span :if={@more?} class="mute">There may be more.</span>
         <.link patch={Paths.tests()} class="link">Open the tests</.link>
       </p>
     </div>
