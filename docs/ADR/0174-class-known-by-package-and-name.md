@@ -383,7 +383,7 @@ They settle a name in source, not the identity in a running system, so everythin
 - **A clash between two packages already in use has no painless answer** (§2).
 - **`class name` isn't unique any more.** A handler that compares it with a symbol also accepts another package's class. A package that looks up its own class with `classNamed: "Scope"` can get the other's, and a user can't fix that.
 - **What `printString` answers depends on the project.** A package that compares it can break where its author doesn't see it.
-- **`full` on a package whose classes are named in native code doesn't work** until that code changes, also if it is in a third package (`http` and `oauth`).
+- **`full` on a package whose classes are named in native code doesn't work** until that code changes, also if it is in a third package (`http` and `oauth`). If that is the package being added, there is no painless way for the user (§2).
 - Some generated names have a limit of 255 characters, with an existing way out for longer ones.
 
 ### Neutral
