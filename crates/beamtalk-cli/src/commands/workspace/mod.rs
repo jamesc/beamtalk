@@ -60,6 +60,8 @@ mod node_state;
 mod orphan;
 /// A workspace that runs already and is of another build.
 mod other_build;
+/// The permit that a node needs to boot.
+mod permit;
 /// Workspace node startup sequence.
 mod process;
 /// Workspace shutdown orchestration: graceful TCP shutdown, force-kill, exit polling.
