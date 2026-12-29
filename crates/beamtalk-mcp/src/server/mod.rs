@@ -318,11 +318,7 @@ impl BeamtalkMcp {
             let note = format!(
                 "Note: {versions} This answer is from beamtalk-mcp, not from the workspace."
             );
-            result.content.push(ContentBlock::text(note.clone()));
-            // A client may show only this part of an answer that has it.
-            if let Some(serde_json::Value::Object(answer)) = &mut result.structured_content {
-                answer.insert("note".to_string(), note.into());
-            }
+            add_note(result, note);
             return;
         }
         let mut told = self
@@ -332,10 +328,11 @@ impl BeamtalkMcp {
         if told.as_ref() != Some(&version) {
             // One of these may have answered before there was a connection.
             let own: Vec<_> = offline.list_all().into_iter().map(|t| t.name).collect();
-            result.content.push(ContentBlock::text(format!(
+            let note = format!(
                 "Note: {note} These tools answer from beamtalk-mcp: {}.",
                 own.join(", ")
-            )));
+            );
+            add_note(result, note);
             *told = Some(version);
         }
     }
@@ -397,6 +394,14 @@ impl BeamtalkMcp {
         }
         router
     }
+}
+
+/// Add `note` to an answer, also to its structured content: a client may show only that.
+fn add_note(result: &mut CallToolResult, note: String) {
+    if let Some(serde_json::Value::Object(answer)) = &mut result.structured_content {
+        answer.insert("note".to_string(), note.clone().into());
+    }
+    result.content.push(ContentBlock::text(note));
 }
 
 /// Take out of a JSON schema what tells a caller nothing: the dialect (MCP's default),

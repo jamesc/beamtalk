@@ -531,15 +531,21 @@ async fn connect_refuses_node_with_stale_toolchain_version() {
     assert!(err.contains("beamtalk workspace stop"), "got: {err}");
 }
 
-/// BT-7416: a node of another build is used. The first answer tells of it, and
-/// each answer that comes from this program's own compiler or library.
-#[tokio::test]
-async fn a_node_of_another_build_is_told_with_the_first_and_with_each_own_answer() {
+/// A server connected to a node of another build that answers `test` and evaluations.
+/// The node lives as long as the first value.
+async fn beside_another_build() -> (impl Drop, BeamtalkMcp) {
     let responder: beamtalk_repl_protocol::test_support::Responder = Box::new(|request| {
         if request["op"] == "describe" {
             return vec![describe_reply(request, &other_build_versions())];
         }
-        let reply = serde_json::json!({"id": request["id"], "status": ["done"], "value": "7"});
+        let reply = serde_json::json!({
+            "id": request["id"],
+            "status": ["done"],
+            "value": "7",
+            "results": {
+                "duration": 0.1, "total": 0, "passed": 0, "failed": 0, "skipped": 0, "tests": []
+            }
+        });
         vec![tokio_tungstenite::tungstenite::Message::Text(
             reply.to_string().into(),
         )]
@@ -549,6 +555,33 @@ async fn a_node_of_another_build_is_told_with_the_first_and_with_each_own_answer
         .await
         .expect("the same protocol is enough");
     let mcp = BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined);
+    (fake, mcp)
+}
+
+/// BT-7416: a client may show only the structured content of an answer that has it.
+#[tokio::test]
+async fn the_first_answer_tells_of_another_build_in_its_structured_content_too() {
+    let (_node, mcp) = beside_another_build().await;
+    let (client, server) = serve(mcp).await;
+    let run = client
+        .call_tool(CallToolRequestParams::new("test"))
+        .await
+        .unwrap();
+    assert!(call_text(&run).contains("Workspace runs Beamtalk 0.0.1-other"));
+    let structured = run.structured_content.unwrap();
+    let note = structured["note"].as_str().unwrap();
+    assert!(
+        note.contains("Workspace runs Beamtalk 0.0.1-other"),
+        "{note}"
+    );
+    server.abort();
+}
+
+/// BT-7416: a node of another build is used. The first answer tells of it, and
+/// each answer that comes from this program's own compiler or library.
+#[tokio::test]
+async fn a_node_of_another_build_is_told_with_the_first_and_with_each_own_answer() {
+    let (_node, mcp) = beside_another_build().await;
     let (client, server) = serve(mcp).await;
 
     let dir = tempfile::tempdir().unwrap();
