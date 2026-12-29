@@ -707,6 +707,16 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert asked(server, worker, "Three") == {"", nil}
     end
 
+    test "a switch shows at once, also when the file can't be looked at then", context do
+      opts = [guide: fn -> Agent.get(context.guide, & &1) end, switch_guide: fn _ -> :ok end]
+      server = start_supervised!({Conversation, opts ++ [name: :switched]}, id: :switched)
+      says_guide(context.guide, "Use tabs")
+      :ok = Conversation.look_at_guide(server)
+      Agent.update(context.guide, fn _ -> :unsure end)
+      :ok = Conversation.use_guide(server, false)
+      assert %{guide: %{on: false}} = Conversation.snapshot(server)
+    end
+
     test "goes along again when it is not sure that the agent has it", context do
       %{server: server, guide: guide} = context
       says_guide(guide, "Use tabs")

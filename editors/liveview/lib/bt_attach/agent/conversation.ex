@@ -433,8 +433,10 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call({:use_guide, on?}, _from, state) do
     remembered = Keyword.get(state.opts, :switch_guide, fn _on? -> :ok end).(on?)
-    # What can't be remembered holds here.
-    {:reply, remembered, look_at(%{state | guide_on: if(remembered != :ok, do: on?)})}
+    # What can't be remembered holds here. And it shows at once, whatever the look gives.
+    guide = state.guide && %{state.guide | on: on?}
+    state = %{state | guide: guide, guide_on: if(remembered != :ok, do: on?)}
+    {:reply, remembered, publish(seen(state))}
   end
 
   def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}

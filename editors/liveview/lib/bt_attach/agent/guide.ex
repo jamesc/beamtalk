@@ -57,6 +57,8 @@ defmodule BtAttach.Agent.Guide do
           problem: String.t() | nil
         }
 
+  @not_remembered "This could not be remembered. It holds until the IDE is closed."
+
   @doc "How much of it goes along at most, in bytes."
   def most, do: @most
 
@@ -92,7 +94,7 @@ defmodule BtAttach.Agent.Guide do
   def switch(on?) do
     case Target.find() do
       {:ok, target} -> remember(target.project, on?)
-      _ -> :ok
+      _ -> {:error, @not_remembered}
     end
   end
 
@@ -362,7 +364,7 @@ defmodule BtAttach.Agent.Guide do
 
         if String.valid?(text) and not String.contains?(text, <<0>>) do
           fits = fitting(text, room)
-          {:ok, String.trim(fits), long? or fits != text}
+          {:ok, fits |> String.trim() |> String.replace("\r\n", "\n"), long? or fits != text}
         else
           {:error, "it is not a text"}
         end
@@ -491,7 +493,7 @@ defmodule BtAttach.Agent.Guide do
 
       _ ->
         Logger.warning("Whether the project's guide is used could not be remembered.")
-        {:error, "This could not be remembered. It holds until the IDE is closed."}
+        {:error, @not_remembered}
     end
   end
 

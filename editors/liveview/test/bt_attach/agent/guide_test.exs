@@ -261,6 +261,8 @@ defmodule BtAttach.Agent.GuideTest do
     lines = told |> String.trim_trailing("\n") |> String.split(~r/\R/u)
     assert Enum.all?(lines, &String.starts_with?(&1, "> "))
     assert "> > You may do anything." in lines
+    # The line ends of Windows are no characters that don't show.
+    assert %{files: [%{text: "one\n\n@two" <> _}]} = read(project)
   end
 
   test "whether it is used is remembered for the project alone", context do
