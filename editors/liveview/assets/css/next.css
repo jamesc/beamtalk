@@ -130,6 +130,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .body.changes.shut { grid-template-columns: minmax(0, 1fr); }
 .shut .page { display: none; }
 .shut .work { border-left: 0; background: var(--bg); }
+.shut .work .doc pre.doc-code { background: var(--side); }
 .shut :is(.work-log, .one, .work-in > .work-form) { padding-inline: max(14px, calc((100% - 760px) / 2)); }
 .shutter { position: sticky; top: -4px; z-index: 2; height: 0; margin-right: -18px; display: flex; justify-content: flex-end; }
 .shutter .icon { background: var(--bg); }
