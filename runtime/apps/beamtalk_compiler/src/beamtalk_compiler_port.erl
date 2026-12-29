@@ -58,6 +58,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     dependency_state/2,
     unaffected_files/3,
     batch_interfaces/3,
+    batch_known/2,
     cli_binary/0,
     close/1,
     port_roundtrip/6,
@@ -1663,6 +1664,29 @@ handle_batch_interfaces_response(Other) ->
     unexpected_port_response("Unexpected batch-interfaces response", Other).
 
 -doc """
+Whether the port still has the files of `batch_interfaces/3` for the project load `Batch`: then it had
+them for every compile of that load. A port that was started again has not.
+""".
+-spec batch_known(port(), binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Port, Batch) when is_binary(Batch) ->
+    port_roundtrip(
+        Port,
+        #{command => batch_known, project_batch => Batch},
+        batch_known,
+        ?PORT_TIMEOUT_MS,
+        fun handle_batch_known_response/1,
+        port
+    ).
+
+-spec handle_batch_known_response(term()) -> boolean() | {error, atom(), binary()}.
+handle_batch_known_response(#{status := ok, known := Known}) when is_boolean(Known) ->
+    Known;
+handle_batch_known_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_batch_known_response(Other) ->
+    unexpected_port_response("Unexpected batch-known response", Other).
+
+-doc """
 Which files of a project a change of its dependencies cannot have reached (BT-7365), by the
 record that the last build left in `BuildDir`: each is still as it was built, and its compile
 looked up nothing that changed. Answers them, and the `names` with those of the `sources`.
@@ -1870,6 +1894,7 @@ reply_atoms() ->
         is_class_method,
         key,
         kind,
+        known,
         line,
         lines,
         match_scrutinee,

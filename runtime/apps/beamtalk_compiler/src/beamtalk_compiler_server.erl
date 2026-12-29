@@ -90,7 +90,8 @@ to avoid temp files on disk.
     check_min_beamtalk/1,
     dependency_state/1,
     unaffected_files/2,
-    batch_interfaces/2
+    batch_interfaces/2,
+    batch_known/1
 ]).
 
 %% gen_server callbacks
@@ -142,6 +143,7 @@ to avoid temp files on disk.
     {dependency_state, 2},
     {unaffected_files, 3},
     {batch_interfaces, 3},
+    {batch_known, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {reshape_method_source, 4},
@@ -929,6 +931,11 @@ batch_interfaces(Batch, Files) ->
         ?SPAN_TIMEOUT
     ).
 
+-doc "Whether the port still has the files of the project load `Batch`.".
+-spec batch_known(binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Batch) ->
+    safe_call({port_call, batch_known, [Batch]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT).
+
 -doc """
 The class whose header and fields `Source' begins with, and where they end
 (BT-6973). See
@@ -1406,7 +1413,7 @@ do_handle_call({compile_expression, Source, ModuleName, KnownVars, Options}, _Fr
     Result = beamtalk_compiler_port:compile_expression(
         State#state.port, Source, ModuleName, KnownVars, Options1
     ),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({compile_expression_trace, Source, ModuleName, KnownVars, Options}, _From, State0) ->
     {Classes, State} = with_kept_classes(State0),
     %% See the identical `maps:merge/2` backstop on the
@@ -1415,7 +1422,7 @@ do_handle_call({compile_expression_trace, Source, ModuleName, KnownVars, Options
     Result = beamtalk_compiler_port:compile_expression_trace(
         State#state.port, Source, ModuleName, KnownVars, Options1
     ),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({compile, Source, Options}, _From, State0) ->
     {Classes, State} = with_kept_classes(State0),
     %% ADR 0050 Phase 4: Inject class cache so the Rust compiler sees REPL-session classes.
@@ -1437,20 +1444,20 @@ do_handle_call({compile, Source, Options}, _From, State0) ->
     %% diagnostics/3.
     Options1 = inject_ambient(Options, Classes, State),
     Result = do_compile(State#state.port, Source, Options1),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({compile_method, ClassSource, MethodSource, Options}, _From, State0) ->
     {Classes, State} = with_kept_classes(State0),
     %% See `handle_call({compile, ...})`'s identical comment above.
     Options1 = inject_ambient(Options, Classes, State),
     Result = do_compile_method(State#state.port, ClassSource, MethodSource, Options1),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({resolve_completion_type, Expression}, _From, State0) ->
     {Classes, State} = with_kept_classes(State0),
     %% Forward class hierarchy so user-defined classes are visible.
     Result = beamtalk_compiler_port:resolve_completion_type(
         State#state.port, Expression, Classes
     ),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({diagnostics, Source, Mode, Options}, _From, State0) ->
     %% ADR 0105 Phase 1: only thread the ambient class cache when
     %% explicitly requested (see diagnostics/3's moduledoc) — the default
@@ -1501,7 +1508,7 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State0) ->
             [source_path, protocol_sources, project_root], Options
         )
     ),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({port_call, Fun, Args}, _From, #state{port = Port} = State) ->
     %% The pure forwards (BT-5046): every request that is just
     %% `beamtalk_compiler_port:Fun(Port, Args...)` shares this one clause. The
@@ -1750,6 +1757,13 @@ with_kept_classes(#state{classes = Classes} = State) ->
             {Last, _} -> Last + 1
         end,
     {{keep, Number, Classes}, State#state{kept = {Number, Classes}}}.
+
+%% After an error the port may not have read the request, so the next one has the classes again.
+-spec kept_after(term(), #state{}) -> #state{}.
+kept_after(Result, State) when element(1, Result) =:= error ->
+    State#state{kept = none};
+kept_after(_Result, State) ->
+    State.
 
 %% The ambient caches the server accumulates (ADR 0050 Phase 4 class
 %% hierarchy, the protocol registry, ADR 0108 session type aliases), keyed

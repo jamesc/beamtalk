@@ -44,6 +44,7 @@
   "is_class_method",
   "key",
   "kind",
+  "known",
   "line",
   "lines",
   "match_scrutinee",

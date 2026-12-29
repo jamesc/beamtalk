@@ -456,7 +456,7 @@ do_sync_project_clean(
     %% Loads in a session answer their warnings, those in this process queue them.
     {
         {
-            {AllClasses, FileErrors, SessionWarnings},
+            {AllClasses, FileErrors, SessionWarnings, Together},
             {OtherErrors, OtherStale},
             {SubclassErrors, SubclassWarnings}
         },
@@ -470,7 +470,9 @@ do_sync_project_clean(
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
-    ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together(AllClasses)),
+    %% Else a class can have been compiled without the new subclasses in the files after it.
+    Checked = [Class || Together, Class <- AllClasses],
+    ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together(Checked)),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
     LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
     BtErrors =
@@ -1176,7 +1178,7 @@ A new class or protocol that can't be loaded leaves the classes that need it as 
     pid() | undefined,
     beamtalk_repl_loader_support:load_wait()
 ) ->
-    {[map()], [map()], [binary()]}.
+    {[map()], [map()], [binary()], Together :: boolean()}.
 load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
@@ -1227,7 +1229,13 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
         name_too_soon(Step, TooSoon, maps:get(Path, Done))
      || Path <- Sorted, #{Path := Step} <- [StepOf]
     ]),
-    {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
+    Together = length(Plan) < 2 orelse batch_known(Batch),
+    {lists:append(Classes), lists:append(Errors), lists:append(Warnings), Together}.
+
+%% Whether each file was compiled with what is in the others.
+-spec batch_known(project_batch()) -> boolean().
+batch_known(#{project_batch := Token}) ->
+    beamtalk_compiler:batch_known(Token) =:= true.
 
 %% Go through the files of `Plan` with `Do`, which loads or compiles one with the options of the
 %% batch, and leave out those that need a new class that failed. Answers what became of each file,

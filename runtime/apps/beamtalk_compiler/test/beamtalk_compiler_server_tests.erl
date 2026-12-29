@@ -1006,7 +1006,8 @@ kept_classes_test_() ->
     {setup, fun start_compiler/0, fun stop_compiler/1, fun(_) ->
         [
             {"every request sees the classes of its time", ?_test(kept_classes_follow())},
-            {"an overlay does not replace them", ?_test(kept_classes_survive_an_overlay())}
+            {"an overlay does not replace them", ?_test(kept_classes_survive_an_overlay())},
+            {"a compiler that lost them gets them again", ?_test(kept_classes_lost())}
         ]
     end}.
 
@@ -1039,6 +1040,25 @@ kept_classes_follow() ->
     ?assertEqual(First, Second),
     beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
     ?assertEqual([0, 0], [kept_findings(true) || _ <- [1, 2]]).
+
+%% One request fails, as the compiler can't answer it. The next has the classes again.
+kept_classes_lost() ->
+    beamtalk_compiler_server:clear_classes(),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
+    ?assertEqual(0, kept_findings(true)),
+    %% White-box: only the server's process may use its port, which gets other classes here.
+    _ = sys:replace_state(beamtalk_compiler_server, fun(State) ->
+        [Port] = [Element || Element <- tuple_to_list(State), is_port(Element)],
+        _ = beamtalk_compiler_port:resolve_completion_type(Port, <<"1">>, {keep, 99, #{}}),
+        State
+    end),
+    ?assertMatch(
+        {error, [_]},
+        beamtalk_compiler_server:diagnostics(
+            ?USES_KEPT, <<"expression">>, #{class_hierarchy => true}
+        )
+    ),
+    ?assertEqual(0, kept_findings(true)).
 
 kept_classes_survive_an_overlay() ->
     beamtalk_compiler_server:clear_classes(),
