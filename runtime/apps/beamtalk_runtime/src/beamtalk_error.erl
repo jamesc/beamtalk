@@ -874,10 +874,11 @@ raise_pattern_mismatch(Selector, Value) ->
 -doc """
 Like `raise_type_error/3`, with a details map. With `got`, the value that was rejected, the
 message says what came, and then the hint: "`readAll:` got a List. Path must be a String."
+The error keeps the value only when the message shows it, else the name of its class.
 """.
 -spec raise_type_error(atom(), atom(), term(), map()) -> no_return().
 raise_type_error(Class, Selector, Hint, #{got := Got} = Details) when Selector =/= undefined ->
-    Error = with_details(new(type_error, Class, Selector, Hint), Details),
+    Error = with_details(new(type_error, Class, Selector, Hint), without_value(Details)),
     More =
         case Hint of
             undefined -> "";
@@ -890,7 +891,23 @@ raise_type_error(Class, Selector, Hint, #{got := Got} = Details) when Selector =
         )
     );
 raise_type_error(Class, Selector, Hint, Details) ->
-    raise(with_details(new(type_error, Class, Selector, Hint), Details)).
+    raise(with_details(new(type_error, Class, Selector, Hint), without_value(Details))).
+
+%% The error keeps no more of the value than its message shows: a secret that was passed by
+%% mistake must not travel in the exception (ADR 0160).
+-spec without_value(map()) -> map().
+without_value(#{got := Got} = Details) ->
+    case is_shown(Got) of
+        true -> Details;
+        false -> Details#{got := beamtalk_primitive:class_of(Got)}
+    end;
+without_value(Details) ->
+    Details.
+
+%% Whether a message shows the value itself: a number, `nil` or a Boolean is short enough.
+-spec is_shown(term()) -> boolean().
+is_shown(Got) when is_integer(Got) -> abs(Got) < 1 bsl 64;
+is_shown(Got) -> is_boolean(Got) orelse Got =:= nil.
 
 -spec full_stop(binary()) -> iodata().
 full_stop(Text) ->
@@ -899,8 +916,7 @@ full_stop(Text) ->
         _ -> [Text, "."]
     end.
 
-%% What came, in words. A number, `nil` or a Boolean is short enough to be shown; of any
-%% other value the class is enough, and tells nobody a secret.
+%% What came, in words: the value when it `is_shown/1`, else its class.
 -spec got_words(term()) -> iodata().
 got_words(Got) when is_integer(Got), abs(Got) < 1 bsl 64 ->
     integer_to_binary(Got);

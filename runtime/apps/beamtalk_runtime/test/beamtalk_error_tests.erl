@@ -1126,6 +1126,23 @@ a_type_error_says_what_came_test_() ->
             ?_assertEqual(<<"`readAll:` got nil. Try 1.">>, Shown(<<"Try 1.">>, nil))
         ].
 
+%% A secret that was passed by mistake does not travel in the exception.
+a_type_error_keeps_only_the_class_of_a_value_test_() ->
+    Kept = fun(Selector, Got) ->
+        Error = caught_error(fun() ->
+            beamtalk_error:raise_type_error('File', Selector, <<"h">>, #{got => Got, at => 2})
+        end),
+        Error#beamtalk_error.details
+    end,
+    [
+        [
+            ?_assertEqual(#{got => 'Dictionary', at => 2}, Kept(S, #{token => <<"s3cret">>})),
+            ?_assertEqual(#{got => 'Binary', at => 2}, Kept(S, <<"s3cret">>)),
+            ?_assertEqual(#{got => -1, at => 2}, Kept(S, -1))
+        ]
+     || S <- ['readAll:', undefined]
+    ].
+
 %% The class of such an error can be the one that raised it.
 only_a_class_that_the_message_names_is_missed_test() ->
     Finds = fun(_) -> [<<"TestRunners">>] end,
