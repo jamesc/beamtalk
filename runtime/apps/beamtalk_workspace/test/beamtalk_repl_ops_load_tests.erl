@@ -3434,25 +3434,25 @@ collect_load_warnings_skips_unknown_atom_class_name_test() ->
 %%====================================================================
 
 build_incremental_summary_no_extras_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0, 0, []),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 5 files">>, Summary).
 
 build_incremental_summary_unchanged_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0, 0, []),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 5 files (3 unchanged)">>, Summary).
 
 build_incremental_summary_deleted_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1, 0, []),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 3 files (1 deleted)">>, Summary).
 
 build_incremental_summary_unchanged_and_deleted_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1, 0, []),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 6 files (3 unchanged, 1 deleted)">>, Summary).
 
 build_incremental_summary_dependencies_test() ->
     ?assertEqual(
         <<"Reloaded 2 of 2 files; dependencies reloaded: json, http">>,
-        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 0, [
+        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 0, 0, [
             <<"json">>, <<"http">>
         ])
     ).
@@ -3461,11 +3461,11 @@ build_incremental_summary_failed_test() ->
     %% BT-6528: a failed file is not "reloaded".
     ?assertEqual(
         <<"Reloaded 1 of 2 files (1 failed)">>,
-        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 1, [])
+        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 1, 0, [])
     ),
     ?assertEqual(
         <<"Reloaded 0 of 4 files (2 unchanged, 1 deleted, 1 failed)">>,
-        beamtalk_workspace_project_sync:build_incremental_summary(1, 4, 2, 1, 1, [])
+        beamtalk_workspace_project_sync:build_incremental_summary(1, 4, 2, 1, 1, 0, [])
     ).
 
 %%====================================================================

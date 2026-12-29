@@ -581,6 +581,16 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_test_index]
+        },
+
+        %% The load of the project's tests that goes on when the page is closed (BT-7374).
+        #{
+            id => beamtalk_workspace_test_load,
+            start => {beamtalk_workspace_test_load, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_test_load]
         }
     ].
 
