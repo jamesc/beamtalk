@@ -70,16 +70,24 @@ alone brings the entry back.
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
 <<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
-<<"project">> => #{<<"name">> => _, <<"dependencies">> => [_] | null} | null,
+<<"project">> => #{<<"name">> => _, <<"dependencies">> => [_] | null,
+<<"supervisor">> => _ | null, <<"texts">> => [_]} | null,
 <<"application">> => Application}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
 `protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
 `null` in a workspace without a package; its `dependencies` are the packages it depends on
-itself, and `null` while its application is not loaded. `Application` has the keys `state`
+itself, and `null` while its application is not loaded. `supervisor` is the class that its
+`[application]` names, and `texts` are those of `README.md` and `AGENTS.md` that it has. `Application` has the keys `state`
 (`none`, `starting`, `running`, `stopped`, `failed` or `not_started`), `name`, `reason` (one
 line), `report` (all that the start reported), `unset` (the words of the report that could
 name an environment variable this node doesn't have) and `missing` (those that the report
 says are missing).
+
+## `project-text`
+
+`{value, #{<<"name">> => _, <<"text">> => _, <<"truncated">> => Bool}}` for one of the
+project's `texts`: `README.md` or `AGENTS.md` in its folder, and no other file. At most
+256 KiB of it. A link is followed only inside the project.
 
 ## `start-application`
 
@@ -93,6 +101,10 @@ also if it did not start.
 
 %% Most ChangeLog entries a `changes` reply carries (BT-5728).
 -define(MAX_CHANGES, 500).
+
+%% What `project-text` reads.
+-define(TEXTS, [<<"README.md">>, <<"AGENTS.md">>]).
+-define(MAX_TEXT_BYTES, 262_144).
 
 %% Exported for white-box tests of the wire projection.
 -ifdef(TEST).
@@ -137,6 +149,8 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         <<"project">> => project(),
         <<"application">> => wire(beamtalk_workspace_application:status())
     }};
+handle_term(<<"project-text">>, Params, _Msg, _SessionPid) ->
+    project_text(maps:get(<<"name">>, Params));
 handle_term(<<"start-application">>, _Params, _Msg, _SessionPid) ->
     {value, wire(beamtalk_workspace_application:start())}.
 
@@ -412,8 +426,88 @@ workspace_id() ->
 -spec project() -> map() | null.
 project() ->
     case beamtalk_workspace_meta:get_package_name() of
-        undefined -> null;
-        Name -> #{<<"name">> => Name, <<"dependencies">> => dependencies(Name)}
+        undefined ->
+            null;
+        Name ->
+            #{
+                <<"name">> => Name,
+                <<"dependencies">> => dependencies(Name),
+                <<"supervisor">> => supervisor(Name),
+                <<"texts">> => [Text || Text <- ?TEXTS, {ok, _} <- [text_file(Text)]]
+            }
+    end.
+
+-spec supervisor(binary()) -> binary() | null.
+supervisor(Package) ->
+    maybe
+        {ok, App} ?= beamtalk_package:find_app_for_package(Package),
+        {ok, Class} ?= application:get_env(App, supervisor),
+        true ?= is_atom(Class),
+        atom_to_binary(Class)
+    else
+        _ -> null
+    end.
+
+-spec project_text(term()) -> beamtalk_repl_ops:op_result().
+project_text(Name) ->
+    maybe
+        {ok, Path} ?= text_file(Name),
+        {ok, Read} ?= read_start(Path),
+        {ok, Text} ?= whole_characters(Read),
+        {value, #{
+            <<"name">> => Name,
+            <<"text">> => Text,
+            <<"truncated">> => byte_size(Read) > ?MAX_TEXT_BYTES
+        }}
+    else
+        not_utf8 ->
+            {error, beamtalk_repl_errors:make(io_error, 'Workspace', <<"It is not UTF-8 text">>)};
+        _ ->
+            {error,
+                beamtalk_repl_errors:make(
+                    file_not_found,
+                    'Workspace',
+                    <<"The project has no such text">>,
+                    <<"`info` lists those it has, of README.md and AGENTS.md.">>
+                )}
+    end.
+
+%% The file of one of `?TEXTS`, if the project has it.
+-spec text_file(term()) -> {ok, binary()} | none.
+text_file(Name) ->
+    maybe
+        true ?= lists:member(Name, ?TEXTS),
+        {ok, Root} ?= beamtalk_repl_paths:project_root(),
+        {ok, Path} ?= beamtalk_repl_paths:resolve(Root, Name),
+        true ?= filelib:is_regular(Path),
+        {ok, Path}
+    else
+        _ -> none
+    end.
+
+%% One byte more than is given out, which tells whether there is more.
+-spec read_start(binary()) -> {ok, binary()} | {error, term()}.
+read_start(Path) ->
+    maybe
+        {ok, File} ?= file:open(Path, [read, raw, binary]),
+        try file:read(File, ?MAX_TEXT_BYTES + 1) of
+            eof -> {ok, <<>>};
+            Read -> Read
+        after
+            file:close(File)
+        end
+    end.
+
+%% What was cut in the middle of a character ends before it.
+-spec whole_characters(binary()) -> {ok, binary()} | not_utf8.
+whole_characters(Read) ->
+    Cut = byte_size(Read) > ?MAX_TEXT_BYTES,
+    case
+        unicode:characters_to_binary(binary:part(Read, 0, min(byte_size(Read), ?MAX_TEXT_BYTES)))
+    of
+        Text when is_binary(Text) -> {ok, Text};
+        {incomplete, Text, _} when Cut -> {ok, Text};
+        _ -> not_utf8
     end.
 
 %% The packages the project itself depends on, without those that came with them. `null`

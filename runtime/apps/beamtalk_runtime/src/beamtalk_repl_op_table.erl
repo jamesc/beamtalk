@@ -413,6 +413,15 @@ ops() ->
             <<"Version, node, workspace id, the settings a client needs, and how the project's application is.">>
         ),
         e(
+            <<"project-text">>,
+            beamtalk_repl_ops_state,
+            [<<"name">>],
+            [],
+            always,
+            read,
+            <<"The project's `README.md` or `AGENTS.md`, whichever `name` says; no other file.">>
+        ),
+        e(
             <<"start-application">>,
             beamtalk_repl_ops_state,
             [],

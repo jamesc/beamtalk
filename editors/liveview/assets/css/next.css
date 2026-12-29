@@ -633,6 +633,7 @@ a.slot:hover { background: var(--side); }
   .page:has(.shutter) { padding-right: 32px; }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
+  .facts > .sec { grid-template-columns: 110px minmax(0, 1fr); align-items: center; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
   .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }

@@ -570,6 +570,19 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.browse_native_modules() == {:value, []}
     end
 
+    test "project_text dispatches project-text, and says when the reply is none" do
+      asks = fn decoded ->
+        assert decoded == %{"op" => "project-text", "name" => "README.md"}
+      end
+
+      reply = %{"name" => "README.md", "text" => "# Bank", "truncated" => true}
+      mock_rpc(decode_asserting(asks, {:value, reply}))
+      assert Workspace.project_text("README.md") == {:ok, %{text: "# Bank", truncated: true}}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.project_text("README.md") == {:error, {:unexpected_reply, {:value, []}}}
+    end
+
     test "packages dispatches packages, and says when the reply is none" do
       asks = fn decoded -> assert %{"op" => "packages"} = decoded end
       mock_rpc(decode_asserting(asks, {:value, %{"packages" => [%{"name" => "http"}]}}))
@@ -1900,7 +1913,19 @@ defmodule BtAttach.WorkspaceRpcTest do
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
       "settings" => %{"autoflush" => true},
-      "project" => %{"name" => "bank", "dependencies" => ["http"]}
+      "project" => %{
+        "name" => "bank",
+        "dependencies" => ["http"],
+        "supervisor" => "BankSupervisor",
+        "texts" => ["README.md"]
+      }
+    }
+
+    @bank %{
+      name: "bank",
+      dependencies: ["http"],
+      supervisor: "BankSupervisor",
+      texts: ["README.md"]
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1925,13 +1950,13 @@ defmodule BtAttach.WorkspaceRpcTest do
                node: "workspace@host",
                workspace_id: "ws-1",
                settings: %{autoflush: true},
-               project: %{name: "bank", dependencies: ["http"]}
+               project: @bank
              }
     end
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == %{name: "bank", dependencies: ["http"]}
+      assert Workspace.project() == @bank
 
       # A workspace that is too old to say, or cannot.
       for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
@@ -1939,7 +1964,8 @@ defmodule BtAttach.WorkspaceRpcTest do
           decode_ok({:beamtalk_repl_ops, :request}, {:value, %{@info | "project" => project}})
         )
 
-        assert Workspace.project() == %{name: "bank", dependencies: nil}
+        assert Workspace.project() ==
+                 %{name: "bank", dependencies: nil, supervisor: nil, texts: []}
       end
 
       for reply <- [
