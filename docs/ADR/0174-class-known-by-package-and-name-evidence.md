@@ -37,6 +37,8 @@ Names in two packages: `Scope` (`liquid`, `ofs`), `DirectoryLock` and `LoadedCod
 
 At the commit used here `liquid` had no prefixes yet: `AstNode`, `Parser`, `Lexer`, `Token`, `Scope`.
 
+`willow` names `ofs`'s `Scope` in 41 lines of 16 files, `src/` and `test/` together, not counting comment lines (`grep -w Scope`).
+
 Class names as data: `class name` occurs in 46 lines of `src/` (`willow` 30, `exdura` 9, `ofs` 4, `agents` 3). `classNamed:` occurs in 4, all in `exdura`, which stores the names of activities. 
 
 ## Tried with today's version

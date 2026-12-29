@@ -133,7 +133,7 @@ Reloaded 0 of 1 files (1 unchanged); dependencies reloaded: liquid
 true
 ```
 
-**Two kinds of clash are not so easy**, because every package in them is already in use: an update of one brings a name that another has, or the project adds a class of its own that a dependency has. In the second case the project can choose another name. In the first, a package in use has to be renamed as a whole, or the update has to wait. Values with the old tag `Scope`, in an actor's state or on disk, would then be taken for the *other* `Scope`. So:
+**Two kinds of clash are not so easy**, because every package in them is already in use: an update of one brings a name that another has, or the project adds a class of its own that a dependency has. In the second case the project can choose another name. In the first, a package in use has to be renamed as a whole, or the update has to wait. **The line then belongs on the package that newly brought the name, never on the one that had it.** If an update of `liquid` brings a `Scope` and `liquid` gets full names, old values of `ofs`'s `Scope` keep their meaning, and old values of `liquid`'s other classes can't be read. If `ofs` got them instead, its old values would be taken for `liquid`'s `Scope`, without an error. So:
 
 - `:sync` refuses to give another identity to the classes of a package that is loaded, and says that the workspace has to be restarted. Everything else in the project still loads. Whether that agrees with "hot loading always works" is a question for the owner; the alternative is to go through all actors and values and rename their classes, which can't reach what is on disk.
 - `beamtalk release --upgrade-from` is an error if a short name of the old release now belongs to another class, while the old class is still there under its full name. (A class that only moved from one package with short names to another is no error, as today.) Otherwise it reports the rename and compares the shapes by the old names. Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
@@ -146,8 +146,8 @@ true
 ```text
 × Class 'Scope' is defined by more than one package in the dependency graph:
 │   'liquid' (liquid@Scope), 'ofs' (ofs@Scope)
-│   help: Both have short names. Give one of them full names, best the one you are adding.
-│   In beamtalk.toml:
+│   help: Both have short names. Give one of them full names, best the one that is new
+│   here, or that brought the name with an update. In beamtalk.toml:
 │     [names]
 │     full = ["liquid"]
 ```
@@ -161,7 +161,7 @@ Between a class of the project and one of a dependency it works the same way, wi
 It depends on the package whose file it is in, and never on which packages have full names. Otherwise a line in a project could change what the source of a library means. In a file of package `p`, plain `Scope` is
 
 1. `p`'s own `Scope`, if it has one, public or `internal`;
-2. otherwise the one public `Scope` among all packages that `p` can see: those it declares, those they depend on (with today's warning), and the standard library. **If there are two, that is an error at the use, which lists both**, also if `p` declares only one of them;
+2. otherwise the one public `Scope` among all packages that `p` can see: those it declares, those they depend on (with today's warning, or today's error if `p` has `strict-deps = true`), and the standard library. **If there are two, that is an error at the use, which lists both**, also if `p` declares only one of them. With `strict-deps` the packages that `p` doesn't declare don't count, since `p` can't mean them;
 3. otherwise E0401, if a package that `p` can see has an `internal` `Scope`;
 4. otherwise what it is today: a warning, and a look-up when the code runs, of `p`'s own class with this name, which may have been added since, then of a class whose identity is exactly this name.
 
@@ -201,7 +201,7 @@ After a change of what a package can see, its files are compiled anew even if th
 | `Beamtalk classNamed: #'liquid@Scope'` | the class |
 | `Beamtalk classNamed: #Scope` | the class whose identity is exactly `#Scope`, so `ofs`'s. If there is none, `nil`, as today; the prompt adds which full names there are |
 
-**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code and the look-up of rule 4 do the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
+**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. For the standard library it is `stdlib@Name`, and for a class without a package the plain name, so whatever `fullName` answers can be looked up. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code and the look-up of rule 4 do the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
 
 **`name` stays short because the author of a package can't know whether a user gives it full names.** With full names in `name`, 10 of `exdura`'s 876 tests failed, all because they compare `e class name` with a symbol like `#WaitTimeoutError`. Such code has to work either way.
 
@@ -235,7 +235,7 @@ Only packages with full names are concerned. In the 15 packages, native code nam
 
 So the build looks at the native code of a package with full names *and* of every package that can see it, for any atom that equals one of its class names. In a tag or in `class_named(…)` that is an error with the line. Elsewhere, apart from errors for display, it is a warning, because it may be a coincidence (`'Connection'` in an HTTP header) or an argument that ends in a look-up (`oauth`'s `send_class('OAuthError', …)`). A name that is computed is missed.
 
-This limits what a project can do alone: with `oauth` in the graph, `http` can't be in `full` until `oauth` changes. The user can then choose the other package.
+This limits what a project can do alone: with `oauth` in the graph, `http` can't be in `full` until `oauth` changes. The user can then choose the other package, but only without harm if that is the one being added. If the package with the native code is the new one, the other is in use, and §2 applies: there is no painless way until the author changes the code.
 
 ### 7. Hot loading
 
