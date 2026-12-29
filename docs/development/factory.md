@@ -48,12 +48,13 @@ the coder's work: the task is held at once, and no agent looks for a mistake tha
 **`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
 the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
 it is at once if the check could not run, for example because it took more than two hours. `factory status` then
-says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
+says what to do, and `factory retry <task>` runs the check again. If a push asks you, the question says whether it
 passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
 gets the new instructions, which leave `just ci-changed` to the service, and their reviewer believes that it
 ran. The same goes for the wait until the pull request is green: open tasks don't have it. So finish such
-tasks before the `git pull` that brings the checks. Or run `just ci-changed` yourself before you agree to
-their push, and look at CI yourself at `ship`.
+tasks before the `git pull` that brings the checks, and before you set `ask: false`: they would push without the check
+and without a question. Or keep `ask: true`, run `just ci-changed` yourself before you agree to their push, and look at
+CI yourself at `ship`.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
@@ -188,9 +189,9 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
 ### Pushes that ask you
 
 The permissions of step 3 have `ask: false`, so most pushes go by themselves. A push that changes a path in the list
-`askFor` waits for your yes, and the question names the files: `factory/`, what steers the agents (`AGENTS.md`,
+`askFor` waits for your yes, and the question names the files. The example file has the whole list, among them `factory/`, what steers the agents (`AGENTS.md`,
 `docs/agents/`, `.claude/`), what CI runs (`Justfile`, `scripts/`, `.github/`) and what brings code of others (`Cargo.toml`, `package.json`,
-`beamtalk.toml` and their lock files). The list is yours to change. With `ask: true` you are asked before every push.
+`beamtalk.toml`, their lock files and more). The list is yours to change. With `ask: true` you are asked before every push.
 
 Before each push, with or without a question, the service also looks for its own keys in the files, names and messages of
 the commits, and doesn't push if it finds one. It can't recognise anything else that is private, and **this repository is public**.
