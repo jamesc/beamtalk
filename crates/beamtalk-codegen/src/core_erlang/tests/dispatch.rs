@@ -437,6 +437,7 @@ fn test_bt897_subdirectory_module_name_consistency() {
         state: vec![StateDeclaration {
             default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 1))),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::new(
                 Identifier::new("listeners", Span::new(0, 9)),
                 Span::new(0, 10),

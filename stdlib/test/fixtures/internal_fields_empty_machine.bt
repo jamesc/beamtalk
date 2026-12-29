@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// An actor with internal state that nothing sets, so it can't start.
+typed Actor subclass: InternalFieldsEmptyMachine
+  internal state: oil :: Integer

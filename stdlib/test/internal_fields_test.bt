@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// `internal field:` and `internal state:` at run time (BT-7391, ADR 0071). The
+// checks between packages are in the Rust tests.
+//
+// Fixtures: fixtures/internal_fields_*.bt.
+TestCase subclass: InternalFieldsTest
+
+  testConstructorOverThePublicFieldsTakesTheDefaults =>
+    t := InternalFieldsTemplate name: "x"
+    self assert: t name equals: "x"
+    self assert: t nodes equals: #("root")
+    self assert: t size equals: 11
+
+  testConstructorOverEveryField =>
+    t := InternalFieldsTemplate name: "x" nodes: #() count: 2
+    self assert: t size equals: 2
+    self assert: (InternalFieldsTemplate parse: "a b c") size equals: 3
+
+  testMapConstructorAndCopier =>
+    t := InternalFieldsTemplate new: #{#name => "m"}
+    self assert: t size equals: 11
+    self assert: (t withNodes: #()) size equals: 10
+    self assert: (InternalFieldsTemplate new) name equals: "none"
+
+  testSubclassInheritsTheFields =>
+    s := InternalFieldsSubTemplate label: "s"
+    self assert: s labelled equals: "snone"
+    self assert: s size equals: 11
+    self assert: (InternalFieldsSubTemplate name: "n") labelled equals: "ln"
+    self assert: s class equals: InternalFieldsSubTemplate
+
+  testOwnMethodsWinOverGeneratedOnes =>
+    t := InternalFieldsOwnConstructor name: "x"
+    self assert: t nodes equals: 1
+
+  testInternalFieldIsPrintedAndReflected =>
+    t := InternalFieldsOwnConstructor name: "x"
+    self assert: (t printString includesSubstring: "own")
+    self assert: (t fieldAt: #nodes) equals: #("own")
+
+  testActorThatDoesNotSetItsInternalStateSaysSo =>
+    // The compiler warns about this `spawn` too.
+    @expect all
+    hint := [InternalFieldsEmptyMachine spawn] on: Exception do: [:e | e hint]
+    self assert: (hint
+      includesSubstring: "field 'oil' (:: Integer) was not initialized. The field is internal"
+    )
+    self assert: (hint includesSubstring: "has to give it a default or assign it in 'initialize'")
+
+  testActorState =>
+    m := InternalFieldsMachine spawnWith: #{#speed => 3}
+    self assert: m total equals: 10
+    m start
+    self assert: m engineName equals: "v8"
+    m stop
