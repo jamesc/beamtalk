@@ -52,7 +52,8 @@ reason = "its two steps keep the limits they had as jobs, 12 minutes for the sui
 budget = 10
 timeout = "2x"
 
-[jobs.test-integration-b]  # p90 5.7 (3.5 before)
+# The hermetic-home check (57 s) moved from test-rust to -b on 2026-12-29: p90 7.1 over 259 runs with it counted here.
+[jobs.test-integration-b]  # p90 7.1
 budget = 8
 timeout = "2x"
 

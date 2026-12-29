@@ -763,6 +763,12 @@ The step A `Build` step was 322 to 325 s in the integration jobs of that run; th
 - Remaining gap: BT-6084 (EUnit in node groups) shortens `test-runtime`, the longer chain; `build` is then the next lever, and a leg of `test-runtime-order` after it is on a chain of its own (`build` then about 6 min).
 - The budgets BT-6090 and BT-6272 marked provisional were re-derived from the 20-run sample.
 - 2026-12-26: reached. With `build` split into `build` and `build-rust-tests`, the median of 67 full green runs is 13.2 min (p90 15.6) and 61 runner-minutes; the interim keys are deleted.
+- 2026-12-29: `ci-budget` was red again (19.6 min median of 20 runs), and the cause was the wait for runners. Over 259
+  runs of 12-27 to 12-29 the jobs that set the time took 13.4 to 13.9 min each day; waiting added 1.8 min on 12-28
+  and 8.5 on 12-29. The report now prints the two parts, and the check still compares the whole with the target. The
+  longest chain is `build-rust-tests` (4.9) then the slowest `test-rust` shard (7.9). Taken off it: the hermetic-home
+  check (57 s) moved from shard 1 to `test-integration-b`, the partition check unpacks the archive once instead of
+  five times, and the compiler port's test binary is no longer built at `opt-level = 3` (53 s of a core). Nothing left the pull request.
 
 ## Migration Path
 

@@ -78,7 +78,7 @@ class Threshold(unittest.TestCase):
     def test_render_reports_a_failure_per_median_over_tolerance(self):
         budget = {"targets": {"wall_clock_minutes": 14.0, "runner_minutes": 78.0, "tolerance_pct": 10},
                   "jobs": {"test-rust": {"budget": 6.0}}}
-        stat = {"id": 1, "started": "2026-12-20T10:00:00Z", "wall": 15.6, "runner": 73.2,
+        stat = {"id": 1, "started": "2026-12-20T10:00:00Z", "wall": 15.6, "queue": 2.0, "runner": 73.2,
                 "jobs": {"test-rust (2)": 9.8, "lint": 3.0}}
         lines, failures = b.render([stat], budget)
         self.assertEqual(failures, ["PR wall-clock median is 11% over target."])
@@ -88,6 +88,51 @@ class Threshold(unittest.TestCase):
         self.assertIn("over budget", text)
         stat["runner"] = 90.0
         self.assertEqual(len(b.render([stat], budget)[1]), 2)
+
+
+def job(name, created, started, completed, conclusion="success"):
+    """A job with its three stamps given as minutes after 10:00."""
+    stamp = "2026-12-29T10:{:02d}:00Z".format
+    return {"name": name, "conclusion": conclusion, "created_at": stamp(created), "started_at": stamp(started),
+            "completed_at": stamp(completed)}
+
+
+class Waiting(unittest.TestCase):
+    """BT-6158: how much of a run's wall-clock was waiting for a runner."""
+
+    RUN = [
+        job("changes", 0, 1, 2),                  # waited 1
+        job("build", 2, 4, 7),                    # beside the chain: ended before build-rust-tests
+        job("build-rust-tests", 2, 5, 10),        # waited 3
+        job("lint", 2, 20, 21),                   # waited 18, but nothing waited for it
+        job("test-rust (1)", 10, 11, 18),
+        job("test-rust (2)", 10, 16, 23),         # waited 6, ends last
+        job("test-corpus", 2, 2, 2, "skipped"),
+        job("ci-ok", 23, 25, 26),                 # waited 2
+    ]
+
+    def test_only_the_waits_of_the_chain_that_ended_last_count(self):
+        self.assertAlmostEqual(b.queue_minutes(self.RUN), 1 + 3 + 6 + 2)
+
+    def test_the_order_of_the_jobs_does_not_matter(self):
+        self.assertAlmostEqual(b.queue_minutes(self.RUN[::-1]), 12)
+
+    def test_a_run_that_never_waited(self):
+        self.assertEqual(b.queue_minutes([job("changes", 0, 0, 1), job("test-rust (1)", 1, 1, 9)]), 0)
+
+    def test_a_job_created_a_moment_before_its_predecessor_ended(self):
+        first, last = job("build", 0, 3, 8), job("test-rust (1)", 8, 9, 15)
+        last["created_at"] = "2026-12-29T10:07:58Z"
+        self.assertAlmostEqual(b.queue_minutes([first, last]), 3 + 1 + 2 / 60)
+
+    def test_the_report_shows_both_parts_and_the_verdict_stays_on_the_whole(self):
+        budget = {"targets": {"wall_clock_minutes": 14.0, "runner_minutes": 78.0, "tolerance_pct": 10}, "jobs": {}}
+        stat = {"id": 1, "started": "2026-12-29T10:00:00Z", "wall": 26.0, "queue": 12.0, "runner": 70.0, "jobs": {"lint": 3.0}}
+        lines, failures = b.render([stat], budget)
+        text = "\n".join(lines)
+        self.assertRegex(text, r"waiting for runners +12\.0")
+        self.assertRegex(text, r"without waiting +14\.0")
+        self.assertEqual(failures, ["PR wall-clock median is 86% over target."])
 
 
 class InterimTarget(unittest.TestCase):
@@ -101,7 +146,7 @@ class InterimTarget(unittest.TestCase):
         return {"targets": targets, "jobs": {}}
 
     def stat(self, wall, runner=70.0):
-        return {"id": 1, "started": "2026-12-15T10:00:00Z", "wall": wall, "runner": runner, "jobs": {"lint": 3.0}}
+        return {"id": 1, "started": "2026-12-15T10:00:00Z", "wall": wall, "queue": 2.0, "runner": runner, "jobs": {"lint": 3.0}}
 
     def test_a_median_within_the_interim_tolerance_is_green(self):
         lines, failures = b.render([self.stat(20.6)], self.budget())  # the figure measured on 2026-12-15
@@ -229,6 +274,8 @@ class RecordedResponses(unittest.TestCase):
         self.assertAlmostEqual(s["jobs"]["test-rust (1)"], 15 + 21 / 60, places=2)  # 16:22:50 .. 16:38:11
         self.assertNotIn("test-corpus", s["jobs"])  # skipped: no runner
         self.assertAlmostEqual(s["runner"], sum(s["jobs"].values()))
+        self.assertGreater(s["queue"], 3.5)  # `changes` alone waited 3 min 31 s
+        self.assertLess(s["queue"], s["wall"])
 
     def test_medians_over_the_recording(self):
         stats = b.collect(recorded_api(), "o/r", 20)

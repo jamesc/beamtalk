@@ -95,7 +95,6 @@ recipes = [
   "run-check-rust-linux-partition",
   "run-check-slow-cli-tier",
   "run-test-fixture-readers",
-  "run-test-hermetic-home",
   "run-test-rust-shard",
   "unpack-build",
 ]
@@ -169,6 +168,7 @@ shards = 1
 # `run-dialyzer-specs` on a pull request only; on main it is test-beam's.
 recipes = [
   "run-dialyzer-specs",
+  "run-test-hermetic-home",
   "run-test-integration",
   "run-test-learn",
   "run-test-mcp",

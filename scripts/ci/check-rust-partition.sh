@@ -14,12 +14,17 @@ filter="$1"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # BEAMTALK_NEXTEST_ARCHIVE (the run-only form, BT-6089): list a nextest archive's tests, extracted
-# into a private directory (not over target/debug), instead of building them.
+# into a private directory (not over target/debug), instead of building them. It is unpacked once and
+# every listing reads that copy: unpacking it for each took 30 s of the longest `test-rust` shard (BT-6158).
 if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
     mkdir -p "$tmp/extract"
-    targets=(--archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" --extract-overwrite --workspace-remap "$root")
     # Nothing is compiled, so a listing takes seconds; one that never ends is a fault (see the script).
     limit=(python3 -I "$root/scripts/ci/dump_if_hung.py" 120)
+    "${limit[@]}" cargo nextest list --archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" \
+        --workspace-remap "$root" --list-type binaries-only > /dev/null
+    meta="$tmp/extract/target/nextest"
+    targets=(--binaries-metadata "$meta/binaries-metadata.json" --cargo-metadata "$meta/cargo-metadata.json"
+        --target-dir-remap "$tmp/extract/target" --workspace-remap "$root")
 else
     targets=(--lib --bins --tests --examples)
     limit=()
