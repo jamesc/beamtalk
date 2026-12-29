@@ -300,10 +300,13 @@ impl<'a> ProjectStart<'a> {
                 // `workspace stop` in this project would find it instead of the
                 // running one.
                 require_matching_runtime(env, beam_paths)?;
-            }
-            create_workspace_impl(paths, &workspace_id, project_path)?;
-            if is_new {
+                // Before the workspace is there for others, in case this process is killed.
                 mark_unused(paths, &workspace_id)?;
+            }
+            if let Err(e) = create_workspace_impl(paths, &workspace_id, project_path) {
+                // It may belong to a node that runs without its metadata.
+                mark_used(paths, &workspace_id)?;
+                return Err(e);
             }
         }
         let record = StartRecord::write(&workspace_dir(paths, &workspace_id)?)

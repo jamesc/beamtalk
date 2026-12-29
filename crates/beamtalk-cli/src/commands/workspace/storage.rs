@@ -365,10 +365,11 @@ pub(super) const STARTING_FILE: &str = "starting";
 /// Such a workspace goes with the last start that ends (BT-7373).
 const UNUSED_FILE: &str = "unused";
 
-/// Mark the workspace as created by a start that has no node yet.
+/// Mark the workspace, which need not be there yet, as created by a start without a node.
 pub(super) fn mark_unused(paths: &BeamtalkPaths, workspace_id: &str) -> Result<()> {
-    let path = workspace_dir(paths, workspace_id)?.join(UNUSED_FILE);
-    write_private_atomic(&path, b"")
+    let dir = workspace_dir(paths, workspace_id)?;
+    create_private_dir_all(&dir)?;
+    write_private_atomic(&dir.join(UNUSED_FILE), b"")
 }
 
 /// The workspace is somebody's, or gets a node: it stays.
