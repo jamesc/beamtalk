@@ -1,14 +1,25 @@
-# Collections and JSON
+# Collections, Files and JSON
 
-Part of the [language guide](beamtalk-language-features.md): lists, tuples, intervals, bags, queues, streams, shared tables and JSON.
+Part of the [language guide](beamtalk-language-features.md): lists, tuples, intervals, bags, queues, streams, files, JSON and shared tables.
 
-**On this page:** [List Cons Literal](#list-cons-literal) · [Tuple Literals (ADR 0136)](#tuple-literals-adr-0136) · [Accessing an Empty Collection](#accessing-an-empty-collection) · [Lookups That Find Nothing](#lookups-that-find-nothing) · [Interval — Arithmetic Sequences](#interval--arithmetic-sequences) · [Bag(E) — Multisets](#bage--multisets) · [Stream — Lazy Pipelines](#stream--lazy-pipelines) · [JSON of a Collection](#json-of-a-collection) · [JsonMapping — Declarative JSON Field Mapping](#jsonmapping--declarative-json-field-mapping) · [Ets — Shared In-Memory Tables](#ets--shared-in-memory-tables) · [Queue — O(1) Amortised FIFO Queue](#queue--o1-amortised-fifo-queue) · [AtomicCounter — Lock-Free Shared Counter](#atomiccounter--lock-free-shared-counter)
+| You want | Use |
+|---|---|
+| to put elements in front of a list | [`#(head \| tail)`](#lists) |
+| a fixed group of values, or an Erlang tuple | [`{a, b}`](#tuples) |
+| an element, or something else if it isn't there | [`detect:ifNone:`, `anyOne`, `at:`](#when-there-is-no-such-element) |
+| a range of integers | [`1 to: 10`](#intervals) |
+| to count how often things occur | [`Bag`](#bags) |
+| first in, first out | [`Queue`](#queues) |
+| to go through much data, or endless data, step by step | [`Stream`](#streams) |
+| to read, write and move files | [`File`, `FileHandle`](#files) |
+| to write objects as JSON | [`Json generate:`, `JsonMappable`](#json) |
+| a table or a counter that many processes share | [`Ets`](#ets-tables), [`AtomicCounter`](#atomic-counters) |
 
-## List Cons Literal
+Collections are immutable: a "change" answers a new collection. `Ets` and `AtomicCounter` are the exceptions.
 
-`#(head | tail)` builds a list by prepending to an existing list, the expression form of
-Erlang's `[H | T]`. Several heads may come before the `|`, and the tail is any unary
-expression (parenthesise a binary or keyword send). The tail list is not changed:
+## Lists
+
+`#(head | tail)` puts elements in front of an existing list, which stays as it is:
 
 ```beamtalk
 tail := #(1, 2, 3)
@@ -17,458 +28,222 @@ tail := #(1, 2, 3)
 #(1 | #())         // => #(1)
 ```
 
-The same form is a pattern, in a `match:` arm and on the left of `:=`: see
-[List Patterns](guide-pattern-matching.md#list-patterns-bt-5301).
+- Elements may be any expressions, not only literals: `#((Point x: 1 y: 1))`.
+- The tail is a unary expression. Put parentheses around a binary or keyword send.
+- The same form is a pattern: see [List Patterns](guide-pattern-matching.md#list-patterns).
 
-## Tuple Literals (ADR 0136)
+## Tuples
 
-`{e1, e2, ...}` builds a raw Erlang tuple (class `Tuple`). It is the expression
-form of the `{a, b}` tuple pattern, and the value is exactly the Erlang term:
-symbols and `true`/`false`/`nil` are atoms, so `{#active, false}` is Erlang's
-`{active, false}`. This makes FFI option lists read like the Erlang docs:
+`{a, b}` is an Erlang tuple, class `Tuple`. Symbols, `true`, `false` and `nil` are atoms, so `{#active, false}` is Erlang's `{active, false}`, and option lists look as in the Erlang documentation:
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
-(Erlang gen_tcp) listen: port with: #(#binary, {#active, false}, {#reuseaddr, true}, {#backlog, 1024})
-
-pair := {#backlog, opts at: #backlog}   // elements are keyword-level expressions
+opts := #(#binary, {#active, false}, {#backlog, 1024},)  // a trailing comma is allowed
+{#backlog, 1000 + 24}                   // => {#backlog, 1024}
 {#ok, 1} =:= (Tuple withAll: #(#ok, 1)) // => true
-{#a, 1} at: 2                           // => 1  // inferred Integer
-single := {#ok}                          // 1-tuple
-empty := {}                              // 0-tuple
-opts := #({#local, path}, {#nodelay, true},)  // trailing comma is allowed
+{#a, 1} at: 2                           // => 1
+{} size                                 // => 0
+{a, b} := {1, 2}
+{a, b} := {b, a}                        // swaps
+a                                       // => 2
 ```
 
-- Elements are separated by `,` — Smalltalk's `{a. b}` brace-array form is a
-  syntax error (`.` separates statements). A cascade or assignment inside an
-  element needs parentheses, as in a list.
-- At the start of a statement, `{a, b} := x` is still a destructuring
-  assignment; `{a, b} size` is an expression. `{a, b} := {b, a}` swaps.
-- A tuple literal infers the positional type `Tuple(T1, …, Tn)`, so `at:` with a
-  literal index is typed (see above). `{}` infers as bare `Tuple`.
-- The same positional type can be written as an annotation — parameter, return,
-  `state:` and local — with any number of element types (`Tuple()` is bare
-  `Tuple`). An annotated tuple behaves exactly like an inferred one:
+- **`{#ok, x}` is a `Tuple`, not a `Result`.** Only values that *come back* from Erlang are converted; arguments are passed as they are. Write `Result ok:` or `Result error:` for a `Result`.
+- Separate elements with `,`. Smalltalk's `{a. b}` is a syntax error. A cascade or an assignment as an element needs parentheses, as in a list.
+- At the start of a statement `{a, b} := x` [takes a tuple apart](guide-pattern-matching.md#destructuring), and `{a, b} size` is an expression.
+- In a string, put a space before the tuple: `"pair: { {a, b} }"`. `"{{...}}"` is an error.
+- Neither a tuple nor a list literal is allowed in a `when:` guard.
+- Don't use `#beamtalk_object` or `#beamtalk_supervisor` as the first element: the runtime takes such a tuple for an actor or a supervisor.
 
-  <!-- btskip: method or declaration shown without its enclosing class -->
-  ```beamtalk
-  marker -> Tuple(Symbol, Reference | Nil) => {#emitted, self.spanContext}
-
-  countOf: entry :: Tuple(Symbol, Integer) -> Integer => entry at: 2   // inferred Integer
-  ```
-
-  `Tuple(A, B)` is assignable to bare `Tuple`, and a bare `Tuple` (or `Dynamic`)
-  flows into `Tuple(A, B)` gradually. Element types are checked slot by slot, and
-  an arity mismatch between two positional tuple types (`Tuple(A, B)` vs
-  `Tuple(A, B, C)`) is a type error.
-- **`{#ok, x}` is a `Tuple`, not a `Result`.** FFI `ok`/`error` conversion
-  (ADR 0076) applies only to values *returned* from Erlang; arguments pass
-  through unchanged. Use `Result ok:` / `Result error:` to build a `Result`.
-- To interpolate a tuple literal in a string, add a space: `"pair: { {a, b} }"`.
-  `"{{...}}"` is rejected as a mistaken literal-brace escape.
-- The `#()` List literal takes arbitrary expressions as elements, unlike
-  Smalltalk's literal-only arrays: `#(code)` with a bound variable, or
-  `#((Point x: 1 y: 1))`, evaluates its elements.
-- Tuple literals are not supported inside `when:` guards (nor are list literals).
-- Caveat: a tuple whose first element is a runtime tag atom (`#beamtalk_object`,
-  `#beamtalk_supervisor`) is misclassified by the runtime's class lookup. This
-  is not new — `Tuple withAll:` behaves the same.
-
-## Accessing an Empty Collection
-
-Element accessors and subsequence operations differ deliberately on an empty
-collection ([BT-3021](https://linear.app/beamtalk/issue/BT-3021)):
-
-**Element accessors raise `empty_collection`.** `first`, `last`, and `at:` have
-no element to answer, and `nil` would be indistinguishable from a stored `nil`:
+**Types.** A tuple literal has the type `Tuple(T1, …, Tn)`, so `at:` with a literal index is typed. You can write that type for a parameter, a return value, a `state:` or a local:
 
 ```beamtalk
-#() first  // => ERROR: empty_collection
-#() last  // => ERROR: empty_collection
-#() at: 1  // => ERROR: empty_collection
-"" first  // => ERROR: empty_collection
-"" at: 1  // => ERROR: empty_collection
-#[] first  // => ERROR: empty_collection
-#[] last  // => ERROR: empty_collection
-(Array withAll: #()) at: 1  // => ERROR: empty_collection
-(Binary fromBytes: #()) at: 1  // => ERROR: empty_collection
-(1 to: 0) first  // => ERROR: empty_collection
-#() max  // => ERROR: empty_collection  // also min, average
+typed Object subclass: Tally
+  class entryFor: word :: String -> Tuple(String, Integer) => {word, word size}
+  class countOf: entry :: Tuple(String, Integer) -> Integer => entry at: 2
 ```
 
-`Queue` predates this kind and keeps its own `empty_queue` for compatibility,
-but classifies as a `RuntimeError` like the rest of the family, so a single
-`on: RuntimeError do:` covers both.
+- Element types are checked slot by slot, and two tuple types of different length don't fit each other.
+- `Tuple(A, B)` fits a bare `Tuple`, and a bare `Tuple` or `Dynamic` is accepted for `Tuple(A, B)`. `{}` and `Tuple()` are the bare `Tuple`.
 
-`empty_collection` is a `RuntimeError`, so it can be caught on its own —
-crucially, *separately* from a genuine typo, which raises
-`does_not_understand`:
+## When There Is No Such Element
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
+| You send | It raises |
+|---|---|
+| `first`, `last`, `at:`, `max`, `min`, `average`, `anyOne` to an empty collection | `empty_collection` |
+| `at:` with a key that a `Dictionary` doesn't have, also an empty one | `key_error` |
+| `at:` with a wrong index, to a collection that isn't empty, or to any `Interval` | `index_out_of_bounds` |
+| `from:to:` with a start below 1 to a `List` | `index_out_of_bounds` |
+| `detect:` that finds nothing, also in an empty collection | `not_found` |
+| `first` or `last` to a `Set`, `Bag`, `Dictionary` or `Queue` | `does_not_understand` |
+| `peek` or `dequeue` to an empty `Queue` | `empty_queue` |
+
 ```beamtalk
-[orders first] on: RuntimeError do: [:e | e kind =:= #empty_collection]
+#() first                         // => ERROR: empty_collection
+"" at: 1                          // => ERROR: empty_collection
+(Binary fromBytes: #()) at: 1     // => ERROR: empty_collection
+(1 to: 0) first                   // => ERROR: empty_collection
+#() max                           // => ERROR: empty_collection
+#(1, 2, 3) at: 9                  // => ERROR: index_out_of_bounds
+#(1, 2, 3) at: 0                  // => ERROR: index_out_of_bounds
+(1 to: 0) at: 1                   // => ERROR: index_out_of_bounds
+#(1, 2, 3) from: 0 to: 2          // => ERROR: index_out_of_bounds
+#(1, 2, 3) detect: [:x | x > 10]  // => ERROR: not_found
+Set new first                     // => ERROR: does_not_understand
 ```
 
-**Ordered vs. unordered: `first`/`last` vs. `anyOne`**
-([BT-3027](https://linear.app/beamtalk/issue/BT-3027)). Only collections with
-a defined iteration order — `Array`, `List`, `Interval`, `String`, `Binary` —
-have `first`/`last`. `Set`, `Bag`, and `Dictionary` are unordered and
-deliberately do **not** have `first`/`last`: either name would misleadingly
-promise an ordering guarantee the collection does not make. Sending `first` or
-`last` to one of them raises `does_not_understand`, exactly like any other
-unimplemented selector — it is not treated as an empty-collection condition:
+All but `does_not_understand` are a `RuntimeError`. Catch them together and tell them apart by `e kind`:
 
 ```beamtalk
-Set new first  // => ERROR: does_not_understand
-(Bag withAll: #(1, 2)) last  // => ERROR: does_not_understand
+[#() first] on: RuntimeError do: [:e | e kind]  // => #empty_collection
 ```
 
-Instead they answer `anyOne` — *some* element with no ordering guarantee (the
-answer may differ between calls), raising `empty_collection` when there is
-nothing to answer. `anyOne` is defined once on the abstract `Collection`
-class in terms of `do:`, so every collection has it, but it is most useful on
-the unordered three:
+These don't raise:
 
 ```beamtalk
-(Set new add: 1) anyOne           // => 1
-Set new anyOne  // => ERROR: empty_collection
-(Bag withAll: #(1, 1, 2)) anyOne  // => 1  // or 2 — no ordering guarantee
-#{#a => 1} anyOne                 // => 1  // a *value*, consistent with do:
-```
-
-If you specifically want the order `asList` currently answers in, convert
-first: `aSet asList first`. That order is an implementation detail, not a
-contract, and may change in a later version — prefer `anyOne` when any single
-element will do.
-
-**The order of a `Set`.** `do:`, `collect:`, `asList`, `printString` and
-`Json generate:` go through the elements of a Set in no promised order. Where
-the order matters, sort first: `aSet asList sort`, or `sort:` with a block for
-elements that have no `<`. An Exdura workflow has to do the same steps again on
-replay, so sort a Set there before you go through it, as you do with the keys of
-a Dictionary. For a set that keeps its elements in order, use `SortedSet` from
-the `collections` package.
-
-```beamtalk
-(Set withAll: #(3, 1, 2)) asList sort  // => #(1, 2, 3)
-```
-
-**Large sets.** `includes:` stays fast however large a Set is, but `add:` and
-`remove:` copy the elements. Build a large Set in one go, with
-`Set withAll: aList` or `aList asSet`, not by adding one element at a time. A
-Set holds at most 16,777,215 elements; a larger one raises `resource_error`.
-
-**Subsequence operations stay total** and answer the empty collection. `rest`,
-`take:`, and `drop:` all have a well-defined answer on empty, so they never
-raise — which keeps recursive idioms working without a guard at every step:
-
-```beamtalk
+#(1, 2, 3) detect: [:x | x > 10] ifNone: [0]  // => 0
 #() rest                   // => #()
 #() take: 3                // => #()
 #() drop: 3                // => #()
-#() sum                    // => 0  // identity element, unlike max/min
+#() sum                    // => 0
+#(1, 2, 3) from: 3 to: 1   // => #()
+#(1, 2, 3) from: 2 to: 99  // => #(2, 3)
 ```
 
-An out-of-range index into a *non-empty* collection is a different condition
-again, and raises `index_out_of_bounds`:
+`detect:` and `detect:ifNone:` work alike for every collection and for a `Stream`. The error names the class of the receiver.
+
+### Collections Without an Order
+
+`Array`, `List`, `Interval`, `String` and `Binary` have an order, and so `first` and `last`. `Set`, `Bag` and `Dictionary` have none. Ask them for `anyOne`, or sort:
 
 ```beamtalk
-#(1, 2, 3) at: 9  // => ERROR: index_out_of_bounds
-#(1, 2, 3) at: 0  // => ERROR: index_out_of_bounds  // index < 1 is malformed
+(Set new add: 1) anyOne                // => 1
+(Bag withAll: #(1, 1, 2)) anyOne       // => _  // 1 or 2
+#{#a => 1} anyOne                      // => 1  // a value, as for do:
+Set new anyOne                         // => ERROR: empty_collection
+(Set withAll: #(3, 1, 2)) asList sort  // => #(1, 2, 3)
 ```
 
-**`Interval>>at:` always raises `index_out_of_bounds`, never
-`empty_collection`, for any out-of-range index** — including on an empty
-interval. This differs from `first`/`last` (which do raise
-`empty_collection` on an empty interval): `at:` is a bounds-checked keyed
-accessor like `Array>>at:`, and `empty_collection` is reserved for no-argument
-accessors (`first`, `last`, `anyOne`) where there is no index to blame:
+- `anyOne` works for every collection. It may answer another element the next time.
+- `do:`, `collect:`, `asList`, `printString` and `Json generate:` take the elements of a `Set` in no promised order, and a later version may change it. Where it matters, use `sort`, or `sort:` with a block for elements that have no `<`.
+- An Exdura workflow must do the same steps on replay: sort a `Set`, or the keys of a `Dictionary`, before you go through it.
+- For a set that keeps its order, use `SortedSet` from the `collections` package.
+- **Large sets:** `includes:` is always fast, but `add:` and `remove:` copy the elements. Build a large `Set` in one go, with `Set withAll: aList` or `aList asSet`. A `Set` holds at most 16,777,215 elements; a larger one raises `resource_error`.
+
+## Intervals
+
+`to:` and `to:by:` make a sequence of integers without building a list. An `Interval` has the whole `Collection` protocol:
 
 ```beamtalk
-(1 to: 10) at: 1     // => 1
-(1 to: 10) at: 11  // => ERROR: index_out_of_bounds
-(1 to: 0) at: 1  // => ERROR: index_out_of_bounds  // not empty_collection
-```
-
-## Lookups That Find Nothing
-
-A lookup on a *non-empty* collection can still fail, and each way it fails gets
-its own kind ([BT-3025](https://linear.app/beamtalk/issue/BT-3025)). None of
-them is `does_not_understand` — the receiver understands the selector, so
-reporting a dispatch failure would send the reader hunting for a typo.
-
-**`detect:` raises `not_found`** when the search runs to completion with no
-element matching. `detect:ifNone:` is the non-raising alternative:
-
-```beamtalk
-#(1, 2, 3) detect: [:x | x > 10]  // => ERROR: not_found
-#(1, 2, 3) detect: [:x | x > 10] ifNone: [0] // => 0
-```
-
-Every receiver agrees ([BT-3028](https://linear.app/beamtalk/issue/BT-3028)) —
-`List`, `Set`, `Bag`, `Dictionary`, `Interval`, `String`, and `Stream`.
-`detect:` answers `E`, and `E` has no in-band way to say "nothing matched", so
-the raise is the honest encoding; reach for `detect:ifNone:` whenever a miss is
-expected:
-
-```beamtalk
-#(1, 2, 3) asSet detect: [:x | x > 10]  // => ERROR: not_found
-(1 to: 3) detect: [:x | x > 10]  // => ERROR: not_found
-(Stream on: #(1, 2, 3)) detect: [:n | n > 10]  // => ERROR: not_found
-
-(1 to: 3) detect: [:x | x > 10] ifNone: [0] // => 0
-```
-
-The error names the *receiver's* class, so a no-match on a Set reports `Set`
-rather than the abstract `Collection` the shared implementation lives on. An
-empty receiver is just the degenerate no-match case and raises `not_found` too,
-not `empty_collection` — `detect:` is a search, not an element accessor.
-
-**`List from:to:` raises `index_out_of_bounds`** for a start index below 1,
-matching `at:`. Its other edge cases stay total — an end below the start is an
-empty range, and an end past the last index is clamped:
-
-```beamtalk
-#(1, 2, 3) from: 0 to: 2  // => ERROR: index_out_of_bounds
-#(1, 2, 3) from: 3 to: 1   // => #()  // empty range, not an error
-#(1, 2, 3) from: 2 to: 99  // => #(2, 3)  // clamped
-```
-
-`not_found` is a `RuntimeError`, like `empty_collection` and
-`index_out_of_bounds`, so `on: RuntimeError do:` catches the whole family and
-`e kind` discriminates within it.
-
-## Interval — Arithmetic Sequences
-
-An `Interval` represents an arithmetic sequence of integers without materialising a list. Create one with `to:` or `to:by:` on any `Integer`:
-
-```beamtalk
-1 to: 10                    // => (1 to: 10)  // 10 elements: 1, 2, ..., 10
-1 to: 10 by: 2             // => (1 to: 10 by: 2)  // 5 elements: 1, 3, 5, 7, 9
-10 to: 1 by: -1            // => (10 to: 1 by: -1)  // 10 elements: 10, 9, ..., 1
-
-(1 to: 10) size            // => 10
-(1 to: 10) first           // => 1
-(1 to: 10) last            // => 10
-(1 to: 10) at: 5            // => 5  // bounds-checked; out-of-range raises
-                             // index_out_of_bounds (see "Accessing an Empty
-                             // Collection" above), never empty_collection
-(1 to: 10) includes: 5     // => true
-
-// Interval supports the full Collection protocol:
+1 to: 10                    // => (1 to: 10)
+(1 to: 10 by: 2) asList     // => #(1, 3, 5, 7, 9)
+(3 to: 1 by: -1) asList     // => #(3, 2, 1)
+(1 to: 10) size             // => 10
+(1 to: 10) last             // => 10
+(1 to: 10) at: 5            // => 5
+(1 to: 10) includes: 5      // => true
 (1 to: 5) inject: 0 into: [:sum :x | sum + x]   // => 15
 (1 to: 10) select: [:x | x isEven]              // => #(2, 4, 6, 8, 10)
-(1 to: 5) collect: [:x | x * x]                 // => #(1, 4, 9, 16, 25)
 ```
 
-A step of `0` raises, and a step or limit that is `nil` or not a number raises `TypeError`. An `Interval` holds integers only, so `to:by:` also raises `TypeError` ("Interval step must be an Integer") for a step that is a number but not an Integer, such as `1 to: 2 by: 0.5` or `1 to: 10 by: 2.0` ([BT-5217](https://linear.app/beamtalk/issue/BT-5217)). Likewise `to:` and `to:by:` raise `TypeError` ("Interval limit must be an Integer") for a limit that is not an Integer, such as `1 to: 2.5` ([BT-5245](https://linear.app/beamtalk/issue/BT-5245)); `to:do:` and `to:by:do:` still take any number as the limit. In typed code the `to:by:do:` block parameter is `Integer` when the start and the step are both statically `Integer`, and `Number` otherwise ([BT-5246](https://linear.app/beamtalk/issue/BT-5246)).
+- Start, limit and step are Integers. Anything else (`1 to: 2.5`, `1 to: 2 by: 0.5`, `nil`) raises a `TypeError`. A step of 0 raises too.
+- **The loop `to:by:do:` isn't an `Interval`** and takes any number as limit and step: `1 to: 2 by: 0.5 do: [:x | ...]` runs with 1, 1.5 and 2.0. A step of `0` or `0.0` raises, and one that is no number raises a `TypeError`, as does such a limit. `to:do:` takes any number as limit, too.
+- In typed code the block parameter of `to:by:do:` is an `Integer` if start and step are known to be `Integer`, otherwise a `Number`. See [Conditionals and Loops](guide-blocks-and-control-flow.md#conditionals-and-loops).
 
-`(a to: b) do: [...]` and `(a to: b by: s) do: [...]` with a literal block that writes a captured variable or a field compile to the same counted loop as `a to: b do: [...]`: no `Interval` is built. The answers and errors are those of the `Interval`, and a hot-loaded replacement of `Interval>>do:` or `Integer>>to:` takes effect the next time the loop is entered ([BT-6689](https://linear.app/beamtalk/issue/BT-6689)).
+## Bags
 
-The counted loop `to:by:do:` is not an `Interval` and takes any `Number` step: `1 to: 2 by: 0.5 do: [:x | ...]` runs with `x` = 1, 1.5, 2.0. Its block is declared `Block(Number, Object)`, so the type checker treats the loop variable as a `Number` ([BT-5216](https://linear.app/beamtalk/issue/BT-5216)), except when the start and the step are both statically `Integer`, where it is an `Integer` ([BT-5246](https://linear.app/beamtalk/issue/BT-5246)). A step of `0` or `0.0` raises, and a step or limit that is `nil` or not a number raises `TypeError`; the compiled counted-loop path raises the same errors. See [Control Flow Constructs](guide-blocks-and-control-flow.md#conditionals-and-loops).
-
-## Bag(E) — Multisets
-
-`Bag(E)` is an unordered collection that allows duplicate elements. It is backed by a `Dictionary(E, Integer)` mapping elements to occurrence counts. Like other collections, Bag is immutable — mutating operations return a new Bag.
+A `Bag` has no order and counts how often each element occurs:
 
 ```beamtalk
-Bag new class                           // => Bag
-(Bag new add: 1) occurrencesOf: 1      // => 1
-
 b := Bag withAll: #(1, 2, 1, 3, 1)
-b size                                  // => 5  // total occurrences
-b occurrencesOf: 1                      // => 3
-b includes: 2                           // => true
-b includes: 9                           // => false
-
-// Bag mutating operations return new Bags:
-b2 := b add: 2                         // one more occurrence of 2
-b2 occurrencesOf: 2                    // => 2
-b3 := b add: 4 withCount: 5           // add 5 occurrences of 4
-b4 := b remove: 1                      // remove one occurrence of 1
-b4 occurrencesOf: 1                    // => 2
-
-// do: iterates each element once per occurrence:
+b size                                     // => 5  // all occurrences
+b occurrencesOf: 1                         // => 3
+b includes: 9                              // => false
+(b add: 2) occurrencesOf: 2                // => 2
+(b add: 4 withCount: 5) occurrencesOf: 4   // => 5
+(b remove: 1) occurrencesOf: 1             // => 2  // removes one occurrence
 (Bag withAll: #(1, 1, 2)) inject: 0 into: [:sum :x | sum + x]  // => 4
-
-// Bag is unordered, so it has no first/last — use anyOne for a single
-// element (no ordering guarantee), or sort first for a fixed one (aBag asList sort first):
-(Bag withAll: #(1, 1, 2)) anyOne        // => 1  // or 2, no ordering guarantee
-Bag new anyOne  // => ERROR: empty_collection
 ```
 
-`Set` and `Dictionary` are unordered the same way and follow the same rule —
-see "Accessing an Empty Collection" above for the full `first`/`last`/`anyOne`
-split.
+- `do:` and `inject:into:` see an element once per occurrence. `counts` answers the elements with their counts as a `Dictionary`.
+- A block for `collect:`, `select:` or `reject:` that writes an outer local raises `stateful_block_dispatch`. Send `asList` first.
+- For a single element see [Collections Without an Order](#collections-without-an-order).
 
-`Bag collect:`, `select:` and `reject:` with a stateful (outer-local–writing) block raise `stateful_block_dispatch`. Use `asList` first if you need to filter with side-effects.
+## Queues
 
-## Stream — Lazy Pipelines
-
-Stream is Beamtalk's universal interface for sequential data. A single, sealed, closure-based type that unifies collection processing, file I/O, and generators under one protocol.
-
-Operations are either **lazy** (return a new Stream) or **terminal** (force evaluation and return a result). Nothing computes until a terminal operation pulls elements through.
-
-### Constructors
-
-<!-- btskip: reads files that a checkout does not have -->
-```beamtalk
-// Infinite stream starting from a value, incrementing by 1
-Stream from: 1                     // 1, 2, 3, 4, ...
-
-// Infinite stream with custom step function
-Stream from: 1 by: [:n | n * 2]   // 1, 2, 4, 8, ...
-
-// Stream from a collection (List, String, Set)
-Stream on: #(1, 2, 3)             // wraps collection lazily
-
-// Collection shorthand — List, String, and Set respond to `stream`
-#(1, 2, 3) stream                  // same as Stream on: #(1, 2, 3)
-"hello" stream                     // Stream over characters
-(Set new add: 1) stream            // Stream over set elements
-
-// Dictionary iteration — use doWithKey: instead of stream
-#{#a => 1} doWithKey: [:k :v | Transcript show: k]
-
-// File streaming — lazy, constant memory
-(File lines: "data.csv") unwrap     // Stream of lines
-File open: "data.csv" do: [:handle |
-  handle lines take: 10           // block-scoped handle
-]
-```
-
-### Lazy Operations
-
-Lazy operations return a new Stream without evaluating anything:
-
-| Method | Description | Example |
-|--------|-------------|---------|
-| `select:` | Filter elements matching predicate | `s select: [:n \| n > 2]` |
-| `collect:` | Transform each element | `s collect: [:n \| n * 10]` |
-| `reject:` | Exclude elements matching predicate | `s reject: [:n \| n isEven]` |
-| `drop:` | Skip first N elements | `s drop: 5` |
+A `Queue` adds at the back and takes from the front, both in constant time on average. For a `List` one of the two is slow.
 
 ```beamtalk
-// Build a pipeline — nothing computes yet
-s := Stream from: 1
-s := s select: [:n | n isEven]
-s := s collect: [:n | n * n]
-// s is still a Stream — no values computed
+q := (Queue new enqueue: 1) enqueue: 2
+q peek                       // => 1  // stays in the queue
+{value, rest} := q dequeue   // the element and the queue without it
+value                        // => 1
+rest asList                  // => #(2)
+q size                       // => 2
+rest isEmpty                 // => false
+Queue new dequeue            // => ERROR: empty_queue
 ```
 
-### Terminal Operations
-
-Terminal operations force evaluation and return a concrete result:
-
-| Method | Description | Example |
-|--------|-------------|---------|
-| `take:` | First N elements as List | `s take: 5` → `#(2, 4, 6, 8, 10)` |
-| `asList` | Materialize entire stream to List | `s asList` → `#(1, 2, 3)` |
-| `do:` | Iterate with side effects, return nil | `s do: [:n \| Transcript show: n]` |
-| `inject:into:` | Fold/reduce with initial value | `s inject: 0 into: [:sum :n \| sum + n]` |
-| `detect:` | First matching element; raises `not_found` if none | `s detect: [:n \| n > 10]` |
-| `detect:ifNone:` | First matching element, or the default if none | `s detect: [:n \| n > 10] ifNone: [0]` |
-| `anySatisfy:` | True if any element matches | `s anySatisfy: [:n \| n > 2]` |
-| `allSatisfy:` | True if all elements match | `s allSatisfy: [:n \| n > 0]` |
+- `size` counts the elements, so it takes longer for a long queue. `isEmpty` doesn't.
+- A `Queue` is a `Collection`, front first: `do:`, `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `asList`. `collect:`, `select:` and `reject:` answer a `Queue` in the same order. `Queue withAll:` takes a list or another collection:
 
 ```beamtalk
-// Terminal forces computation through the pipeline
-((Stream from: 1) select: [:n | n isEven]) take: 5
-// => #(2, 4, 6, 8, 10)
-
-(Stream on: #(1, 2, 3, 4)) inject: 0 into: [:sum :n | sum + n]
-// => 10
+((Queue withAll: #(1, 2, 3, 4)) select: [:x | x isEven]) asList  // => #(2, 4)
 ```
 
-### printString — Pipeline Inspection
+## Streams
 
-Stream's `printString` shows pipeline structure, not values — keeping the REPL inspectable even for lazy data:
+A `Stream` is a recipe for a sequence. Nothing is computed until a terminal operation asks for elements, so a stream may be endless:
 
 ```beamtalk
-(Stream from: 1) printString
-// => "Stream(from: 1)"
-
-(Stream on: #(1, 2, 3)) printString
-// => "Stream(on: [...])"
-
-((Stream from: 1) select: [:n | n isEven]) printString
-// => "Stream(from: 1) | select: [...]"
+s := (Stream from: 1) select: [:n | n isEven]   // 2, 4, 6, ...
+s take: 5                                       // => #(2, 4, 6, 8, 10)
+(Stream from: 1 by: [:n | n * 2]) take: 4       // => #(1, 2, 4, 8)
+(#(1, 2, 3) stream collect: [:n | n * 10]) asList  // => #(10, 20, 30)
+(Stream on: #(1, 2, 3, 4)) inject: 0 into: [:sum :n | sum + n]  // => 10
 ```
 
-### Eager vs Lazy — The Boundary
+| Makes a stream | |
+|---|---|
+| `Stream from: 1` | 1, 2, 3, … without end |
+| `Stream from: 1 by: aBlock` | each element from the one before, without end |
+| `Stream on: aCollection`, `aCollection stream` | the elements of a `List`, `String` (its characters) or `Set` |
+| `(File lines: path) unwrap`, `handle lines` | the [lines of a file](#reading-line-by-line) |
 
-Collections keep their **eager** methods (`select:`, `collect:`, `do:`, etc.) for simple cases. The `stream` message is the explicit opt-in to **lazy** evaluation:
+A `Dictionary` has no `stream`: use `doWithKey:`.
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `Stream  (unevaluated — call as` vs `Stream(on: [...]) | select: [.`) -->
+| Lazy: answers a new `Stream` | |
+|---|---|
+| `select:`, `reject:` | the elements that match, or that don't |
+| `collect:` | each element transformed |
+| `drop: n` | without the first n elements |
+
+| Terminal: computes the answer | |
+|---|---|
+| `take: n` | the first n elements as a `List` |
+| `asList` | all elements as a `List` |
+| `do:` | runs the block for each element, answers `nil` |
+| `inject:into:` | folds, starting with a value |
+| `detect:`, `detect:ifNone:` | the first match; without one `not_found`, or the answer of the block |
+| `anySatisfy:`, `allSatisfy:` | `true` or `false` |
+
+- **`select:` on a `List` works at once and answers a `List`.** Only `stream` makes it lazy.
+- `printString` shows the recipe, not the elements:
+
 ```beamtalk
-// Eager — List methods return a List immediately
-#(1, 2, 3, 4, 5) select: [:n | n > 2]
-// => #(3, 4, 5)  // a List
-
-// Lazy — stream methods return a Stream (unevaluated)
-(#(1, 2, 3, 4, 5) stream) select: [:n | n > 2]
-// => Stream  (unevaluated — call asList or take: to materialize)
+#(1, 2, 3, 4, 5) select: [:n | n > 2]          // => #(3, 4, 5)
+#(1, 2, 3, 4, 5) stream select: [:n | n > 2]   // => Stream(on: [...]) | select: [...]
 ```
 
-The receiver makes the boundary visible: you always know whether you're working with a Collection (eager) or a Stream (lazy).
+**Side effects run when the terminal operation runs,** not where the pipeline is written. If you need them at once, use the collection's own `do:`.
 
-### File Streaming
-
-`File lines:` returns a `Result` holding a lazy Stream of lines — constant memory, safe for large files:
-
-<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
-// Read lines lazily
-(File lines: "data.csv") unwrap do: [:line | Transcript show: line]
-
-// Pipeline composition
-(File lines: "app.log") unwrap select: [:l | l includes: "ERROR"]
-
-// Block-scoped handle for explicit lifecycle control
-File open: "data.csv" do: [:handle |
-  handle lines take: 10
-]
-// handle closed automatically when block exits
+s := (Stream on: #(1, 2, 3)) collect: [:n | Transcript show: n. n * 2]  // shows nothing
+s asList                                       // => #(2, 4, 6)  // shows 1, 2, 3
 ```
 
-On Linux, `File lines:` and `File open:do:` on a named pipe or a terminal (`/dev/stdin`) answer each line as soon as it arrives. On macOS and Windows the lines come in chunks, once the writer has filled a read buffer or closed the pipe. For a program's own stdin, prefer `Console linesDo:`.
+## Files
 
-**Across processes:** another process can consume a file-backed Stream while the process that created it is alive, but only one process at a time. To hand the data on without that dependency, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List. Collection-backed Streams have no such restriction.
-
-### File I/O and Directory Operations
-
-`File` provides class methods for reading, writing, and managing files and directories. Both relative and absolute paths are accepted; security relies on OS-level permissions (ADR 0063).
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
-| `File readAll: path` | `Result(String, Error)` | Read entire file contents |
-| `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
-| `File appendAll: path contents: text` | `Result(Nil, Error)` | Append text to file (create if needed) |
-| `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
-| `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
-| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
-| `File size: path` | `Result(Integer, Error)` | Size in bytes, links followed; a directory is an `io_error` |
-| `File makeLink: newPath to: existingPath` | `Result(Nil, Error)` | Hard link: a second name for a file |
-| `File makeSymlink: linkPath to: target` | `Result(Nil, Error)` | Symbolic link holding `target` as given |
-| `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |
-| `File isFile: path` | `Boolean` | Test if path is a regular file |
-| `File isDirectory: path` | `Boolean` | Test if path is a directory |
-| `File mkdir: path` | `Result(Nil, Error)` | Create a directory (parent must exist) |
-| `File mkdirAll: path` | `Result(Nil, Error)` | Create directory and all parents |
-| `File listDirectory: path` | `Result(List(String), Error)` | List entry names in a directory |
-| `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory (a symbolic link is removed, not its target) |
-| `File deleteAll: path` | `Result(Nil, Error)` | Recursively delete a directory tree |
-| `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
-| `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
-| `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
-| `File parentDirectory: path` | `String` | The path without its last part (`"."` for a bare name) |
-| `File fileName: path` | `String` | The last part of a path |
-| `File extension: path` | `String` | The extension of the last part, with its dot, or `""` |
-| `File tempDirectory` | `String` | OS temporary directory path |
-| `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
-| `File open: path mode: mode do: block` | `Result(R, Error)` | Block-scoped handle, closed on exit |
-| `File openHandles` | `Array` | Outstanding `open:mode:` handles: `#[path, mode, owner]` |
+Most `File` methods answer a `Result`:
 
 ```beamtalk
 File writeAll: "output.txt" contents: "hello"
@@ -480,150 +255,136 @@ File delete: "target/data/output.txt"
 File deleteAll: "target/data"
 ```
 
-**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories. A path that ends in a slash never creates a file: `already_exists` if the directory is there, else `io_error`.
+Paths may be relative or absolute. Only the permissions of the operating system limit them.
 
-**Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
+| Read and write | Answers | |
+|---|---|---|
+| `File readAll: path` | `Result(String, Error)` | the whole contents |
+| `File writeAll: path contents: text` | `Result(Nil, Error)` | creates or overwrites |
+| `File appendAll: path contents: text` | `Result(Nil, Error)` | appends; creates the file if needed |
+| `File writeNew: path contents: text` | `Result(Nil, Error)` | creates, or `already_exists` if anything is at the path. Bytes: `writeNewBinary:contents:` |
+| `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | the same with these permissions from the start. Bytes: `writeNewBinary:contents:mode:` |
+| `File lines: path` | `Result` with a `Stream` | the [lines](#reading-line-by-line), one by one |
+| `File open: path mode: mode do: block` | `Result(R, Error)` | a [handle](#file-handles) for the block, closed after it |
+| `File open: path do: block` | `Result(R, Error)` | the same, for reading |
+| `File open: path mode: mode` | `Result(FileHandle, Error)` | a handle that you close |
+| `File openHandles` | `Array` | the handles of `open:mode:` that are open: `#[path, mode, owner]` |
 
-**Replacing a file.** `rename:to:` over an existing file takes one step: another process sees the old file or the new one, also when the node is killed. On Windows this uses the `beamtalk-exec` helper that comes with Beamtalk. Without the helper the log has a warning, and a node that is killed at that moment can leave the old file beside its place as `erl-<hex>-<hex>.tmp`.
+| Ask | Answers | |
+|---|---|---|
+| `File exists: path` | `Boolean` | is a file there? `false` for a directory; `entryType:` answers for any entry |
+| `File isFile: path` | `Boolean` | is it a regular file? |
+| `File isDirectory: path` | `Boolean` | |
+| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode`, `device`; doesn't follow links |
+| `File size: path` | `Result(Integer, Error)` | bytes; follows links; `io_error` for a directory |
+| `File listDirectory: path` | `Result(List(String), Error)` | the names in a directory |
+| `File absolutePath: path` | `Result(String, Error)` | |
+| `File parentDirectory: path` | `String` | the path without its last part, `"."` for a bare name |
+| `File fileName: path` | `String` | the last part |
+| `File extension: path` | `String` | with its dot, or `""` |
+| `File tempDirectory` | `String` | the system's directory for temporary files |
 
-**Surviving a power cut.** Write a new file, `sync` its handle, `rename:to:` it over the old one, then `syncDirectory:` the directory.
+| Change (answers `Result(Nil, Error)`) | |
+|---|---|
+| `File mkdir: path`, `File mkdirAll: path` | creates a directory; `mkdir:` needs the parent, `mkdirAll:` creates it too |
+| `File delete: path` | deletes a file, an empty directory, or a symbolic link (not its target) |
+| `File deleteAll: path` | deletes a directory with all that is in it |
+| `File rename: from to: to` | renames or moves a file or directory |
+| `File makeLink: newPath to: existingPath` | a hard link: a second name for the file |
+| `File makeSymlink: linkPath to: target` | a symbolic link that holds `target` as given |
+| `File setMode: path mode: 8r600` | sets the permissions |
+| `File syncDirectory: path` | forces the directory's entries to disk |
+
+- **Create once.** Of many processes that call `writeNew:contents:`, exactly one succeeds. Another process may see the file before it is complete. Missing parent directories aren't created. A path that ends in a slash never creates a file: it is `already_exists` if the directory is there, else `io_error`.
+- **Permissions** are an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never has other permissions and appears complete, so others can't read a secret at any time. A bit that the system can't apply is an `unsupported` error.
+- **Replace.** `rename:to:` over an existing file is one step: others see the old file or the new one, also when the node is killed. On Windows this needs the `beamtalk-exec` helper that comes with Beamtalk. Without it the log has a warning, and a node killed at that moment can leave the old file beside its place as `erl-<hex>-<hex>.tmp`.
+- **Survive a power cut.** Write a new file, `sync` its handle, `rename:to:` it over the old one, then `syncDirectory:` the directory.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | `writeNew:contents:` | yes | yes | yes |
 | `writeNew:contents:mode:`, `setMode:mode:` | yes, except the sticky bit | yes, except the sticky bit | `unsupported` error |
-| `File info:`'s `mode` | permission bits | permission bits | `nil` |
+| `mode` of `File info:` | permission bits | permission bits | `nil` |
 | `syncDirectory:` | `fsync` | `F_FULLFSYNC`, which also empties the drive's cache | `unsupported` error |
 
-On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissions and hard links; FAT and some network shares answer `unsupported`.
+On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissions and hard links. FAT and some network shares answer `unsupported`.
 
-### Incremental File I/O — FileHandle
+### Reading Line by Line
 
-`File open:mode:` and `File open:mode:do:` give you a `FileHandle` for reading
-and writing against the file's *current position*, instead of whole-file
-class methods. This is what an append-only log wants: one open handle, an
-explicit `sync` per record. The path must be a regular file (or a link to one): a
-directory, a named pipe or a device is an `io_error`.
+`File lines:` holds a lazy [`Stream`](#streams), so a large file needs little memory:
 
-| Mode | Behaviour |
-|------|-----------|
-| `#read` | Read only; the file must exist |
-| `#write` | Truncate or create, write only |
-| `#append` | Create if absent; every write lands at end-of-file |
-| `#readWrite` | Create if absent; existing contents kept |
-
-Write-capable modes create missing parent directories.
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `handle read: n` | `Binary` | Up to `n` bytes from the current position |
-| `handle readAll` | `Binary` | From the current position to end-of-file |
-| `handle write: data` | `nil` | Write a String or Binary |
-| `handle writeLine: data` | `nil` | Write followed by a newline |
-| `handle position` | `Integer` | Current byte offset |
-| `handle seek: offset` | `Integer` | Move to an absolute offset, returns it |
-| `handle flush` | `nil` | Push buffered writes to the OS |
-| `handle sync` | `nil` | fsync — force data to physical storage |
-| `handle close` | `nil` | Close the handle (idempotent) |
-| `handle isOpen` | `Boolean` | Whether the handle is still open |
-| `handle lines` | `Stream(String)` | Lazy lines from the current position, which moves past each line answered |
-
-Every method returns a `Result` except `isOpen`, which answers a Boolean, and
-`lines`, which answers a Stream — with no Result to carry an error, `lines`
-raises on a closed or write-only handle instead.
-
-<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
-// Block scope — the handle is closed however the block exits
+File writeAll: "app.log" contents: "ERROR a\nok\nERROR b\n"
+((File lines: "app.log") unwrap select: [:l | l includesSubstring: "ERROR"]) asList  // => #("ERROR a", "ERROR b")
+(File open: "app.log" do: [:handle | handle lines take: 1]) unwrap                   // => #("ERROR a")
+File delete: "app.log"
+```
+
+- **Pipes and terminals:** on Linux, `File lines:` and `File open:do:` on a named pipe or `/dev/stdin` answer each line as it arrives. On macOS and Windows the lines come in chunks, when the writer has filled a buffer or closed the pipe. For the program's own stdin use `Console linesDo:`.
+- **In another process** the stream of a file works only while the process that made it is alive, and for one process at a time. To hand the data on, make a list first, with `take:` or `asList`. A stream over a collection has no such limit.
+
+### File Handles
+
+A `FileHandle` reads and writes at a current position. That suits a log that you only append to, with a `sync` per record:
+
+```beamtalk
 (File open: "events.log" mode: #append do: [:handle |
   handle writeLine: "an event".
   handle sync
 ]) unwrap
 
-// Caller-owned handle — you close it
-handle := (File open: "data.bin" mode: #read) unwrap
-(handle seek: 16) unwrap
-header := (handle read: 4) unwrap
+handle := (File open: "events.log" mode: #read) unwrap   // you close this one
+(handle seek: 3) unwrap                  // => 3
+(handle read: 5) unwrap asString unwrap  // => "event"
+(handle read: 99) unwrap size            // => 1  // the newline; at the end of the file 0
 handle close
+(handle read: 1) isError                 // => true
+File delete: "events.log"
 ```
 
-Reading past end-of-file is not an error: `read:` returns a binary shorter than
-requested, and an empty binary once the handle is at end-of-file.
+| Mode | |
+|---|---|
+| `#read` | reads; the file must exist |
+| `#write` | writes; empties or creates the file |
+| `#append` | creates the file if needed; every write goes to the end |
+| `#readWrite` | creates the file if needed; keeps its contents |
 
-**Closed handles error, they don't crash.** Every operation on a closed handle
-returns a structured `Result error:`, as does a read on a `#write` handle or a
-write on a `#read` handle:
+The modes that write create missing parent directories. The path must be a regular file or a link to one: a directory, a named pipe or a device is an `io_error`.
 
-<!-- btskip: method or declaration shown without its enclosing class -->
-```beamtalk
-(File open: "notes.txt" mode: #read do: [:handle |
-  handle close.
-  handle read: 1        // => Result error: FileHandle is closed
-]) unwrap
-```
+| Method | The `Result` holds | |
+|---|---|---|
+| `read: n` | `Binary` | up to `n` bytes; fewer, or none, at the end of the file |
+| `readAll` | `Binary` | the rest of the file |
+| `write: data`, `writeLine: data` | `nil` | a `String` or `Binary`; `writeLine:` adds a newline |
+| `position` | `Integer` | the current offset in bytes |
+| `seek: offset` | `Integer` | goes to an absolute offset and answers it |
+| `flush` | `nil` | hands buffered writes to the operating system |
+| `sync` | `nil` | forces the data to disk (fsync) |
+| `close` | `nil` | may be sent twice |
 
-Handles are process-scoped values (`HandleScoped(#process)`): they can be held
-across calls but not sent to another actor. The descriptor underneath is a BEAM
-process, so it keeps working wherever the handle is held on this node — but it
-does not survive crossing a node boundary.
+Two methods don't answer a `Result`: `isOpen` answers a `Boolean`, and `lines` a `Stream(String)` from the current position, which moves past each line answered.
 
-A handle from `open:mode:` is yours to close, but you are not the only backstop.
-Beamtalk registers it against an *owner* and closes an owner's outstanding
-handles when the owner dies. The rule is the same under the REPL,
-`beamtalk run`, `beamtalk test` and a release, and whether the send is static
-(`File open: p mode: m`) or dynamic (`File perform: #open:mode: ...`):
+- **Errors are in the `Result`:** any operation on a closed handle, a read with `#write`, a write with `#read`. Only `lines` raises instead, if the handle is closed or write-only.
+- **Prefer `open:mode:do:`.** It closes the handle however the block ends. The block runs in your own process, may use `File` again, and has no time limit.
+- **A handle of `open:mode:` is closed when its owner ends.** The owner is the process that opened it (an actor, a test, a script) or, at the REPL, the session, so the handle lives from one input to the next.
+- You can keep a handle in a field, but not [send it to another actor](guide-actors.md#sendability-tiers-adr-0103) or to another node.
 
-1. At the REPL, the **session** owns it, so the handle survives from one
-   statement to the next.
-2. Otherwise the **calling process** owns it — an actor, a supervisor worker,
-   or the plain process a test method or `beamtalk run` script executes in.
+## JSON
 
-The underlying descriptor lives exactly as long as its owner, no longer and no
-shorter. `File openHandles` lists every outstanding handle as
-`#[path, mode, owner]` for diagnostics. Still, reach for `open:mode:do:`
-whenever a block scope will do — it needs no owner at all.
-
-**Open blocks run in your own process.** `open:do:` and `open:mode:do:` are
-lowered at the call site (ADR 0109), so only the open itself touches the `File`
-class — the block, and the close that follows it, run where you called from.
-A block may therefore message `File` again, holds no shared resource, and is
-under no time limit:
-
-```beamtalk
-// Fine — the block is running in your process, not inside File
-File open: "a.txt" mode: #read do: [:h | File exists: "b.txt"]
-```
-
-### Side-Effect Timing ⚠️
-
-Side effects in lazy pipelines run at **terminal** time, not at definition time:
-
-```beamtalk
-// This prints NOTHING — the pipeline is just a recipe
-s := (Stream on: #(1, 2, 3)) collect: [:n | Transcript show: n. n * 2]
-
-// This is when printing actually happens
-s asList
-// Transcript shows: 1, 2, 3
-// => #(2, 4, 6)
-```
-
-If you need immediate side effects, use the eager collection method (`List do:`) or call a terminal operation right away.
-
-## JSON of a Collection
-
-`Json generate:` writes a collection as the array of its elements, in the order of `asList`; a `Dictionary` becomes an object. The rule is a method, `Collection>>asJson`, so your own `Collection` subclass follows it, and overrides `asJson` where another form fits better (a sorted map would answer a Dictionary). All elements are written out: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element as often as it occurs; write `aBag counts` for the short form. A `Tuple` and a `Stream` have no JSON form and raise a `type_error`: a Stream may never end, so send it `take:` first. For the same reason, a `Collection` of your own that never ends needs its own `asJson`.
+`Json generate:` writes a `Dictionary` as an object and every other collection as an array, in the order of `asList`:
 
 ```beamtalk
 Json generate: #[1, (Queue withAll: #(2, 3))]  // => "[1,[2,3]]"
 Json generate: (Stream from: 1)                // => ERROR: type_error
 ```
 
-## JsonMapping — Declarative JSON Field Mapping
+- All elements are written: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element. Write `aBag counts` for the short form.
+- A `Tuple` and a `Stream` raise a `type_error`. Send the stream `take:` first.
+- `asJson` decides the form. Your own `Collection` subclass inherits one that answers the elements. Override it where another form fits better (a sorted map would answer a `Dictionary`), or if the collection never ends.
 
-`JsonMapping` describes which fields of an object go on the wire, under which key, and through which optional converter block. `encode:` applies the mapping and answers a Dictionary. Unmapped fields are omitted.
+### Objects as JSON
 
-`JsonMappable` is a protocol: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided. `Json generate:` finds it through the ordinary `asJson` hook, so nested mapped objects convert recursively. A hand-written `asJson` in the class body wins (ADR 0127 §3a). A `Collection` subclass already inherits an `asJson`, so there it needs `uses: JsonMappable overriding: #(#asJson)`.
+An object that uses `JsonMappable` says which fields go into the JSON, and under which key. Other fields are left out:
 
 ```beamtalk
 Value subclass: Issue
@@ -638,49 +399,88 @@ Value subclass: Issue
       |> mapField: #title
 ```
 
-`mapField:to:using:` takes a converter block for custom encoding. Chain entries with `|>`, not a cascade — `JsonMapping` is a Value and a cascade drops every update but the last (ADR 0145). A duplicate key in `mapField:to:` raises at build time; a field missing from the object raises at encode time. Works on Actors as well as Values.
-
-Rules (BT-5191):
-
-- **Built once per class.** `asJson` encodes with `JsonMapping forClass: self class`: `class jsonMapping` runs once, is validated, and is cached until any class is loaded, reloaded or removed. It must answer the same mapping every time.
-- **nil.** A nil (converted) value is emitted as `null`. `|> omittingNil` answers a mapping that leaves such keys out.
-- **Inheritance.** A subclass inherits `asJson` and the parent's `class jsonMapping`. If it declares fields of its own, `asJson` raises a `user_error` naming them; override `class jsonMapping` (`super jsonMapping |> mapField: #extra`, or `super jsonMapping` to keep them off on purpose).
-- **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A `Value`'s `secretFields` are not redacted in JSON: leave the field out of `class jsonMapping` to keep it off the wire. A converter on a secret slot's entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
-- **Validation.** `encode:` validates the entries however they were built (`withEntries:` included): each needs a Symbol `#field`, a String or Symbol `#key` and a Block or nil `#using`, with no repeated key.
-- **Errors and cycles.** A converter's error is re-signalled as the same exception (class and kind kept) with a message naming the field and key. `encode:` is shallow; `Json generate:` encodes converter results and nested `asJson` objects, and raises a `type_error` on a cycle.
-
-## Ets — Shared In-Memory Tables
-
-`Ets` wraps OTP ets tables: either shared between actors without message-passing overhead, or private to one actor.
-
-| Constructor | Name | Who may read / write | Use for |
-|---|---|---|---|
-| `Ets new: #name type: t` | node-global | any process / any process | State shared between actors |
-| `Ets newOrExisting: #name type: t` | node-global | any process / any process | Shared state that may already exist |
-| `Ets private: t` | none | owner only / owner only | One actor's internal state, secrets |
-| `Ets protected: t` | none | any process / owner only | One writer, many concurrent readers |
-
-### Creating a Table
-
 ```beamtalk
-// Create a named public table
-cache := Ets new: #myCache type: #set
-
-// Table types
-Ets new: #t1 type: #set          // one entry per key (unordered)
-Ets new: #t2 type: #orderedSet   // one entry per key (sorted keys)
-Ets new: #t3 type: #bag          // multiple entries per key, values differ
-Ets new: #t4 type: #duplicateBag // multiple identical entries per key
-
-// Look up an existing named table from another actor
-cache := Ets named: #myCache
-
-// Unnamed tables, owned by the caller
-secrets := Ets private: #set      // only this process may use it
-board := Ets protected: #set      // others may read, only this process writes
+(Issue issueId: "7" title: "Bug" secret: "s") asJson
+// => #{"issue_id" => "7", "title" => "Bug"}
+Json generate: (Issue issueId: "7" title: "Bug" secret: "s")
+// => "\{""issue_id"":""7"",""title"":""Bug""}"
 ```
 
-A named table's name is global to the node, so a second instance of the same actor cannot create the same name again (`already_exists`). Unnamed tables avoid that: create one per actor in `initialize` and keep it in a field typed `:: Ets`. They have no name, so `Ets named:` cannot find them. Using one from a process its protection forbids, or calling `delete` from any process but the owner, raises `access_denied`, not a raw `badarg`. At the REPL, a named table (`new:type:`, `newOrExisting:type:`) belongs to the session, so it stays usable across inputs and is deleted when the session ends (see [Table Lifecycle](#table-lifecycle)); an unnamed table (`private:`, `protected:`) belongs to the short-lived process that evaluated the input and is deleted when that input finishes, so create it in the actor that uses it. Printing or inspecting an `Ets` never shows its entries.
+- It works for actors too, and nested objects are converted as well. `mapField:to:using:` takes a block that converts the value.
+- **Chain with `|>`, not with a cascade:** a `JsonMapping` is a value, and a cascade drops every entry but the last.
+- **Your own `asJson` in the class body wins.** A `Collection` subclass inherits an `asJson` already, so it needs `uses: JsonMappable overriding: #(#asJson)`.
+- **nil** is written as `null`, also when the converter answers it. `|> omittingNil` leaves such keys out.
+- **`class jsonMapping` runs once per class** and is kept until any class is loaded, reloaded or removed. It must answer the same mapping every time. `JsonMapping forClass: aClass` answers the kept one.
+- **A subclass** inherits the mapping. If it declares fields of its own, `asJson` raises a `user_error` that names them, until you override `class jsonMapping`: `super jsonMapping |> mapField: #extra`, or just `super jsonMapping` to leave them out on purpose.
+- **Secrets.** A mapped `secretState` field of an actor, also an inherited one, is written as `"[redacted]"`. But **any** converter on it, even `[:v | v asString]`, gets the real value and puts it into the JSON. The `secretFields` of a `Value` are **not** redacted: leave them out of the mapping. If the runtime can't tell which fields are secret, `encode:` raises a `runtime_error`.
+- **`encode:`** applies a mapping to one object and answers a `Dictionary`. It doesn't convert nested objects; `Json generate:` does, and raises a `type_error` for a cycle.
+- **Errors.** A key that is used twice raises when the mapping is built, and a field that the object doesn't have when it is encoded. An error in a converter keeps its class and kind, and its message names the field and the key.
+- `encode:` checks the entries, also those of `withEntries:`: each needs a Symbol `#field`, a String or Symbol `#key`, and a block or `nil` as `#using`, and no key twice.
+
+## Ets Tables
+
+`Ets` wraps Erlang's ets tables. Processes share a table without sending messages, or an actor keeps one for itself.
+
+| Constructor | Name | Reads | Writes | For |
+|---|---|---|---|---|
+| `Ets new: #name type: t` | node-wide | any process | any process | state that actors share |
+| `Ets newOrExisting: #name type: t` | node-wide | any process | any process | the same, if the table may exist already |
+| `Ets private: t` | none | owner | owner | one actor's own state, secrets |
+| `Ets protected: t` | none | any process | owner | one writer, many readers |
+
+| Type | Holds |
+|---|---|
+| `#set` | one entry per key, no order |
+| `#orderedSet` | one entry per key, sorted by key |
+| `#bag` | several entries per key, all different |
+| `#duplicateBag` | several entries per key, also equal ones |
+
+```beamtalk
+cache := Ets new: #myCache type: #set
+cache := Ets named: #myCache       // in another actor
+
+cache at: "key" put: 42            // => _
+cache at: "key"                    // => 42
+cache at: "missing"                // => nil
+cache at: "missing" ifAbsent: [0]  // => 0
+cache at: "key" ifPresent: [:v | v + 1]  // => 43  // nil if absent
+cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420  // one lookup; a stored nil is present
+cache includesKey: "key"           // => true
+cache includes: 42                 // => true  // goes through all values
+```
+
+**Atomic changes** work for `#set` and `#orderedSet`; the bag types raise `unsupported_table_type`:
+
+```beamtalk
+cache at: "hits" increment: 1      // => 1  // a missing key counts from 0
+cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // => 43  // v is nil if the key is missing
+```
+
+The block of `at:update:` may run more than once when others write too, so it must have no side effects.
+
+**The rest:**
+
+```beamtalk
+cache size                         // => 2
+cache isEmpty                      // => false
+cache isNotEmpty                   // => true
+cache keys size                    // => 2  // a List; no order for a #set
+cache removeKey: "hits" ifAbsent: [nil]  // => 1  // removes and answers the value in one step
+cache removeKey: "none"            // => _  // nothing happens if the key is absent
+(cache collect: [:v | v * 2]) first  // => 86
+cache values                       // => #(43)
+cache asDictionary                 // => #{"key" => 43}
+cache keysAndValuesDo: [:k :v | Transcript showCr: "{k}: {v}"]  // => _  // or doWithKey:
+cache removeAll                    // => _  // keeps the table
+cache delete                       // => _  // the table is gone
+```
+
+- `do:`, `select:`, `collect:` and the other messages of `Enumerable(V)` work on the values as they were when the message was sent.
+- Printing or inspecting a table never shows its entries.
+
+### Who Owns a Table
+
+The process that creates a table owns it. When the owner ends, the table is deleted. For an actor's own table, use a field typed `:: Ets`:
 
 ```beamtalk
 Actor subclass: SessionStore
@@ -694,164 +494,30 @@ Actor subclass: SessionStore
   claim: id => self.table removeKey: id ifAbsent: [nil]
 ```
 
-### Reading and Writing
+- **A name exists once per node.** A second actor of the same class that creates `#myCache` again gets `already_exists`. Unnamed tables avoid that; `Ets named:` can't find them.
+- **`access_denied`** is raised if another process uses a `private:` table, or writes to or deletes a `protected:` one.
+- **`delete`** frees the memory before the owner ends. Leave it to the owner, and send the owner a message from elsewhere: nothing stops another process from deleting a named table. `delete` of a table that is gone raises `stale_table`.
+- **At the REPL and in MCP `evaluate`,** each input runs in a short-lived process. A named table belongs to the session: it stays for the next inputs, and is deleted when the session ends. A `private:` or `protected:` table is deleted when the input that created it has finished, so create it in the actor that uses it.
+
+## Atomic Counters
+
+An `AtomicCounter` is an integer with a name that many processes can count up and down without messages:
 
 ```beamtalk
-cache at: "key" put: 42         // => _  // insert or update
-cache at: "key"                 // => 42
-cache at: "missing"             // => nil  // not an error
-cache at: "missing" ifAbsent: [0]  // => 0  // evaluate block when absent
-cache at: "key" ifPresent: [:v | v + 1]  // => 43  // evaluate block if present; nil if absent
-cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420  // one lookup; a stored nil is present
-cache includesKey: "key"        // => true
-cache includesKey: "other"      // => false
-cache includes: 42              // => true  // scan values
+c := AtomicCounter new: #requests     // starts at 0
+c := AtomicCounter named: #requests   // in another actor
+c increment                    // => 1
+c incrementBy: 7               // => 8
+c decrement                    // => 7
+c compareAndSet: 7 to: 10      // => true  // sets 10 only if the value is 7
+c decrementBy: 3               // => 7
+c value                        // => 7
+c reset                        // => nil  // sets 0
+c delete                       // => nil
+c value                        // => ERROR: stale_counter
 ```
 
-### Iteration and Snapshots
-
-`Ets` conforms to `Enumerable(V)`, so collection messages work over a point-in-time snapshot of values:
-
-```beamtalk
-cache do: [:v | Transcript show: v printString]  // => _
-(cache select: [:v | v > 10]) size  // => 1
-(cache collect: [:v | v * 2]) first  // => 84
-
-// Key/value iteration (doWithKey: is an alias of keysAndValuesDo:)
-cache keysAndValuesDo: [:k :v | Transcript show: k printString ++ " => " ++ v printString]  // => _
-cache doWithKey: [:k :v | Transcript show: k]  // => _
-
-// Snapshot to Dictionary
-d := cache asDictionary          // => #{"key" => 42}
-
-// Snapshot values to List
-vs := cache values               // => _
-vs first                         // => 42
-```
-
-### Atomic Operations
-
-For `#set` and `#orderedSet` tables only (raises `unsupported_table_type` on bag tables):
-
-```beamtalk
-cache at: "hits" increment: 1   // => _  // atomic add via ets:update_counter; missing key starts at 0
-cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // => _  // atomic read-modify-write (CAS loop)
-```
-
-`at:update:` runs an optimistic compare-and-swap loop: the block receives the current value (`nil` if missing) and must be side-effect-free, since it may run more than once under contention.
-
-### Other Operations
-
-```beamtalk
-cache size                      // => 2  // number of entries
-cache isEmpty                   // => false
-cache isNotEmpty                // => true
-cache keys size                 // => 2  // List of all keys (order unspecified for #set)
-cache removeKey: "key"          // => _  // delete entry; no-op if key is absent
-cache removeKey: "key" ifAbsent: [nil]  // => nil  // atomically remove and answer the value (ets:take)
-cache removeAll                 // => _  // remove all entries, keep the table
-cache delete                    // => _  // destroy the table; frees all memory
-```
-
-### Cross-Actor Sharing
-
-Tables made with `new:type:` are process-owned but publicly readable and writable. Create a named table in one actor, then retrieve it from another:
-
-```beamtalk
-// Actor A — create the table
-cache := Ets new: #requestCache type: #set
-cache at: "token" put: "abc123"
-
-// Actor B — retrieve by name
-cache := Ets named: #requestCache
-cache at: "token"               // => "abc123"
-```
-
-### Table Lifecycle
-
-The owning process (the one that called `Ets new:type:`, `private:` or `protected:`) holds the table. When that process terminates, the table is automatically deleted by the OTP runtime. Only the owning actor should call `delete` on the table — other actors should request deletion by messaging the owner. A named table is public, so ETS does not stop another process deleting it; a `private:`/`protected:` table raises `access_denied` on a `delete` from any process but the owner. A `delete` of a table that is already gone raises `stale_table`, for named and unnamed tables alike. Call `delete` explicitly in the owner to release memory before the process exits.
-
-At the REPL and through MCP `evaluate`, every input runs in a short-lived worker process, so it would be the owner of a table it creates. A named table is instead inherited by the session when the worker exits (an ETS `heir`, BT-6225): `t := Ets new: #cache type: #set` in one input and `t at: "a" put: 1` in the next work, and the table is deleted when the session ends. A `private:`/`protected:` table is not handed on: its protection ties it to the evaluating process.
-
-## Queue — O(1) Amortised FIFO Queue
-
-`Queue` wraps Erlang's `:queue` module, providing O(1) amortised enqueue and dequeue. It is a value type: each mutation returns a new `Queue` rather than modifying the receiver. Use `Queue` instead of `List` when O(1) amortised head/tail access matters.
-
-### Creating a Queue
-
-```beamtalk
-q := Queue new        // empty queue
-```
-
-### Enqueueing and Dequeueing
-
-```beamtalk
-q2 := q enqueue: 1
-q3 := q2 enqueue: 2
-result := q3 dequeue         // => {1, _}
-value := result at: 1       // => 1
-rest := result at: 2        // => _  // the queue holding [2]
-```
-
-`dequeue` returns a `Tuple` of `{value, newQueue}`. Raises `empty_queue` if the queue is empty.
-
-### Iterating a Queue
-
-`Queue` is a `Collection`, so it answers `do:`, `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:` and `includes:`, iterating front first. `collect:`, `select:` and `reject:` answer a new `Queue` in the same order. `Queue withAll:` builds a queue from a list (or any `Collection`), and `asList` answers the elements front first (BT-6407).
-
-```beamtalk
-q := Queue withAll: #(1, 2, 3, 4)
-(q collect: [:x | x * 10]) asList           // => #(10, 20, 30, 40)
-(q select: [:x | x isEven]) asList          // => #(2, 4)
-q inject: 0 into: [:acc :x | acc + x]       // => 10
-```
-
-### Other Operations
-
-<!-- btskip: does not run as written: empty_queue error in 'peek' on Queue -->
-```beamtalk
-q peek                        // => front element without removing (raises empty_queue if empty)
-q isEmpty                     // => true  // or false
-q size                        // => number of elements (O(n))
-```
-
-## AtomicCounter — Lock-Free Shared Counter
-
-`AtomicCounter` provides a named integer counter backed by Erlang's `atomics`. Increments and decrements are atomic and safe for concurrent access from multiple actors without message-passing overhead.
-
-### Creating a Counter
-
-```beamtalk
-c := AtomicCounter new: #requests     // create named counter starting at 0
-c := AtomicCounter named: #requests   // look up existing counter from another actor
-```
-
-### Atomic Operations
-
-```beamtalk
-c increment                    // atomically add 1, return new value
-c incrementBy: 5               // atomically add N, return new value
-c decrement                    // atomically subtract 1, return new value
-c decrementBy: 3               // atomically subtract N, return new value
-c compareAndSet: 7 to: 8       // atomically set 8 if the value is 7, return whether it was
-c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
-c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
-c delete                       // delete the counter, return nil
-```
-
-### Cross-Actor Sharing
-
-```beamtalk
-// Actor A — create
-c := AtomicCounter new: #hits
-
-// Actor B — look up by name and increment
-c := AtomicCounter named: #hits
-c increment
-```
-
-### Counter Lifecycle
-
-A counter belongs to the runtime, not to the process that created it: it lives until `delete` or until the node stops. After `delete` the counter is stale, and any operation on it raises `stale_counter`, until `new:` creates a counter with the same name again. The stale counter can then use the new one, but not delete it: `delete` only deletes the counter it was sent to.
-
-The value is a signed 64-bit integer. An operation that would leave that range raises `argument_error` and leaves the counter unchanged.
+- `value` may be out of date at once when others count. `reset` isn't atomic with increments and decrements that run at the same time.
+- **A counter lives until `delete`** or until the node stops, also when the process that created it ends.
+- After `delete`, every operation raises `stale_counter`, until `new:` creates a counter with the same name. The old object can then use the new counter, but not delete it.
+- The value is a signed 64-bit integer. An operation that would leave that range raises `argument_error` and changes nothing.

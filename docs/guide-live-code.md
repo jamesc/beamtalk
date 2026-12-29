@@ -831,7 +831,7 @@ class's current `T`:
    to the running dictionary; otherwise that step is a no-op.
 2. **Reconcile** against the declared field list (the flattened one,
    inherited fields included). A declared field present in the dictionary is
-   kept, whether or not it is `late` (see [`late` Slots](guide-types.md#late-slots-adr-0124));
+   kept, whether or not it is `late` (see [`late` Slots](guide-types.md#late-slots));
    absent gets its declared default; absent with no default is `nil` on an
    untyped class and a **failure** on a `typed` one (a migration may not
    leave a typed slot unset, same rule ADR 0078 enforces after
@@ -877,7 +877,7 @@ The reload reports an `instances_suspended` finding with `error` severity (the s
 
 The suspended instance's state is intact and inspectable — but not through
 an ordinary message send: `anActor inspect` (see
-[Navigable Inspector](guide-generics-protocols-traits.md#navigable-inspector-adr-0095)) is itself a send, so
+[Navigable Inspector](guide-generics-protocols-traits.md#inspector)) is itself a send, so
 it lands in the actor's mailbox like any other and cannot be answered while
 suspended. `sys:get_state`/`sys:get_status` are OTP **debug** messages, not
 `gen_server` calls — they bypass the mailbox entirely, which is what makes a
