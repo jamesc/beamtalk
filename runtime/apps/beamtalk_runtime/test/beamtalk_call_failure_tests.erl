@@ -9,6 +9,25 @@
 
 -export([kill_self/0]).
 
+%% BT-7379: gone before the call or stopped cleanly during it, but not crashed.
+callee_ended_test() ->
+    Call = {gen_server, call, [self(), request]},
+    [
+        ?assertEqual(Expected, beamtalk_call_failure:callee_ended(Reason), Reason)
+     || {Expected, Reason} <- [
+            {true, noproc},
+            {true, {noproc, Call}},
+            {true, {normal, Call}},
+            {true, {shutdown, Call}},
+            {true, {{shutdown, done}, Call}},
+            {false, {killed, Call}},
+            {false, {{badmatch, 1}, Call}},
+            {false, {timeout, Call}},
+            {false, {{nodedown, 'n@h'}, Call}},
+            {false, {noconnection, Call}}
+        ]
+    ].
+
 classify_test() ->
     MFA = {gen_server, call, [self(), x, 5000]},
     lists:foreach(

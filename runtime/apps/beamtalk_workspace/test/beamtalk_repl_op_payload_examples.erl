@@ -331,6 +331,30 @@ examples() ->
                     #{<<"class">> => <<"CounterTest">>, <<"selectors">> => [<<"testIncrement">>]}
                 ]
             }}},
+        {<<"project-tests">>, <<"project-tests">>,
+            {value, #{
+                <<"state">> => <<"ready">>,
+                <<"broken">> => [],
+                <<"classes">> => [
+                    #{
+                        <<"name">> => <<"CounterTest">>,
+                        <<"superclass">> => <<"TestCase">>,
+                        <<"comment">> => <<"Checks the counter.">>,
+                        <<"abstract">> => false,
+                        <<"source_file">> => <<"/proj/test/counter_test.bt">>,
+                        <<"source_origin">> => <<"project">>,
+                        <<"line">> => 4,
+                        <<"tests">> => [<<"testIncrement">>],
+                        <<"methods">> => [
+                            #{
+                                <<"selector">> => <<"testIncrement">>,
+                                <<"class_side">> => false,
+                                <<"line">> => 6
+                            }
+                        ]
+                    }
+                ]
+            }}},
         {<<"load-tests">>, <<"load-tests">>,
             {value, #{
                 <<"classes">> => [<<"CounterTest">>],
@@ -457,7 +481,12 @@ examples() ->
                 <<"node">> => <<"beamtalk_workspace_ab12@localhost">>,
                 <<"workspace_id">> => <<"ws-ab12">>,
                 <<"settings">> => #{<<"autoflush">> => false},
-                <<"project">> => #{<<"name">> => <<"bank">>, <<"dependencies">> => [<<"http">>]},
+                <<"project">> => #{
+                    <<"name">> => <<"bank">>,
+                    <<"dependencies">> => [<<"http">>],
+                    <<"supervisor">> => <<"BankSupervisor">>,
+                    <<"texts">> => [<<"README.md">>]
+                },
                 <<"application">> => #{
                     <<"state">> => <<"failed">>,
                     <<"name">> => <<"bank">>,
@@ -466,6 +495,12 @@ examples() ->
                     <<"unset">> => [<<"BANK_DB">>],
                     <<"missing">> => [<<"BANK_DB">>]
                 }
+            }}},
+        {<<"project-text">>, <<"project-text">>,
+            {value, #{
+                <<"name">> => <<"README.md">>,
+                <<"text">> => <<"# Bank\n">>,
+                <<"truncated">> => false
             }}},
         {<<"start-application">>, <<"start-application">>,
             {value, #{

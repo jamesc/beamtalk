@@ -2453,14 +2453,41 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  The workspace's project: its name, and the packages it depends on itself, without
-  those that came with them. `nil` without one, or when the workspace does not say.
+  The workspace's project: its name, the packages it depends on itself, without those
+  that came with them, the class that starts its application, and which of `README.md`
+  and `AGENTS.md` it has. `nil` without one, or when the workspace does not say.
   """
-  @spec project() :: %{name: String.t(), dependencies: [String.t()] | nil} | nil
+  @spec project() ::
+          %{
+            name: String.t(),
+            dependencies: [String.t()] | nil,
+            supervisor: String.t() | nil,
+            texts: [String.t()]
+          }
+          | nil
   def project do
     case info() do
       {:ok, %{project: project}} -> project
       _other -> nil
+    end
+  end
+
+  @doc """
+  The project's `README.md` or `AGENTS.md`, through the `project-text` operation, which
+  reads no other file and cuts a long one.
+  """
+  @spec project_text(String.t()) ::
+          {:ok, %{text: String.t(), truncated: boolean()}} | {:error, term()}
+  def project_text(name) do
+    case dispatch_browse("project-text", %{"name" => name}) do
+      {:value, %{"text" => text} = reply} when is_binary(text) ->
+        {:ok, %{text: text, truncated: reply["truncated"] == true}}
+
+      {:error, _} = error ->
+        error
+
+      other ->
+        {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -2579,7 +2606,8 @@ defmodule BtAttach.Workspace do
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
   settings: %{autoflush: boolean}, project: %{name: binary,
-  dependencies: [binary] | nil} | nil, application: map | nil}}` (`application/0`)
+  dependencies: [binary] | nil, supervisor: binary | nil, texts: [binary]} | nil,
+  application: map | nil}}` (`application/0`)
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2637,7 +2665,14 @@ defmodule BtAttach.Workspace do
   # `dependencies` is nil when the workspace is too old to say which ones it has.
   defp normalize_project(%{"name" => name} = project) when is_binary(name) do
     dependencies = project["dependencies"]
-    %{name: name, dependencies: if(is_list(dependencies), do: dependencies)}
+    supervisor = project["supervisor"]
+
+    %{
+      name: name,
+      dependencies: if(is_list(dependencies), do: dependencies),
+      supervisor: if(is_binary(supervisor), do: supervisor),
+      texts: List.wrap(project["texts"])
+    }
   end
 
   # No project, or a workspace too old to say.

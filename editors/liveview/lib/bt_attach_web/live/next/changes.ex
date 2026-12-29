@@ -619,7 +619,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       case Facade.dispatch(:git_status, %{}, RequestContext.build(socket)) do
         {:ok, %{files: files} = status} ->
           rows =
-            for %{path: path, index: index, worktree: worktree} <- files, index != :ignored do
+            for %{path: path, index: index, worktree: worktree} <- in_git(files) do
               staged = index not in [:unmodified, :untracked, nil]
 
               %{
@@ -643,6 +643,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
     socket |> assign(:git, git) |> Files.again()
   end
+
+  @doc "The files of a status that could be committed."
+  def in_git(files), do: Enum.reject(files, &(&1.index == :ignored))
 
   @doc "Put `path` into the next commit, or take it out."
   def toggle_file(%{assigns: %{git: %{files: files}}} = socket, path) do
