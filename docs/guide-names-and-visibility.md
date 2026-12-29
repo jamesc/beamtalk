@@ -18,7 +18,7 @@ All classes of a package see each other, and so do those of its dependencies. A 
 - In a workspace, a class that is loaded under an existing name **replaces** the old one, and its actors run the new code from their next message. If the old one came from another package or from a loose file, `workspace.log` has a warning, and the next `:sync` shows it: `Class 'Counter' redefined (was bt@counter, now bt@other_pkg@counter)`.
 - So choose names that others won't: `MyAppLogger`, not `Logger`.
 
-How to load and reload classes is in [Loading Code into the Workspace](guide-live-code.md#loading-code-into-the-workspace).
+How to load and reload classes is in [Loading Code into the Workspace](guide-live-code.md#loading-code).
 
 ### Protected Names
 

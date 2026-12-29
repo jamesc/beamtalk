@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-3803: a parenthesized field assignment in value position of a send is a
-// legal expression (docs/beamtalk-language-features.md, "Parenthesized
-// assignment") that answers the assigned value AND commits the state change for
+// legal expression (docs/guide-classes-and-values.md, "Fields")
+// that answers the assigned value AND commits the state change for
 // everything after it. Each test runs one shape of
 // fixtures/bt3803field_assign_actor.bt on a fresh actor.
 

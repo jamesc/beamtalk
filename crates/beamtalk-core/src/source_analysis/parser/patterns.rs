@@ -1325,7 +1325,7 @@ impl Parser {
             // guard-clause idiom (`x :: True` also works, BT-5294), which is supported
             // (`Result ok: v when: [v =:= true]`) — spelled with the
             // explicit `=:=` (strict equality, per
-            // `docs/beamtalk-language-features.md`'s Equality section)
+            // `docs/guide-messages.md`'s Equality section)
             // rather than a bare `v`/`v not`, since a bare guard variable
             // reads as a truthiness check to anyone unfamiliar with Erlang's
             // guard semantics (a bare guard variable *does* require the

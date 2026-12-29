@@ -17,7 +17,7 @@
 // both are recognised identically by the narrowing detector
 // (`singleton_eq.rs`: `"=" | "=:=" => negated=false`), but `=:=` is the form
 // actually used throughout the stdlib test suite — see
-// `docs/beamtalk-language-features.md` ("Equality" — `=` is a legacy alias,
+// `docs/guide-messages.md` ("Equality" — `=` is a legacy alias,
 // `=:=` is preferred).
 //
 // `just test-bunit` compiles with --warnings-as-errors and Type-category

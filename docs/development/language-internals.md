@@ -218,6 +218,86 @@ Guide page: [guide-supervision.md](../guide-supervision.md).
 - `DynamicSupervisor` has no `which:`: `simple_one_for_one` children are known by pid only, and `supervisor:which_children/1` copies the whole list. `startChild:name:` with `named:` is a `whereis/1` lookup. `simple_one_for_one` also has one child spec for all children, so there is no `childShutdown` per child.
 - `ProcessNavigation` is a thin wrapper over `supervisor:which_children`. `SupervisionNode>>status` is a `sys:get_status` with a timeout. `beamtalk_process_navigation:from(Root, Limit)` shows all children of a truncated pool; Beamtalk has no message for it.
 
+## Calling Erlang
+
+Guide page: [guide-erlang.md](../guide-erlang.md).
+
+### Turning Off the Result Conversion
+
+Only for modules of the Beamtalk runtime and standard library: the names `beamtalk_*` are reserved, and a package with such a native module doesn't build.
+
+A module whose functions return user data (`Ets` hands back what was stored, so `#ok` must stay `#ok`) exports `beamtalk_ffi_raw_results/0` with the spec `-> true`. `beamtalk_erlang_proxy` then passes its results through, and the compiler calls it without the proxy. Opt out only if no function signals success or failure with `ok`, `{ok, _}` or `{error, _}`. The inferred types don't change: a spec of `-> ok` or `ok | {error, _}` still gives `Result`, so don't use one there.
+
+### The Type of an FFI Result
+
+The rule is in `beamtalk_spec_reader:format_result_type/2`. The proxy always wraps the reason, so the error side is `Exception`, whatever the spec says; a `#beamtalk_error{}` reason wraps to an `Error` subclass and gives `Error`. A union of atoms that are only `ok` and `error`, or one of them alone, is a `Result`; a union with other atoms is a singleton union, though the coercion at run time doesn't know the spec ([ADR 0076](../ADR/0076-ok-error-tuple-to-result-at-ffi-boundary.md), ADR 0121).
+
+### Class-Side signal
+
+`Error signal: m`, `signal:reason:` and `signalKind:class:selector:hint:` to a class literal raise through the primitive, without a class send, while the send still resolves to `Exception`'s compiled method. A `class signal:` override, in the class, in an ancestor or added by a hot reload, takes the ordinary send, also from call sites compiled before it, and runs with the receiving class as `self`. `e stackTrace` builds its `StackFrame` objects on each read, so class names are resolved then.
+
+### Where the Types Live
+
+`beamtalk_result:t/0,2` in `runtime/apps/beamtalk_stdlib/src/beamtalk_result.erl`, `beamtalk_error:t/0` and `error/0` in `runtime/apps/beamtalk_runtime/src/beamtalk_error.erl`.
+
+## Changing Running Code
+
+Guide page: [guide-live-code.md](../guide-live-code.md).
+
+### Direct Calls to a Class Module
+
+A send whose receiver has a static type naming a `Value` or `Object` class (sealed or open), or `self` in such a class, compiles to a guarded direct call: when the receiver's class tag is exactly that class, the call goes to its compiled module, otherwise (a subclass instance, a wrong annotation) to the dynamic send. `Integer`, `List`, `Dictionary`, `Float`, `Symbol`, `True`, `False`, `UndefinedObject`, `Block`, `Tuple`, `Reference` and `Port` receivers use the representation test that the dynamic send routes on (`is_integer`, `is_list`, a map with no class tag). `String` and `Pid` do so except for the selectors that the dynamic send answers outside their module, such as the byte selectors that `String` shares with `Binary` (`byteAt:`, `asHex`). The list is `special_selectors` of the `String` row in `tagged_map_routing_conformance.json`; the runtime conformance tests check it against `beamtalk_primitive`. A method added to `String` never moves another selector.
+
+`Binary`, `Boolean`, `Bitstring`, `Character`, abstract classes, `Object`, `Value`, actors, supervisors and exceptions always send dynamically. The result is what a dynamic send answers (ADR 0025 amendment). Patches, `removeSelector:` and a reload into the same module act inside the module, so direct calls see them. A built-in class can be neither removed nor redefined into another module.
+
+### Class Methods Made from Funs
+
+`removeSelector:` on the class side checks the runtime class-method fun first (`ClassBuilder classMethods:`), then the compiled class method, the order in which dispatch resolves them. A static send compiled while the fun was installed takes the change on its next call. `X class includesSelector:` answers `true` while the fun is installed. Erlang code can't install a bare fun as a class method; send `compile:source:` through the executor instead.
+
+### Dispatch After a Removal
+
+Dispatch walks the class chain live, with no flattened method table (ADR 0032), so removing an override exposes the inherited method at once.
+
+### Flush
+
+A flush splices each text into its byte span, without printing the AST, writes `<file>.tmp` and renames it. The module that an edit installed isn't rolled back when autoflush fails, because live actors may hold closures of it. An entry records text, prior text, byte span and epoch. Each start of a workspace has a new epoch.
+
+### Re-Check of Dependents
+
+Candidates come from `beamtalk_xref` (ADR 0087), keyed by selector and the inferred receiver type (ADR 0115). A sender whose receiver type can't reach the changed class or side is dropped before the check. Kept as candidates: untyped (`dynamic`) sends, sends indexed by a live patch (always recorded as `dynamic`), rows compiled without a type, and types that resolve to no loaded class or protocol. The number per reload is capped. One level, not transitive; proxy-routed calls (ADR 0104 §4) are invisible. Severity follows ADR 0100: a removed selector on a closed receiver is a hint.
+
+### Shape Version of an Actor
+
+The state map of a live actor has the internal key `'__shape_version__'`, written by `init/1` (absent means 1) and updated after a migration. No reflection shows it. `native:` classes have no generated `init/1` and `code_change/3` to carry it. The versioned envelope `pack/1` / `unpack/1` is runtime only (ADR 0123). A reconcile looks at `late` fields before the default and typed rules (ADR 0124 §8). `sys:get_state` and `sys:get_status` are handled by a suspended process, ordinary gen_server calls are not.
+
+## Workspace and Reflection
+
+Guide page: [guide-workspace-and-reflection.md](../guide-workspace-and-reflection.md).
+
+### Text and Bytes
+
+Every launcher boots the node with `-kernel standard_io_encoding unicode` and `+fnu`, so text, arguments and file names are UTF-8 under any locale. `Console writeBytes:` switches the device to latin1 for one write and then restores the encoding, in a helper process under a node-local lock: a caller that is killed can't leave stdout in latin1, and concurrent calls take turns. The REPL's capture device refuses the switch and encodes as UTF-8. The shared `user` device doesn't give the raw bytes of stdin, so invalid UTF-8 can't be detected there. The CLI doesn't change the code page of a Windows console (no `SetConsoleOutputCP`, no `chcp`).
+
+### Transcript from Another Node
+
+A process started from another node prints through the Logger here, and its lines also go to its group leader on that node, without waiting. If `sys.config` gives `beamtalk_transcript_log` another handler module, that copy goes through OTP's `logger_proxy`, whose queue drops events when very many wait.
+
+### Removing and Renaming
+
+`removeFromSystem` purges the BEAM module and the derived registries: xref, protocol conformance, compiler cache, workspace source. `renameTo:` takes reference positions from the compiler's syntax tree, not from text; `referencesTo:` covers methods, the compiler covers class declarations. The reference index has no entries for live patches. The new name is checked again once the rename holds its locks. Both runtime renames and the language server's rename run the cases in `runtime/apps/beamtalk_runtime/test/fixtures/rename_references_conformance.json`.
+
+A rename entry in the ChangeLog has `sites` (rewritten and flushed) and, for a method, `candidate_sites` (possible senders, never rewritten). `ChangeEntry` has no accessor for them. `revert:` restores each recorded site and doesn't search again. A class removal is flushed by a rename in the same file system and an unlink, so a crash leaves a file that can be recovered.
+
+The LSP gets `CreateFile` and `DeleteFile` operations whether or not the file is open, a `TextDocumentEdit` per site for a method rename, `TextEdit`s through `changes` for the references of a class rename, and `beamtalk-lsp/documentMoved` instead of `RenameFile`, which VS Code ignores when the old path is gone.
+
+### Root Package
+
+Every launcher records the root package as the `beamtalk_runtime` app-env key `root_package`, from `beamtalk.toml` (`beamtalk release` writes it into `sys.config`), and loads the package's `.app`. `Package classes` reads that `.app`; a sync refreshes the list in memory from the class registry, and only `beamtalk build` rewrites the file. `Program exit:` is `init:stop(N)`.
+
+### Bindings
+
+An evaluation works on a snapshot of the session state, so session writes are applied at its end. Workspace bindings are in a shared ETS table and are written at once.
+
 ## Watching a Running System
 
 Guide page: [guide-observability.md](../guide-observability.md).
@@ -261,3 +341,75 @@ Guide page: [guide-names-and-visibility.md](../guide-names-and-visibility.md).
 `__beamtalk_meta/0` records the visibility (`public` or `internal`) as an atom, and the internal fields under `internal_fields`. The LSP and REPL completion use it to leave internal items out of the suggestions for other packages. It also has `beamtalk_version` and `otp_release` (binaries) if a known toolchain compiled the module (ADR 0098); attaching to a workspace and the tools use them to find stale modules without reading the build stamp on disk.
 
 Visibility has no cost at run time (ADR 0071).
+
+## Tests and Warnings
+
+Guide page: [guide-tests-and-warnings.md](../guide-tests-and-warnings.md).
+
+### Where @expect Is Evaluated
+
+One function, `apply_expect_directives`, applies the directives at the end of both diagnostic pipelines: `collect_diagnostics` (`beamtalk lint`: parsing, lint passes, semantic analysis) and `compute_project_diagnostics` (`build`, `test`, the LSP: semantic analysis and all later passes). Both use the same analysis entry points, so a diagnostic that both can produce is treated alike by both.
+
+A directive is stale if this run produced no diagnostic of a matching category whose span lies in the annotated expression or declaration, and the run checked every listed category. Lint-only categories (`lint`, `actor_state_abroad`, and `dead_assignment` if the annotated code contains a block) are therefore left alone outside `beamtalk lint`. The other source of `dead_assignment`, an assignment as a `match:` arm, is checked by every command. A directive in a protocol's provided method is never stale, because its diagnostics depend on which classes use the protocol.
+
+Lint and build fill the FFI type registry with the same extractor (`extract_type_specs`, from the `.beam` files of OTP and the dependencies). The cache in `_build/type_cache/` is only a fast path, so the order of build and lint doesn't matter.
+
+`@expect lint` exists for fixtures that pin a codegen shape on purpose, such as a trailing `^`.
+
+Errors that no category removes, although they carry one: class-side `self.x` (`type`), a sealed-class violation (`inheritance`), `Actor new` (`actor_new`), and a misplaced `Foo >> sel` definition (class not in the same file, on a protocol, or on the instance side of a same-file `native:` actor).
+
+### The setUp Check
+
+The check accepts as last statement: a bare `self`, a field assignment, a `with<Field>:` send or a chain of them (nested or as a pipeline), a local bound once to such a send, and a cascade on `self` whose only `with<Field>:` message is its last. For a cascade with several `with<Field>:` messages, `cascade-drops-update` reports each dropped message and the `setUp` check stays silent, also when `setUp` ends in a local bound to the cascade. If `cascade-drops-update` can't prove every dropped message (for example a hand-written `with*:` without `-> Self`), the `setUp` warning is given.
+
+### Pragmas
+
+| Pragma | Meaning |
+|---|---|
+| `@primitive` | dispatch by selector; the selector is that of the method. Preferred |
+| `@primitive "selector"` | the same with another runtime name: `class signal -> Never => @primitive "classSignal"` |
+| `@intrinsic name` | the compiler generates the code inline |
+
+All give the same AST node. They are allowed in the standard library only (or with `--allow-primitives`).
+
+```beamtalk
+// stdlib/src/integer.bt
++ other => @primitive
+// stdlib/src/block.bt
+value => @intrinsic blockValue
+// stdlib/src/value.bt
+class sealed new -> Self => @intrinsic basicNew
+```
+
+The intrinsics in use: `blockValue`, `blockValue1` to `blockValue3`, `blockValueWithArguments`, `whileTrue`, `whileFalse`, `unaryWhileTrue`, `unaryWhileFalse`, `repeat`, `onDo`, `ensure`, `basicNew`, `basicNewWith`, `hash`, `respondsTo`, `fieldNames`, `fieldAt`, `fieldAtPut`, `hasField`, `clearField`, `dynamicSend`, `dynamicSendWithArgs`, `error`, `erlangModuleLookup`, `erlangApply`, `classBuilderRegister`, `loggerInfo`, `loggerWarn`, `loggerError`, `loggerDebug` and their `...Meta` forms. `timesRepeat:`, `to:do:` and `to:by:do:` are ordinary methods.
+
+Which mechanism: guarded dispatch, `@primitive`; the dispatch act itself (`==`, `class`, `perform:`), `@intrinsic`; plain pass-through to one Erlang module, `native:` with `self delegate`.
+
+#### no_user_code
+
+`size -> Integer => @primitive no_user_code` promises that the primitive never runs user code, whatever the argument. The compiler then leaves out the state-threading bracket around the call in an actor method (ADR 0137 § 4). `beamtalk build-stdlib` checks it: the class must be `sealed`, the pragma a bare `@primitive` (no `@intrinsic`, no quoted selector), and every parameter a primitive type or a sealed value type. See `docs/development/actor-state-cell.md`.
+
+#### @unchecked(param)
+
+Typed parameters of stdlib methods get a generated type check at method entry and at the call sites that bypass the callee (ADR 0160 § 9). `@unchecked(param)` takes one parameter out of it; the compile-time checker and block inference still use the declared type. It is part of the method head, after the return type and before `=>`, for a primitive and a Beamtalk body alike:
+
+```beamtalk
+/// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types
++ other :: Number -> Number @unchecked(other) => @primitive
+
+/// unchecked(aBlock): evaluated only when the receiver is true; `false and: 42` stays accepted
+and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
+  self ifTrue: aBlock ifFalse: [false]
+```
+
+Repeat the marker for several parameters. An unknown or repeated name, or a malformed marker, is a compile error. On a user class it compiles and has no effect. `just lint-unchecked-params` demands a line `/// unchecked(param): <reason>` in the doc comment directly above the method.
+
+#### Actor spawn and new
+
+`Actor>>spawn` and `spawnWith:` are no intrinsics: `actor.bt` has real bodies (`(Erlang beamtalk_actor_ffi) doSpawn: self`), used by dynamic dispatch. Static call sites compile to the class module's `spawn/0,1` (`beamtalk_actor_start:spawn_instance/4`) and `class_self_spawn`.
+
+`Actor>>new` and `new:` have bodies that send `Exception signalKind:class:selector:hint:`. Both are found by the ordinary class-side look-up (ADR 0170). `new` then runs the generated `new/0` of the actor's module, which calls `beamtalk_actor_start:refuse_new/1` and raises the same error; `new:` runs the declared body. The type checker proves that these bodies diverge.
+
+#### Loops, on:do: and ensure: through perform:
+
+`whileTrue:`, `whileFalse:`, `repeat`, `on:do:` and `ensure:` are compiled at the call site when written literally. Through `perform:` and other dynamic sends they run a generic implementation: a runtime loop, or a runtime `try`/`catch`. Blocks that write an actor's field work there too. `respondsTo:` answers `true` for all five. `stateful_block_dispatch` is still raised by some collection messages (`beamtalk_collection.erl`).

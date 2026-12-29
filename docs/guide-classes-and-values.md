@@ -543,7 +543,7 @@ Tally tally                // => 15
 - **Inheritance** works as for a class in a file, also when the superclass is reloaded. A `printString` or `displayString` of a superclass wins over the one of `Object`.
 - **An existing name is replaced,** also for compiled code: subclasses and callers use the new methods from then on. `superclass:` may name another superclass. One that is missing, or is the class itself or below it, is refused, and nothing changes. Loading the class from source takes it back.
 - **No actors:** a built class below `Actor` or `Supervisor` can't be started, `spawn` raises an error. Define a subclass of it in source and spawn that.
-- **A class method over a compiled one:** `classMethods:` may name a selector that the compiled class has. A warning is logged, and all sends run the new method, `self` sends too, until the class is reloaded. `X class removeSelector: #sel` takes it back earlier. See [Removing methods](guide-live-code.md#removing-methods--removeselector-and-removeselectorifabsent-adr-0112).
+- **A class method over a compiled one:** `classMethods:` may name a selector that the compiled class has. A warning is logged, and all sends run the new method, `self` sends too, until the class is reloaded. `X class removeSelector: #sel` takes it back earlier. See [Removing methods](guide-live-code.md#removing-methods).
 - To change a method of a running class, use a [live edit](guide-live-code.md#live-patching), `Counter class >> limit => 100`, or from Erlang send `compile:source:`.
 
 ## What It Is in OTP

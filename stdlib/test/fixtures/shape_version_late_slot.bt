@@ -5,7 +5,7 @@
 // shape_version_test.bt — an unassigned `late` slot is not a key in the
 // dictionary a `migrateFromVN:` hook sees, so the hook guards the read with
 // `at:ifAbsent:` (no new hook contract — the same guard
-// docs/beamtalk-language-features.md's "gaps are fine" rule already
+// docs/guide-live-code.md's "gaps are fine" rule already
 // recommends for any possibly-absent key). `late` needs no live process to
 // exercise via `Behaviour >> migrateShape:from:` (ADR 0123 §2's
 // "REPL-testable" promise), so this stays an `Actor subclass:` only because

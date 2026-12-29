@@ -111,7 +111,7 @@ typed Object subclass: Announcer
     (Erlang beamtalk_announcements) announceOn: self event: anEvent
 
   /// Announce an event synchronously — wait for every handler to complete,
-  /// with per-handler fault isolation and a default 5s timeout.
+  /// with per-handler fault isolation and a limit of 5 seconds for the whole wait.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -120,8 +120,9 @@ typed Object subclass: Announcer
   announceAndWait: anEvent :: Announcement -> Nil =>
     (Erlang beamtalk_announcements) announceAndWaitOn: self event: anEvent
 
-  /// Announce an event synchronously with a custom per-handler timeout: an
-  /// Integer of milliseconds or a `Duration`.
+  /// Announce an event synchronously with a custom timeout: an Integer of
+  /// milliseconds or a `Duration`. It limits the whole wait, not each handler; a handler
+  /// that still runs then is killed.
   ///
   /// ## Examples
   /// ```beamtalk

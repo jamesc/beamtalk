@@ -950,7 +950,7 @@ ADR 0115 Phase 4: each shape-dependent selector is filtered through
 its own side — `shape_dependent_selectors/1`'s selector set mixes
 `spawnWith:` and `new:` (**class-side** messages, sent to the class object
 itself: `Counter spawnWith: #{...}`, per the "class-side" constructor table in
-`docs/beamtalk-language-features.md`) with the field getter / `with*:`
+`docs/guide-classes-and-values.md`) with the field getter / `with*:`
 copy-setter selectors (**instance-side**, sent to an already-spawned
 instance). Using one `Side` for the whole `flatmap` would be wrong for
 whichever half it didn't match — Amendment 3's side-gating in `senders_of/2`
@@ -1086,7 +1086,7 @@ Which side (`instance | class`) a shape-dependent selector
 (`shape_dependent_selectors/1`) is sent on — `do_trigger_shape/2`'s per-
 selector input to `changed_class_tag/2`. `spawnWith:` is sent to the class
 object itself (`Counter spawnWith: #{...}`, the "class-side" row of
-`docs/beamtalk-language-features.md`'s constructor table), and so is a value
+`docs/guide-classes-and-values.md`'s constructor table), and so is a value
 class's `new:` (`Mouse new: #{...}`); every other
 shape-dependent selector (a field's getter or `with*:` copy-setter) is sent
 to an already-spawned instance. Getting this wrong in either direction would

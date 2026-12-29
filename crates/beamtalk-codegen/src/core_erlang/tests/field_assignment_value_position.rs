@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-3803: a parenthesized field assignment in value position (`Transcript show:
-//! (self.n := 5)`) is a legal expression (`docs/beamtalk-language-features.md`, "Parenthesized
-//! assignment") whose `State` rebind must reach the statement sequence that consumes it.
+//! (self.n := 5)`) is a legal expression (`docs/guide-classes-and-values.md`, "Fields")
+//! whose `State` rebind must reach the statement sequence that consumes it.
 //!
 //! `generate_field_assignment_open` renders the write to an opaque `Statement` plus a value
 //! variable and produces no `Bind`, so a consumer that compiled the assignment as a plain

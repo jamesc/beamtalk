@@ -8,7 +8,7 @@
 // `uppercase`/`lowercase`, ...) dispatch as Character. A value stored and read
 // back somewhere the compiler cannot see its type dispatches as Integer, so
 // `class` answers Integer and `printString` shows the number. This is the
-// documented rule (docs/beamtalk-language-features.md "Character Methods",
+// documented rule (docs/guide-text-and-numbers.md "Characters",
 // docs/known-limitations.md). These tests make a change to it deliberate: if
 // one fails because a case now answers Character, update the docs with it.
 

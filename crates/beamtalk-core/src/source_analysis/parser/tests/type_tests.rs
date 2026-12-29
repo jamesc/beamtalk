@@ -2140,7 +2140,7 @@ fn value_expression_parens_unchanged_by_type_grouping() {
 
 #[test]
 fn parse_doc_examples_for_grouped_types() {
-    // The exact forms documented in docs/beamtalk-language-features.md
+    // The exact forms documented in docs/guide-unions-and-shapes.md
     // (§Difference and Intersection Types) must parse.
     parse_ok(
         "Object subclass: Foo

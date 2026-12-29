@@ -181,8 +181,8 @@ keyword_send_of(Segment) ->
 }.
 
 %% A newline ends the statement unless the next line starts with a keyword
-%% part, which continues the send above (docs/beamtalk-language-features.md
-%% § Splitting a Message Send Across Lines).
+%% part, which continues the send above (docs/guide-messages.md
+%% § Splitting Across Lines).
 -spec hover_resolve_newlines([hover_token()]) -> [hover_token()].
 hover_resolve_newlines([{newline, _, _} | [{newline, _, _} | _] = Rest]) ->
     hover_resolve_newlines(Rest);
