@@ -167,7 +167,11 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.problem_in_init(init, ["linear"]) == nil
     assert Claude.problem_in_init(init, ["linea"]) == "it has the tool mcp__linear__get"
     refute Claude.disconnected?(init)
-    assert Claude.states(init) == %{"linear" => "failed"}
+    start = Map.merge(init, %{"type" => "system", "subtype" => "init"})
+    assert Claude.states(start) == %{"linear" => "failed"}
+    answer = %{"type" => "mcp_status", "servers" => init["mcp_servers"]}
+    assert Claude.states(answer) == %{"linear" => "failed"}
+    assert Claude.states(%{"type" => "assistant"}) == nil
     # Without such a server nothing has to wait.
     waits = %{@init | "tools" => ["WaitForMcpServers"]}
     assert Claude.problem_in_init(waits) == "it has the tool WaitForMcpServers"
