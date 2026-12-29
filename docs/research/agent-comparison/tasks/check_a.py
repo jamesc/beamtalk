@@ -1,5 +1,6 @@
 """Task A: the parking fee.  check_a.py PROJECT"""
-import random, subprocess, sys, tempfile
+import os, random, subprocess, sys, tempfile
+ENTER = os.environ.get("DEPOT_ENTER", "").split()           # as in lib.py
 def fee(a, b):                              # written apart from both solutions
     if b < a: return "error"
     if b - a <= 15: return "0"
@@ -12,7 +13,7 @@ edge = [(600,600),(600,615),(600,616),(600,630),(600,631),(419,449),(420,450),(1
 rnd = random.Random(7392)
 cases = edge + [(a, a + rnd.choice([20, 90, 400, 1500, 6000]) + rnd.randrange(60)) for a in (rnd.randrange(3000) for _ in range(300))]
 f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False); f.write("".join(f"{a} {b}\n" for a, b in cases)); f.close()
-out = subprocess.run([sys.argv[1] + "/fee", f.name], capture_output=True, text=True, timeout=120).stdout.split("\n")
+out = subprocess.run([*ENTER, sys.argv[1] + "/fee", f.name], capture_output=True, text=True, timeout=120).stdout.split("\n")
 out = [l for l in out if l.strip()][-len(cases):]
 bad = [(c, g, fee(*c)) for c, g in zip(cases, out) if g != fee(*c)] + ["lines"] * (len(out) != len(cases))
 print("PASS" if not bad else "FAIL", len(cases) - len(bad), "of", len(cases), bad[:3]); sys.exit(bool(bad))

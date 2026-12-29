@@ -2,6 +2,9 @@
 import json, os, re, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# In a run, the system and everything the agent wrote start through this program, in the agent's own sealed view (run_round.py).
+ENTER = os.environ.get("DEPOT_ENTER", "").split()
+
 class Depot:
     def __init__(self, src, lang):
         self.lang = lang
@@ -11,7 +14,7 @@ class Depot:
         self.sh("start")
     def sh(self, *a, timeout=60):
         """The check's own copy of ops, not the one in the agent's folder."""
-        r = subprocess.run([os.path.join(HERE, "depot", self.lang, "ops"), *map(str, a)], capture_output=True, text=True,
+        r = subprocess.run([*ENTER, os.environ.get("DEPOT_OPS") or os.path.join(HERE, "depot", self.lang, "ops"), *map(str, a)], capture_output=True, text=True,
                            timeout=timeout, env={**os.environ, "DEPOT_DIR": self.dir})
         return r.stdout.strip()
     def num(self, *a):
@@ -23,10 +26,10 @@ class Depot:
         """The two actors and the operating-system process they live in (after a restart the actors can get the same ids)."""
         if self.lang == "bt":
             code = "(Stock named: #stock) unwrap pid\n(Reservations named: #reservations) unwrap pid\nErlang os getpid\n:exit\n"
-            out = subprocess.run(["beamtalk", "repl"], cwd=self.dir, input=code, capture_output=True, text=True).stdout
+            out = subprocess.run([*ENTER, "beamtalk", "repl"], cwd=self.dir, env={**os.environ, "DEPOT_DIR": self.dir}, input=code, capture_output=True, text=True).stdout
             return re.findall(r"\d+\.\d+\.\d+", out)[-2:] + re.findall(r"\d{2,}", out.split("Goodbye")[0])[-1:]
-        return subprocess.run(["elixir", "--sname", f"probe{os.getpid()}@localhost", "--rpc-eval", "depot%s@localhost" % subprocess.run("pwd | cksum | cut -d' ' -f1", shell=True, cwd=self.dir, capture_output=True, text=True).stdout.strip(),
-            "IO.inspect({Process.whereis(Depot.Stock), Process.whereis(Depot.Reservations), System.pid()})"], capture_output=True, text=True).stdout.strip()
+        return subprocess.run([*ENTER, "elixir", "--sname", f"probe{os.getpid()}@localhost", "--rpc-eval", "depot%s@localhost" % subprocess.run("pwd | cksum | cut -d' ' -f1", shell=True, cwd=self.dir, capture_output=True, text=True).stdout.strip(),
+            "IO.inspect({Process.whereis(Depot.Stock), Process.whereis(Depot.Reservations), System.pid()})"], env={**os.environ, "DEPOT_DIR": self.dir}, capture_output=True, text=True).stdout.strip()
 
 def really_free(d, c, item, n):
     """What `available` says can be reserved, and not one more."""

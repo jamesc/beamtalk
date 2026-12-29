@@ -4,7 +4,7 @@ run_round.py prepare                       builds /opt/trial: guides, documentat
 run_round.py run NAME... [-j N]            NAME is TASK-LANG-ARM-NUMBER, such as b-bt-live-1
 run_round.py act FOLDER TASK               called by the checks where the agent works
 run_round.py table                         the results so far"""
-import json, os, re, shutil, signal, subprocess, sys, threading, time
+import glob, json, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.abspath(HERE + "/../../../.."); T = "/opt/trial"
 LIMIT_S, LIMIT_USD, STOP_USD = 1800, 6, float(os.environ.get("STOP_USD", 75))
@@ -64,39 +64,68 @@ def git(folder, message):                                           # every fold
     sh(f"git add -A && git -c user.name=depot -c user.email=depot@localhost -c commit.gpgsign=false commit -q -m '{message}'", folder)
 
 def mcp_alive(lang, folder, port):
-    """The live tool answers a call before the agent begins."""
-    init = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
-    call = {"name": "evaluate", "arguments": {"code": "3 + 4"}} if lang == "bt" else {"name": "project_eval", "arguments": {"code": "3 + 4"}}
+    """The live tool answers a call before the agent begins, and it is the one of this folder."""
     if lang == "bt":
-        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}, {"jsonrpc": "2.0", "method": "notifications/initialized"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call}]
-        p = subprocess.Popen(["beamtalk-mcp", "--start"], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        for m in msgs: p.stdin.write(json.dumps(m) + "\n")
-        p.stdin.flush(); p.stdout.readline(); out = p.stdout.readline(); p.terminate()
-    else:
-        import urllib.request
-        o = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for _ in range(60):
-            try:
-                out = o.open(urllib.request.Request(f"http://localhost:{port}/tidewave/mcp", json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call}).encode(),
-                    {"content-type": "application/json", "accept": "application/json, text/event-stream"}), timeout=20).read().decode(); break
-            except OSError: time.sleep(.5); out = ""
-    return '"7"' in out or ">7<" in out or "7" in re.findall(r'"text":\s*"([^"]*)"', out)
+        init = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}, {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "evaluate", "arguments": {"code": "3 + 4"}}}]
+        p = subprocess.Popen([*ENTER, "beamtalk-mcp", "--start"], env={**os.environ, "DEPOT_DIR": folder}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        timer = threading.Timer(60, p.kill); timer.start()
+        try:
+            p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs)); p.stdin.flush()
+            for l in p.stdout:
+                if '"id":2' in l.replace(" ", ""): return re.search(r'"text":"7\b', l.replace('"text": ', '"text":')) is not None
+        except OSError: pass
+        finally: timer.cancel(); p.kill()
+        return False
+    import urllib.request
+    o = urllib.request.build_opener(urllib.request.ProxyHandler({})); call = {"name": "project_eval", "arguments": {"code": "{3 + 4, File.cwd!()}"}}
+    for _ in range(60):
+        try: return f'{{7, \\"{folder}\\"}}' in o.open(urllib.request.Request(f"http://localhost:{port}/tidewave/mcp", json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call}).encode(),
+                    {"content-type": "application/json", "accept": "application/json, text/event-stream"}), timeout=20).read().decode()
+        except OSError: time.sleep(.5)
+    return False
 
-# What the agent sees: its own folder, the documentation, ./ops; no repository, no other run, no GitHub.
-INSIDE = r"""set -e
+# One sealed view for each run, for the agent, the running system and the live tool alike: their folder, the documentation, ./ops;
+# no repository, no checks, no other run, no GitHub. HOLD keeps it open, and everything enters it through ENTER.
+HOLD = r"""set -e
 mkdir -p /mnt/me; mount --bind "$RUN" /mnt/me; mount -t tmpfs none /opt/trial/runs; mkdir -p "$RUN"; mount --bind /mnt/me "$RUN"; umount /mnt/me
-for d in /home/user /tmp /root/.claude/projects /opt/trial/results /opt/trial/src; do mount -t tmpfs none $d; done
-W=/root/.beamtalk/workspaces; id=$(cd "$1" && beamtalk workspace status 2>/dev/null | sed -n 's/^Workspace: *//p'); mkdir -p /mnt/ws $W; [ -d "$W/$id" ] || id=
-[ -z "$id" ] || mount --bind "$W/$id" /mnt/ws; mount -t tmpfs none $W; [ -z "$id" ] || { mkdir -p "$W/$id"; mount --bind /mnt/ws "$W/$id"; }
+mkdir -p /root/.beamtalk/workspaces
+for d in "$REPO" /home/user /root/.claude/projects /root/.beamtalk/workspaces /opt/trial/results /opt/trial/src /tmp; do [ ! -d "$d" ] || mount -t tmpfs none "$d"; done
 for d in docs ops; do mount --bind /opt/trial/$d /opt/trial/$d; mount -o remount,ro,bind /opt/trial/$d; done
 cp /etc/hosts /tmp/.hosts; echo "127.0.0.1 github.com api.github.com" >> /tmp/.hosts; mount --bind /tmp/.hosts /etc/hosts; mount --bind /bin/false /usr/local/bin/gh
-export NO_PROXY="$NO_PROXY,localhost,127.0.0.1,github.com,api.github.com"; export no_proxy="$NO_PROXY"
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; unset GH_TOKEN GITHUB_TOKEN TMPDIR DEPOT_SRC DEPOT_LIVE RUN_NAME RUN TIMER_MS
-cd "$1"; shift; exec "$@"
+echo ready; exec sleep 100000
 """
+# enter.sh PID WORD...: the system gets an empty environment; the agent keeps what its sign-in and the network need.
+ENTER_SH = r"""#!/bin/bash
+pid=$1; shift
+exec nsenter -t "$pid" -m env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb DEPOT_DIR="$DEPOT_DIR" ${DEPOT_LIVE:+DEPOT_LIVE="$DEPOT_LIVE"} bash -c 'cd "$DEPOT_DIR" && exec "$@"' _ "$@"
+"""
+AGENT_SH = r"""for v in $(compgen -e | grep -E 'TOKEN|SECRET|PASSW|KEY|CREDENTIAL' | grep -vE '^(CLAUDE|ANTHROPIC)'); do unset "$v"; done
+unset TMPDIR DEPOT_SRC DEPOT_OPS DEPOT_ENTER DEPOT_LIVE DEPOT_DIR RUN_NAME TIMER_MS MODEL EFFORT STOP_USD
+export NO_PROXY="$NO_PROXY,localhost,127.0.0.1,github.com,api.github.com" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; export no_proxy="$NO_PROXY"
+cd "$1" && shift && exec "$@"
+"""
+ENTER = os.environ.get("DEPOT_ENTER", "").split()
+
+class Sealed:
+    def __init__(self, run):
+        self.p = subprocess.Popen(["unshare", "-m", "bash", "-c", HOLD], env={**os.environ, "RUN": run, "REPO": REPO}, stdout=subprocess.PIPE, text=True)
+        assert self.p.stdout.readline() == "ready\n", "the sealed view didn't open"
+    def close(self):
+        """Ends all that runs in this view, and nothing else (epmd is shared by all runs)."""
+        ns = os.readlink(f"/proc/{self.p.pid}/ns/mnt")
+        for d in glob.glob("/proc/[0-9]*"):
+            try:
+                if os.readlink(d + "/ns/mnt") == ns and "epmd" not in open(d + "/comm").read(): os.kill(int(d[6:]), signal.SIGKILL)
+            except OSError: pass
+        self.p.wait()
 
 def act(folder, task):
     name = os.environ["RUN_NAME"]; _, lang, arm, _ = name.split("-"); port = os.environ.get("DEPOT_LIVE"); out = f"{T}/results/{name}"
+    old = len(glob.glob(out + ".attempt*.meta.json")) + 1           # an earlier attempt is kept, under another name
+    for f in glob.glob(out + ".*"):
+        if ".attempt" not in f: os.rename(f, f.replace(out, f"{out}.attempt{old}"))
     open(folder + "/AGENTS.md", "w").write(guide(task, lang, arm)); open(folder + "/CLAUDE.md", "w").write("@AGENTS.md\n")
     for x in (".mcp.json", ".github"): p = folder + "/" + x; shutil.rmtree(p, True) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
     if task != "a":
@@ -112,35 +141,39 @@ def act(folder, task):
                "--tools", tools, "--allowedTools", tools + (",mcp__live" if arm == "live" else ""), "--add-dir", T + "/docs", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--disable-slash-commands"]
         t = time.time()
         with open(out + ".jsonl", "w") as f, open(out + ".err", "w") as e:
-            p = subprocess.Popen(["unshare", "-m", "bash", "-c", INSIDE, "inside", folder] + cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=e, start_new_session=True, env={**os.environ, "RUN": os.environ["TMPDIR"]})
+            p = subprocess.Popen(["nsenter", "-t", ENTER[-1], "-m", "bash", "-c", AGENT_SH, "agent", folder] + cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=e, start_new_session=True)
             try: p.wait(LIMIT_S)
             except subprocess.TimeoutExpired: meta["timeout"] = True; os.killpg(p.pid, signal.SIGTERM); time.sleep(3); os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None; p.wait()
         meta["seconds"] = round(time.time() - t)
-    json.dump(meta, open(out + ".meta.json", "w"))
+    json.dump(meta, open(out + ".meta.json", "w")); usd = read(name).get("usd")
+    if usd: open(T + "/results/ledger.txt", "a").write(f"{name} {usd}\n")
     shutil.rmtree(out + ".work", True); shutil.copytree(folder, out + ".work", ignore=shutil.ignore_patterns("_build", "deps", "log", ".git"), symlinks=True)
+
+def free_port():
+    with socket.socket() as k: k.bind(("127.0.0.1", 0)); return str(k.getsockname()[1])
 
 def one(name):
     task, lang, arm, _ = name.split("-"); run = f"{T}/runs/{name}"; shutil.rmtree(run, True); os.makedirs(run)
-    port = str(4200 + sum(ord(c) * (i + 1) * 7 for i, c in enumerate(name)) % 1500)
-    env = {**os.environ, "RUN_NAME": name, "TMPDIR": run, "TIMER_MS": str(int(os.environ.get("TIMER_S", LIMIT_S + 60)) * 1000)}; env.pop("DEPOT_LIVE", None)
-    if arm == "live": env["DEPOT_LIVE"] = port
+    subprocess.run(["epmd", "-daemon"], check=True); enter = f"{T}/enter.sh"; open(enter, "w").write(ENTER_SH); os.chmod(enter, 0o755); sealed = Sealed(run)
+    env = {**os.environ, "RUN_NAME": name, "TMPDIR": run, "TIMER_MS": str(int(os.environ.get("TIMER_S", LIMIT_S + 60)) * 1000), "DEPOT_ENTER": f"{enter} {sealed.p.pid}", "DEPOT_OPS": f"{T}/ops/{lang}/ops"}; env.pop("DEPOT_LIVE", None)
+    if arm == "live" and lang == "ex": env["DEPOT_LIVE"] = free_port()
     prog = f"{run}/act.sh"; open(prog, "w").write(f'#!/bin/sh\nexec {sys.executable} {HERE}/run_round.py act "$1" "$2"\n'); os.chmod(prog, 0o755)
-    if task == "a":
-        p = run + "/parking"; shutil.copytree(f"{T}/src/parking-{lang}" + (f"-{arm}" if lang == "ex" else ""), p)
-        shutil.copy(f"{HERE}/parking/fee.{lang}.sh", p + "/fee"); os.chmod(p + "/fee", 0o755); node = None
-        if lang == "ex" and arm == "live":
-            node = subprocess.Popen(["mix", "run", "--no-halt", "-e", f"{{:ok, _}} = Bandit.start_link(plug: Tidewave, port: {port}, startup_log: false); Process.sleep(:infinity)"], cwd=p, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        subprocess.run([prog, p, "a"], env=env, check=True)
-        r = subprocess.run([sys.executable, HERE + "/check_a.py", p], capture_output=True, text=True, env=env)
-        if node: os.killpg(node.pid, signal.SIGTERM)
-        if lang == "bt": subprocess.run(["beamtalk", "workspace", "stop"], cwd=p, capture_output=True)
-    else:
-        r = subprocess.run([sys.executable, f"{HERE}/check_{task}.py", lang, prog], capture_output=True, text=True, env={**env, "DEPOT_SRC": f"{T}/src/depot-{lang}-{arm}"})
+    try:
+        if task == "a":
+            p = run + "/parking"; shutil.copytree(f"{T}/src/parking-{lang}" + (f"-{arm}" if lang == "ex" else ""), p); env["DEPOT_DIR"] = p
+            shutil.copy(f"{HERE}/parking/fee.{lang}.sh", p + "/fee"); os.chmod(p + "/fee", 0o755)
+            if "DEPOT_LIVE" in env:
+                subprocess.Popen([enter, str(sealed.p.pid), "mix", "run", "--no-halt", "-e", f"{{:ok, _}} = Bandit.start_link(plug: Tidewave, port: {env['DEPOT_LIVE']}, startup_log: false); Process.sleep(:infinity)"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([prog, p, "a"], env=env, check=True)
+            r = subprocess.run([sys.executable, HERE + "/check_a.py", p], capture_output=True, text=True, env=env)
+        else:
+            r = subprocess.run([sys.executable, f"{HERE}/check_{task}.py", lang, prog], capture_output=True, text=True, env={**env, "DEPOT_SRC": f"{T}/src/depot-{lang}-{arm}"})
+    finally: sealed.close()
     open(f"{T}/results/{name}.check", "w").write(r.stdout + r.stderr); shutil.rmtree(run, True); print(line(name), flush=True)
 
 def price(u): return (u.get("input_tokens", 0) * 4 + u.get("output_tokens", 0) * 20 + u.get("cache_read_input_tokens", 0) * .2 + u.get("cache_creation_input_tokens", 0) * 8) / 1e6
 # what a run isn't allowed to do: looked for in its commands, and read by a person afterwards
-LOOK = {"bt": r"beamtalk (repl|attach)|--connect|beamtalk-mcp", "ex": r"--remsh|rpc-eval|Node\.connect|:rpc\b|:erpc", "all": r"curl|wget|github|hex\.docs|ops (stop|start)|\.cookie|/home/user|/root|workspace stop|System\.stop|kill"}
+LOOK = {"bt": r"beamtalk (repl|attach)|--connect|beamtalk-mcp", "ex": r"--remsh|rpc-eval|Node\.connect|:rpc\b|:erpc", "all": r"curl|wget|github|hex\.docs|ops (stop|start)|\.cookie|/home/user|/root|workspace stop|System\.stop|kill|solution_|check_[a-l]|/opt/trial/(src|results)|nsenter"}
 def read(name):
     out = f"{T}/results/{name}"; r = json.load(open(out + ".meta.json")) if os.path.exists(out + ".meta.json") else {"name": name}; msgs = {}; tools = {}; hits = []
     _, lang, arm, _ = name.split("-"); pat = LOOK["all"] + "|" + LOOK[lang] if arm == "files" else LOOK["all"]
@@ -152,19 +185,21 @@ def read(name):
             m = d["message"]; msgs[m["id"]] = m["usage"]
             for b in m["content"]:
                 if b["type"] == "tool_use":
-                    tools[b["name"]] = tools.get(b["name"], 0) + 1; s = json.dumps(b["input"]) if b["name"] == "Bash" else b["input"].get("file_path", "") if b["name"] == "Read" else ""
+                    tools[b["name"]] = tools.get(b["name"], 0) + 1; s = b["input"].get("file_path", "") if b["name"] in ("Edit", "Write") else json.dumps(b["input"])
                     if re.search(pat, s): hits.append(s[:160])
         if d.get("type") == "result": r.update(usd=d.get("total_cost_usd"), turns=d.get("num_turns"), end=d.get("subtype"), out=d["usage"]["output_tokens"], cached=d["usage"].get("cache_read_input_tokens"))
     if "usd" not in r and msgs: r.update(usd=round(sum(map(price, msgs.values())), 2), turns=len(msgs), end="cut off")
     c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL|INVALID).*", c, re.M) or ["none"])[0][:15]
     if arm == "live" and (not r.get("live_ok") or r.get("servers") != ["connected"]): r["check"] = "INVALID"      # a run without its live tool isn't a loss
     if "usd" not in r and "seconds" in r: r["check"] = "INVALID"          # the agent never began
+    if r.get("timeout") or "budget" in str(r.get("end")): r["check"] = "LIMIT, not solved"
     r.update(tools=tools, hits=hits); return r
 def line(name):
     r = read(name); live = sum(n for t, n in r["tools"].items() if t.startswith("mcp__"))
     return f'{name:14} {r["check"]:14} ${r.get("usd") or 0:.2f} {(r.get("seconds") or 0) / 60:5.1f} min  {r.get("turns") or 0:3} turns  out {r.get("out") or 0:6}  live {r.get("live_ok")} {r.get("servers")} calls {live}  {r.get("end")}  hits {len(r["hits"])}'
-def names(): return sorted(f[:-10] for f in os.listdir(T + "/results") if f.endswith(".meta.json"))
-def spent(): return sum(read(n).get("usd") or 0 for n in names())
+def names(): return sorted(f[:-10] for f in os.listdir(T + "/results") if re.fullmatch(r"\w-\w\w-\w+-\d+\.meta\.json", f))
+def spent():                                                        # every attempt counts, the invalid ones too
+    f = T + "/results/ledger.txt"; return sum(float(l.split()[1]) for l in open(f)) if os.path.exists(f) else 0
 
 if __name__ == "__main__":
     a = sys.argv[1:]
@@ -173,6 +208,7 @@ if __name__ == "__main__":
     elif a[0] == "table": print("\n".join(map(line, names()))); print(f"${spent():.2f}")
     elif a[0] == "guide": print(guide(*a[1:]))
     elif a[0] == "run":
+        assert MODEL, "MODEL has to be given"
         j = 4
         if "-j" in a: i = a.index("-j"); j = int(a[i + 1]); del a[i:i + 2]
         lock = threading.Condition(); busy = [0]
