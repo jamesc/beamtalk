@@ -5,15 +5,20 @@
 //!
 //! **DDD Context:** CLI
 
+use std::io::IsTerminal as _;
 use std::time::{Duration, Instant};
 
 use beamtalk_process::errln;
+use tracing::debug;
 
 /// How long a start may take before the person is told what it waits for.
 const SAY_AFTER: Duration = Duration::from_secs(5);
 
 /// The start of one node, as the person waiting for it sees it: nothing for
 /// [`SAY_AFTER`], then one line for each step that it waits in.
+///
+/// The lines are for a person who waits at a terminal. A program that reads
+/// stderr gets none, since the start may well succeed; `-v` logs them (BT-7375).
 pub(crate) struct SlowStart {
     began: Instant,
     said: Option<&'static str>,
@@ -30,7 +35,12 @@ impl SlowStart {
     /// To be called while the start waits for `step`. `detail` says more about it.
     pub(crate) fn waiting_for(&mut self, step: &'static str, detail: Option<&str>) {
         if let Some(line) = self.line(step, detail, self.began.elapsed()) {
-            errln!("{line}");
+            if std::io::stderr().is_terminal() {
+                errln!("{line}");
+            } else {
+                // `-v` turns on the library's target, not that of this binary's modules.
+                debug!(target: "beamtalk_cli", "{line}");
+            }
         }
     }
 
