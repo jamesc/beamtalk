@@ -78,6 +78,8 @@ defmodule BtAttach.Facade do
     bindings: :read,
     # Gives a live term a name in the caller's session, as an assignment does.
     name_term: :change,
+    # Lends live terms to the agent, by a name that every session knows (BT-7371).
+    lend: :change,
     actors: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
@@ -294,6 +296,7 @@ defmodule BtAttach.Facade do
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     name_term: :local,
+    lend: :local,
     actors: ["actors"],
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
@@ -421,6 +424,8 @@ defmodule BtAttach.Facade do
 
   defp invoke(:name_term, %{session_pid: pid, name: name, term: term}, _ctx),
     do: client().name_term(pid, name, term)
+
+  defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 

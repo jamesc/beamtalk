@@ -109,26 +109,17 @@ fn neutral_spawn_dir(env: &crate::env::Env) -> std::path::PathBuf {
 /// 2. Starts the `beamtalk_workspace` OTP application (and its dependencies)
 /// 3. Starts the workspace supervisor (which starts the REPL TCP server,
 ///    actor registry, session supervisor, and all singletons)
-/// 4. Optionally starts the project's OTP application
+/// 4. Starts the project's application, if it has one, as `application` says
 /// 5. Prints a ready message
 /// 6. Blocks forever (the BEAM VM stays alive while the REPL runs)
 pub fn build_eval_cmd(
     port: u16,
     bind_addr: Option<Ipv4Addr>,
     log_level: &str,
-    otp_app_name: Option<&str>,
     root_package: Option<&str>,
-    hex_dep_names: &[String],
+    application: ApplicationBoot<'_>,
 ) -> String {
-    build_eval_cmd_loading(
-        port,
-        bind_addr,
-        log_level,
-        otp_app_name,
-        root_package,
-        hex_dep_names,
-        "",
-    )
+    build_eval_cmd_loading(port, bind_addr, log_level, root_package, application, "")
 }
 
 /// [`build_eval_cmd`] with `load_fragment` (statements ending in `, `, or
@@ -139,20 +130,17 @@ pub fn build_eval_cmd_loading(
     port: u16,
     bind_addr: Option<Ipv4Addr>,
     log_level: &str,
-    otp_app_name: Option<&str>,
     root_package: Option<&str>,
-    hex_dep_names: &[String],
+    application: ApplicationBoot<'_>,
     load_fragment: &str,
 ) -> String {
-    let hex_deps_start = hex_deps_start_fragment(hex_dep_names);
-    let otp_app_start = otp_app_start_fragment(otp_app_name);
+    let application_boot = application.fragment();
     let root_package_start = root_package_fragment(root_package);
     format!(
         "try \
          {root_package_start}\
          {}, \
-         {hex_deps_start}\
-         {otp_app_start}\
+         {application_boot}\
          {load_fragment}\
          {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
          io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
@@ -287,16 +275,62 @@ pub fn hex_deps_start_fragment(hex_dep_names: &[String]) -> String {
         + ", "
 }
 
-/// Build the Erlang fragment that starts a project's OTP application.
-///
-/// When `otp_app_name` is `Some(name)`, returns
-/// `{ok, _} = application:ensure_all_started(name), ` so that the supervision
-/// tree is running before the REPL prompt appears.  Returns an empty string
-/// when `None`.
-fn otp_app_start_fragment(otp_app_name: Option<&str>) -> String {
-    match otp_app_name {
-        Some(name) => format!("{{ok, _}} = application:ensure_all_started({name}), "),
-        None => String::new(),
+/// Whether and how a workspace starts the application of its project (BT-7373).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplicationStart {
+    /// Without it there is no workspace: `beamtalk run .`.
+    Required,
+    /// The workspace goes on if it doesn't start.
+    Optional,
+    /// Not at all: the person asked for that.
+    No,
+    /// Not at all: it ended the node when it was started a moment ago.
+    EndedNode,
+}
+
+/// What starts the project's application and the native packages it needs
+/// (ADR 0072) once the workspace runs, and so with the project's classes there.
+#[derive(Debug, Clone, Copy)]
+pub struct ApplicationBoot<'a> {
+    /// The application, if the project has one.
+    pub app: Option<&'a str>,
+    /// The native packages, which start first.
+    pub needs: &'a [String],
+    /// How to start them.
+    pub start: ApplicationStart,
+    /// The node's `startup.log`, escaped for Erlang; `None` in the foreground.
+    pub log: Option<&'a str>,
+}
+
+impl ApplicationBoot<'_> {
+    /// For a node without a project that has either.
+    pub const NONE: Self = Self {
+        app: None,
+        needs: &[],
+        start: ApplicationStart::Optional,
+        log: None,
+    };
+
+    /// The Erlang fragment that calls `beamtalk_workspace_application:boot/1`.
+    #[must_use]
+    pub fn fragment(&self) -> String {
+        let mut needs = self.needs.to_vec();
+        needs.sort();
+        let how = match self.start {
+            ApplicationStart::Required => "required",
+            ApplicationStart::Optional => "optional",
+            ApplicationStart::No => "asked",
+            ApplicationStart::EndedNode => "ended",
+        };
+        let log = self
+            .log
+            .map_or_else(|| "undefined".to_string(), |log| format!("\"{log}\""));
+        format!(
+            "ok = beamtalk_workspace_application:boot(\
+             #{{app => {}, needs => [{}], how => {how}, log => {log}}}), ",
+            self.app.unwrap_or("undefined"),
+            needs.join(", "),
+        )
     }
 }
 
@@ -551,7 +585,7 @@ mod tests {
 
     #[test]
     fn eval_cmd_contains_required_steps() {
-        let cmd = build_eval_cmd(9000, None, "info", None, None, &[]);
+        let cmd = build_eval_cmd(9000, None, "info", None, ApplicationBoot::NONE);
         // The port reaches the runtime through the workspace supervisor config
         // map only; no app-env key carries it (BT-5049).
         assert!(!cmd.contains("repl_port"));
@@ -573,15 +607,18 @@ mod tests {
 
     #[test]
     fn eval_cmd_records_root_package_before_workspace_starts() {
-        let cmd = build_eval_cmd(9000, None, "info", None, Some("my_pkg"), &[]);
+        let cmd = build_eval_cmd(9000, None, "info", Some("my_pkg"), ApplicationBoot::NONE);
         let root = cmd
             .find(r#"beamtalk_package:set_root_package(<<"my_pkg">>)"#)
             .unwrap_or_else(|| panic!("root_package not recorded: {cmd}"));
         let sup = cmd.find("beamtalk_workspace_sup:start_link").unwrap();
         assert!(root < sup, "{cmd}");
-        let with_pkg = build_eval_cmd(9000, None, "info", None, Some("my_pkg"), &[]);
+        let with_pkg = build_eval_cmd(9000, None, "info", Some("my_pkg"), ApplicationBoot::NONE);
         assert!(with_pkg.contains("set_root_package"), "{with_pkg}");
-        assert!(!build_eval_cmd(9000, None, "info", None, None, &[]).contains("root_package"));
+        assert!(
+            !build_eval_cmd(9000, None, "info", None, ApplicationBoot::NONE)
+                .contains("root_package")
+        );
     }
 
     #[test]
@@ -652,12 +689,23 @@ mod tests {
 
     #[test]
     fn eval_cmd_with_otp_app_starts_application() {
-        let cmd = build_eval_cmd(9000, None, "info", Some("my_app"), None, &[]);
+        let cmd = build_eval_cmd(
+            9000,
+            None,
+            "info",
+            None,
+            ApplicationBoot {
+                app: Some("my_app"),
+                needs: &[],
+                start: ApplicationStart::Optional,
+                log: None,
+            },
+        );
         // Must start the OTP application after workspace bootstrap
-        assert!(cmd.contains("application:ensure_all_started(my_app)"));
+        assert!(cmd.contains("boot(#{app => my_app, needs => [], how => optional"));
         // OTP app start must come after workspace_sup:start_link
         let ws_pos = cmd.find("beamtalk_workspace_sup:start_link").unwrap();
-        let app_pos = cmd.find("application:ensure_all_started(my_app)").unwrap();
+        let app_pos = cmd.find("app => my_app").unwrap();
         assert!(
             app_pos > ws_pos,
             "OTP app must start after workspace supervisor"
@@ -669,7 +717,7 @@ mod tests {
 
     #[test]
     fn eval_cmd_without_otp_app_has_no_ensure_all_started_extra() {
-        let cmd = build_eval_cmd(9000, None, "info", None, None, &[]);
+        let cmd = build_eval_cmd(9000, None, "info", None, ApplicationBoot::NONE);
         // Should only have ensure_all_started for beamtalk_workspace, not any other
         let count = cmd.matches("ensure_all_started").count();
         assert_eq!(count, 1, "Only beamtalk_workspace should be started");
@@ -678,17 +726,21 @@ mod tests {
     #[test]
     fn eval_cmd_with_hex_deps_starts_them_before_workspace() {
         let hex_deps = vec!["gun".to_string(), "cowboy".to_string()];
-        let cmd = build_eval_cmd(9000, None, "info", None, None, &hex_deps);
-        assert!(
-            cmd.contains("ensure_all_started(cowboy)"),
-            "Should start cowboy: {cmd}"
+        let cmd = build_eval_cmd(
+            9000,
+            None,
+            "info",
+            None,
+            ApplicationBoot {
+                app: None,
+                needs: &hex_deps,
+                start: ApplicationStart::Optional,
+                log: None,
+            },
         );
-        assert!(
-            cmd.contains("ensure_all_started(gun)"),
-            "Should start gun: {cmd}"
-        );
+        assert!(cmd.contains("needs => [cowboy, gun]"), "{cmd}");
         // Hex deps should come after workspace startup but before get_port
-        let cowboy_pos = cmd.find("ensure_all_started(cowboy)").unwrap();
+        let cowboy_pos = cmd.find("needs => [cowboy").unwrap();
         let port_pos = cmd.find("beamtalk_repl_server:get_port()").unwrap();
         assert!(
             cowboy_pos < port_pos,

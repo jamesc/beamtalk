@@ -44,6 +44,9 @@ pub mod test_argv;
 /// change log on disk.
 pub mod unsaved_edits;
 
+/// How the project's application is in its workspace (BT-7373).
+pub mod application;
+
 /// Returns the Cargo workspace root for the calling crate: two levels up from
 /// [`CARGO_MANIFEST_DIR`](std::env::var), which cargo sets to the manifest
 /// directory of the crate being compiled or tested.

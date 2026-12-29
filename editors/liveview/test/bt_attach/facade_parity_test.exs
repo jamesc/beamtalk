@@ -31,6 +31,8 @@ defmodule BtAttach.FacadeParityTest do
   @facade_source Path.expand("../../lib/bt_attach/facade.ex", __DIR__)
   @workspace_source Path.expand("../../lib/bt_attach/workspace.ex", __DIR__)
   @web_lib Path.expand("../../lib/bt_attach_web", __DIR__)
+  # The agent's conversation is no page, and lends objects by itself (BT-7371).
+  @agent_lib Path.expand("../../lib/bt_attach/agent", __DIR__)
   @op_table Path.expand(
               "../../../../runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json",
               __DIR__
@@ -188,10 +190,11 @@ defmodule BtAttach.FacadeParityTest do
   # `[{file, line, enclosing_def, op_arg}]` for every `Facade.dispatch/3` call and
   # every forwarder call in `lib/bt_attach_web`.
   defp dispatch_sites do
-    for file <- Path.wildcard(Path.join(@web_lib, "**/*.ex")),
+    for lib <- [@web_lib, @agent_lib],
+        file <- Path.wildcard(Path.join(lib, "**/*.ex")),
         {name, bodies} <- file |> File.read!() |> Code.string_to_quoted!(file: file) |> all_defs(),
         {line, op} <- walk(bodies, &dispatch_op/1) do
-      {Path.relative_to(file, @web_lib), line, name, op}
+      {Path.relative_to(file, lib), line, name, op}
     end
   end
 
@@ -247,13 +250,13 @@ defmodule BtAttach.FacadeParityTest do
     assert implemented_ops() -- Facade.ops() == []
   end
 
-  describe "callers in lib/bt_attach_web (BT-5728)" do
+  describe "callers in lib/bt_attach_web and lib/bt_attach/agent (BT-5728)" do
     test "every op has at least one caller" do
       uncalled = Enum.sort(Facade.ops() -- called_ops())
 
       assert uncalled == [],
              """
-             Facade ops nothing in lib/bt_attach_web dispatches: #{inspect(uncalled)}
+             Facade ops that no page and no conversation dispatches: #{inspect(uncalled)}
              Remove the op (and the Workspace function only it used), or add the caller.
              """
     end
@@ -392,14 +395,14 @@ defmodule BtAttach.FacadeParityTest do
       end
     end
 
-    test "the only ops that skip the check are subscriptions and session bindings" do
+    test "the only ops that skip the check are subscriptions, session bindings and lending" do
       unchecked =
         for op <- Facade.ops(), not is_list(Facade.wire_ops(op)), do: op
 
       # `subscribe_*` and `unsubscribe_*` ride the subscription facade, not an op.
       subscriptions = for op <- unchecked, String.contains?(to_string(op), "subscribe"), do: op
 
-      assert Enum.sort(unchecked -- subscriptions) == [:bindings, :name_term],
+      assert Enum.sort(unchecked -- subscriptions) == [:bindings, :lend, :name_term],
              "a new op skips the table check; give it a wire operation if it has one"
     end
 

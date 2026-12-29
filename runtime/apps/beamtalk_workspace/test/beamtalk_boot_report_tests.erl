@@ -69,6 +69,23 @@ a_foreground_node_shows_the_trace_of_an_erlang_error_test() ->
     ?assertMatch("oops\n" ++ _, Shown),
     ?assertNotEqual(nomatch, string:find(Shown, "[{m,f,1,[]}]")).
 
+a_capture_that_was_killed_does_not_stop_the_next_test() ->
+    Self = self(),
+    Killed = spawn(fun() ->
+        beamtalk_boot_report:capture(fun() ->
+            Self ! captures,
+            receive
+                never -> ok
+            end
+        end)
+    end),
+    receive
+        captures -> ok
+    end,
+    exit(Killed, kill),
+    ok = beamtalk_test_wait:dead(Killed),
+    ?assertEqual(done, beamtalk_boot_report:capture(fun() -> done end)).
+
 started_writes_ok_and_stops_capturing_test() ->
     with_log(fun(Log) ->
         ok = beamtalk_boot_report:begin_boot(),

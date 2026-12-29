@@ -125,6 +125,7 @@ dist-attached clients consume the live terms directly without any JSON step.
     attach_session/2,
     session_bindings/1,
     session_bind/3,
+    lend/2,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -349,6 +350,16 @@ session_bind(SessionPid, Name, Value) when is_pid(SessionPid), is_binary(Name) -
                     )}
         end
     ).
+
+-doc """
+Lend live terms to the IDE's agent, each under a name that the IDE made, for as long as
+the process `Owner` lives (ADR 0169, BT-7371): `beamtalk_workspace_lent_names`.
+
+Term-only, like `session_bind/3`: the terms are those that the IDE's Inspector holds.
+""".
+-spec lend(pid(), [{binary(), term()}]) -> ok | {error, #beamtalk_error{}}.
+lend(Owner, Lent) when is_pid(Owner), is_list(Lent) ->
+    with_formatted_text(beamtalk_workspace_lent_names:lend(Owner, Lent)).
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->

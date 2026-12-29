@@ -118,6 +118,7 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .phone { display: none; }
 .banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
+.banner.calm { margin: 0; background: var(--side); border-bottom: 1px solid var(--line); }
 .body { flex: 1; min-height: 0; display: grid; }
 .list { overflow-y: auto; padding: 8px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 12px 22px 32px; }
@@ -514,6 +515,13 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .slot { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 28px; padding: 3px 0; border-top: 1px solid var(--line); }
 .slot > *, .proc > * { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .slot.three { grid-template-columns: 150px 130px minmax(0, 1fr); }
+.slot.asks { grid-template-columns: 150px minmax(0, 1fr) auto; }
+.slot > .to-ask { overflow-wrap: normal; white-space: normal; }
+/* With a mouse it shows on the row that one points at. */
+@media (hover: hover) {
+  .slot > .to-ask { opacity: 0; }
+  .slot:hover > .to-ask, .slot > .to-ask:focus-visible { opacity: 1; }
+}
 .short { max-height: 1.6em; overflow: hidden; }
 .does { display: flex; flex-wrap: wrap; gap: 0 14px; padding-top: 2px; }
 .messages summary { padding: 4px 0; color: var(--mute); cursor: pointer; }
@@ -582,6 +590,8 @@ a.slot:hover { background: var(--side); }
 @media (max-width: 900px), (pointer: coarse) {
   .btn, .link, .sel, .item, .slot, .hit, .ask-selected, .change .name, .dialog input { min-height: 44px; }
   :is(.work, .doc) .icon::after, .to-ask::after, .round::after, .run::after { inset: -10px; }
+  /* The room around it ends where the link before it does. */
+  .title > .to-ask { margin-left: -4px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
@@ -624,6 +634,7 @@ a.slot:hover { background: var(--side); }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
+  .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
   .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }

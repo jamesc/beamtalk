@@ -226,7 +226,11 @@ defmodule BtAttachWeb.Live.Next.Code do
 
       other ->
         assign(socket,
-          page: %{name: class, error: error_text(other)},
+          page: %{
+            name: class,
+            error: error_text(other),
+            unknown: match?({:error, error} when elem(error, 1) == :class_not_found, other)
+          },
           method: nil,
           uses: nil
         )
@@ -773,7 +777,9 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:refused, out_of_date(socket, key, target)}
 
         other ->
-          {:refused, assign(socket, :edit_error, error_text(other))}
+          # The workspace puts an empty line between the errors, here they are lines.
+          text = other |> error_text() |> String.replace("\n\nLine ", "\nLine ")
+          {:refused, assign(socket, :edit_error, text)}
       end
     end
   end
