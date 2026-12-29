@@ -1215,6 +1215,28 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:error, {:unexpected_reply, :odd}}
     end
 
+    test "open_turn/3 and close_turn/1 say which question the agent works on" do
+      me = self()
+
+      mock_rpc(
+        decode_asserting(
+          fn request -> send(me, request) end,
+          {:value, %{"turn" => "q1"}}
+        )
+      )
+
+      assert Workspace.open_turn("k1", "q1", me) == :ok
+      # The process as it is: the question ends with it.
+      assert_received %{"op" => "agent-turn", "key" => "k1", "turn" => "q1", "owner" => ^me}
+      assert Workspace.close_turn("k1") == :ok
+      assert_received %{"op" => "agent-turn", "key" => "k1"} = request
+      refute is_map_key(request, "turn")
+
+      # A workspace of before does not know it.
+      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, {:beamtalk_error, :unknown_op}}})
+      assert {:error, _} = Workspace.open_turn("k1", "q1", me)
+    end
+
     test "revert_entries/1 sends the sequence numbers and reads what was left" do
       mock_rpc(
         decode_asserting(

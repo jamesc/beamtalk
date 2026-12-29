@@ -6,7 +6,8 @@
 %%% **DDD Context:** REPL Session Context
 
 -moduledoc """
-Op handlers for workspace state: `flush`, `changes` and `info` (BT-5204).
+Op handlers for workspace state: `flush`, `changes` and `info` (BT-5204), and `agent-turn`
+(BT-7372).
 
 Each is the one implementation of a capability that LiveView's Changes pane,
 the MCP `flush` tool and any wire client share, where each used to reach
@@ -17,11 +18,12 @@ the MCP `flush` tool and any wire client share, where each used to reach
 |----|------------|
 | `flush` | `beamtalk_workspace_flush` (`flush/0`, `flush/2`, `flush_including_destructive/0`) |
 | `changes` | `beamtalk_workspace_changelog_views:change_entries/1` |
+| `agent-turn` | `beamtalk_workspace_turns` (`open/3`, `close/1`) |
 | `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta` |
 
 The findings snapshot is the existing `reload-findings` op.
 
-All three answer `{value, Map}` (`handle_term/4`), wire-shaped: binary keys,
+All of them answer `{value, Map}` (`handle_term/4`), wire-shaped: binary keys,
 `null` for an absent value, atoms as their names. `handle/4` is the
 WebSocket-edge JSON wrapper. They ignore `SessionPid`: workspace-global, like
 the browse and editing ops, so `info` also answers a caller that has no
@@ -45,7 +47,8 @@ entries are in the summary, which is `{value, Summary}`:
 ## `changes`
 
 `{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean(),
-<<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]}}}`. `dirty` is `Workspace changes dirtyMethods`, never
+<<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]},
+<<"open_turns">> => [Turn]}}`. `open_turns` are the questions that an IDE's agent works on now. `dirty` is `Workspace changes dirtyMethods`, never
 cut. `entries` is at
 most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 `clean` flags a client uses to pick the pending view. Past 500, pending
@@ -95,7 +98,7 @@ itself, and `null` while its application is not loaded.
 handle(Op, Params, Msg, SessionPid) ->
     beamtalk_repl_ops:encode(handle_term(Op, Params, Msg, SessionPid), Msg).
 
--doc "Term-returning handler for `flush`, `changes` and `info`.".
+-doc "Term-returning handler for `flush`, `changes`, `agent-turn` and `info`.".
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
 handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
@@ -115,8 +118,11 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
         <<"truncated">> => Truncated,
         <<"pending_truncated">> =>
             Truncated andalso lists:all(fun(#{<<"active">> := Active}) -> Active end, Wire),
-        <<"dirty">> => dirty_methods()
+        <<"dirty">> => dirty_methods(),
+        <<"open_turns">> => beamtalk_workspace_turns:open_turns()
     }};
+handle_term(<<"agent-turn">>, Params, _Msg, _SessionPid) ->
+    handle_agent_turn(Params);
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
     {value, #{
         <<"version">> => wire(beamtalk_version:get()),
@@ -127,6 +133,29 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         },
         <<"project">> => project()
     }}.
+
+%% A process can't come over a socket. So only an IDE over distribution can open a question, and it
+%% ends with that IDE's process.
+-spec handle_agent_turn(map()) -> beamtalk_repl_ops:op_result().
+handle_agent_turn(Params) ->
+    Key = maps:get(<<"key">>, Params, undefined),
+    Turn = maps:get(<<"turn">>, Params, undefined),
+    case maps:get(<<"owner">>, Params, undefined) of
+        _ when is_binary(Key), Turn =:= undefined ->
+            ok = beamtalk_workspace_turns:close(Key),
+            {value, #{<<"turn">> => null}};
+        Owner when
+            is_binary(Key), Key =/= <<>>, is_binary(Turn), Turn =/= <<>>, is_pid(Owner)
+        ->
+            ok = beamtalk_workspace_turns:open(Key, Turn, Owner),
+            {value, #{<<"turn">> => Turn}};
+        _ ->
+            {error,
+                invalid_scope(
+                    <<"agent-turn: key and turn must be non-empty Strings, and owner a process">>,
+                    <<"Only an IDE that is attached over distribution can send a process.">>
+                )}
+    end.
 
 %% The edits that a save writes although a later try hides them, each with its diff, which a
 %% shadowed entry does not have otherwise: somebody has to save or undo it and should see it.

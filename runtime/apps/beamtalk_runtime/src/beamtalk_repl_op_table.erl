@@ -53,7 +53,7 @@ both. It is pure data: it never calls a handler module.
 %% so an Observer may call it; `change` compiles, loads or runs code or changes
 %% the image or the ChangeLog, and `save` writes files, the index or history, so
 %% both are Owner-only (ADR 0169 Decision 3); `admin` stops actors or the
-%% workspace. A grant may still say `execute`, which is `change` and `save`
+%% workspace, or says what an agent works on. A grant may still say `execute`, which is `change` and `save`
 %% (`beamtalk_repl_ops:parse_grant/1`). Not `capability_class()`, which says
 %% what a node can do; this says what a caller may do.
 -type access_class() :: read | change | save | admin.
@@ -403,6 +403,20 @@ ops() ->
             >>
         ),
         e(<<"changes">>, beamtalk_repl_ops_state, [], [], always, read),
+        %% `admin`, so that an agent, which has `read` and `change`, can't name its own question.
+        e(
+            <<"agent-turn">>,
+            beamtalk_repl_ops_state,
+            [<<"key">>],
+            [<<"turn">>, <<"owner">>],
+            always,
+            admin,
+            <<
+                "Say which question an IDE's agent works on (`turn`, until the process `owner` ends), "
+                "or without `turn` that it works on none. `owner` is a pid, which only a client over "
+                "distribution can send."
+            >>
+        ),
         e(
             <<"info">>,
             beamtalk_repl_ops_state,

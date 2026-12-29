@@ -23,13 +23,14 @@ on the workspace's.
 The question ends with the process that opened it, so an IDE that is gone leaves none open. A
 restart of this server forgets all of them.
 
-These functions are for the IDE, over distribution. They are no operation, so a connection can't
-name a question for itself. That is no protection: code that an agent evaluates can call them.
+The IDE does it with the operation `agent-turn`. That one is `admin`, which no agent has, and takes a
+process, which only a client over distribution can send. So a connection can't name a question
+for itself. That is no protection: code that an agent evaluates can call these functions.
 """.
 
 -behaviour(gen_server).
 
--export([start_link/0, open/3, close/1, current/2]).
+-export([start_link/0, open/3, close/1, current/2, open_turns/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(TABLE, ?MODULE).
@@ -52,6 +53,15 @@ open(Key, Turn, Owner) when
     is_binary(Key), Key =/= <<>>, is_binary(Turn), Turn =/= <<>>, is_pid(Owner)
 ->
     gen_server:call(?MODULE, {open, Key, Turn, Owner}).
+
+-doc "The questions that an agent works on now, of whichever IDE.".
+-spec open_turns() -> [turn()].
+open_turns() ->
+    try
+        ets:select(?TABLE, [{{'_', '$1', '_', '_'}, [], ['$1']}])
+    catch
+        error:badarg -> []
+    end.
 
 -doc "The connections with `Key` work on no question.".
 -spec close(key()) -> ok.

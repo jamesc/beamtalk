@@ -9,6 +9,7 @@ Each edit is recorded with the question to the IDE's agent that it was made for,
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_ws_state.hrl").
 
 -import(beamtalk_edited_project, [in_project/2, request/4, eval/3]).
@@ -26,6 +27,7 @@ turns_test_() ->
                 {"every kind of edit has the question", fun every_kind_of_edit/1},
                 {"so has one that evaluated code makes elsewhere or later", fun made_elsewhere/1},
                 {"others who edit at the same time have none", fun others_have_none/1},
+                {"an agent can't open a question itself", fun only_an_ide/1},
                 {"two IDEs keep their questions apart", fun two_keys/1},
                 {"a call that began before the question has none", fun older_call/1},
                 {"nor has one that does not say when it began", fun call_without_a_time/1},
@@ -49,8 +51,20 @@ with_turns(Ctx, Test) ->
 
 %%% Helpers
 
+%% As the IDE does it, over distribution.
 open(Key, Turn) ->
-    ok = beamtalk_workspace_turns:open(Key, Turn, self()).
+    open(Key, Turn, self()).
+
+open(Key, Turn, Owner) ->
+    {value, #{<<"turn">> := Turn}} = beamtalk_repl_ops:request(
+        <<"agent-turn">>, #{<<"key">> => Key, <<"turn">> => Turn, <<"owner">> => Owner}, self()
+    ),
+    ok.
+
+close(Key) ->
+    {value, #{<<"turn">> := null}} =
+        beamtalk_repl_ops:request(<<"agent-turn">>, #{<<"key">> => Key}, self()),
+    ok.
 
 %% A request of a connection that authenticated with `Key`, of a call that begins now.
 send(Key, Ctx, Op, Params) ->
@@ -91,6 +105,11 @@ turns(#{shell := Shell}) ->
 entries(Shell) ->
     {value, #{<<"entries">> := Entries}} = request([read], Shell, <<"changes">>, #{}),
     Entries.
+
+%% The questions that are worked on.
+open_turns(#{shell := Shell}) ->
+    {value, #{<<"open_turns">> := Open}} = request([read], Shell, <<"changes">>, #{}),
+    Open.
 
 %%% Tests
 
@@ -151,12 +170,32 @@ others_have_none(Ctx) ->
     send(<<"unknown">>, Ctx, <<"save-method">>, edit(<<"m4">>, <<"40">>)),
     ?assertEqual([null, <<"q1">>, null, null], [json_nil(T) || T <- turns(Ctx)]).
 
+only_an_ide(#{shell := Shell} = Ctx) ->
+    Params = #{key => ?KEY, turn => <<"q1">>, owner => self()},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = permission_denied}},
+        request(?AGENT, Shell, <<"agent-turn">>, Params)
+    ),
+    %% Nor does what comes over a socket name a process.
+    Text = Params#{owner => <<"<0.1.0>">>},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request([admin], Shell, <<"agent-turn">>, Text)
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request([admin], Shell, <<"agent-turn">>, maps:remove(owner, Params))
+    ),
+    ?assertEqual([], open_turns(Ctx)).
+
 two_keys(Ctx) ->
     open(?KEY, <<"q1">>),
     open(?OTHER_KEY, <<"q2">>),
     send(?KEY, Ctx, <<"save-method">>, edit(<<"m1">>, <<"10">>)),
     send(?OTHER_KEY, Ctx, <<"save-method">>, edit(<<"m2">>, <<"20">>)),
-    ok = beamtalk_workspace_turns:close(?KEY),
+    ?assertEqual([<<"q1">>, <<"q2">>], lists:sort(open_turns(Ctx))),
+    close(?KEY),
+    ?assertEqual([<<"q2">>], open_turns(Ctx)),
     send(?OTHER_KEY, Ctx, <<"save-method">>, edit(<<"m3">>, <<"30">>)),
     ?assertEqual([<<"q1">>, <<"q2">>, <<"q2">>], turns(Ctx)).
 
@@ -174,7 +213,7 @@ call_without_a_time(Ctx) ->
 
 after_the_answer(Ctx) ->
     open(?KEY, <<"q1">>),
-    ok = beamtalk_workspace_turns:close(?KEY),
+    close(?KEY),
     send(?KEY, Ctx, <<"save-method">>, edit(<<"m1">>, <<"10">>)),
     ?assertEqual([null], [json_nil(T) || T <- turns(Ctx)]).
 
@@ -184,7 +223,7 @@ the_ide_is_gone(Ctx) ->
             stop -> ok
         end
     end),
-    ok = beamtalk_workspace_turns:open(?KEY, <<"q1">>, Ide),
+    open(?KEY, <<"q1">>, Ide),
     Now = fun() -> beamtalk_workspace_turns:current(?KEY, os:system_time(millisecond)) end,
     ?assertEqual(<<"q1">>, Now()),
     Ide ! stop,

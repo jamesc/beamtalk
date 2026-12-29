@@ -907,6 +907,19 @@
         }
       }
     },
+    "agent-turn": {
+      "op": "agent-turn",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "turn": "5f2c"
+        }
+      }
+    },
     "changes": {
       "op": "changes",
       "response": {
@@ -951,7 +964,10 @@
             "Counter": [
               "increment"
             ]
-          }
+          },
+          "open_turns": [
+            "5f2c"
+          ]
         }
       }
     },

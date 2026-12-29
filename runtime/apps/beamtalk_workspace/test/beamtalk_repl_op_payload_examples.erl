@@ -409,6 +409,7 @@ examples() ->
                 ],
                 <<"conflicts">> => []
             }}},
+        {<<"agent-turn">>, <<"agent-turn">>, {value, #{<<"turn">> => <<"5f2c">>}}},
         {<<"changes">>, <<"changes">>,
             {value, #{
                 <<"entries">> => [
@@ -439,6 +440,7 @@ examples() ->
                     }
                 ],
                 <<"truncated">> => false,
+                <<"open_turns">> => [<<"5f2c">>],
                 <<"pending_truncated">> => false,
                 <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},
