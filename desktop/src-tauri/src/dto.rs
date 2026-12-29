@@ -286,7 +286,11 @@ mod list_tests {
         let home = Path::new("/Users/ada");
         workspace_views(&summaries, Some(home), |_| false, |_| None, |_| None)
             .into_iter()
-            .map(|view| (view.name, view.shows_id, view.path.unwrap()))
+            .map(|view| {
+                // Windows joins with its own separator.
+                let path = view.path.unwrap().replace('\\', "/");
+                (view.name, view.shows_id, path)
+            })
             .collect()
     }
 

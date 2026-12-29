@@ -26,6 +26,10 @@ desktop/
       projects.rs        The list's other commands (BT-7347): choose a folder,
                          new project, start, stop, show the folder or the log,
                          open in the browser, hide
+      ide.rs             Which IDE a project opens with: one that fits its
+                         version, downloaded after asking, else the app's own
+                         (BT-7348). Finding and downloading are the broker's
+                         `ide_source`, shared with `beamtalk ide`
       menu.rs            App-wide menu (BT-3244): swaps the native ⌘/Ctrl+W
                            "Close Window" item for a plain ⇧⌘W one, freeing
                            ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
@@ -89,8 +93,8 @@ macOS arm64 + x86_64, and Windows x86_64, bundling a freshly-built
 `dist-liveview` release (`just dist-liveview`) as a Tauri resource —
 `tauri.conf.json`'s `bundle.resources` maps repo-root `dist-liveview/` to
 `dist-liveview/` inside the app's resource dir, exactly where `launcher.rs`'s
-`BUNDLED_LAUNCHER_RELATIVE_PATH` expects it once no
-`BEAMTALK_ATTACH_LAUNCHER` override is set. `bin/server`/`bin\bt_attach.bat`
+`BUNDLED_RELEASE` expects it. The app uses it for the projects it fits and those
+with no better IDE (`ide.rs`). `bin/server`/`bin\bt_attach.bat`
 are never modified — the workflow runs the same `just dist-liveview` recipe a
 from-source dev uses (via a `[windows]`-tagged PowerShell variant of that
 Justfile recipe on Windows, since `bin/server`'s bash-script role there has no
@@ -387,8 +391,8 @@ status" above); Linux and Windows are the remaining gap.
 # Point the broker at a from-source dist-liveview build instead of the
 # resource-bundled one CI packages (BT-2987) — simplest for local iteration,
 # since it skips a full `cargo tauri build`. Debug builds (`cargo tauri dev`)
-# only: a release build ignores the override and runs the bundled launcher
-# (BT-5194):
+# only: a release build ignores the override (BT-5194). Without it the app finds
+# the build itself if your `beamtalk` comes from the same source tree:
 just dist-liveview   # from editors/liveview/, produces bin/server
 export BEAMTALK_ATTACH_LAUNCHER=/path/to/dist-liveview/bin/server
 

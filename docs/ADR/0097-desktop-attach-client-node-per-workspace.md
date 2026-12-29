@@ -511,7 +511,8 @@ the spike's no-shell coordinator comparison effectively subsumes it.
   private surface with no versioned protocol; the dist protocol itself must
   also stay OTP-compatible across the gap. The `/readiness` handshake (Impl
   §1c) is the mitigation: the workspace reports a runtime/protocol version and
-  the front refuses or warns on mismatch.
+  the front refuses or warns on mismatch. *(Amended 2026-12-28, BT-7348: see
+  [Amendment](#amendment-2026-12-28-the-ide-fits-the-workspace-bt-7348).)*
 - **The broker inherits security-critical responsibilities the BEAM release
   won't enforce for it:** forcing a loopback bind (the prod default is
   all-interfaces), refusing OIDC config, and pinning `check_origin`. Get one
@@ -606,6 +607,27 @@ CI release lanes. **Not** affected: the wire/RPC/eval layer, the Rust toolchain.
 - BT-3616 — Follow-up (from [ADR 0126](0126-distribution-location-transparent-actors.md) §9 item 5): `ensure_distributed/0` now starts the front as a **hidden** node (`:net_kernel.start/2` with `hidden: true`), so it no longer appears in the workspace's visible `nodes()`, fires `NodeUp`/`NodeDown`, or joins shape-skew checks / the `global` mesh
 
 **Status:** Complete — all issues above are Done (epic BT-2982 closed 2026-08-07; BT-3616 closed 2026-09-24).
+
+## Amendment 2026-12-28: the IDE fits the workspace (BT-7348)
+
+The decision above has the app run the one `bt_attach` it bundles. It still
+bundles one, but runs it only for a workspace that it fits, or that no other
+fits. For all others the app runs the IDE of the workspace's own version, from
+the places `beamtalk ide` uses: the source tree that the installed `beamtalk`
+was built in, `~/.beamtalk/ide/<version>`, or the archive published for that
+version, downloaded into that folder after asking.
+
+- **Skew** between front and workspace is gone where there is such an IDE. What
+  remains is the app's own check of the protocol, which refuses a workspace of
+  another protocol version.
+- **What runs is no longer all inside the app.** The app already runs the
+  installed `beamtalk` from the person's home; the IDE beside it is no weaker a
+  place. The checks are those of `beamtalk ide`, in one implementation
+  (`beamtalk-desktop-broker::ide_source`): HTTPS only, the checksum before
+  anything is unpacked, the version after it. `BEAMTALK_ATTACH_LAUNCHER` stays
+  ignored in release builds.
+- The local-only posture is unchanged: the broker starts whichever IDE it is
+  with the same loopback bind, and refuses OIDC configuration.
 
 ## References
 - Related issues: BT-2982 (Epic), BT-2983–BT-2989 (see Implementation Tracking above)

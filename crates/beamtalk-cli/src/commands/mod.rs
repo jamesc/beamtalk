@@ -144,7 +144,7 @@ pub(crate) mod erlfmt;
 pub mod escript;
 pub(crate) mod fixture;
 pub mod fmt;
-pub(crate) mod fs_retry;
+pub(crate) use beamtalk_process::fs_retry;
 pub mod generate;
 pub(crate) mod git_exec;
 pub mod ide;

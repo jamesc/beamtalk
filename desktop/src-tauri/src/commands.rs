@@ -31,6 +31,7 @@
 //! Tauri's async-runtime thread pool instead, off the UI thread, without
 //! requiring the function itself to be `async fn` or to `.await` anything.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -50,10 +51,10 @@ use beamtalk_desktop_shell::attach::{AttachDecision, AttachedFront, window_label
 
 use crate::dto::{
     AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, Failure, Help, PickerView,
-    VersionView, missing_programs, refusal, workspace_views,
+    missing_programs, refusal, workspace_views,
 };
 use crate::state::{AppState, StopsInFlight};
-use crate::{links, menu, projects};
+use crate::{ide, links, menu, projects};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
 /// generous headroom above a healthy boot, not a measured requirement. It
@@ -100,22 +101,25 @@ pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String>
     let mut summaries = projects::all(&state).map_err(|e| e.to_string())?;
     let remembered = locked(&state.projects).clone();
     summaries.retain(|workspace| !remembered.is_hidden(workspace));
-    let ide = ide_release::launcher_version(&state.launcher);
-    let attach = locked(&state.attach);
-    let mut versions = locked(&state.versions);
     // What was found out about one that stopped says nothing about its next run.
-    versions.retain(|id, _| summaries.iter().any(|w| w.alive && w.id == *id));
+    locked(&state.versions).retain(|id, _| summaries.iter().any(|w| w.alive && w.id == *id));
+    let versions: HashMap<_, _> = summaries
+        .iter()
+        .filter(|workspace| workspace.alive)
+        .filter_map(|workspace| {
+            let runs = projects::version_in(&state, workspace)?;
+            Some((workspace.id.clone(), ide::seen(&state, &runs)))
+        })
+        .collect();
+    let attach = locked(&state.attach);
     let workspaces = workspace_views(
         &summaries,
         dirs::home_dir().as_deref(),
         |id| attach.is_attached(id),
-        |workspace| {
-            let runs = versions.get(&workspace.id).or(workspace.version.as_ref());
-            runs.map(|runs| VersionView::new(runs, ide.as_deref()))
-        },
+        |workspace| versions.get(&workspace.id).cloned(),
         |workspace| remembered.last_open(workspace),
     );
-    drop((attach, versions));
+    drop(attach);
     // Not waited for: a list that is there must not take as long as the shell.
     let missing = state
         .known_search_path()
@@ -194,11 +198,12 @@ fn attach_and_open_window(
     workspace_id: &str,
     generation: u64,
 ) -> Result<AttachOutcome, Failure> {
+    let launcher = ide::launcher_for(app, state, workspace_id).map_err(|why| did_not_open(&why))?;
     emit_progress(app, workspace_id, "spawning");
-    tracing::info!(workspace_id, "spawning front");
+    tracing::info!(workspace_id, launcher = %launcher.display(), "spawning front");
 
-    let launcher = state.launcher.clone();
-    let mut launch_config = LaunchConfig::new(launcher.clone(), workspace_id.to_string());
+    let ide_version = ide_release::launcher_version(&launcher);
+    let mut launch_config = LaunchConfig::new(launcher, workspace_id.to_string());
     let search_path = state.search_path();
     launch_config.path = search_path.to_str().map(str::to_string);
     launch_config.cli_path = cli_ops::resolve_cli_path(search_path).ok();
@@ -232,7 +237,8 @@ fn attach_and_open_window(
     // `kill_and_untrack` (which also clears both of the above) rather than
     // a local `child.kill()` — the child is no longer this function's to
     // kill directly once it's in the shared map.
-    persist_front_record(workspace_id, port, pid, child.instance_id());
+    let owner = reap::FrontOwner::this_process(ide_version.as_deref().unwrap_or("unknown"));
+    persist_front_record(workspace_id, port, pid, child.instance_id(), owner);
     locked(&state.children).insert(workspace_id.to_string(), child);
 
     emit_progress(app, workspace_id, "probing");
@@ -294,15 +300,19 @@ fn attach_and_open_window(
         ReadinessState::Failed(reason) => {
             tracing::error!(workspace_id, ?reason, "readiness failed");
             kill_and_untrack(state, workspace_id, port);
-            return Err(match &reason {
-                readiness::FailureReason::ProtocolMismatch { .. }
-                | readiness::FailureReason::WorkspaceTooOld => {
-                    let runs = locked(&state.versions).get(workspace_id).cloned();
-                    let ide = ide_release::launcher_version(&launcher);
-                    Failure::new(refusal(runs.as_deref(), ide.as_deref()), &DID_NOT_OPEN)
+            let needs = match &reason {
+                // The app checks this itself, whichever IDE it opens.
+                readiness::FailureReason::ProtocolMismatch { .. } => {
+                    Some(readiness::own_version().to_string())
                 }
-                _ => did_not_open(&format!("{}.", reason.describe())),
-            });
+                readiness::FailureReason::WorkspaceTooOld => ide_version,
+                _ => return Err(did_not_open(&format!("{}.", reason.describe()))),
+            };
+            let runs = locked(&state.versions).get(workspace_id).cloned();
+            return Err(Failure::new(
+                refusal(runs.as_deref(), needs.as_deref()),
+                &DID_NOT_OPEN,
+            ));
         }
         ReadinessState::TimedOut(timed_out_stage) => {
             tracing::error!(workspace_id, ?timed_out_stage, "readiness timed out");
@@ -534,18 +544,23 @@ fn ask_to_close(app: &AppHandle, what: &str, workspace_ids: &[String], working: 
                 working.join(" and ")
             ),
             verb,
+            no: "Cancel",
+            kind: MessageDialogKind::Warning,
         },
     )
 }
 
-/// A question before something is lost.
+/// A question before something is lost or downloaded.
 pub struct Question<'a> {
     /// The label of the window it belongs to.
     pub window: &'a str,
     pub title: &'a str,
     pub message: &'a str,
-    /// The button that goes on; the other one is *Cancel*.
+    /// The button that goes on.
     pub verb: &'a str,
+    /// The other button.
+    pub no: &'a str,
+    pub kind: MessageDialogKind,
 }
 
 /// Ask it and wait for the answer, so never on the main thread, which shows it.
@@ -554,10 +569,10 @@ pub fn ask(app: &AppHandle, question: &Question<'_>) -> bool {
         .dialog()
         .message(question.message)
         .title(question.title)
-        .kind(MessageDialogKind::Warning)
+        .kind(question.kind)
         .buttons(MessageDialogButtons::OkCancelCustom(
             question.verb.to_string(),
-            "Cancel".to_string(),
+            question.no.to_string(),
         ));
     if let Some(window) = app.get_webview_window(question.window) {
         dialog = dialog.parent(&window);
@@ -799,7 +814,13 @@ fn initial_node_name(workspace_id: &str, pid: u32) -> String {
     }
 }
 
-fn persist_front_record(workspace_id: &str, port: u16, pid: u32, instance_id: &str) {
+fn persist_front_record(
+    workspace_id: &str,
+    port: u16,
+    pid: u32,
+    instance_id: &str,
+    owner: reap::FrontOwner,
+) {
     let Ok(dir) = reap::state_dir() else {
         return;
     };
@@ -810,7 +831,7 @@ fn persist_front_record(workspace_id: &str, port: u16, pid: u32, instance_id: &s
         node_name: initial_node_name(workspace_id, pid),
         start_time: reap::proc_start_time(pid),
         instance_id: instance_id.to_string(),
-        owner: None,
+        owner: Some(owner),
     };
     let _ = reap::save_record(&dir, &record);
 }
@@ -980,6 +1001,7 @@ fn reflect_connection_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launcher::Launcher;
     use std::path::PathBuf;
 
     /// A long-running stand-in for a front process.
@@ -1006,7 +1028,7 @@ mod tests {
     #[test]
     fn quit_cleanup_stops_and_untracks_every_tracked_front() {
         let app = tauri::test::mock_app();
-        let state = AppState::new(PathBuf::from("unused-in-this-test"));
+        let state = AppState::new(Launcher::Named(PathBuf::from("unused-in-this-test")));
         let mut pids = Vec::new();
         for id in ["first", "second"] {
             let front = beamtalk_desktop_broker::spawn::SpawnedFront::from_child_for_tests(
@@ -1059,7 +1081,7 @@ mod tests {
     #[test]
     fn quit_waits_for_a_stop_already_in_progress_elsewhere() {
         let app = tauri::test::mock_app();
-        let state = AppState::new(PathBuf::from("unused-in-this-test"));
+        let state = AppState::new(Launcher::Named(PathBuf::from("unused-in-this-test")));
         let front = beamtalk_desktop_broker::spawn::SpawnedFront::from_child_for_tests(
             long_running_child(),
         )

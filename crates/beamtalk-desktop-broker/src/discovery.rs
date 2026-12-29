@@ -55,7 +55,7 @@ pub struct WorkspaceSummary {
     pub alive: bool,
     /// The version of Beamtalk its last run was, which is the current one while
     /// it is [`Self::alive`]. `None` for a workspace that never ran, or whose
-    /// Beamtalk is too old to write it down.
+    /// Beamtalk is too old to write it down, even if an earlier run did.
     pub version: Option<String>,
     /// When it was last used, in seconds since 1970.
     pub last_active: Option<u64>,
@@ -90,6 +90,9 @@ struct RawMetadata {
     node_name: Option<String>,
     #[serde(default)]
     beamtalk_version: Option<String>,
+    /// The process that wrote `beamtalk_version`.
+    #[serde(default)]
+    beamtalk_version_pid: Option<u32>,
     #[serde(default)]
     last_active: Option<u64>,
 }
@@ -123,6 +126,16 @@ fn parse_metadata(dir_name: &str, content: &str) -> Result<WorkspaceSummary> {
         version: raw.beamtalk_version,
         last_active: raw.last_active,
     })
+}
+
+/// Whether the version in `metadata` is of the run whose `pid` file says `pid`.
+/// Up to 0.11 a node leaves the version of an earlier run as it was. A node that
+/// `beamtalk run` starts has no `pid` file, and a workspace of its own.
+fn version_is_of_this_run(metadata: &str, pid: Option<&str>) -> bool {
+    let wrote = serde_json::from_str::<RawMetadata>(metadata)
+        .ok()
+        .and_then(|raw| raw.beamtalk_version_pid);
+    pid.is_none_or(|pid| pid.trim().parse().ok() == wrote)
 }
 
 /// [`WorkspaceSummary::name`] of the workspace `workspace_id`; its id if its
@@ -217,6 +230,10 @@ pub fn discover_workspaces() -> Result<Vec<WorkspaceSummary>> {
             tracing::warn!(workspace = dir_name, "skipping unparsable metadata.json");
             continue;
         };
+        let pid = std::fs::read_to_string(path.join("pid")).ok();
+        if !version_is_of_this_run(&content, pid.as_deref()) {
+            summary.version = None;
+        }
         let short_name = summary.node_name.split('@').next().unwrap_or("");
         summary.alive = epmd_names.iter().any(|n| n == short_name);
         summaries.push(summary);
@@ -279,6 +296,17 @@ mod tests {
 
         let null_path = parse_metadata("dir", &fixture["null_project_path"].to_string()).unwrap();
         assert_eq!(null_path.project_path, None);
+    }
+
+    #[test]
+    fn a_version_from_an_earlier_run_is_not_the_one_that_runs() {
+        let new = r#"{"beamtalk_version":"0.12.0","beamtalk_version_pid":42}"#;
+        assert!(version_is_of_this_run(new, Some("42\n")));
+        assert!(version_is_of_this_run(new, None));
+        // Then 0.11 ran it, which keeps the keys it does not know.
+        assert!(!version_is_of_this_run(new, Some("43")));
+        let without = r#"{"beamtalk_version":"0.12.0"}"#;
+        assert!(!version_is_of_this_run(without, Some("42")));
     }
 
     #[test]

@@ -33,6 +33,10 @@
 //! - [`ssh_run`]: run that `ssh` as a child, wait with Ctrl-C ignored, add
 //!   the 127/255 hint and return its status; shared by `beamtalk` and
 //!   `beamtalk-mcp` (ADR 0165).
+//! - [`file_lock`]: the exclusive file lock that beamtalk processes keep out of
+//!   each other's way with (BT-7348).
+//! - [`fs_retry`]: file operations that ride out Windows' transient sharing
+//!   errors.
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 //! - [`replace`]: move one file over another in one step, on Windows too.
 //! - [`tether`]: run a build tool that ends with this process, even when this
@@ -53,6 +57,8 @@ pub mod descendants;
 pub mod erl;
 pub mod escalate;
 pub mod exit_code;
+pub mod file_lock;
+pub mod fs_retry;
 pub mod proc_stat;
 pub mod replace;
 pub mod spawn_gate;

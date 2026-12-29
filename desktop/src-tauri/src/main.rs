@@ -27,6 +27,7 @@
 mod app_commands;
 mod commands;
 mod dto;
+mod ide;
 mod launcher;
 mod links;
 mod logging;
@@ -46,7 +47,7 @@ use state::AppState;
 
 fn main() {
     // Must run before any other `tracing::` call this process makes,
-    // including the reap sweep and `resolve_launcher_path` calls in
+    // including the reap sweep and `resolve_launcher` calls in
     // `.setup()` just below — see `logging::init_logging`'s doc comment.
     // Managed as Tauri state (below, in `.setup()`) rather than left as a
     // local binding: `commands::quit_app` and this file's own
@@ -114,8 +115,8 @@ fn main() {
     let app = builder
         .setup(move |app| {
             sweep_orphans();
-            let launcher = launcher::resolve_launcher_path(app.handle());
-            tracing::info!(launcher = %launcher.display(), "resolved bt_attach launcher path");
+            let launcher = launcher::resolve_launcher(app.handle());
+            tracing::info!(?launcher, "resolved the app's own IDE");
             let mut state = AppState::new(launcher);
             match beamtalk_desktop_broker::projects::default_file() {
                 Ok(file) => state = state.remembering(file),
