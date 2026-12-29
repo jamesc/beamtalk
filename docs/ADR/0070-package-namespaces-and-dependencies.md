@@ -7,6 +7,8 @@ Implemented (2026-03-24). Supersedes [ADR 0031](0031-flat-namespace-for-v01.md) 
 
 > **Amended by [ADR 0171](0171-registry-pin-is-a-lower-bound.md) (2026-12-26), version policy.** For registry dependencies, a version means "at least this one, within a compatible series", and the graph uses the highest version named. Different versions are an error only across series.
 
+> **To be amended by [ADR 0174](0174-class-known-by-package-and-name.md) (accepted 2026-12-29, not built yet), §3, §4 and §6.** A package can say that its classes are known by their full names, and two packages may then define the same class name. Until that is built, a clash stays the build error described here. Only `package@Class` in annotations and type patterns, as §4 already says, is being built now (BT-7398).
+
 **Note (2026-07-26):** the "Alternative: Registry-Based Dependencies (Hex.pm)" deferred below shipped in minimal, non-hex.pm form via the library registry epic (BT-2977) — see [ADR 0073](0073-package-distribution-and-discovery.md)'s "Amendment (2026-07-26)" for what was built and how it relates to what this section deferred.
 
 **Note (2026-11-23, BT-5113):** this ADR was written when the REPL had `:load` and `:reload` commands. They no longer exist (`:load path` is a parse error). Today use `Workspace load: "path"` for one file (a directory raises `eisdir`), `ClassName reload` for one class, and `:sync` for the whole project. The decision text below is unchanged.
