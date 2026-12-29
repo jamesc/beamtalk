@@ -699,68 +699,6 @@ defmodule BtAttach.Workspace do
   def browse_alias_source(name, package) when is_binary(name) and is_binary(package),
     do: dispatch_browse("browse-alias-source", %{"name" => name, "package" => package})
 
-  @doc """
-  Save (edit → compile → reload → write-back) a project-owned native (`.erl`)
-  module (BT-2670, `save-native-source`). `module` is the native module name,
-  `source` the edited Erlang source. The workspace re-derives project ownership
-  server-side (never trusting the client) and rejects any deps/stdlib /
-  outside-project target with a structured `#beamtalk_error{}`.
-
-  On success the op compiles the edited buffer, hot-loads the module into the live
-  VM, and writes the source to disk. Returns the live op term verbatim:
-
-    * clean compile → `{:value, %{"module" => _, "source_file" => _, "ok" => true}}`
-    * compile error → `{:value, %{"module" => _, "source_file" => _, "errors" => [_]}}`
-      (the same structured error-map shape the load path uses, rendered inline)
-    * a non-editable / bad-param target → `{:error, reason}`
-
-  Goes through `dispatch_browse/2` (the curated op dispatcher), so a dead
-  workspace degrades to `{:error, {:unreachable, _}}` like every other Attach op.
-  """
-  @spec save_native_source(String.t(), String.t()) :: {:value, term()} | {:error, term()}
-  def save_native_source(module, source) when is_binary(module) and is_binary(source),
-    do: dispatch_browse("save-native-source", %{"module" => module, "source" => source})
-
-  @doc """
-  Add or rename a `// === Name ===` section-divider comment in `class`'s
-  `.bt` source file (BT-3238, `save-section`) — the System Browser's
-  file/class-level section-authoring affordance. Per BT-2601's design ("the
-  divider comment is the storage, no sidecar metadata"), this writes the
-  divider text directly into the source file; it is not a method-body edit
-  and does not touch the ADR 0082 patch/ChangeLog/flush pipeline.
-
-  Exactly one of two params selects the mode:
-
-    * `old_name` (non-nil): **rename** the existing category with that
-      divider name to `new_name`.
-    * `before_selector` (+ optional `before_side`, `"instance"` by default,
-      non-nil): **insert** a brand-new `// === new_name ===` divider
-      directly above that method.
-
-  The workspace re-derives the write target (and its project ownership)
-  server-side from the class's own compile-info — never a client-supplied
-  path — and rejects any deps/stdlib/file-less class with a structured
-  `#beamtalk_error{}`.
-
-  Returns `{:value, %{"class" => _, "source_file" => _, "ok" => true}}` on
-  success; `{:error, reason}` for a bad param, an unknown/non-editable
-  class, or a section/method that can't be located.
-  """
-  @spec save_section(String.t(), String.t(), keyword()) :: {:value, term()} | {:error, term()}
-  def save_section(class, new_name, opts \\ [])
-      when is_binary(class) and is_binary(new_name) and is_list(opts) do
-    params =
-      %{"class" => class, "new_name" => new_name}
-      |> maybe_put_param("old_name", Keyword.get(opts, :old_name))
-      |> maybe_put_param("before_selector", Keyword.get(opts, :before_selector))
-      |> maybe_put_param("before_side", Keyword.get(opts, :before_side))
-
-    dispatch_browse("save-section", params)
-  end
-
-  defp maybe_put_param(params, _key, nil), do: params
-  defp maybe_put_param(params, key, value) when is_binary(value), do: Map.put(params, key, value)
-
   # ── navigation-surface: senders/implementors + omni-search index ────────────
   #
   # BT-2495 (Cockpit Phase 3): two navigation aids ride the SAME term-returning
@@ -818,27 +756,10 @@ defmodule BtAttach.Workspace do
       })
 
   @doc """
-  Return the **required methods** of a protocol (`nav-query`
-  `kind=required_methods`, BT-2639) — the protocol equivalent of Implementors,
-  backing the System Browser's protocol-definition action row. `protocol` is the
-  protocol name. Each `"sites"` row carries `class` (the protocol), `class_side`
-  (class-side requirements distinguished from instance-side), `method` (the
-  required selector), and `line`/`source_file` (`null` — a requirement has no
-  defining site). Backed by `beamtalk_protocol_registry`, so a non-protocol /
-  unknown name resolves to an empty list, not an error.
-  """
-  @spec required_methods_of(String.t()) :: {:value, term()} | {:error, term()}
-  def required_methods_of(protocol) when is_binary(protocol),
-    do: dispatch_browse("nav-query", %{"kind" => "required_methods", "class" => protocol})
-
-  @doc """
   Return the **conforming classes** of a protocol (`nav-query`
-  `kind=conforming_classes`, BT-2639) — the protocol equivalent of Senders,
-  backing the System Browser's protocol-definition action row. `protocol` is the
-  protocol name. Each `"sites"` row carries `class` (a conforming class),
+  `kind=conforming_classes`, BT-2639). `protocol` is the protocol name. Each `"sites"` row carries `class` (a conforming class),
   `class_side` (`false`), `method` (`null` — a class, not a selector), and
-  `source_file`. Conformance is structural (BT-1611). Like `required_methods_of/1`,
-  an unknown / non-protocol name yields an empty list rather than an error.
+  `source_file`. Conformance is structural (BT-1611): an unknown / non-protocol name yields an empty list rather than an error.
   """
   @spec conforming_classes_of(String.t()) :: {:value, term()} | {:error, term()}
   def conforming_classes_of(protocol) when is_binary(protocol),
@@ -1386,6 +1307,9 @@ defmodule BtAttach.Workspace do
        when is_binary(op) and is_map(params) and is_pid(session_pid) do
     request_op(op, params, session_pid, simple_op_timeout(op))
   end
+
+  defp maybe_put_param(params, _key, nil), do: params
+  defp maybe_put_param(params, key, value) when is_binary(value), do: Map.put(params, key, value)
 
   # Dispatch a browse op through the op layer's request entry point
   # (`beamtalk_repl_ops:request/3`). The browse ops ignore the session pid (they
@@ -2645,21 +2569,6 @@ defmodule BtAttach.Workspace do
   """
   @spec system_supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
   def system_supervision_tree, do: tree_result(dispatch_browse("process-tree-system", %{}))
-
-  @doc """
-  The connected visible cluster nodes with their shape-skew counts (ADR 0126
-  §8/§10), through the `nodes` operation, for the Processes pane (BT-5825).
-  Returns `{:ok, rows}` (`%{"name" => _, "skewCount" => _}` maps) or
-  `{:error, reason}`.
-  """
-  @spec nodes() :: {:ok, [map()]} | {:error, term()}
-  def nodes do
-    case dispatch_browse("nodes", %{}) do
-      {:value, rows} when is_list(rows) -> {:ok, rows}
-      {:error, _} = error -> error
-      other -> {:error, {:unexpected_reply, other}}
-    end
-  end
 
   defp tree_result({:value, %{"nodes" => rows} = reply}) when is_list(rows),
     do: {:ok, rows, Map.get(reply, "truncated", false) == true}

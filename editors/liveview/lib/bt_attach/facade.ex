@@ -96,12 +96,9 @@ defmodule BtAttach.Facade do
     # read of process structure that runs no user code, scoped like `actors`.
     # `processes_system` is the whole-node view (runtime internals, other
     # sessions' supervisors, foreign processes), so it is `:change`:
-    # Owner-only, as the workspace's own access class for it is. `nodes` lists
-    # the connected cluster nodes with their shape-skew counts (ADR 0126), a
-    # `:read`.
+    # Owner-only, as the workspace's own access class for it is.
     processes: :read,
     processes_system: :change,
-    nodes: :read,
     complete: :read,
     # BT-2555: live-image hover docs for the cockpit editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
@@ -160,21 +157,6 @@ defmodule BtAttach.Facade do
     # so it is `:read`, safe for the Observer role, scoped like the other
     # browse ops.
     browse_categories: :read,
-    # BT-3238: add/rename a `// === Name ===` section-divider comment,
-    # writing the comment text directly into the class's on-disk `.bt` file.
-    # It mutates the working tree (like `save_native_source`), so it is
-    # `:save` — Owner-only. The workspace re-derives project ownership
-    # server-side and rejects any deps/stdlib/outside-project target, so the
-    # gate is defence in depth, not the sole guard.
-    save_section: :save,
-    # BT-2670: edit → compile → reload → write-back for a project-owned native
-    # (`.erl`) module. It compiles the edited buffer, hot-loads the module, and
-    # writes the source to disk — mutating both the live image and the working
-    # tree — so it is `:save`,
-    # Owner-only. The workspace re-derives project ownership server-side and
-    # rejects any deps/stdlib/outside-project target, so the gate is defence in
-    # depth, not the sole guard.
-    save_native_source: :save,
     # BT-2495 (Cockpit Phase 3): the navigation aids — Senders/Implementors
     # popovers (`senders`/`implementors`) and the top-bar omni search (`symbols`).
     # Each is a thin `:read` facade over the navigation channel the LSP/MCP
@@ -184,12 +166,10 @@ defmodule BtAttach.Facade do
     # the Observer role, scoped exactly like the browse ops.
     senders: :read,
     implementors: :read,
-    # BT-2639: the protocol equivalents of senders/implementors — the System
-    # Browser's protocol-definition action row. Same thin `:read` facade over the
-    # `nav-query` channel (kinds `required_methods` / `conforming_classes`, backed
-    # by `beamtalk_protocol_registry`). Pure reflection, no user code, so they are
-    # safe for the Observer role, scoped exactly like `senders`/`implementors`.
-    required_methods: :read,
+    # BT-2639: the classes that conform to a protocol. The same thin `:read` facade
+    # over the `nav-query` channel (kind `conforming_classes`, backed by
+    # `beamtalk_protocol_registry`). Pure reflection, no user code, so it is safe for
+    # the Observer role, scoped exactly like `senders`/`implementors`.
     conforming_classes: :read,
     # Where a type alias is used: the methods and fields whose types name it (BT-7360).
     type_users: :read,
@@ -320,7 +300,6 @@ defmodule BtAttach.Facade do
     crashes: :local,
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
-    nodes: ["nodes"],
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
@@ -339,11 +318,8 @@ defmodule BtAttach.Facade do
     browse_type_aliases: ["browse-type-aliases"],
     browse_alias_source: ["browse-alias-source"],
     browse_categories: ["browse-categories"],
-    save_section: ["save-section"],
-    save_native_source: ["save-native-source"],
     senders: ["nav-query"],
     implementors: ["nav-query"],
-    required_methods: ["nav-query"],
     conforming_classes: ["nav-query"],
     type_users: ["nav-query"],
     callers_of_native_module: ["nav-query"],
@@ -469,10 +445,9 @@ defmodule BtAttach.Facade do
   defp invoke(:crashes, _params, _ctx), do: client().crashes()
 
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
-  # own wire op (`process-tree`, `process-tree-system`), and the node list.
+  # own wire op (`process-tree`, `process-tree-system`).
   defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
   defp invoke(:processes_system, _params, _ctx), do: client().system_supervision_tree()
-  defp invoke(:nodes, _params, _ctx), do: client().nodes()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the workspace/cockpit UI's initial-load / manual-refresh
@@ -558,35 +533,6 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # BT-2670: save a project-owned native (`.erl`) module — compile the edited
-  # buffer, hot-reload the module, and write the source to disk. `module` is the
-  # native module name, `source` the edited Erlang. The workspace re-derives
-  # project ownership server-side and rejects deps/stdlib/outside-project targets;
-  # bad params are `:invalid_params` with no dist call, matching the other ops.
-  defp invoke(:save_native_source, %{module: module, source: source}, _ctx) do
-    if is_binary(module) and is_binary(source),
-      do: client().save_native_source(module, source),
-      else: {:error, :invalid_params}
-  end
-
-  # BT-3238: add/rename a `// === Name ===` section divider. `class`/`new_name`
-  # are required; exactly one of `old_name` (rename) / `before_selector`
-  # (insert, with optional `before_side`) selects the mode — the workspace
-  # client passes through whichever is present and lets the workspace-side
-  # `save-section` op validate the combination.
-  defp invoke(:save_section, %{class: class, new_name: new_name} = params, _ctx) do
-    if is_binary(class) and is_binary(new_name) do
-      opts =
-        [old_name: Map.get(params, :old_name)] ++
-          [before_selector: Map.get(params, :before_selector)] ++
-          [before_side: Map.get(params, :before_side)]
-
-      client().save_section(class, new_name, opts)
-    else
-      {:error, :invalid_params}
-    end
-  end
-
   # BT-2495: the Senders/Implementors popovers and the omni-search index. Each
   # routes to the matching navigation read on the workspace client (`nav-query` /
   # `nav-symbols`) and returns the live `{:value, _}` term verbatim. The selector
@@ -616,16 +562,10 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # BT-2639: the protocol-definition action row. `protocol` is the protocol name;
-  # both route to the matching `nav-query` kind on the workspace client and return
-  # the live `{:value, _}` term verbatim. Bad params come back as `:invalid_params`
-  # with no dist call, matching the senders/implementors ops.
-  defp invoke(:required_methods, %{protocol: protocol}, _ctx) do
-    if is_binary(protocol),
-      do: client().required_methods_of(protocol),
-      else: {:error, :invalid_params}
-  end
-
+  # BT-2639: `protocol` is the protocol's name; it routes to the matching `nav-query`
+  # kind on the workspace client and returns the live `{:value, _}` term verbatim. Bad
+  # params come back as `:invalid_params` with no dist call, matching the
+  # senders/implementors ops.
   defp invoke(:conforming_classes, %{protocol: protocol}, _ctx) do
     if is_binary(protocol),
       do: client().conforming_classes_of(protocol),

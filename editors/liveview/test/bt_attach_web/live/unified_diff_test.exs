@@ -1,11 +1,11 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule BtAttachWeb.WorkspaceDiffParseTest do
+defmodule BtAttachWeb.Live.UnifiedDiffTest do
   @moduledoc """
-  Unit tests for `WorkspaceLive.parse_diff/1` (BT-2636) — the presentation-only
-  classifier that turns a verbatim unified-diff string into structured lines for
-  the `unified_diff/1` component. Pure: no LiveView, no workspace.
+  Unit tests for `UnifiedDiff.parse/1` (BT-2636) — the presentation-only
+  classifier that turns a verbatim unified-diff string into structured lines for a page.
+  Pure: no LiveView, no workspace.
 
   Covers the acceptance criteria: classifies add/remove/context/hunk/meta;
   handles empty/binary; preserves content (including leading whitespace) with the
@@ -13,13 +13,13 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttachWeb.WorkspaceLive
+  alias BtAttachWeb.Live.UnifiedDiff
 
   test "empty / nil / binary diffs yield no lines" do
-    assert WorkspaceLive.parse_diff("") == []
-    assert WorkspaceLive.parse_diff(nil) == []
+    assert UnifiedDiff.parse("") == []
+    assert UnifiedDiff.parse(nil) == []
     # A non-binary value (defensive) degrades to [].
-    assert WorkspaceLive.parse_diff(123) == []
+    assert UnifiedDiff.parse(123) == []
   end
 
   test "classifies add / remove / context lines and strips the marker into the gutter" do
@@ -29,7 +29,7 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
              %{kind: :context, marker: " ", content: "unchanged"},
              %{kind: :add, marker: "+", content: "added line"},
              %{kind: :remove, marker: "-", content: "removed line"}
-           ] = WorkspaceLive.parse_diff(diff)
+           ] = UnifiedDiff.parse(diff)
   end
 
   test "classifies hunk headers and file-header meta lines" do
@@ -40,7 +40,7 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
         "+++ b/x.bt\n" <>
         "@@ -1,3 +1,4 @@ Foo class >> bar"
 
-    parsed = WorkspaceLive.parse_diff(diff)
+    parsed = UnifiedDiff.parse(diff)
 
     kinds = Enum.map(parsed, & &1.kind)
     assert kinds == [:meta, :meta, :meta, :meta, :hunk]
@@ -56,7 +56,7 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
 
   test "a changed line that looks like a file header is a changed line" do
     file = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- old\n+++ new\n"
-    parsed = WorkspaceLive.parse_diff(file <> file)
+    parsed = UnifiedDiff.parse(file <> file)
 
     kinds = [:meta, :meta, :meta, :hunk, :remove, :add]
     assert Enum.map(parsed, & &1.kind) == kinds ++ kinds
@@ -74,14 +74,14 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
                content: "    parseEtfBinary: bin offset: off size: sz acc: acc =>"
              }
            ] =
-             WorkspaceLive.parse_diff(diff)
+             UnifiedDiff.parse(diff)
   end
 
   test "an empty added/removed line keeps an empty content (just the marker)" do
     assert [
              %{kind: :add, marker: "+", content: ""},
              %{kind: :remove, marker: "-", content: ""}
-           ] = WorkspaceLive.parse_diff("+\n-")
+           ] = UnifiedDiff.parse("+\n-")
   end
 
   test "no-newline marker and mode lines fall back to neutral meta" do
@@ -90,6 +90,6 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
         "new mode 100755\n" <>
         "\\ No newline at end of file"
 
-    assert Enum.all?(WorkspaceLive.parse_diff(diff), &(&1.kind == :meta))
+    assert Enum.all?(UnifiedDiff.parse(diff), &(&1.kind == :meta))
   end
 end

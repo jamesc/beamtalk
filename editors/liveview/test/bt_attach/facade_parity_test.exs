@@ -43,25 +43,6 @@ defmodule BtAttach.FacadeParityTest do
   # the one function that calls `beamtalk_repl_ops:request/3`.
   @request_helpers [:request_op, :dispatch_simple, :dispatch_browse]
 
-  # LiveView functions that take a facade op as an argument and dispatch it, with
-  # the op argument's index. A call to one with a literal op is a caller of that
-  # op, exactly like `Facade.dispatch/3` with a literal op.
-  @forwarders %{
-    # `Dock.dispatch_async(socket, pid, op, params, fold, reject, opts)`
-    dispatch_async: 2,
-    # `GitChanges.git_mutate_event(socket, op, params)`
-    git_mutate_event: 1,
-    # `NavQuery.run_nav_query(socket, kind)` and friends
-    run_nav_query: 1,
-    run_nav_query_for: 1,
-    run_protocol_nav_query: 1
-  }
-
-  # Where `Facade.dispatch/3` may take its op from a variable: inside a
-  # forwarder (the op is its argument), and in `Dock.dispatch_job/4`, which runs
-  # the op `dispatch_async/7` queued.
-  @dynamic_dispatch_defs Map.keys(@forwarders) ++ [:dispatch_job]
-
   # ── Facade source ────────────────────────────────────────────────────────
 
   # `%{op => [client function]}`: the `client().fun(...)` calls of each op's
@@ -187,8 +168,8 @@ defmodule BtAttach.FacadeParityTest do
 
   # ── LiveView callers ─────────────────────────────────────────────────────
 
-  # `[{file, line, enclosing_def, op_arg}]` for every `Facade.dispatch/3` call and
-  # every forwarder call in `lib/bt_attach_web`.
+  # `[{file, line, enclosing_def, op_arg}]` for every `Facade.dispatch/3` call in
+  # `lib/bt_attach_web` and `lib/bt_attach/agent`.
   defp dispatch_sites do
     for lib <- [@web_lib, @agent_lib],
         file <- Path.wildcard(Path.join(lib, "**/*.ex")),
@@ -202,20 +183,7 @@ defmodule BtAttach.FacadeParityTest do
        when alias in [[:Facade], [:BtAttach, :Facade]],
        do: [{meta[:line], op}]
 
-  defp dispatch_op({{:., _, [_mod, fun]}, meta, args}) when is_map_key(@forwarders, fun),
-    do: forwarded_op(fun, meta, args)
-
-  defp dispatch_op({fun, meta, args}) when is_map_key(@forwarders, fun) and is_list(args),
-    do: forwarded_op(fun, meta, args)
-
   defp dispatch_op(_), do: []
-
-  defp forwarded_op(fun, meta, args) do
-    case Enum.at(args, @forwarders[fun]) do
-      nil -> []
-      op -> [{meta[:line], op}]
-    end
-  end
 
   defp called_ops, do: for({_f, _l, _d, op} <- dispatch_sites(), is_atom(op), uniq: true, do: op)
 
@@ -266,40 +234,26 @@ defmodule BtAttach.FacadeParityTest do
       assert unknown == [], "dispatches of ops outside @ops: #{inspect(unknown)}"
     end
 
-    test "an op is a variable only inside a forwarder" do
+    test "the op is always a literal" do
       dynamic =
         for {file, line, def_name, op} <- dispatch_sites(),
             not is_atom(op),
-            def_name not in @dynamic_dispatch_defs,
             do: "#{file}:#{line} (in #{def_name})"
 
       assert dynamic == [],
              """
              A facade op taken from a variable hides its caller from this test:
                #{Enum.join(dynamic, "\n  ")}
-             Dispatch a literal op, or list the function in @forwarders with its op argument.
+             Dispatch a literal op.
              """
     end
 
-    test "every forwarder is still defined" do
-      defined =
-        for file <- Path.wildcard(Path.join(@web_lib, "**/*.ex")),
-            {name, _} <- file |> File.read!() |> Code.string_to_quoted!() |> all_defs(),
-            into: MapSet.new(),
-            do: name
-
-      for name <- @dynamic_dispatch_defs do
-        assert MapSet.member?(defined, name), "#{name} is listed but not defined: delete it"
-      end
-    end
-
-    test "the caller walk sees literal, forwarded and variable ops" do
+    test "the caller walk sees literal and variable ops" do
       src = """
       defmodule Fake do
         def a(s), do: Facade.dispatch(:actors, %{}, s)
         def b(s), do: BtAttach.Facade.dispatch(:kill, %{}, s)
-        def c(s), do: Dock.dispatch_async(s, self(), :flush, %{}, & &1, & &1)
-        def d(s, op), do: Facade.dispatch(op, %{}, s)
+        def c(s, op), do: Facade.dispatch(op, %{}, s)
       end
       """
 
@@ -310,8 +264,7 @@ defmodule BtAttach.FacadeParityTest do
 
       assert {:a, :actors} in sites
       assert {:b, :kill} in sites
-      assert {:c, :flush} in sites
-      assert Enum.any?(sites, &match?({:d, {:op, _, _}}, &1))
+      assert Enum.any?(sites, &match?({:c, {:op, _, _}}, &1))
     end
   end
 

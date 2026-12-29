@@ -32,7 +32,6 @@ defmodule BtAttach.FacadeTest do
     def system_supervision_tree,
       do: record({:supervision_tree, "system"}) && {:ok, [], false}
 
-    def nodes, do: record({:nodes}) && {:ok, []}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 
     # The author last, as in every authored op below: the audit tests read it there.
@@ -108,11 +107,7 @@ defmodule BtAttach.FacadeTest do
     def keyword_selector_at(code, context),
       do: record({:keyword_selector_at, code, context}) && {:value, %{"selector" => "a:b:"}}
 
-    # BT-2639: the protocol-definition action row — required methods / conforming
-    # classes (nav-query protocol kinds).
-    def required_methods_of(protocol),
-      do: record({:required_methods_of, protocol}) && {:value, %{"sites" => []}}
-
+    # BT-2639: the classes that conform to a protocol (a nav-query kind).
     def conforming_classes_of(protocol),
       do: record({:conforming_classes_of, protocol}) && {:value, %{"sites" => []}}
 
@@ -235,7 +230,6 @@ defmodule BtAttach.FacadeTest do
       assert Facade.capability(:load_tests) == :change
       # BT-2670: saving a project native compiles + reloads + writes to disk →
       # :save (Owner-only, like flush).
-      assert Facade.capability(:save_native_source) == :save
 
       for read <- ~w(inspect bindings actors crashes subscribe_crashes complete hover
                      diagnostics
@@ -247,7 +241,7 @@ defmodule BtAttach.FacadeTest do
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
                      list_tests project_tests
-                     senders implementors required_methods conforming_classes type_users
+                     senders implementors conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
                      autoflush project project_text packages)a do
@@ -327,16 +321,14 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the Processes pane: an Observer reads the default tree and nodes, not the system tree (BT-5825)" do
+    test "the Processes pane: an Observer reads the default tree, not the system tree (BT-5825)" do
       observer = %{role: :observer}
       assert Facade.dispatch(:processes, %{}, observer) == {:ok, [], false}
-      assert Facade.dispatch(:nodes, %{}, observer) == {:ok, []}
       assert Facade.dispatch(:processes_system, %{}, observer) == {:error, :unauthorized}
       assert Facade.dispatch(:processes_system, %{}, %{role: :owner}) == {:ok, [], false}
 
       assert Enum.reverse(RecordingClient.calls()) == [
                {:supervision_tree, "default"},
-               {:nodes},
                {:supervision_tree, "system"}
              ]
     end
@@ -539,23 +531,17 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "protocol actions (Required methods / Conforming classes, BT-2639)" do
-    test "required_methods/conforming_classes route to the client and return the live term" do
-      assert Facade.dispatch(:required_methods, %{protocol: "Printable"}) ==
-               {:value, %{"sites" => []}}
-
+  describe "conforming classes and type users (BT-2639, BT-7360)" do
+    test "conforming_classes routes to the client and returns the live term" do
       assert Facade.dispatch(:conforming_classes, %{protocol: "Printable"}) ==
                {:value, %{"sites" => []}}
 
-      recorded = RecordingClient.calls() |> Enum.map(&elem(&1, 0)) |> MapSet.new()
-      assert recorded == MapSet.new([:required_methods_of, :conforming_classes_of])
+      assert Enum.map(RecordingClient.calls(), &elem(&1, 0)) == [:conforming_classes_of]
     end
 
     test "the protocol name is passed through" do
-      Facade.dispatch(:required_methods, %{protocol: "Awaitable"})
       Facade.dispatch(:conforming_classes, %{protocol: "TimeoutToken"})
 
-      assert {:required_methods_of, "Awaitable"} in RecordingClient.calls()
       assert {:conforming_classes_of, "TimeoutToken"} in RecordingClient.calls()
     end
 
@@ -566,18 +552,15 @@ defmodule BtAttach.FacadeTest do
     end
 
     test "a non-binary protocol is invalid params, with no dist call" do
-      assert Facade.dispatch(:required_methods, %{protocol: :Printable}) ==
+      assert Facade.dispatch(:conforming_classes, %{protocol: :Printable}) ==
                {:error, :invalid_params}
 
       assert Facade.dispatch(:conforming_classes, %{protocol: 42}) == {:error, :invalid_params}
       assert RecordingClient.calls() == []
     end
 
-    test "the observer role may use the protocol actions (read capability)" do
+    test "the observer role may ask for them (read capability)" do
       observer = %{role: :observer}
-
-      assert Facade.dispatch(:required_methods, %{protocol: "Printable"}, observer) ==
-               {:value, %{"sites" => []}}
 
       assert Facade.dispatch(:conforming_classes, %{protocol: "Printable"}, observer) ==
                {:value, %{"sites" => []}}

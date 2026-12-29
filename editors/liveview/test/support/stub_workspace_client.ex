@@ -44,10 +44,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
-              # BT-5825: Processes pane data, seeded by `put_tree/3`/`put_nodes/1`.
+              # BT-5825: the process trees, seeded by `put_tree/3`.
               trees: %{},
               tree_truncated: false,
-              nodes: [],
               # BT-5791: whether `change_history/0` reports the pending view cut.
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
@@ -135,10 +134,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               reload_findings: [],
               # BT-3238: seeded `browse_categories/1` responses per class (`%{}` =
               # every class reports `has_dividers: false, categories: []`, the
-              # default no-source/no-dividers shape) and a forced next
-              # `save_section/3` result (`nil` = report success).
+              # default no-source/no-dividers shape).
               categories: %{},
-              section_save_result: nil,
               # BT-3303: seeded `inspect_value/1` field maps and `pid_stats/1`
               # snapshots for a `{:beamtalk_object, class, _module, pid}` handle,
               # keyed by `to_string(class)` (mirroring the existing
@@ -253,7 +250,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: `actors` answers this error, or as ever after `nil`."
   def fail_actors(error), do: put(:actors_failure, error)
 
-  # BT-5825: the Processes pane's supervision tree (per scope) and node list.
+  # BT-5825: the Processes pane's supervision tree (per scope).
   def supervision_tree, do: tree("default")
   def system_supervision_tree, do: tree("system")
 
@@ -262,16 +259,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, Map.get(get(:trees) || %{}, scope, []), get(:tree_truncated) == true}
   end
 
-  def nodes, do: {:ok, get(:nodes) || []}
-
   @doc "Test helper (BT-5825): seed the rows `supervision_tree(scope)` answers."
   def put_tree(scope, rows, truncated \\ false) when is_list(rows) do
     update(:trees, fn trees -> Map.put(trees || %{}, scope, rows) end)
     put(:tree_truncated, truncated)
   end
-
-  @doc "Test helper (BT-5825): seed the rows `nodes/0` answers."
-  def put_nodes(rows) when is_list(rows), do: put(:nodes, rows)
 
   @doc "Test helper (BT-5199): seed the actor list the `actors` op answers."
   def put_actors(actors) when is_list(actors), do: put(:actors, actors)
@@ -1828,10 +1820,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
      }}
   end
 
-  # BT-2670: a project-owned native module — `editable: true` so the LiveView opens
-  # it as an editable tab (the Owner can compile + reload + write-back via
-  # `save_native_source/2`). Mirrors the real op: a project-origin module with
-  # readable on-disk content advertises `editable`.
+  # BT-2670: a project-owned native module. Mirrors the real op: a project-origin
+  # module with readable on-disk content advertises `editable`.
   def browse_native_module_source("beamtalk_project_native") do
     {:value,
      %{
@@ -1886,45 +1876,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     update(:categories, fn map -> Map.put(map || %{}, class, view) end)
   end
 
-  # BT-3238: add/rename a `// === Name ===` section divider. Records the call
-  # for assertions and, by default, reports success. A test can force a
-  # structured failure via `set_section_save/1`.
-  def save_section(class, new_name, opts) do
-    record({:save_section, class, new_name, opts})
-
-    case get(:section_save_result) do
-      nil -> {:value, %{"class" => class, "source_file" => "src/#{class}.bt", "ok" => true}}
-      result -> result
-    end
-  end
-
-  @doc "Test helper (BT-3238): force the next `save_section/3` result."
-  def set_section_save(result), do: put(:section_save_result, result)
-
-  # BT-2670: save (edit → compile → reload → write-back) a project-owned native.
-  # Records the call for assertions and, by default, reports a clean compile. A
-  # test can force a structured compile error via `set_native_save/1` or model a
-  # server-side read-only rejection via the `:error` form. The workspace re-derives
-  # project ownership server-side; the stub mirrors the success/error wire shapes.
-  def save_native_source(module, source) do
-    record({:save_native_source, module, source})
-
-    case get(:native_save_result) do
-      nil ->
-        {:value, %{"module" => module, "source_file" => "native/#{module}.erl", "ok" => true}}
-
-      result ->
-        result
-    end
-  end
-
-  @doc """
-  Test helper (BT-2670): force the next `save_native_source/2` result — a compile
-  error (`{:value, %{"errors" => [...]}}`) or a server-side rejection
-  (`{:error, reason}`). `nil` (the default) reports a clean compile.
-  """
-  def set_native_save(result), do: put(:native_save_result, result)
-
   # ── Navigation ops ───────────────────────────────────────────────────────
 
   def senders_of(selector),
@@ -1967,29 +1918,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     update(:implementors, fn map -> Map.put(map || %{}, selector, rows) end)
   end
 
-  # BT-2639: the protocol-definition action row. Return canned rows for the known
-  # `Printable` protocol so the UI flow (popover render + navigable rows) can be
-  # exercised, and empty otherwise. `required_methods` rows are selectors
-  # (navigable → Implementors); `conforming_classes` rows are class names
-  # (navigable → open class).
-  def required_methods_of("Printable") do
-    {:value,
-     %{
-       "sites" => [
-         %{
-           "class" => "Printable",
-           "class_side" => false,
-           "method" => "printOn:",
-           "line" => nil,
-           "source_file" => nil,
-           "source_origin" => "stdlib"
-         }
-       ]
-     }}
-  end
-
-  def required_methods_of(_protocol), do: {:value, %{"sites" => []}}
-
+  # BT-2639: canned rows for the known `Printable` protocol, and none otherwise. A row
+  # is the name of a class.
   def conforming_classes_of("Printable") do
     {:value,
      %{

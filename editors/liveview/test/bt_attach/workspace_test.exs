@@ -436,21 +436,6 @@ defmodule BtAttach.WorkspaceTest do
       assert {:error, {:unreachable, _}} =
                Workspace.browse_alias_source("RestartStrategy", "my_app")
     end
-
-    test "save_native_source against an unreachable workspace returns an unreachable error" do
-      assert {:error, {:unreachable, _}} =
-               Workspace.save_native_source("mymod", "-module(mymod).")
-    end
-
-    test "save_section against an unreachable workspace returns an unreachable error" do
-      assert {:error, {:unreachable, _}} = Workspace.save_section("Counter", "Accessing")
-
-      assert {:error, {:unreachable, _}} =
-               Workspace.save_section("Counter", "Accessing", old_name: "Old")
-
-      assert {:error, {:unreachable, _}} =
-               Workspace.save_section("Counter", "Accessing", before_selector: "increment")
-    end
   end
 
   describe "git-surface wrappers (cockpit VCS surface, ADR 0082 / BT-2586)" do
@@ -519,24 +504,16 @@ defmodule BtAttach.WorkspaceTest do
     end
   end
 
-  describe "protocol-action wrappers (Required methods / Conforming classes, BT-2639)" do
-    # No live workspace: the protocol-action wrappers go through the same
+  describe "conforming classes and type users (BT-2639, BT-7360)" do
+    # No live workspace: these go through the same
     # `dispatch_browse/2` path, so an unreachable node degrades to
     # `{:error, {:unreachable, _}}` rather than crashing.
-    test "required_methods_of against an unreachable workspace returns an unreachable error" do
-      assert {:error, {:unreachable, _}} = Workspace.required_methods_of("Printable")
-    end
-
     test "conforming_classes_of against an unreachable workspace returns an unreachable error" do
       assert {:error, {:unreachable, _}} = Workspace.conforming_classes_of("Printable")
       assert {:error, {:unreachable, _}} = Workspace.type_users_of("StageMode")
     end
 
-    test "the protocol-action wrappers reject non-binary arguments (guard contract)" do
-      assert_raise FunctionClauseError, fn ->
-        apply(Workspace, :required_methods_of, [:Printable])
-      end
-
+    test "conforming_classes_of rejects non-binary arguments (guard contract)" do
       assert_raise FunctionClauseError, fn -> apply(Workspace, :conforming_classes_of, [42]) end
     end
   end

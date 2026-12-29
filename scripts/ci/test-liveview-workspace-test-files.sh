@@ -56,11 +56,11 @@ rm -rf "$TMP/test/c"
 # Playwright browser file is not.
 real="$("$LIST")"
 for f in test/bt_attach/error_message_conformance_test.exs test/bt_attach/workspace_test.exs \
-  test/bt_attach_web/workspace_live_test.exs; do
+  test/bt_attach_web/next_workspace_test.exs; do
   if grep -qxF "$f" <<<"$real"; then echo "ok: real tree lists $f"; else
     echo "FAIL: real tree does not list $f" >&2; failures=$((failures + 1)); fi
 done
-if grep -qxF test/bt_attach_web/workspace_browser_test.exs <<<"$real"; then
+if grep -qxF test/bt_attach_web/next_browser_test.exs <<<"$real"; then
   echo "FAIL: real tree lists the Playwright browser file" >&2; failures=$((failures + 1))
 else echo "ok: real tree leaves out the Playwright browser file"; fi
 
