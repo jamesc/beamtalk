@@ -1083,8 +1083,10 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     test "an ended actor goes along as text: its class, its error and the place", %{conn: conn} do
       crash = %{
         id: 1,
-        count: 1,
-        pids: ["<0.901.0>"],
+        count: 2,
+        other_reasons: 0,
+        # The page is that of the earlier one.
+        pids: ["<0.950.0>", "<0.901.0>"],
         at: 0,
         class: "Counter",
         name: nil,

@@ -115,8 +115,13 @@ defmodule BtAttachWeb.Live.Next.Crashes do
 
   # ── One of them ─────────────────────────────────────────────────────────────
 
-  @doc "What the list has about the actor with this pid, as the workspace prints it."
-  def find(crashes, pid), do: Enum.find(crashes, &(pid in &1.pids))
+  @doc """
+  What the list has about the actor with this pid, as the workspace prints it. `pid` in it is
+  this one, also if its supervisor started others since.
+  """
+  def find(crashes, pid) do
+    if crash = Enum.find(crashes, &(pid in &1.pids)), do: Map.put(crash, :pid, pid)
+  end
 
   @doc "The address of its page."
   def path(%{pids: [pid | _]}),

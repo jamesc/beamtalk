@@ -88,7 +88,7 @@ defmodule BtAttachWeb.Live.Next.About do
   end
 
   # As it is on the page, also when the list has a newer one of the same actor by then.
-  defp item(%{"what" => "crash"}, %{object: %{ended: %{pids: [pid | _]} = crash}}),
+  defp item(%{"what" => "crash"}, %{object: %{ended: %{pid: pid} = crash}}),
     do:
       new(:crash, %{
         name: crash.class,
