@@ -78,6 +78,8 @@ pub mod search_path;
 pub mod sname;
 /// Spawn a per-workspace front with the required env/posture.
 pub mod spawn;
+#[cfg(all(test, unix))]
+mod test_program;
 /// Windows Job Object wrapper tying a spawned front's process tree to this
 /// handle's lifetime — see the module doc comment for why
 /// `Child::kill()` alone is not enough on Windows. Shared with

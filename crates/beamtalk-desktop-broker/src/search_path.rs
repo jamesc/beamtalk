@@ -199,15 +199,7 @@ mod tests {
     #[cfg(unix)]
     mod unix {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
-
-        fn program(dir: &Path, name: &str, content: &str) -> PathBuf {
-            std::fs::create_dir_all(dir).unwrap();
-            let path = dir.join(name);
-            std::fs::write(&path, content).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        }
+        use crate::test_program::write as program;
 
         /// A home with a shell that prints a greeting and then runs its
         /// command with `tools` before its PATH.
