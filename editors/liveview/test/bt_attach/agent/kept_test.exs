@@ -53,6 +53,69 @@ defmodule BtAttach.Agent.KeptTest do
     assert (File.stat!(Path.join(dir, head.id <> ".json")).mode &&& 0o777) == 0o600
   end
 
+  test "a question has an end, at the latest where the next one begins", %{dir: dir} do
+    head = head()
+    asked = &%{kind: :question, text: &1, pictures: 0, turn: &2, began: &3}
+    changed = &%{kind: :changed, turn: &1, began: &2, ended: &3}
+
+    kept = [
+      %{kind: :note, text: "n"},
+      # An older IDE gave it no id.
+      %{kind: :question, text: "Zero", pictures: 0},
+      asked.("One", "t1", 10),
+      %{kind: :text, text: "So."},
+      asked.("Two", "t2", 20),
+      changed.("t2", 20, 25),
+      %{kind: :note, text: "Undone.", tell: "Undone."},
+      asked.("Three", "t3", 30)
+    ]
+
+    Kept.store(dir, head, kept)
+    {:ok, _, entries} = Kept.load(dir, head.id)
+
+    assert entries ==
+             Enum.take(kept, 4) ++
+               [changed.("t1", 10, 20)] ++ Enum.drop(kept, 4) ++ [changed.("t3", 30, nil)]
+
+    assert Kept.questions(dir, ["t3", "none"]) == %{"t3" => %{id: head.id, text: "Three"}}
+    assert Kept.questions(dir, []) == %{}
+    assert Kept.questions(nil, ["t3"]) == %{}
+  end
+
+  test "a question that came in the middle of a turn is part of it", %{dir: dir} do
+    head = head()
+    began = %{kind: :question, text: "One", pictures: 0, turn: "t1", began: 10}
+    kept = [began, %{kind: :question, text: "And", pictures: 0}, %{kind: :text, text: "So."}]
+    ended = &%{kind: :changed, turn: "t1", began: 10, ended: &1}
+
+    # The end stands below all of it, whether another turn follows or not.
+    Kept.store(dir, head, kept)
+    assert {:ok, _, entries} = Kept.load(dir, head.id)
+    assert entries == kept ++ [ended.(nil)]
+
+    next = %{kind: :question, text: "Two", pictures: 0, turn: "t2", began: 20}
+    Kept.store(dir, head, kept ++ [next])
+    assert {:ok, _, entries} = Kept.load(dir, head.id)
+    assert Enum.take(entries, 5) == kept ++ [ended.(20), next]
+    assert Kept.questions(dir, ["t1"]) == %{"t1" => %{id: head.id, text: "One"}}
+  end
+
+  test "notes that were left are taken once, and go with their conversation", %{dir: dir} do
+    head = head()
+    Kept.store(dir, head, [])
+    note = &%{kind: :note, text: &1, tell: "t"}
+    :ok = Kept.leave_note(dir, head.id, note.("one"))
+    :ok = Kept.leave_note(dir, head.id, note.("two\nlines"))
+    assert (File.stat!(Path.join(dir, head.id <> ".notes")).mode &&& 0o777) == 0o600
+    assert Kept.take_notes(dir, head.id) == [note.("one"), note.("two\nlines")]
+    assert Kept.take_notes(dir, head.id) == []
+    assert Kept.take_notes(nil, head.id) == []
+
+    :ok = Kept.leave_note(dir, head.id, note.("three"))
+    :ok = Kept.delete(dir, head.id)
+    assert File.ls!(dir) == []
+  end
+
   test "a step that ran does not run any more", %{dir: dir} do
     head = head()
     Kept.store(dir, head, [Map.put(@step, :state, :running)])

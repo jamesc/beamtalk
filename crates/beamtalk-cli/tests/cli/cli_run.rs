@@ -10,6 +10,7 @@
 
 use crate::cli_common;
 use crate::cli_common::{WorkspaceStopGuard, write_run_fixture};
+use crate::cli_mcp_start::McpClient;
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -1754,6 +1755,16 @@ fn a_project_opens_without_its_application_bt_7373() {
     beamtalk("", &["workspace", "status"])
         .success()
         .stdout(contains("not running: BOOT_SETTING is broken"));
+    // An agent gets its tools, and hears of it once.
+    let mut mcp = McpClient::start(project.path());
+    mcp.initialize("bt-7373");
+    let text = mcp.evaluate("1 + 1");
+    assert!(
+        text.starts_with('2') && text.contains("application isn't running: BOOT_SETTING is broken"),
+        "{text}"
+    );
+    assert_eq!(mcp.evaluate("1 + 1").trim(), "2");
+    mcp.close_and_expect_eof(std::time::Duration::from_secs(30));
     beamtalk("", &["run", "Poke", "leave", "--connect"]).code(4);
     // It fails here as in a workspace of its own, but the workspace goes on.
     beamtalk("", &["run", "."])

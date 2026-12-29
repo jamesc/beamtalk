@@ -1,0 +1,1 @@
+- The MCP server `live` is connected to the running system of this folder. Use it to look at the running system, to read its state and documentation, and to try code out. @LIVE@

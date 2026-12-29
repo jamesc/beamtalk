@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The fee of a parking garage. Times are minutes since midnight of the first day.
+typed Object subclass: Parking
+
+  class main: args :: List(String) -> Nil =>
+    #[file] := args asArray
+    (File readAll: file) unwrap lines do: [:line |
+      #[from, to] := (line split: " ") asArray
+      Console printLine: (self feeFrom: from asInteger to: to asInteger)
+    ]
+
+  class feeFrom: from :: Integer to: to :: Integer -> String =>
+    to < from ifTrue: [^"error"]
+    to - from <= 15 ifTrue: [^"0"]
+    total := 0
+    start := from
+    [start < to] whileTrue: [
+      total := total + (self dayFrom: start to: (start + 1440 min: to))
+      start := start + 1440
+    ]
+    total printString
+
+  /// At most 24 hours, counted from the entry.
+  class dayFrom: from :: Integer to: to :: Integer -> Integer =>
+    sum := 0
+    start := from
+    [start < to] whileTrue: [
+      sum := sum + (self blockAt: start % 1440)
+      start := start + 30
+    ]
+    sum min: 1800
+
+  class blockAt: minute :: Integer -> Integer =>
+    (minute >= 420 and: [minute < 1140]) ifTrue: [150] ifFalse: [60]

@@ -64,6 +64,90 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "language-features.html",
         "Language Features",
     ),
+    // The language guide's pages (BT-7393); the page above is their index.
+    (
+        "guide-classes-and-values.md",
+        "guide-classes-and-values.html",
+        "Classes and Values",
+    ),
+    (
+        "guide-messages.md",
+        "guide-messages.html",
+        "Messages and Operators",
+    ),
+    (
+        "guide-blocks-and-control-flow.md",
+        "guide-blocks-and-control-flow.html",
+        "Blocks and Control Flow",
+    ),
+    (
+        "guide-text-and-numbers.md",
+        "guide-text-and-numbers.html",
+        "Text and Numbers",
+    ),
+    (
+        "guide-collections.md",
+        "guide-collections.html",
+        "Collections and JSON",
+    ),
+    (
+        "guide-pattern-matching.md",
+        "guide-pattern-matching.html",
+        "Patterns and Destructuring",
+    ),
+    ("guide-types.md", "guide-types.html", "Types"),
+    (
+        "guide-generics-protocols-traits.md",
+        "guide-generics-protocols-traits.html",
+        "Generics, Protocols and Traits",
+    ),
+    (
+        "guide-unions-and-shapes.md",
+        "guide-unions-and-shapes.html",
+        "Unions, Aliases and Shapes",
+    ),
+    ("guide-actors.md", "guide-actors.html", "Actors"),
+    (
+        "guide-servers-and-timers.md",
+        "guide-servers-and-timers.html",
+        "Servers, Timers and Later Answers",
+    ),
+    (
+        "guide-supervision.md",
+        "guide-supervision.html",
+        "Supervision",
+    ),
+    ("guide-erlang.md", "guide-erlang.html", "Calling Erlang"),
+    (
+        "guide-live-code.md",
+        "guide-live-code.html",
+        "Changing Running Code",
+    ),
+    (
+        "guide-workspace-and-reflection.md",
+        "guide-workspace-and-reflection.html",
+        "Workspace and Reflection",
+    ),
+    (
+        "guide-observability.md",
+        "guide-observability.html",
+        "Watching a Running System",
+    ),
+    (
+        "guide-distribution.md",
+        "guide-distribution.html",
+        "Several Nodes",
+    ),
+    (
+        "guide-names-and-visibility.md",
+        "guide-names-and-visibility.html",
+        "Names and Visibility",
+    ),
+    (
+        "guide-tests-and-warnings.md",
+        "guide-tests-and-warnings.html",
+        "Tests and Warnings",
+    ),
     (
         "beamtalk-syntax-rationale.md",
         "syntax-rationale.html",
@@ -989,16 +1073,11 @@ mod tests {
         )
         .unwrap();
         // BT-6179: the other user docs in PROSE_PAGES
-        for src in [
-            "beamtalk-upgrading.md",
-            "beamtalk-packages.md",
-            "beamtalk-native-erlang.md",
-            "repl-protocol.md",
-            "cli-json-output.md",
-            "cli-workspace.md",
-            "performance.md",
-        ] {
-            fs::write(docs_dir.join(src), "# Stub\n\nStub content.\n").unwrap();
+        for (src, _, _) in PROSE_PAGES {
+            let page = docs_dir.join(src);
+            if !page.exists() {
+                fs::write(page, "# Stub\n\nStub content.\n").unwrap();
+            }
         }
 
         run_site(lib_dir.as_str(), docs_dir.as_str(), out_dir.as_str()).unwrap();
@@ -1008,6 +1087,8 @@ mod tests {
         assert!(landing.contains("Beamtalk"));
         assert!(landing.contains("apidocs/"));
         assert!(landing.contains("docs/language-features.html"));
+        // The guide's pages are reached through its index, not a card each.
+        assert!(!landing.contains("docs/guide-"));
 
         // API docs in subdirectory
         assert!(out_dir.join("apidocs/index.html").exists());

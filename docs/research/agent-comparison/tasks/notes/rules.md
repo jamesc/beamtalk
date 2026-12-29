@@ -1,0 +1,2 @@
+- Don't read outside this folder and @DOCS@. There is no web.
+- You have 30 minutes. Nobody answers questions; decide yourself, and finish when the task is done.

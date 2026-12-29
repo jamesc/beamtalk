@@ -912,8 +912,12 @@
                 {Tests.warned(assigns)}
               </.link>
             </span>
+            <%!-- It saves all of them, so not beside the changes of one question. --%>
             <button
-              :if={@role == :owner and Enum.any?(@changes, &(&1.savable and &1.confirm == nil))}
+              :if={
+                @role == :owner and Changes.of_turn(@params) == nil and
+                  Enum.any?(@changes, &(&1.savable and &1.confirm == nil))
+              }
               type="button"
               class="btn go end"
               phx-click="save"
@@ -945,7 +949,30 @@
               and {length(@findings) - 50} more
             </p>
           </div>
-          <p :if={@changes != []} class="mute about">
+          <p :if={Changes.of_turn(@params)} id="of-question" class="mute about">
+            <span>
+              For {Changes.question(@asked, Changes.of_turn(@params))}: {Changes.said_of(
+                @turns,
+                Changes.of_turn(@params)
+              )}
+            </span>
+            <button
+              :if={
+                @role == :owner and not @changes_cut and
+                  Turns.undoes?(Changes.targets(@turns, Changes.of_turn(@params)))
+              }
+              type="button"
+              class="link"
+              phx-click="undo_turn"
+              phx-value-turn={Changes.of_turn(@params)}
+              phx-disable-with="Undoing…"
+              title={"Undo what is not saved of this. " <> Turns.keeps()}
+            >
+              Undo these
+            </button>
+            <.link patch={Paths.changes()} class="link">Show all</.link>
+          </p>
+          <p :if={@changes != [] and Changes.of_turn(@params) == nil} class="mute about">
             <span>{Review.total(@changes)} running, not on disk yet.</span>
             <Review.fold_all changes={@changes} rows={@rows} closed={@closed_changes} />
             <button
@@ -971,7 +998,9 @@
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 
           <Review.list
-            changes={@changes}
+            changes={Changes.shown(@changes, Changes.of_turn(@params))}
+            asked={@asked}
+            of={Changes.of_turn(@params)}
             cut={@changes_cut}
             rows={@rows}
             closed={@closed_changes}
@@ -1130,6 +1159,8 @@
       older={@agent_older}
       pictures={@agent_pictures}
       upload={assigns[:uploads][:agent_pictures]}
+      turns={@turns}
+      cut={@changes_cut}
       changed={Enum.count(@changes, &(&1.by == "Agent"))}
     />
   </div>

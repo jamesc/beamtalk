@@ -2920,6 +2920,28 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".diff")
     end
 
+    # Nothing of it is left to undo, so the workspace isn't asked, which would refuse it.
+    test "an Observer writes nothing into the owner's conversation", %{observer: conn} do
+      saved = %{
+        seq: 1,
+        className: "Counter",
+        side: "instance",
+        selector: "increment",
+        kind: "instance",
+        authorKind: "agent",
+        turn: "q1",
+        loggedAt: 1,
+        active: false,
+        flushed: true
+      }
+
+      Stub.set_turns(BtAttach.Agent.Turns.read([saved], %{}))
+      view = open(conn, "/next/changes")
+      Process.register(self(), BtAttach.Agent.Conversation)
+      render_hook(view, "undo_turn", %{"turn" => "q1"})
+      refute_received {:"$gen_call", _, _}
+    end
+
     test "Save writes, and leaves out what deletes a file until that is confirmed",
          %{conn: conn} do
       Stub.seed_change_row(row([]))

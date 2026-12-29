@@ -992,6 +992,7 @@ def split_extra(text):
 DOC_PAGES = [
     "docs/learning/",
     "docs/beamtalk-language-features.md",
+    *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/guide-*.md")),
     "docs/beamtalk-tooling.md",
     "docs/beamtalk-agent-native-development.md",
     "docs/beamtalk-native-erlang.md",
