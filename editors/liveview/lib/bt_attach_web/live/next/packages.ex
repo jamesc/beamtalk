@@ -14,6 +14,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Home
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.RequestContext
 
@@ -22,9 +23,11 @@ defmodule BtAttachWeb.Live.Next.Packages do
     page =
       case Facade.dispatch(:packages, %{}, RequestContext.build(socket)) do
         {:ok, rows} ->
-          case Enum.find(rows, &(&1["name"] == name)) do
-            nil -> %{name: name, error: "No package with this name is loaded."}
-            row -> page(row, rows)
+          case {Enum.find(rows, &(&1["name"] == name)), Home.own?(socket.assigns.project, name)} do
+            {nil, false} -> %{name: name, error: "No package with this name is loaded."}
+            # The project is there before its application is.
+            {nil, true} -> page(%{"name" => name}, rows)
+            {row, _own?} -> page(row, rows)
           end
 
         {:error, reason} ->
@@ -70,6 +73,8 @@ defmodule BtAttachWeb.Live.Next.Packages do
 
   attr :package, :map, required: true, doc: "as of `show/2`"
   attr :listed, :integer, required: true, doc: "how many classes the list has for it"
+  attr :own, :boolean, required: true, doc: "whether it is the workspace's own project"
+  slot :inner_block, doc: "the rows that only this package has"
 
   def page(assigns) do
     ~H"""
@@ -81,6 +86,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
       <.trouble :if={@package.error}>{@package.error}</.trouble>
       <div :if={@package.error == nil} class="facts">
         <p :if={@package.description} class="lines">{@package.description}</p>
+        {render_slot(@inner_block)}
         <.address
           :if={@package.source}
           label={elem(@package.source, 0)}
@@ -94,8 +100,9 @@ defmodule BtAttachWeb.Live.Next.Packages do
         <.others :if={@package.needs != []} label="Needs" names={@package.needs} />
         <.others :if={@package.needed_by != []} label="Needed by" names={@package.needed_by} />
         <%!-- The number beside its name in the list, which also counts what isn't in its
-        application file. Before its files are loaded there is only that. --%>
-        <div class="sec">
+        application file. Before its files are loaded there is only that. The own project
+        always has it in the list. --%>
+        <div :if={not @own and (@listed > 0 or @package.classes)} class="sec">
           <h2>Classes</h2>
           <p>{if @listed > 0, do: @listed, else: @package.classes}</p>
         </div>

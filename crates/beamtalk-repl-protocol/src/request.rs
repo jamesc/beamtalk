@@ -72,6 +72,7 @@ pub const READ_ONLY_OPS: [&str; 50] = [
     "children",
     "process-info",
     "process-tree",
+    "project-text",
     "nodes",
     "describe",
     "methods",
