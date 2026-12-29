@@ -55,6 +55,7 @@ crash_test_() ->
         fun an_actor_with_secrets_shows_no_reason/0,
         fun an_error_of_another_actor_with_secrets_shows_no_reason/0,
         fun a_value_with_a_secret_field_is_not_shown/0,
+        fun the_kind_of_error_is_a_class_that_is_known/0,
         fun its_supervisor_and_name_are_known/0
     ]}.
 
@@ -228,6 +229,17 @@ a_project_with_secrets_shows_no_reason() ->
     ?assertMatch(#{reason := <<"blown">>}, crash_of(fuse(), blow, [])).
 
 %%% Reasons that no Beamtalk code makes
+
+%% The kind is shown when the text is hidden, so it can't be any name in a term.
+the_kind_of_error_is_a_class_that_is_known() ->
+    Made = fun(Name) ->
+        maps:put(
+            ?BT_CLASS_TAG_KEY, Name, beamtalk_exception_handler:wrap(beamtalk_error:new(boom, 'Fuse'))
+        )
+    end,
+    Reasons = [Made('zqxv-kind-marker'), {Made('zqxv-kind-marker'), []}],
+    [assert_nowhere("zqxv-kind-marker", ended_with(Reason)) || Reason <- Reasons],
+    ?assertMatch(#{error := <<"TypeError">>}, ended_with(Made('TypeError'))).
 
 a_strange_stack_does_not_hide_the_crash() ->
     Frame = {'bt@fuse_actor', '__method_blow', 4, []},
