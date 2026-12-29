@@ -452,6 +452,69 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  # Texts for screen readers are placed, and once made the window longer from far down in a
+  # pane (BT-7458). One is put there here, as no workspace has a long list on each screen.
+  for {where, width} <- [{"beside each other", 1280}, {"on a phone", 390}] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    test "only the panes scroll and never the window, #{where}", %{conn: conn} do
+      scrolled = """
+      (() => {
+        const filled = (selector) => {
+          const pane = document.querySelector(selector)
+          if (!pane?.checkVisibility()) return []
+          const long = document.createElement("div")
+          long.style.cssText = "flex: none; height: 3000px"
+          const hidden = document.createElement("span")
+          hidden.className = "sr"
+          hidden.textContent = "Hidden"
+          pane.append(long, hidden)
+          pane.scrollTop = 0
+          const start = hidden.getBoundingClientRect().top
+          pane.scrollTop = pane.scrollHeight
+          window.scrollTo(0, 5000)
+          const moved = Math.round(start - hidden.getBoundingClientRect().top)
+          return [[selector, moved > 1000 && moved === Math.round(pane.scrollTop), window.scrollY]]
+        }
+        const body = document.querySelector(".body")
+        const seen = [".page", ".work-log"].flatMap(filled)
+        // In a narrow window the list has the place of the page.
+        body.classList.add("list-open")
+        seen.push(...filled(".list"))
+        // Outside of every pane, where the next one may be forgotten.
+        const lost = document.createElement("span")
+        lost.className = "sr"
+        lost.style.top = "4000px"
+        body.append(lost)
+        window.scrollTo(0, 5000)
+        const loose = [...document.querySelectorAll("#next *")].filter((e) => {
+          const { overflowY, position } = getComputedStyle(e)
+          return /auto|scroll/.test(overflowY) && position === "static" && e.tagName !== "TEXTAREA"
+        })
+        return { seen, window: window.scrollY, loose: loose.map((e) => e.className) }
+      })()
+      """
+
+      screens = [
+        {"/next/code/Collection", [".page", ".work-log", ".list"]},
+        {"/next/objects", [".page", ".work-log", ".list"]},
+        {"/next/changes", [".page", ".work-log"]},
+        {"/next/package/stdlib", [".page", ".work-log", ".list"]},
+        {"/next/tests", [".page", ".work-log", ".list"]}
+      ]
+
+      for {path, panes} <- screens, reduce: conn do
+        conn ->
+          conn
+          |> visit(path)
+          |> assert_has(".phx-connected #work-cm .cm-content")
+          |> evaluate(scrolled, fn found ->
+            assert %{"seen" => seen, "window" => 0, "loose" => []} = found, path
+            assert seen == Enum.map(panes, &[&1, true, 0]), path
+          end)
+      end
+    end
+  end
+
   @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
   test "on a phone the Workspace takes little room until something is in it", %{conn: conn} do
     high = "document.querySelector('.work').getBoundingClientRect().height"
