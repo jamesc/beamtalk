@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use beamtalk_desktop_broker::cancel::Cancel;
 use beamtalk_desktop_broker::cli_ops::BrowserIde;
 use beamtalk_desktop_broker::projects::Projects;
 use beamtalk_desktop_broker::search_path;
@@ -39,7 +40,12 @@ pub struct AppState {
     /// Fronts taken out of `children` and still being stopped (BT-5194):
     /// stopping happens outside the `children` lock, so quit waits on this
     /// rather than on the lock for a stop another thread started.
-    pub stops_in_flight: StopsInFlight,
+    pub stops_in_flight: InFlight,
+    /// Fronts and IDEs in the browser being started, until `children` or
+    /// `browser_ides` has them (BT-7349).
+    pub starting: InFlight,
+    /// Said once the app quits: ends what is `starting`.
+    pub quitting: Cancel,
     /// The app's own IDE, resolved once at startup. What a project opens with
     /// is up to [`crate::ide`].
     pub launcher: Launcher,
@@ -70,7 +76,9 @@ impl AppState {
         Self {
             attach: Mutex::new(AttachManager::new()),
             children: Mutex::new(HashMap::new()),
-            stops_in_flight: StopsInFlight::default(),
+            stops_in_flight: InFlight::default(),
+            starting: InFlight::default(),
+            quitting: Cancel::default(),
             launcher,
             declined: Mutex::default(),
             versions: Mutex::default(),
@@ -104,22 +112,22 @@ impl AppState {
     }
 }
 
-/// A count of front stops in progress, which [`StopsInFlight::wait_idle`] can
+/// A count of starts or stops in progress, which [`InFlight::wait_idle`] can
 /// wait to reach zero.
 #[derive(Debug, Default)]
-pub struct StopsInFlight {
+pub struct InFlight {
     count: Mutex<usize>,
     idle: Condvar,
 }
 
-impl StopsInFlight {
-    /// Count one more stop until the returned guard drops (also on unwind).
-    pub fn begin(&self) -> StopGuard<'_> {
+impl InFlight {
+    /// Count one more until the returned guard drops (also on unwind).
+    pub fn begin(&self) -> InFlightGuard<'_> {
         *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        StopGuard(self)
+        InFlightGuard(self)
     }
 
-    /// Wait until no stop is in progress, or `timeout` passes. Returns
+    /// Wait until none is in progress, or `timeout` passes. Returns
     /// whether it reached idle.
     pub fn wait_idle(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
@@ -138,11 +146,11 @@ impl StopsInFlight {
     }
 }
 
-/// Ends one counted stop on drop; see [`StopsInFlight::begin`].
+/// Ends one counted start or stop on drop; see [`InFlight::begin`].
 #[derive(Debug)]
-pub struct StopGuard<'a>(&'a StopsInFlight);
+pub struct InFlightGuard<'a>(&'a InFlight);
 
-impl Drop for StopGuard<'_> {
+impl Drop for InFlightGuard<'_> {
     fn drop(&mut self) {
         let mut count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
         *count -= 1;

@@ -219,7 +219,7 @@ than opening a second one; attaching is otherwise idempotent per workspace.
 **Closing its window** ends that workspace's `bt_attach` process; the workspace
 goes on running. **Quitting** does this for every open one, whether you quit with
 ⌘Q or by closing the list, and it also ends the IDEs that *Open in the browser*
-started. If the [coding agent](../beamtalk-ide-agent.md) is in the
+started, also what is only just starting. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask
 when the system ends the app (logging out, *Quit* in the Dock's menu). If the
 app itself is ever killed uncleanly (a crash, `SIGTERM`, `kill -9`),

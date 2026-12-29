@@ -43,6 +43,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
+use beamtalk_desktop_broker::cli_ops::BROWSER_IDE_GRACE;
 use beamtalk_desktop_broker::monitor::{self, Monitor};
 use beamtalk_desktop_broker::readiness::{self, ProbeTimeouts, ReadinessState};
 use beamtalk_desktop_broker::spawn::{LaunchConfig, page_url};
@@ -53,7 +54,7 @@ use crate::dto::{
     AttachOutcome, ConnectionStateChangedEvent, ConnectionStateView, Failure, Help, PickerView,
     missing_programs, refusal, workspace_views,
 };
-use crate::state::{AppState, StopsInFlight};
+use crate::state::{AppState, InFlight};
 use crate::{ide, links, menu, projects};
 
 /// Overall timeout for the `wait_ready` readiness-polling phase only —
@@ -211,6 +212,9 @@ fn attach_and_open_window(
     let search_path = state.search_path();
     launch_config.path = search_path.to_str().map(str::to_string);
     launch_config.cli_path = cli_ops::resolve_cli_path(search_path).ok();
+    launch_config.cancel = state.quitting.clone();
+    // Until `children` has the front, for a quit meanwhile ([`detach_all`]).
+    let starting = state.starting.begin();
     let (child, port) = match beamtalk_desktop_broker::spawn::launch_front(&launch_config) {
         Ok(result) => result,
         Err(err) => {
@@ -244,6 +248,7 @@ fn attach_and_open_window(
     let owner = reap::FrontOwner::this_process(ide_version.as_deref().unwrap_or("unknown"));
     persist_front_record(workspace_id, port, pid, child.instance_id(), owner);
     locked(&state.children).insert(workspace_id.to_string(), child);
+    drop(starting);
 
     emit_progress(app, workspace_id, "probing");
     tracing::info!(workspace_id, port, "waiting for front readiness");
@@ -496,7 +501,7 @@ fn kill_and_untrack(state: &AppState, workspace_id: &str, port: u16) {
 /// a front slow to handle `SIGTERM` has been force-killed.
 fn untrack_then<T>(
     children: &Mutex<std::collections::HashMap<String, T>>,
-    stops: &StopsInFlight,
+    stops: &InFlight,
     workspace_id: &str,
     stop: impl FnOnce(T),
 ) {
@@ -753,6 +758,15 @@ fn quit_cleanup<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
 /// front for the rest of the OS process's life, on the exact path (quit)
 /// meant to guarantee they get killed.
 pub fn detach_all<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+    // BT-7349: what is still being started is in no list yet. It gives up now,
+    // or is in `children` or `browser_ides` when this wait is over.
+    state.quitting.cancel();
+    if !state
+        .starting
+        .wait_idle(BROWSER_IDE_GRACE + Duration::from_secs(1))
+    {
+        tracing::warn!("quit: something was still being started");
+    }
     let ids: Vec<String> = locked(&state.children).keys().cloned().collect();
     tracing::info!(count = ids.len(), "detaching all tracked fronts");
     for id in ids {
@@ -1063,7 +1077,7 @@ mod tests {
             ("a".to_string(), 1),
             ("b".to_string(), 2),
         ]));
-        let stops = StopsInFlight::default();
+        let stops = InFlight::default();
         let mut stopped = None;
         untrack_then(&children, &stops, "a", |child| {
             assert!(
@@ -1077,6 +1091,40 @@ mod tests {
 
         untrack_then(&children, &stops, "missing", |_| panic!("nothing to stop"));
         assert!(stops.wait_idle(Duration::ZERO), "no stop left counted");
+    }
+
+    /// BT-7349: a front that is still being started is in no list yet when the
+    /// app quits. It must not outlive the app.
+    #[test]
+    fn quit_ends_a_front_that_is_still_being_started() {
+        let app = tauri::test::mock_app();
+        let state = AppState::new(Launcher::Named(PathBuf::from("unused-in-this-test")));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let starting = state.starting.begin();
+                let mut front = beamtalk_desktop_broker::spawn::SpawnedFront::from_child_for_tests(
+                    long_running_child(),
+                )
+                .expect("wrap the stand-in front");
+                started_tx.send(front.id()).unwrap();
+                let file = std::env::temp_dir().join("no-front-writes-this.port");
+                let wait = Duration::from_secs(60);
+                let port = beamtalk_desktop_broker::port::wait_for_reported_port(
+                    &mut front,
+                    &file,
+                    wait,
+                    &state.quitting,
+                );
+                assert!(port.is_err());
+                front.stop(Duration::ZERO);
+                drop(starting);
+            });
+            let pid = started_rx.recv().unwrap();
+            quit_cleanup(app.handle(), &state);
+            assert!(!beamtalk_workspace::pid_liveness::is_process_alive(pid));
+        });
     }
 
     /// BT-5194: quit must not return (and exit the app) while a detach on
