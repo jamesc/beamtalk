@@ -149,7 +149,8 @@ def act(folder, task):
             try: p.wait(LIMIT_S)
             except subprocess.TimeoutExpired: meta["timeout"] = True; os.killpg(p.pid, signal.SIGTERM); time.sleep(3); end(p); p.wait()
         meta["seconds"] = round(time.time() - t)
-    json.dump(meta, open(out + ".meta.json", "w"))
+    with open(out + ".meta.tmp", "w") as f: json.dump(meta, f)
+    os.replace(out + ".meta.tmp", out + ".meta.json")               # whole or not at all: other runs read it
     shutil.rmtree(out + ".work", True); shutil.copytree(folder, out + ".work", ignore=shutil.ignore_patterns("_build", "deps", "log", ".git"), symlinks=True)
 
 def free_port():
@@ -180,7 +181,7 @@ LOOK = {"bt": r"beamtalk (repl|attach)|--connect|beamtalk-mcp", "ex": r"--remsh|
 def read(name):
     out = f"{T}/results/{name}"; r = json.load(open(out + ".meta.json")) if os.path.exists(out + ".meta.json") else {"name": name}; msgs = {}; tools = {}; hits = []
     _, lang, arm, _ = name.split("-"); pat = LOOK["all"] + "|" + LOOK[lang] if arm == "files" else LOOK["all"]
-    for l in open(out + ".jsonl") if os.path.exists(out + ".jsonl") else []:
+    for l in open(out + ".jsonl", encoding="utf-8", errors="replace") if os.path.exists(out + ".jsonl") else []:
         try: d = json.loads(l)
         except ValueError: continue
         if d.get("type") == "system" and d.get("subtype") == "init": r["servers"] = [s["status"] for s in d.get("mcp_servers", [])]; r["model"] = d.get("model")
@@ -203,7 +204,9 @@ def line(name):
 def names(): return sorted(f[:-10] for f in os.listdir(T + "/results") if re.fullmatch(r"\w-\w\w-\w+-\d+\.meta\.json", f))
 def spent():
     """Every attempt that left a transcript: finished, invalid, interrupted, or still at work."""
-    return sum(read(f[:-6]).get("usd") or 0 for f in os.listdir(T + "/results") if f.endswith(".jsonl"))
+    while True:
+        try: return sum(read(f[:-6]).get("usd") or 0 for f in os.listdir(T + "/results") if f.endswith(".jsonl"))
+        except FileNotFoundError: pass                              # an attempt was just given its new name: look again
 
 if __name__ == "__main__":
     a = sys.argv[1:]
