@@ -33,11 +33,11 @@ use tracing_subscriber::{self, EnvFilter};
 use eetf::{Map, Term};
 
 use handlers::{
-    handle_batch_interfaces, handle_build_class_module_index_in_source, handle_categorize_methods,
-    handle_check_min_beamtalk, handle_class_definition_source, handle_compile,
-    handle_compile_expression, handle_compile_expression_trace, handle_compile_method,
-    handle_complete_method_source, handle_dependency_state, handle_diagnostics,
-    handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
+    handle_batch_interfaces, handle_batch_known, handle_build_class_module_index_in_source,
+    handle_categorize_methods, handle_check_min_beamtalk, handle_class_definition_source,
+    handle_compile, handle_compile_expression, handle_compile_expression_trace,
+    handle_compile_method, handle_complete_method_source, handle_dependency_state,
+    handle_diagnostics, handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_class_reference_spans, handle_find_declaration_uses,
     handle_find_definition_selector_spans, handle_find_ffi_sites_in_source,
     handle_find_field_readers_in_source, handle_find_field_writers_in_source,
@@ -62,6 +62,10 @@ fn handle_request(request_term: &Term) -> Term {
         Some(Term::Atom(a)) => a.name.as_str(),
         _ => return error_response(&["Missing or invalid 'command' field".to_string()]),
     };
+
+    if let Err(problem) = decode::keep_class_hierarchy(map) {
+        return error_response(&[problem]);
+    }
 
     if let Err(response) = check_text_fields(map) {
         return response;
@@ -165,6 +169,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "check_min_beamtalk" => handle_check_min_beamtalk(map),
         "dependency_state" => handle_dependency_state(map),
         "batch_interfaces" => handle_batch_interfaces(map),
+        "batch_known" => handle_batch_known(map),
         "unaffected_files" => handle_unaffected_files(map),
         "project_alias_declarations" => handle_project_alias_declarations(map),
         _ => error_response(&[format!("Unknown command: {command}")]),

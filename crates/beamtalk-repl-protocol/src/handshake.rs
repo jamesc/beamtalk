@@ -520,6 +520,8 @@ pub struct AuthHandshake {
     /// Have the workspace interrupt what this connection still evaluates when
     /// it ends, instead of keeping it for a `resume` (BT-7277).
     interrupt_on_disconnect: bool,
+    /// The key under which the IDE says which question its agent works on (BT-7372).
+    turns: Option<String>,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -539,6 +541,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("request_jobs_granted", &self.request_jobs_granted)
             .field("access", &self.access)
             .field("interrupt_on_disconnect", &self.interrupt_on_disconnect)
+            .field("turns", &self.turns)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -560,6 +563,7 @@ impl AuthHandshake {
             request_jobs_granted: false,
             access: None,
             interrupt_on_disconnect: false,
+            turns: None,
             identity: None,
         }
     }
@@ -598,6 +602,15 @@ impl AuthHandshake {
     #[must_use]
     pub fn with_interrupt_on_disconnect(mut self) -> Self {
         self.interrupt_on_disconnect = true;
+        self
+    }
+
+    /// Have the edits of this connection recorded with the question that is open under `key`
+    /// (BT-7372). The IDE that hosts an agent opens it. A request must then say when its call
+    /// began ([`crate::RequestBuilder::with_call_began`]), or its edits have no question.
+    #[must_use]
+    pub fn with_turns(mut self, key: &str) -> Self {
+        self.turns = Some(key.to_string());
         self
     }
 
@@ -646,6 +659,9 @@ impl AuthHandshake {
         }
         if self.interrupt_on_disconnect {
             auth["interrupt_on_disconnect"] = Value::Bool(true);
+        }
+        if let Some(key) = &self.turns {
+            auth["turns"] = Value::from(key.as_str());
         }
         let text =
             serde_json::to_string(&auth).map_err(|e| format!("failed to serialise auth: {e}"))?;
@@ -1388,6 +1404,21 @@ mod tests {
         assert!(auth(plain).get("interrupt_on_disconnect").is_none());
         let ending = AuthHandshake::new("c", "mcp", None).with_interrupt_on_disconnect();
         assert_eq!(auth(ending)["interrupt_on_disconnect"], true);
+    }
+
+    /// BT-7372: the key of the IDE that hosts the agent, and only when there is one.
+    #[test]
+    fn auth_frame_carries_the_key_of_the_questions() {
+        let auth = |mut h: AuthHandshake| {
+            let Ok(AuthStep::Send(text)) = h.on_frame(r#"{"op":"auth-required"}"#) else {
+                panic!("expected the auth frame");
+            };
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let plain = AuthHandshake::new("c", "mcp", None);
+        assert!(auth(plain).get("turns").is_none());
+        let hosted = AuthHandshake::new("c", "mcp", None).with_turns("k1");
+        assert_eq!(auth(hosted)["turns"], "k1");
     }
 
     #[test]

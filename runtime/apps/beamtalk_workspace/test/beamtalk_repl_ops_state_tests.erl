@@ -94,8 +94,12 @@ state_ops_test_() ->
         end,
         fun(Ctx) ->
             case os:type() of
-                {win32, _} -> [];
-                _ -> {"project-text follows no link out", fun() -> project_text_link(Ctx) end}
+                {win32, _} ->
+                    [];
+                _ ->
+                    {"project-text follows no link but to the other text", fun() ->
+                        project_text_link(Ctx)
+                    end}
             end
         end,
         fun(_Ctx) -> {"results encode as JSON at the edge", fun results_encode_as_json/0} end,
@@ -449,7 +453,8 @@ changes_empty() ->
             <<"entries">> => [],
             <<"truncated">> => false,
             <<"pending_truncated">> => false,
-            <<"dirty">> => #{}
+            <<"dirty">> => #{},
+            <<"open_turns">> => []
         }},
         request(<<"changes">>, #{})
     ).
@@ -547,8 +552,28 @@ project_text_cut(#{proj_dir := Dir}) ->
 project_text_link(#{proj_dir := Dir, tmp := Tmp}) ->
     Outside = filename:join(Tmp, "outside.md"),
     ok = file:write_file(Outside, <<"secret">>),
-    ok = file:make_symlink(Outside, filename:join(Dir, "README.md")),
-    ?assertMatch({error, #beamtalk_error{kind = file_not_found}}, project_text(<<"README.md">>)).
+    Readme = filename:join(Dir, "README.md"),
+    ok = file:make_symlink(Outside, Readme),
+    None = fun(Name) ->
+        ?assertMatch({error, #beamtalk_error{kind = file_not_found}}, project_text(Name))
+    end,
+    None(<<"README.md">>),
+    %% Nor to another file of the project, by whatever way.
+    ok = file:write_file(filename:join(Dir, ".env"), <<"secret">>),
+    [
+        begin
+            ok = file:delete(Readme),
+            ok = file:make_symlink(Target, Readme),
+            None(<<"README.md">>)
+        end
+     || Target <- [".env", "./.env", "src/../.env", "README.md", "AGENTS.md"]
+    ],
+    %% One of the two texts may stand for the other, but not for a link again.
+    ok = file:make_symlink(".env", filename:join(Dir, "AGENTS.md")),
+    None(<<"README.md">>),
+    ok = file:delete(filename:join(Dir, "AGENTS.md")),
+    ok = file:write_file(filename:join(Dir, "AGENTS.md"), <<"both">>),
+    ?assertMatch({value, #{<<"text">> := <<"both">>}}, project_text(<<"README.md">>)).
 
 info_project(#{workspace_id := WorkspaceId, proj_dir := Dir}) ->
     ok = file:write_file(filename:join(Dir, "README.md"), <<"# Bank">>),

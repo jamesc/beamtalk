@@ -8,10 +8,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   because another place is opened, and the list is kept with the tab's session, so it is
   still there after a lost connection or a reload.
 
-  What was run is also kept as long as the workspace runs, as texts
-  (`BtAttachWeb.Live.Next.Runs`). A page without a list of its own begins with it, and
-  then goes its own way.
-  Nothing of it runs again.
+  What was run is also kept as texts, until the workspace stops or the list is cleared, but
+  not with sign-in or for a workspace on another machine (`BtAttachWeb.Live.Next.Runs`). A
+  page without a list of its own begins with it, and then goes its own way. Nothing of it
+  runs again.
   """
 
   use BtAttachWeb, :html
@@ -193,7 +193,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # The addresses of the actors that still run.
   defp running(ctx) do
     case Facade.dispatch(:actors, %{}, ctx) do
-      {:ok, rows} when is_list(rows) ->
+      # `length/1` in the guard refuses a list without a proper end.
+      {:ok, rows} when length(rows) >= 0 ->
         for %{pid: pid} when is_pid(pid) <- rows, do: address(pid)
 
       _ ->

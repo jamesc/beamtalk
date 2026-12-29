@@ -94,7 +94,8 @@ defmodule BtAttachWeb.Live.Next.Runs do
   @doc """
   Forget all runs, those of other windows too. `:error` means that they are still there.
 
-  Without their key they can't be read, so it is enough that one of the two is gone.
+  Without their key they can't be read, so it is enough that one of the two is gone. The
+  key goes first: a run that another window keeps meanwhile gets a new one, or goes too.
   """
   @spec forget(map()) :: :ok | :error
   def forget(ctx) do
@@ -103,9 +104,20 @@ defmodule BtAttachWeb.Live.Next.Runs do
         :ok
 
       file ->
-        forgotten = Facade.dispatch(:forget_runs, %{}, ctx)
         deleted = File.rm(file)
-        if deleted in [:ok, {:error, :enoent}] or forgotten == :ok, do: :ok, else: :error
+        forgotten = Facade.dispatch(:forget_runs, %{}, ctx)
+
+        cond do
+          deleted in [:ok, {:error, :enoent}] ->
+            :ok
+
+          forgotten == :ok ->
+            Logger.warning("The runs are gone, but not their key: #{file} (#{reason(deleted)})")
+            :ok
+
+          true ->
+            :error
+        end
     end
   end
 

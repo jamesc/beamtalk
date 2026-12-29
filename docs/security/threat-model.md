@@ -303,16 +303,17 @@ in a temporary file. A picture can show a secret, and nothing looks for that.
 The front ends with its window, so the runs are kept in the workspace's node, in memory
 only (`beamtalk_workspace_kept_runs`). Code, results and output can hold anything.
 
-**Only for one person on their own machine.** With OIDC, or for a workspace on another
-machine, nothing is kept. Encryption would not keep the runs of several people apart:
+**Not with sign-in.** With OIDC, or for a workspace on another machine, nothing is kept.
+Without OIDC, whoever can open the page is its Owner and sees the list, also with
+`BT_IDE_ALLOW_UNAUTHENTICATED=1` on an address that others reach. Encryption would not keep the runs of several people apart:
 Erlang distribution works in both directions, so whoever may evaluate code in the
 workspace can call the front, and take from it whatever key it can use.
 
 **No client comes across them.** There is no operation for `beamtalk-mcp`, the REPL or an
 editor. The front calls three functions over distribution, as for lent objects, and it
-encrypts each run (AES-256-GCM, `Next.Runs`). So the node's state, a trace of its
-messages, a crash report and a dump of it show how many runs there are and how large they
-are, and not what was run. The key is a random one in `ide-runs.key` beside the cookie,
+encrypts each run (AES-256-GCM, `Next.Runs`). So the state
+of the process that has them, a trace of its messages and its crash report show how many
+runs there are and how large they are, and not what was run. The key is a random one in `ide-runs.key` beside the cookie,
 for its owner only (`0600`; on Windows with the rights of its directory).
 
 **What this does not stop:**
@@ -327,10 +328,31 @@ for its owner only (`0600`; on Windows with the rights of its directory).
   below, and runs nothing of it.
 - *A secret that was printed or typed.* It is kept like everything else. Declared secret
   fields are replaced before a result is shown, and so before it is kept.
+- *A workspace that hangs.* The page waits for it, 3 s at most, when a run is kept, listed
+  or cleared, as with every other question it asks the workspace.
 
-*Clear the list* deletes the runs and the key, so that a copy somebody made of the
-encrypted runs can't be read later; if neither can be deleted, it says so. Otherwise the
+*Clear the list* deletes the key and the runs. Without the key, a copy somebody made of
+the encrypted runs can't be read later. If only the key can be deleted, that is enough; if
+only the runs, the front's log says so; if neither, the page does. Otherwise the
 last 200 are kept, 2 MB at most, and all are gone when the workspace stops.
+
+## The project's own texts (BT-7376)
+
+`/next` shows the project's `README.md` and `AGENTS.md`. A project can come from anywhere,
+so its texts are not trusted.
+
+- *What is read.* `project-text` reads these two files and no other. A link in their place
+  is refused, unless it leads to the other of the two, so that a project can't show its
+  reader's `.env` as its README. Who can swap the file between the check and the read can
+  change the project's files, and read them, anyway.
+- *What is shown.* No HTML of theirs gets into the page and no picture is fetched. Only web
+  and mail addresses become links; they open a tab of their own, and a link's text can say
+  another address than it has, as on any page. *Try it* puts code in the Workspace's box
+  and runs nothing. An agent reads these texts too, so HTML comments and characters that
+  don't show, or that turn the text around, are shown as text.
+- *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
+  So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
+  a long comment in code. A text that goes over it is shown as it is written.
 
 ## Residual risks (accepted)
 

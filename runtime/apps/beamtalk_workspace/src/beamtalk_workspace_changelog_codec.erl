@@ -67,6 +67,7 @@ entry_to_json(#entry{} = E) ->
     Undo = #{
         <<"prev_absent">> => E#entry.prev_absent,
         <<"without_save">> => E#entry.without_save,
+        <<"turn">> => E#entry.turn,
         <<"undo_source_ref">> => E#entry.undo_source_ref,
         <<"undo_source_file">> => E#entry.undo_source_file,
         <<"undo_module">> => E#entry.undo_module,
@@ -96,6 +97,7 @@ entry_from_json(Line) ->
         prev_source_ref = from_null(maps:get(<<"prev_source_ref">>, Map, null)),
         prev_absent = from_null(maps:get(<<"prev_absent">>, Map, null)),
         without_save = from_null(maps:get(<<"without_save">>, Map, null)),
+        turn = from_null(maps:get(<<"turn">>, Map, null)),
         undo_source_ref = from_null(maps:get(<<"undo_source_ref">>, Map, null)),
         undo_source_file = from_null(maps:get(<<"undo_source_file">>, Map, null)),
         undo_module = from_null(maps:get(<<"undo_module">>, Map, null)),

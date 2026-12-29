@@ -8,6 +8,8 @@
 //! and extracts structured fields (class hierarchy, protocol registry,
 //! known type aliases) from request maps.
 
+use std::cell::RefCell;
+
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_etf::{
     map_get, term_to_atom, term_to_bool, term_to_string, term_to_string_list,
@@ -765,12 +767,56 @@ pub(crate) fn protocol_source_entries(request: &Map) -> Result<Vec<ProtocolSourc
         .ok_or_else(malformed)
 }
 
-/// Extract an optional `class_hierarchy` field, returning `Vec<ClassInfo>`.
-pub(crate) fn extract_class_hierarchy(
-    request: &Map,
-) -> Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo> {
+thread_local! {
+    /// The classes of the last request that gave some to keep, with their number.
+    static KEPT_CLASSES: RefCell<Option<(usize, Vec<ClassInfo>)>> = const { RefCell::new(None) };
+}
+
+/// Resolve the request's `class_hierarchy` field when it is about kept classes: `{keep, Number,
+/// Classes}` stores them, `{kept, Number}` needs them to be here. The classes of a big project take
+/// longer to read than most files to compile (BT-7374), so the server sends them only when they
+/// changed.
+///
+/// To be called for every request, whatever becomes of it: the server counts on each `keep`.
+///
+/// # Errors
+///
+/// When the classes of that number are not here. Compiling without them would give a wrong answer
+/// that nobody could tell from a right one.
+pub(crate) fn keep_class_hierarchy(request: &Map) -> Result<(), String> {
+    let Some(Term::Tuple(tuple)) = map_get(request, "class_hierarchy") else {
+        return Ok(());
+    };
+    match tuple.elements.as_slice() {
+        [tag, number, classes] if term_to_atom(tag).as_deref() == Some("keep") => {
+            let number = term_to_usize(number).ok_or("Invalid number of the kept classes")?;
+            let classes = parse_class_hierarchy_from_term(classes);
+            KEPT_CLASSES.set(Some((number, classes)));
+            Ok(())
+        }
+        [tag, number] if term_to_atom(tag).as_deref() == Some("kept") => {
+            let number = term_to_usize(number);
+            let here = KEPT_CLASSES.with_borrow(|kept| kept.as_ref().map(|(number, _)| *number));
+            if number.is_some() && number == here {
+                Ok(())
+            } else {
+                Err("The compiler does not have the classes that the request refers to".into())
+            }
+        }
+        _ => Err("Invalid 'class_hierarchy' field".into()),
+    }
+}
+
+/// Extract an optional `class_hierarchy` field, returning `Vec<ClassInfo>`: a map of classes, or the
+/// kept ones ([`keep_class_hierarchy`]).
+pub(crate) fn extract_class_hierarchy(request: &Map) -> Vec<ClassInfo> {
     match map_get(request, "class_hierarchy") {
         None => vec![],
+        Some(Term::Tuple(_)) => KEPT_CLASSES.with_borrow(|kept| {
+            kept.as_ref()
+                .map(|(_, classes)| classes.clone())
+                .unwrap_or_default()
+        }),
         Some(term) => parse_class_hierarchy_from_term(term),
     }
 }

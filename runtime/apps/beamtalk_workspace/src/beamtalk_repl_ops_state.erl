@@ -6,8 +6,8 @@
 %%% **DDD Context:** REPL Session Context
 
 -moduledoc """
-Op handlers for workspace state: `flush`, `changes`, `info` (BT-5204) and
-`start-application` (BT-7373).
+Op handlers for workspace state: `flush`, `changes`, `info` (BT-5204),
+`agent-turn` (BT-7372) and `start-application` (BT-7373).
 
 Each is the one implementation of a capability that LiveView's Changes pane,
 the MCP `flush` tool and any wire client share, where each used to reach
@@ -18,6 +18,7 @@ the MCP `flush` tool and any wire client share, where each used to reach
 |----|------------|
 | `flush` | `beamtalk_workspace_flush` (`flush/0`, `flush/2`, `flush_including_destructive/0`) |
 | `changes` | `beamtalk_workspace_changelog_views:change_entries/1` |
+| `agent-turn` | `beamtalk_workspace_turns` (`open/3`, `close/1`) |
 | `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta`, `beamtalk_workspace_application:status/0` |
 | `start-application` | `beamtalk_workspace_application:start/0` |
 
@@ -47,7 +48,8 @@ entries are in the summary, which is `{value, Summary}`:
 ## `changes`
 
 `{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean(),
-<<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]}}}`. `dirty` is `Workspace changes dirtyMethods`, never
+<<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]},
+<<"open_turns">> => [Turn]}}`. `open_turns` are the questions that an IDE's agent works on now. `dirty` is `Workspace changes dirtyMethods`, never
 cut. `entries` is at
 most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 `clean` flags a client uses to pick the pending view. Past 500, pending
@@ -55,9 +57,12 @@ most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 whether any were left out, and only the kept entries are built.
 `pending_truncated` says whether a pending one may be among those left out: when
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
-`intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
+`intent`, `flushable`, `authorKind`, `turn`, `loggedAt`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
 `holdsAutoflush`, `hiddenByTries`.
+`turn` names the question of the IDE's agent that the entry was made for (ADR 0169 Decision 4),
+or is `null` when that is not known for certain. `loggedAt` is when the entry was made, in
+milliseconds since 1970.
 `files` lists every file the entry still has to change on disk: for a rename, also those
 of the other classes it rewrote. `holdsAutoflush` is whether autoflush is on and waits because of
 the entry: it is not saved, and was made on a connection without `save` access (ADR 0169 Decision 4).
@@ -87,7 +92,7 @@ says are missing).
 
 `{value, #{<<"name">> => _, <<"text">> => _, <<"truncated">> => Bool}}` for one of the
 project's `texts`: `README.md` or `AGENTS.md` in its folder, and no other file. At most
-256 KiB of it. A link is followed only inside the project.
+256 KiB of it. If it is a link, only one to the other of the two is followed.
 
 ## `start-application`
 
@@ -136,8 +141,11 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
         <<"truncated">> => Truncated,
         <<"pending_truncated">> =>
             Truncated andalso lists:all(fun(#{<<"active">> := Active}) -> Active end, Wire),
-        <<"dirty">> => dirty_methods()
+        <<"dirty">> => dirty_methods(),
+        <<"open_turns">> => beamtalk_workspace_turns:open_turns()
     }};
+handle_term(<<"agent-turn">>, Params, _Msg, _SessionPid) ->
+    handle_agent_turn(Params);
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
     {value, #{
         <<"version">> => wire(beamtalk_version:get()),
@@ -153,6 +161,39 @@ handle_term(<<"project-text">>, Params, _Msg, _SessionPid) ->
     project_text(maps:get(<<"name">>, Params));
 handle_term(<<"start-application">>, _Params, _Msg, _SessionPid) ->
     {value, wire(beamtalk_workspace_application:start())}.
+
+%% A process can't come over a socket. So only an IDE over distribution can open a question, and it
+%% ends with that IDE's process.
+-spec handle_agent_turn(map()) -> beamtalk_repl_ops:op_result().
+handle_agent_turn(Params) ->
+    Key = maps:get(<<"key">>, Params, undefined),
+    Turn = maps:get(<<"turn">>, Params, undefined),
+    case maps:get(<<"owner">>, Params, undefined) of
+        _ when is_binary(Key), Turn =:= undefined ->
+            ok = beamtalk_workspace_turns:close(Key),
+            {value, #{<<"turn">> => null}};
+        Owner when
+            is_binary(Key), Key =/= <<>>, is_binary(Turn), Turn =/= <<>>, is_pid(Owner)
+        ->
+            %% An entry can't hold a longer one: its edits would silently have none.
+            case beamtalk_refactor_support:bound_author(Turn) of
+                {ok, Turn} ->
+                    ok = beamtalk_workspace_turns:open(Key, Turn, Owner),
+                    {value, #{<<"turn">> => Turn}};
+                _ ->
+                    {error,
+                        invalid_scope(
+                            <<"agent-turn: turn must be valid UTF-8 of at most 256 bytes">>,
+                            <<"Send a shorter id.">>
+                        )}
+            end;
+        _ ->
+            {error,
+                invalid_scope(
+                    <<"agent-turn: key and turn must be non-empty Strings, and owner a process">>,
+                    <<"Only an IDE that is attached over distribution can send a process.">>
+                )}
+    end.
 
 %% The edits that a save writes although a later try hides them, each with its diff, which a
 %% shadowed entry does not have otherwise: somebody has to save or undo it and should see it.
@@ -479,8 +520,26 @@ text_file(Name) ->
         true ?= lists:member(Name, ?TEXTS),
         {ok, Root} ?= beamtalk_repl_paths:project_root(),
         {ok, Path} ?= beamtalk_repl_paths:resolve(Root, Name),
-        true ?= filelib:is_regular(Path),
-        {ok, Path}
+        text_path(Path, file:read_link(Path))
+    else
+        _ -> none
+    end.
+
+%% A project can come from anywhere, with a link to a file that is nobody else's business,
+%% such as `.env`. But one of the texts is often a link to the other. This is a check before
+%% the read: who can change the project's files at that moment can read them anyway.
+-spec text_path(binary(), {ok, file:filename_all()} | {error, term()}) -> {ok, binary()} | none.
+text_path(Path, {error, _NoLink}) ->
+    case filelib:is_regular(Path) of
+        true -> {ok, Path};
+        false -> none
+    end;
+text_path(Path, {ok, Target}) ->
+    maybe
+        true ?= lists:member(unicode:characters_to_binary(Target), ?TEXTS),
+        Other = filename:join(filename:dirname(Path), Target),
+        {error, _NoLink} ?= file:read_link(Other),
+        text_path(Other, {error, einval})
     else
         _ -> none
     end.

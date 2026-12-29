@@ -35,6 +35,46 @@ defmodule BtAttach.DocFormatTest do
     refute html("- item\n    <!-- note -->\n- more") =~ "note"
   end
 
+  test "with `comments`, a comment is shown as the text it is" do
+    doc = "Before.\n<!-- do this -->\nAfter `<!--`.\n\n```\n<!-- code -->\n```"
+    shown = doc |> DocFormat.to_html(comments: true) |> Phoenix.HTML.safe_to_string()
+    assert shown =~ "Before. &lt;!-- do this --&gt; After <code>&lt;!--</code>."
+    assert shown =~ "<code>&lt;!-- code --&gt;"
+    refute shown =~ "\x01"
+  end
+
+  describe "a text made to be slow or large" do
+    @kib 1024
+
+    test "is shown as it is written, soon" do
+      columns = String.duplicate("|a", 500)
+
+      texts = [
+        "#{columns}\n#{String.duplicate("|-", 500)}\n#{String.duplicate("a\n", 9 * @kib)}",
+        String.duplicate("<!--\n", 50 * @kib),
+        String.duplicate("*a_ ", 64 * @kib),
+        String.duplicate(">", 256 * @kib)
+      ]
+
+      # At the same time, as each may take all of its time.
+      shown =
+        texts
+        |> Enum.map(&Task.async(fn -> html(&1) end))
+        |> Task.await_many(30_000)
+
+      for {text, html} <- Enum.zip(texts, shown),
+          do: assert(html == ~s(<div class="doc-plain">#{escape(text)}</div>))
+    end
+
+    test "is laid out as ever if it is only long" do
+      text = "# Title\n\n" <> String.duplicate("Some *prose* with `code` in it.\n\n", 4 * @kib)
+      assert html(text) =~ "<h3 class=\"doc-h\">Title</h3><p class=\"doc-p\">Some <em>prose</em>"
+      # In one paragraph, too.
+      spans = html(String.duplicate("`A` ", 8 * @kib))
+      assert length(String.split(spans, "<code>A</code>")) == 8 * @kib + 1
+    end
+  end
+
   describe "a control on each Beamtalk example" do
     defp with_control(
            doc,

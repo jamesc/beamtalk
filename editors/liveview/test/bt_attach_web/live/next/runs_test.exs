@@ -101,6 +101,12 @@ defmodule BtAttachWeb.Live.Next.RunsTest do
     File.mkdir_p!(file)
     Stub.fail_kept_runs({:error, :timeout})
     assert Runs.forget(@ctx) == :error
+
+    # The runs are gone, so it worked, but the key is still there.
+    Stub.fail_kept_runs(nil)
+
+    assert ExUnit.CaptureLog.capture_log(fn -> assert Runs.forget(@ctx) == :ok end) =~
+             "but not their key"
   end
 
   test "a run that was changed, or makes no sense, is left out", %{key_file: file} do

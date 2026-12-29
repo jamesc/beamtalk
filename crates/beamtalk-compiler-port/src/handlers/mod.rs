@@ -26,7 +26,7 @@ mod project_aliases;
 mod source_queries;
 mod unaffected_files;
 
-pub(crate) use batch_interfaces::handle_batch_interfaces;
+pub(crate) use batch_interfaces::{handle_batch_interfaces, handle_batch_known};
 pub(crate) use categorize::handle_categorize_methods;
 pub(crate) use class_span::{
     handle_build_class_module_index_in_source, handle_class_definition_source,
