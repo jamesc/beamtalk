@@ -2684,12 +2684,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(again, ".entry .string-lines", "Counts")
       refute has_element?(again, ".entry .doc")
 
+      # What `:help` answers is the text itself: a `\n` in it is in the code of an example.
+      add_run(%{code: ":help Counter", form: {:help, ""}, value: ~S(say: "a\nb")})
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(2) .string-lines", ~S(say: "a\nb"))
+
       # A long one says that it was cut, also where its line ends are written as two characters.
       long = ~S("a\nb\nc\n) <> String.duplicate("x", 30_000) <> ~S(")
       add_run(%{code: "Beamtalk help: Ledger", form: {:help, ""}, value: long})
       again = open(conn, "/next")
-      assert has_element?(again, ".entry:nth-child(2) .string-lines")
-      assert has_element?(again, ".entry:nth-child(2) .note", "Only the beginning is shown.")
+      assert has_element?(again, ".entry:nth-child(3) .string-lines")
+      assert has_element?(again, ".entry:nth-child(3) .note", "Only the beginning is shown.")
     end
 
     @tag :tmp_dir

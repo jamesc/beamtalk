@@ -10,7 +10,7 @@ defmodule BtAttachWeb.Live.Next.Home do
 
   use BtAttachWeb, :html
 
-  import Phoenix.LiveView, only: [start_async: 3]
+  import Phoenix.LiveView, only: [get_connect_params: 1, start_async: 3]
 
   alias BtAttach.Facade
   alias BtAttach.LastPage
@@ -32,6 +32,9 @@ defmodule BtAttachWeb.Live.Next.Home do
     %{
       # The page read last, as of `BtAttach.LastPage`.
       last: nil,
+      # The page that this window has gone to, and whether it only comes back to its page.
+      gone_to: nil,
+      comes_back: false,
       # How many files Git sees as changed; nil until it is known, or without Git.
       uncommitted: nil,
       # Whether Git is asked now, and whether it has to be asked once more after that.
@@ -40,9 +43,16 @@ defmodule BtAttachWeb.Live.Next.Home do
     }
   end
 
-  def restore(socket), do: assign(socket, :last, LastPage.load())
+  def restore(socket) do
+    # The browser counts how often a window has connected since it was opened.
+    comes_back = (get_connect_params(socket)["_mounts"] || 0) > 0
+    assign(socket, last: LastPage.load(), comes_back: comes_back)
+  end
 
   @doc "Keep the page that is shown now, if it is one to go back to."
+  def keep(%{assigns: %{comes_back: true, path: path}} = socket),
+    do: assign(socket, comes_back: false, gone_to: path)
+
   def keep(%{assigns: %{attached: true, place: place} = a} = socket) when place in @kept do
     class = if place in [:class, :method, :erlang], do: a.params["class"]
     last = %{path: a.path, title: a.page_title, class: class}
@@ -52,7 +62,7 @@ defmodule BtAttachWeb.Live.Next.Home do
       socket
     else
       LastPage.store(last)
-      assign(socket, :last, last)
+      assign(socket, last: last, gone_to: a.path)
     end
   end
 
@@ -62,7 +72,7 @@ defmodule BtAttachWeb.Live.Next.Home do
   `keep/1` after the connection was lost: only for a page that was opened meanwhile. All
   windows come back at about the same time, and not in the order in which they were used.
   """
-  def keep_new(%{assigns: %{last: %{path: path}, path: path}} = socket), do: socket
+  def keep_new(%{assigns: %{gone_to: path, path: path}} = socket), do: socket
   def keep_new(socket), do: keep(socket)
 
   defp own?(%{place: :package, params: %{"name" => name}, project: project}),

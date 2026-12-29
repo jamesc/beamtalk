@@ -11,6 +11,7 @@ defmodule BtAttachWeb.NextBrowserTest do
   use PhoenixTest.Playwright.Case, async: false
 
   alias BtAttach.Agent.Guide
+  alias BtAttach.LastPage
 
   @moduletag :workspace
   @moduletag :playwright
@@ -52,6 +53,28 @@ defmodule BtAttachWeb.NextBrowserTest do
         assert copied =~ "collect:"
       end
     )
+  end
+
+  test "a window that only connects again is not where one was last", %{conn: conn} do
+    another = %{path: "/next/code/Array", title: "Array", class: "Array"}
+
+    conn =
+      conn
+      |> visit("/next/code/Set")
+      |> assert_has(".phx-connected h1", text: "Set")
+      |> evaluate("new Promise((resolve) => liveSocket.disconnect(resolve))")
+
+    LastPage.store(another)
+
+    conn =
+      conn
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected h1", text: "Set")
+
+    assert LastPage.load() == another
+
+    conn |> visit("/next/code/Set") |> assert_has(".phx-connected h1", text: "Set")
+    assert %{title: "Set"} = LastPage.load()
   end
 
   test "the project's name is a link only in the desktop app", %{conn: conn} do
