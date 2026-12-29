@@ -454,27 +454,16 @@ impl ReplClient {
         }
     }
 
-    /// Clear the current session's local bindings.
-    ///
-    /// ADR 0081 Phase 6: the `clear` protocol op was removed; this
-    /// now evaluates `Session current clear` against the connected session.
-    pub(crate) fn clear_bindings(&mut self) -> Result<ReplResponse> {
-        self.send_request(&RequestBuilder::eval_with_trace(
-            "Session current clear",
-            false,
-        ))
+    /// Ask what a `:` line means (`command` op, BT-7358).
+    pub(crate) fn command(&mut self, line: &str) -> Result<ReplResponse> {
+        self.send_request(&RequestBuilder::command(line))
     }
 
-    /// Get the current session's local binding names.
-    ///
-    /// ADR 0081 Phase 6: the `bindings` protocol op was removed; this
-    /// now evaluates `Session current bindings keys` against the connected
-    /// session. The result is the eval `value` (a list of binding-name symbols).
-    pub(crate) fn get_bindings(&mut self) -> Result<ReplResponse> {
-        self.send_request(&RequestBuilder::eval_with_trace(
-            "Session current bindings keys",
-            false,
-        ))
+    /// Evaluate a line of a command that is shown in a form of its own, such as
+    /// `:bindings`. Unlike [`eval`](Self::eval) it streams nothing, and
+    /// `:interrupt` keeps the evaluation it knew.
+    pub(crate) fn eval_quietly(&mut self, code: &str) -> Result<ReplResponse> {
+        self.send_request(&RequestBuilder::eval(code))
     }
 
     /// Join the live session `session` as an additional shell (BT-5768), then
@@ -541,22 +530,11 @@ impl ReplClient {
         self.send_request(&RequestBuilder::show_codegen(code))
     }
 
-    /// Load/sync a project from its `beamtalk.toml`.
+    /// Load/sync a project, optionally including test files from `test/`.
     ///
     /// Uses `send_raw` (no retry) because `load-project` is not idempotent —
     /// a partial load followed by a retry would cause duplicate loads.
-    pub(crate) fn load_project(&mut self, path: &str) -> Result<ReplResponse> {
-        self.load_project_opts(path, false)
-    }
-
-    /// Load/sync a project, optionally including test files from `test/`.
-    ///
-    /// Uses `send_raw` (no retry) — see `load_project` doc.
-    pub(crate) fn load_project_opts(
-        &mut self,
-        path: &str,
-        include_tests: bool,
-    ) -> Result<ReplResponse> {
+    pub(crate) fn load_project(&mut self, path: &str, include_tests: bool) -> Result<ReplResponse> {
         let raw = self.inner.send_raw(&RequestBuilder::with_package_name(
             RequestBuilder::load_project(path, include_tests),
             beamtalk_package::manifest::package_name_for_project(path).as_deref(),
@@ -1067,13 +1045,13 @@ mod tests {
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client
-            .load_project("/tmp/some-project")
+            .load_project("/tmp/some-project", false)
             .expect("load_project should succeed");
         assert_eq!(resp.value, Some(serde_json::json!(false)));
     }
 
     #[test]
-    fn load_project_opts_sends_include_tests_true() {
+    fn load_project_sends_include_tests_true() {
         let port = spawn_auth_ok_server(|req, ws| {
             if req.get("op").and_then(|v| v.as_str()) == Some("load-project") {
                 let include_tests = req
@@ -1092,8 +1070,8 @@ mod tests {
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         let resp = client
-            .load_project_opts("/tmp/some-project", true)
-            .expect("load_project_opts should succeed");
+            .load_project("/tmp/some-project", true)
+            .expect("load_project should succeed");
         assert_eq!(resp.value, Some(serde_json::json!(true)));
     }
 

@@ -1,5 +1,5 @@
 {
-  "comment": "What `:help` asks for (BT-7357). Read by the REPL's parser (crates/beamtalk-cli/src/repl_meta_commands.rs) and by the IDE's Workspace panel (editors/liveview/test/bt_attach/help_text_test.exs).",
+  "comment": "What `:help` asks for (BT-7357). Read by the IDE's Workspace panel (editors/liveview/test/bt_attach/help_text_test.exs) and by the workspace (beamtalk_repl_commands_tests), which says what `:help` means in the terminal.",
   "cases": [
     { "args": "Counter", "expression": "Beamtalk help: Counter" },
     { "args": "Counter increment", "expression": "Beamtalk help: Counter selector: #increment" },

@@ -116,6 +116,16 @@ ops() ->
             read,
             <<"Whether `code`, as typed, needs no further line. A blank last line ends a class without methods, a protocol, or a method that ends at its `=>`.">>
         ),
+        %% What a `:` line means. Runs nothing: a command's requests are ops of their own.
+        e(
+            <<"command">>,
+            beamtalk_repl_commands,
+            [<<"line">>],
+            [],
+            always,
+            read,
+            <<"What a `:` line of a prompt means: the requests to send for it, a list, a message, or that it is not known here.">>
+        ),
         e(
             <<"show-codegen">>,
             beamtalk_repl_ops_dev,

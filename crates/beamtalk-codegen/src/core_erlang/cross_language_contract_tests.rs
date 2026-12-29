@@ -407,6 +407,23 @@ fn sent_selectors(root: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// What the `:` commands evaluate. The workspace writes that, for the CLI and the
+/// IDE (`command` op, BT-7358), and is tested with this fixture.
+fn selectors_of_the_commands(root: &Path) -> Vec<(String, String)> {
+    let rel = "runtime/apps/beamtalk_workspace/test/fixtures/repl_commands.json";
+    let text = std::fs::read_to_string(root.join(rel)).expect("the fixture is there");
+    let fixture: serde_json::Value = serde_json::from_str(&text).expect("the fixture is JSON");
+    fixture["cases"]
+        .as_array()
+        .expect("`cases` is a list")
+        .iter()
+        .flat_map(|case| case["answer"]["requests"].as_array().into_iter().flatten())
+        .filter_map(|request| request["code"].as_str())
+        .filter_map(template_selector)
+        .map(|sel| (sel, rel.to_string()))
+        .collect()
+}
+
 /// Whether `sel` is one keyword that a declared selector contains after its
 /// first. A template that builds a send in two steps (an expression, then
 /// `"{} confirmDestructive: true"`) leaves only the tail of
@@ -430,7 +447,8 @@ fn every_selector_the_mcp_cli_and_lsp_send_is_declared_in_the_stdlib() {
             "{receiver} is not a class in stdlib/src; update GLOBAL_RECEIVERS"
         );
     }
-    let sent = sent_selectors(&root);
+    let mut sent = sent_selectors(&root);
+    sent.extend(selectors_of_the_commands(&root));
     // The selectors the issue names; each must be found by the scan, so a
     // changed template style cannot silently empty the check.
     for needle in [

@@ -259,6 +259,27 @@ mod tests {
         }
     }
 
+    /// The workspace has the same table (`beamtalk_repl_commands`), tested with
+    /// the same fixture (BT-7358).
+    #[test]
+    fn the_table_is_the_one_of_the_workspace() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../runtime/apps/beamtalk_workspace/test/fixtures/repl_commands.json"
+        ))
+        .unwrap();
+        let theirs: Vec<_> = fixture["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), c["aliases"].clone(), c["help"].clone()))
+            .collect();
+        let ours: Vec<_> = REPL_COMMAND_TABLE
+            .iter()
+            .map(|c| (c.name.into(), c.aliases.into(), c.help.into()))
+            .collect();
+        assert_eq!(ours, theirs);
+    }
+
     #[test]
     fn is_form_matches_name_and_aliases() {
         assert!(HELP.is_form(":help"));
