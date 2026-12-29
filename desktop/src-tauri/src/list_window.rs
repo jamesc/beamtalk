@@ -153,6 +153,9 @@ pub fn toggle_over(app: &AppHandle, label: &str) {
     if cfg!(target_os = "macos") && ide.is_fullscreen().unwrap_or(false) {
         return show_alone(app, None);
     }
+    if asks_in_the_list(app) {
+        return;
+    }
     if !locked(&state(app)).asked(label, Instant::now()) {
         let _ = list.hide();
         return tell(app, None);
@@ -162,6 +165,12 @@ pub fn toggle_over(app: &AppHandle, label: &str) {
         tracing::warn!(error = %e, "could not place the list over the window");
     }
     tell(app, None);
+}
+
+/// Whether the app is asking something while the list is there: the question may
+/// belong to it, and would go with it.
+fn asks_in_the_list(app: &AppHandle) -> bool {
+    !app.state::<AppState>().asking.is_idle() && locked(&state(app)).is_shown()
 }
 
 fn below_the_name(ide: &WebviewWindow) -> tauri::Result<LogicalPosition<f64>> {
@@ -318,6 +327,9 @@ pub fn window_focused(app: &AppHandle, label: &str) {
 /// Escape in the list over a project's window.
 #[tauri::command(async)]
 pub fn put_away(app: AppHandle) {
+    if asks_in_the_list(&app) {
+        return;
+    }
     let place = locked(&state(&app)).place.clone();
     if let Place::Over(label) = place {
         hide(&app);
