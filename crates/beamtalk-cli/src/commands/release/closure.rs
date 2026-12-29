@@ -1089,6 +1089,8 @@ mod tests {
             version: "1.0.0".to_string(),
             description: None,
             licenses: None,
+            repository: None,
+            documentation: None,
             strict_deps: false,
             min_beamtalk: None,
         };

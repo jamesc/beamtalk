@@ -9,6 +9,7 @@
 import "phoenix_html"
 import { Socket } from "phoenix"
 import { LiveSocket } from "phoenix_live_view"
+import { BOX, readTab } from "./hooks/tab_store"
 import { Hooks } from "./hooks"
 
 const csrfToken = document
@@ -58,6 +59,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     _csrf_token: csrfToken,
     workspace_token: workspaceToken,
     work_folded: document.documentElement.dataset.work === "folded",
+    work_box: readTab(BOX),
   }),
 })
 

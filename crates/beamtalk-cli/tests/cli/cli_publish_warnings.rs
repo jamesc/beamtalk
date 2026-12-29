@@ -117,6 +117,20 @@ fn a_new_package_has_no_warnings() {
     }
 }
 
+/// BT-7367: the address that people see should be the one that is fetched.
+#[test]
+fn a_repository_that_the_release_does_not_come_from_is_warned_about() {
+    let (registry, clone) = linear();
+    let rest = format!("{MIN}repository = \"https://github.com/me/linear\"\n");
+    let said = warnings(&registry, &clone, "0.1.5", &rest);
+    let expected = format!(
+        "repository in beamtalk.toml is https://github.com/me/linear, but this release comes \
+         from {}",
+        file_url(&clone)
+    );
+    assert!(said.contains(&expected), "{said}");
+}
+
 #[test]
 fn the_overrides_of_the_package_are_mentioned() {
     let (registry, clone) = linear();

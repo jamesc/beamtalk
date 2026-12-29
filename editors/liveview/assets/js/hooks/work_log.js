@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// WorkLog — a list that grows in `/next`'s panel: what was run (BT-7041), and the
-// conversation with the agent (BT-7277). It shows its end when something marked
+// WorkLog — the list that grows in `/next`'s panel: what was run (BT-7041) and the
+// conversation with the agent (BT-7277), in one. It shows its end when something marked
 // `data-end` comes there, and stays there while the reader does.
 
 export const WorkLog = {
   mounted() {
-    this.last = this.el.lastElementChild?.id
+    this.ends = this.marked()
     this.end()
   },
   beforeUpdate() {
@@ -15,9 +15,13 @@ export const WorkLog = {
     this.atEnd = scrollHeight - scrollTop - clientHeight < 24
   },
   updated() {
-    const last = this.el.lastElementChild?.id
-    if (this.atEnd || (last !== this.last && this.el.lastElementChild?.dataset.end != null)) this.end()
-    this.last = last
+    const ends = this.marked()
+    if (this.atEnd || ends.some((id) => !this.ends.includes(id))) this.end()
+    this.ends = ends
+  },
+  // What runs now can stand above what the agent does.
+  marked() {
+    return [...this.el.querySelectorAll(":scope > [data-end]")].map((element) => element.id)
   },
   end() {
     this.el.scrollTop = this.el.scrollHeight

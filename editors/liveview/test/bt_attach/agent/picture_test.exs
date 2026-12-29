@@ -80,6 +80,8 @@ defmodule BtAttach.Agent.PictureTest do
           {"token^.png", "token[a^].png"},
           {"token-.png", "token[a-].png"},
           {"token\\.png", "token[\\\\].png"},
+          {"token7.png", "token[[:digit:]].png"},
+          {"token_.png", "token[[:digit:]_].png"},
           {"private.png", "**/private.png"},
           {"private.png", "/private.png"},
           {"a*b.png", "a\\*b.png"},
@@ -93,7 +95,8 @@ defmodule BtAttach.Agent.PictureTest do
           {"token7.png", "token[!0-9].png"},
           {"tokenb.png", "token[a\\-c].png"},
           {"axb.png", "a\\*b.png"},
-          {"token7.png", "token[9-0].png"}
+          {"token7.png", "token[9-0].png"},
+          {"tokenx.png", "token[[:digit:]].png"}
         ],
         do: refute(ClosedFiles.closed_name?(name, [pattern]), pattern)
   end

@@ -6,13 +6,30 @@
 // grows with its text, and is emptied once the question was taken. A message that waits for
 // the end of a turn comes back into it to be changed (BT-7342).
 
+// What is written is kept in the browser tab, as the code beside it is. The two share one
+// place, and this hook takes a text along when the box changes what it does (BT-7359).
+
+import { BOX, QUESTION, openTab, readTab, writeTab } from "./tab_store"
+
 export const AgentBox = {
   mounted() {
     const touch = window.matchMedia("(pointer: coarse)")
     const fit = () => {
+      writeTab(QUESTION, this.el.value)
       this.el.style.height = "auto"
-      this.el.style.height = `${this.el.scrollHeight}px`
+      // Not shown, it has no height yet: it is done again when it has a width.
+      if (this.el.scrollHeight > 0) this.el.style.height = `${this.el.scrollHeight}px`
     }
+    openTab(this.el.dataset.owner)
+    this.el.value = readTab(QUESTION) || this.el.value
+    fit()
+    // Another width breaks the lines elsewhere.
+    let width = this.el.clientWidth
+    this.sizes = new ResizeObserver(() => {
+      if (this.el.clientWidth !== width) fit()
+      width = this.el.clientWidth
+    })
+    this.sizes.observe(this.el)
     this.el.addEventListener("input", fit)
     this.el.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
@@ -20,12 +37,28 @@ export const AgentBox = {
       event.preventDefault()
       this.el.form.requestSubmit()
     })
+    // Pictures, pasted or dropped. The server says which of them it takes.
+    const add = (event, files) => {
+      if (files.length === 0) return
+      event.preventDefault()
+      this.upload("agent_pictures", files)
+    }
+    this.el.addEventListener("paste", (event) => {
+      // Copied text can come with a picture of itself.
+      if (event.clipboardData.types.includes("text/plain")) return
+      add(event, [...event.clipboardData.files])
+    })
+    this.el.form.addEventListener("dragover", (event) => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault()
+    })
+    this.el.form.addEventListener("drop", (event) => add(event, [...event.dataTransfer.files]))
     // One at a time: until the server has answered, the box still holds what was sent, and
     // sending again would send it twice. What was written on by then goes afterwards.
     this.sent = null
     this.again = false
     this.el.form.addEventListener("submit", (event) => {
-      const empty = this.el.value.trim() === ""
+      const pictures = this.el.form.querySelector(".pictures") !== null
+      const empty = this.el.value.trim() === "" && !pictures
       if (this.sent === null && !empty) {
         this.sent = this.el.value
         return
@@ -43,6 +76,31 @@ export const AgentBox = {
       if (again && this.el.value.trim() !== "") this.el.form.requestSubmit()
     })
     this.handleEvent("agent_not_asked", () => this.forget())
+    this.handleEvent("box_switched", ({ mode, move }) => {
+      writeTab(BOX, mode)
+      const work = document.getElementById("work-cm")
+      const code = document.getElementById("work-src").value
+      const setCode = (text) =>
+        work.dispatchEvent(new CustomEvent("bt:write", { detail: { text } }))
+      // Each mode keeps its text if the other one has some, too.
+      if (mode === "ask") {
+        if (move && this.el.value.trim() === "" && code.trim() !== "") {
+          this.el.value = code
+          setCode("")
+        }
+        fit()
+        this.el.focus()
+        this.el.setSelectionRange(this.el.value.length, this.el.value.length)
+      } else {
+        // What is on its way to the agent stays until the answer is here.
+        if (move && this.sent === null && code.trim() === "" && this.el.value.trim() !== "") {
+          setCode(this.el.value)
+          this.el.value = ""
+          fit()
+        }
+        work.cmView?.focus()
+      }
+    })
     // A waiting message to change. What was being written stays below it.
     this.handleEvent("agent_text", ({ text }) => {
       // What was sent stays in front, where `agent_asked` takes it away.
@@ -57,6 +115,9 @@ export const AgentBox = {
       this.el.focus()
       this.el.setSelectionRange(front.length, front.length)
     })
+  },
+  destroyed() {
+    this.sizes.disconnect()
   },
   // No answer comes any more. What was sent is still in the box, to look at.
   disconnected() {

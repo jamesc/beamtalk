@@ -82,13 +82,13 @@ defmodule BtAttach.Agent.ClosedFiles do
   # accents apart.
   defp matches?(name, pattern) do
     glob =
-      ~r/\\.|\[[!^]?\]?(?:\\.|[^\]\\])*\]|./su
+      ~r/\\.|\[[!^]?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|./su
       |> Regex.scan(String.replace(pattern, ~r/\A(\*\*)?\//, "") |> String.normalize(:nfc))
       |> Enum.map_join(fn [part] -> glob(part) end)
 
     case Regex.compile("\\A" <> glob <> "\\z", "isu") do
       {:ok, regex} -> String.normalize(name, :nfc) =~ regex
-      # A range such as `[z-a]`, which has nothing in it.
+      # A range such as `[z-a]`, which has nothing in it, or a `[:name:]` that there isn't.
       {:error, _} -> false
     end
   end
@@ -101,7 +101,7 @@ defmodule BtAttach.Agent.ClosedFiles do
     {start, rest} =
       if rest =~ ~r/\A[!^]/, do: {"[^", binary_slice(rest, 1..-1//1)}, else: {"[", rest}
 
-    inside = Regex.scan(~r/\\.|./su, binary_slice(rest, 0..-2//1))
+    inside = Regex.scan(~r/\[:\w+:\]|\\.|./su, binary_slice(rest, 0..-2//1))
     start <> Enum.map_join(inside, fn [part] -> in_class(part) end) <> "]"
   end
 
@@ -109,6 +109,8 @@ defmodule BtAttach.Agent.ClosedFiles do
 
   # Only `-` between two others means something.
   defp in_class("-"), do: "-"
+  # `[:digit:]`, which means the same in both.
+  defp in_class("[:" <> _ = name), do: name
   defp in_class("\\" <> text) when text != "", do: in_class_escaped(text)
   defp in_class(text), do: in_class_escaped(text)
 

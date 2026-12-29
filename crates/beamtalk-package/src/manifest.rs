@@ -16,6 +16,7 @@
 mod git_url;
 mod hex;
 mod native;
+mod web_address;
 
 pub use git_url::{
     ALLOW_INSECURE_GIT_ENV, check_git_transport, insecure_git_allowed, is_plaintext_git_url,
@@ -27,6 +28,7 @@ pub use native::{
     NativeDependency, NativeDependencyMap, NativeOverride, NativeOverrideMap, NativeSource,
 };
 use native::{NativeSection, parse_native_dependencies, parse_native_overrides};
+pub use web_address::{is_page_of_remote, validate_web_address, web_address_of_remote};
 
 use beamtalk_core::compilation::format_settings::parse_line_length;
 use beamtalk_core::compilation::{DependencyMap, parse_diagnostics_table};
@@ -418,7 +420,8 @@ pub fn parse_release_config(
 /// Package metadata from `beamtalk.toml`.
 ///
 /// Required fields: `name`, `version`.
-/// Optional fields: `description`, `licenses`, `strict-deps`, `min-beamtalk`.
+/// Optional fields: `description`, `licenses`, `repository`, `documentation`,
+/// `strict-deps`, `min-beamtalk`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackageManifest {
@@ -433,6 +436,15 @@ pub struct PackageManifest {
     /// the generated `.app` file and the registry index entry.
     #[serde(default)]
     pub licenses: Option<Vec<String>>,
+    /// Optional `https` address of the package's source, for people to open
+    /// (BT-7367). It never decides what is fetched: the registry and
+    /// `beamtalk.lock` do.
+    #[serde(default)]
+    pub repository: Option<String>,
+    /// Optional `https` address of the package's documentation, likewise only
+    /// for people.
+    #[serde(default)]
+    pub documentation: Option<String>,
     /// When `true`, using a class from a transitive dependency is a compile
     /// error instead of a warning (ADR 0070 Phase 3).
     /// Defaults to `false` (warning only).
@@ -534,6 +546,27 @@ fn validate_min_beamtalk(package: &PackageManifest) -> Result<()> {
     Ok(())
 }
 
+/// Check `[package] repository` and `documentation` ([`validate_web_address`]).
+/// In a `dependency`'s manifest an address that is not valid is dropped with a
+/// warning: it is only information, and must not break the dependent's build.
+fn check_web_addresses(
+    package: &mut PackageManifest,
+    dependency: bool,
+    path: &Utf8Path,
+) -> Result<()> {
+    for (key, address) in [
+        ("repository", &mut package.repository),
+        ("documentation", &mut package.documentation),
+    ] {
+        let Some(value) = address.take() else {
+            continue;
+        };
+        let checked = validate_web_address(key, &value).map(|()| Some(value));
+        *address = lenient_section(checked, dependency, path, &format!("[package] {key}"))?;
+    }
+    Ok(())
+}
+
 /// Read and deserialize a `beamtalk.toml` file into a raw [`Manifest`].
 ///
 /// Does **not** validate the package name — use [`parse_manifest`] for that.
@@ -603,10 +636,11 @@ impl ParsedManifest {
 /// Returns an error if the file cannot be read, contains invalid TOML, is
 /// missing required `[package]` fields, or has an invalid package name.
 pub fn parse_manifest(path: &Utf8Path) -> Result<PackageManifest> {
-    let manifest = parse_manifest_raw(path)?;
+    let mut manifest = parse_manifest_raw(path)?;
 
     validate_package_identity(&manifest.package)?;
     validate_min_beamtalk(&manifest.package)?;
+    check_web_addresses(&mut manifest.package, false, path)?;
 
     Ok(manifest.package)
 }
@@ -833,7 +867,7 @@ fn lenient_section<T: Default>(
 /// Validate a deserialized [`Manifest`] into a [`ParsedManifest`];
 /// `dependency` when it is a dependency's manifest, read leniently.
 fn parsed_from_raw(
-    manifest: Manifest,
+    mut manifest: Manifest,
     path: &Utf8Path,
     dependency: bool,
 ) -> Result<ParsedManifest> {
@@ -841,6 +875,7 @@ fn parsed_from_raw(
     if !dependency {
         validate_min_beamtalk(&manifest.package)?;
     }
+    check_web_addresses(&mut manifest.package, dependency, path)?;
 
     let dependencies = parse_dependencies(manifest.dependencies.as_ref())
         .wrap_err_with(|| format!("Failed to parse [dependencies] in '{path}'"))?;
@@ -1071,9 +1106,10 @@ pub fn find_application_config(project_root: &Utf8Path) -> Result<Option<Applica
     {
         return Ok(None);
     }
-    let manifest = parse_manifest_raw(&manifest_path)?;
+    let mut manifest = parse_manifest_raw(&manifest_path)?;
     validate_package_identity(&manifest.package)?;
     validate_min_beamtalk(&manifest.package)?;
+    check_web_addresses(&mut manifest.package, false, &manifest_path)?;
     Ok(manifest.application)
 }
 

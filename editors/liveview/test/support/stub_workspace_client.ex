@@ -28,6 +28,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               fail_method_source: false,
               fail_lists: false,
               shadowed_alias: false,
+              more_aliases: [],
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -782,7 +783,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the standard library has an alias `Tree` too, and it comes first."
   def shadow_alias(shadow?), do: update(:shadowed_alias, fn _ -> shadow? end)
 
+  @doc "Test helper: these type aliases are there too."
+  def add_aliases(rows), do: update(:more_aliases, fn _ -> rows end)
+
   defp shadowed({:value, rows}) do
+    rows = rows ++ get(:more_aliases)
+
     tree = %{
       "name" => "Tree",
       "expansion" => "Integer",
@@ -1701,6 +1707,24 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   def conforming_classes_of(_protocol), do: {:value, %{"sites" => []}}
+
+  # The methods and fields whose types name an alias. Dependencies stand first here,
+  # as the workspace answers by name.
+  def type_users_of("RestartStrategy") do
+    row = %{"class_side" => false, "method" => nil, "field" => nil, "line" => 3}
+
+    {:value,
+     %{
+       "sites" => [
+         Map.merge(row, %{"class" => "HttpClient", "method" => "restart:"}),
+         Map.merge(row, %{"class" => "Ledger", "field" => "strategy"}),
+         Map.merge(row, %{"class" => "Ledger", "class_side" => true, "method" => "with:"})
+       ]
+     }}
+    |> unless_failing()
+  end
+
+  def type_users_of(_name), do: {:value, %{"sites" => []}}
 
   # BT-2669: the native-module "Callers" view (reverse of "go to native
   # source"). Return canned caller rows for the known `beamtalk_subprocess`

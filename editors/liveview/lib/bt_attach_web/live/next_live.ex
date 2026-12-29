@@ -38,6 +38,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
@@ -431,9 +432,19 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
-  def handle_event("panel", %{"side" => side}, socket)
-      when side == "workspace" or (side == "agent" and socket.assigns.agent != nil),
-      do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
+  def handle_event("box", %{"mode" => mode}, socket) when mode in ["run", "ask"],
+    do: {:noreply, Panel.box(socket, String.to_existing_atom(mode), move: true)}
+
+  def handle_event("box_switch", _params, socket),
+    do: {:noreply, Panel.box(socket, Panel.other(socket), move: true)}
+
+  # Code of the conversation, in the person's own session. The text in the box stays.
+  def handle_event("run_said", %{"id" => id}, socket) do
+    case Agent.code_of(socket.assigns, id) do
+      nil -> {:noreply, socket}
+      code -> {:noreply, socket |> run(:print, code) |> Panel.box(:run)}
+    end
+  end
 
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
@@ -446,8 +457,11 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("work_again", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
-      nil -> {:noreply, socket}
-      entry -> {:noreply, push_event(socket, "work_set", %{text: Work.text(entry)})}
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {:noreply, socket |> Panel.box(:run) |> push_event("work_set", %{text: Work.text(entry)})}
     end
   end
 
@@ -457,8 +471,7 @@ defmodule BtAttachWeb.NextLive do
       do:
         {:noreply,
          socket
-         |> assign(:panel, :workspace)
-         |> Work.open(true)
+         |> Panel.box(:run)
          |> push_event("work_add", %{text: code})},
       else: {:noreply, socket}
   end
@@ -956,9 +969,9 @@ defmodule BtAttachWeb.NextLive do
   defp shown_row(assigns),
     do: with(class when class != nil <- shown_class(assigns), do: Paths.class(class))
 
-  attr :sites, :list, required: true, doc: "methods, those of one class next to each other"
+  attr :sites, :list, required: true, doc: "methods and fields, those of one class together"
 
-  # Methods as links, a row for each class.
+  # Methods as links, a row for each class. A field leads to its class.
   defp by_class(assigns) do
     ~H"""
     <div :for={[%{class: class} | _] = sites <- Enum.chunk_by(@sites, & &1.class)} class="sec">
@@ -966,9 +979,16 @@ defmodule BtAttachWeb.NextLive do
       <div class="flow">
         <.link
           :for={site <- sites}
+          :if={site.selector}
           patch={Paths.method(site.class, site.side, site.selector)}
           class="sel mono"
         >{if site.side == "class", do: "class "}{site.selector}</.link>
+        <.link
+          :for={site <- sites}
+          :if={site.selector == nil}
+          patch={Paths.class(class)}
+          class="sel mono"
+        >{site.field} <span class="mute">field</span></.link>
       </div>
     </div>
     """

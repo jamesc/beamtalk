@@ -4748,7 +4748,7 @@ c increment             // => 2
 c getValue              // => 2
 ```
 
-The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply). A `Server` that must not wait for an answer sends a [Pending Call](#pending-calls-pendingcall).
+The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply). An actor that must not wait for an answer asks with `(self ask: agent then: #answered:) run: prompt`; see [When the Answer Comes Later](#when-the-answer-comes-later).
 
 ### REPL and Compiled Code
 
@@ -5426,7 +5426,7 @@ typed Server subclass: Asker
 - **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the receiver.
 - **Reloads:** the call goes on across any number of reloads and a state migration of the sender's class, and the newest code gets the answer. Pass data, not blocks: a block is code of the sender's class.
 - **Only the process that made a call can use it.** `answerIn:` and `cancel` raise `invalid_pending_call` in another process, and a call can't be sent to another node.
-- **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in a class that is no `Server`, or that has no `handleInfo:`.
+- **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in an actor class that is no `Server`, or in a `Server` with no `handleInfo:` in it, an ancestor or a known subclass. It says nothing in an abstract `Server`, a `native:` actor or a class that is no actor.
 - **Hidden in crash logs:** the answer of a pending call is redacted in every actor's status and crash reports, with nothing to declare.
 
 ### BEAM Mapping
@@ -8269,6 +8269,7 @@ Node current actorsOf: Counter           // => Result ok: #(...)
 Node connected collect: [:n | n shapeSkew unwrap]
 Program rootSupervisor                   // running application's root supervisor, or nil
 (Package named: "my_app") supervisorClass  // declared [application] supervisor class, or nil
+(Package named: "my_app") repository       // the address of its source in beamtalk.toml, or nil
 ```
 
 ### Class-based reload via `Behaviour >> reload`

@@ -56,10 +56,15 @@ defmodule BtAttach.DocFormat do
 
   With `:class_link`, the class an `@see` line names is shown as what the function
   answers for its name, or as text when that is `nil`.
+
+  With `:code_link`, a span of code in a paragraph, a list or a table is shown as what the
+  function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
+  links, so this is for other texts than doc-comments.
   """
   @spec to_html(binary() | nil,
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
-          class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
+          class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
+          code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
         ) :: safe()
   def to_html(doc, opts \\ [])
   def to_html(nil, _opts), do: nil
@@ -384,12 +389,12 @@ defmodule BtAttach.DocFormat do
     ["<ol class=\"doc-list\"", start, ">", Enum.map(items, &item(&1, opts)), "</ol>"]
   end
 
-  defp block({:table, aligns, head, rows}, _opts) do
+  defp block({:table, aligns, head, rows}, opts) do
     [
       "<div class=\"doc-table\"><table><thead>",
-      row("th", head, aligns),
+      row("th", head, aligns, opts),
       "</thead><tbody>",
-      Enum.map(rows, &row("td", &1, aligns)),
+      Enum.map(rows, &row("td", &1, aligns, opts)),
       "</tbody></table></div>"
     ]
   end
@@ -398,20 +403,25 @@ defmodule BtAttach.DocFormat do
     do: ["<blockquote class=\"doc-quote\">", render(blocks, opts), "</blockquote>"]
 
   defp block({:paragraph, text}, opts),
-    do: ["<p class=\"doc-p\">", Inline.html(text, opts[:class_link]), "</p>"]
+    do: ["<p class=\"doc-p\">", Inline.html(text, opts[:class_link], opts[:code_link]), "</p>"]
 
   defp block(:rule, _opts), do: "<hr class=\"doc-rule\">"
 
   defp item([{:paragraph, text} | blocks], opts),
-    do: ["<li>", Inline.html(text, opts[:class_link]), render(blocks, opts), "</li>"]
+    do: [
+      "<li>",
+      Inline.html(text, opts[:class_link], opts[:code_link]),
+      render(blocks, opts),
+      "</li>"
+    ]
 
   defp item(blocks, opts), do: ["<li>", render(blocks, opts), "</li>"]
 
-  defp row(tag, cells, aligns) do
+  defp row(tag, cells, aligns, opts) do
     cells =
       Enum.zip_with(cells, aligns, fn cell, align ->
         class = if align, do: " class=\"doc-#{align}\"", else: ""
-        ["<", tag, class, ">", Inline.html(cell), "</", tag, ">"]
+        ["<", tag, class, ">", Inline.html(cell, nil, opts[:code_link]), "</", tag, ">"]
       end)
 
     ["<tr>", cells, "</tr>"]

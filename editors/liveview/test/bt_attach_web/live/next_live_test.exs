@@ -551,11 +551,24 @@ defmodule BtAttachWeb.NextLiveTest do
       send(view.pid, :next_code)
       assert has_element?(view, fold.("project/books", false))
 
+      # Its file moves: the row goes with it, and stays in sight.
+      Stub.set_browse_classes(
+        for row <- rows do
+          if row["name"] == "Ledger",
+            do: %{row | "source_file" => "src/old/ledger.bt"},
+            else: row
+        end
+      )
+
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.("project/old", true))
+      assert has_element?(view, ".below .item.on", "Ledger")
+
       # The choice outlives the next class.
       view |> element(".order button", "A–Z") |> render_click()
       view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
       assert has_element?(view, ".order .on", "A–Z")
-      refute has_element?(view, ".fold", "books")
+      refute has_element?(view, ".fold", "old")
 
       view = open(conn, "/next/code/HttpClient")
       assert has_element?(view, fold.("package:HTTP", true))
@@ -3340,6 +3353,55 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#page [role=alert]", "no type alias with this name")
       view |> element(".list .item", "Counter") |> render_click()
       refute has_element?(view, "h1", "Nope")
+    end
+
+    test "an alias leads to the class in its file, and to what names it", %{conn: conn} do
+      {:value, rows} = Stub.browse_classes()
+
+      Stub.set_browse_classes(
+        for row <- rows do
+          case row["name"] do
+            "Ledger" -> %{row | "source_file" => "/home/me/my_app/src/restart_strategy.bt"}
+            # Another package has a file of that name.
+            "HttpClient" -> %{row | "source_file" => "/deps/http/src/json_value.bt"}
+            _ -> row
+          end
+        end
+      )
+
+      view = open(conn, "/next/alias/RestartStrategy")
+      assert has_element?(view, ~s(#page p a[title="src/restart_strategy.bt"]), "Ledger")
+      refute has_element?(view, "#page details")
+
+      assert code(view, "#page .own h3") == ["Ledger", "HttpClient"]
+      assert has_element?(view, ~s(#page .own a[href="/next/code/Ledger"]), "strategy")
+      assert has_element?(view, "#page .own a", "class with:")
+      view |> element("#page .own a", "restart:") |> render_click()
+      assert_patch(view, "/next/code/HttpClient/instance/restart%3A")
+
+      view = open(conn, "/next/alias/JsonValue")
+      refute has_element?(view, "#page", "Declared in")
+      assert has_element?(view, "#page .path", "src/json_value.bt")
+      assert has_element?(view, "#page .own", "Nothing found.")
+      refute has_element?(view, "#page .own h3")
+    end
+
+    test "an alias leads to the aliases that are declared with it", %{conn: conn} do
+      row = fn name, expansion, origin ->
+        %{"name" => name, "expansion" => expansion, "source_origin" => origin}
+      end
+
+      Stub.add_aliases([
+        row.("Reply", "json@JsonValue | Nil", "dependency"),
+        row.("Body", "\#{#value => JsonValue}", "project"),
+        row.("JsonValues", "#JsonValue | JsonValueKind", "project")
+      ])
+
+      view = open(conn, "/next/alias/JsonValue")
+      assert code(view, "#page .own .sel") == ["Body", "Reply"]
+      refute has_element?(view, "#page .own", "Nothing found.")
+      view |> element("#page .own a", "Reply") |> render_click()
+      assert_patch(view, "/next/alias/Reply")
     end
 
     test "a module shows its file and who calls it", %{observer: conn} do

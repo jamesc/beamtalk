@@ -62,7 +62,10 @@ defmodule BtAttach.Agent.Kept do
   @doc "The first words of a conversation, on one line."
   @spec title(String.t()) :: String.t()
   def title(text) do
-    text
+    # What was run and goes along stands before the question, each line with a `>`.
+    asked = text |> String.split("\n") |> Enum.drop_while(&(&1 == "" or &1 =~ ~r/\A> /))
+
+    if(asked == [], do: text, else: Enum.join(asked, "\n"))
     |> String.slice(0, 2 * @max_title)
     |> String.split()
     |> Enum.join(" ")
@@ -175,10 +178,15 @@ defmodule BtAttach.Agent.Kept do
   defp entry(_given), do: []
 
   # A step that ran when the IDE ended doesn't run any more. One that used a server of the
-  # person has all that was sent (`Claude.step/2`).
+  # person has all that was sent, and an evaluation has its code (`Claude.step/2`).
   defp step(entry, given) do
     entry = Map.put(entry, :state, @states[given["state"]] || :stopped)
-    if is_binary(given["sent"]), do: Map.put(entry, :sent, given["sent"]), else: entry
+
+    for name <- [:sent, :code],
+        text = given[to_string(name)],
+        is_binary(text),
+        into: entry,
+        do: {name, text}
   end
 
   defp count(%{"pictures" => count}) when is_integer(count) and count > 0, do: count

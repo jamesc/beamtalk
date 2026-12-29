@@ -33,9 +33,11 @@ defmodule BtAttach.Agent.Conversation do
       failed after it was written;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question` (`:text`, and
+    * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
       `:pictures`, how many went with it), `:text`, `:error` or `:note` (`:text`), or
-      `:step` (`:label`, `:what`, `:state`, `:result`).
+      `:step` (`:label`, `:what`, `:state`, `:result`, and `:code` if it evaluates some).
+      `:at` orders them among other things of this node:
+      `System.unique_integer([:positive, :monotonic])`.
   """
 
   use GenServer
@@ -162,7 +164,10 @@ defmodule BtAttach.Agent.Conversation do
   @spec older(GenServer.server()) :: [Kept.head()]
   def older(server \\ __MODULE__), do: GenServer.call(server, :older)
 
-  @doc "Go on with an older conversation instead of this one, which is kept."
+  @doc """
+  Go on with an older conversation instead of this one, which is kept. Messages that wait for
+  the person (`held`) come along, as they do with `clear/1`.
+  """
   @spec open(GenServer.server(), String.t()) :: :ok | {:error, :busy | :gone}
   def open(server \\ __MODULE__, id), do: GenServer.call(server, {:open, id})
 
@@ -517,7 +522,7 @@ defmodule BtAttach.Agent.Conversation do
     Kept.store(
       dir(state),
       head,
-      state.entries |> Enum.reverse() |> Enum.map(&Map.delete(&1, :id))
+      state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
     )
 
     state
@@ -763,7 +768,12 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp add(state, entry) do
-    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    # As the runs of the person are numbered, to put both in one order (`Next.Stream`).
+    at = System.unique_integer([:positive, :monotonic])
+
+    entries =
+      Enum.take([Map.merge(entry, %{id: state.next, at: at}) | state.entries], @max_entries)
+
     %{state | entries: entries, next: state.next + 1}
   end
 

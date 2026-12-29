@@ -26,6 +26,7 @@ defmodule BtAttach.Agent.KeptTest do
       Map.put(@step, :state, :ok),
       Map.put(@step, :state, :refused),
       Map.merge(@step, %{state: :ok, sent: "id: 1\ntext: all of it"}),
+      Map.merge(@step, %{state: :ok, code: "1 + 2"}),
       %{kind: :text, text: "So."},
       %{kind: :note, text: "n"},
       %{kind: :error, text: "e"}
@@ -131,6 +132,9 @@ defmodule BtAttach.Agent.KeptTest do
 
   test "the first words are one short line" do
     assert Kept.title("  Why\n does   it?") == "Why does it?"
+    # What goes along with a question is not its first words, unless there are no others.
+    assert Kept.title("> 1 + 2\n> → 3\n\nWhy 3?") == "Why 3?"
+    assert Kept.title("> 1 + 2\n\n") == "> 1 + 2"
     assert String.length(Kept.title(String.duplicate("long ", 1_000))) <= 120
     # One letter with any number of accents.
     assert byte_size(Kept.title("e" <> String.duplicate("\u0301", 20_000))) <= 480
