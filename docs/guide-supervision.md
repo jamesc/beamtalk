@@ -531,7 +531,7 @@ Errors are surfaced as `Result` values (or raised as `#beamtalk_error{}` on dire
 | Kind | When |
 |------|------|
 | `name_registered` | another process is already registered under the name |
-| `name_not_registered` | `named:` lookup found nothing |
+| `name_not_registered` | `named:` lookup found nothing, or a process that ended during the lookup |
 | `wrong_class` | `named:` lookup found a process of a different class |
 | `reserved_name` | name is in the OTP kernel / stdlib blocklist |
 | `no_such_process` | send through a `{registered, Name}` proxy whose name has vanished |

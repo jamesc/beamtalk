@@ -586,9 +586,10 @@ fn every_runtime_call_the_codegen_emits_is_exported() {
     let literal_count = calls.len();
     calls.extend(primitive_table_calls(&root));
     // Guards against the scan silently finding nothing (a moved directory,
-    // a changed literal style).
+    // a changed literal style). A floor, not a count to keep: a call that moves from
+    // a literal to `form::call` is read by the open-head scan below instead.
     assert!(
-        literal_count > 200,
+        literal_count > 150,
         "source scan found only {literal_count} runtime calls"
     );
     assert!(

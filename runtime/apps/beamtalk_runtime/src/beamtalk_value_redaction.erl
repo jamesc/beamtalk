@@ -56,7 +56,7 @@ A term in which nothing is hidden is answered as it is, not copied.
 
 -include("beamtalk.hrl").
 
--export([hidden_fields/1, redact_fields/1, redact/1, redact/2, redact_event/1]).
+-export([declares_secrets/1, hidden_fields/1, redact_fields/1, redact/1, redact/2, redact_event/1]).
 
 -define(REDACTED, ?BT_REDACTED).
 
@@ -98,6 +98,17 @@ hidden_fields(Map) ->
 -spec redact_fields(map()) -> map().
 redact_fields(Map) ->
     hide(Map, hidden_fields(Map)).
+
+-doc """
+Whether instances of `Class` can have a secret field: it or a class above it lists one, or
+that can't be read. An object that isn't a value has none.
+""".
+-spec declares_secrets(atom()) -> boolean().
+declares_secrets(Class) ->
+    case policy(Class) of
+        {[], _Declared} -> false;
+        _ -> true
+    end.
 
 -spec hide(map(), [term()]) -> map().
 hide(Map, Hidden) ->

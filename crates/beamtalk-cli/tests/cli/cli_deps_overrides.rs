@@ -313,3 +313,62 @@ fn a_leftover_lock_entry_does_not_make_outdated_trust_the_lockfile() {
     let rows = json(project.path(), &["outdated", "--format", "json"]);
     assert_eq!(rows[1]["in_use"], "0.1.0", "{rows}");
 }
+
+/// The how-to in docs/beamtalk-packages.md, "When Two Packages Have a Class of the
+/// Same Name" (BT-7398).
+#[test]
+fn a_copy_with_a_renamed_class_settles_a_clash() {
+    let root = TempDir::new().unwrap();
+    let package = |dir: &str, name: &str, file: &str, class: &str| {
+        write_files(
+            &root.path().join(dir),
+            &[
+                (
+                    "beamtalk.toml",
+                    &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+                ),
+                (
+                    file,
+                    &format!("Value subclass: {class}\n\n  kind -> String => \"{name}\"\n"),
+                ),
+            ],
+        );
+    };
+    package("json", "json", "src/parser.bt", "Parser");
+    package("utils", "utils", "src/parser.bt", "Parser");
+    package("json-renamed", "json", "src/json_parser.bt", "JsonParser");
+    let app = root.path().join("app");
+    write_files(
+        &app,
+        &[
+            (
+                "beamtalk.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+                 json = { path = \"../json\" }\nutils = { path = \"../utils\" }\n",
+            ),
+            (
+                "src/app.bt",
+                "Value subclass: App\n\n  class kinds -> List(String) => #(JsonParser new kind, Parser new kind)\n",
+            ),
+            (
+                "test/app_test.bt",
+                "TestCase subclass: AppTest\n\n  testKinds => self assert: App kinds equals: #(\"json\", \"utils\")\n",
+            ),
+        ],
+    );
+
+    let (code, _, stderr) = deps(&app, &["build"]);
+    assert_ne!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("put the copy in its place under [overrides]"),
+        "{stderr}"
+    );
+
+    set_overrides(&app, "json = { path = \"../json-renamed\" }");
+    crate::cli_common::beamtalk()
+        .current_dir(&app)
+        .arg("test")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("1 passed"));
+}

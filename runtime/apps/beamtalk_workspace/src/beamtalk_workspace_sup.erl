@@ -561,6 +561,16 @@ live_development_child_specs() ->
             type => worker,
             modules => [beamtalk_workspace_lent_names]
         },
+
+        %% The actors that crashed last, for the IDE's Inspector (BT-7386).
+        #{
+            id => beamtalk_workspace_crashes,
+            start => {beamtalk_workspace_crashes, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_crashes]
+        },
         %% What is in the project's test files, for the IDE (BT-7374). Reads nothing until it is
         %% asked.
         #{
@@ -570,6 +580,16 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_test_index]
+        },
+
+        %% The load of the project's tests that goes on when the page is closed (BT-7374).
+        #{
+            id => beamtalk_workspace_test_load,
+            start => {beamtalk_workspace_test_load, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_test_load]
         }
     ].
 

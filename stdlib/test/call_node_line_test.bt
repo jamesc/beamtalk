@@ -157,3 +157,108 @@ TestCase subclass: CallNodeLineTest
     frame := self frameFor: #typedStringSend: in: trace
     self assert: frame line equals: 144
     self assert: (frame file endsWith: "call_node_line_test.bt")
+
+  // BT-7386: `error:` lowers to a `let` around the raise. A statement follows each, since a
+  // tail call leaves no frame.
+  raise: text =>
+    self error: text
+    nil
+
+  raiseIf: flag in: list =>
+    list do: [:each |
+      flag ifTrue: [self error: each]
+      nil
+    ]
+
+  testErrorFrameReportsItsLine =>
+    trace := [self raise: "blown"] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #raise: in: trace
+    self assert: frame line equals: 164
+    self assert: (frame file endsWith: "call_node_line_test.bt")
+
+  testErrorInABlockReportsItsLine =>
+    trace := [self raiseIf: true in: #("blown")] on: Exception do: [:e | e stackTrace]
+    frame := trace detect: [:f | f file notNil and: [f file endsWith: "call_node_line_test.bt"]]
+    self assert: frame line equals: 169
+
+  // The arms of `fieldAt:` and `fieldAt:put:` for a receiver that is no object with fields.
+  putField: value =>
+    value fieldAt: #x put: 99
+    nil
+
+  readField: value =>
+    value fieldAt: #x
+    nil
+
+  testFieldAtPutErrorReportsItsLine =>
+    trace := [self putField: 42] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #putField: in: trace
+    self assert: frame line equals: 186
+
+  testFieldAtErrorReportsItsLine =>
+    trace := [self readField: 42] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #readField: in: trace
+    self assert: frame line equals: 190
+
+  // An actor's own slot is read without a send.
+  testFieldAtOfAnActorReportsItsLine =>
+    actor := CallNodeLineActor spawn
+    trace := actor traceOfRead
+    typed := actor traceOfTyped
+    actor stop
+    frame := self frameFor: #readSlot in: trace
+    self assert: frame line equals: 10
+    self assert: (frame file endsWith: "call_node_line_actor.bt")
+    self assert: (self frameFor: #readTyped in: typed) line equals: 14
+
+  // A pattern that doesn't fit.
+  pick: value =>
+    picked := value match: [
+      1 -> #one;
+      2 -> #two
+    ]
+    picked isNil
+
+  takeApart: value =>
+    {a, b} := value
+    a + b
+
+  testMatchWithoutAnArmReportsItsLine =>
+    trace := [self pick: 3] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #pick: in: trace
+    self assert: frame line equals: 216
+
+  testDestructuringErrorReportsItsLine =>
+    trace := [self takeApart: 3] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #takeApart: in: trace
+    self assert: frame line equals: 223
+
+  // A missing key, for each kind of key; and a class that isn't there.
+  readSymbolKey: value =>
+    #{#x => a} := value
+    a isNil
+
+  readStringKey: value =>
+    #{"x" => a} := value
+    a isNil
+
+  watch: value =>
+    @expect unresolved_class
+    seen := [value foo] on: NoSuchClass7386 do: [:e | e]
+    seen isNil
+
+  testMapDestructuringErrorsReportTheirLine =>
+    symbol := [self readSymbolKey: 3] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #readSymbolKey: in: symbol) line equals: 238
+    string := [self readStringKey: #{"y" => 1}] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #readStringKey: in: string) line equals: 242
+
+  testDestructuringErrorInAnArmReportsItsLine =>
+    actor := CallNodeLineActor spawn
+    trace := actor traceOfPair
+    actor stop
+    self assert: (self frameFor: #takeApart:in: in: trace) line equals: 27
+
+  testMissingClassReportsItsLine =>
+    trace := [self watch: 1] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #watch: in: trace) line equals: 247
