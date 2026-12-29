@@ -16,6 +16,60 @@ A second count, of the 14 packages in the registry and `willow`, each at its `ma
 
 Native code (`.erl`) that names a class of a package: a tag in `yaml_native.erl:1419` and `announcements_recording_announcer.erl:33,43`; look-ups in `oauth_provider_worker.erl:471,480` (through its own `send_class`) and `:730` (`HTTPClient`, of `http`); the class of an error for display in `yaml_native.erl` and `ofs_native.erl:133`.
 
+## Six bugs
+
+They came from the short name as the key, and all are fixed: a dependency's class silently replaced the project's (BT-5786), two dependencies clashed unseen (BT-5800), `json@Ctr` answered with another package's class (BT-7121), a new class under an old name replaced a renamed one's code (BT-7106), a direct call went to the wrong class (BT-4271), and compiling a dependency merged two classes of one name (BT-4375).
+
+## Plain names: special cases
+
+Part of the proposed rules (ADR, §4), and open like them until the trial.
+
+- **`test/`**: a file in `src/` never means a class in `test/`. A file in `test/` sees `test/`, then `src/`, then the rest. A test class with the name of a class that the package can see stays an error, as today.
+- **A method that comes from a protocol** (ADR 0127) is read as a file of the protocol's package, as today. One class can so contain methods of several packages.
+- **A file outside any project** that is loaded into a workspace is read as a file of the workspace's project.
+
+## Places that compile
+
+Each needs what the file's package can see and which packages have full names. They are: `build`, `check`, `lint`, `test` and `run`, the build of a dependency, `:sync`, `reload` and `Workspace load:`, expressions and patches at the prompt, `compile:source:`, `newClass:at:`, rename and `Workspace changes revert:`, the MCP tools that save or lint, diagnostics and the language server, the doc tests, and a live patch in a release (§7).
+
+## Native code
+
+How native code in the 15 packages names a Beamtalk class:
+
+| | Where |
+|---|---|
+| a tag, `'$beamtalk_class' => 'X'` or `:=` | `yaml` (1), `announcements` (2) |
+| a look-up, `class_named('X')`, also through a function of its own | `oauth`: `OAuthServer`, `OAuthError`, and `HTTPClient` **of another package** |
+| the class of an error for display, `beamtalk_error:new(Kind, 'Yaml')` | `yaml`, `ofs`; harmless, but shows the short name |
+
+## Places that take or give a name
+
+Proposed with §5 of the ADR:
+
+| Place that takes or gives a class's name | Then |
+|---|---|
+| Stored by a program (activities in `exdura`) | `fullName`, to be changed by its author |
+| Default id of a supervisor's child, cache keys, order of classes | `fullName` |
+| `className` in `ClassLoaded`, `ClassRemoved`, `ChangeEntry`, `NodeShapeSkew` and other events | `fullName` |
+| `RetryPolicy nonRetryableErrors:` | accepts both; a short name matches every class that has it |
+| `conformsTo: #P`, `usesProtocol: #P` | as `classNamed:`; and an unknown protocol answers `false` without a word today; the prompt should say so |
+| `ClassBuilder name:` | short names only; `@` is refused |
+| `[application] supervisor` in `beamtalk.toml` | read as a plain name in a file of the project |
+
+## Tests for each step
+
+- **Step 1:** `ci:core-diff` without a difference; the rules of §4 over generated package graphs, `internal` included; a package's source means the same whichever packages have full names.
+- **Step 2:** two children of one supervisor and two JSON mappings, with one short name.
+- **Step 4:** everything this ADR marks as trial, as permanent tests; protocols and aliases; a package that subclasses and conforms across the line; a live patch in a release on a machine without the project; `liquid` 0.1.0 with `ofs` 0.1.0.
+
+## Prior art
+
+**Smalltalk.** Pharo and Squeak have one flat set of names, and packages use prefixes by custom. Squeak has a [proposal for environments](https://wiki.squeak.org/squeak/6219). GNU Smalltalk has [namespaces](https://raw.githubusercontent.com/gnu-smalltalk/smalltalk/master/doc/gst.texi) (`Smalltalk.Tasks.MyTask`), and an import is written per file. GemStone resolves a name through [a list of dictionaries](https://docs.gemtalksystems.com/GemStone64/3.7.x/GS64-ProgGuide-3.7/3-Symbols.htm) where the first match wins; that is what ADR 0070 rejected as silent shadowing. [Newspeak](https://bracha.org/newspeak-modules.pdf) has no global names at all: a module is given the classes it uses. That is the cleanest answer, and a different language.
+
+**BEAM.** One module per name. Erlang can [report clashes](https://www.erlang.org/doc/apps/kernel/code.html) (`code:clash/0`) but not solve them. Elixir says that a library [should prefix its modules](https://elixir.hexdocs.pm/code-anti-patterns.html); [`alias`](https://elixir.hexdocs.pm/alias-require-and-import.html) shortens a name in a file, and `inspect` shows `Foo` for the atom `Elixir.Foo`. Gleam refuses two packages with the same module name. None of them lets a user fix a clash. Our modules already carry the package, so we are better placed than they are.
+
+**Others.** In Java a class is its package and its name: [`getName` gives the full one and `getSimpleName` the short one](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html). An ambiguous name is an error only where it is used. We take both ideas, but leave `name` short, since programs use it so. Rust hides [the crate in the symbol](https://doc.rust-lang.org/rustc/symbol-mangling/v0.html), so two crates never clash, and lets the user [rename a dependency in the manifest](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html). `[names]` is close to that; it takes the package's name instead of a new one. `full-names` is Rust's first idea, made visible. Go names the import [in each file](https://go.dev/ref/spec). Ruby had no answer for 30 years and now tries [`Ruby::Box`](https://docs.ruby-lang.org/en/4.0/language/box_md.html).
+
 ## The nine packages of the trial
 
 Classes in `src/`. "Named after it" counts classes that begin with the name of their package or product (`HTTP`, `H2`, `Exdura`, `Factory` and so on).

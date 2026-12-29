@@ -96,7 +96,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0067](0067-separate-state-field-keywords-by-class-kind.md) | Separate state:/field: Keywords by Class Kind | Implemented | 2026-03-18 |
 | [0068](0068-parametric-types-and-protocols.md) | Parametric Types and Protocols | Accepted \| Implemented | 2026-03-20 |
 | [0069](0069-actor-observability-and-tracing.md) | Actor Observability and Tracing | Implemented (amended 2026-10-21: `Telemetry` application events, BT-4025) | 2026-03-21 |
-| [0070](0070-package-namespaces-and-dependencies.md) | Package Namespaces and Dependencies | Implemented (amended by 0171, 2026-12-26) | 2026-03-24 |
+| [0070](0070-package-namespaces-and-dependencies.md) | Package Namespaces and Dependencies | Implemented (amended by 0171, 2026-12-26; to be amended by 0174) | 2026-03-24 |
 | [0071](0071-class-visibility-internal-modifier.md) | Class Visibility — `internal` Modifier for Package-Scoped Access Control | Implemented | 2026-03-28 |
 | [0072](0072-user-erlang-sources-in-packages.md) | User Erlang Sources in Beamtalk Packages | Implemented | 2026-03-29 |
 | [0073](0073-package-distribution-and-discovery.md) | Package Distribution and Discovery | Implemented (Phases 1–2, 2026-07-27; Phase 2 simplified; Phase 3 not started) | 2026-03-31 |
@@ -178,7 +178,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0149](0149-eep48-doc-chunks-for-beamtalk-modules.md) | EEP-48 Doc Chunks for Beamtalk Modules | Deferred (2026-11-14) | 2026-11-14 |
 | [0150](0150-actor-registry-off-the-start-path.md) | Actor Registration Off the Start Path | Implemented (2026-11-16) | 2026-11-15 |
 | [0151](0151-elixir-interop-and-mix-backed-packages.md) | Elixir Interop and Mix-Backed Packages | Proposed (2026-11-16) | 2026-11-16 |
-| [0152](0152-remove-cross-file-extension-methods.md) | Remove Cross-File Extension Methods (Supersedes ADR 0066 in Part) | Accepted | 2026-11-24 |
+| [0152](0152-remove-cross-file-extension-methods.md) | Remove Cross-File Extension Methods (Supersedes ADR 0066 in Part) | Accepted (to be amended by 0174) | 2026-11-24 |
 | [0153](0153-remove-class-variables.md) | Remove Class Variables (`classState:`) | Implemented (2026-11-26) | 2026-11-24 |
 | [0154](0154-uat-external-acceptance-gate-for-full-environments.md) | beamtalk-uat as the External Acceptance Gate for Full Environments | Accepted (2026-11-26) | 2026-11-26 |
 | [0155](0155-optional-keys-in-map-patterns.md) | Optional Keys in Map Patterns | Accepted | 2026-11-27 |
@@ -200,7 +200,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Implemented (2026-12-26) | 2026-12-26 |
 | [0172](0172-messages-between-actors-arrive-at-methods.md) | Every Message Between Actors Arrives at a Method | Implemented (2026-12-28) | 2026-12-27 |
 | [0173](0173-map-pattern-inside-a-map-pattern.md) | A Map Pattern Inside a Map Pattern | Accepted (2026-12-28) | 2026-12-28 |
-| [0174](0174-class-known-by-package-and-name.md) | A Class Is Known by Its Package and Its Name ([evidence](0174-class-known-by-package-and-name-evidence.md)) | Proposed (2026-12-29); would amend 0070 | 2026-12-29 |
+| [0174](0174-class-known-by-package-and-name.md) | A Class Is Known by Its Package and Its Name ([evidence](0174-class-known-by-package-and-name-evidence.md)) | Accepted (2026-12-29); amends 0070 and 0152 when built | 2026-12-29 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 
