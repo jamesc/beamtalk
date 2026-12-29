@@ -754,10 +754,6 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
-  # The list goes, and what ran is on it no more.
-  def handle_async(:run, {:ok, {:command, %{clear: true}}}, socket),
-    do: {:noreply, socket |> assign(pending: nil, pending_rest: []) |> Work.clear() |> ran()}
-
   def handle_async(:run, {:ok, {:command, state}}, socket) do
     socket = if state[:synced], do: assign(socket, :synced, true), else: socket
     listed(socket, Commands.outcome(state), nil)

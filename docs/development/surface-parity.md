@@ -105,8 +105,8 @@ with the access of that request: an Observer gets the list of `:help`, but runni
 
 - The answer is drawn, not printed: documentation with headings, the tests that failed
   as links, the names with their values. The CLI's `:bindings` prints the names only.
-- `:clear` empties the list of what was run and keeps the names (and what the agent
-  said). In the CLI it removes the names.
+- `:clear` forgets the names, as in the CLI, and says how many. The list of what was run
+  has its own Clear button.
 - `:test` can be stopped with the Stop button, also while the tests are loaded.
 - Another command of the CLI is answered with the page that does the same, or with
   "a command of the terminal only".

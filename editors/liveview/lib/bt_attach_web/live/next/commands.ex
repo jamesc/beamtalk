@@ -35,9 +35,6 @@ defmodule BtAttachWeb.Live.Next.Commands do
     ":rename-method" => :class
   }
 
-  # Here it empties the list, and the terminal has none.
-  @clear "Clear the list of what you ran; the names you gave stay"
-
   @doc "Whether `code` is a command: one line that starts with a colon, as no code does."
   @spec command?(String.t()) :: boolean()
   def command?(code), do: String.trim(code) =~ ~r/\A:[^\n]*\z/
@@ -50,9 +47,6 @@ defmodule BtAttachWeb.Live.Next.Commands do
     state = %{code: code, requests: [], pid: pid}
 
     case Facade.dispatch(:command, %{line: String.trim(code)}, ctx) do
-      {:ok, %{"kind" => "run", "command" => ":clear"}} ->
-        Map.put(state, :clear, true)
-
       {:ok, %{"kind" => "run", "command" => name, "requests" => requests}} ->
         Map.merge(state, %{command: name, requests: requests})
 
@@ -120,10 +114,10 @@ defmodule BtAttachWeb.Live.Next.Commands do
 
   defp only_there(name), do: "#{name} is a command of the terminal only."
 
-  # What the box itself can do, with its own words where it does something else.
+  # What the box itself can do.
   defp runnable(commands) do
     for %{"kind" => "run", "name" => name, "help" => help} <- commands do
-      %{name: name, help: if(name == ":clear", do: @clear, else: String.replace(help, "`", ""))}
+      %{name: name, help: String.replace(help, "`", "")}
     end
   end
 
@@ -158,8 +152,31 @@ defmodule BtAttachWeb.Live.Next.Commands do
     end
   end
 
+  # How many names go only shows before they do.
+  def step(%{command: ":clear", requests: [request]} = state, run, ctx) do
+    count =
+      case Facade.dispatch(:bindings, %{session_pid: state.pid}, ctx) do
+        bindings when is_list(bindings) -> length(bindings)
+        _ -> nil
+      end
+
+    case send_request(request, %{state | requests: []}, run, ctx) do
+      %{error: error} = failed when error != nil ->
+        failed
+
+      cleared ->
+        text = forgot(count) <> " The Clear button above empties the list."
+        Map.merge(cleared, %{value: text, form: {:note, text, nil}})
+    end
+  end
+
   def step(%{requests: [request | rest]} = state, run, ctx),
     do: send_request(request, %{state | requests: rest}, run, ctx)
+
+  defp forgot(0), do: "There were no names to forget."
+  defp forgot(1), do: "Forgot 1 name."
+  defp forgot(nil), do: "Forgot the names."
+  defp forgot(count), do: "Forgot #{count} names."
 
   # The tests run also when some files did not load, as in the terminal.
   defp send_request(%{"op" => "load-project", "include_tests" => true}, state, run, ctx) do
@@ -414,7 +431,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
   defp to(_test), do: nil
 
   @doc "What the page lists: the state without what only the run of it needs."
-  def outcome(state), do: Map.drop(state, [:pid, :requests, :command, :clear, :synced])
+  def outcome(state), do: Map.drop(state, [:pid, :requests, :command, :synced])
 
   @doc "A command that was stopped between two requests, or in a load."
   def stopped(state), do: Map.merge(state, %{requests: [], error: "Stopped."})

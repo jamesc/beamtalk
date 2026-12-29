@@ -1878,8 +1878,6 @@ defmodule BtAttachWeb.NextLiveTest do
           do: assert(has_element?(view, last("dt"), name))
 
       refute has_element?(view, last("dt"), ":unload")
-      # It does something else here than in the terminal.
-      assert has_element?(view, last("dd"), "the names you gave stay")
     end
 
     test "`:help Erlang` shows the documentation of a function", %{conn: conn} do
@@ -1999,13 +1997,27 @@ defmodule BtAttachWeb.NextLiveTest do
       assert evals() == []
     end
 
-    test "`:clear` empties the list and keeps the names", %{conn: conn} do
+    test "`:clear` forgets the names, as in the terminal, and keeps the list", %{conn: conn} do
       view = open(conn, "/next")
+      Stub.put_bindings([{"n", 1}, {"m", 2}])
       run_code(view, "n := 1")
-      assert has_element?(view, ".entry")
       run_command(view, ":clear")
-      refute has_element?(view, ".entry")
-      assert evals() == ["n := 1"]
+      assert evals() == ["n := 1", "Session current clear"]
+      assert has_element?(view, last(".note"), "Forgot 2 names. The Clear button above")
+      assert has_element?(view, ".entry:first-child", "n := 1")
+
+      Stub.put_bindings([{"n", 1}])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "Forgot 1 name.")
+
+      Stub.put_bindings([])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "There were no names to forget.")
+
+      Stub.put_eval_result({:error, "It broke", "", []})
+      run_command(view, ":clear")
+      assert has_element?(view, last(".bad"), "It broke")
+      refute has_element?(view, last(".note"))
     end
 
     test "a command that is not of the box says where it is, or what is near", %{conn: conn} do

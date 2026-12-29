@@ -109,8 +109,8 @@ fixes only and is to be removed later.
   one method, and `:help Erlang lists` that of an Erlang module.
   `:test` loads the project's tests and runs them, or those of one class with
   `:test CounterTest`, and links to each that failed. `:sync` loads what changed on disk,
-  `:bindings` lists the names you gave with their values, and `:clear` empties the list of
-  what you ran; the names stay. Type `:` to see them all. The other commands of the
+  `:bindings` lists the names you gave with their values, and `:clear` forgets
+  them. Type `:` to see them all. The other commands of the
   terminal are not here; the panel names the page that does the same. A String with several lines is shown with its line breaks, and an answer of more
   than 15 lines is folded.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts

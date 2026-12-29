@@ -164,6 +164,19 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> press("#work-cm .cm-content", "Home")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line:nth-child(2)", text: "[ :n | n")
+    # A selected text is replaced, and what is typed next goes below.
+    |> evaluate(set_text("#(1, xx"))
+    |> evaluate("""
+    document.querySelector("#work-cm").cmView.dispatch({ selection: { anchor: 5, head: 7 } })
+    """)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", count: 2)
+    |> evaluate("document.querySelector('#work-cm').cmView.focus()")
+    |> type("#work-cm .cm-content", "2)")
+    |> evaluate(
+      "document.querySelector('#work-cm').cmView.state.doc.toString()",
+      fn text -> assert text == "#(1, \n2)" end
+    )
     # A definition ends with a blank line, and Ctrl-Enter runs whatever is there.
     |> evaluate(set_text("Object subclass: EnterProbe"))
     |> press("#work-cm .cm-content", "Enter")

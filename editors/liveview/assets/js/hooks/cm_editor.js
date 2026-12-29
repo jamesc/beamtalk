@@ -224,7 +224,13 @@ export const CmEditor = {
         this.view.dispatch({
           changes,
           selection: EditorSelection.create(
-            state.selection.ranges.map((range) => range.map(changes, 1)),
+            // `map` would select the new line that a selected text was replaced with, and
+            // the next key would delete it.
+            state.selection.ranges.map((range) =>
+              range.from === from && range.to === to
+                ? EditorSelection.cursor(changes.mapPos(to, 1))
+                : range.map(changes, 1),
+            ),
             state.selection.mainIndex,
           ),
           scrollIntoView: true,
