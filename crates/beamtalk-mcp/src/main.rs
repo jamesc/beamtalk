@@ -37,17 +37,20 @@ mod server;
 /// Workspace discovery for locating a running REPL server's port.
 mod workspace;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use clap::{ArgAction, Parser};
 use rmcp::{ServiceExt, transport::stdio};
-use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{self, EnvFilter, reload};
 
+/// An error that the task which starts the workspace can hand over.
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
 /// Beamtalk MCP server — interact with live beamtalk objects.
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent command-line switches.
 #[command(
     name = "beamtalk-mcp",
@@ -164,7 +167,7 @@ fn requested_access(classes: &[AccessClass]) -> Option<Vec<String>> {
 }
 
 /// Entry point: parse CLI args, connect to the REPL, and start the MCP server.
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Error> {
     // BT-5376: before the runtime's threads exist and before `--start` spawns
     // `beamtalk repl` — on Windows that child (and the workspace node it
     // detaches) would otherwise inherit copies of our stdio, i.e. the MCP
@@ -240,7 +243,7 @@ fn run_remote(env: &beamtalk_env::Env, address: &str, args: &Args) -> i32 {
 }
 
 #[tokio::main]
-async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(args: &Args) -> Result<(), Error> {
     // Log to stderr (stdout is the MCP stdio transport).
     // Use a reloadable filter so the MCP debug signal file can upgrade
     // the level at runtime.
@@ -278,14 +281,52 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         server::PathPolicy::project_root_of_cwd()?
     };
 
-    // Resolve REPL port, cookie, and workspace ID
+    let debug = DebugSignal {
+        default_directive,
+        reload_handle,
+    };
+    let args = args.clone();
+    let mcp_server = if args.start {
+        // The start compiles the project, maybe for minutes. The client gets its
+        // answer to `initialize` before that (BT-7373).
+        server::StartingMcp::new(path_policy, move || {
+            let (args, debug) = (args.clone(), debug.clone());
+            Box::pin(async move { connect(&args, debug).await.map_err(|e| e.to_string()) })
+        })
+    } else {
+        let client = connect(&args, debug).await?;
+        server::StartingMcp::new(path_policy, move || {
+            Box::pin(std::future::ready(Ok(Arc::clone(&client))))
+        })
+    };
+    tracing::info!("Starting MCP server on stdio");
+    let service = mcp_server.clone().serve(stdio()).await.inspect_err(|e| {
+        tracing::error!(error = ?e, "MCP server error");
+    })?;
+
+    let waited = service.waiting().await;
+    // BT-5884: end this connection's session so it does not stay registered
+    // in the workspace after the MCP client has gone.
+    mcp_server.close_session().await;
+    waited?;
+    Ok(())
+}
+
+/// What the watcher of the debug signal file changes.
+#[derive(Clone)]
+struct DebugSignal {
+    default_directive: &'static str,
+    reload_handle: reload::Handle<EnvFilter, tracing_subscriber::Registry>,
+}
+
+/// Find the workspace, or start it with `--start`, and connect to its REPL.
+async fn connect(args: &Args, debug: DebugSignal) -> Result<Arc<client::ReplClient>, Error> {
     let (port, cookie, workspace_id) = resolve_port_and_cookie(args).await?;
     tracing::info!(port, workspace_id = ?workspace_id, "Connecting to beamtalk REPL");
 
     // Keep a copy of the workspace ID for the debug signal watcher.
     let workspace_id_for_signal = workspace_id.clone();
 
-    // Connect to REPL
     let repl_client = client::ReplClient::connect_with_resume(
         port,
         &cookie,
@@ -306,41 +347,25 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         errln!();
         errln!("Or specify a port directly:");
         errln!("  beamtalk-mcp --port 9876");
-        e
+        e.clone()
     })?;
-
-    tracing::info!("Connected to REPL, starting MCP server on stdio");
+    tracing::info!("Connected to REPL");
 
     // Spawn background task to watch for MCP debug signal file.
     // The signal file is written by `Logger enableDebug: #mcp` on the
     // Erlang side and tells us to switch to debug-level tracing.
     if let Some(ref ws_id) = workspace_id_for_signal {
         let signal_path = mcp_debug_signal_path(ws_id);
-        spawn_debug_signal_watcher(signal_path, default_directive, reload_handle);
+        spawn_debug_signal_watcher(signal_path, debug.default_directive, debug.reload_handle);
     }
-
-    // Create MCP server and serve on stdio
-    let repl_client = Arc::new(repl_client);
-    let mcp_server = server::BeamtalkMcp::new(Arc::clone(&repl_client), path_policy);
-    let service = mcp_server.serve(stdio()).await.inspect_err(|e| {
-        tracing::error!(error = ?e, "MCP server error");
-    })?;
-
-    let waited = service.waiting().await;
-    // BT-5884: end this connection's session so it does not stay registered
-    // in the workspace after the MCP client has gone.
-    repl_client.close_session().await;
-    waited?;
-    Ok(())
+    Ok(Arc::new(repl_client))
 }
 
 /// Resolve the REPL port, cookie, and workspace ID from CLI args or workspace discovery.
 ///
 /// The workspace ID is returned so the MCP client can re-read the port file
 /// on reconnect when the workspace restarts on a different port.
-async fn resolve_port_and_cookie(
-    args: &Args,
-) -> Result<(u16, String, Option<String>), Box<dyn std::error::Error>> {
+async fn resolve_port_and_cookie(args: &Args) -> Result<(u16, String, Option<String>), Error> {
     // Explicit port takes priority (cookie from env or default Erlang cookie).
     // No workspace_id — port re-discovery is not possible with explicit ports.
     if let Some(port) = args.port {
@@ -430,15 +455,16 @@ fn beamtalk_launcher() -> std::path::PathBuf {
 /// instead of hanging. The cookie is then read from workspace storage.
 async fn start_workspace(
     workspace_id: Option<&str>,
-) -> Result<(u16, String, Option<String>), Box<dyn std::error::Error>> {
+) -> Result<(u16, String, Option<String>), Error> {
     let idle_timeout = beamtalk_workspace::idle_timeout_seconds_from_env();
 
     // Cap the wait for `beamtalk workspace start` to report. A stuck boot fails
-    // with a clear error instead of hanging the MCP server indefinitely.
+    // with a clear error instead of hanging the MCP server indefinitely. It
+    // compiles the project first, and nobody waits for it without an answer.
     let boot_timeout_secs: u64 = std::env::var("BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(120);
+        .unwrap_or(600);
 
     errln!("No running workspace found — starting beamtalk workspace...");
 
@@ -485,15 +511,14 @@ async fn start_workspace(
 /// Run the `beamtalk workspace start --format json` command and return the
 /// workspace it reports.
 ///
-/// stderr is inherited (surfaces the command's diagnostics on the MCP server's
-/// own stderr log) rather than piped: a piped stderr would face the same
-/// Windows grandchild-handle-inheritance leak as stdout, and draining it would
-/// be one more thing that can block boot. The launcher is reaped in the
-/// background; the workspace node is detached and independent of it.
+/// stderr goes to the MCP server's own, line by line, and its end is kept: with it
+/// a failed start says why. Like stdout it is never read to its end without a
+/// bound, as a detached grandchild could hold it open on Windows. The launcher is
+/// reaped in the background; the workspace node is detached and independent of it.
 async fn launch_workspace(
     mut command: tokio::process::Command,
     timeout: std::time::Duration,
-) -> Result<beamtalk_workspace::WorkspaceStart, Box<dyn std::error::Error>> {
+) -> Result<beamtalk_workspace::WorkspaceStart, Error> {
     let program = command
         .as_std()
         .get_program()
@@ -502,9 +527,9 @@ async fn launch_workspace(
     let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| -> Box<dyn std::error::Error> {
+        .map_err(|e| -> Error {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "beamtalk not found next to beamtalk-mcp or on PATH — install beamtalk or start \
                  the workspace manually with 'beamtalk workspace start'"
@@ -518,6 +543,12 @@ async fn launch_workspace(
         .stdout
         .take()
         .ok_or("failed to capture beamtalk workspace start stdout")?;
+
+    let said = Arc::new(Mutex::new(String::new()));
+    let relay = child
+        .stderr
+        .take()
+        .map(|stderr| tokio::spawn(relay_stderr(stderr, Arc::clone(&said))));
 
     let started = match read_start_from_boot(stdout, timeout).await {
         Ok(started) => started,
@@ -533,7 +564,11 @@ async fn launch_workspace(
                     _ => String::new(),
                 };
             let _ = child.start_kill();
-            return Err(format!("{e}{status}").into());
+            if let Some(relay) = relay {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), relay).await;
+            }
+            let said = said.lock().map(|said| said.clone()).unwrap_or_default();
+            return Err(format!("{e}{status}\n{}", said.trim()).into());
         }
     };
 
@@ -544,6 +579,31 @@ async fn launch_workspace(
         let _ = child.wait().await;
     });
     Ok(started)
+}
+
+/// Copy the launcher's `stderr` to ours, and the last of it to `said`.
+async fn relay_stderr(stderr: tokio::process::ChildStderr, said: Arc<Mutex<String>>) {
+    /// Enough for an error and what led to it.
+    const KEPT: usize = 4000;
+
+    let mut stderr = tokio::io::BufReader::new(stderr);
+    let mut line = Vec::new();
+    // A line in another code page must not end it early, nor one that never ends.
+    while let Ok(1..) = (&mut stderr)
+        .take(KEPT as u64)
+        .read_until(b'\n', &mut line)
+        .await
+    {
+        let text = String::from_utf8_lossy(&line).trim_end().to_string();
+        line.clear();
+        errln!("{text}");
+        if let Ok(mut said) = said.lock() {
+            said.push_str(&text);
+            said.push('\n');
+            let surplus = said.floor_char_boundary(said.len().saturating_sub(KEPT));
+            said.drain(..surplus);
+        }
+    }
 }
 
 /// Read `beamtalk workspace start --format json` stdout until its JSON document
@@ -557,7 +617,7 @@ async fn launch_workspace(
 async fn read_start_from_boot<R>(
     stdout: R,
     timeout: std::time::Duration,
-) -> Result<beamtalk_workspace::WorkspaceStart, Box<dyn std::error::Error>>
+) -> Result<beamtalk_workspace::WorkspaceStart, Error>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -584,7 +644,7 @@ where
             Ok(Ok(None)) => {
                 return Err(format!(
                     "`beamtalk workspace start` exited without reporting a workspace — \
-                     workspace failed to start (see its error above).\nCaptured output:\n{captured}"
+                     workspace failed to start.\nCaptured output:\n{captured}"
                 )
                 .into());
             }
@@ -609,10 +669,7 @@ fn boot_stalled(timeout: std::time::Duration, captured: &str) -> String {
 ///
 /// Each connection attempt is capped at 2s to prevent a single SYN timeout
 /// (which can be 75-120s on Linux) from blowing past the overall deadline.
-async fn wait_for_tcp_ready(
-    port: u16,
-    timeout: std::time::Duration,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn wait_for_tcp_ready(port: u16, timeout: std::time::Duration) -> Result<(), Error> {
     let addr = format!("127.0.0.1:{port}");
     let deadline = tokio::time::Instant::now() + timeout;
     let per_attempt = std::time::Duration::from_secs(2);
@@ -833,8 +890,8 @@ mod tests {
     // --- launch_workspace (MCP startup) ---
 
     /// A launcher that prints `stdout` and exits with `code`, the same on every
-    /// platform: `cat`/`type` a file in `dir`, or just exit. Arguments carry no
-    /// spaces or quotes, so `cmd /C` needs no quoting.
+    /// platform: `cat`/`type` a file in `dir`, or print an error and exit. Arguments
+    /// carry no spaces or quotes, so `cmd /C` needs no quoting.
     fn stub_launcher(
         dir: &std::path::Path,
         stdout: Option<&str>,
@@ -858,10 +915,10 @@ mod tests {
                 }
             }
             (None, true) => {
-                cmd.args(["exit", &code.to_string()]);
+                cmd.args(["echo", "SHOP_DB", ">&2&exit", &code.to_string()]);
             }
             (None, false) => {
-                cmd.args(["-c", &format!("exit {code}")]);
+                cmd.args(["-c", &format!("echo SHOP_DB >&2; exit {code}")]);
             }
         }
         cmd
@@ -910,8 +967,8 @@ mod tests {
 
     #[tokio::test]
     async fn launch_workspace_failure_names_the_exit_status() {
-        // `workspace start` failed (its reason is on the inherited stderr): no
-        // document on stdout, a non-zero exit.
+        // `workspace start` failed (its reason is on stderr): no document on
+        // stdout, a non-zero exit.
         let dir = tempfile::tempdir().unwrap();
         let err = launch_workspace(
             stub_launcher(dir.path(), None, 3),
@@ -921,7 +978,9 @@ mod tests {
         .expect_err("a failed start must not report a workspace");
         let msg = err.to_string();
         assert!(
-            msg.contains("exited without reporting a workspace") && msg.contains('3'),
+            msg.contains("exited without reporting a workspace")
+                && msg.contains('3')
+                && msg.contains("SHOP_DB"),
             "the error should say the start failed and how it exited: {msg}"
         );
     }
