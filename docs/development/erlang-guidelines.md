@@ -828,6 +828,9 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `message_send/3` | `beamtalk_message_dispatch:send/3` |
 | `message_send/4` | `beamtalk_message_dispatch:send/4` |
 | `field_names/1` | `beamtalk_reflection:field_names/1` |
+| `actor_crashed/1` | `beamtalk_actor_crash:crashed/1` |
+| `describe_actor_crash/2` | `beamtalk_actor_crash:describe/2` |
+| `hide_declared_in_crashes/1` | `beamtalk_actor_crash:hide_declared/1` |
 | `tagged_map_class_of/1` | `beamtalk_tagged_map:class_of/1` |
 | `is_tagged/1` | `beamtalk_tagged_map:is_tagged/1` |
 | `print_string/1` | `beamtalk_primitive:print_string/1` |

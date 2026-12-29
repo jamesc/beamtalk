@@ -258,7 +258,7 @@
       {
         "selector": "named:",
         "signature": "named: name",
-        "doc": "Look up a registered actor by name, checked against the receiver class.\n\nReturns `Result ok: actor` when a process is registered under `name` and\nits class is the receiver (or any subclass). `Self` resolves to the\nreceiver class at the call site, so subclasses inherit a typed lookup:\n\n```beamtalk\nCounter named: #counter           // => Result(Counter, Error)\nActor named: #anything            // => Result(Actor, Error)\n```\n\nError cases:\n- `name_not_registered` — nothing registered under `name`\n- `wrong_class` — registered, but not a (subclass of) the receiver class\n- `type_error` — `name` is not a Symbol\n\n## Examples\n```beamtalk\nengine := (WorkflowEngine named: #workflowEngine) unwrap\n(Logger named: #counter) // => Result error: (beamtalk_error wrong_class)\n```",
+        "doc": "Look up a registered actor by name, checked against the receiver class.\n\nReturns `Result ok: actor` when a process is registered under `name` and\nits class is the receiver (or any subclass). `Self` resolves to the\nreceiver class at the call site, so subclasses inherit a typed lookup:\n\n```beamtalk\nCounter named: #counter           // => Result(Counter, Error)\nActor named: #anything            // => Result(Actor, Error)\n```\n\nError cases:\n- `name_not_registered` — nothing registered under `name`, or it ended\n  during the lookup\n- `wrong_class` — registered, but not a (subclass of) the receiver class\n- `type_error` — `name` is not a Symbol\n\nAn actor that is still starting is found: what you send to it waits until\nits `initialize` is done.\n\n## Examples\n```beamtalk\nengine := (WorkflowEngine named: #workflowEngine) unwrap\n(Logger named: #counter) // => Result error: (beamtalk_error wrong_class)\n```",
         "class_side": true
       },
       {
@@ -276,13 +276,13 @@
       {
         "selector": "named:scope:",
         "signature": "named: name scope: scope",
-        "doc": "Look up an actor by name in the requested cluster scope, checked\nagainst the receiver class.\n\n`scope: #local` behaves identically to `named:` (this node's local\nregistry). `scope: #global` checks OTP's cluster-wide `global`\nregistry instead — the same name resolves to the same actor from\nevery connected node.\n\nError cases: as `named:`, plus `type_error` when `scope` is neither\n`#local` nor `#global`.\n\n## Examples\n```beamtalk\ns := (Scheduler named: #scheduler scope: #global) unwrap\n```",
+        "doc": "Look up an actor by name in the requested cluster scope, checked\nagainst the receiver class.\n\n`scope: #local` behaves identically to `named:` (this node's local\nregistry). `scope: #global` checks OTP's cluster-wide `global`\nregistry instead — the same name resolves to the same actor from\nevery connected node.\n\nError cases: as `named:`, plus `type_error` when `scope` is neither\n`#local` nor `#global`, and those of `named:on:` for a node that cannot be\nasked (`node_down`, `timeout`): the actor may still run there.\n\n## Examples\n```beamtalk\ns := (Scheduler named: #scheduler scope: #global) unwrap\n```",
         "class_side": true
       },
       {
         "selector": "allRegistered",
         "signature": "allRegistered",
-        "doc": "Return every currently-registered Beamtalk actor as `Actor` proxies.\n\nFilters out raw Erlang-registered processes (kernel, logger, user FFI\nregistrations) — only actors carrying the `'$beamtalk_actor'` marker\nappear. Each returned proxy carries its real class, so\n`Actor allRegistered first class` returns the concrete subclass, not\n`Actor`.\n\nIntended for tooling and REPL discovery; production code should use\n`Actor named:` to address known names directly.\n\nThis lists only **name-registered** actors. To list *every* live actor\n(named or not) use `Node current actors`; every registered actor is also\nin that set.\n\n## Examples\n```beamtalk\nActor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))\n```",
+        "doc": "Return every currently-registered Beamtalk actor as `Actor` proxies.\n\nFilters out raw Erlang-registered processes (kernel, logger, user FFI\nregistrations): the actors that `Actor named:` finds, also one that is\nstill starting. Each returned proxy carries its real class, so\n`Actor allRegistered first class` returns the concrete subclass, not\n`Actor`.\n\nIntended for tooling and REPL discovery; production code should use\n`Actor named:` to address known names directly.\n\nThis lists only **name-registered** actors. To list *every* live actor\n(named or not) use `Node current actors`; every registered actor is also\nin that set once it has started.\n\n## Examples\n```beamtalk\nActor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))\n```",
         "class_side": true
       },
       {
@@ -336,7 +336,7 @@
       {
         "selector": "secretState",
         "signature": "secretState",
-        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show; `inspect` and the REPL and workspace views of the\nactor do the same. A supervisor's reports redact the slot's value in the\nchild's start arguments. This keeps a secret out of logs and views. It is not\nan access control: code with Erlang access to the node can read the\nactor's memory. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
+        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show; `inspect` and the REPL and workspace views of the\nactor do the same. A supervisor's reports redact the slot's value in the\nchild's start arguments. This keeps a secret out of logs and views. It is not\nan access control: code with Erlang access to the node can read the\nactor's memory. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\nOnce a class of the project declares a secret, the IDE's Inspector no\nlonger shows the text of the error that ended an actor, only its kind,\nthe method and the line: the text could quote the secret.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
         "class_side": true
       },
       {
@@ -2454,6 +2454,7 @@
       "includes:",
       "inject:into:",
       "collect:",
+      "flatMap:",
       "parallelCollect:",
       "parallelCollect:maxConcurrency:",
       "select:",
@@ -2529,6 +2530,11 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern),\ntyped `Self(R)`: the receiver's class with the block's result type as\nits element type, so a `List(Integer)` mapped to strings is a\n`List(String)`. Builds the result in reverse using `addFirst:` then\nconverts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
+      },
+      {
+        "selector": "flatMap:",
+        "signature": "flatMap: block",
+        "doc": "Map each element to a List with `block`, and answer all of them as one List.\n\nThe answer is a `List` for every receiver, unlike `collect:`, because the\nresults need not fit the receiver's class: an Interval holds no arbitrary\nelements, a Set would drop equal ones, and a Dictionary has one value per\nkey. As in `collect:`, the block gets a Dictionary's values. Send `asArray`\nor `asSet` to the answer for another class.\n\n## Examples\n```beamtalk\n(1 to: 3) flatMap: [:i | #(i, i)]            // => #(1, 1, 2, 2, 3, 3)\n#[1, 2] flatMap: [:x | #(x, x * 10)]         // => #(1, 10, 2, 20)\n#{#a => 1} flatMap: [:v | #(v, v + 1)]       // => #(1, 2)\n```"
       },
       {
         "selector": "parallelCollect:",
@@ -8888,7 +8894,7 @@
       {
         "selector": "named:",
         "signature": "named: name",
-        "doc": "Look up a running supervisor registered under `name`.\n\n`Result error:` with kind `#name_not_registered` for an unknown name,\n`#wrong_class` when the process is not a supervisor of this class or a\nsubclass (an actor, say), `#type_error` for a non-Symbol name.",
+        "doc": "Look up a running supervisor registered under `name`.\n\n`Result error:` with kind `#name_not_registered` for an unknown name,\n`#wrong_class` when the process is not a supervisor of this class or a\nsubclass (an actor, say), `#type_error` for a non-Symbol name.\nA supervisor that is still starting is found.",
         "class_side": true
       },
       {

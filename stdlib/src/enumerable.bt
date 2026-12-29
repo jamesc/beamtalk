@@ -56,6 +56,9 @@ Protocol define: Enumerable(E)
   /// Collect the result of evaluating `block` on each element.
   collect: block :: Block(E, R) -> List(R) => self elements collect: block
 
+  /// Map each element to a List with `block`, and answer all of them as one List.
+  flatMap: block :: Block(E, List(R)) -> List(R) => self elements flatMap: block
+
   /// Find the first element matching `block`, or evaluate `noneBlock` if
   /// none match.
   detect: block :: Block(E, Boolean) ifNone: noneBlock :: Block(T) -> E | T =>

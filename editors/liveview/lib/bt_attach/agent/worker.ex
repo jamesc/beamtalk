@@ -11,6 +11,13 @@ defmodule BtAttach.Agent.Worker do
 
     * `{:agent_message, pid, message}`: a message of Claude Code, unchanged;
     * `{:agent_withdrew, pid, id}`: Claude Code took a question back;
+    * `{:agent_steers, pid, boolean}`: whether it takes a message in the middle of a turn;
+    * `{:agent_failed_before, pid, sentence}`: how a part of the turn failed, right before the
+      message that it goes on with;
+    * `{:agent_given, pid, id, key}`: Claude Code has the message `id` of `give/4`, and calls
+      it `key`. A message `message_read` or `message_taken_back` with that key follows before
+      the turn ends, unless the program ends;
+    * `{:agent_not_given, pid, id}`: it was not sent, and won't be;
     * `{:agent_turn, pid, :ok | {:error, sentence}}`: a question is answered, and it
       takes the next one;
     * `{:agent_forgot, pid}`: Claude Code no longer has the session;
@@ -67,7 +74,11 @@ defmodule BtAttach.Agent.Worker do
     look_after: nil,
     look_ms: nil,
     checked: false,
-    said: nil
+    said: nil,
+    # For how long questions had been open when the time for the turn began.
+    waited: 0,
+    # How a part of this turn failed, and which messages it had read by then.
+    broke: nil
   ]
 
   @doc """
@@ -86,6 +97,17 @@ defmodule BtAttach.Agent.Worker do
 
   @doc "Ask the next question of a worker that has answered the one before."
   def ask(pid, question), do: send(pid, {:ask, question})
+
+  @doc """
+  Give the turn that runs another message. If the turn has ended by then, it is dropped:
+  whatever has no answer when `:agent_turn` comes was not sent.
+  """
+  @spec give(pid(), pos_integer(), String.t(), [BtAttach.Agent.Picture.t()]) :: term()
+  def give(pid, id, text, pictures), do: send(pid, {:give, id, {text, pictures}})
+
+  @doc "Ask for such a message back, by its key."
+  @spec take_back(pid(), String.t()) :: term()
+  def take_back(pid, key), do: send(pid, {:take_back, key})
 
   @doc "What the person decided about a question that was told to wait."
   @spec answer(pid(), String.t(), :allow | {:deny, String.t()}) :: term()
@@ -231,7 +253,7 @@ defmodule BtAttach.Agent.Worker do
       ended(state, "The workspace doesn't answer, so the question was not sent. Ask again.")
     else
       case unless_stopped(state, fn -> Backend.ask(state.backend, text, pictures) end) do
-        :ok -> follow(%{state | said: nil, began: now()})
+        :ok -> follow(%{state | said: nil, broke: nil, began: now(), waited: 0})
         {:error, error} -> ended(state, explain(state, error, nil))
       end
     end
@@ -261,9 +283,14 @@ defmodule BtAttach.Agent.Worker do
       {:ok, state} ->
         case ended do
           :more ->
-            if too_long?(state),
-              do: ended(state, too_long(state)),
-              else: state |> look_again() |> follow()
+            if too_long?(state) do
+              # Ended from here, it still says what it had read.
+              Backend.stop(state.backend)
+              last_read(state)
+              ended(state, too_long(state))
+            else
+              state |> look_again() |> follow()
+            end
 
           :ok ->
             answered(state, :ok)
@@ -307,8 +334,10 @@ defmodule BtAttach.Agent.Worker do
   # Asks how long it waited only when it matters.
   defp too_long?(state) do
     over = now() - state.began - state.turn_ms
-    over > 0 and over > unless_stopped(state, fn -> Backend.waited_ms(state.backend) end)
+    over > 0 and over > waited(state) - state.waited
   end
+
+  defp waited(state), do: unless_stopped(state, fn -> Backend.waited_ms(state.backend) end)
 
   defp too_long(state) do
     "The agent was stopped: it worked for #{max(1, div(state.turn_ms, 60_000))} minutes. " <>
@@ -343,6 +372,9 @@ defmodule BtAttach.Agent.Worker do
   defp idle(state) do
     receive do
       {:ask, question} -> turn(state, question)
+      # Too late for the turn that has ended, and not meant for the next one.
+      {:give, _id, _message} -> idle(state)
+      {:take_back, _key} -> idle(state)
       {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> :ok
     after
       # Not without telling: the next question may be on its way here.
@@ -363,10 +395,23 @@ defmodule BtAttach.Agent.Worker do
   catch
     kind, reason ->
       receive do
-        {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> exit(:normal)
+        {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref ->
+          last_read(state)
+          exit(:normal)
       after
         1_000 -> :erlang.raise(kind, reason, __STACKTRACE__)
       end
+  end
+
+  # What the agent had read when it was ended must not be sent again.
+  defp last_read(state) do
+    receive do
+      {:said, %{"type" => "message_read"} = message} ->
+        send(state.conversation, {:agent_message, self(), message})
+        last_read(state)
+    after
+      0 -> :ok
+    end
   end
 
   defp ended(state, sentence) do
@@ -391,6 +436,8 @@ defmodule BtAttach.Agent.Worker do
             {:error, "The agent was stopped before it did anything: #{problem}."}
 
           true ->
+            steers? = unless_stopped(state, fn -> Backend.steers?(state.backend) end)
+            send(state.conversation, {:agent_steers, self(), steers?})
             relay(look(%{state | checked: true, look_after: nil}))
         end
 
@@ -400,7 +447,10 @@ defmodule BtAttach.Agent.Worker do
 
       # Never logged: the input can hold anything.
       {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
-        case GenServer.call(state.conversation, {:may, self(), request, state.reading}) do
+        # The conversation can be busy with lending, and never waits for this process.
+        may = {:may, self(), request, state.reading}
+
+        case GenServer.call(state.conversation, may, :infinity) do
           :wait -> :ok
           answer -> tell(state, id, answer)
         end
@@ -415,13 +465,34 @@ defmodule BtAttach.Agent.Worker do
         tell(state, id, answer)
         relay(state)
 
+      # Not before the `init` of the program was looked at. Until then it stays in line.
+      {:give, id, {text, pictures}} when state.checked ->
+        case unless_stopped(state, fn -> Backend.steer(state.backend, text, pictures) end) do
+          {:ok, key} -> send(state.conversation, {:agent_given, self(), id, key})
+          {:error, _error} -> send(state.conversation, {:agent_not_given, self(), id})
+        end
+
+        relay(state)
+
+      # One that can't be taken back any more was read, or goes with the program. Both are
+      # reported anyway.
+      {:take_back, key} ->
+        _ = unless_stopped(state, fn -> Backend.take_back(state.backend, key) end)
+        relay(state)
+
+      # Whoever writes on is there, so the time for the turn starts over.
+      {:said, %{"type" => "message_read", "message_id" => key} = message} ->
+        state = went_on(state, key)
+        send(state.conversation, {:agent_message, self(), message})
+        relay(%{state | began: now(), waited: waited(state)})
+
       {:said, %{"type" => "mcp_status"} = message} ->
         send(state.conversation, {:agent_message, self(), message})
         relay(looked(state, message))
 
       {:said, message} ->
         send(state.conversation, {:agent_message, self(), Servers.hide(state.servers, message)})
-        relay(%{state | said: failure_text(message) || state.said})
+        relay(failure(state, message))
     after
       0 -> {:ok, state}
     end
@@ -429,6 +500,33 @@ defmodule BtAttach.Agent.Worker do
 
   defp tell(state, id, answer),
     do: unless_stopped(state, fn -> Backend.answer(state.backend, id, answer) end)
+
+  # What failed before this message was read is over, unless the message is part of it.
+  defp went_on(%{broke: nil} = state, _key), do: %{state | said: nil}
+
+  defp went_on(%{broke: {sentence, keys}} = state, key) do
+    if key in keys do
+      state
+    else
+      send(state.conversation, {:agent_failed_before, self(), sentence})
+      %{state | said: nil, broke: nil}
+    end
+  end
+
+  # What a part of the turn said that went well is no reason for what fails after it.
+  defp failure(state, %{"type" => "result", "is_error" => false} = result)
+       when not is_map_key(result, "subtype") or :erlang.map_get("subtype", result) == "success",
+       do: %{state | said: nil, broke: nil}
+
+  defp failure(state, %{"type" => "result"} = result) do
+    said = failure_text(result)
+    [shown] = Servers.hide(state.servers, [said || "It gave no reason."])
+    broke = "Claude Code failed before it read your next message: #{String.slice(shown, 0, 500)}"
+    keys = List.wrap(result["user_message_uuids"])
+    %{state | said: said || state.said, broke: {broke, keys}}
+  end
+
+  defp failure(state, _message), do: state
 
   defp failure_text(%{"type" => "result"} = result) do
     case result do

@@ -204,8 +204,8 @@ fn agents_md_template_code_blocks_compile() {
         }
     }
     assert!(
-        blocks.len() >= 15,
-        "expected the template to carry many beamtalk blocks, found {}",
+        blocks.len() >= 3,
+        "expected the template's class and test examples, found {}",
         blocks.len()
     );
 
@@ -267,7 +267,7 @@ fn agents_check_and_refresh_keep_local_sections() {
 
     let path = proj.join("AGENTS.md");
     let fresh = std::fs::read_to_string(&path).unwrap();
-    let stale = fresh.replace("## Build & Run", "## Old Heading");
+    let stale = fresh.replace("## Commands", "## Old Heading");
     let stale = format!("{stale}\n## Local rules\nkeep me\n");
     std::fs::write(&path, &stale).unwrap();
 
@@ -284,7 +284,7 @@ fn agents_check_and_refresh_keep_local_sections() {
         .assert()
         .success();
     let refreshed = std::fs::read_to_string(&path).unwrap();
-    assert!(refreshed.contains("## Build & Run"));
+    assert!(refreshed.contains("## Commands"));
     assert!(!refreshed.contains("## Old Heading"));
     assert!(refreshed.ends_with("\n## Local rules\nkeep me\n"));
 

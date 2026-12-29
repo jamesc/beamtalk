@@ -65,6 +65,12 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "Language Features",
     ),
     // The language guide's pages (BT-7393); the page above is their index.
+    ("guide-start.md", "guide-start.html", "Start Here"),
+    (
+        "guide-has-that.md",
+        "guide-has-that.html",
+        "Beamtalk Has That",
+    ),
     (
         "guide-classes-and-values.md",
         "guide-classes-and-values.html",

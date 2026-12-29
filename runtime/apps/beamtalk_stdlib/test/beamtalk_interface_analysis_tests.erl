@@ -204,7 +204,7 @@ validated_own_categories_all_uncovered_collapses_to_flat_undefined_test() ->
         beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
-validated_own_categories_drops_selector_not_in_sealed_map_test() ->
+validated_own_categories_drops_selector_without_own_method_test() ->
     %% Safety property: a selector present in the on-disk category (parsed
     %% AST) but absent from `OwnTags` (the live image) — e.g. a brand-new
     %% `>>` patch method that hasn't been flushed/reloaded yet — must never

@@ -1219,6 +1219,8 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
 /// What a page of the language guide is about, for the docs index; empty for any other page.
 fn guide_page_desc(output_file: &str) -> &'static str {
     match output_file {
+        "guide-start.html" => "A program, an actor and its tests: what most tasks need first.",
+        "guide-has-that.html" => "What is often written by hand, and what exists for it.",
         "guide-classes-and-values.html" => {
             "The kinds of class, fields, class-side methods, extensions and doc comments."
         }
@@ -1255,7 +1257,7 @@ fn guide_page_desc(output_file: &str) -> &'static str {
         "guide-observability.html" => "Tracing, telemetry events and announcements.",
         "guide-distribution.html" => "Node, remote actors, cluster names and the security model.",
         "guide-names-and-visibility.html" => {
-            "How classes load, namespaces, protected names and internal."
+            "Class names across packages, protected names and internal."
         }
         "guide-tests-and-warnings.html" => "TestCase, @expect and compiler pragmas.",
         _ => "",
@@ -1415,6 +1417,25 @@ mod tests {
             assert_ne!(guide_page_desc(output), "", "no description for {output}");
         }
         assert!(found > 0, "no docs/guide-*.md found");
+    }
+
+    /// The tests on `docs/guide-start.md` run against a fixture with the page's
+    /// class, so the two must stay the same.
+    #[test]
+    fn start_page_shows_the_class_of_its_fixture() {
+        let docs = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let read = |name: &str| {
+            fs::read_to_string(docs.join(name))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        let fixture = read("learning/fixtures/basket.bt");
+        let start = fixture.find("typed Actor subclass: Basket").unwrap();
+        let block = format!("```beamtalk\n{}\n```", fixture[start..].trim_end());
+        assert!(
+            read("guide-start.md").contains(&block),
+            "docs/guide-start.md and learning/fixtures/basket.bt differ"
+        );
     }
 
     // -----------------------------------------------------------------

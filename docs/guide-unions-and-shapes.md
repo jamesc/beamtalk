@@ -231,7 +231,7 @@ p :: RestartStrategy := #premanent
 internal type ParserState = Integer | String
 ```
 
-An `internal` alias is package-private, following the same model as [class- and method-level `internal`](guide-names-and-visibility.md#visibility-and-access-control-adr-0071) (ADR 0071): usable within the declaring package, a compile error to reference from outside it. Because aliases are transparent, referencing an internal alias from a *public* signature is also a compile error even within the same package (the same "leaked visibility" rule 0071 already applies to internal classes) — and so is reaching one through the expansion of a public alias, since a public alias has no "internal signature" escape hatch of its own:
+An `internal` alias is package-private, following the same model as [class- and method-level `internal`](guide-names-and-visibility.md#visibility) (ADR 0071): usable within the declaring package, a compile error to reference from outside it. Because aliases are transparent, referencing an internal alias from a *public* signature is also a compile error even within the same package (the same "leaked visibility" rule 0071 already applies to internal classes) — and so is reaching one through the expansion of a public alias, since a public alias has no "internal signature" escape hatch of its own:
 
 ```beamtalk
 internal type Priv = Integer
@@ -385,7 +385,7 @@ generic option bags, and any map whose keys are added at runtime, as
 **External data.** Do not use shapes for JSON or YAML. Their keys are strings
 (shapes take symbol keys only) and their types are erased, so a shape over
 decoded data is an unchecked claim that looks like a guarantee. Parse external
-data into [`Value` classes](guide-classes-and-values.md#value-subclass-in-depth) at the boundary instead.
+data into [`Value` classes](guide-classes-and-values.md#values) at the boundary instead.
 
 **Tooling.** Redefining a shape alias re-checks its use sites through the same
 hot-reload trigger as any alias. The LSP offers key completion after `at: #`

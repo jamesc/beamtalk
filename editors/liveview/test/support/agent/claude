@@ -7,7 +7,8 @@ It takes only the command line that the IDE is meant to use, writes down its
 arguments, environment and pid beside itself, and answers a question by what the
 question says (see `answer`). Like Claude Code it starts the MCP servers of its
 config itself, so `mcp ...` goes through the real beamtalk-mcp. It asks for permission
-before each tool.
+before each tool. A message that comes during a turn is read after the tool that runs, or, if
+none does, in a turn of its own.
 """
 
 import base64
@@ -25,6 +26,11 @@ FIXED = [
     "--permission-prompt-tool", "stdio", "--permission-mode", "default",
     "--tools=Read,Grep,Glob,TaskCreate,TaskGet,TaskList,TaskUpdate",
 ]  # fmt: skip
+
+
+# The messages that came during a turn and were not read yet, and those read in this turn.
+UNREAD = []
+READ = []
 
 
 def record(name, value):
@@ -91,7 +97,41 @@ class Mcp:
                 return answer.get("result") or {"content": [], "isError": True}
 
 
+def lifecycle(message, state):
+    say({"type": "command_lifecycle", "command_uuid": message["uuid"], "state": state})
+
+
+def answer_from_ide():
+    """The next answer of the IDE. What else comes before it is kept or dropped as asked."""
+    while True:
+        message = json.loads(sys.stdin.readline())
+        if message["type"] == "user":
+            UNREAD.append(message)
+            lifecycle(message, "queued")
+        elif message.get("request", {}).get("subtype") == "cancel_async_message":
+            take_back(message)
+        else:
+            return message
+
+
+def take_back(request):
+    found = [each for each in UNREAD if each["uuid"] == request["request"]["message_uuid"]]
+    for message in found:
+        UNREAD.remove(message)
+        lifecycle(message, "cancelled")
+    response = {"subtype": "success", "request_id": request["request_id"], "response": {"cancelled": bool(found)}}
+    say({"type": "control_response", "response": response})
+
+
+def read_unread():
+    while UNREAD:
+        READ.append(UNREAD.pop(0))
+        lifecycle(READ[-1], "started")
+
+
 def result(session, **fields):
+    fields["user_message_uuids"] = [each["uuid"] for each in READ]
+    READ.clear()
     say({"type": "result", "subtype": "success", "is_error": False, "session_id": session, **fields})
 
 
@@ -99,7 +139,7 @@ def allowed(name, given, use_id):
     """Ask for permission as Claude Code does, and wait for the answer."""
     ask = {"subtype": "can_use_tool", "tool_name": name, "input": given, "tool_use_id": use_id}
     say({"type": "control_request", "request_id": f"ask-{time.time_ns()}", "request": ask})
-    answer = json.loads(sys.stdin.readline())["response"]["response"]
+    answer = answer_from_ide()["response"]["response"]
     if answer["behavior"] == "allow":
         assert answer.get("updatedInput", given) == given
         return None
@@ -109,7 +149,7 @@ def allowed(name, given, use_id):
 def servers_asked(config, own, status="connected"):
     """The IDE asks for the servers after each `init`. The answer holds their settings, as that
     of Claude Code does. `read` is marked as reading, `look` says nothing."""
-    request = json.loads(sys.stdin.readline())
+    request = answer_from_ide()
     assert request["request"] == {"subtype": "mcp_status"}, request
     tools = [{"name": "read", "annotations": {"readOnly": True}}, {"name": "look"}]
     if status == "pending":
@@ -127,6 +167,7 @@ def step(name, given, run):
     got = {"content": refusal, "isError": True} if refusal else run()
     done = {"type": "tool_result", "tool_use_id": use["id"], "content": got["content"], "is_error": got.get("isError", False)}
     say({"type": "user", "message": {"content": [done]}})
+    read_unread()
 
 
 def keep_task(name, given, result):
@@ -162,6 +203,8 @@ def answer(content, session, config, model):
         "permissionMode": "default",
         "tools": ["Glob", "Grep", "Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "mcp__beamtalk__evaluate"],
         "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
+        # That it says when it has read a message that comes during a turn.
+        "capabilities": ["msg_lifecycle_v1"],
     }
     # The person's own servers. Nothing is started for them: `tool mcp__NAME__TOOL {}` uses one.
     own = [name for name in config["mcpServers"] if name != "beamtalk"]
@@ -190,6 +233,8 @@ def answer(content, session, config, model):
     if word == "mcp":
         for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
             tool, _, given = call.partition(" ")
+            while tool == "hang":
+                time.sleep(1)
             given = json.loads(given)
             step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
         mcp.process.stdin.close()
@@ -233,6 +278,11 @@ def answer(content, session, config, model):
         return result(session, is_error=True, result=text)
     elif word == "error":
         return result(session, is_error=True, result=rest)
+    elif word == "turns":  # turns TEXT: a failure that isn't marked as an error
+        return result(session, subtype="error_max_turns", errors=[rest])
+    elif word == "waits":  # waits error TEXT: the same after two seconds
+        time.sleep(2)
+        return result(session, is_error=True, result=rest.partition(" ")[2])
 
     if refused(model):
         said = f"There's an issue with the selected model ({model}). It may not exist or you may not have access to it. Run --model to pick a different model."
@@ -242,6 +292,7 @@ def answer(content, session, config, model):
 
     name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
     text = [{"type": "text", "text": " ".join([f"You said: {question}"] + seen)}]
+    text += [{"type": "text", "text": f"You also said: {each['message']['content']}"} for each in READ]
     said = {"model": name, "content": text}
     if word not in ("memory", "sums"):
         say({"type": "assistant", "message": said})
@@ -265,10 +316,15 @@ def main():
     session = resume or "session-1"
     for line in sys.stdin:
         message = json.loads(line)
-        if message["type"] == "control_request":
+        if message.get("request", {}).get("subtype") == "cancel_async_message":
+            take_back(message)
+        elif message["type"] == "control_request":
             response = {"subtype": "success", "request_id": message["request_id"], "response": {}}
             say({"type": "control_response", "response": response})
         elif message["type"] == "user":
+            if "uuid" in message:  # It came too late for the turn before.
+                lifecycle(message, "queued")
+                lifecycle(message, "started")
             answer(message["message"]["content"], session, config, model)
 
 
