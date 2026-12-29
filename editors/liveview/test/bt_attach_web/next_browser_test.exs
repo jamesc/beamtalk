@@ -145,10 +145,20 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> type("#work-cm .cm-content", "#[1, 2]")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has(".entry:nth-child(1) .value", text: "#[1, 2]")
+    # The browser has the cursor on the new line as soon as there is one, so that no key
+    # goes to the old one.
+    |> evaluate("""
+    window.addEventListener("phx:work_newline", () => {
+      const at = getSelection().anchorNode
+      const last = document.querySelector("#work-cm .cm-line:last-child")
+      document.body.dataset.cursor = last.contains(at) && document.hasFocus()
+    })
+    """)
     # Three lines, the second further in, and the third as far as the second.
     |> type("#work-cm .cm-content", "#(4,")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line", count: 2)
+    |> evaluate("document.body.dataset.cursor", &assert(&1 == "true"))
     |> type("#work-cm .cm-content", "  5,")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line", count: 3)
