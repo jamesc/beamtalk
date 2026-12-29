@@ -1491,7 +1491,7 @@ If there is none, a release or a nightly asks once and downloads the archive of 
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 
-The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* at the top goes there. It gets bug fixes only and is to be removed later.
+The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* below the list of classes goes there. It gets bug fixes only and is to be removed later.
 
 What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page.
 

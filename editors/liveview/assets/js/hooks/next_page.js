@@ -108,6 +108,13 @@ export const NextPage = {
   },
 }
 
+// What had the focus is gone, and nothing else has it: the keys are for the page again,
+// where the arrows scroll and Escape closes it.
+export function focusPage() {
+  if (document.activeElement && document.activeElement !== document.body) return
+  scroller()?.focus({ preventScroll: true })
+}
+
 function scroller() {
   return document.getElementById("page")
 }

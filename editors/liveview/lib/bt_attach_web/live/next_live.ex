@@ -436,10 +436,8 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Find.search(socket, q)}
 
   def handle_event("find_go", %{"q" => q}, socket) when is_binary(q) do
-    case Find.hits(socket.assigns.find_index, q) do
-      [%{to: to} | _] -> {:noreply, push_patch(socket, to: to)}
-      [] -> {:noreply, Find.search(socket, q)}
-    end
+    {to, socket} = Find.enter(socket, q)
+    {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
   end
 
   # Objects
@@ -734,6 +732,11 @@ defmodule BtAttachWeb.NextLive do
 
   @impl true
   # The session it ran in is gone, and the list says so already.
+  def handle_async(:find_index, result, socket) do
+    {to, socket} = Find.loaded(socket, result)
+    {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
+  end
+
   def handle_async(:run, _result, %{assigns: %{running: nil}} = socket), do: {:noreply, socket}
 
   def handle_async(:run, {:ok, {:statements, [code | rest]}}, socket) do
@@ -1157,6 +1160,7 @@ defmodule BtAttachWeb.NextLive do
         class="cm-wrap"
         phx-hook="CmEditor"
         data-tab-id="next"
+        data-focus="true"
         data-autocomplete="true"
         data-lint-mode="method"
         data-wrap="true"
@@ -1193,7 +1197,7 @@ defmodule BtAttachWeb.NextLive do
           class="btn go"
           phx-disable-with="Accepting…"
         >
-          Accept <kbd>⌘S</kbd>
+          Accept <.key letter="S" />
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
         <span class="mute small">Live as soon as you accept it. On disk when you save.</span>

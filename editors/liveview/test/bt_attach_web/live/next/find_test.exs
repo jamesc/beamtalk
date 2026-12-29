@@ -1,0 +1,44 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.FindTest do
+  use ExUnit.Case, async: true
+
+  alias BtAttachWeb.Live.Next.Find
+
+  defp class(name, selectors \\ [], origin \\ "project"),
+    do: %{
+      "name" => name,
+      "source_origin" => origin,
+      "methods" => Enum.map(selectors, &%{"selector" => &1, "class_side" => false})
+    }
+
+  defp found(classes, query),
+    do: classes |> Find.index() |> Find.hits(query) |> Enum.map(& &1.label)
+
+  describe "hits/2" do
+    test "finds a name by the beginnings of its words" do
+      classes = [class("FactoryStore"), class("Offset"), class("StoreError")]
+
+      for query <- ["factory store", "FactStore", "stor fact", "FS", "toryst"],
+          do: assert(["FactoryStore" | _] = found(classes, query))
+
+      assert found([class("Account", ["at:put:"])], "a pu") == ["at:put:"]
+      assert found(classes, "fact error") == []
+      assert found(classes, ":") == []
+      assert found(classes, " ") == []
+    end
+
+    test "puts the project before what it uses" do
+      classes = [class("ChangeEntry", ["withDiff:"], "stdlib"), class("Account", ["withdraw:"])]
+      assert found(classes, "withd") == ["withdraw:", "withDiff:"]
+    end
+
+    test "puts classes before methods, and the exact name before all" do
+      stores = for n <- 1..20, do: "store#{n}"
+      classes = [class("FactoryStore", ["store" | stores])]
+      assert ["store", "FactoryStore" | _] = found(classes, "store")
+      assert ["FactoryStore" | _] = found(classes, "stor")
+    end
+  end
+end
