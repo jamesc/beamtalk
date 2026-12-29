@@ -252,18 +252,19 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
   .may-do.may-do { display: none; }
   .may-do-one { display: inline-flex; align-items: center; }
 }
-.box-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 4px 4px; }
+.box-row { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 4px 4px; }
 .box-row .seg { border: 0; padding: 0; }
 .choice { position: relative; min-width: 0; }
-.choice summary { display: block; padding: 2px 8px; border-radius: 5px; cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.choice summary::-webkit-details-marker { display: none; }
-.choice:is([open], :hover) summary { background: var(--pick); color: var(--ink); }
-.choice .pop {
+.box-row summary { padding: 2px 8px; border-radius: 5px; cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.choice summary { display: block; }
+.box-row summary::-webkit-details-marker { display: none; }
+.box-row details:is([open], :hover) summary { background: var(--pick); color: var(--ink); }
+.box-row .pop {
   position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5; width: 290px; display: grid; gap: 8px; padding: 10px;
   border: 1px solid var(--edge); border-radius: 10px; background: var(--bg); font-size: 12.5px;
 }
 .choice .seg { flex-wrap: wrap; }
-.choice p { margin: 0; overflow-wrap: anywhere; }
+.box-row .pop p { margin: 0; overflow-wrap: anywhere; }
 .box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
 .ask-box:not(:has(.pictures)):has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 .round:disabled { opacity: .5; }
@@ -278,6 +279,14 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .pictures img { display: block; width: 44px; height: 44px; object-fit: cover; border: 1px solid var(--edge); border-radius: 6px; }
 .pictures .icon { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border: 1px solid var(--edge); border-radius: 50%; background: var(--bg); }
 .work .pick { position: absolute; top: 5px; right: 6px; cursor: pointer; }
+/* How full the agent's memory is. What opens is as wide as the box allows. */
+.memory { flex: none; }
+.memory .pop { max-width: 100%; }
+.memory summary { display: flex; align-items: center; gap: 5px; min-height: 22px; }
+.memory circle { fill: none; stroke: var(--edge); stroke-width: 2; }
+.memory circle + circle { stroke: currentColor; transform: rotate(-90deg); transform-origin: center; }
+.box-row details.memory.loud summary { color: var(--amberink); }
+.memory .btn { justify-self: start; }
 /* The agent's to-do list */
 .todo { margin-bottom: 4px; font-size: 12.5px; }
 .todo summary, .todo li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px 0 10px; }

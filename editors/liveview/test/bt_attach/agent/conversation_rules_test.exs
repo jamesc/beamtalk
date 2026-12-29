@@ -721,6 +721,46 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
   end
 
+  test "how full the memory is, that it is summed up, and a new one", %{server: server} do
+    worker = ask(server)
+
+    answer = fn tokens ->
+      message = %{"model" => "claude-a", "content" => [], "usage" => %{"input_tokens" => tokens}}
+      says(server, worker, %{"type" => "assistant", "message" => message})
+    end
+
+    answer.(190_000)
+    assert Conversation.snapshot(server).memory == nil
+
+    models = %{"claude-a" => %{"contextWindow" => 200_000}}
+    says(server, worker, %{"type" => "result", "modelUsage" => models})
+    assert Conversation.snapshot(server).memory == %{used: 190_000, room: 200_000}
+
+    says(server, worker, %{"type" => "system", "subtype" => "status", "status" => "compacting"})
+    assert Conversation.snapshot(server).summing
+    says(server, worker, %{"type" => "system", "subtype" => "compact_boundary"})
+    assert %{memory: nil, summing: false} = Conversation.snapshot(server)
+    assert %{kind: :note, text: "Claude Code summed" <> _} = last(server)
+
+    answer.(20_000)
+    says(server, worker, %{"type" => "system", "subtype" => "status", "status" => "compacting"})
+    send(server, {:agent_turn, worker, :ok})
+    assert %{memory: %{used: 20_000}, summing: false} = Conversation.snapshot(server)
+
+    # Not of another model, before its answer and during it. Chosen back, it is known.
+    :ok = Conversation.choose(server, %{model: "haiku"})
+    assert Conversation.snapshot(server).memory == nil
+    :ok = Conversation.choose(server, %{model: nil})
+    assert %{used: 20_000} = Conversation.snapshot(server).memory
+    :ok = Conversation.choose(server, %{model: "haiku"})
+    worker = ask(server)
+    assert Conversation.snapshot(server).memory == nil
+    send(server, {:agent_turn, worker, :ok})
+
+    :ok = Conversation.clear(server)
+    assert Conversation.snapshot(server).memory == nil
+  end
+
   test "each open question gets its own answer", %{server: server} do
     worker = ask(server)
     assert may(server, worker, "r", "read_method") == :allow

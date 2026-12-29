@@ -204,6 +204,11 @@ def answer(content, session, config, model):
             if state != "pending":
                 keep_task("TaskUpdate", {"taskId": str(n), "status": state}, {"success": True, "taskId": str(n)})
         time.sleep(1)
+    elif word == "sums":  # sums N HOLDS: the memory gets full, and then N tokens are left in it
+        say({"type": "system", "subtype": "status", "status": "compacting", "session_id": session})
+        time.sleep(2)
+        say({"type": "system", "subtype": "status", "status": None, "session_id": session})
+        say({"type": "system", "subtype": "compact_boundary", "session_id": session, "compact_metadata": {"trigger": "auto", "pre_tokens": 1}})
     elif word == "withdraw":
         ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
         say({"type": "control_request", "request_id": "ask-w", "request": ask})
@@ -233,8 +238,15 @@ def answer(content, session, config, model):
 
     name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
     text = [{"type": "text", "text": " ".join([f"You said: {question}"] + seen)}]
-    say({"type": "assistant", "message": {"model": name, "content": text}})
-    result(session, result="done")
+    said = {"model": name, "content": text}
+    if word not in ("memory", "sums"):
+        say({"type": "assistant", "message": said})
+        return result(session, result="done")
+    # memory N HOLDS: the model has read N tokens, and can hold so many
+    used, holds = map(int, rest.split())
+    said["usage"] = {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": used - 3, "output_tokens": 9}
+    say({"type": "assistant", "message": said})
+    result(session, result="done", modelUsage={name: {"contextWindow": holds}})
 
 
 def main():

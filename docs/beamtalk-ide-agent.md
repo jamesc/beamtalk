@@ -69,6 +69,11 @@ instead*. Nothing happens until you click.
 - **For longer work the agent keeps a to-do list.** It is one line above the box, with what
   it does now and how many are done. Click it for all of them. The list is the agent's: it
   decides whether to keep one, and it goes when the turn is over and all is done.
+- **A small ring beside the model shows how full its memory is,** once the first answer is
+  there. It turns amber and says the number when it is nearly full. Claude Code then sums
+  the conversation up by itself and goes on; the conversation says when it did, and details
+  can get lost. For something new, start a new conversation: click the ring, or use
+  *New conversation* above.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent; the conversation is
   then among the older ones. In the desktop app closing the window stops the IDE, so

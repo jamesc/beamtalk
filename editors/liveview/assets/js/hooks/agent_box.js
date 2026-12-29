@@ -108,8 +108,10 @@ export const AgentBox = {
       const sent = this.sent !== null && value.startsWith(this.sent) ? this.sent : ""
       const rest = value.slice(sent.length)
       // The empty line counts as sent: refused, the two texts are still apart.
-      if (sent) this.sent = `${sent}\n\n`
+      if (sent && !sent.endsWith("\n\n")) this.sent = `${sent}\n\n`
       const front = sent ? this.sent + text : text
+      // It is here to be changed, so it doesn't go by itself with an Enter from before.
+      this.again = false
       this.el.value = rest.trim() === "" ? front : `${front}\n\n${rest}`
       fit()
       this.el.focus()

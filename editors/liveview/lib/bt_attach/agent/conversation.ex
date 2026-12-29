@@ -33,6 +33,8 @@ defmodule BtAttach.Agent.Conversation do
       failed after it was written;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
+    * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
+      known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
     * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
       `:pictures`, how many went with it), `:text`, `:error` or `:note` (`:text`), or
       `:step` (`:label`, `:what`, `:state`, `:result`, and `:code` if it evaluates some).
@@ -47,6 +49,7 @@ defmodule BtAttach.Agent.Conversation do
     Claude,
     ClosedFiles,
     Kept,
+    Memory,
     Permission,
     Picture,
     Servers,
@@ -74,6 +77,7 @@ defmodule BtAttach.Agent.Conversation do
             questions: [],
             waiting: [],
             todo: %Todo{},
+            memory: %Memory{},
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
             # The person's own MCP servers that Claude Code has, what it says of each, and
@@ -188,6 +192,8 @@ defmodule BtAttach.Agent.Conversation do
             %{id: pos_integer(), text: String.t(), held: boolean(), pictures: non_neg_integer()}
           ],
           todo: [Todo.task()],
+          memory: %{used: pos_integer(), room: pos_integer()} | nil,
+          summing: boolean(),
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -431,6 +437,8 @@ defmodule BtAttach.Agent.Conversation do
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
     state = if states = Claude.states(message), do: connected(state, states), else: state
     state = %{state | todo: Todo.take(state.todo, message)}
+    state = %{state | memory: Memory.take(state.memory, message)}
+    state = if Memory.summed_up?(message), do: summed_up(state), else: state
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -439,7 +447,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}})}
+    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}, memory: %Memory{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
@@ -534,6 +542,8 @@ defmodule BtAttach.Agent.Conversation do
     title = if prompt == "", do: "A picture", else: Kept.title(prompt)
     state = %{state | kept: state.kept || Kept.new_id(), title: state.title || title}
     given = Choice.given(state.choice, state.default)
+    same_model? = state.choice.model == state.asked.model
+    state = if same_model?, do: state, else: %{state | memory: Memory.other_model(state.memory)}
 
     # A running Claude Code keeps its model and its servers, and one that isn't signed in
     # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
@@ -674,6 +684,11 @@ defmodule BtAttach.Agent.Conversation do
     %{state | choice: choice, answered: answered}
   end
 
+  defp summed_up(state) do
+    text = "Claude Code summed the conversation up, to make room in the agent’s memory."
+    add(state, %{kind: :note, text: text})
+  end
+
   defp answered(state, model) do
     # The person may have chosen another one in the meantime.
     now = if state.choice.model == state.asked.model, do: model
@@ -743,7 +758,9 @@ defmodule BtAttach.Agent.Conversation do
   # A step whose end was not reported: the agent was stopped or failed in it. Its
   # question is gone, too, and a to-do list that is done.
   defp finish_steps(state) do
-    %{state | questions: [], todo: Todo.settle(state.todo)}
+    memory = %{state.memory | summing: false}
+
+    %{state | questions: [], todo: Todo.settle(state.todo), memory: memory}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
@@ -789,6 +806,9 @@ defmodule BtAttach.Agent.Conversation do
       questions: state.questions,
       waiting: Enum.map(state.waiting, &%{&1 | pictures: length(&1.pictures)}),
       todo: state.todo.tasks,
+      # Another model can hold more or less, and says so only with its first answer.
+      memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
+      summing: state.memory.summing,
       entries: Enum.reverse(state.entries)
     }
   end
