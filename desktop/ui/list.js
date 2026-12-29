@@ -28,6 +28,16 @@ const LABELS = {
   log: "Show the log",
 };
 
+// `ask`, one question at a time: the next one waits for the answer.
+export function oneByOne(ask) {
+  let last = Promise.resolve();
+  return (question) => {
+    const answer = last.then(() => ask(question));
+    last = answer.catch(() => {});
+    return answer;
+  };
+}
+
 const DAY = 24 * 60 * 60 * 1000;
 
 // When something last was, `seconds` since 1970, as one says it at `now`.

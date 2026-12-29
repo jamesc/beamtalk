@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acts, helps, projectList, sections, side, stillHolds, when } from "../list.js";
+import { acts, helps, oneByOne, projectList, sections, side, stillHolds, when } from "../list.js";
 import { page } from "./dom.mjs";
 
 const NOW = new Date(2026, 11, 28, 9, 0); // a Monday
@@ -24,6 +24,22 @@ const running = (name, more = {}) => ({
 });
 const stopped = (name, days, more = {}) =>
   running(name, { running: false, version: null, last_open: ago(days), ...more });
+
+test("a question waits for the answer to the one before", async () => {
+  const asked = [];
+  const ask = oneByOne(
+    (name) => new Promise((resolve) => asked.push({ name, resolve })),
+  );
+  const [first, second] = [ask("first"), ask("second")];
+  await new Promise(setImmediate);
+  assert.deepEqual(asked.map(({ name }) => name), ["first"]);
+  asked[0].resolve(true);
+  assert.equal(await first, true);
+  await new Promise(setImmediate);
+  assert.deepEqual(asked.map(({ name }) => name), ["first", "second"]);
+  asked[1].resolve(false);
+  assert.equal(await second, false);
+});
 
 test("a time is said as a person says it", () => {
   const said = (days) => when(ago(days), NOW);
