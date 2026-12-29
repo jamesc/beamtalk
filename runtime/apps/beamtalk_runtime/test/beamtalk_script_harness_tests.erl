@@ -212,6 +212,10 @@ an_entry_that_is_not_declared_a_list_is_told_test_() ->
             >>,
             Warning('String')
         ),
+        ?_assertMatch(
+            {_, _},
+            binary:match(Warning({generic, 'Dictionary', ['String', 'String']}), <<"Dictionary">>)
+        ),
         [?_assertEqual(none, Warning(T)) || T <- [none, 'List', {generic, 'List', ['String']}]],
         ?_assertEqual(none, beamtalk_script_harness:declared_not_a_list('Bt7407No', 'main:', [[]])),
         ?_assertEqual(none, beamtalk_script_harness:declared_not_a_list('Bt7407No', run, []))

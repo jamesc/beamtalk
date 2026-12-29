@@ -350,10 +350,27 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 
 /// The tokens after which a `//` was most likely meant as a division, as in `#(7 // 2)`:
 /// it stands after a value, and what follows is a value and the bracket that the code then
-/// lacks. A comment that was meant as one hardly ever has that bracket (BT-7407).
+/// lacks. A comment that was meant as one hardly ever has that bracket (BT-7407). Outside
+/// of a bracket no bracket can lack, so `x := 0 // 1) start here` is a comment.
 fn comments_that_look_like_divisions(tokens: &[Token]) -> Vec<Span> {
+    let mut open = 0_usize;
     tokens
         .windows(2)
+        .filter(|pair| {
+            match pair[0].kind() {
+                TokenKind::LeftParen
+                | TokenKind::LeftBracket
+                | TokenKind::LeftBrace
+                | TokenKind::MapOpen
+                | TokenKind::ListOpen
+                | TokenKind::ArrayOpen => open += 1,
+                TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
+                    open = open.saturating_sub(1);
+                }
+                _ => {}
+            }
+            open > 0
+        })
         .filter(|pair| {
             pair[0]
                 .trailing_trivia()

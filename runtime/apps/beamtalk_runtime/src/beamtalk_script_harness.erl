@@ -87,7 +87,7 @@ arg_to_string(Other) ->
 -doc """
 What is wrong with the declaration of an entry like `class main: path :: String` (BT-7407):
 it gets the program's arguments as one List, which the compiler can't know when it compiles
-the class. `none` for a List, for a class of the program's own, and without a type.
+the class. `none` for a List, without a type, and for any class that isn't one of the common built-in ones.
 """.
 -spec declared_not_a_list(atom(), atom(), list()) -> binary() | none.
 declared_not_a_list(ClassName, Selector, [Argv]) when is_list(Argv) ->
@@ -95,14 +95,32 @@ declared_not_a_list(ClassName, Selector, [Argv]) when is_list(Argv) ->
         {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
         {ok, #{class_method_info := #{Selector := #{param_types := [Type]}}}} ?=
             beamtalk_class_metadata:read_meta(Module),
+        Class =
+            case Type of
+                {generic, Base, _} -> Base;
+                _ -> Type
+            end,
         true ?=
-            lists:member(Type, [
-                'String', 'Symbol', 'Integer', 'Float', 'Number', 'Boolean', 'Dictionary', 'Array'
+            lists:member(Class, [
+                'String',
+                'Symbol',
+                'Character',
+                'Binary',
+                'Integer',
+                'Float',
+                'Number',
+                'Boolean',
+                'Dictionary',
+                'Array',
+                'Set',
+                'Bag',
+                'Tuple',
+                'Block'
             ]),
         beamtalk_error:format_text(
             "`~ts` gets a List of Strings, the arguments of the program, but its parameter is "
             "declared ~ts. Declare it as List(String).",
-            [Selector, Type]
+            [Selector, Class]
         )
     else
         _ -> none

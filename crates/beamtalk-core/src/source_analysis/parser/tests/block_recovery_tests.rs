@@ -466,6 +466,7 @@ fn a_comment_that_was_meant_as_a_division_is_explained() {
         "(3 // a number that we need :)",
         "#(1 // one\n, 2)",
         "(7 // two\n)",
+        "count := 0 // 1) start here\nx := 1\nfoo := #(1, 2",
     ] {
         assert_eq!(hinted(source), 0, "{source}");
     }
