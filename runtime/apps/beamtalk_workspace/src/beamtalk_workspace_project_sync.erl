@@ -401,22 +401,8 @@ do_sync_project_clean(
          || #{path := P, defined := Defined} <- BatchInfos
         },
     LiveSources = unsaved_sources(Recompiled ++ PutOff),
-    lists:foreach(
-        fun(P) ->
-            ?LOG_INFO(
-                "sync-project: native .erl file deleted: ~ts",
-                [P],
-                #{domain => [beamtalk, runtime]}
-            ),
-            %% Unload the native module from the VM before removing the mtime.
-            % elp:fixme W0023 intentional atom creation
-            ModName = list_to_atom(filename:basename(P, ".erl")),
-            ok = beamtalk_workspace_module_removal:remove_native(ModName),
-            beamtalk_workspace_meta:remove_file_mtime(P)
-        end,
-        DeletedErl
-    ),
-    DeletedCount = DeletedBtCount + length(DeletedErl),
+    NativesInUse = lists:append([remove_deleted_native(P) || P <- DeletedErl]),
+    DeletedCount = DeletedBtCount + length(DeletedErl) - length(NativesInUse),
     %% Before compiling any native .erl, regenerate the
     %% beamtalk_classes.hrl header from the live class→module index so native
     %% modules that `-include("beamtalk_classes.hrl")` build against the current
@@ -557,7 +543,8 @@ do_sync_project_clean(
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => LeftOut ++ DepWarnings ++ CollisionWarnings ++ BroughtBack ++ LoadWarnings,
+        warnings => LeftOut ++ DepWarnings ++ NativesInUse ++ CollisionWarnings ++ BroughtBack ++
+            LoadWarnings,
         dependencies => ReloadedDeps,
         summary => build_incremental_summary(
             AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
@@ -1893,6 +1880,32 @@ record_file_mtimes_from_snapshot(Snapshot) ->
         end,
         Snapshot
     ).
+
+%% Unload the module of a deleted `native/*.erl`. While something uses it, it stays, with a warning,
+%% and the next sync finds the file deleted again.
+-spec remove_deleted_native(string()) -> [binary()].
+remove_deleted_native(Path) ->
+    ?LOG_INFO(
+        "sync-project: native .erl file deleted: ~ts",
+        [Path],
+        #{domain => [beamtalk, runtime]}
+    ),
+    % elp:fixme W0023 intentional atom creation
+    Module = list_to_atom(filename:basename(Path, ".erl")),
+    case beamtalk_workspace_module_removal:remove_native(Module) of
+        ok ->
+            beamtalk_workspace_meta:remove_file_mtime(Path),
+            [];
+        {in_use, User} ->
+            [
+                iolist_to_binary([
+                    "Module ",
+                    atom_to_binary(Module),
+                    " is no longer part of the project but stays loaded: it is still used by ",
+                    User
+                ])
+            ]
+    end.
 
 -doc """
 Handle files that were previously loaded but have been deleted.
