@@ -726,6 +726,11 @@ assert_command_recognized(<<"batch_interfaces">>) ->
             #{path => <<"bt7240.bt">>, source => <<"Object subclass: Bt7240\n">>}
         ])
     );
+assert_command_recognized(<<"batch_known">>) ->
+    Batch = integer_to_binary(beamtalk_test_unique:sequence()),
+    ?assertNot(beamtalk_compiler:batch_known(Batch)),
+    ok = beamtalk_compiler:batch_interfaces(Batch, []),
+    ?assert(beamtalk_compiler:batch_known(Batch));
 assert_command_recognized(<<"unaffected_files">>) ->
     Request = #{
         since => 0,

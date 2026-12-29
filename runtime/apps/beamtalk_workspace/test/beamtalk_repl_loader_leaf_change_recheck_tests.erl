@@ -7,7 +7,7 @@
 End-to-end wiring tests for ADR 0107 Phase A: a real class-body
 load (`beamtalk_repl_loader:handle_load/3`) that gives a previously-leaf
 class its first subclass, through `superclasses_losing_leaf_status/1`'s
-detection, `beamtalk_recheck:trigger_leaf_change/1`'s re-check, and the same
+detection, `beamtalk_recheck:trigger_leaf_change/2`'s re-check, and the same
 publish path other reload-triggered re-checks established
 (`beamtalk_workspace_findings_store` + the `'ReloadCheckCompleted'`
 announcement).
@@ -17,7 +17,7 @@ Mirrors `beamtalk_repl_loader_shape_recheck_tests.erl`'s structure exactly
 philosophy) — this is its leaf-change counterpart, exercising a dependent
 that has no xref-recorded call site at all (there is no selector to record
 a `Type`-pattern/`matchExhaustive:` site under; the whole reason
-`trigger_leaf_change/1` re-checks every live class's own source instead of
+`trigger_leaf_change/2` re-checks every live class's own source instead of
 an xref-filtered candidate set — see that function's doc).
 """.
 
@@ -196,7 +196,7 @@ gaining_a_first_subclass_does_not_flag_a_plain_type_pattern_dependent_test_() ->
                 %% `LeafRecheckShape` is still leaf. Its live source is
                 %% recorded the same way `beamtalk_repl_loader_shape_recheck_tests`'s
                 %% dependent fixtures are (`set_class_source/2` directly),
-                %% since `trigger_leaf_change/1` reads from
+                %% since `trigger_leaf_change/2` reads from
                 %% `beamtalk_workspace_meta:all_class_sources/0`, not xref.
                 ok = beamtalk_workspace_meta:set_class_source(
                     <<"LeafRecheckUser">>, user_source()

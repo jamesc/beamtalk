@@ -90,7 +90,8 @@ to avoid temp files on disk.
     check_min_beamtalk/1,
     dependency_state/1,
     unaffected_files/2,
-    batch_interfaces/2
+    batch_interfaces/2,
+    batch_known/1
 ]).
 
 %% gen_server callbacks
@@ -142,6 +143,7 @@ to avoid temp files on disk.
     {dependency_state, 2},
     {unaffected_files, 3},
     {batch_interfaces, 3},
+    {batch_known, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {reshape_method_source, 4},
@@ -220,7 +222,9 @@ port_forwards() -> ?PORT_FORWARDS.
     %% BT-5021: monotonic-ms times of recent in-place port reopens, bounding
     %% them (`?MAX_PORT_REOPENS` per `?PORT_REOPEN_WINDOW_MS`) so a compiler
     %% that dies on every request still escalates to the supervisor.
-    port_reopens = [] :: [integer()]
+    port_reopens = [] :: [integer()],
+    %% The classes that the port keeps, with their number (`with_kept_classes/1').
+    kept = none :: none | {pos_integer(), #{atom() => map()}}
 }).
 
 %%% Public API
@@ -927,6 +931,11 @@ batch_interfaces(Batch, Files) ->
         ?SPAN_TIMEOUT
     ).
 
+-doc "Whether the port still has the files of the project load `Batch`.".
+-spec batch_known(binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Batch) ->
+    safe_call({port_call, batch_known, [Batch]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT).
+
 -doc """
 The class whose header and fields `Source' begins with, and where they end
 (BT-6973). See
@@ -1380,7 +1389,8 @@ handle_call(Request, From, State) ->
     do_handle_call(Request, From, State).
 -endif.
 
-do_handle_call({compile_expression, Source, ModuleName, KnownVars, Options}, _From, State) ->
+do_handle_call({compile_expression, Source, ModuleName, KnownVars, Options}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
     %% ADR 0050 Phase 4: Inject class cache so the Rust compiler sees REPL-session classes.
     %% Default known_type_aliases to the ambient alias cache, the
     %% same backstop `compile`/`compile_method` apply unconditionally below —
@@ -1399,20 +1409,22 @@ do_handle_call({compile_expression, Source, ModuleName, KnownVars, Options}, _Fr
     %% injection as `class_hierarchy` — see `handle_call({compile, ...})`'s
     %% identical addition below for why this can't stay opt-in the way
     %% diagnostics/3's is.
-    Options1 = inject_ambient_defaulting_aliases(Options, State),
+    Options1 = inject_ambient_defaulting_aliases(Options, Classes, State),
     Result = beamtalk_compiler_port:compile_expression(
         State#state.port, Source, ModuleName, KnownVars, Options1
     ),
-    {reply, Result, State};
-do_handle_call({compile_expression_trace, Source, ModuleName, KnownVars, Options}, _From, State) ->
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({compile_expression_trace, Source, ModuleName, KnownVars, Options}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
     %% See the identical `maps:merge/2` backstop on the
     %% `compile_expression` clause above — same reasoning applies here.
-    Options1 = inject_ambient_defaulting_aliases(Options, State),
+    Options1 = inject_ambient_defaulting_aliases(Options, Classes, State),
     Result = beamtalk_compiler_port:compile_expression_trace(
         State#state.port, Source, ModuleName, KnownVars, Options1
     ),
-    {reply, Result, State};
-do_handle_call({compile, Source, Options}, _From, State) ->
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({compile, Source, Options}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
     %% ADR 0050 Phase 4: Inject class cache so the Rust compiler sees REPL-session classes.
     %% ADR 0108 hot-reload re-check trigger: likewise inject the
     %% ambient alias cache, unconditionally — unlike diagnostics/3's
@@ -1430,21 +1442,23 @@ do_handle_call({compile, Source, Options}, _From, State) ->
     %% whose method signature references a cross-file protocol needs it for
     %% the same nominal-mismatch/Dnu escape hatch wired for
     %% diagnostics/3.
-    Options1 = inject_ambient(Options, State),
+    Options1 = inject_ambient(Options, Classes, State),
     Result = do_compile(State#state.port, Source, Options1),
-    {reply, Result, State};
-do_handle_call({compile_method, ClassSource, MethodSource, Options}, _From, State) ->
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({compile_method, ClassSource, MethodSource, Options}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
     %% See `handle_call({compile, ...})`'s identical comment above.
-    Options1 = inject_ambient(Options, State),
+    Options1 = inject_ambient(Options, Classes, State),
     Result = do_compile_method(State#state.port, ClassSource, MethodSource, Options1),
-    {reply, Result, State};
-do_handle_call({resolve_completion_type, Expression}, _From, State) ->
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({resolve_completion_type, Expression}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
     %% Forward class hierarchy so user-defined classes are visible.
     Result = beamtalk_compiler_port:resolve_completion_type(
-        State#state.port, Expression, State#state.classes
+        State#state.port, Expression, Classes
     ),
-    {reply, Result, State};
-do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({diagnostics, Source, Mode, Options}, _From, State0) ->
     %% ADR 0105 Phase 1: only thread the ambient class cache when
     %% explicitly requested (see diagnostics/3's moduledoc) — the default
     %% stays class-context-free so the keystroke-driven cockpit editor path
@@ -1466,18 +1480,21 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
     %% "splice a pending signature" use case has no protocol-side
     %% equivalent), so `State#state.protocols` is used verbatim in both the
     %% `true` and `Overlay` arms.
-    {Classes, Aliases, Protocols} =
+    {{Classes, Aliases, Protocols}, State} =
         case maps:get(class_hierarchy, Options, false) of
             true ->
+                {Kept, State1} = with_kept_classes(State0),
                 {
-                    State#state.classes,
-                    alias_source_list(State#state.aliases),
-                    State#state.protocols
+                    {Kept, alias_source_list(State1#state.aliases), State1#state.protocols},
+                    State1
                 };
             false ->
-                {#{}, [], #{}};
+                {{#{}, [], #{}}, State0};
             Overlay when is_map(Overlay) ->
-                {Overlay, alias_source_list(State#state.aliases), State#state.protocols}
+                {
+                    {Overlay, alias_source_list(State0#state.aliases), State0#state.protocols},
+                    State0
+                }
         end,
     Result = do_diagnostics(
         State#state.port,
@@ -1491,7 +1508,7 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
             [source_path, protocol_sources, project_root], Options
         )
     ),
-    {reply, Result, State};
+    {reply, Result, kept_after(Result, State)};
 do_handle_call({port_call, Fun, Args}, _From, #state{port = Port} = State) ->
     %% The pure forwards (BT-5046): every request that is just
     %% `beamtalk_compiler_port:Fun(Port, Args...)` shares this one clause. The
@@ -1581,7 +1598,7 @@ handle_info({'EXIT', Port, normal}, #state{port = Port} = State) ->
             ?LOG_WARNING(#{
                 domain => [beamtalk, runtime], msg => <<"Compiler port closed; opening a new port">>
             }),
-            {noreply, State#state{port = open_port(), port_reopens = [Now | Recent]}}
+            {noreply, State#state{port = open_port(), port_reopens = [Now | Recent], kept = none}}
     end;
 handle_info({'EXIT', Port, Reason}, #state{port = Port} = State) ->
     ?LOG_ERROR("Compiler port EXIT", #{domain => [beamtalk, runtime], reason => Reason}),
@@ -1726,14 +1743,46 @@ put_defined_opts(Request, Options, Keys) ->
         Keys
     ).
 
+%% The ambient classes as a request carries them. In a big project they are some MB, which took
+%% longer to send and to read than most files to compile (BT-7374). So the port keeps those of
+%% the last request that had them, and a request with the same ones only gives their number. A
+%% new port has none.
+-spec with_kept_classes(#state{}) -> {beamtalk_compiler_port:class_hierarchy(), #state{}}.
+with_kept_classes(#state{classes = Classes, kept = {Number, Classes}} = State) ->
+    {{kept, Number}, State};
+with_kept_classes(#state{classes = Classes} = State) ->
+    Number =
+        case State#state.kept of
+            none -> 1;
+            {Last, _} -> Last + 1
+        end,
+    {{keep, Number, Classes}, State#state{kept = {Number, Classes}}}.
+
+%% The port has not read an earlier request that had the classes, and says so: the next one has
+%% them again. Any other error is one of the source.
+-spec kept_after(term(), #state{}) -> #state{}.
+kept_after(
+    {error, [
+        #{message := <<"The compiler does not have the classes that the request refers to">>}
+    ]},
+    State
+) ->
+    State#state{kept = none};
+kept_after(_Result, State) ->
+    State.
+
 %% The ambient caches the server accumulates (ADR 0050 Phase 4 class
 %% hierarchy, the protocol registry, ADR 0108 session type aliases), keyed
 %% by the option names the port request carries.
--spec ambient(#state{}) ->
-    #{class_hierarchy => map(), protocol_registry => map(), known_type_aliases => [binary()]}.
-ambient(State) ->
+-spec ambient(beamtalk_compiler_port:class_hierarchy(), #state{}) ->
     #{
-        class_hierarchy => State#state.classes,
+        class_hierarchy => beamtalk_compiler_port:class_hierarchy(),
+        protocol_registry => map(),
+        known_type_aliases => [binary()]
+    }.
+ambient(Classes, State) ->
+    #{
+        class_hierarchy => Classes,
         protocol_registry => State#state.protocols,
         known_type_aliases => alias_source_list(State#state.aliases)
     }.
@@ -1743,20 +1792,22 @@ ambient(State) ->
 %% `compile_method': every caller installing a class/protocol into the live
 %% image needs the session's class, protocol and alias context (unlike
 %% diagnostics/3's `class_hierarchy => true' opt-in).
--spec inject_ambient(map(), #state{}) -> map().
-inject_ambient(Options, State) ->
-    maps:merge(Options, ambient(State)).
+-spec inject_ambient(map(), beamtalk_compiler_port:class_hierarchy(), #state{}) -> map().
+inject_ambient(Options, Classes, State) ->
+    maps:merge(Options, ambient(Classes, State)).
 
-%% As `inject_ambient/2', but `known_type_aliases' is only a backstop: an
+%% As `inject_ambient/3', but `known_type_aliases' is only a backstop: an
 %% explicit caller-supplied value wins. `do_eval/3' (the only production
 %% caller reaching class/protocol-definition responses) threads the *full*
 %% session alias list (session-declared plus stdlib-seeded) itself; the
 %% ambient cache only reflects session-declared aliases, so overwriting would
 %% silently drop the stdlib ones. Used by `compile_expression' and its trace
 %% variant.
--spec inject_ambient_defaulting_aliases(map(), #state{}) -> map().
-inject_ambient_defaulting_aliases(Options, State) ->
-    #{known_type_aliases := Aliases} = Ambient = ambient(State),
+-spec inject_ambient_defaulting_aliases(
+    map(), beamtalk_compiler_port:class_hierarchy(), #state{}
+) -> map().
+inject_ambient_defaulting_aliases(Options, Classes, State) ->
+    #{known_type_aliases := Aliases} = Ambient = ambient(Classes, State),
     maps:merge(
         #{known_type_aliases => Aliases},
         maps:merge(Options, maps:remove(known_type_aliases, Ambient))

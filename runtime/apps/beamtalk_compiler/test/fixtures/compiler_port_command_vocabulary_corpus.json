@@ -37,5 +37,6 @@
   "check_min_beamtalk",
   "dependency_state",
   "batch_interfaces",
+  "batch_known",
   "unaffected_files"
 ]

@@ -71,7 +71,8 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     check_min_beamtalk/1,
     dependency_state/1,
     unaffected_files/2,
-    batch_interfaces/2
+    batch_interfaces/2,
+    batch_known/1
 ]).
 
 -export_type([dependency_state/0, batch_file/0, unaffected_request/0]).
@@ -762,6 +763,14 @@ Read the files that the project load `Batch` is about to compile, so that every 
 -spec batch_interfaces(binary(), [batch_file()]) -> ok | {error, atom(), binary()}.
 batch_interfaces(Batch, Files) ->
     beamtalk_compiler_server:batch_interfaces(Batch, Files).
+
+-doc """
+Whether every compile of the project load `Batch` until now had the files of `batch_interfaces/2`. Not
+when the compiler was started again since.
+""".
+-spec batch_known(binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Batch) ->
+    beamtalk_compiler_server:batch_known(Batch).
 
 -doc """
 The class whose header and fields `Source' begins with, and where they end
