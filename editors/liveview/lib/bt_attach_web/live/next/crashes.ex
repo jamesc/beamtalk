@@ -182,7 +182,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   attr :crashes, :list, required: true
   attr :object, :any, required: true, doc: "what is on the page, nil if the page is closed"
 
-  @doc "The group in the list beside the page."
+  @doc "The group in the list beside the page: it has room for one reason only."
   def group(assigns) do
     ~H"""
     <div :if={@crashes != []} class="group" id="ended-list">
@@ -193,8 +193,8 @@ defmodule BtAttachWeb.Live.Next.Crashes do
         class={["item", match?(%{ended: %{id: id}} when id == crash.id, @object) && "on"]}
         title={short(crash)}
       >
-        <span class={crash.name && "mono"}>{called(crash)}</span>
-        <span class="note why">{clock(div(crash.at, 1000))} {short(crash)}</span>
+        <span class={["cut", crash.name && "mono"]}>{called(crash)}</span>
+        <span class="note why">{clock(div(crash.at, 1000))} {reason(crash) || "an error"}</span>
       </.link>
     </div>
     """

@@ -147,7 +147,9 @@ a_later_declaration_hides_the_texts_from_before() ->
         ?assertMatch([#{error := <<"Error">>, reason := hidden}], entries())
     after
         beamtalk_test_class:forget_secrets()
-    end.
+    end,
+    %% It was secret once.
+    ?assertMatch([#{reason := hidden}], entries()).
 
 %% More than two seconds' worth, so that a new second in between changes nothing.
 a_storm_is_counted_and_not_described() ->

@@ -1726,6 +1726,9 @@ defmodule BtAttachWeb.NextLiveTest do
       assert third =~ ~r/Counter.*TypeError/
       assert has_element?(view, ~s|#ended a[href="/next/objects/0.950.0"]|)
       assert has_element?(view, ~s|#ended-list a[href="/next/objects/0.901.0"]|, "Counter")
+      # The list beside the page is narrow.
+      assert has_element?(view, "#ended-list .why", "blown")
+      refute has_element?(view, "#ended-list .why", "other reasons")
     end
 
     test "the page of a crashed actor says why and where, and offers nothing to do",
@@ -1798,6 +1801,22 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/objects/t")
       refute has_element?(view, "p", "has ended")
       assert has_element?(view, "h1", "t")
+    end
+
+    test "of an actor on another node nobody says that it has ended", %{conn: conn} do
+      name = "elsewhere@localhost"
+
+      far =
+        :erlang.binary_to_term(
+          <<131, 88, 119, byte_size(name), name::binary, 971::32, 0::32, 1::32>>
+        )
+
+      Stub.put_bindings([{"c", {:beamtalk_object, :Counter, :bt@counter, far}}])
+      Stub.refuse_pid("Counter")
+      Stub.set_supervision({:error, :not_inspectable})
+      view = open(conn, "/next/objects/c")
+      refute has_element?(view, "p", "has ended")
+      assert has_element?(view, "h1", "c")
     end
 
     test "a mark says that an actor crashed since the Inspector was open", %{conn: conn} do

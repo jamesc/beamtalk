@@ -286,8 +286,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   # A name, and what holds an actor, keep it when it has ended. The list of actors on the page
   # can be from before that. `pid_stats` refuses every pid that isn't a running actor of the
-  # project, a running system actor too; `supervision` tells a process that is gone.
-  defp ended?(socket, {:beamtalk_object, _, _, pid} = term) when is_pid(pid) do
+  # project, a running system actor too; `supervision` tells a process that is gone. Neither
+  # knows about an actor of another node than the workspace's.
+  defp ended?(%{assigns: %{session_pid: session}} = socket, {:beamtalk_object, _, _, pid} = term)
+       when is_pid(pid) and node(pid) == node(session) do
     ctx = RequestContext.build(socket)
 
     case Facade.dispatch(:pid_stats, %{term: term}, ctx) do

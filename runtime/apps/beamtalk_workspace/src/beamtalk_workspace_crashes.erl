@@ -193,13 +193,11 @@ init([]) ->
 
 -doc false.
 handle_call(list, _From, #{entries := Entries, counter := Counter} = State) ->
-    Crashes = #{
-        entries => beamtalk_runtime_api:hide_declared_in_crashes(
-            [Entry || {_Key, Entry, _Reasons} <- Entries]
-        ),
-        left_out => atomics:get(Counter, ?LEFT_OUT)
-    },
-    {reply, Crashes, State};
+    {Keys, Kept, Reasons} = lists:unzip3(Entries),
+    Shown = beamtalk_runtime_api:hide_declared_in_crashes(Kept),
+    Crashes = #{entries => Shown, left_out => atomics:get(Counter, ?LEFT_OUT)},
+    %% What was hidden once stays so when the class that declared it is gone.
+    {reply, Crashes, State#{entries := lists:zip3(Keys, Shown, Reasons)}};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
