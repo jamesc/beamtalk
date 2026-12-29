@@ -190,6 +190,57 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".entry .value", text: "Collection")
   end
 
+  test "help is documentation, and a String keeps its lines but is copied as it is written", %{
+    conn: conn
+  } do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", ":help Package classes:")
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Package >> classes:")
+    |> assert_has(".entry:nth-child(1) .doc pre", text: "-> List(Symbol)")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Examples")
+    |> refute_has(".cm-lintRange-error")
+    |> type("#work-cm .cm-content", ~S("say ""a""\nb"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> evaluate(
+      """
+      new Promise((resolve) => {
+        const look = () => {
+          const text = document.querySelector(".string-lines")
+          if (!text) return setTimeout(look, 50)
+          const copy = (from, to) => {
+            const range = document.createRange()
+            range.setStart(from, 0)
+            range.setEnd(to, to.childNodes.length)
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            const clipboardData = new DataTransfer()
+            text.dispatchEvent(
+              new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+            )
+            return clipboardData.getData("text/plain")
+          }
+          const entry = text.closest(".entry")
+          resolve([
+            text.textContent,
+            copy(text, text),
+            // With the arrow, as a triple click has it, and with the code: the browser's.
+            copy(text.closest("p"), text.closest(".folding")),
+            copy(entry, entry),
+          ])
+        }
+        look()
+      })
+      """,
+      fn found ->
+        written = ~S("say ""a""\nb")
+        assert found == [~s("say ""a""\nb"), written, written, ""]
+      end
+    )
+  end
+
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do
     conn
     |> visit("/next")
@@ -253,8 +304,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     # The box is shown once the server has answered. Text typed before that goes nowhere.
     defp to_agent(conn) do
       conn
-      |> click(".work-bar .seg button", "Agent")
-      |> assert_has(".work-bar .seg button.on", text: "Agent")
+      |> click("#print-form .which button", "Ask")
+      |> assert_has("#agent-form:not([hidden]) .which button.on", text: "Ask")
     end
 
     # The first question starts the runtime, the agent and `beamtalk-mcp`. When nothing
@@ -289,7 +340,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "is asked with Enter, waits for an answer, and shows what came of it", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -310,7 +361,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -343,7 +394,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "sends nothing twice, whatever comes before the server has answered", %{conn: conn} do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
       |> press("#agent-in", "Enter")
@@ -379,12 +430,126 @@ defmodule BtAttachWeb.NextBrowserTest do
       new Promise((resolve) => liveSocket.disconnect(resolve)).then(() =>
         document.getElementById("agent-in").form.requestSubmit())
       """)
-      |> refute_has(".phx-connected .work-bar")
+      |> refute_has(".phx-connected #box")
       |> evaluate("liveSocket.connect()")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> press("#agent-in", "Enter")
       |> assert_has(".next-up li", count: 4)
+      # Sent while a waiting message is on its way back into the box.
+      |> type("#agent-in", "five")
+      |> evaluate("""
+      document.querySelector(".next-up [title^=Change]").click()
+      document.getElementById("agent-in").form.requestSubmit()
+      """)
+      |> assert_has(".next-up li", text: "five")
+      |> assert_has(".next-up li", count: 4)
+      |> evaluate("document.getElementById('agent-in').value", fn left ->
+        assert left == "one"
+      end)
       |> click("#agent-stop")
+    end
+
+    test "the box switches with the keyboard, and what is written goes along", %{conn: conn} do
+      value = "document.getElementById('agent-in').value"
+      code = "document.getElementById('work-src').value"
+      focus = "document.activeElement.id || document.activeElement.className"
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "why so?")
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}, #{focus}]", &assert(&1 == ["why so?", "", "agent-in"]))
+      # Each keeps its own if both have something.
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["", "why so?"]))
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '1 + 1'}})"
+      )
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      # The page is loaded again: the mode and both texts are still there.
+      |> visit("/next/changes")
+      |> assert_has(".phx-connected #agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+      # And after a lost connection.
+      |> evaluate("new Promise((resolve) => liveSocket.disconnect(resolve))")
+      |> refute_has(".phx-connected #box")
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected #agent-form:not([hidden])")
+      |> evaluate("[#{value}, #{code}]", &assert(&1 == ["why so?", "1 + 1"]))
+    end
+
+    test "code runs beside a turn, and a switch leaves both alone", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("6 * 7")
+      |> type("#agent-in", "half a mess")
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '20 + 1'}})"
+      )
+      |> press("#agent-in", "Control+.")
+      |> assert_has("#print-form:not([hidden])")
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry .value", text: "21")
+      |> assert_has(".may .bt-code", text: "6 * 7")
+      |> press("#work-cm .cm-content", "Control+.")
+      |> assert_has("#agent-form:not([hidden])")
+      |> evaluate("document.getElementById('agent-in').value", &assert(&1 == "half a mess"))
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+    end
+
+    test "the box keeps its controls whole beside a page and in a narrow window", %{conn: conn} do
+      fits = """
+      (() => {
+        const row = document.querySelector("#agent-form .box-row")
+        const send = document.getElementById("agent-send").getBoundingClientRect()
+        const summary = document.querySelector("#agent-choice summary")
+        const seen = [...row.children].filter((e) => e.offsetWidth > 0).map((e) => e.getBoundingClientRect())
+        const apart = seen.every((r, i) => i === 0 || r.left >= seen[i - 1].right - 1)
+        return [send.width, send.height, summary.scrollWidth <= summary.clientWidth, apart,
+          seen.at(-1).right <= row.getBoundingClientRect().right]
+      })()
+      """
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        "document.querySelector('#agent-choice summary').textContent = 'Sonnet 9.1 · Extra high'"
+      )
+      |> evaluate(fits, &assert(&1 == [25, 25, true, true, true]))
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.value = "a half written question ".repeat(3)
+      box.dispatchEvent(new Event("input", { bubbles: true }))
+      document.querySelector(".work").style.width = "340px"
+      """)
+      # All of the text shows in the other width, too.
+      |> evaluate(
+        """
+        new Promise((r) => setTimeout(() => {
+          const box = document.getElementById("agent-in")
+          r(box.scrollHeight <= box.clientHeight)
+        }, 200))
+        """,
+        &assert/1
+      )
+      |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
     end
 
     # A line's indent is the agent's to choose. It must not move code out of sight while the
@@ -394,7 +559,7 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected .work-bar .seg")
+      |> assert_has(".phx-connected #box")
       |> to_agent()
       |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
       |> press("#agent-in", "Enter")

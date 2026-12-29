@@ -370,7 +370,7 @@ dependencies_with_real_dependency_returns_populated_map(#{
 }) ->
     application:set_env(beamtalk_runtime, root_package, <<"wideps_pkg">>),
     meck:new(beamtalk_package, [passthrough]),
-    meck:expect(beamtalk_package, dependencies, fun(<<"wideps_pkg">>) -> [<<"utils">>] end),
+    meck:expect(beamtalk_package, dependencies_if_loaded, fun(<<"wideps_pkg">>) -> [<<"utils">>] end),
     meck:expect(beamtalk_package, named, fun(<<"utils">>) -> #{name => <<"utils">>} end),
     try
         with_reloaded_meta(WorkspaceId, Tmp, fun() ->
@@ -387,7 +387,7 @@ dependencies_with_real_dependency_returns_populated_map(#{
 dependencies_skips_a_dependency_that_fails_to_resolve(#{tmp := Tmp, workspace_id := WorkspaceId}) ->
     application:set_env(beamtalk_runtime, root_package, <<"wideps_pkg2">>),
     meck:new(beamtalk_package, [passthrough]),
-    meck:expect(beamtalk_package, dependencies, fun(<<"wideps_pkg2">>) ->
+    meck:expect(beamtalk_package, dependencies_if_loaded, fun(<<"wideps_pkg2">>) ->
         [<<"missing_dep">>]
     end),
     meck:expect(beamtalk_package, named, fun(<<"missing_dep">>) -> error(not_found) end),

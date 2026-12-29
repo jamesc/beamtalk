@@ -15,6 +15,8 @@ send, so its codec is covered by `beamtalk_dist_wire_compiled_actor_tests`.
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
+-export([handle_cast/2]).
+
 setup() ->
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt6742_pending"),
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
@@ -50,6 +52,7 @@ pending_call_test_() ->
                     unencodable_answer(PeerNode)
                 end},
                 {"the receiver stops while it works", fun() -> stopped(PeerNode) end},
+                {"an actor asks one on the other node", fun() -> asked(PeerNode) end},
                 {"the node goes away: node_down, and no late answer", fun() ->
                     partitioned(Peer, PeerNode)
                 end},
@@ -125,6 +128,43 @@ stopped(PeerNode) ->
     Call = beamtalk_pending_call:send(getValue, actor(Pid)),
     exit(Pid, kill),
     ?assertMatch(#beamtalk_error{kind = actor_dead}, error_of(answer(Call))).
+
+%% `(self ask: actor then: #answered:) getValue` (ADR 0172 §4), this process as the
+%% actor. The lost node is `partitioned/2`: both read the answer with the same code.
+asked(PeerNode) ->
+    Pid = remote(PeerNode, 'ArithmeticActor'),
+    Me = #beamtalk_object{class = 'Asker', class_mod = ?MODULE, pid = self()},
+    State = #{?BT_CLASS_TAG_KEY => 'Asker', ?BT_CLASS_MOD_KEY => ?MODULE},
+    Ask = fun(Selector, Args) ->
+        %% White-box: a method of the actor runs while its state is installed.
+        Saved = beamtalk_actor_state:install(State),
+        try
+            beamtalk_pending_call:ask(Me, actor(Pid), 'answered:', [], Selector, Args)
+        after
+            beamtalk_actor_state:uninstall(Saved)
+        end
+    end,
+    Answered = fun() ->
+        receive
+            Msg ->
+                {noreply, {handled, 'answered:', [Answer]}} =
+                    beamtalk_actor:handle_info(Msg, State),
+                Answer
+        after 4000 -> error(no_message)
+        end
+    end,
+    Call = Ask(increment, []),
+    ?assertMatch(#{'isOk' := true, 'okValue' := 1}, Answered()),
+    %% A question is bound to its actor, as any PendingCall.
+    ?assertBtError(not_serialisable, Ask('divide:', [Call])),
+    ok = sys:suspend(Pid),
+    _ = Ask(getValue, []),
+    exit(Pid, kill),
+    ?assertMatch(#beamtalk_error{kind = actor_dead}, error_of(Answered())),
+    ?assertNoMessage(_, 0).
+
+handle_cast({cast, Selector, Args, _Ctx}, _State) ->
+    {noreply, {handled, Selector, Args}}.
 
 partitioned(Peer, PeerNode) ->
     Pid = remote(PeerNode, 'ArithmeticActor'),

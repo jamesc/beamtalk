@@ -911,6 +911,93 @@ delegate_callers_tests(#{class := {ClassName, _Pid, _Owned}}) ->
     ].
 
 %%====================================================================
+%% handle/4 — type_users
+%%====================================================================
+
+type_users_missing_class_is_an_error_test() ->
+    Response = type_users(#{}),
+    Decoded = beamtalk_test_repl:assert_error_response(Response),
+    ?assertNotEqual(nomatch, binary:match(iolist_to_binary(json:encode(Decoded)), <<"alias">>)).
+
+type_users_of_an_unknown_name_is_empty_test() ->
+    Response = type_users(#{<<"class">> => <<"__no_such_type_nav__">>}),
+    ?assertMatch(#{<<"value">> := #{<<"sites">> := []}}, json:decode(Response)).
+
+type_users_test_() ->
+    {setup, fun type_users_setup/0, fun delegate_callers_cleanup/1, fun(_) ->
+        ?_test(begin
+            Response = type_users(#{<<"class">> => <<"NavTestMode">>}),
+            #{<<"value">> := #{<<"sites">> := Sites}} = json:decode(Response),
+            Shown = [
+                {maps:get(Key, Row), Side, Line}
+             || #{<<"class_side">> := Side, <<"line">> := Line} = Row <- Sites,
+                Key <- [<<"field">>, <<"method">>],
+                maps:get(Key, Row) =/= null
+            ],
+            %% The accessor `mode` is the compiler's, and `#NavTestMode` is a symbol.
+            ?assertEqual(
+                [
+                    {<<"mode">>, false, 3},
+                    {<<"modes">>, false, 9},
+                    {<<"run:">>, false, 12},
+                    {<<"default">>, true, 15}
+                ],
+                Shown
+            )
+        end)
+    end}.
+
+type_users(Params) ->
+    beamtalk_repl_ops_nav:handle(
+        <<"nav-query">>,
+        Params#{<<"kind">> => <<"type_users">>},
+        beamtalk_test_repl:make_msg(<<"nav-query">>, <<"t1">>, <<"s1">>),
+        self()
+    ).
+
+type_users_setup() ->
+    {_, _} = beamtalk_test_boot:ensure_server(beamtalk_xref),
+    beamtalk_test_repl:clear_xref(),
+    {module, beamtalk_test_type_user} = code:ensure_loaded(beamtalk_test_type_user),
+    ClassName = list_to_atom("NavTypeUser_" ++ beamtalk_test_unique:id()),
+    Method = fun(Params, Return) ->
+        #{arity => length(Params), param_types => Params, return_type => Return}
+    end,
+    {ok, ClassPid} = beamtalk_object_class:start(ClassName, #{
+        name => ClassName,
+        module => beamtalk_test_type_user,
+        superclass => none,
+        fields => [mode, count, tag],
+        instance_methods => #{
+            mode => Method([], 'NavTestMode'),
+            modes => Method([], {generic, 'List', ['NavTestMode']}),
+            'run:' => Method(['NavTestMode'], none),
+            count => Method([], 'Integer')
+        },
+        class_methods => #{default => Method([], 'NavTestMode')}
+    }),
+    Row = fun(ClassSide, Selector, Line, Status) ->
+        #{
+            class_side => ClassSide,
+            selector => Selector,
+            line => Line,
+            sends => [],
+            references => [],
+            source_status => Status,
+            provenance => class_body
+        }
+    end,
+    ok = beamtalk_xref:register_class(ClassName, [
+        Row(false, mode, 3, synthetic),
+        Row(false, modes, 9, indexed),
+        Row(false, 'run:', 12, indexed),
+        Row(false, count, 4, synthetic),
+        Row(true, default, 15, indexed)
+    ]),
+    ok = beamtalk_xref:register_state_vars(ClassName, [#{name => mode, line => 3}]),
+    #{class => {ClassName, ClassPid, true}}.
+
+%%====================================================================
 %% Fixtures
 %%====================================================================
 

@@ -23,6 +23,8 @@ name = "my_app"
 version = "0.1.0"
 description = "A short description of the package"
 licenses = ["Apache-2.0"]
+repository = "https://github.com/someone/my_app"
+documentation = "https://someone.github.io/my_app/"
 ```
 
 | Field | Required | Description |
@@ -31,6 +33,8 @@ licenses = ["Apache-2.0"]
 | `version` | Yes | Semantic version (`major.minor.patch`). |
 | `description` | No | Short human-readable description. |
 | `licenses` | No | SPDX license identifiers (e.g. `["Apache-2.0"]`). |
+| `repository` | No | `https` address of the package's source, for people to open. See [Links to the source and the documentation](#links-to-the-source-and-the-documentation). |
+| `documentation` | No | `https` address of its documentation, likewise. |
 | `min-beamtalk` | No | Minimum `beamtalk` toolchain this release supports, exactly `major.minor.patch` (e.g. `"0.7.0"`). `beamtalk publish` writes it into the release's registry index entry as `min-beamtalk`. A malformed value is a diagnostic. An older toolchain refuses to build the package or anything that depends on it: see [Minimum Beamtalk version](#minimum-beamtalk-version). |
 | `strict-deps` | No | When `true`, using a class from a transitive dependency is a compile error instead of a warning. Defaults to `false`. Recommended for libraries. |
 
@@ -40,6 +44,28 @@ licenses = ["Apache-2.0"]
 ✅ my_counter, json_parser, web_utils
 ❌ MyCounter, 123app, beamtalk, -dashes-, CamelCase, stdlib, kernel
 ```
+
+#### Links to the source and the documentation
+
+`repository` and `documentation` say where people can read more about a package. **They are only information.** What is fetched is decided by the registry and `beamtalk.lock` alone, so a changed `repository` fetches nothing else.
+
+- Both are optional. An address has to start with `https://` and have no user name or password in it; anything else is an error in your own project. In a dependency such an address is left out with a warning.
+- `beamtalk new` writes `repository` if the project is made in a Git repository whose `origin` is such an address, or an ssh one that it can turn into one (`git@github.com:me/x.git`).
+- `beamtalk publish` writes both into the release's registry index entry, and warns if `repository` isn't where the release comes from. `beamtalk registry site` shows those of the latest release as links.
+- Code reads them, with the description and the licences, from the loaded package. What the package doesn't say is `nil`, and an empty list for the licences:
+
+```beamtalk
+pkg := Package named: "stdlib"
+pkg repository      // => "https://github.com/jamesc/beamtalk"
+pkg documentation   // => "https://www.beamtalk.dev/apidocs/"
+pkg description     // => "The standard library of Beamtalk"
+pkg licenses        // => #("Apache-2.0")
+```
+
+**From Beamtalk 0.12.0 on.** What an older one does with the two keys:
+
+- **In your own project** it stops with ``unknown field `repository` ``. Set `min-beamtalk = "0.12.0"` or newer along with them: then a Beamtalk that knows that key says first which version is needed.
+- **In a dependency** Beamtalk 0.7.0 and newer ignore them, mostly with a warning, and build the package. So they do no harm to those who use a package, but a `min-beamtalk` raised for their sake does lock out an older Beamtalk. An existing package best takes the keys when it needs a newer Beamtalk anyway.
 
 ### `[dependencies]` Section
 
@@ -134,7 +160,7 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 
 `handleinfo-no-catch-all` ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)) warns when a `Server` subclass's `handleInfo:` body is a `match:` with no catch-all arm (an unguarded `_` or bare-variable pattern): `match:` with no matching arm raises `#pattern_mismatch`, so any message no arm names would crash the server. The fix is a `_ -> nil` last arm. Like `unguarded-late-read`, it has no site-level `@expect` category by design — the catch-all arm is the fix, not an annotation.
 
-`pending-call-unanswered` ([ADR 0168](ADR/0168-pending-calls.md)) warns on a `PendingCall send:to:` in an instance method of an actor that never sees the answer: a plain `Actor`, or a `Server` with no `handleInfo:` in it, an ancestor or a known subclass. The answer arrives as a message, which only a `Server`'s `handleInfo:` receives. It has no site-level `@expect` category of its own; `@expect all` covers a deliberate site.
+`pending-call-unanswered` ([ADR 0168](ADR/0168-pending-calls.md)) warns on a `PendingCall send:to:` in an instance method of an actor that never sees the answer: a plain `Actor`, or a `Server` with no `handleInfo:` in it, an ancestor or a known subclass. The answer arrives as a message, which only a `Server`'s `handleInfo:` receives. The fix is `(self ask: anActor then: #answered:) message` ([ADR 0172](ADR/0172-messages-between-actors-arrive-at-methods.md)), whose answer comes to a method. It has no site-level `@expect` category of its own; `@expect all` covers a deliberate site.
 
 `raw-message-unseen` ([ADR 0172](ADR/0172-messages-between-actors-arrive-at-methods.md)) warns on a raw message to an actor that never sees one, by the same rule: in any method `anActor pid send: x` when the class of `anActor` is known, and in an actor's own instance method `Timer send:to:after:` or `send:to:every:` with `self`, and `anActor monitor`. Send a message to a method instead: `anActor news: x!`, `(self after: 500) look`, `self watch: job then: #ended:reason:`. `@expect all` covers a deliberate site.
 
@@ -485,13 +511,15 @@ tag = "v0.3.0"
 min-beamtalk = "0.7.0"   # optional — this release needs toolchain >= 0.7.0
 ```
 
-Entries without the key remain valid, and older `beamtalk` binaries ignore it. The check itself reads the package's own `beamtalk.toml` ([Minimum Beamtalk version](#minimum-beamtalk-version)); the index key tells it which published version to suggest instead. `beamtalk registry site` shows it, and the J9 canaries use it to skip a tag newer than the candidate toolchain.
+In the same way it writes `repository` and `documentation`, if the package has [them](#links-to-the-source-and-the-documentation). They stand in the release's block, so publishing never changes what the entry says about another release. Only the site reads them; what is fetched is `git`.
+
+Entries without these keys remain valid, and older `beamtalk` binaries ignore them. The `min-beamtalk` check itself reads the package's own `beamtalk.toml` ([Minimum Beamtalk version](#minimum-beamtalk-version)); the index key tells it which published version to suggest instead. `beamtalk registry site` shows it, and the J9 canaries use it to skip a tag newer than the candidate toolchain.
 
 Unknown top-level or per-version keys are accepted (not rejected) — the index is a separately versioned artifact served to clients this binary doesn't control, so a future index format can add fields like `yanked` or `licenses` without breaking older `beamtalk` binaries reading it.
 
 ### Browsing the Registry
 
-The default registry is browsable at **[www.beamtalk.dev/registry/](https://www.beamtalk.dev/registry/)** — published alongside the main docs site, on every push that touches the generator and on a daily schedule (to pick up packages published to the registry index between deploys of this repo). It's an index page of every published package with its latest version, and a per-package page listing every published version with its git repo link, tag, and a copy-paste `name = "x.y.z"` dependency snippet.
+The default registry is browsable at **[www.beamtalk.dev/registry/](https://www.beamtalk.dev/registry/)** — published alongside the main docs site, on every push that touches the generator and on a daily schedule (to pick up packages published to the registry index between deploys of this repo). It's an index page of every published package with its latest version, and a per-package page listing every published version with its git repo link, tag, and a copy-paste `name = "x.y.z"` dependency snippet, with links to the source and the documentation if the latest release names them.
 
 The site is generated from any registry index — the default or a self-hosted one — with:
 
@@ -615,7 +643,7 @@ jobs:
 
 A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the warnings, the tag step, the release notes it would use and the registry diff, and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
 
-The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides.
+The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides, and `web-address-cases.toml` beside it does so for the check of `repository` and `documentation`. A manifest with a bad address there is refused before the tag is made.
 
 #### Changelog and release notes
 
@@ -676,6 +704,7 @@ Before the tag is made, and with `--dry-run`, `publish` warns on stderr about th
 
 - **A dependency moved to a new series** (`http` from 0.3 to 0.4) since the last release of the series that this version continues. That breaks the [promise](#which-version-is-used) of a series; publish it as a new one instead. It compares with `beamtalk.toml` at that release's tag, so your clone needs the tag.
 - **There is no `min-beamtalk`.** An older Beamtalk then tries to build the package. Set it at least when the package needs the version rule of 0.11.
+- **`repository` isn't the address of `origin`**, where the release comes from. `https://github.com/me/x`, with or without `.git`, and `git@github.com:me/x.git` count as the same.
 - **There are [`[overrides]`](#overriding-a-version).** Those who use the package do not get them.
 
 **If step 3 fails** (stage, commit, or push), the tag from step 2 is already live on `origin`. (If a later command replaced the cached clone in the meantime, it warned that it kept yours at `index.kept-N` beside `index/`: do the following there.) If the index entry itself could not be written, the message prints what to add and to which file: the whole `packages/<name>.toml` for a first release, else only the new `[[versions]]` block. For a git-backed registry, commit and push it afterwards; for a plain directory there is nothing to commit. `beamtalk publish`'s error message names exactly what's left to do — if the *push* failed, `git pull --rebase && git push` from the registry index's cache directory (see [Index cache location](#index-cache-location) above — `~/.beamtalk/registry/<hash of the URL>/index/` by default, or `<BEAMTALK_REGISTRY_CACHE_DIR>/<hash of the URL>/index/` when that env var overrides the cache root) (a plain `git push` suffices for a transient network error; `git pull --rebase` is needed if another author pushed to the same registry concurrently — if the rebase itself conflicts, resolve the conflict in `packages/<name>.toml`, then `git add packages/<name>.toml && git rebase --continue && git push`); if staging or the *commit* failed instead, there is no local commit yet, so `git add . && git commit -m "registry: <name> vX.Y.Z"` there first (substituting your package name and version, e.g. `registry: yaml v0.2.1`), then `git push`. Do **not** re-run `beamtalk publish` or bump the version in either case: the tag already exists, so a retry reports this same partial-failure message again — it recognizes the version isn't in the index yet and won't suggest bumping — and bumping the version anyway would permanently abandon the release you already tagged (BT-3000).

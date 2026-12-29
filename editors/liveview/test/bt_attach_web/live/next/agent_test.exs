@@ -3,7 +3,7 @@
 
 defmodule BtAttachWeb.Live.Next.AgentTest do
   @moduledoc """
-  The agent's side of the panel in `/next` (BT-7277), against a conversation that this
+  The agent in the panel of `/next` (BT-7277, BT-7359), against a conversation that this
   test plays. The real one is in `BtAttach.Agent.ConversationTest`.
   """
   use BtAttachWeb.ConnCase, async: false
@@ -39,6 +39,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     mode: :ask,
     questions: [],
     waiting: [],
+    todo: [],
     entries: [],
     choice: @default,
     default: @default,
@@ -64,13 +65,37 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   end
 
   defp open(conn, snapshot \\ @idle) do
-    start_supervised!({Played, {self(), snapshot}})
+    start_supervised!({Played, {self(), numbered(snapshot)}})
     {:ok, view, _html} = live(conn, "/next")
     view
   end
 
+  # An entry that a test doesn't put in a place of its own was said just now.
+  defp numbered(snapshot) do
+    entries =
+      Enum.map(snapshot.entries, fn entry ->
+        Map.put_new_lazy(entry, :at, fn -> System.unique_integer([:positive, :monotonic]) end)
+      end)
+
+    %{snapshot | entries: entries}
+  end
+
+  defp run(view, code) do
+    render_submit(view, "print", %{"code" => code})
+    settle(view)
+  end
+
+  # To the end of its last statement: finding the statements is a step of its own.
+  defp settle(view) do
+    render_async(view, 2_000)
+    if has_element?(view, "#work-stop"), do: settle(view), else: render(view)
+  end
+
+  defp count(view, selector),
+    do: view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(selector) |> Enum.count()
+
   defp publish(view, over) do
-    message = {:agent, Map.merge(@idle, Map.new(over))}
+    message = {:agent, @idle |> Map.merge(Map.new(over)) |> numbered()}
     Phoenix.PubSub.local_broadcast(BtAttach.PubSub, "agent:conversation", message)
     render(view)
   end
@@ -177,14 +202,19 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     test "without the setting the page has no trace of it", %{conn: conn} do
       Application.put_env(:bt_attach, :agent, nil)
       view = open(conn)
-      refute has_element?(view, "#agent-side")
-      refute has_element?(view, ".work-bar .seg")
+      refute has_element?(view, "#box")
+      refute has_element?(view, ".which")
+      assert has_element?(view, ".work-log", "What you run is listed here, with its result.")
+      refute run(view, "why is it so?") =~ "Ask the agent"
 
       publish(view, entries: [%{id: 1, kind: :text, text: "Secret"}])
       refute render(view) =~ "Secret"
       render_click(view, "agent_ask", %{"prompt" => "hi"})
-      render_click(view, "panel", %{"side" => "agent"})
+      render_click(view, "box", %{"mode" => "ask"})
+      render_click(view, "agent_instead", %{"id" => "1"})
       refute_receive {:asked, _}, 50
+      refute has_element?(view, "#agent-form")
+      assert has_element?(view, "#print-form:not([hidden])")
     end
 
     # Today there are Observers only with OIDC, and then nobody has an agent.
@@ -206,9 +236,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "asking, and what comes back", %{conn: conn} do
     view = open(conn)
-    assert has_element?(view, "#agent-side[hidden]")
-    view |> element(".work-bar button", "Agent") |> render_click()
-    refute has_element?(view, "#agent-side[hidden]")
+    assert has_element?(view, "#agent-form[hidden]")
+    view |> element("#print-form .which button", "Ask") |> render_click()
+    assert_push_event(view, "box_switched", %{mode: :ask, move: true})
+    refute has_element?(view, "#agent-form[hidden]")
+    assert has_element?(view, "#print-form[hidden]")
 
     view |> form("#agent-form", prompt: "Why is it 3?") |> render_submit()
     assert_receive {:asked, {:ask, "Why is it 3?"}}
@@ -239,7 +271,6 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   test "a tab that is opened while the agent works shows it", %{conn: conn} do
     view = open(conn, %{@idle | status: :running, questions: [code("1")]})
     refute render(view) =~ "used here"
-    refute has_element?(view, "#agent-side[hidden]")
     assert view |> element(".work-bar .count") |> render() =~ "1"
     render_patch(view, "/next/changes")
     assert has_element?(view, "#agent-ask-q1")
@@ -379,6 +410,17 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     html = view |> element("#agent-ask-q1") |> render()
     assert html =~ "Counter class » reset"
     refute html =~ "side: class"
+    publish(view, status: :running, questions: [])
+
+    # The instance side is what one expects, so nothing says it.
+    publish(view,
+      status: :running,
+      questions: [asks("try_method", %{input | "side" => "instance"})]
+    )
+
+    html = view |> element("#agent-ask-q1") |> render()
+    assert html =~ "Counter » reset"
+    refute html =~ "side:"
   end
 
   test "an input that the tool doesn't read is no part of the heading", %{conn: conn} do
@@ -433,12 +475,43 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#step-2 summary") |> render() =~ "not allowed"
   end
 
+  test "the to-do list is one line, with all of it behind a click", %{conn: conn} do
+    view = open(conn)
+    refute has_element?(view, "#agent-todo")
+
+    todo = [
+      %{id: "1", text: "Read it", doing: "Reading it", state: :done},
+      %{id: "2", text: "Change it", doing: "Changing it", state: :now},
+      %{id: "3", text: "Test it", doing: nil, state: :open}
+    ]
+
+    line = fn -> view |> element("#agent-todo summary") |> render() end
+    publish(view, status: :running, todo: todo)
+    assert line.() =~ "Changing it"
+    assert line.() =~ "1 of 3"
+    assert has_element?(view, "#agent-todo summary .dot.running")
+    assert has_element?(view, "#agent-todo li", "Test it")
+
+    # The turn is over: nothing of it is being done now.
+    publish(view, todo: todo)
+    assert line.() =~ "Change it"
+    refute has_element?(view, "#agent-todo .dot.running")
+
+    publish(view, status: :running, todo: Enum.map(todo, &%{&1 | state: :done}))
+    assert line.() =~ "3 of 3"
+  end
+
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
-    view |> element(".work-bar button", "Agent") |> render_click()
-    assert view |> element(".box-row > .seg .on") |> render() =~ "Ask"
-    view |> element(".box-row > .seg button", "Auto") |> render_click()
+    assert view |> element(".may-do .on") |> render() =~ "Confirm"
+    view |> element(".may-do button", "Auto") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
+    # Where there is no room for both, the one that is on switches.
+    view |> element(".may-do-one", "Confirm") |> render_click()
+    assert_receive {:asked, {:set_mode, :auto}}
+    publish(view, mode: :auto, entries: [%{id: 1, kind: :note, text: "Hello"}])
+    view |> element(".may-do-one", "Auto") |> render_click()
+    assert_receive {:asked, {:set_mode, :ask}}
     view |> element("button", "New conversation") |> render_click()
     assert_receive {:asked, :clear}
   end
@@ -483,6 +556,9 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute_push_event(view, "agent_text", %{})
     render_hook(view, "agent_send", %{"id" => "x"})
     assert_receive {:asked, {:release, nil}}
+
+    Application.put_env(:bt_attach, :played_reply, {:error, :brings_in})
+    assert render_hook(view, "agent_send", %{"id" => "7"}) =~ "Ask for it in words instead."
   end
 
   test "a conversation that is gone does not take the page down", %{conn: conn} do
@@ -490,6 +566,221 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     stop_supervised!(Played)
     view |> form("#agent-form", prompt: "Again") |> render_submit()
     assert render(view) =~ "The agent doesn&#39;t answer."
+  end
+
+  describe "one stream and one box" do
+    @asked %{id: 1, kind: :question, text: "Why?"}
+
+    defp step(id, more \\ %{}) do
+      step = %{id: id, kind: :step, use: "u#{id}", tool: "evaluate", label: "evaluate"}
+      Map.merge(step, Map.merge(%{what: "1", state: :ok, result: "1"}, more))
+    end
+
+    defp where(html, texts), do: Enum.map(texts, &elem(:binary.match(html, &1), 0))
+
+    test "what is run and what is said stand in the order in which it happened", %{conn: conn} do
+      view = open(conn)
+      run(view, "first")
+      earlier = Map.put(@asked, :at, System.unique_integer([:positive, :monotonic]))
+      html = run(view, "second")
+      refute html =~ "Why?"
+      html = publish(view, entries: [earlier, %{id: 2, kind: :text, text: "Because."}])
+      at = where(html, ["first", "Why?", "second", "Because."])
+      assert at == Enum.sort(at)
+
+      # Only what was run is cleared, and only the conversation begins anew.
+      html = view |> element(".clear") |> render_click()
+      refute html =~ "second"
+      assert html =~ "Because."
+    end
+
+    test "the box stays in its mode, and the key switches it", %{conn: conn} do
+      view = open(conn)
+      assert has_element?(view, "#agent-form[hidden]")
+      render_hook(view, "box_switch", %{})
+      assert_push_event(view, "box_switched", %{mode: :ask, move: true})
+      publish(view, status: :running, entries: [@asked])
+      publish(view, status: :idle, entries: [@asked])
+      render_patch(view, "/next/changes")
+      assert has_element?(view, "#print-form[hidden]")
+      render_hook(view, "box_switch", %{})
+      assert has_element?(view, "#agent-form[hidden]")
+      render_hook(view, "box", %{"mode" => "ask"})
+      assert has_element?(view, "#print-form[hidden]")
+    end
+
+    test "a page that is loaded again has the box as it was", %{conn: conn} do
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _} = conn |> put_connect_params(%{"work_box" => "ask"}) |> live("/next")
+      assert has_element?(view, "#print-form[hidden]")
+      {:ok, view, _} = conn |> put_connect_params(%{"work_box" => "<b>"}) |> live("/next")
+      assert has_element?(view, "#agent-form[hidden]")
+    end
+
+    test "code runs while the agent works", %{conn: conn} do
+      view = open(conn)
+      publish(view, status: :running, entries: [@asked])
+      assert run(view, "1 + 1") =~ "entry-code"
+      assert count(view, ".entry") == 1
+      assert has_element?(view, "#agent-now")
+    end
+
+    test "steps are one line once the agent went on", %{conn: conn} do
+      view = open(conn)
+      steps = [step(2), step(3, %{state: :failed})]
+      publish(view, status: :running, entries: [@asked | steps])
+      refute has_element?(view, ".steps")
+
+      done = %{id: 4, kind: :text, text: "Done."}
+      publish(view, status: :running, entries: [@asked | steps] ++ [done])
+      line = view |> element(".steps > summary") |> render()
+      assert line =~ "2 steps"
+      assert line =~ "one gave an error"
+      assert has_element?(view, ".steps #step-2")
+    end
+
+    test "a long answer is folded once the next question is sent, and stays open if opened", %{
+      conn: conn
+    } do
+      view = open(conn)
+      long = Enum.map_join(1..40, "\n\n", &"Line #{&1}.")
+      answer = %{id: 5, kind: :text, text: long}
+      publish(view, entries: [@asked, answer])
+      refute has_element?(view, "#text-5.short")
+      refute has_element?(view, "#agent-5 button")
+
+      entries = [@asked, answer, %{@asked | id: 6}]
+      publish(view, entries: entries)
+      assert has_element?(view, "#text-5.short")
+      view |> element("#agent-5 button", "Show all") |> render_click()
+      publish(view, entries: entries ++ [%{answer | id: 7}, %{@asked | id: 8}])
+      refute has_element?(view, "#text-5.short")
+      assert has_element?(view, "#text-7.short")
+      view |> element("#agent-5 button", "Show less") |> render_click()
+      assert has_element?(view, "#text-5.short")
+    end
+
+    test "a loaded class that the agent names opens on the page", %{conn: conn} do
+      view = open(conn)
+      text = "`Counter`, `Nowhere`, `Counter spawn` and Counter."
+      publish(view, entries: [%{id: 5, kind: :text, text: text}])
+      assert count(view, "#agent-5 a") == 1
+      view |> element("#agent-5 a", "Counter") |> render_click()
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#agent-5")
+    end
+
+    test "code of the agent runs in the person's own session on a click", %{conn: conn} do
+      view = open(conn)
+      publish(view, entries: [step(2, %{code: "x := 6 * 7", what: "x := 6 * 7"}), step(3)])
+      assert has_element?(view, "#step-2", "In the agent’s own session")
+      refute has_element?(view, "#step-3", "Run it here")
+      render_hook(view, "box", %{"mode" => "ask"})
+      view |> element("#step-2 button", "Run it here") |> render_click()
+      settle(view)
+      assert has_element?(view, ".entry .entry-code", "x := 6 * 7")
+      assert has_element?(view, "#agent-form[hidden]")
+      # A step that is not code has nothing to run.
+      render_hook(view, "run_said", %{"id" => "3"})
+      render_hook(view, "run_said", %{"id" => "x"})
+      assert count(view, ".entry") == 1
+    end
+
+    test "a step that was refused or stopped doesn't say that it ran", %{conn: conn} do
+      view = open(conn)
+      publish(view, entries: [step(2, %{code: "1", state: :refused})])
+      assert has_element?(view, "#step-2", "This did not run")
+      publish(view, entries: [step(2, %{code: "1", state: :stopped})])
+      assert has_element?(view, "#step-2", "This was stopped")
+      refute has_element?(view, "#step-2", "own session")
+    end
+
+    test "every line of what goes along is quoted, so an @ in it brings in no file", context do
+      view = open(context.conn)
+      Stub.put_eval_result({:ok, "1", "a\r\n@notes.txt\n\n@other.txt", []})
+      run(view, "gamma")
+      view |> element(".entry [title='Ask about this']") |> render_click()
+      view |> form("#agent-form", prompt: "Why?") |> render_submit()
+      assert_receive {:asked, {:ask, sent}}
+      assert [quoted, "Why?"] = String.split(sent, "\n\n")
+      assert quoted =~ "> @notes.txt"
+      assert quoted |> String.split("\n") |> Enum.all?(&String.starts_with?(&1, "> "))
+    end
+
+    test "what was run goes along only when it is told to", %{conn: conn} do
+      view = open(conn)
+      run(view, "alpha")
+      run(view, "beta")
+      render_hook(view, "box", %{"mode" => "ask"})
+      view |> form("#agent-form", prompt: "Hello") |> render_submit()
+      assert_receive {:asked, {:ask, "Hello"}}
+
+      for nth <- 1..2 do
+        view |> element(".entry:nth-of-type(#{nth}) [title='Ask about this']") |> render_click()
+      end
+
+      assert count(view, ".about li") == 2
+      assert has_element?(view, ".about li:nth-child(2)", "beta")
+      view |> element(".about li:nth-child(2) [title='Leave it out']") |> render_click()
+      # An empty question is none, and keeps what goes along.
+      Application.put_env(:bt_attach, :played_reply, {:error, :empty})
+      view |> form("#agent-form", prompt: " ") |> render_submit()
+      assert_receive {:asked, {:ask, ""}}
+      Application.delete_env(:bt_attach, :played_reply)
+      assert count(view, ".about li") == 1
+
+      view |> form("#agent-form", prompt: "Why?\n> not a quote") |> render_submit()
+      assert_receive {:asked, {:ask, "> alpha\n> → " <> _ = sent}}
+      assert String.ends_with?(sent, "\n\nWhy?\n> not a quote")
+      refute sent =~ "beta"
+      assert count(view, ".about li") == 0
+
+      # While it waits, one sees the question and not what goes along.
+      publish(view, status: :running, waiting: [%{id: 7, text: sent, held: false}])
+      assert view |> element("#agent-next-7 .what") |> render() =~ ">Why?"
+      assert has_element?(view, "#agent-next-7", "+ code")
+
+      publish(view, entries: [%{id: 1, kind: :question, text: sent}])
+      assert view |> element(".question .quoted") |> render() =~ "alpha"
+      assert view |> element(".question .lines") |> render() =~ "&gt; not a quote"
+    end
+
+    test "a failed run that reads like a question offers the agent, and does nothing alone",
+         %{conn: conn} do
+      view = open(conn)
+      Stub.put_eval_result({:error, "Not found: why", nil, []})
+      run(view, "why is the sky blue?")
+      refute_receive {:asked, _}, 50
+      view |> element(".entry button", "Ask the agent instead") |> render_click()
+      assert_receive {:asked, {:ask, "why is the sky blue?"}}
+      assert has_element?(view, "#print-form[hidden]")
+
+      # While the agent works it waits, and is not sent again: not by the link, nor by a
+      # second click that was on its way.
+      waits = %{id: 9, text: "why is the sky blue?", held: false}
+      publish(view, status: :running, waiting: [waits])
+      refute has_element?(view, ".entry button", "Ask the agent instead")
+      [%{id: id}] = :sys.get_state(view.pid).socket.assigns.entries
+      now = %{@idle | status: :running, waiting: [waits]}
+      :sys.replace_state(Conversation, fn {test, _} -> {test, now} end)
+      render_click(view, "agent_instead", %{"id" => to_string(id)})
+      refute_receive {:asked, {:ask, _}}, 50
+
+      run(view, "Counter spawn")
+      refute has_element?(view, "button", "Ask the agent instead")
+    end
+
+    test "a question that reads like code offers to run it", %{conn: conn} do
+      view = open(conn)
+      publish(view, entries: [@asked])
+      refute has_element?(view, "button", "Run it instead")
+      publish(view, entries: [%{@asked | text: "a := 1 + 2"}, %{id: 2, kind: :text, text: "So."}])
+      assert count(view, ".entry") == 0
+      view |> element("button", "Run it instead") |> render_click()
+      settle(view)
+      assert has_element?(view, ".entry .entry-code", "a := 1 + 2")
+      refute has_element?(view, "button", "Run it instead")
+    end
   end
 
   describe "what a question shows" do

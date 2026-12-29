@@ -26,6 +26,7 @@ defmodule BtAttachWeb.NextLive do
   import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Facade
+  alias BtAttach.HelpText
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Agent
@@ -37,6 +38,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
@@ -363,9 +365,17 @@ defmodule BtAttachWeb.NextLive do
   # The code editor asks for completions, hovers and squiggles under these names.
   # The handler finds the class that `self` means in `:tabs`, by the editor's tab
   # id: here there is one editor, whose class the open edit names.
-  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"],
-    do:
-      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
+  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"] do
+    # A command such as `:help Counter` is not code, so nothing is wrong with it.
+    if event == "diagnostics" and command?(params),
+      do: {:reply, %{"diagnostics" => []}, socket},
+      else:
+        SystemBrowser.handle_event(
+          event,
+          params,
+          assign(socket, :tabs, edited_tab(socket.assigns))
+        )
+  end
 
   # ⌘-click in the editor: the class, or everything that has the selector.
   def handle_event("goto_definition", %{"token" => token} = params, socket)
@@ -422,9 +432,19 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
-  def handle_event("panel", %{"side" => side}, socket)
-      when side == "workspace" or (side == "agent" and socket.assigns.agent != nil),
-      do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
+  def handle_event("box", %{"mode" => mode}, socket) when mode in ["run", "ask"],
+    do: {:noreply, Panel.box(socket, String.to_existing_atom(mode), move: true)}
+
+  def handle_event("box_switch", _params, socket),
+    do: {:noreply, Panel.box(socket, Panel.other(socket), move: true)}
+
+  # Code of the conversation, in the person's own session. The text in the box stays.
+  def handle_event("run_said", %{"id" => id}, socket) do
+    case Agent.code_of(socket.assigns, id) do
+      nil -> {:noreply, socket}
+      code -> {:noreply, socket |> run(:print, code) |> Panel.box(:run)}
+    end
+  end
 
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
@@ -432,10 +452,16 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
 
+  def handle_event("work_unfold", %{"id" => id}, socket),
+    do: {:noreply, Work.unfold(socket, id)}
+
   def handle_event("work_again", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
-      nil -> {:noreply, socket}
-      entry -> {:noreply, push_event(socket, "work_set", %{text: Work.text(entry)})}
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {:noreply, socket |> Panel.box(:run) |> push_event("work_set", %{text: Work.text(entry)})}
     end
   end
 
@@ -445,8 +471,7 @@ defmodule BtAttachWeb.NextLive do
       do:
         {:noreply,
          socket
-         |> assign(:panel, :workspace)
-         |> Work.open(true)
+         |> Panel.box(:run)
          |> push_event("work_add", %{text: code})},
       else: {:noreply, socket}
   end
@@ -599,16 +624,27 @@ defmodule BtAttachWeb.NextLive do
   defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
     do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
 
-  # A workspace that cannot tell runs the text as one piece.
+  # A workspace that cannot tell runs the text as one piece. A command is no code.
   defp statements(pid, code, ctx) do
-    case Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
+    case HelpText.command(code) == nil and
+           Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
       {:ok, [_ | _] = statements} -> statements
       _ -> [code]
     end
   end
 
   defp evaluate(pid, kind, code, ctx) do
-    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+    case kind == :print and HelpText.command(code) do
+      {:run, expression} -> evaluate(pid, kind, code, expression, ctx)
+      {:say, text} -> {code, {:ok, nil}, text, []}
+      {:unknown, text} -> {code, {:error, text}, nil, []}
+      _code -> evaluate(pid, kind, code, code, ctx)
+    end
+  end
+
+  # What runs is `source`; it is listed as `code`.
+  defp evaluate(pid, kind, code, source, ctx) do
+    case Facade.dispatch(:eval, %{session_pid: pid, code: source}, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
@@ -650,6 +686,7 @@ defmodule BtAttachWeb.NextLive do
     outcome = %{
       code: code,
       object: object,
+      form: with({:ok, term} <- answer, do: Work.form(code, term)),
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
@@ -795,6 +832,12 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
+  # Only the Workspace panel takes commands, and its box is no tab.
+  defp command?(%{"code" => code} = params) when is_binary(code),
+    do: params["tab_id"] == nil and HelpText.command(code) != nil
+
+  defp command?(_params), do: false
+
   defp edited_tab(%{editing: %{key: {class, side, _}}}),
     do: [%{id: "next", kind: :method, class: class, side: side}]
 
@@ -926,9 +969,9 @@ defmodule BtAttachWeb.NextLive do
   defp shown_row(assigns),
     do: with(class when class != nil <- shown_class(assigns), do: Paths.class(class))
 
-  attr :sites, :list, required: true, doc: "methods, those of one class next to each other"
+  attr :sites, :list, required: true, doc: "methods and fields, those of one class together"
 
-  # Methods as links, a row for each class.
+  # Methods as links, a row for each class. A field leads to its class.
   defp by_class(assigns) do
     ~H"""
     <div :for={[%{class: class} | _] = sites <- Enum.chunk_by(@sites, & &1.class)} class="sec">
@@ -936,9 +979,16 @@ defmodule BtAttachWeb.NextLive do
       <div class="flow">
         <.link
           :for={site <- sites}
+          :if={site.selector}
           patch={Paths.method(site.class, site.side, site.selector)}
           class="sel mono"
         >{if site.side == "class", do: "class "}{site.selector}</.link>
+        <.link
+          :for={site <- sites}
+          :if={site.selector == nil}
+          patch={Paths.class(class)}
+          class="sel mono"
+        >{site.field} <span class="mute">field</span></.link>
       </div>
     </div>
     """

@@ -51,12 +51,35 @@
     {
       "name": "new entry escapes the description",
       "package": "esc",
-      "description": "say \"hi\"\\ now\ttab\nline\u0001",
+      "description": "say \"hi\"\\ now\ttab\nline\u0001\u007f",
       "existing": null,
       "version": "1.0.0",
       "git": "https://github.com/jamesc/beamtalk-esc.git",
       "tag": "v1.0.0",
       "expected": "name = \"esc\"\ndescription = \"say \\\"hi\\\"\\\\ now\\ttab\\nline\\u0001\\u007F\"\n\n[[versions]]\nversion = \"1.0.0\"\ngit = \"https://github.com/jamesc/beamtalk-esc.git\"\ntag = \"v1.0.0\"\n"
+    },
+    {
+      "name": "append with repository and documentation",
+      "existing": "name = \"http\"\n\n[[versions]]\nversion = \"0.4.0\"\ngit = \"https://github.com/jamesc/beamtalk-http.git\"\ntag = \"v0.4.0\"\n",
+      "version": "0.5.0",
+      "git": "https://github.com/jamesc/beamtalk-http.git",
+      "tag": "v0.5.0",
+      "min_beamtalk": "0.12.0",
+      "repository": "https://github.com/jamesc/beamtalk-http",
+      "documentation": "https://example.test/http",
+      "expected": "name = \"http\"\n\n[[versions]]\nversion = \"0.4.0\"\ngit = \"https://github.com/jamesc/beamtalk-http.git\"\ntag = \"v0.4.0\"\n\n[[versions]]\nversion = \"0.5.0\"\ngit = \"https://github.com/jamesc/beamtalk-http.git\"\ntag = \"v0.5.0\"\nmin-beamtalk = \"0.12.0\"\nrepository = \"https://github.com/jamesc/beamtalk-http\"\ndocumentation = \"https://example.test/http\"\n"
+    },
+    {
+      "name": "new entry with repository and documentation",
+      "package": "http",
+      "existing": null,
+      "version": "0.5.0",
+      "git": "https://github.com/jamesc/beamtalk-http.git",
+      "tag": "v0.5.0",
+      "min_beamtalk": "0.12.0",
+      "repository": "https://github.com/jamesc/beamtalk-http",
+      "documentation": "https://example.test/http",
+      "expected": "name = \"http\"\n\n[[versions]]\nversion = \"0.5.0\"\ngit = \"https://github.com/jamesc/beamtalk-http.git\"\ntag = \"v0.5.0\"\nmin-beamtalk = \"0.12.0\"\nrepository = \"https://github.com/jamesc/beamtalk-http\"\ndocumentation = \"https://example.test/http\"\n"
     }
   ]
 }

@@ -757,6 +757,59 @@ Object subclass: Actor
   sealed watch: actor :: Actor then: selector :: Symbol -> Reference =>
     (Erlang beamtalk_actor_waits) watch: self actor: actor selector: selector
 
+  // === When the answer comes later ===
+
+  /// Ask another actor, and get the answer as a message:
+  /// `(self ask: agent then: #answered:) run: prompt`. The message follows as an
+  /// ordinary send, and is checked as one to `actor`. It answers a `PendingCall`, to
+  /// `cancel` it.
+  ///
+  /// This actor goes on at once and serves others. When the answer is here, its
+  /// method `answered:` gets it as a `Result`. A failure comes the same way, as
+  /// `Result error:` with the exception that an ordinary send would raise, also when
+  /// `actor` had ended before. The method runs as for a cast: it waits its turn, its
+  /// answer is dropped and an error in it crashes this actor. After a hot reload the
+  /// newest method runs.
+  ///
+  /// There is no limit: if `actor` lives on and never answers, nothing comes. Set one
+  /// with `self after:`, and `cancel` there.
+  ///
+  /// `actor` and the arguments are evaluated now. Pass data, not blocks: a block is
+  /// code of this class, and can't be called after two reloads of it.
+  ///
+  /// Only for the literal `self`, in an instance method of an actor. The two sends are
+  /// compiled as one, so `self ask: agent then: #answered:` alone is a compile error,
+  /// and sent to another actor this method raises. An actor can't ask itself.
+  ///
+  /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
+  /// ```beamtalk
+  /// self.call := (self ask: self.agent then: #answered:) run: prompt
+  /// self.limit := (self after: 600000) tooSlow
+  ///
+  /// answered: answer :: Result(String, Exception) =>
+  ///   self.limit cancel       // or it would cancel the next question
+  ///   answer ifOk: [:text | self show: text] ifError: [:e | self show: e message]
+  ///
+  /// tooSlow =>
+  ///   self.call cancel        // => true if the answer had not come yet
+  /// ```
+  sealed ask: actor :: Actor then: _selector :: Symbol -> Actor =>
+    (Erlang beamtalk_pending_call) askOnlyForSelf: actor
+
+  /// As `ask:then:`, with more arguments for the method that gets the answer. They
+  /// come after the answer, and never leave this actor.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (self ask: agent then: #answered:for: withArguments: #(ticket)) run: prompt
+  ///
+  /// answered: answer :: Result(String, Exception) for: ticket :: Integer =>
+  ///   self.answers := self.answers at: ticket put: answer
+  /// ```
+  sealed ask: actor :: Actor then: _selector :: Symbol withArguments: _arguments :: List -> Actor =>
+    (Erlang beamtalk_pending_call) askOnlyForSelf: actor
+
   // === Lifecycle hooks ===
 
   /// Optional lifecycle hook called automatically after spawn.

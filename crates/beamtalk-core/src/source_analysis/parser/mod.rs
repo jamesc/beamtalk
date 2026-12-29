@@ -1323,10 +1323,10 @@ pub(super) struct Parser {
     pub(super) current: usize,
     /// Accumulated diagnostics.
     pub(super) diagnostics: Vec<Diagnostic>,
-    /// The index of the token after the last consumed one that waits for an
-    /// operand (`:=`, `^`, a keyword, a binary selector, `(` or `;`).
-    /// [`Self::advance`] records it, because it takes the token's kind.
-    pub(super) operand_at: Option<usize>,
+    /// The last consumed token that waits for something after it (`:=`, `^`, a
+    /// keyword, an operator, `(`, `;` or `=>`), with the index of the token
+    /// after it. [`Self::advance`] records it, because it takes the token's kind.
+    pub(super) waiting: Option<(usize, TokenKind)>,
     /// How many blocks and `match:` groups are open around the current token.
     /// A `]` ends the innermost one, so an expression that is missing before it
     /// must not take it for itself (BT-7098).
@@ -1523,7 +1523,7 @@ impl Parser {
             tokens,
             current: 0,
             diagnostics: Vec::new(),
-            operand_at: None,
+            waiting: None,
             open_bracket_groups: 0,
             map_key_at: None,
             pattern_position: patterns::PatternPosition::Arm,
@@ -1613,10 +1613,13 @@ impl Parser {
                     | TokenKind::Caret
                     | TokenKind::Keyword(_)
                     | TokenKind::BinarySelector(_)
+                    | TokenKind::Arrow
+                    | TokenKind::GtGt
+                    | TokenKind::FatArrow
                     | TokenKind::LeftParen
                     | TokenKind::Semicolon
             ) {
-                self.operand_at = Some(self.current);
+                self.waiting = Some((self.current, kind.clone()));
             }
             Token::new(kind, self.tokens[idx].span())
         }
@@ -2519,6 +2522,22 @@ impl Parser {
             );
         }
         self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports that the code (or the method) ends where the last token still
+    /// waits for `what`, and names that token: nobody typed the end (BT-7357).
+    /// The error is at the token. Returns the message and its span.
+    pub(super) fn report_missing_at_end(&mut self, what: &str) -> (EcoString, Span) {
+        let message: EcoString = match &self.waiting {
+            Some((at, kind)) if *at == self.current => {
+                format!("`{kind}` needs {what} after it").into()
+            }
+            _ => format!("Unexpected end: {what} is missing after this").into(),
+        };
+        let span = self.tokens[self.current.saturating_sub(1)].span();
+        self.diagnostics
+            .push(Diagnostic::error(message.clone(), span));
+        (message, span)
     }
 
     /// Reports `token`, just consumed, as unexpected where `expected` was

@@ -26,6 +26,10 @@ sealed typed Value subclass: Package native: beamtalk_package
   field: classes :: List(Symbol) = #()
   field: dependencies :: List(String) = #()
   field: source :: String = ""
+  field: description :: String | Nil = nil
+  field: licenses :: List(String) = #()
+  field: repository :: String | Nil = nil
+  field: documentation :: String | Nil = nil
 
   // ===== Class Methods — Discovery =====
 
@@ -54,7 +58,8 @@ sealed typed Value subclass: Package native: beamtalk_package
 
   /// Return a List of class names (Symbols) belonging to the given package.
   ///
-  /// Returns an empty List if the package is not found.
+  /// Raises `package_not_found`, as `Package named:` does, if the package is not
+  /// loaded. `Package all` answers the names of those that are.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -65,7 +70,8 @@ sealed typed Value subclass: Package native: beamtalk_package
 
   /// Return a List of dependency package names (Strings) for the given package.
   ///
-  /// Returns an empty List if the package is not found.
+  /// Raises `package_not_found`, as `Package named:` does, if the package is not
+  /// loaded. `Package all` answers the names of those that are.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -123,8 +129,61 @@ sealed typed Value subclass: Package native: beamtalk_package
   /// ```
   dependencies -> List(String) => self.dependencies
 
-  /// The package source description.
+  /// The description of the package's OTP application. It has nothing to do
+  /// with where the source is: that is `repository`.
+  ///
+  /// For a package that `beamtalk build` built it is the text of
+  /// `description`, or "A beamtalk package" if there is none. Use
+  /// `description` for what the `beamtalk.toml` says.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") source
+  /// // => _
+  /// ```
   source -> String => self.source
+
+  /// What the package is, as its `beamtalk.toml` says, or `nil` if it doesn't.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") description
+  /// // => "The standard library of Beamtalk"
+  /// ```
+  description -> String | Nil => self.description
+
+  /// The SPDX identifiers of the package's licences, as its `beamtalk.toml`
+  /// has them in `licenses`. An empty List if it names none.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") licenses
+  /// // => #("Apache-2.0")
+  /// ```
+  licenses -> List(String) => self.licenses
+
+  /// The `https` address of the package's source, as its `beamtalk.toml` has
+  /// it in `repository`, or `nil`.
+  ///
+  /// It is only information for people, which the author wrote down. Where a
+  /// dependency is really fetched from stands in `beamtalk.lock`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") repository
+  /// // => "https://github.com/jamesc/beamtalk"
+  /// ```
+  repository -> String | Nil => self.repository
+
+  /// The `https` address of the package's documentation, as its
+  /// `beamtalk.toml` has it in `documentation`, or `nil`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") documentation
+  /// // => "https://www.beamtalk.dev/apidocs/"
+  /// ```
+  documentation -> String | Nil => self.documentation
 
   /// The `[application] supervisor` class this package declares, or `nil`.
   ///

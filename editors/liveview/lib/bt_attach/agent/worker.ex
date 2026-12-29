@@ -356,7 +356,7 @@ defmodule BtAttach.Agent.Worker do
             {:error, "The agent was stopped before it did anything: #{problem}."}
 
           true ->
-            relay(look(%{state | checked: true}))
+            relay(look(%{state | checked: true, look_after: nil}))
         end
 
       {:said, %{"type" => type}}

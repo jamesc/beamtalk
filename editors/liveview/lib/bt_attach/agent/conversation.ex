@@ -20,21 +20,25 @@ defmodule BtAttach.Agent.Conversation do
     * `:answered`: the last model that answered with this choice, as Claude Code reports it,
       or nil;
     * `:used`: the person's own MCP servers that the agent has used in this conversation.
-      From the first on, it asks in `:auto` as in `:ask`, as others' texts can mislead it;
+      From the first on, it asks in `:auto`, too, as others' texts can mislead it. Only
+      what reads still runs without a question, such a server's reading tools included;
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
     * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
       held}`. Each is sent when the turn before it has ended well. One that is `held`
       waits for the person: the turn was stopped or failed after it was written;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
+    * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
+      once the turn is over and all is done;
+    * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
-      `:result`).
+      `:result`, and `:code` if it evaluates some). `:at` orders them among other things
+      of this node: `System.unique_integer([:positive, :monotonic])`.
   """
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Worker}
+  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Servers, Todo, Worker}
 
   require Logger
 
@@ -52,6 +56,7 @@ defmodule BtAttach.Agent.Conversation do
             mode: :ask,
             questions: [],
             waiting: [],
+            todo: %Todo{},
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
             # The person's own MCP servers that Claude Code has, what it says of each, and
@@ -96,7 +101,7 @@ defmodule BtAttach.Agent.Conversation do
   def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
 
   @doc "Send a held message after all: now, or when the turn that runs has ended."
-  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone}
+  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone | :brings_in}
   def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id})
 
   @doc """
@@ -145,6 +150,7 @@ defmodule BtAttach.Agent.Conversation do
           servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
           waiting: [%{id: pos_integer(), text: String.t(), held: boolean()}],
+          todo: [Todo.task()],
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -205,12 +211,19 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   def handle_call({:release, id}, _from, state) do
-    if Enum.any?(state.waiting, &(&1.id == id)) do
-      waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
-      state = %{state | waiting: waiting}
-      {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
-    else
-      {:reply, {:error, :gone}, state}
+    message = Enum.find(state.waiting, &(&1.id == id))
+
+    cond do
+      message == nil ->
+        {:reply, {:error, :gone}, state}
+
+      Servers.brings_in?(configured(state), message.text) ->
+        {:reply, {:error, :brings_in}, state}
+
+      true ->
+        waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
+        state = %{state | waiting: waiting}
+        {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
     end
   end
 
@@ -339,6 +352,7 @@ defmodule BtAttach.Agent.Conversation do
     state = if id = message["session_id"], do: %{state | session: id}, else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
     state = if states = Claude.states(message), do: connected(state, states), else: state
+    state = %{state | todo: Todo.take(state.todo, message)}
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -347,7 +361,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, %{state | session: nil}}
+    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
@@ -612,9 +626,9 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its
-  # question is gone, too.
+  # question is gone, too, and a to-do list that is done.
   defp finish_steps(state) do
-    %{state | questions: []}
+    %{state | questions: [], todo: Todo.settle(state.todo)}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
@@ -639,7 +653,12 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp add(state, entry) do
-    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    # As the runs of the person are numbered, to put both in one order (`Next.Stream`).
+    at = System.unique_integer([:positive, :monotonic])
+
+    entries =
+      Enum.take([Map.merge(entry, %{id: state.next, at: at}) | state.entries], @max_entries)
+
     %{state | entries: entries, next: state.next + 1}
   end
 
@@ -654,6 +673,7 @@ defmodule BtAttach.Agent.Conversation do
       servers: servers(state),
       questions: state.questions,
       waiting: state.waiting,
+      todo: state.todo.tasks,
       entries: Enum.reverse(state.entries)
     }
   end

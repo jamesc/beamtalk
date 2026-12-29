@@ -1854,6 +1854,15 @@ impl LanguageService for SimpleLanguageService {
                 end,
             ),
         );
+        actions.extend(
+            crate::queries::pending_call_fix_provider::compute_pending_call_actions(
+                &file_data.module,
+                source,
+                self.project_index.hierarchy(),
+                start,
+                end,
+            ),
+        );
 
         // Collect the unannotated methods overlapping the requested range
         // *before* running inference: editors request code actions on every

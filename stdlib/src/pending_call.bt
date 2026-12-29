@@ -1,13 +1,50 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// PendingCall — a send whose answer arrives as a message (ADR 0168).
+/// PendingCall — a question to an actor that is still open: what
+/// `(self ask: agent then: #answered:) run: prompt` answers (ADR 0172).
 ///
-/// An ordinary send keeps the sending actor inside its method until the answer
-/// comes. For an answer that takes minutes, that stops the actor from serving
-/// anybody else, and it is killed if its class is reloaded twice meanwhile. A
-/// `PendingCall` sends the same request and returns at once. The answer comes to
-/// `handleInfo:`, so the sender must be a `Server`; a plain `Actor` ignores it.
+/// `cancel` stops waiting for the answer, and `timeoutError` tells why there may be
+/// none. The answer itself comes to the method that the question names, so there is
+/// nothing to read here. See `Actor >> ask:then:`.
+///
+/// ```beamtalk
+/// typed Actor subclass: Reviewer
+///   state: agent :: Agent
+///   state: call :: PendingCall | Nil = nil
+///   state: limit :: Timer | Nil = nil
+///   state: outcome :: String = "none"
+///
+///   review: prompt :: String -> Nil =>
+///     self stopWaiting
+///     self.call := (self ask: self.agent then: #answered:) run: prompt
+///     self.limit := (self after: 600000) tooSlow
+///     nil
+///
+///   answered: answer :: Result(String, Exception) -> Nil =>
+///     self stopWaiting
+///     answer
+///       ifOk: [:text | self.outcome := "done: {text}"]
+///       ifError: [:e | self.outcome := "failed: {e message}"]
+///     nil
+///
+///   tooSlow -> Nil =>
+///     self.call
+///       ifNotNil: [:open | self.outcome := "gave up: {open timeoutError hint}"]
+///     self stopWaiting
+///
+///   stopWaiting -> Nil =>
+///     self.call ifNotNil: [:open | open cancel]
+///     self.limit ifNotNil: [:timer | timer cancel]
+///     nil
+/// ```
+///
+/// ## Reading the answer in `handleInfo:` (deprecated)
+///
+/// `PendingCall send:to:` and `answerIn:` (ADR 0168) are deprecated: use
+/// `self ask:then:`. They still work. `send:to:` sends the same request, but its
+/// answer comes to `handleInfo:`, so the sender must be a `Server`; a plain `Actor`
+/// ignores it. An editor offers to rewrite such a call.
 ///
 /// ```beamtalk
 /// typed Server subclass: Reviewer
@@ -40,11 +77,13 @@
 ///     nil
 /// ```
 ///
+/// For both:
+///
 /// - **No timeout of its own.** The call waits until it is answered or cancelled, or
-///   the receiver dies. Use a `Timer`, as above. A receiver that a failed migration
+///   the receiver dies. Set one, as above. A receiver that a failed migration
 ///   has suspended never answers; the `hint` of `timeoutError` then says why.
 /// - **Failures arrive as answers**, also when the receiver was already dead.
-///   `send:to:` raises only for a mistake in the call itself.
+///   Asking raises only for a mistake in the call itself.
 /// - **Pass data, not blocks.** A block is code of the sender's class. After two
 ///   reloads of that class it can no longer be called.
 /// - **Only the process that made a call can use it.** `answerIn:` and `cancel`
@@ -64,6 +103,9 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
 
   // ===== Class Methods =====
 
+  /// Deprecated: use `(self ask: actor then: #answered:) increment`, whose answer
+  /// comes to a method.
+  ///
   /// Send the unary message `sel` to `actor` and return at once.
   ///
   /// Same as `send:to:withArguments:` with an empty list.
@@ -77,6 +119,9 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   /// ```
   class send: sel :: Symbol to: actor :: Actor -> PendingCall => self delegate
 
+  /// Deprecated: use `(self ask: actor then: #answered:) run: prompt`, whose answer
+  /// comes to a method.
+  ///
   /// Send `sel` with the arguments `args` to `actor` and return at once.
   ///
   /// `actor` is any actor: a compiled or `native:` one, one with a name, or one on
@@ -98,7 +143,10 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
 
   // ===== Instance Methods =====
 
-  /// The answer in the message `msg`, or `nil` if `msg` is about something else.
+  /// Deprecated: ask with `self ask:then:`, and the answer comes to a method.
+  ///
+  /// The answer in the message `msg`, or `nil` if `msg` is about something else. Always
+  /// `nil` for a call made with `ask:then:`.
   ///
   /// `Result ok:` holds the value. `Result error:` holds the exception an ordinary
   /// send would have raised: the receiver's own error, `does_not_understand`,
@@ -111,11 +159,15 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   /// ```
   answerIn: msg :: Object -> Result(Dynamic, Exception) | Nil => self delegate
 
-  /// Stop waiting for the answer. `true` if the call was still waiting, `false` if
-  /// its answer had already arrived or it was cancelled before.
+  /// Stop waiting for the answer. The receiver is not told and may still do the work.
   ///
-  /// After this no message of the call reaches `handleInfo:`. The receiver is not
-  /// told and may still do the work.
+  /// For a call made with `ask:then:`: `true` if this keeps the answer from its method,
+  /// also when it was in the mailbox already. `false` if the method has run or the call
+  /// was cancelled before.
+  ///
+  /// For one made with `send:to:`: `true` if the call was still waiting, `false` if its
+  /// answer had already arrived or it was cancelled before. After this no message of
+  /// the call reaches `handleInfo:`.
   ///
   /// ## Examples
   /// ```beamtalk

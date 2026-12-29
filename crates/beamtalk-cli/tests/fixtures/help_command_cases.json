@@ -1,0 +1,16 @@
+{
+  "comment": "What `:help` asks for (BT-7357). Read by the REPL's parser (crates/beamtalk-cli/src/repl_meta_commands.rs) and by the IDE's Workspace panel (editors/liveview/test/bt_attach/help_text_test.exs).",
+  "cases": [
+    { "args": "Counter", "expression": "Beamtalk help: Counter" },
+    { "args": "Counter increment", "expression": "Beamtalk help: Counter selector: #increment" },
+    { "args": "Counter #increment", "expression": "Beamtalk help: Counter selector: #increment" },
+    { "args": "Counter  class", "expression": "Beamtalk help: Counter class" },
+    { "args": "Counter class spawn", "expression": "Beamtalk help: Counter class selector: #spawn" },
+    { "args": "Counter class at:put:", "expression": "Beamtalk help: Counter class selector: #at:put:" },
+    { "args": "Integer + more", "expression": "Beamtalk help: Integer selector: #+" },
+    { "args": "Erlang", "expression": "Beamtalk help: Erlang" },
+    { "args": "Erlang lists", "module": "lists" },
+    { "args": "Erlang lists reverse", "module": "lists", "function": "reverse" },
+    { "args": "Erlang lists #reverse", "module": "lists", "function": "reverse" }
+  ]
+}

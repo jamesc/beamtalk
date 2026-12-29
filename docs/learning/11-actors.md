@@ -209,9 +209,9 @@ c getValue           // => ERROR: actor_dead
   [OTP Supervisors](17-otp-supervisors.md)).
 - **To carry on without it**, catch `ConcurrencyError` around the send, not `Error`
   (see [Error Handling](12-error-handling.md#when-the-other-actor-may-be-gone)).
-- **To be told when it stops**, use `c monitor`, or `Counter spawnMonitored`.
-  The `DOWN` message reaches the `handleInfo:` of the actor or server that
-  created the monitor.
+- **To be told when it stops**, write `self watch: c then: #ended:reason:` in an
+  actor (see below). A `Server` can also use `c monitor` or
+  `Counter spawnMonitored`: the `DOWN` message reaches its `handleInfo:`.
 
 ## Deadlock prevention
 
@@ -435,6 +435,49 @@ TestCase subclass: Ch11Watch
 `#gone` (it had ended before) or `#disconnected` (its node can't be reached).
 After a crash `reason error` is the exception. See
 [When Another Actor Ends](../beamtalk-language-features.md#when-another-actor-ends).
+
+## When the answer comes later
+
+`agent run: prompt` waits for the answer, and meanwhile the actor serves nobody
+else. For an answer that takes long, ask for it. The actor goes on, and the method
+you name gets the answer as a `Result`.
+
+```beamtalk
+Actor subclass: Baker
+  bake: what =>
+    what =:= "bread" ifFalse: [self error: "can't bake {what}"]
+    "fresh {what}"
+
+Actor subclass: Waiter
+  state: notes = #()
+
+  order: what from: baker => (self ask: baker then: #served:) bake: what
+
+  served: answer =>
+    answer
+      ifOk: [:dish | self.notes := self.notes add: dish]
+      ifError: [:e | self.notes := self.notes add: e message]
+
+  notes => self.notes
+
+TestCase subclass: Ch11Ask
+
+  testGetsTheAnswer =>
+    waiter := Waiter spawn
+    waiter order: "bread" from: Baker spawn
+    self waitUntil: [waiter notes isNotEmpty]
+    self assert: waiter notes equals: #("fresh bread")
+
+  testGetsTheError =>
+    waiter := Waiter spawn
+    waiter order: "stones" from: Baker spawn
+    self waitUntil: [waiter notes isNotEmpty]
+    self assert: waiter notes equals: #("can't bake stones")
+```
+
+There is no time limit unless you set one: keep what `ask:then:` answers, send
+yourself a message with `self after:`, and `cancel` there. See
+[When the Answer Comes Later](../beamtalk-language-features.md#when-the-answer-comes-later).
 
 ## Actor vs Server
 

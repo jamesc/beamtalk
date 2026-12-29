@@ -26,6 +26,7 @@
   --good: #1d7044; --bad: #b0263c; --add: #e3f4e9; --del: #fce8ea;
   --kw: #1f5f8b; --str: #2a6b45; --type: #8a4b00; --self: #a02c48;
   --shade: rgba(20, 23, 28, .34);
+  --ask: #2f5fa8; --askbg: #eaf1fb;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: light dark;
 }
@@ -36,6 +37,7 @@
     --amberink: #ffbe4d; --good: #74d39c; --bad: #ff95a3; --add: #18352a; --del: #43222a;
     --kw: #8cc4ec; --str: #8fd3a8; --type: #ffbe4d; --self: #ff9db0;
     --shade: rgba(0, 0, 0, .6);
+    --ask: #8db8f2; --askbg: #1d2a3d;
   }
 }
 
@@ -148,6 +150,14 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .entry .ran .note { padding: 0; }
 .given { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
 .entry .link { display: inline; min-height: 0; }
+.entry .folding .given { max-height: none; }
+/* Every line of a String begins where its first one does, after the arrow. */
+.entry .given.lined { padding-left: calc(8px + 2ch); text-indent: -2ch; }
+.entry .folding .doc { padding: 0 8px; }
+.work .doc pre.doc-code { background: var(--bg); }
+.folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.said .folding.short { max-height: 200px; }
+.entry .more { padding: 2px 8px; }
 /* Most runs are over before this would show. */
 .entry .now { animation: later .4s step-end; }
 @keyframes later { from { visibility: hidden; } }
@@ -165,27 +175,40 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .run-box .cm-scroller { max-height: 45vh; overflow-y: auto; }
 .work-do { flex: none; padding: 4px; }
 .round {
-  width: 25px; height: 25px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 25px; height: 25px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
   background: var(--amber); color: var(--onamber);
 }
 .round:hover { filter: brightness(.95); }
 .round.stop { background: var(--ink); color: var(--bg); }
-.work-form .cm-wrap:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
+.run-box:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 
-/* The agent, on the other side of the panel */
-.work-bar .seg button { min-height: 22px; display: inline-flex; align-items: center; gap: 6px; }
-.work.folded .seg { flex-direction: column; }
-.work.folded .seg button { writing-mode: vertical-rl; padding: 9px 0; }
-.work.folded .seg .count { writing-mode: horizontal-tb; }
+/* The conversation with the agent, among what was run */
+.fold > .count, .fold > .dot { flex: none; }
+.work.folded .count { writing-mode: horizontal-tb; }
+.work-bar .link.end + .clear { margin-left: 0; }
+.clear { margin-left: auto; }
 .talk { gap: 8px; }
 .talk > :is(.mute, .note) { padding: 0 4px; }
+.talk .entry .given, .talk .entry .note { line-height: 20px; }
+/* What the agent says and does hangs on a line of its colour. */
+.said:not(.question, .note), .ask.may { margin-left: 5px; }
+.said:not(.question, .note, .steps .said) { padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--ask) 35%, transparent); }
+.said.steps .said { margin-left: 15px; }
+.quoted { margin-bottom: 4px; padding-left: 7px; border-left: 2px solid var(--ask); color: var(--mute); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 126px; overflow-y: auto; }
+.named-class { color: var(--amberink); }
+.named-class:hover { text-decoration: underline; text-underline-offset: 3px; }
+.its-code { padding: 2px 4px 4px 19px; }
+.instead { align-self: flex-start; margin: 0 8px; color: var(--ask); }
+.instead.right { align-self: flex-end; margin: -6px 4px 0; color: var(--amberink); }
 .said { min-width: 0; overflow-wrap: anywhere; }
-.said:is(.text, .note, .error) { padding: 0 4px; }
-.said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--pick); }
+.said:is(.text, .note, .error) { padding-right: 4px; }
+.said.note { padding-left: 4px; }
+.said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--askbg); }
 .said.note { color: var(--mute); }
 .said .doc { padding-top: 0; max-width: none; }
 /* Steps follow each other closely, one line each. */
-.said.step + .said.step { margin-top: -8px; }
+.said:is(.step, .steps, .text) + .said:is(.step, .steps, .text) { margin-top: -8px; padding-top: 4px; }
+.said.steps .said + .said { margin-top: 0; padding-top: 0; }
 .said summary { cursor: pointer; list-style: none; border-radius: 6px; }
 .said summary::-webkit-details-marker { display: none; }
 .said summary:hover { background: var(--pick); }
@@ -208,12 +231,28 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .may .btn { min-height: 26px; white-space: normal; }
 .may .field { min-height: 26px; }
 .may .line .link { margin-left: auto; }
-.box { border: 1px solid var(--edge); border-radius: 10px; }
-.box:focus-within { border-color: var(--amberink); }
-.box textarea { display: block; width: 100%; max-height: 40vh; padding: 7px 10px 2px; border: 0; outline: none; background: none; resize: none; overflow-y: auto; }
+/* The one box. Its mode shows in the font, the colour and the switch. */
+.one { flex: none; padding: 0 10px 10px; container-type: inline-size; }
+.work-form[hidden] { display: none; }
+.one .work-form { padding: 0; border: 1px solid var(--edge); border-radius: 10px; background: var(--lift); }
+.one .run-box .cm-wrap { border: 0; background: none; }
+.one .run-box:focus-within { border-color: var(--amberink); }
+.one .ask-box { background: var(--askbg); border-color: color-mix(in srgb, var(--ask) 55%, transparent); }
+.one .ask-box:focus-within { border-color: var(--ask); }
+.ask-box textarea { display: block; width: 100%; max-height: 112px; padding: 7px 10px 2px; border: 0; outline: none; background: none; resize: none; overflow-y: auto; }
+.which { margin-right: auto; }
+.box-row .which .on { background: var(--amber); color: var(--onamber); }
+.ask-box .box-row .which .on { background: var(--ask); color: var(--bg); }
+.ask-box .round:not(.stop) { background: var(--ask); color: var(--bg); }
+.may-do-one { display: none; min-height: 22px; padding: 0 8px; border-radius: 5px; background: var(--pick); font-size: 12.5px; font-weight: 600; }
+/* No room for both and a model's full name. */
+@container (max-width: 440px) {
+  .may-do.may-do { display: none; }
+  .may-do-one { display: inline-flex; align-items: center; }
+}
 .box-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 4px 4px; }
 .box-row .seg { border: 0; padding: 0; }
-.choice { position: relative; margin-left: auto; min-width: 0; }
+.choice { position: relative; min-width: 0; }
 .choice summary { display: block; padding: 2px 8px; border-radius: 5px; cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .choice summary::-webkit-details-marker { display: none; }
 .choice:is([open], :hover) summary { background: var(--pick); color: var(--ink); }
@@ -224,12 +263,22 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .choice .seg { flex-wrap: wrap; }
 .choice p { margin: 0; overflow-wrap: anywhere; }
 .box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
-.box:has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
+.ask-box:has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 .round:disabled { opacity: .5; }
 /* While the agent works, the button to send comes with the first letter. */
-.box:has(textarea:placeholder-shown) .round.later { display: none; }
+.ask-box:has(textarea:placeholder-shown) .round.later { display: none; }
 /* ... and the one to stop stays where it is. */
 .box-row .stop { order: 1; }
+.box-row .work-do { padding: 0; }
+/* The agent's to-do list */
+.todo { margin-bottom: 4px; font-size: 12.5px; }
+.todo summary, .todo li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px 0 10px; }
+.todo summary { cursor: pointer; list-style: none; border-radius: 6px; white-space: nowrap; }
+.todo summary::-webkit-details-marker { display: none; }
+.todo summary:hover { background: var(--pick); }
+.todo .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.todo ol { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; }
+.todo li { min-height: 24px; overflow-wrap: anywhere; }
 /* What is sent when the turn has ended */
 .next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow-y: auto; }
 .next-up li { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 10px; font-size: 12.5px; }
@@ -238,6 +287,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 /* The list on the left */
 .list .group { padding-top: 8px; }
 .list .group.below { padding: 0 0 0 calc(var(--l) * 14px); }
+.list .group.below:not(:has(.fold)) { padding-top: 8px; }
 /* What is in a package or a folder stands below its name, not below its arrow. */
 .list .fold { color: var(--ink); min-height: 25px; }
 .list .head:has(.fold) { font-size: inherit; padding-bottom: 0; }
@@ -327,7 +377,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .open .doc pre.doc-code { background: var(--bg); }
 .doc .doc-example { position: relative; margin-top: 5px; }
 .doc .doc-example pre.doc-code { margin: 0; padding-right: 36px; }
-.try { position: absolute; top: 4px; right: 5px; }
+.doc .try { position: absolute; top: 4px; right: 5px; }
 
 /* The same colours twice: painted over the page's code (code_paint.js), and in
    the editor (bt_highlight.js). Comments stay readable, not faint. */
@@ -465,9 +515,7 @@ a.slot:hover { background: var(--side); }
   .work.folded .fold { writing-mode: horizontal-tb; }
   .work-bar .last { display: block; }
   .run-box .cm-scroller { max-height: 20dvh; font-size: 16px; }
-  .box textarea { max-height: 20dvh; font-size: 16px; }
-  .work.folded .seg { flex-direction: row; }
-  .work.folded .seg button { writing-mode: horizontal-tb; padding: 0 9px; }
+  .ask-box textarea { max-height: 20dvh; font-size: 16px; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }

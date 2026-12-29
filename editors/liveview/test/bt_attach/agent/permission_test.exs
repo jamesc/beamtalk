@@ -68,6 +68,14 @@ defmodule BtAttach.Agent.PermissionTest do
     assert ask.("mcp__linear__read_method", :auto, []) == {:ask, "mcp__linear__read_method"}
   end
 
+  test "its to-do list is its own, in both modes" do
+    for mode <- [:ask, :auto],
+        tool <- ~w(TaskCreate TaskGet TaskList TaskUpdate),
+        do: assert(decide(tool, mode) == :allow)
+
+    for tool <- ~w(Task TaskStop TaskOutput), do: assert({:deny, _} = decide(tool, :auto))
+  end
+
   test "allowing a kind allows that kind" do
     assert decide("mcp__beamtalk__save_method", :ask, ["save_method"]) == :allow
     assert decide("mcp__beamtalk__rename_class", :ask, ["save_method"]) == {:ask, "rename_class"}

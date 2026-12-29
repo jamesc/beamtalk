@@ -16,6 +16,7 @@ use crate::commands::deps::registry::{RegistryEntry, RegistryRelease, compare_ve
 use super::layout::{page_footer, page_header};
 
 use crate::commands::util::html_escape;
+use beamtalk_package::manifest::validate_web_address;
 
 /// The dependency snippet for a `(name, version)` pair, matching the bare
 /// registry-string `[dependencies]` format `beamtalk.toml` accepts:
@@ -26,6 +27,33 @@ fn dependency_snippet(name: &str, version: &str) -> String {
         html_escape(name),
         html_escape(version)
     )
+}
+
+/// The links to the source and the documentation that the latest release
+/// names. An index entry is third-party data, so an address that a
+/// `beamtalk.toml` could not have is left out.
+fn package_links(entry: &RegistryEntry) -> String {
+    let Some(latest) = entry.latest_version() else {
+        return String::new();
+    };
+    let links: Vec<String> = [
+        ("repository", "Source", &latest.repository),
+        ("documentation", "Documentation", &latest.documentation),
+    ]
+    .into_iter()
+    .filter_map(|(key, label, address)| {
+        let address = address.as_deref()?;
+        validate_web_address(key, address).ok()?;
+        Some(format!(
+            "<a href=\"{}\" rel=\"nofollow\">{label}</a>",
+            html_escape(address)
+        ))
+    })
+    .collect();
+    if links.is_empty() {
+        return String::new();
+    }
+    format!("<p class=\"package-links\">{}</p>\n", links.join(" · "))
 }
 
 /// Sort an entry's versions newest-first for display, without mutating the
@@ -114,6 +142,8 @@ pub(super) fn write_detail_page(output_dir: &Utf8Path, entry: &RegistryEntry) ->
     if let Some(description) = entry.description.as_deref() {
         let _ = writeln!(html, "<p class=\"lede\">{}</p>", html_escape(description));
     }
+
+    html.push_str(&package_links(entry));
 
     let versions = versions_newest_first(entry);
 
@@ -271,6 +301,53 @@ tag = "release-0.2.1"
         write_detail_page(&out, &e).unwrap();
         let html = fs::read_to_string(out.join("yaml.html")).unwrap();
         assert!(html.contains("<td>—</td>"), "{html}");
+    }
+
+    #[test]
+    fn test_write_detail_page_links_source_and_documentation_of_the_latest_release() {
+        let dir = TempDir::new().unwrap();
+        let out = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let page = |latest: &str| {
+            let e = entry(
+                &format!(
+                    "name = \"http\"\n\n[[versions]]\nversion = \"0.2.0\"\n\
+                     git = \"https://example.test/http\"\n{latest}\n\
+                     [[versions]]\nversion = \"0.1.0\"\ngit = \"https://example.test/http\"\n\
+                     repository = \"https://old.example.test/http\"\n"
+                ),
+                "http",
+            );
+            write_detail_page(&out, &e).unwrap();
+            fs::read_to_string(out.join("http.html")).unwrap()
+        };
+
+        let html = page(
+            "repository = \"https://example.test/http?a=1&b=2\"\n\
+             documentation = \"https://docs.example.test/\"\n",
+        );
+        assert!(
+            html.contains(
+                "<a href=\"https://example.test/http?a=1&amp;b=2\" rel=\"nofollow\">Source</a>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<a href=\"https://docs.example.test/\" rel=\"nofollow\">Documentation</a>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("old.example.test"), "{html}");
+
+        // The index is not checked by anybody, and most packages have no such keys.
+        for latest in [
+            "",
+            "repository = \"javascript:alert(1)\"\ndocumentation = \"https://me:pw@x.test/\"\n",
+        ] {
+            let html = page(latest);
+            assert!(!html.contains("package-links"), "{html}");
+            assert!(!html.contains("javascript:"), "{html}");
+        }
     }
 
     #[test]

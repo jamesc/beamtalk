@@ -86,13 +86,40 @@ export function paint(root) {
   for (const [cls, set] of sets) CSS.highlights.set("bt-" + cls, set)
 }
 
-// The code a selection covers, line by line, as the file has it. The browser's
+// What the selection covers of a String that is shown with its lines
+// (`next/workspace.ex`), as Beamtalk prints it, or null if it covers other text too.
+// The arrow before the String does not count: a triple click selects it as well.
+function copiedString(selection, range, inside) {
+  const around = inside?.closest(".string-lines")
+  const strings = around
+    ? [around]
+    : [...(inside?.querySelectorAll(".string-lines") ?? [])].filter((s) => range.intersectsNode(s))
+  if (strings.length !== 1) return null
+
+  const part = document.createRange()
+  part.selectNodeContents(strings[0])
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0)
+    part.setStart(range.startContainer, range.startOffset)
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0)
+    part.setEnd(range.endContainer, range.endOffset)
+  const text = part.toString()
+  const letters = (s) => s.replace(/\s/g, "")
+  const all = letters(selection.toString())
+  if (all !== letters(text) && all !== "→" + letters(text)) return null
+  return text.replaceAll("\n", "\\n")
+}
+
+// What a copy of the selection gives, or null for the browser's own. For code, that
+// is the code it covers, line by line, as the file has it. The browser's
 // own copy adds a line for every element and turns an empty line into two.
 export function copied(selection) {
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
   const range = selection.getRangeAt(0)
   const common = range.commonAncestorContainer
-  const block = (common.nodeType === 1 ? common : common.parentElement)?.closest(".bt-code")
+  const inside = common.nodeType === 1 ? common : common.parentElement
+  const string = copiedString(selection, range, inside)
+  if (string !== null) return string
+  const block = inside?.closest(".bt-code")
   if (!block) return null
 
   const lines = []

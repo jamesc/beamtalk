@@ -159,7 +159,7 @@ of it exists and no code of it is loaded.
 
 | | |
 |---|---|
-| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's own: four that keep its to-do list, in a file of Claude Code's under `~/.claude`, and `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
 | Its settings | None of the person's or the project's: no hooks, no other MCP servers than those the person named (below), no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
@@ -167,8 +167,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Ask* a person sees that code before it runs, in *Auto* nobody
-does. Ask is consent, not a sandbox:
+programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
+does. Confirm is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
