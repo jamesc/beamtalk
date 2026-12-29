@@ -121,7 +121,9 @@ The whole report: /home/you/.beamtalk/workspaces/3f0c2a9d81be/startup.log
 
 `beamtalk run .` starts the application again in that workspace. Without a workspace that runs already, a failed start still ends `beamtalk run .` with the reason and an exit status, and leaves no workspace.
 
-`--no-application` opens the project without starting its application, for example when it would take a port or change a database.
+A start that fails halfway ends what it had started: the processes of its supervisors go, and their ports are free again. The packages the project needs (`[native.dependencies]`) stay, and the next start uses them as they are. What the application did outside its processes, such as a file or a row in a database, stays too.
+
+`--no-application` opens the project without starting its application, for example when it would take a port or change a database. It doesn't make it safe to open code that you don't trust: building and loading a project can run its code too.
 
 **Which variables a workspace gets.** `beamtalk run .` passes your shell's variables on. Every other workspace gets only what it needs to run (`PATH`, `HOME`, the language, the time zone, temporary directories, …), so that no key gets into it unnoticed. `--env NAME` passes one more variable of your shell on; give it once for each. It takes the name only, and the value isn't stored: a workspace started later needs the option again. If the workspace runs already and its application doesn't, `beamtalk workspace start --env NAME` sets the variable there and starts the application. In the project itself, `System setEnv:value:` sets one as well.
 
