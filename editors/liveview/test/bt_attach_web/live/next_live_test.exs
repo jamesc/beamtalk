@@ -1285,6 +1285,24 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/code/Counter")
       render_hook(view, "goto_definition", %{"token" => "Ledger"})
       assert_patch(view, "/next/code/Ledger")
+
+      view = open(conn, "/next/code/Counter")
+      render_hook(view, "goto_definition", %{"token" => "increment"})
+      assert_patch(view, "/next/uses/increment")
+    end
+
+    test "⌘-click on a part of a message goes to the whole of its name", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      code = %{"code" => "store fetch:", "suffix" => " 1 options: 2"}
+      render_hook(view, "goto_definition", Map.put(code, "token", "fetch:"))
+      assert_patch(view, "/next/uses/fetch%3Aoptions%3A")
+
+      # Nothing to go to: no name was clicked, or it is in no message.
+      for params <- [%{"token" => ""}, %{"token" => "x:", "code" => "+"}] do
+        view = open(conn, "/next/code/Counter")
+        render_hook(view, "goto_definition", params)
+        assert has_element?(view, "h1", "Counter")
+      end
     end
   end
 

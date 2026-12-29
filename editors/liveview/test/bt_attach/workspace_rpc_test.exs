@@ -114,6 +114,29 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
+  describe "the process trees (BT-5825)" do
+    test "each scope is an operation of its own, and says when its list was cut" do
+      rows = [%{"pid" => "<0.1.0>"}]
+
+      for {tree, op, reply, answer} <- [
+            {&Workspace.supervision_tree/0, "process-tree", %{"nodes" => rows},
+             {:ok, rows, false}},
+            {&Workspace.system_supervision_tree/0, "process-tree-system",
+             %{"nodes" => rows, "truncated" => true}, {:ok, rows, true}}
+          ] do
+        mock_rpc(decode_asserting(&assert(%{"op" => ^op} = &1), {:value, reply}))
+        assert tree.() == answer
+      end
+    end
+
+    test "an error is passed on, and a reply of another shape is one" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, []}))
+      assert Workspace.supervision_tree() == {:error, {:unexpected_reply, {:value, []}}}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :nope}))
+      assert {:error, _} = Workspace.supervision_tree()
+    end
+  end
+
   describe "save_method/5 ChangeLog warnings (BT-5206)" do
     test "a clean save is {:ok, class}" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"class" => "Counter"}}))
