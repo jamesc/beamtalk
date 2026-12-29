@@ -126,6 +126,6 @@ Start: the whole command `beamtalk run Probe run` in `ofs` with `yaml`, already 
 
 An independent review of a first version, which gave every package full names, found the last of the gaps about `name` and about live patches, and most of what the ADR lists under "Full names for every package: later". It read the code of the live patch, the wire format and the standard library, and ran today's version.
 
-It then reviewed the present version, and found that the project's line must not change what a library's source means, that `fullName` has to be full for every package, and the alternative of a command that keeps the copy.
+It then reviewed the present version, and found that the project's line must not change what a library's source means, that `fullName` has to be full for every package, and the alternative of a command that keeps the copy. A review for the owner then brought the package's own line, the two inputs of a compile and the survey of native code, and a fourth reviewer the present rules for plain names and for the prompt.
 
 The counts of places to change in the ADR (compiler, runtime, tools) come from a reading of `main` at 7159915 and are ±20%.

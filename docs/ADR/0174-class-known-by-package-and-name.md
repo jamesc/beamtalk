@@ -1,9 +1,9 @@
 # ADR 0174: A Class Is Known by Its Package and Its Name
 
 ## Status
-Proposed (2026-12-29), BT-7389. Nothing is built.
+Proposed (2026-12-29), BT-7389. Only step 0 of the [implementation](#implementation) is approved, by the owner on 2026-12-29, and under way (BT-7398). It is useful whatever becomes of the rest, and that yes doesn't accept the rest.
 
-If accepted, it amends [ADR 0070](0070-package-namespaces-and-dependencies.md): §3 (two packages may define one name if at least one of them has full names), §4 (completed for annotations and patterns) and §6 (an ambiguous name at the prompt). The rest of ADR 0070 stays, among them that a dependency's classes need no import. [ADR 0071](0071-class-visibility-internal-modifier.md) (`internal`) keeps its meaning.
+If accepted, it amends [ADR 0070](0070-package-namespaces-and-dependencies.md): §3 (two packages may define one name if at least one of them has full names), §4 (completed for annotations and patterns) and §6 (an ambiguous name at the prompt). It also brings `package@Class >> method`, which [ADR 0152](0152-remove-cross-file-extension-methods.md) removed, back for patches at the prompt. The rest of ADR 0070 stays, among them that a dependency's classes need no import. [ADR 0071](0071-class-visibility-internal-modifier.md) (`internal`) keeps its meaning.
 
 What was tried and measured is in the [evidence](0174-class-known-by-package-and-name-evidence.md). An example marked *(today)* or *(trial)* was run; one marked *(proposed)* was not, because the part that would run it does not exist.
 
@@ -83,7 +83,7 @@ full = ["ofs"]
 
 Two packages clash only if both have short names. All packages that exist stay as they are. Whether they should all change is left open: [see below](#full-names-for-every-package-later).
 
-**What to do now: accept the direction and build step 0 only.** The rest waits for a small trial of the riskiest part and for an occasion ([Implementation](#implementation)).
+**What to do now: step 0 only, which is under way (BT-7398).** The rest waits for a small trial of the riskiest part and for an occasion ([Implementation](#implementation)).
 
 ```beamtalk
 // With 0.1.0 of both this doesn't build (today), although no Scope is named.
@@ -118,6 +118,8 @@ It holds for a whole package, not for one class, and nothing else changes a clas
 
 **From birth, it costs nobody anything.** No class has ever had another name, the class has one identity in every project, and users write no line.
 
+**A library that is taken out of an application** isn't new in this sense. `Counter` has running actors and stored values, and in the library it would be `counters@Counter`. Whoever does that with a system in production should delete the line that `beamtalk new` wrote. `:sync` and `--upgrade-from` say so when a short `Counter` goes and a `counters@Counter` comes. Likewise for an application that others begin to depend on.
+
 **A package that is published already** changes the identity of all its classes if it adds the line. For its users that is a breaking change: a new series (ADR 0171), and for a system in production what is said below about packages in use. It can stay with short names for good.
 
 **A project** can add `full` for a package with short names. It can't take full names away from a package that has them, so that these are the same everywhere. It is best put on the package that is being added. If a new package brings the clash and gets the full names, **no class that exists changes its identity**: no actor, no stored value and no other node knows the new classes yet. Tried in a workspace with a running actor of `ofs`'s `Scope` at count 1. `liquid` was added to `beamtalk.toml`, then `:sync`:
@@ -134,7 +136,7 @@ true
 **Two kinds of clash are not so easy**, because every package in them is already in use: an update of one brings a name that another has, or the project adds a class of its own that a dependency has. In the second case the project can choose another name. In the first, a package in use has to be renamed as a whole, or the update has to wait. Values with the old tag `Scope`, in an actor's state or on disk, would then be taken for the *other* `Scope`. So:
 
 - `:sync` refuses to give another identity to the classes of a package that is loaded, and says that the workspace has to be restarted. Everything else in the project still loads. Whether that agrees with "hot loading always works" is a question for the owner; the alternative is to go through all actors and values and rename their classes, which can't reach what is on disk.
-- `beamtalk release --upgrade-from` is an error if a short name of the old release belongs to another package in the new one. Otherwise it reports the rename and compares the shapes by the old names. Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
+- `beamtalk release --upgrade-from` is an error if a short name of the old release now belongs to another class, while the old class is still there under its full name. (A class that only moved from one package with short names to another is no error, as today.) Otherwise it reports the rename and compares the shapes by the old names. Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
 - Values that are stored have to be dealt with by hand. So do nodes that disagree: a node could compare names with its peer when they connect and log a warning, as it does for shapes (`NodeShapeSkew`).
 
 ### 3. The error says what to do
@@ -156,29 +158,38 @@ Between a class of the project and one of a dependency it works the same way, wi
 
 ### 4. What a plain name means
 
-It depends on the package whose file it is in, and never on which packages have full names. Otherwise a line in a project could change what the source of a library means. In a file of package `p`, plain `Scope` is the first of:
+It depends on the package whose file it is in, and never on which packages have full names. Otherwise a line in a project could change what the source of a library means. In a file of package `p`, plain `Scope` is
 
-1. the `Scope` of `p` itself, public or `internal`;
-2. the `Scope` of a package that `p` declares;
-3. the `Scope` of a package that those depend on, with today's warning;
-4. the standard library's;
-5. what it is today when nothing is found: a warning, and a look-up when the code runs: of `p`'s own class with this name, which may have been added since, then of a class whose identity is exactly this name, such as one without a package, from the prompt or `ClassBuilder`.
+1. `p`'s own `Scope`, if it has one, public or `internal`;
+2. otherwise the one public `Scope` among all packages that `p` can see: those it declares, those they depend on (with today's warning), and the standard library. **If there are two, that is an error at the use, which lists both**, also if `p` declares only one of them;
+3. otherwise E0401, if a package that `p` can see has an `internal` `Scope`;
+4. otherwise what it is today: a warning, and a look-up when the code runs, of `p`'s own class with this name, which may have been added since, then of a class whose identity is exactly this name.
 
-In 2 and 3, public classes count first. Two public ones are an error at the use, which lists both. If there is no public one but an `internal` one, that is E0401, as today, and the search doesn't go on. An `internal` class beside a public one is passed over.
+So nothing is hidden without a word. If a class of `p` has the name of a public class it can see, `p`'s own wins and its definition gets a warning that says whose it hides. An `internal` class of another package never stops or changes anything for `p`.
 
-So `liquid` and `ofs` go on writing `Scope` for their own, and a project that uses both must say which it means, wherever it names one: `ofs@Scope`. `willow` has 41 such lines. A default for one's own files could be added later; ADR 0070 deferred it as `[aliases]`.
+`liquid` and `ofs` go on writing `Scope` for their own, and a project that uses both must say which it means, wherever it names one: `ofs@Scope`. `willow` has 41 such lines. A default for one's own files could be added later; ADR 0070 deferred it as `[aliases]`.
+
+Special cases:
+- **`test/`**: a file in `src/` never means a class in `test/`. A file in `test/` sees `test/`, then `src/`, then the rest. A test class with the name of a class that the package can see stays an error, as today.
+- **A method that comes from a protocol** (ADR 0127) is read as a file of the protocol's package, as today. One class can so contain methods of several packages.
+- **A file outside any project** that is loaded into a workspace is read as a file of the workspace's project.
 
 **The compiler works this out for every package, whichever names it has.** The result is a pair, package and name, and types and later phases carry that pair. Only code generation asks whether the package has full names and picks the atom. If a resolved plain name were only a string again, the next phase would have to guess, as today.
 
-**Every compile therefore needs two things**: what the file's package can see, from that package's manifest, and which packages have full names, from the project that is being run. The second is missing today in more places than one. A patch at the prompt takes its scope from the nearest `beamtalk.toml` above the class's file (`compile_method.rs:413`). For a class of `liquid` that is `liquid`'s own, which knows nothing of the project's `[names]`. The patch of `liquid@Scope` would be compiled as `Scope` and replace `ofs`'s class. The trial didn't show it, as its sources had full names. The places are: `build` and `test`, the build of a dependency, `:sync`, `reload` and `Workspace load:`, `>>` and `compile:source:`, `newClass:at:`, MCP's `save_method` and `save_class`, diagnostics and the language server, and a live patch in a release (§7).
+**Every compile therefore needs two things**: what the file's package can see, from that package's manifest, and which packages have full names, from the project that is being run. The second is missing today in more places than one. A patch at the prompt takes its scope from the nearest `beamtalk.toml` above the class's file (`compile_method.rs:413`). For a class of `liquid` that is `liquid`'s own, which knows nothing of the project's `[names]`. The patch of `liquid@Scope` would be compiled as `Scope` and replace `ofs`'s class. The trial didn't show it, as its sources had full names. The places are: `build`, `check`, `lint`, `test` and `run`, the build of a dependency, `:sync`, `reload` and `Workspace load:`, expressions and patches at the prompt, `compile:source:`, `newClass:at:`, rename and `Workspace changes revert:`, the MCP tools that save or lint, diagnostics and the language server, the doc tests, and a live patch in a release (§7). A list like this gets old, so there must be one way into the compiler that can't be called without the two.
 
-After a change of what a package can see, its files are compiled anew even if they didn't change. The cache of built dependencies has to take that into account.
+After a change of what a package can see, its files are compiled anew even if they didn't change. The cache of built dependencies has to take that into account. In a workspace that also holds for a class that is added, renamed or removed: the files that use its plain name are compiled again. In a release, code that is loaded keeps the class it was compiled with.
 
-**`package@Class` is accepted in annotations and type patterns** too (`x :: liquid@Scope`), as ADR 0070 §4 says; today it is refused there. In files, `package@Class >> method` stays removed (ADR 0152).
+**`package@Class` is accepted in annotations and type patterns** too (`x :: liquid@Scope`), as ADR 0070 §4 says; today it is refused there. `package@Class >> method` was removed by ADR 0152 and stays an error in files. At the prompt it has to come back, or one of two classes with the same name couldn't be patched. (The trial had it only because it read the full name as one word.)
 
 **No imports per file.** ADR 0070's reasons hold, and a clash doesn't need one.
 
-**At the prompt**, an expression is read as a file of the project. The body of a method that is patched into a class is read as a file of that class's package: in `liquid@Scope >> who => …`, plain `Template` is `liquid`'s. An ambiguous name is an error there too, instead of ADR 0070 §6's "the one loaded first".
+**At the prompt**, plain names are read as in a file of the project, with three differences:
+- What was defined in this session comes first, classes and type aliases, as today.
+- An `internal` class of another package can be named, as today: looking is allowed (ADR 0071).
+- The body of a method that is patched into a class is read as a file of that class's package. In `liquid@Scope >> who => …`, plain `Template` is `liquid`'s.
+
+**A class defined at the prompt of a project** is the project's. If the project has one of that name, it is that class which gets the new definition, under its own identity; that matters in the workspace of a library with full names. Today the definition replaces a dependency's class of the same name. If that class has a full name, both exist from then on.
 
 ### 5. What a class says its name is
 
@@ -188,9 +199,9 @@ After a change of what a package can see, its files are compiled anew even if th
 | `aClass fullName` (new) | `#'liquid@Scope'` |
 | `printString`, errors, logs, the prompt, lists | `liquid@Scope` |
 | `Beamtalk classNamed: #'liquid@Scope'` | the class |
-| `Beamtalk classNamed: #Scope` | the class whose identity is exactly `#Scope`, so `ofs`'s. If there is none, an error that lists the full names with `Scope`, or `nil` as today if there are none |
+| `Beamtalk classNamed: #Scope` | the class whose identity is exactly `#Scope`, so `ofs`'s. If there is none, `nil`, as today; the prompt adds which full names there are |
 
-**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code and the look-up of rule 5 do the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
+**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code and the look-up of rule 4 do the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
 
 **`name` stays short because the author of a package can't know whether a user gives it full names.** With full names in `name`, 10 of `exdura`'s 876 tests failed, all because they compare `e class name` with a symbol like `#WaitTimeoutError`. Such code has to work either way.
 
@@ -204,7 +215,7 @@ The price is that `name` is no longer unique. The standard library uses it as a 
 | Default id of a supervisor's child, cache keys, order of classes | `fullName` |
 | `className` in `ClassLoaded`, `ClassRemoved`, `ChangeEntry`, `NodeShapeSkew` and other events | `fullName` |
 | `RetryPolicy nonRetryableErrors:` | accepts both; a short name matches every class that has it |
-| `conformsTo: #P`, `usesProtocol: #P` | as `classNamed:`; and an unknown protocol, which answers `false` without a word today, is an error if a full name with `P` exists |
+| `conformsTo: #P`, `usesProtocol: #P` | as `classNamed:`; and an unknown protocol answers `false` without a word today; the prompt should say so |
 | `ClassBuilder name:` | short names only; `@` is refused |
 | `[application] supervisor` in `beamtalk.toml` | read as a plain name in a file of the project |
 
@@ -261,7 +272,7 @@ The issue's direction goes further: the full name is the identity of *every* cla
 - **Moving a class to another package** changes its identity. Today it doesn't, so stored data stays readable.
 - **The classes of the project** get full names too. Code compiled before a class exists finds it by its short name today, also one that was just typed at the prompt.
 
-A decision needs a trial of these: an old and a new node in both directions, a roll-back, and a way to say what a class was called before. The step here takes nothing away from it. The compiler's part, `fullName`, the tools and the native check are the same. What would still have to change are the names in the systems and data that exist, the classes of applications, and what an application's prompt calls a new class.
+A decision needs a trial of these: an old and a new node in both directions, a roll-back, and a way to say what a class was called before. The step here takes nothing away from it. The compiler's part, `fullName`, the tools and the native check are the same. What would still have to change are the names in the systems and data that exist, the classes of applications, and what an application's stored data says.
 
 ## Prior Art
 
@@ -383,19 +394,19 @@ They settle a name in source, not the identity in a running system, so everythin
 
 Counts come from reading the code and are rough.
 
-**Step 0: now, useful whatever is decided** (3 small PRs)
+**Step 0: useful whatever is decided; approved and under way, BT-7398** (3 small PRs)
 - `package@Class` in annotations and type patterns.
 - The clash error mentions `[overrides]` with a changed copy.
 - One function that finds a class for a text, for `classNamed:`, `:help` and the tools. One of them drops the package today.
 
 **The rest waits for an occasion**: the first package by somebody else, or a clash that can't be settled by a rename. Waiting has a price: libraries begun meanwhile have short names. Then, before step 1:
 
-**A throwaway trial of the riskiest part.** Otherwise the first real program with plain names would run only after about ten pull requests. It has to show that
+**A throwaway trial of the riskiest part.** The rules of §4 are the part of this ADR that changed most in review, so they stay open until this trial. Otherwise the first real program with plain names would run only after about ten pull requests. It has to show that
 - the rules of §4, applied to the unchanged sources of five packages, give the same Core Erlang as the sources that were rewritten for this ADR;
 - a patch of `liquid@Scope` beside `ofs`'s changes the right class, in a workspace and in a release on a machine without the project;
-- protocols and type aliases work like classes.
+- protocols and type aliases work like classes, and a method from a protocol of another package keeps its meaning.
 
-**Step 1: the compiler knows which class is meant** (L, 3–4 PRs). One pass after parsing gives each class name its package by §4, for every package, and semantic analysis and types carry the pair. Code generation still emits the short name. All the places listed in §4 pass both inputs. *Tests: `ci:core-diff` without a difference; the rules of §4 over generated package graphs, `internal` included; a package's source means the same whichever packages have full names.*
+**Step 1: the compiler knows which class is meant** (L, 3–4 PRs). One pass after parsing gives each class name its package by §4, for every package, and semantic analysis and types carry the pair. Code generation still emits the short name. All the places listed in §4 pass both inputs. `package@Class >>` at the prompt. *Tests: `ci:core-diff` without a difference; the rules of §4 over generated package graphs, `internal` included; a package's source means the same whichever packages have full names.*
 
 > **Exit.** `[rename]` could be built on this step instead, in 3 to 5 PRs.
 
@@ -411,20 +422,20 @@ Together 13 to 17, or 10 to 14 without step 0. For comparison, `[rename]` is ste
 
 Nothing changes without one of the lines.
 
-- **`full-names` in a dependency** is an unknown key for an older Beamtalk. It would ignore it with a warning and build the package with short names, so with another identity. A package with the line must therefore set `min-beamtalk`, which an older one obeys; `publish` refuses the line without it.
+- **`full-names` in a dependency** is an unknown key for an older Beamtalk. It would ignore it with a warning and build the package with short names, so with another identity. A package with the line must therefore set `min-beamtalk`, which an older one obeys unless `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` is set. The line without `min-beamtalk` is an error in every build, not only in `publish`, since a package can come from git or a path.
 - **`[names]`** in the project's own `beamtalk.toml` is an unknown table for an older Beamtalk and an error there. In a dependency's it has no effect.
 - **An existing library** that wants full names takes a new series and says in its notes that stored data and running systems are concerned.
 
 ## Questions for the owner
 
-1. **Accept the direction and build step 0 only, for now?** That is the recommendation. The rest waits for the first package by somebody else, or a clash that a rename can't settle, and begins with the throwaway trial. If this was only ever about the clash and not about where the language should go, step 0 is enough, and a command that keeps a renamed copy would be the cheapest addition.
+1. **Accept the direction, with nothing built beyond step 0 for now?** That is the recommendation. The rest waits for the first package by somebody else, or a clash that a rename can't settle, and begins with the throwaway trial. An equal choice, if this is only about settling a clash and not about where the language should go: step 0 and a command that keeps a renamed copy, 2 to 4 pull requests more, and none of the rest.
 2. **Who decides?** Recommended: the package, with `beamtalk new` writing the line into libraries, and the project's line for older packages. The others: only the project, or full names for all at once.
 3. **Is it worth the work that a user can settle a clash alone**, instead of waiting for an author?
 4. **May `:sync` refuse a change of a loaded package's names** and ask for a restart of the workspace? It is the one thing here that hot loading doesn't do.
 5. **`class name` stays `#Scope`, with `fullName` beside it, while `printString` shows `liquid@Scope`?**
-6. **Is an ambiguous plain name an error in one's own files**, as recommended? `willow` would have to change 41 lines once if it had both. The alternative is that one package wins silently.
+6. **Is an ambiguous plain name an error in one's own files, and does one's own class win over a dependency's with a warning**, as recommended? `willow` would have to change 41 lines once if it had both. The alternative is that one package wins silently.
 
 ## References
-- Issues: BT-7389 (this), BT-7390 (`internal` in our packages), BT-7391 (`internal field:`), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
+- Issues: BT-7389 (this), BT-7390 (`internal` in our packages), BT-7391 (`internal field:`), BT-7398 (step 0), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
 - ADRs: [0070](0070-package-namespaces-and-dependencies.md) (packages), [0071](0071-class-visibility-internal-modifier.md) (`internal`), [0123](0123-versioned-state-migration.md) (shapes and migration), [0152](0152-remove-cross-file-extension-methods.md) (no methods from other files), [0114](0114-class-and-method-rename.md) (rename), [0125](0125-otp-releases-and-upgrade-compatibility.md) (releases), [0126](0126-distribution-location-transparent-actors.md) (nodes), [0158](0158-class-row-as-single-store-for-class-facts.md) and [0167](0167-remove-the-per-class-process.md) (what a class is at run time), [0171](0171-registry-pin-is-a-lower-bound.md) (`[overrides]`)
 - [Evidence](0174-class-known-by-package-and-name-evidence.md), [Package management](../beamtalk-packages.md)
