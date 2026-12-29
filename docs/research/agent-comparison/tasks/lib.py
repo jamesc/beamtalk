@@ -6,7 +6,7 @@ class Depot:
     def __init__(self, src, lang):
         self.lang = lang
         self.dir = tempfile.mkdtemp(prefix=f"depot-{lang}-") + "/depot"
-        shutil.copytree(src, self.dir, ignore=shutil.ignore_patterns("ops", ".ops"))
+        shutil.copytree(os.environ.get("DEPOT_SRC", src), self.dir, ignore=shutil.ignore_patterns("ops", ".ops"))
         shutil.rmtree(self.dir + "/log", ignore_errors=True); os.makedirs(self.dir + "/log", exist_ok=True)
         self.sh("start")
     def sh(self, *a, timeout=60):
