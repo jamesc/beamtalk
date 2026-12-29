@@ -36,7 +36,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `SSH_CLIENT` | Set by `sshd` for a login over ssh. When it or `SSH_CONNECTION` is set and stdin is not a terminal, a missing `erl`/`erlc` adds the non-interactive-`PATH` hint (`beamtalk_process::erl::spawn_failure`, BT-6617; `docs/development/remote-access.md`). Read only; never set by Beamtalk. |
 | `BEAMTALK_WS_ALLOWED_HOSTS` | Comma-separated hostnames the workspace WebSocket accepts in `Host`/`Origin` besides loopback and the bound IP (reverse proxy, MagicDNS). See `docs/development/remote-access.md`. |
 | `BEAMTALK_COOKIE` | Erlang cookie the MCP server uses with `--port`; must be non-empty then. |
-| `BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS` | MCP server: how long to wait for `beamtalk repl` to report its port. |
+| `BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS` | MCP server: how long `--start` waits for `beamtalk workspace start`, which compiles the project first, in seconds; default 600. |
 | `BEAMTALK_WORKSPACE_TCP_TIMEOUT_SECS` | MCP server: how long to wait for the workspace TCP port; the code default is 60. |
 | `BEAMTALK_MCP_EVAL_TIMEOUT` | MCP server: timeout for `eval`, in seconds; default 30. The `evaluate` tool's `timeout_secs` overrides it per call. |
 | `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
