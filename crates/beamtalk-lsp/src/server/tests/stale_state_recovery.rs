@@ -535,7 +535,7 @@ fn last_publish_flags_unresolved(
         .map(|p| {
             p.diagnostics
                 .iter()
-                .any(|d| d.message.contains("Unresolved class") && d.message.contains(class))
+                .any(|d| d.message.contains("No class is called") && d.message.contains(class))
         })
 }
 

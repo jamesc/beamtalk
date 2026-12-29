@@ -52,6 +52,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     all_subclasses/1,
     class_object_tag/1,
     class_side_key_parse/1,
+    split_class_side_key/1,
     get_method_return_type/2,
     get_class_method_return_type/2,
     await_removal/1,
@@ -685,6 +686,7 @@ class_side_key_parse(Key) when is_binary(Key) ->
         error:badarg -> error
     end.
 
+-doc "`class_side_key_parse/1` for a text whose base may be no plain class name, as `json@Parser class`.".
 -spec split_class_side_key(binary()) -> {binary(), boolean()}.
 split_class_side_key(Key) ->
     Size = byte_size(Key) - 6,

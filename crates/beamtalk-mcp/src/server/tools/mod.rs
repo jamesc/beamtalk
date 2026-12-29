@@ -4,7 +4,8 @@
 //! MCP tool implementations, one module per tool family. Each family adds
 //! an `impl BeamtalkMcp` block wired up via `#[tool_router(router = ...)]`;
 //! `server::BeamtalkMcp::tool_router()` sums all of them into the router the
-//! server actually dispatches through.
+//! server actually dispatches through. The tools that need no workspace are in an
+//! `impl OfflineTools` block instead.
 
 pub(crate) mod diagnostics;
 pub(crate) mod docs;

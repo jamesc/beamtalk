@@ -30,7 +30,7 @@ v isEmpty
 
 // `Beamtalk globals` was removed (ADR 0129 §3).
 Beamtalk globals
-// => ERROR: does not understand
+// => ERROR: has no 
 
 _error kind
 // => #does_not_understand

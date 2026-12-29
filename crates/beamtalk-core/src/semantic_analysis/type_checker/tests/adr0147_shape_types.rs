@@ -35,7 +35,7 @@ fn shape_receiver_unknown_message_reports_dnu_against_dictionary() {
     let msgs = probe("  bad: opts :: #{#a => Integer} => opts frobnicate");
     assert_eq!(
         msgs,
-        vec!["Dictionary does not understand 'frobnicate'".to_string()],
+        vec!["Dictionary has no `frobnicate`.".to_string()],
         "a shape receiver is the Dictionary view for every other send"
     );
 }
@@ -127,10 +127,8 @@ fn redefining_a_shape_alias_changes_what_its_use_sites_resolve_to() {
             .register_module(&first, &hierarchy, &protocols)
             .is_empty()
     );
-    let reference = crate::ast::TypeAnnotation::Simple(crate::ast::Identifier {
-        name: "Options".into(),
-        span: Span::default(),
-    });
+    let reference =
+        crate::ast::TypeAnnotation::Simple(crate::ast::Identifier::new("Options", Span::default()));
     let (before, deps) =
         resolve_type_annotation_with_alias_deps(&reference, &HashMap::new(), None, Some(&registry));
     assert_eq!(deps, vec![EcoString::from("Options")]);

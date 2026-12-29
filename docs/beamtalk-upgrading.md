@@ -11,7 +11,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 1. **With 0.11, run `beamtalk lint`** and look for `class-method-process-resource` at a constructor. See [Constructors run in their caller](#constructors-run-in-their-caller).
 2. **Save your live edits and stop every workspace:** `Workspace flush` in each project's REPL, then `beamtalk workspace list` and `beamtalk workspace stop <id>`.
 3. **Install 0.12** ([Installation](beamtalk-installation.md)).
-4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
+4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal methods of another package](#internal-methods-of-another-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
 
 ## Constructors run in their caller
 
@@ -25,7 +25,7 @@ Nothing changes for a constructor that only computes a value, for `spawn` and it
 
 ### What you see
 
-- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](guide-classes-and-values.md#class-side-methods) has the list.
+- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](guide-classes-and-values.md#resources-made-by-mistake) has the list.
 - In the log, when a class that `beamtalk build`, `test`, `run` or the prompt compiled makes one (not in a release, an escript or an `--optimize` build): "`Cache class >> new ran in the calling process <0.123.0> and left there: the ETS table app_cache (…). It ends with that process. Create it in an Actor, which then owns it`". It sees what the lint can't, but only for a constructor that ran, and not a timer. The process that a `startLink` or `startLink:` answers may be linked, so that is not reported.
 - At run time, without the change: a table that is gone when the next process reads it, a port or socket that is closed, a timer that never fires, or a linked process that ends together with a caller that failed.
 
@@ -81,6 +81,10 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 `PendingCall send:to:` and `answerIn:` go on working but are deprecated. [When the Answer Comes Later](guide-servers-and-timers.md#when-the-answer-comes-later) describes what takes their place.
 
+## Internal methods of another package
+
+**A send to a union is refused if one of its classes has the method as an `internal` one of another package.** `client buildHeaders: r` was already an error for a `client :: HttpClient`. Now it is one for `client :: HttpClient | Nil`, too. Use a public method of the package, or ask its author for one. `beamtalk check` finds every such send. See [Visibility](guide-names-and-visibility.md#visibility).
+
 ## `nil`, `true` and `false` in patterns and names
 
 - **As the value of a map pattern in a `match:` arm, `nil` matches only `nil`.** It used to match anything. Write `_` where you meant that. `beamtalk check` doesn't report these arms, because they are still valid: search your `match:` arms for `=> nil`.
@@ -95,6 +99,12 @@ Loading a class again works while one of its constructors runs, also in a releas
 ## Handlers for missing actors
 
 An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Handlers with `on: RuntimeError do:` and `on: Error do:` keep working. Code that compares `e class` with `RuntimeError` or `Error` should use `e isKindOf: RuntimeError`. A timeout and a missing name used to be a plain `Error`, so `on: RuntimeError do:` catches them now, too.
+
+## A workspace that goes on running
+
+From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build` and `beamtalk test` still build when you ask them to; wait with those until you have stopped the older workspace, as it loads its code from the same files.
+
+Both sides need this change: a workspace that 0.11 started still refuses a 0.12 command ("Version mismatch"), so stop it before you install, as above. The reasons are in [the REPL protocol](repl-protocol.md#version-lock-bt-4327-bt-7416).
 
 ## Releases
 

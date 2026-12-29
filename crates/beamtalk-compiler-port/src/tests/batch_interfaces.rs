@@ -59,7 +59,7 @@ fn compile_sees_the_files_of_its_own_load() {
         assert!(
             found
                 .iter()
-                .any(|warning| warning.contains("does not understand 'form:'")),
+                .any(|warning| warning.contains("has no `form:`.")),
             "{found:?}"
         );
         // A request of another load, or of one that ended, has only the image, which is empty here.

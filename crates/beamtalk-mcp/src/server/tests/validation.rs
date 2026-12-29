@@ -61,6 +61,27 @@ fn validate_class_name_accepts_and_rejects() {
 }
 
 #[test]
+fn validate_class_reference_accepts_and_rejects() {
+    let rejected: Vec<(&str, String)> = ["", "counter", "json@", "@Parser", "json@parser", "My-Class"]
+        .into_iter()
+        .map(|n| {
+            (
+                n,
+                format!(
+                    "Invalid class name: '{n}'. Must be an uppercase-starting identifier, optionally with a package: 'package@Name'."
+                ),
+            )
+        })
+        .collect();
+    check(
+        "validate_class_reference",
+        validate_class_reference,
+        &["Counter", "json@Parser"],
+        &rejected,
+    );
+}
+
+#[test]
 fn validate_erlang_module_name_accepts_and_rejects() {
     let rejected: Vec<(&str, String)> = [
         "_private", // underscore-leading identifiers are variables, not atoms
@@ -272,11 +293,12 @@ async fn confined_tools_refuse_paths_outside_the_project_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = beamtalk_core::paths::canonicalize(tmp.path()).unwrap();
     let (_fake, mut mcp) = fake_mcp(Box::new(|_| serde_json::json!({}))).await;
-    mcp.path_policy = PathPolicy::Confined(root);
+    mcp.offline.path_policy = PathPolicy::Confined(root);
     let outside = tempfile::tempdir().unwrap();
     let p = outside.path().to_str().unwrap().to_string();
 
     let r = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some(p.clone()),
             warnings_as_errors: None,
@@ -285,6 +307,7 @@ async fn confined_tools_refuse_paths_outside_the_project_root() {
         .unwrap();
     assert_eq!(r.is_error, Some(true));
     let r = mcp
+        .offline
         .diagnostic_summary(Parameters(DiagnosticSummaryParams {
             path: Some(p.clone()),
         }))

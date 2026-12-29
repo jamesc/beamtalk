@@ -8,14 +8,16 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   The project can come from anywhere, and an agent reads these texts as well. So the page
   shows what a reader would otherwise not see of them: HTML comments, and characters that
-  don't show or turn the text around.
+  don't show or turn the text around. For whatever else its layout leaves out, the text can
+  be seen as it is written.
   """
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [doc: 1, trouble: 1]
+  import BtAttachWeb.Live.Next.Components, only: [doc: 1, trouble: 1, words: 1]
 
   alias BtAttach.Agent.Quoted
+  alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.RequestContext
@@ -33,7 +35,11 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   # The mark a file can begin with, and a line's end in a file from Windows, say nothing.
   defp visible(text) do
-    text = text |> String.replace_prefix("\uFEFF", "") |> String.replace("\r\n", "\n")
+    text =
+      text
+      |> String.replace_invalid()
+      |> String.replace_prefix("\uFEFF", "")
+      |> String.replace("\r\n", "\n")
 
     # Two of those characters belong to an emoji, after its sign or before a keycap.
     ~r/(?<=\p{So})\x{FE0F}|\x{FE0F}(?=\x{20E3})|(?<=[\p{So}\p{Sk}\x{FE0F}])\x{200D}(?=\p{So})/u
@@ -51,8 +57,17 @@ defmodule BtAttachWeb.Live.Next.Texts do
       <div class="title">
         <h1>{@text.name}</h1>
       </div>
-      <.trouble :if={@text.error}>{@text.error}</.trouble>
+      <.trouble :if={@text.error}><.words text={@text.error} /></.trouble>
       <.doc text={@text.text} try={@try} rows={@rows} named all />
+      <details
+        :if={@text.text != ""}
+        id="text-written"
+        class="written"
+        phx-mounted={JS.ignore_attributes(["open"])}
+      >
+        <summary>As written</summary>
+        {DocFormat.plain(@text.text)}
+      </details>
       <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
     </section>
     """

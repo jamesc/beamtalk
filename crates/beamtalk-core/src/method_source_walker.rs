@@ -1137,7 +1137,7 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
 }
 
 /// Every class that `class` names outside of its methods: in the types and
-/// default values of its fields, on either side, and in the type arguments of
+/// default values of its fields and in the type arguments of
 /// its superclass and its `uses:`. [`find_all_references_in_source`] has those
 /// of a method.
 #[must_use]

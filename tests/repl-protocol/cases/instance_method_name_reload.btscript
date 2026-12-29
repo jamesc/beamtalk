@@ -31,7 +31,7 @@ Bt7074NamesCaller untyped: v send: #has_method
 // => "removed"
 
 Bt7074NamesCaller untyped: v send: #module_info
-// => ERROR: does not understand
+// => ERROR: has no 
 
 :load tests/repl-protocol/fixtures/bt7074_names_v2.bt
 // => Loaded: Bt7074Names
@@ -43,7 +43,7 @@ Bt7074NamesCaller untyped: v send: #module_info
 // => ["\"v2\"","\"v2\"","\"v2\""]
 
 Bt7074NamesCaller untyped: v send: #has_method
-// => ERROR: does not understand
+// => ERROR: has no 
 
 v respondsTo: #has_method
 // => false
@@ -72,4 +72,4 @@ Bt7074NamesCaller untyped: sub send: #has_method_local
 // => Loaded: Bt7074Names
 
 Bt7074NamesCaller untyped: v send: #has_method_local
-// => ERROR: does not understand
+// => ERROR: has no 

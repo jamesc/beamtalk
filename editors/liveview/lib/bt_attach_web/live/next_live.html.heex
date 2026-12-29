@@ -16,7 +16,9 @@
     </a>
     <nav class="tabs" aria-label="Views">
       <.tab to={Paths.code()} on={@view == :code}>Code</.tab>
-      <.tab to={Paths.objects()} on={@view == :objects}>Inspector</.tab>
+      <.tab to={Paths.objects()} on={@view == :objects}>
+        Inspector<Crashes.mark crashes={@crashes} seen={@crashes_seen} />
+      </.tab>
       <.tab to={Paths.changes()} on={@view == :changes}>
         Changes<span :if={@changes != []} class="count">{length(@changes)}</span>
       </.tab>
@@ -131,7 +133,7 @@
           </.link>
         </span>
       </div>
-      <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
+      <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
       <ClassList.list
         rows={@rows}
         places={@places}
@@ -140,6 +142,7 @@
         open={@open_groups}
         project={@project}
         others={@others}
+        unsure={TestFiles.unsure(@test_files)}
         shown={
           if not shut?(%{
                closed: @closed,
@@ -191,6 +194,7 @@
         </.link>
         <p :if={@actors == []} class="mute pad small">None.</p>
       </div>
+      <Crashes.group crashes={@crashes} object={if not shut?(assigns), do: @object} />
       <div class="group">
         <h2 class="head">Named values</h2>
         <.link
@@ -247,14 +251,15 @@
 
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
-          <.trouble>{@page.error}</.trouble>
-          <p :if={@page[:unknown] and String.ends_with?(@page.name, "Test")} class="mute">
-            Test classes are loaded only when you ask for them, under <.link
-              patch={Paths.tests()}
-              class="link"
-            >Tests</.link>.
-          </p>
+          <.trouble><.words text={@page.error} /></.trouble>
           <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
+        </section>
+
+        <section :if={@view == :code and match?(%{state: "reading"}, @page)}>
+          <h1>{@page.name}</h1>
+          <p class="mute" role="status">
+            The project's tests are being read. It may be one of them…
+          </p>
         </section>
 
         <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
@@ -268,7 +273,7 @@
           </nav>
           <div class="title">
             <h1>{@page.name}</h1>
-            <About.button :if={@agent} class={@page.name} />
+            <About.button :if={@agent && !@page.unloaded} class={@page.name} />
             <%= if Tests.test_class?(@rows, @page.name) do %>
               <Tests.control of={@page.name} id="run-class" state={assigns} />
               <Tests.outcome of={@page.name} state={assigns} />
@@ -286,7 +291,16 @@
               In Erlang:
               <.link patch={Paths.erlang(@page.name)} class="link mono">{@page.erlang}</.link>
             </span>
-            <span :if={@role == :owner and @page.origin == "project"} class="end">
+            <span
+              :if={@page.unloaded && not Tests.test_class?(@rows, @page.name)}
+              class="mute"
+            >
+              Not loaded yet.
+            </span>
+            <span
+              :if={@role == :owner and @page.origin == "project" and !@page.unloaded}
+              class="end"
+            >
               <button
                 type="button"
                 class="link"
@@ -311,7 +325,9 @@
           <div :if={match?(%{kind: :rename_class}, @form)} class="open">
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
-          <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
+          <.trouble :if={why = Structure.error(@structure_error, :class)}>
+            <.words text={why} />
+          </.trouble>
           <Tests.question
             :if={Tests.test_class?(@rows, @page.name)}
             of={@page.name}
@@ -324,7 +340,7 @@
             state={assigns}
           />
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
-            {Code.note(@edit_note, @page)}
+            <.words text={Code.note(@edit_note, @page)} />
           </p>
           <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
           <details class="def">
@@ -353,7 +369,7 @@
               value={@method_filter}
               event="filter_methods"
             />
-            <span :if={@role == :owner} class="end">
+            <span :if={@role == :owner and !@page.unloaded} class="end">
               <button type="button" class="link" phx-click="edit" phx-value-what="new-instance">
                 New method
               </button>
@@ -378,6 +394,8 @@
               </.link>
             </div>
           </div>
+
+          <Tests.section page={@page} state={assigns} />
 
           <div :if={@page.protocol?} class="sec">
             <h2>Conforming classes</h2>
@@ -459,7 +477,7 @@
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 behind={Changes.about(@findings, @method)}
-                owner={@role == :owner}
+                owner={@role == :owner and !@page.unloaded}
                 try={work?(@attached, @role)}
                 rows={@rows}
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
@@ -481,7 +499,7 @@
         <%!-- ── Code: a type alias ───────────────────────────────────── --%>
         <section :if={@view == :code and @alias}>
           <h1>{@alias.name}</h1>
-          <.trouble :if={@alias.error}>{@alias.error}</.trouble>
+          <.trouble :if={@alias.error}><.words text={@alias.error} /></.trouble>
           <div :for={a <- @alias.declared}>
             <p class="mute">
               Type alias{case a.origin do
@@ -513,7 +531,7 @@
           </div>
           <div :if={@alias.declared != []} class="own">
             <h2 class="part">Used in</h2>
-            <.trouble :if={@alias.used_error}>{@alias.used_error}</.trouble>
+            <.trouble :if={@alias.used_error}><.words text={@alias.used_error} /></.trouble>
             <.by_class sites={@alias.used} />
             <div :if={@alias.aliases != []} class="sec">
               <h3>Type aliases</h3>
@@ -579,10 +597,12 @@
           </nav>
           <h1 :if={@erlang.module} class="mono">{@erlang.module}</h1>
           <p :if={@erlang.path} class="mute small mono path">{@erlang.path}</p>
-          <.trouble :if={@erlang.error}>{@erlang.error}</.trouble>
+          <.trouble :if={@erlang.error}><.words text={@erlang.error} /></.trouble>
           <div :if={@erlang.callers != [] or @erlang.callers_error} class="own">
             <h2 class="part">Called from</h2>
-            <.trouble :if={@erlang.callers_error}>{@erlang.callers_error}</.trouble>
+            <.trouble :if={@erlang.callers_error}>
+              <.words text={@erlang.callers_error} />
+            </.trouble>
             <.by_class sites={@erlang.callers} />
           </div>
           <p :if={@erlang.lines == nil and @erlang.error == nil} class="mute">
@@ -603,7 +623,7 @@
             {Changes.count(length(@uses.implementors), "method")} with this name, sent from {Changes.count(
               length(@uses.senders),
               "method"
-            )}
+            )}. {TestFiles.uncounted(@uses.tests)}
           </p>
           <h2 class="part">Who has it</h2>
           <div class="flow">
@@ -613,7 +633,9 @@
               class="sel mono"
             >{site.class}{if site.side == "class", do: " class"}</.link>
           </div>
-          <.trouble :if={@uses.implementors_error}>{@uses.implementors_error}</.trouble>
+          <.trouble :if={@uses.implementors_error}>
+            <.words text={@uses.implementors_error} />
+          </.trouble>
           <p :if={@uses.implementors == [] and @uses.implementors_error == nil} class="mute">
             Nothing here has a method with this name.
           </p>
@@ -630,16 +652,18 @@
           </div>
           <% senders = Code.filtered_senders(@uses, @uses_filter) %>
           <.by_class sites={senders} />
-          <.trouble :if={@uses.senders_error}>{@uses.senders_error}</.trouble>
+          <.trouble :if={@uses.senders_error}><.words text={@uses.senders_error} /></.trouble>
           <p :if={senders == [] and @uses.senders_error == nil} class="mute">
-            {if @uses.senders == [], do: "Nothing sends it by name.", else: "No class matches."}
+            {if @uses.senders == [],
+              do: TestFiles.uncounted(@uses.tests) || "Nothing sends it by name.",
+              else: "No class matches."}
           </p>
         </section>
 
         <%!-- ── Objects ──────────────────────────────────────────────── --%>
         <section :if={@place == :objects and @attached}>
           <h1>Inspector</h1>
-          <.trouble :if={@objects_error}>{@objects_error}</.trouble>
+          <.trouble :if={@objects_error}><.words text={@objects_error} /></.trouble>
           <p :if={@names == [] and @actors == [] and @objects_error == nil} class="mute">
             Nothing of yours is running.
             <span :if={@role == :owner}>
@@ -660,6 +684,7 @@
             </div>
             <p :if={more > 0} class="mute small">and {more} more</p>
           </div>
+          <Crashes.rows crashes={@crashes} />
           <div :if={Objects.values(@names, @actors) != []}>
             <h2 class="part">Named values</h2>
             <div class="rows" id="named">
@@ -676,12 +701,21 @@
           </div>
         </section>
 
-        <section :if={@place == :object and match?(%{gone: true}, @object)}>
+        <section :if={@place == :object and match?(%{gone: true, ended: %{}}, @object)}>
+          <Crashes.page object={@object} agent={@agent} rows={@rows} />
+        </section>
+
+        <section :if={
+          @place == :object and match?(%{gone: true}, @object) and @object[:ended] == nil
+        }>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
           <p :if={@object[:busy]}>
             {@object.waits_for} is busy, so what it holds cannot be read yet.
           </p>
-          <p :if={!@object[:busy]}>
+          <p :if={!@object[:busy] && @object[:what]}>
+            This {@object.what} has ended{if @object[:pid], do: " (#{@object.pid})"}.
+          </p>
+          <p :if={!@object[:busy] && !@object[:what]}>
             It is not there any more. It stopped, or the name now means something else.
           </p>
           <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
@@ -779,6 +813,7 @@
               <button type="submit" class="btn" disabled={@running != nil}>Send</button>
             </form>
             <.outcome :if={@sent} outcome={@sent} />
+            <Crashes.line :if={@sent[:crashed]} crashed={@sent.crashed} />
             <p :if={@sent && Objects.new_value?(@object, @sent)} class="line" id="new-value">
               <span class="mute">
                 This is a new {@object.what}. <span class="mono">{@object.receiver}</span>
@@ -788,7 +823,7 @@
                 Keep as {@object.receiver}
               </button>
             </p>
-            <.trouble :if={@name_error}>{@name_error}</.trouble>
+            <.trouble :if={@name_error}><.words text={@name_error} /></.trouble>
           </div>
           <div
             :if={@object.actor and @object.receiver == nil and @role == :owner}
@@ -822,7 +857,7 @@
               />
               <button type="submit" class="btn">Name it</button>
             </form>
-            <.trouble :if={@name_error}>{@name_error}</.trouble>
+            <.trouble :if={@name_error}><.words text={@name_error} /></.trouble>
           </div>
 
           <div :if={@object.about.messages != []} class="messages">
@@ -864,7 +899,7 @@
               <button type="button" class="link" phx-click="refresh">Look again</button>
             </span>
           </div>
-          <.trouble :if={@processes_error}>{@processes_error}</.trouble>
+          <.trouble :if={@processes_error}><.words text={@processes_error} /></.trouble>
           <p :if={match?(%{rows: []}, @processes)} class="mute">No supervised processes.</p>
           <div :if={match?(%{rows: [_ | _]}, @processes)} class="rows">
             <div :for={p <- @processes.rows} class="proc" style={"--d:#{p.depth}"}>
@@ -907,7 +942,7 @@
               <Tests.control of={:all} id="run-tests" state={assigns} />
               <.link patch={Paths.tests()} class="link">Tests</.link>
               <Tests.outcome of={:all} state={assigns} />
-              <Tests.load :if={Tests.classes(@rows) == []} state={assigns} />
+              <Tests.load :if={Tests.loadable?(assigns)} state={assigns} />
               <.link :if={@test_warnings != []} patch={Paths.tests()} class="link">
                 {Tests.warned(assigns)}
               </.link>
@@ -927,10 +962,10 @@
             </button>
           </div>
           <Tests.question of={@test_ask && @test_ask.of} state={assigns} />
-          <.trouble :if={@tests_error}>{@tests_error}</.trouble>
+          <.trouble :if={@tests_error}><.words text={@tests_error} /></.trouble>
           <div :if={@findings != [] or @findings_error} id="behind" class="own">
             <h2 class="part">Callers to check</h2>
-            <.trouble :if={@findings_error}>{@findings_error}</.trouble>
+            <.trouble :if={@findings_error}><.words text={@findings_error} /></.trouble>
             <p :if={@findings != []} class="mute">
               What they call has changed since they were written. One that fits again leaves the list.
             </p>
@@ -943,7 +978,7 @@
                 {finding.class}
               </.link>
               <span class="places"><.site_links sites={finding.sites} /></span>
-              <p class="small lines">{Changes.said(finding)}</p>
+              <p class="small lines" phx-no-format><.words text={Changes.said(finding)} /></p>
             </div>
             <p :if={length(@findings) > 50} class="mute small">
               and {length(@findings) - 50} more
@@ -994,8 +1029,8 @@
             <p class="amber">Left as it is:</p>
             <p :for={line <- @left} class="small">{line}</p>
           </div>
-          <.trouble :if={@save_error}>{@save_error}</.trouble>
-          <.trouble :if={@changes_error}>{@changes_error}</.trouble>
+          <.trouble :if={@save_error}><.words text={@save_error} /></.trouble>
+          <.trouble :if={@changes_error}><.words text={@changes_error} /></.trouble>
 
           <Review.list
             changes={Changes.shown(@changes, Changes.of_turn(@params))}
@@ -1068,7 +1103,7 @@
                 <p>It cannot be brought back. The file is then loaded again.</p>
               </.ask>
               <div :if={@file[:path] == file.path} class="shown">
-                <.trouble :if={@file.error}>{@file.error}</.trouble>
+                <.trouble :if={@file.error}><.words text={@file.error} /></.trouble>
                 <p :if={@file.parts == [] and @file.error == nil} class="mute small">
                   Nothing to compare: it is new, or not text.
                 </p>
@@ -1093,7 +1128,7 @@
               <button type="submit" class="btn" phx-disable-with="Committing…">Commit</button>
             </form>
           </div>
-          <.trouble :if={@commit_error}>{@commit_error}</.trouble>
+          <.trouble :if={@commit_error}><.words text={@commit_error} /></.trouble>
           <p :if={@committed} role="status" class="good lines">{@committed}</p>
           <div :if={match?(%{files: _}, @git)} class="block">
             <button
@@ -1104,7 +1139,7 @@
             >
               <.chevron />Commits before this
             </button>
-            <.trouble :if={@commits[:error]}>{@commits.error}</.trouble>
+            <.trouble :if={@commits[:error]}><.words text={@commits.error} /></.trouble>
             <p :if={match?(%{rows: [], error: nil}, @commits)} class="mute">None yet.</p>
             <div :if={@commits} class="rows">
               <div :for={commit <- @commits.rows} class="slot">
@@ -1205,12 +1240,14 @@
           <span class="mono">{hit.label}</span><span class="mute small">{hit.note}</span>
         </.link>
       </div>
-      <.trouble :if={@find_error}>{@find_error}</.trouble>
+      <.trouble :if={@find_error}><.words text={@find_error} /></.trouble>
       <p
         :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
         class="mute pad"
       >
-        {if @find_index, do: "Nothing matches.", else: "Reading the names…"}
+        {if @find_index,
+          do: TestFiles.unsure(@test_files) || "Nothing matches.",
+          else: "Reading the names…"}
       </p>
     </.focus_wrap>
   </div>

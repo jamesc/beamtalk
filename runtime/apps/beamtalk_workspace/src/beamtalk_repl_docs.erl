@@ -178,7 +178,7 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
         true ->
             case safe_to_existing_atom(SelectorBin) of
                 {error, badarg} ->
-                    {error, {method_not_found, ClassName, SelectorBin}};
+                    {error, {class_method_not_found, ClassName, SelectorBin}};
                 {ok, SelectorAtom} ->
                     try
                         case resolve_class_side_method_obj(ClassName, SelectorAtom) of
@@ -189,7 +189,7 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
                                         ClassName, SelectorBin, DefClass, DocInfo
                                     )};
                             not_found ->
-                                {error, {method_not_found, ClassName, SelectorBin}}
+                                {error, {class_method_not_found, ClassName, SelectorBin}}
                         end
                     catch
                         error:#{error := #beamtalk_error{kind = class_not_found}} ->

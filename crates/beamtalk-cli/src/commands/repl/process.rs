@@ -76,7 +76,7 @@ pub(crate) fn start_beam_node(
         ));
     }
 
-    // BT-7352: a node of another version would refuse this command.
+    // BT-7352: what this command starts is of its own build.
     crate::commands::runtime_version::require_matching_runtime(env, &beam_paths)?;
 
     info!(

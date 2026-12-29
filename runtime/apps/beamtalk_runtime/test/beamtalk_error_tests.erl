@@ -30,7 +30,7 @@ new3_creates_error_with_selector_test() ->
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual(undefined, Error#beamtalk_error.hint),
     ?assertEqual(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: Create error with new/4
@@ -42,7 +42,7 @@ new4_creates_error_with_selector_and_hint_test() ->
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual({beamtalk_string, Hint}, Error#beamtalk_error.hint),
     ?assertEqual(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: with_selector/2 adds selector and updates message
@@ -51,7 +51,7 @@ with_selector_adds_selector_test() ->
     Error = beamtalk_error:with_selector(Error0, 'foo'),
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertMatch(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: with_hint/2 adds hint
@@ -105,7 +105,7 @@ format_without_hint_test() ->
     Error = beamtalk_error:with_selector(Error0, 'foo'),
     Formatted = beamtalk_error:format(Error),
     ?assert(is_binary(Formatted)),
-    ?assertEqual(<<"Integer does not understand 'foo'">>, Formatted).
+    ?assertEqual(<<"Integer has no `foo`.">>, Formatted).
 
 %%% Test: format/1 includes hint when present and always returns binary (not iolist)
 format_with_hint_test() ->
@@ -117,7 +117,7 @@ format_with_hint_test() ->
     Formatted = beamtalk_error:format(Error),
     ?assert(is_binary(Formatted)),
     Expected =
-        <<"Integer does not understand 'foo'\nHint: Check spelling or use 'respondsTo:' to verify method exists">>,
+        <<"Integer has no `foo`.">>,
     ?assertEqual(Expected, Formatted).
 
 %%% Test: Pipeline style error construction
@@ -142,7 +142,7 @@ does_not_understand_message_test() ->
 
     Error2 = beamtalk_error:with_selector(Error1, 'foo'),
     ?assertEqual(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>}, Error2#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error2#beamtalk_error.message
     ).
 
 %%% Test: immutable_value message generation
@@ -196,7 +196,7 @@ does_not_understand_with_hint_test() ->
     ?assertEqual('Integer', Error#beamtalk_error.class),
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ),
     ?assertEqual(
         {beamtalk_string, <<"Check spelling or use 'respondsTo:' to verify method exists">>},
@@ -206,17 +206,19 @@ does_not_understand_with_hint_test() ->
 
     Formatted = iolist_to_binary(beamtalk_error:format(Error)),
     Expected =
-        <<"Integer does not understand 'foo'\nHint: Check spelling or use 'respondsTo:' to verify method exists">>,
+        <<"Integer has no `foo`.">>,
     ?assertEqual(Expected, Formatted).
 
 %%% Tests for new error kinds
 
 class_not_found_message_test() ->
     Error = beamtalk_error:new(class_not_found, 'Counter'),
-    ?assertEqual({beamtalk_string, <<"Class 'Counter' not found">>}, Error#beamtalk_error.message),
+    ?assertEqual(
+        {beamtalk_string, <<"No class is called `Counter`.">>}, Error#beamtalk_error.message
+    ),
     ErrorWithSel = beamtalk_error:with_selector(Error, increment),
     ?assertEqual(
-        {beamtalk_string, <<"Class 'Counter' not found (while resolving 'increment')">>},
+        {beamtalk_string, <<"No class is called `Counter`.">>},
         ErrorWithSel#beamtalk_error.message
     ).
 
@@ -376,8 +378,7 @@ format_safe_2_extracts_error_from_stacktrace_test() ->
     Result = beamtalk_error:format_safe({error, function_clause}, FakeStack),
     ?assert(is_binary(Result)),
     %% Should extract the DNU message, not just "{error,function_clause}"
-    ?assertNotEqual(nomatch, binary:match(Result, <<"UndefinedObject">>)),
-    ?assertNotEqual(nomatch, binary:match(Result, <<"config">>)).
+    ?assertNotEqual(nomatch, binary:match(Result, <<"nil has no `config`">>)).
 
 format_safe_2_uses_reason_when_it_is_beamtalk_error_test() ->
     BtError = beamtalk_error:new(class_not_found, 'MyClass'),
@@ -421,7 +422,7 @@ format_reason_with_beamtalk_error_record_test() ->
     Error = beamtalk_error:new(actor_dead, 'Counter'),
     Result = beamtalk_error:format_reason(error, Error),
     ?assert(is_binary(Result)),
-    ?assertEqual(<<"Counter actor process has terminated (Counter:actor_dead)">>, Result).
+    ?assertEqual(<<"This Counter has ended. (Counter:actor_dead)">>, Result).
 
 format_reason_with_exception_tagged_map_test() ->
     Error = beamtalk_error:new(does_not_understand, 'String'),
@@ -429,7 +430,7 @@ format_reason_with_exception_tagged_map_test() ->
     Wrapped = #{'$beamtalk_class' => 'NoSuchMethodError', error => Error1},
     Result = beamtalk_error:format_reason(error, Wrapped),
     ?assert(is_binary(Result)),
-    ?assertEqual(<<"String does not understand 'push:' (String:does_not_understand)">>, Result).
+    ?assertEqual(<<"String has no `push:`. (String:does_not_understand)">>, Result).
 
 format_reason_with_arbitrary_term_test() ->
     Result = beamtalk_error:format_reason(error, {badmatch, 42}),
@@ -555,11 +556,11 @@ reason_huge_binary_is_cut_test() ->
 generate_message_unicode_selector_test() ->
     Sel = list_to_atom("x_\x{3bb}:"),
     ?assertEqual(
-        unicode:characters_to_binary("Foo does not understand 'x_\x{3bb}:'"),
+        unicode:characters_to_binary("Foo has no `x_\x{3bb}:`."),
         beamtalk_error:generate_message(does_not_understand, 'Foo', Sel)
     ),
     ?assertEqual(
-        unicode:characters_to_binary("Foo does not understand 'x_\x{3bb}:'"),
+        unicode:characters_to_binary("Foo has no `x_\x{3bb}:`."),
         beamtalk_error:generate_message(
             does_not_understand, 'Foo', unicode:characters_to_binary("x_\x{3bb}:")
         )
@@ -572,12 +573,12 @@ generate_message_unicode_selector_test() ->
 actor_dead_message_test() ->
     Error1 = beamtalk_error:new(actor_dead, 'Counter'),
     ?assertEqual(
-        {beamtalk_string, <<"Counter actor process has terminated">>}, Error1#beamtalk_error.message
+        {beamtalk_string, <<"This Counter has ended.">>}, Error1#beamtalk_error.message
     ),
 
     Error2 = beamtalk_error:with_selector(Error1, 'increment'),
     ?assertEqual(
-        {beamtalk_string, <<"Cannot send 'increment' to Counter (actor process has terminated)">>},
+        {beamtalk_string, <<"This Counter has ended.">>},
         Error2#beamtalk_error.message
     ).
 
@@ -757,7 +758,7 @@ concat_dnu_hint_test_() ->
 removed_method_hint_test_() ->
     [
         ?_assertEqual(
-            <<"Float does not understand 'isNaN'\nHint: ",
+            <<"Float has no `isNaN`.\nHint: ",
                 (maps:get({'Float', isNaN}, ?BT_REMOVED_METHODS))/binary>>,
             beamtalk_error:format(beamtalk_error:does_not_understand('Float', isNaN))
         ),
@@ -777,7 +778,7 @@ removed_class_hint_test() ->
         beamtalk_error:format(beamtalk_class_dispatch:no_class_error('Future', new))
     end,
     ?assertEqual(
-        <<"Class 'Future' not found (while resolving 'new')\nHint: ", Hint/binary>>, Format()
+        <<"No class is called `Future`.\nHint: ", Hint/binary>>, Format()
     ),
     %% A class of that name of the user's own, whose module was refused at load.
     Refused = beamtalk_error:new(abi_mismatch, 'Future', undefined, <<"rebuild it">>),
@@ -806,13 +807,13 @@ string_method_on_a_binary_hint_test_() ->
         ?_assertEqual(nomatch, binary:match(Format(noSuchMethod), <<"asString">>))
     ].
 
-%%% BT-5973: other selectors keep the shared `respondsTo:` hint.
+%%% BT-5973: other selectors keep the shared `respondsTo:` hint. It says nothing about
+%%% this mistake, so it is not shown (BT-7377).
 non_await_dnu_hint_unchanged_test() ->
-    Error = beamtalk_error:does_not_understand('Integer', foo),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(beamtalk_error:format(Error), <<"Check spelling or use 'respondsTo:'">>)
-    ).
+    #beamtalk_error{hint = {beamtalk_string, Hint}} =
+        Error = beamtalk_error:does_not_understand('Integer', foo),
+    ?assertEqual(<<"Check spelling or use 'respondsTo:' to verify method exists">>, Hint),
+    ?assertEqual(<<"Integer has no `foo`.">>, beamtalk_error:format(Error)).
 
 %%% ---------------------------------------------------------------------------
 %%% raise_arg_type/6 (ADR 0160 decisions 4 and 5)
@@ -1042,3 +1043,49 @@ raised(Fun) ->
     catch
         error:Wrapped -> Wrapped
     end.
+
+%% BT-7377: what is shown of a slow actor and of a block with the wrong number of arguments.
+%% The general hint stays in the record only.
+slow_actor_and_block_arity_test_() ->
+    Pid = pid_to_list(self()),
+    Identity = list_to_binary(string:trim(Pid, both, "<>")),
+    Shown = fun beamtalk_error:format/1,
+    [
+        ?_assertEqual(
+            <<"This Account did not answer `slow` in time (", Identity/binary,
+                "). It may be busy, or waiting for another actor.">>,
+            Shown(beamtalk_error:actor_timeout('Account', slow, self()))
+        ),
+        ?_assertEqual(
+            <<"This actor did not answer `slow` in time. It may be busy, or waiting for another actor.">>,
+            Shown(beamtalk_error:actor_timeout(slow))
+        ),
+        ?_assertMatch(
+            #beamtalk_error{kind = timeout, class = unknown, hint = {beamtalk_string, _}},
+            beamtalk_error:actor_timeout('Account', slow, self())
+        )
+        | [
+            ?_assertEqual(Text, Shown(beamtalk_error:block_arity(Expected, Actual)))
+         || {Expected, Actual, Text} <- [
+                {0, 1, <<"This block takes no arguments, but got 1.">>},
+                {1, 0, <<"This block takes 1 argument, but got none.">>},
+                {1, 2, <<"This block takes 1 argument, but got 2.">>},
+                {2, 1, <<"This block takes 2 arguments, but got 1.">>}
+            ]
+        ]
+    ].
+
+%% A start that failed with `signal:reason:` still tells the reason.
+start_reason_hint_keeps_the_reason_test() ->
+    Error = beamtalk_error:with_details(
+        beamtalk_error:with_message(beamtalk_error:new(user_error, 'Error'), <<"cannot bind">>),
+        #{signal_reason => eaddrinuse}
+    ),
+    Shown = beamtalk_error:format(Error),
+    ?assertMatch({_, _}, binary:match(Shown, <<"\nReason: ">>)),
+    ?assertEqual(Shown, beamtalk_error:start_reason_hint(Error)).
+
+class_does_not_understand_says_its_side_test() ->
+    #beamtalk_error{details = Details} =
+        beamtalk_error:class_does_not_understand('Counter', craete),
+    ?assertMatch(#{side := class}, Details).

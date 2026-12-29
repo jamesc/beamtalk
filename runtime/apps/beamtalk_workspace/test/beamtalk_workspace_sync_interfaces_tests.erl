@@ -140,7 +140,7 @@ a_real_mistake_still_warns(Ctx) ->
     write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => 1 + Outcome make\n"),
     write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class build -> Integer => 1\n"),
     {[], Warnings} = sync(Ctx),
-    ?assertMatch([_ | _], [W || W <- Warnings, contains(W, "does not understand 'make'")]).
+    ?assertMatch([_ | _], [W || W <- Warnings, contains(W, "has no `make`")]).
 
 %% `new:` of a class that is an `Object` until its own file is loaded was an error.
 a_class_of_another_kind(Ctx) ->

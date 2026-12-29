@@ -368,7 +368,7 @@ make_test_exception() ->
         kind = does_not_understand,
         class = 'Integer',
         selector = 'foo',
-        message = {beamtalk_string, <<"Integer does not understand 'foo'">>},
+        message = {beamtalk_string, <<"Integer has no `foo`.">>},
         hint = {beamtalk_string, <<"Check spelling">>},
         details = #{extra => data}
     },
@@ -377,7 +377,7 @@ make_test_exception() ->
 dispatch_message_test() ->
     Ex = make_test_exception(),
     ?assertEqual(
-        {beamtalk_string, <<"Integer does not understand 'foo'">>},
+        {beamtalk_string, <<"Integer has no `foo`.">>},
         beamtalk_exception_handler:dispatch('message', [], Ex)
     ).
 

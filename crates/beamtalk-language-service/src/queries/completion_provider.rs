@@ -230,6 +230,17 @@ pub(crate) fn compute_completions_with_analysis(
     {
         return erlang_completions;
     }
+    // After `package@`, only that package's names fit (ADR 0070 §4).
+    if let Some(package) = qualifier_before_cursor(source, offset) {
+        return compute_qualified_completions(
+            package,
+            module,
+            hierarchy,
+            current_package,
+            alias_registry.map(AsRef::as_ref),
+            protocol_registry.as_deref(),
+        );
+    }
     // Determine class context at cursor position
     let context = find_class_context(module, offset, true);
     // Check for `self.` context — if cursor is right after `self.` inside an
@@ -800,6 +811,63 @@ fn find_method_at_offset(module: &Module, offset: u32) -> Option<&MethodDefiniti
         }
     }
     None
+}
+/// The `json` of a `json@` or `json@Par` that ends at the cursor.
+fn qualifier_before_cursor(source: &str, offset: u32) -> Option<&str> {
+    let before = source.get(..offset as usize)?;
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let before = before.trim_end_matches(is_name).strip_suffix('@')?;
+    let package = &before[before.trim_end_matches(is_name).len()..];
+    package
+        .starts_with(|c: char| c.is_ascii_lowercase())
+        .then_some(package)
+}
+
+/// The classes, protocols and type aliases of `package`, for `package@`.
+fn compute_qualified_completions(
+    package: &str,
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    current_package: Option<&str>,
+    alias_registry: Option<&AliasRegistry>,
+    protocol_registry: Option<&ProtocolRegistry>,
+) -> Vec<Completion> {
+    // What the current package declares carries no package in the registries
+    // of protocols and aliases.
+    let declares = |declared: Option<&str>| declared.or(current_package) == Some(package);
+    let mut completions = Vec::new();
+    add_class_name_completions(module, hierarchy, current_package, &mut completions);
+    completions.retain(|c| {
+        let protocol = protocol_registry.and_then(|registry| registry.get(&c.label));
+        match hierarchy.get_class(&c.label).map(|class| &class.package) {
+            Some(Some(owner)) => owner == package,
+            _ => protocol.is_some_and(|protocol| declares(protocol.package.as_deref())),
+        }
+    });
+    if let Some(aliases) = alias_registry {
+        let mut names = Vec::new();
+        add_alias_name_completions(module, aliases, current_package, &mut names);
+        names.retain(|c| {
+            declares(
+                aliases
+                    .get(&c.label)
+                    .and_then(|alias| alias.package.as_deref()),
+            )
+        });
+        completions.append(&mut names);
+    }
+    if let Some(protocols) = protocol_registry {
+        for name in protocols.protocol_names() {
+            let owner = protocols.get(name).and_then(|p| p.package.as_deref());
+            if declares(owner) && hierarchy.get_class(name).is_none() {
+                completions.push(
+                    Completion::new(name.as_str(), CompletionKind::Class)
+                        .with_documentation(format!("Protocol: {name}")),
+                );
+            }
+        }
+    }
+    completions
 }
 /// Adds class names as completions (from module + hierarchy builtins).
 fn add_class_name_completions(
@@ -3748,10 +3816,7 @@ mod tests {
             name: "SecretKey".into(),
             params: vec![],
             annotation: beamtalk_core::ast::TypeAnnotation::Simple(
-                beamtalk_core::ast::Identifier {
-                    name: "String".into(),
-                    span: Span::new(0, 1),
-                },
+                beamtalk_core::ast::Identifier::new("String", Span::new(0, 1)),
             ),
             is_internal: true,
             package: Some("other_pkg".into()),
@@ -3763,10 +3828,7 @@ mod tests {
             name: "LocalKey".into(),
             params: vec![],
             annotation: beamtalk_core::ast::TypeAnnotation::Simple(
-                beamtalk_core::ast::Identifier {
-                    name: "String".into(),
-                    span: Span::new(0, 1),
-                },
+                beamtalk_core::ast::Identifier::new("String", Span::new(0, 1)),
             ),
             is_internal: true,
             package: Some("my_pkg".into()),

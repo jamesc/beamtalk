@@ -15,6 +15,7 @@
 use crate::ast::{Expression, MessageSelector, WellKnownSelector};
 use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
+use crate::semantic_analysis::near_names::no_method_message;
 use crate::semantic_analysis::number_coercion::NumberResult;
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
@@ -2346,6 +2347,7 @@ impl TypeChecker {
         } else {
             members
         };
+        self.check_union_internal_access(members, selector, arguments, span, hierarchy);
         let mut missing_members: Vec<&InferredType> = Vec::new();
         let mut return_types: Vec<InferredType> = Vec::new();
         let mut responding_count: usize = 0;
@@ -2723,9 +2725,11 @@ impl TypeChecker {
                     )
                 })
                 .collect();
-            let message = format!(
-                "{} do not understand '{selector}' (in union {union_display})",
-                missing_display.join(", ")
+            let message = no_method_message(
+                &missing_display.join(", "),
+                false,
+                selector,
+                &format!(" (in union {union_display})"),
             );
             let diag = match severity {
                 Severity::Warning => Diagnostic::warning(message, span),

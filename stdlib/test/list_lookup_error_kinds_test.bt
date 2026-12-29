@@ -36,7 +36,7 @@ TestCase subclass: ListLookupErrorKindsTest
   testDetectMessageNamesTheCondition =>
     message := [#(1, 2, 3) detect: [:x | x > 10]] on: Error do: [:e | e message]
     self assert: (message includesSubstring: "not found")
-    self deny: (message includesSubstring: "does not understand")
+    self deny: (message includesSubstring: " has no ")
 
   // not_found classifies as RuntimeError, so `on:do:` can discriminate it
   // from an unrelated failure raised by the same block.
@@ -108,7 +108,7 @@ TestCase subclass: ListLookupErrorKindsTest
   testFromToMessageNamesTheCondition =>
     message := [#(1, 2, 3) from: -1 to: 2] on: Error do: [:e | e message]
     self assert: (message includesSubstring: "index out of bounds")
-    self deny: (message includesSubstring: "does not understand")
+    self deny: (message includesSubstring: " has no ")
 
   testFromToIndexOutOfBoundsIsCatchableAsRuntimeError =>
     caught := [#(1, 2, 3) from: -1 to: 2] on: RuntimeError do: [:e | "caught"]

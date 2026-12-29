@@ -318,18 +318,14 @@ fn cross_process_dnu_wording_matches_local_send() {
     );
     assert_eq!(
         actor_dnu.message.as_str(),
-        "ActorLogger does not understand 'logg:'",
+        "ActorLogger has no `logg:`. Did you mean `log:`?",
         "cross-process DNU wording must match the unified local-send format"
     );
     assert_eq!(
         local_dnu.message.as_str(),
-        "LocalLogger does not understand 'logg:'"
+        "LocalLogger has no `logg:`. Did you mean `log:`?"
     );
-    assert_eq!(
-        actor_dnu.hint.as_deref(),
-        Some("Did you mean 'log:'?"),
-        "the did-you-mean hint must survive the process boundary"
-    );
+    assert_eq!(actor_dnu.hint, None);
 
     // The wording is identical once the receiver class name is factored out.
     assert_eq!(

@@ -80,7 +80,7 @@ fn test_super_unknown_selector_warns() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         warnings.len(),
@@ -150,7 +150,7 @@ fn test_string_plus_integer_warns_unknown_selector() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].message.contains("String"));

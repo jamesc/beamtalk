@@ -240,6 +240,43 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "the kept runs (BT-7376)" do
+    test "each has a call of its own" do
+      test = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :keep_run} => fn args -> send(test, args) && :ok end,
+        {:beamtalk_repl_ops, :kept_runs} => {:ok, ["one"]},
+        {:beamtalk_repl_ops, :forget_runs} => fn args -> send(test, args) && :ok end
+      })
+
+      assert Workspace.keep_run("sealed") == :ok
+      assert_received ["sealed"]
+      assert Workspace.kept_runs() == {:ok, ["one"]}
+      assert Workspace.forget_runs() == :ok
+      assert_received []
+    end
+
+    test "a workspace without them, or none, is an error in each" do
+      for {reply, reason} <- [
+            {{:badrpc, {:EXIT, {:undef, []}}}, :workspace_too_old},
+            {{:badrpc, :nodedown}, :noconnection},
+            {{:ok, :odd}, :noconnection},
+            {{:error, :no}, :no}
+          ] do
+        mock_rpc(%{
+          {:beamtalk_repl_ops, :keep_run} => reply,
+          {:beamtalk_repl_ops, :kept_runs} => reply,
+          {:beamtalk_repl_ops, :forget_runs} => reply
+        })
+
+        assert Workspace.keep_run("sealed") == {:error, reason}
+        assert Workspace.kept_runs() == {:error, reason}
+        assert Workspace.forget_runs() == {:error, reason}
+      end
+    end
+  end
+
   describe "start_session/1,2 — session creation (all rpc branches)" do
     test "start_session/2 returns the remote session pid on success" do
       pid = self()
@@ -901,6 +938,25 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "crashes/0 and subscribe_crashes/1 (BT-7386)" do
+    test "the list comes as it is, and an older workspace has none" do
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => %{entries: [%{id: 1}], left_out: 0}})
+      assert Workspace.crashes() == {:ok, [%{id: 1}]}
+
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:badrpc, {:EXIT, {:undef, []}}}})
+      assert {:error, _} = Workspace.crashes()
+
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:error, :unavailable}})
+      assert {:error, _} = Workspace.crashes()
+    end
+
+    test "the page's process is told of the next one" do
+      me = self()
+      mock_rpc(%{{:beamtalk_repl_subscriptions, :subscribe_crashes} => fn [^me] -> :ok end})
+      assert Workspace.subscribe_crashes(me) == :ok
+    end
+  end
+
   describe "test-runner surface: list_tests/0, run_tests/2, load_tests/1, cancel_tests/1 (BT-2557)" do
     test "list_tests/0 returns the discovered classes" do
       mock_rpc(
@@ -1061,6 +1117,7 @@ defmodule BtAttach.WorkspaceRpcTest do
           send(test_pid, {:sent, op, params})
 
           case op do
+            "load-tests" when is_map_key(params, "background") -> {:value, %{"load" => params}}
             "load-tests" -> {:value, %{"classes" => []}}
             _ -> {:test_results, %{tests: []}}
           end
@@ -1072,11 +1129,31 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert {:ok, _} = Workspace.load_tests("r3")
       assert {:ok, _} = Workspace.run_tests(nil)
 
+      for {class, more} <- [{nil, %{}}, {"CounterTest", %{"class" => "CounterTest"}}] do
+        sent = Map.merge(%{"run" => "r4", "background" => true}, more)
+        assert Workspace.start_loading_tests("r4", class) == {:ok, sent}
+      end
+
       assert_received {:sent, "test-all", %{"run" => "r1"}}
       assert_received {:sent, "test", %{"class" => "CounterTest", "run" => "r2"}}
       assert_received {:sent, "load-tests", %{"run" => "r3"}}
       assert_received {:sent, "test-all", params}
       refute Map.has_key?(params, "run")
+    end
+
+    test "what is not there in the test files or their load is nil, not `:null`" do
+      row = %{"name" => "FooTest", "superclass" => :null}
+      load = %{"run" => "r1", "of" => :null, "state" => "starting"}
+      told = %{"state" => "ready", "classes" => [row], "load" => load}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, told}))
+
+      assert {:value, %{"classes" => [%{"superclass" => nil}], "load" => %{"of" => nil}}} =
+               Workspace.project_tests(%{"kind" => "classes"})
+
+      assert {:ok, %{"of" => nil}} = Workspace.start_loading_tests("r1", nil)
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{told | "load" => :null}}))
+      assert {:value, %{"load" => nil}} = Workspace.project_tests(%{"kind" => "load"})
     end
 
     test "cancel_tests/1 sends cancel-tests with the run id, on the short timeout" do
@@ -2136,11 +2213,10 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       err =
         {:beamtalk_error, :does_not_understand, :Counter, :foo,
-         {:beamtalk_string, "Counter does not understand #foo"},
-         {:beamtalk_string, "Check spelling"}, %{}}
+         {:beamtalk_string, "Counter has no #foo"}, {:beamtalk_string, "Check spelling"}, %{}}
 
       assert Workspace.render_error(err) ==
-               "Counter does not understand #foo\nHint: Check spelling"
+               "Counter has no #foo\nHint: Check spelling"
 
       assert Workspace.render_error({:unreachable, :nodedown}) =~ "not reachable"
     end

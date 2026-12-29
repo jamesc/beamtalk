@@ -5,7 +5,7 @@
 //
 // When setUp ends with an untaken conditional, the last expression evaluates
 // to false/nil. The BUnit runner must NOT use that value as self — doing so
-// would cause every test to fail with "False does not understand 'assert:'".
+// would cause every test to fail with "False has no `assert:`".
 
 TestCase subclass: SetupReturnValueTest
 

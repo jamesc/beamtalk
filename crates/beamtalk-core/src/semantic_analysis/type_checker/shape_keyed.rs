@@ -402,7 +402,7 @@ impl TypeChecker {
             })
             .flatten()
             .collect();
-        let hint = match Self::closest_key(key, &names) {
+        let hint = match crate::semantic_analysis::near_names::nearest_name(key, &names) {
             Some(near) => eco_format!("{consequence}. Did you mean `#{near}`?"),
             None => EcoString::from(consequence),
         };

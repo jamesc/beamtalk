@@ -15,8 +15,8 @@
 //! - Arity mismatches — known Erlang functions called with wrong argument count
 
 use crate::ast::{
-    ClassKind, Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module,
-    TypeAnnotation,
+    ClassKind, Expression, ExpressionStatement, Identifier, MessageSelector, MethodDefinition,
+    Module, TypeAnnotation,
 };
 use crate::ast_walker::{
     for_each_expr_type_annotation, for_each_type_child, walk_expression, walk_module,
@@ -24,9 +24,11 @@ use crate::ast_walker::{
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
+use crate::semantic_analysis::near_names::{
+    near_names, nearest_name, no_class_message, with_near_names,
+};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::removed_names::{RemovedClass, removed_class};
-use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
 use crate::semantic_analysis::type_checker::type_keyword_class;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -182,25 +184,45 @@ fn visit_unresolved_class(
             return;
         }
 
-        diagnostics.push(unresolved_class_diagnostic(class_name, *span));
+        diagnostics.push(unresolved_class_diagnostic(
+            class_name,
+            hierarchy,
+            protocol_registry,
+            *span,
+        ));
     }
 }
 
-/// The "Unresolved class" warning (ADR 0100) for a class name that is neither
+/// The unresolved-class warning (ADR 0100) for a class name that is neither
 /// in the hierarchy nor a protocol. The one place its message and hint are
-/// spelled; every unresolved-class check builds it here.
-pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagnostic {
-    Diagnostic::warning(format!("Unresolved class `{class_name}`"), span)
-        .with_hint(removed_class(class_name).map_or_else(
-            || {
-                "This class is not defined in the current compilation unit or standard library. \
-                 Suppress with @expect unresolved_class if it exists at runtime."
-                    .to_string()
-            },
-            RemovedClass::hint,
-        ))
+/// put together; every unresolved-class check builds it here.
+pub(super) fn unresolved_class_diagnostic(
+    class_name: &str,
+    hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
+    span: Span,
+) -> Diagnostic {
+    let removed = removed_class(class_name);
+    let near = if removed.is_some() {
+        Vec::new()
+    } else {
+        near_names(
+            class_name,
+            hierarchy
+                .class_names()
+                .chain(protocol_registry.protocol_names()),
+        )
+    };
+    let message = with_near_names(&no_class_message(class_name), &near);
+    let mut diag = Diagnostic::warning(message, span)
         .with_category(DiagnosticCategory::UnresolvedClass)
-        .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()))
+        .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()));
+    if let Some(removed) = removed {
+        diag = diag.with_hint(removed.hint());
+    } else if near.is_empty() {
+        diag = diag.with_hint("If it exists when the code runs, write @expect unresolved_class.");
+    }
+    diag
 }
 
 // ── Unknown superclasses (BT-7127) ──────────────────────────────────────────
@@ -289,7 +311,7 @@ fn first_unknown_ancestor(
 /// protocol or alias: the type-position keywords the resolver maps
 /// (`nil`, `true`, `false`) and the names it dispatches on itself
 /// (`WellKnownClass`: the gradual top `Dynamic`, the bottom `Never`, …).
-fn is_resolver_known_type_name(name: &str) -> bool {
+pub(super) fn is_resolver_known_type_name(name: &str) -> bool {
     type_keyword_class(name).is_some() || WellKnownClass::from_str(name).is_some()
 }
 
@@ -476,20 +498,23 @@ impl AnnotationChecker<'_> {
     /// Walks a type annotation's structure, checking every named position.
     fn check_annotation(&mut self, ann: &TypeAnnotation) {
         match ann {
-            TypeAnnotation::Simple(id) => self.check_name(id.name.as_str(), id.span),
+            TypeAnnotation::Simple(id) => self.check_name(id),
             TypeAnnotation::Generic { base, .. } => {
-                self.check_name(base.name.as_str(), base.span);
+                self.check_name(base);
             }
             TypeAnnotation::ClassOf { class_name, .. } => {
-                self.check_name(class_name.name.as_str(), class_name.span);
+                self.check_name(class_name);
             }
             _ => {}
         }
         for_each_type_child(ann, &mut |child| self.check_annotation(child));
     }
 
-    fn check_name(&mut self, name: &str, span: Span) {
-        if BUILTIN_CLASS_NAMES.contains(&name)
+    fn check_name(&mut self, id: &Identifier) {
+        let (name, span) = (id.name.as_str(), id.span);
+        // `package@Name` is `check_type_name_packages`'s.
+        if id.package.is_some()
+            || BUILTIN_CLASS_NAMES.contains(&name)
             || is_resolver_known_type_name(name)
             || is_generic_type_param(name)
             || self.type_params.iter().any(|tp| tp == name)
@@ -503,7 +528,7 @@ impl AnnotationChecker<'_> {
             // What other languages call the gradual top.
             "Any" => Some(WellKnownClass::Dynamic.as_str().into()),
             _ if removed_class(name).is_some() => None,
-            _ => closest_name(
+            _ => nearest_name(
                 name,
                 self.hierarchy
                     .class_names()
@@ -537,29 +562,6 @@ fn unknown_type_diagnostic(name: &str, suggestion: Option<&str>, span: Span) -> 
         ))
         .with_category(DiagnosticCategory::UnresolvedClass)
         .with_subject(DiagnosticSubject::UnresolvedClass(name.into()))
-}
-
-/// Finds the closest of `candidates` to `target` by edit distance, mirroring
-/// `validation/`'s `closest_state_slot` thresholding (distance > 0,
-/// distance ≤ 3, distance less than half the target's length).
-fn closest_name<'a>(
-    target: &str,
-    candidates: impl Iterator<Item = &'a EcoString>,
-) -> Option<EcoString> {
-    let mut best: Option<(&EcoString, usize)> = None;
-    for name in candidates {
-        let dist = edit_distance(target, name.as_str());
-        if dist > 0
-            && dist <= 3
-            && dist < target.len() / 2 + 1
-            // Ties go to the alphabetically first name: the stores are
-            // `HashMap`s, so "first seen" is not stable (BT-5184).
-            && best.is_none_or(|(b, d)| dist < d || (dist == d && name < b))
-        {
-            best = Some((name, dist));
-        }
-    }
-    best.map(|(name, _)| name.clone())
 }
 
 // ── Unresolved FFI modules ───────────────────────────────────────────────────
@@ -943,7 +945,11 @@ mod tests {
         check_unresolved_classes(&module, &hierarchy, &ProtocolRegistry::new(), &mut diags);
 
         assert_eq!(diags.len(), 1);
-        assert!(diags[0].message.contains("Unresolved class `NonExistent`"));
+        assert!(
+            diags[0]
+                .message
+                .contains("No class is called `NonExistent`.")
+        );
         assert_eq!(diags[0].category, Some(DiagnosticCategory::UnresolvedClass));
     }
 
@@ -1018,7 +1024,7 @@ mod tests {
         check_unresolved_classes(&module, &hierarchy, &registry, &mut diags);
         diags
             .iter()
-            .filter(|d| d.message.starts_with("Unresolved class"))
+            .filter(|d| d.message.starts_with("No class is called"))
             .map(|d| d.message.to_string())
             .collect()
     }
@@ -1029,7 +1035,7 @@ mod tests {
             let src = format!("{sup} subclass: Holder\n  state: items = Lsit new\n");
             assert_eq!(
                 unresolved_names(&src),
-                vec!["Unresolved class `Lsit`".to_string()],
+                vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
                 "{sup} subclass state default"
             );
         }
@@ -1039,12 +1045,12 @@ mod tests {
     fn unresolved_class_in_class_method_and_protocol_provided_method() {
         assert_eq!(
             unresolved_names("Object subclass: Holder\n  class limit => Lsit new\n"),
-            vec!["Unresolved class `Lsit`".to_string()],
+            vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
             "class-side constant"
         );
         assert_eq!(
             unresolved_names("Protocol define: Greeter\n  greet => Lsit new\n"),
-            vec!["Unresolved class `Lsit`".to_string()],
+            vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
             "unused protocol provided method"
         );
     }
@@ -1074,7 +1080,7 @@ mod tests {
             if let Expression::ClassReference { name, .. } = e {
                 let n = name.name.as_str();
                 if !hierarchy.has_class(n) && !registry.has_protocol(n) {
-                    seen.insert(format!("Unresolved class `{n}`"));
+                    seen.insert(format!("No class is called `{n}`."));
                 }
             }
         });
@@ -1233,13 +1239,15 @@ mod tests {
     fn test_removed_class_says_what_to_use() {
         let hint = removed_class("Future").unwrap().hint();
         let span = Span::new(0, 6);
+        let (hierarchy, protocols) = (ClassHierarchy::with_builtins(), ProtocolRegistry::new());
         for diag in [
-            unresolved_class_diagnostic("Future", span),
+            unresolved_class_diagnostic("Future", &hierarchy, &protocols, span),
             unknown_type_diagnostic("Future", None, span),
         ] {
             assert_eq!(diag.hint.as_deref(), Some(hint.as_str()));
         }
-        let other = unresolved_class_diagnostic("Futur", span).hint.unwrap();
+        let other = unresolved_class_diagnostic("Futur", &hierarchy, &protocols, span);
+        let other = other.hint.unwrap();
         assert!(!other.contains("removed"), "{other}");
     }
 

@@ -39,6 +39,10 @@ shortProxy := slow withTimeout: 50
 [shortProxy slowGet: 500] on: Error do: [:e | e kind]
 // => #timeout
 
+// BT-7377: it names the actor that is slow.
+[shortProxy slowGet: 500] on: Error do: [:e | e message]
+// => "This SlowE2EActor did not answer `slowGet:` in time (_). It may be busy, or waiting for another actor."
+
 // ===========================================================================
 // INFINITY TIMEOUT
 // ===========================================================================

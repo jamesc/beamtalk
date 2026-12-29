@@ -328,12 +328,22 @@ pub(crate) fn read_json(ws: &mut WebSocket<std::net::TcpStream>) -> Option<serde
 pub(crate) fn spawn_auth_ok_server(
     handler: impl Fn(serde_json::Value, &mut WebSocket<std::net::TcpStream>) + Send + Sync + 'static,
 ) -> u16 {
+    spawn_auth_ok_server_of(None, handler)
+}
+
+/// [`spawn_auth_ok_server`] that says it is of `versions` (`None`: of the
+/// client's).
+pub(crate) fn spawn_auth_ok_server_of(
+    versions: Option<serde_json::Value>,
+    handler: impl Fn(serde_json::Value, &mut WebSocket<std::net::TcpStream>) + Send + Sync + 'static,
+) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake server");
     let port = listener.local_addr().expect("local_addr").port();
     let handler = std::sync::Arc::new(handler);
     std::thread::spawn(move || {
         for (nth, stream) in listener.incoming().flatten().enumerate() {
             let handler = std::sync::Arc::clone(&handler);
+            let other = versions.clone();
             std::thread::spawn(move || {
                 let session = match nth {
                     0 => "sess-test".to_string(),
@@ -342,10 +352,10 @@ pub(crate) fn spawn_auth_ok_server(
                 let Ok(mut ws) = tungstenite::accept(stream) else {
                     return;
                 };
-                // This fake models a version-matching node (BT-4327).
-                let Some(versions) = fake_node_handshake_as(&mut ws, &session) else {
+                let Some(claimed) = fake_node_handshake_as(&mut ws, &session) else {
                     return;
                 };
+                let versions = other.unwrap_or(claimed);
                 while let Some(req) = read_json(&mut ws) {
                     // Answer every connect-time `describe` version check in
                     // the fake itself — the per-test `handler` only models

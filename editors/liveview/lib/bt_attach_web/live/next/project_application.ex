@@ -5,7 +5,8 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
   @moduledoc """
   The project's application on every view of `/next` (BT-7373). A project opens although
   its application doesn't start; then a line says so and why, with "Try again". It goes by
-  itself once the application runs, whoever started it.
+  itself once the application runs, whoever started it. The project's own page then says
+  that it runs (`Home`).
   """
 
   use Phoenix.Component
@@ -16,7 +17,8 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.RequestContext
 
-  def init_assigns, do: %{application: nil, application_error: nil}
+  @doc "`application` is one that doesn't run; `application_runs` whether there is one that does."
+  def init_assigns, do: %{application: nil, application_error: nil, application_runs: false}
 
   @doc "Read how it is. If that can't be told now, what is known stays."
   def load(socket) do
@@ -28,11 +30,16 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
 
   defp read(socket), do: Facade.dispatch(:application, %{}, RequestContext.build(socket))
 
-  # `nil` stands for one that runs, too: there is nothing to say.
   defp show(socket, %{state: state} = application) when state != "running",
-    do: assign(socket, :application, application)
+    do: assign(socket, application: application, application_runs: false)
 
-  defp show(socket, _none), do: assign(socket, application: nil, application_error: nil)
+  defp show(socket, running_or_none),
+    do:
+      assign(socket,
+        application: nil,
+        application_error: nil,
+        application_runs: running_or_none != nil
+      )
 
   @doc "Start it. That may take long, so the page doesn't wait for it."
   def start(%{assigns: %{application: %{state: state} = application}} = socket)

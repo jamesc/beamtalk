@@ -27,7 +27,7 @@ use crate::server::params::{
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
-    validate_selector,
+    validate_class_reference, validate_selector,
 };
 
 /// Add the warnings an operation reply carries to `text`: the compiler's of the
@@ -53,7 +53,7 @@ impl BeamtalkMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("reload_class");
         tracing::debug!(tool = "reload_class", class = %params.class, "tool invoked");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let response = self
             .client
             .reload_class(&params.class)
@@ -86,7 +86,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<ReadMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("read_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')
@@ -140,7 +140,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<SaveMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("save_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')
@@ -218,7 +218,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<TryMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("try_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')
@@ -319,8 +319,7 @@ impl BeamtalkMcp {
     /// is Beamtalk code, a `selector_not_found` reply evaluates that code and
     /// answers its value, as `removeSelector:ifAbsent:` would (BT-5802).
     /// Removal re-exposes any inherited implementation
-    /// immediately, no restart needed, and installs unconditionally including
-    /// on stdlib classes — flushability, not refusal, same as `save_method`.
+    /// immediately, no restart needed. Refused on stdlib classes.
     #[tool(
         description = "Remove a method from the running class; an inherited one takes its place. The file changes only with a later flush. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
@@ -330,7 +329,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<RemoveMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("remove_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')
@@ -395,7 +394,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<RemoveClassParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("remove_class");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         tracing::debug!(tool = "remove_class", class = %params.class, "tool invoked");
 
         let response = self
@@ -440,7 +439,7 @@ impl BeamtalkMcp {
     /// 0114 "Flush" reuses ADR 0113's tier verbatim, extended to genuinely
     /// multi-file staging).
     #[tool(
-        description = "Rename a class and all references to it in the project, in the running system. Files change only with a later flush with confirm_destructive.",
+        description = "Rename a class and the references to it in loaded code (load tests first), in the running system. Files change only with a later flush with confirm_destructive.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_class(
@@ -448,7 +447,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<RenameClassParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("rename_class");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         validate_class_name(&params.new_name)?;
         tracing::debug!(
             tool = "rename_class",
@@ -498,7 +497,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<RenameMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("rename_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')
@@ -548,7 +547,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<PrecheckMethodParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("precheck_method");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         let selector = params
             .selector
             .strip_prefix('#')

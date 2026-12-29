@@ -81,7 +81,9 @@ async fn did_close_keeps_preloaded_file_indexed_from_disk() {
     );
     let diags = svc.diagnostics(&engine_utf8);
     assert!(
-        !diags.iter().any(|d| d.message.contains("Unresolved class")),
+        !diags
+            .iter()
+            .any(|d| d.message.contains("No class is called")),
         "workflow_engine.bt must still resolve WorkflowExecution after \
              workflow_execution.bt's tab is closed, got {diags:?}"
     );

@@ -350,7 +350,7 @@ too. A rename is recorded under the new name: after `Foo renameTo: #Bar`, `:flus
 applies it. `Logger disableAllDebug` turns its debug target off, with all others.
 
 A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,
-also when `Foo` has been renamed. The compiler warns ``Unresolved class `Foo` `` about such a name.
+also when `Foo` has been renamed. The compiler warns ``No class is called `Foo`.`` about such a name.
 
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
@@ -605,7 +605,7 @@ at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
 ```text
 ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
-   AdminPanel>>onClick (line 9): Counter does not understand 'reset'
+   AdminPanel>>onClick (line 9): Counter has no `reset`.
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
 ```
 
@@ -831,7 +831,7 @@ class's current `T`:
    to the running dictionary; otherwise that step is a no-op.
 2. **Reconcile** against the declared field list (the flattened one,
    inherited fields included). A declared field present in the dictionary is
-   kept, whether or not it is `late` (see [`late` Slots](guide-types.md#late-slots-adr-0124));
+   kept, whether or not it is `late` (see [`late` Slots](guide-types.md#late-slots));
    absent gets its declared default; absent with no default is `nil` on an
    untyped class and a **failure** on a `typed` one (a migration may not
    leave a typed slot unset, same rule ADR 0078 enforces after
@@ -872,12 +872,12 @@ Cart reload
 The reload reports an `instances_suspended` finding with `error` severity (the suspended pids are in its `pids`):
 
 ```text
-1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary does not understand 'item' — fix the hook and reload again, or stop them via Node current actors
+1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary has no `item` — fix the hook and reload again, or stop them via Node current actors
 ```
 
 The suspended instance's state is intact and inspectable — but not through
 an ordinary message send: `anActor inspect` (see
-[Navigable Inspector](guide-generics-protocols-traits.md#navigable-inspector-adr-0095)) is itself a send, so
+[Navigable Inspector](guide-generics-protocols-traits.md#inspector)) is itself a send, so
 it lands in the actor's mailbox like any other and cannot be answered while
 suspended. `sys:get_state`/`sys:get_status` are OTP **debug** messages, not
 `gen_server` calls — they bypass the mailbox entirely, which is what makes a
@@ -909,7 +909,7 @@ continues on a wrong-shaped map, and nothing is lost in the meantime. The
 error is a `#timeout` like any other, and its hint says why there is no answer:
 
 ```text
-Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
+Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary has no `item`. Fix it and reload Cart, or end the actor with 'kill'
 ```
 
 Instances also stay suspended when their class is redefined as one that is no

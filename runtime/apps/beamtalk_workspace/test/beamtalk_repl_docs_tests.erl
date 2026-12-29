@@ -752,7 +752,7 @@ format_method_doc_class_side_test_() ->
         end},
         {"format_method_doc_class_side returns error for unknown method", fun() ->
             ?assertMatch(
-                {error, {method_not_found, 'Integer', <<"xyzzy_not_a_class_method">>}},
+                {error, {class_method_not_found, 'Integer', <<"xyzzy_not_a_class_method">>}},
                 beamtalk_repl_docs:format_method_doc_class_side(
                     'Integer', <<"xyzzy_not_a_class_method">>
                 )

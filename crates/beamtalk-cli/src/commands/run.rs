@@ -205,10 +205,11 @@ fn ensure_runtime_built(
 /// Returns `true` when the selector is the arity-1 keyword form (carries args),
 /// `false` for the unary form.
 pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> Result<bool> {
-    if !beamtalk_core::source_analysis::is_valid_class_name(class_name) {
+    if beamtalk_core::source_analysis::split_class_reference(class_name).is_none() {
         miette::bail!(
             "Invalid class name '{class_name}': class names must start with an ASCII uppercase \
-             letter and contain only ASCII alphanumeric characters and underscores"
+             letter and contain only ASCII alphanumeric characters and underscores, and may have \
+             their package in front (`json@Parser`)"
         );
     }
 
@@ -513,6 +514,9 @@ fn run_connected(
 
     errln!("Connecting to workspace {workspace_id} (port {port})...");
     let mut client = connect_with_retries(&paths.workspaces_base_dir()?, &host, port, &cookie)?;
+    if let Some(note) = client.other_build_note("this command") {
+        errln!("{note}");
+    }
 
     errln!("Running {class_name}>>{selector} (connected)...\n");
 
@@ -607,7 +611,7 @@ fn build_script_eval_cmd(
     // `run` always passes its option, so the hidden-frames notice (which names
     // `--raw-mfa`) is printed here and not for an escript's `dispatch/3`.
     let dispatch_call = format!(
-        "beamtalk_script_harness:dispatch('{class_name}', {selector_atom}, {dispatch_args}, \
+        "beamtalk_script_harness:dispatch(EntryClass, {selector_atom}, {dispatch_args}, \
          #{{raw_mfa => {raw_mfa}}})"
     );
 
@@ -622,12 +626,12 @@ fn build_script_eval_cmd(
          project_path => <<\"{project_path_escaped}\"/utf8>>, \
          mode => run, \
          node_owning => true}}), \
-         case beamtalk_class_registry:class_exists('{class_name}') of \
-             false -> \
-                 beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []), \
-                 halt(1); \
-             true -> \
-                 {dispatch_call} \
+         case beamtalk_class_lookup:find(<<\"{class_name}\">>) of \
+             {{ok, EntryClass}} -> \
+                 {dispatch_call}; \
+             _ -> \
+                 beamtalk_script_harness:write_error(\"Error: ~ts~n\", [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]), \
+                 halt(1) \
          end.",
         log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
@@ -706,6 +710,15 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
+    let repl_startup::DiscoveredRuntime {
+        runtime_dir,
+        layout,
+        paths: beam_paths,
+    } = repl_startup::discover_beam_paths()?;
+    let mut start =
+        workspace::ProjectStart::begin(env, paths, project_root.as_std_path(), None, &beam_paths)?;
+    refuse_other_build(&mut start, &pkg.name)?;
+
     // Service mode builds as `beamtalk build` does (a development build unless
     // `--optimize`). `--optimize` is part of the build provenance stamp, so a
     // different default here made every `build` after a `run .` (and the
@@ -717,12 +730,6 @@ fn run_package_as_otp_application(
         &optimize.apply(beamtalk_core::CompilerOptions::default()),
         false,
     )?;
-
-    let repl_startup::DiscoveredRuntime {
-        runtime_dir,
-        layout,
-        paths: beam_paths,
-    } = repl_startup::discover_beam_paths()?;
     ensure_runtime_built(env, &runtime_dir, layout, &beam_paths)?;
 
     let layout = BuildLayout::new(project_root);
@@ -747,10 +754,7 @@ fn run_package_as_otp_application(
     };
 
     let (node_info, is_new, workspace_id) = match workspace::get_or_start_workspace(
-        env,
-        paths,
-        project_root.as_std_path(),
-        None,
+        start,
         &beam_paths,
         &extra_code_paths,
         &ws_config,
@@ -804,6 +808,23 @@ fn run_package_as_otp_application(
 
     info!("OTP service started");
     Ok(())
+}
+
+/// Claim the project to build it and start its service. Fails if its workspace runs
+/// and is of another build (BT-7416): building is of no use to it, and would replace
+/// the code that it loads from.
+fn refuse_other_build(start: &mut workspace::ProjectStart<'_>, app_name: &str) -> Result<()> {
+    let Some(other) = start.claim_project()? else {
+        return Ok(());
+    };
+    miette::bail!(
+        "{app_name} was not built or started: the workspace {} of this project is of another \
+         build.\n{}\n\
+         Stop it with `beamtalk workspace stop`, then run `beamtalk run .` again; \
+         or use it as it is with `beamtalk repl`.",
+        other.workspace_id,
+        other.versions()
+    )
 }
 
 /// Report a service whose node ended during start-up, and take over its exit
@@ -1326,7 +1347,7 @@ mod tests {
         // class_send + halt(0).
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('MyClass', 'run', [], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch(EntryClass, 'run', [], #{raw_mfa => false})"
             ),
             "Eval should dispatch via the run harness: {cmd}"
         );
@@ -1468,7 +1489,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('Greeter', 'main:', \
+                "beamtalk_script_harness:dispatch(EntryClass, 'main:', \
                  [[<<65, 108, 105, 99, 101>>, <<66, 111, 98>>]], #{raw_mfa => false})"
             ),
             "Keyword entry should receive argv as one List(String): {cmd}"
@@ -1490,7 +1511,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('Greeter', 'main:', [[]], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch(EntryClass, 'main:', [[]], #{raw_mfa => false})"
             ),
             "Empty argv should be a one-element dispatch list holding []: {cmd}"
         );

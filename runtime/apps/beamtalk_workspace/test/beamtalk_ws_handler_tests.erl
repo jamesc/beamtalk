@@ -802,10 +802,22 @@ auth_invalid_cookie_rejected_test() ->
     ?assertEqual(<<"Invalid cookie">>, maps:get(<<"message">>, Decoded)),
     ?assert(lists:keymember(close, 1, Frames)).
 
-auth_beamtalk_version_mismatch_rejected_test() ->
-    %% Correct cookie, stale client build: rejected before any session exists,
-    %% with a message naming both sides plus the rebuild hint.
-    Json = auth_json(#{<<"beamtalk_version">> => <<"0.0.0-stale">>}),
+%% BT-4382: `just build` is suggested only when a side is a `-dev` build.
+auth_dev_version_mismatch_suggests_just_build_test() ->
+    Json = auth_json(#{
+        <<"beamtalk_version">> => <<"0.0.0-dev+abc1234">>,
+        <<"protocol_version">> => <<"0.0">>
+    }),
+    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
+    Message = maps:get(<<"message">>, first_text(Frames)),
+    ?assertNotEqual(nomatch, binary:match(Message, <<"just build">>)).
+
+auth_protocol_version_mismatch_rejected_test() ->
+    %% Correct cookie, wrong wire protocol: rejected before any session exists,
+    %% with a message naming both sides.
+    Json = auth_json(#{
+        <<"beamtalk_version">> => <<"0.0.0-stale">>, <<"protocol_version">> => <<"0.0">>
+    }),
     {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
     ?assertEqual(false, State#ws_state.authenticated),
     Decoded = first_text(Frames),
@@ -814,25 +826,6 @@ auth_beamtalk_version_mismatch_rejected_test() ->
     ?assertNotEqual(nomatch, binary:match(Message, <<"Version mismatch">>)),
     ?assertNotEqual(nomatch, binary:match(Message, <<"0.0.0-stale">>)),
     ?assertNotEqual(nomatch, binary:match(Message, <<"beamtalk workspace stop">>)),
-    ?assert(lists:keymember(close, 1, Frames)).
-
-%% BT-4382: `just build` is suggested only when a side is a `-dev` build.
-auth_dev_version_mismatch_suggests_just_build_test() ->
-    Json = auth_json(#{<<"beamtalk_version">> => <<"0.0.0-dev+abc1234">>}),
-    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
-    Message = maps:get(<<"message">>, first_text(Frames)),
-    ?assertNotEqual(nomatch, binary:match(Message, <<"just build">>)).
-
-auth_protocol_version_mismatch_rejected_test() ->
-    %% Correct cookie, wrong wire protocol: same rejection path.
-    Json = auth_json(#{<<"protocol_version">> => <<"0.0">>}),
-    {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
-    ?assertEqual(false, State#ws_state.authenticated),
-    Decoded = first_text(Frames),
-    ?assertEqual(<<"auth_error">>, maps:get(<<"type">>, Decoded)),
-    ?assertNotEqual(
-        nomatch, binary:match(maps:get(<<"message">>, Decoded), <<"Version mismatch">>)
-    ),
     ?assert(lists:keymember(close, 1, Frames)).
 
 auth_missing_versions_rejected_test() ->
@@ -882,21 +875,6 @@ auth_vscode_missing_protocol_rejected_test() ->
     ?assertEqual(<<"auth_error">>, maps:get(<<"type">>, Decoded)),
     ?assertNotEqual(
         nomatch, binary:match(maps:get(<<"message">>, Decoded), <<"<missing>">>)
-    ).
-
-%% The protocol-only relaxation is scoped to `vscode`: any other surface
-%% sending a stale toolchain version with the right protocol is still
-%% rejected by the full lock.
-auth_non_vscode_surface_keeps_full_lock_test() ->
-    Json = auth_json(#{
-        <<"client">> => <<"lsp">>,
-        <<"beamtalk_version">> => <<"0.0.0-stale">>
-    }),
-    {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
-    ?assertEqual(false, State#ws_state.authenticated),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(maps:get(<<"message">>, first_text(Frames)), <<"Version mismatch">>)
     ).
 
 %% The accept path (matching versions → session created) is covered by
@@ -1758,7 +1736,7 @@ reload_check_completed_pushes_frame_test() ->
         classification => signature_change,
         severity => <<"warning">>,
         category => <<"Dnu">>,
-        message => <<"String does not understand '+'">>,
+        message => <<"String has no `+`.">>,
         note => undefined,
         sites => [#{method => <<"refresh">>, class_side => true, line => 14}],
         start => 0,
@@ -1801,7 +1779,7 @@ reload_check_completed_with_cap_note_and_undefined_category_test() ->
         classification => removal,
         severity => <<"hint">>,
         category => undefined,
-        message => <<"'Counter' does not understand 'reset'">>,
+        message => <<"'Counter' has no `reset`.">>,
         note => <<"removed by the reload of Counter">>,
         sites => [#{method => <<"onClick">>, line => 9}],
         start => 0,
@@ -2067,6 +2045,9 @@ auth_session_test_() ->
             {"vscode surface checks protocol only", fun vscode_surface_checks_protocol_only/0}
         end,
         fun(_) ->
+            {"a client of another build is let in", fun another_build_authenticates/0}
+        end,
+        fun(_) ->
             {"normal sessions are not shutdown-restricted",
                 fun shutdown_restriction_absent_for_normal_sessions/0}
         end
@@ -2086,6 +2067,20 @@ shutdown_surface_skips_version_gate() ->
     ?assert(State#ws_state.authenticated),
     ?assert(State#ws_state.shutdown_only),
     ?assert(has_frame_with(Frames, <<"type">>, <<"auth_ok">>)).
+
+%% BT-7416: the protocol is what counts, whether the client is older or newer.
+another_build_authenticates() ->
+    [
+        begin
+            Json = auth_json(#{<<"client">> => Client, <<"beamtalk_version">> => Version}),
+            {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
+            ?assert(State#ws_state.authenticated),
+            ?assertNot(State#ws_state.shutdown_only),
+            ?assert(has_frame_with(Frames, <<"type">>, <<"auth_ok">>))
+        end
+     || Client <- [<<"repl">>, <<"mcp">>, <<"lsp">>],
+        Version <- [<<"0.0.0-stale">>, <<"99.0.0">>]
+    ].
 
 %% The VS Code extension (BT-4373) authenticates with a matching protocol
 %% even when its build differs from the node's (or it sends no

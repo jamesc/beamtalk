@@ -367,7 +367,9 @@ pub fn run(
 
         // BT-5045: auto-compile the package like the workspace path, so
         // foreground starts with the package's classes loadable too.
+        let claim = workspace::claim_project_to_compile(env, paths, &project_root)?;
         let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
+        drop(claim);
 
         // ADR 0072: Collect hex dep names from lockfile (includes transitive
         // deps), after auto-compile which may update beamtalk.lock.
@@ -432,36 +434,35 @@ pub fn run(
             );
         }
 
-        // Auto-compile package if beamtalk.toml is present
-        let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
+        let mut start =
+            workspace::ProjectStart::begin(env, paths, &project_root, workspace_name, &beam_paths)?;
+        let (node_info, is_new, workspace_id) = if let Some(other) = start.claim_project()? {
+            drop(start);
+            (other.node_info, false, other.workspace_id)
+        } else {
+            // Auto-compile package if beamtalk.toml is present
+            let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
-        // ADR 0072: Collect hex dep names AFTER auto-compile, which may
-        // create/update beamtalk.lock with resolved native packages.
-        let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
+            // ADR 0072: Collect hex dep names AFTER auto-compile, which may
+            // create/update beamtalk.lock with resolved native packages.
+            let hex_dep_names = collect_hex_dep_names_for_project(&project_root)?;
 
-        let ws_config = workspace::WorkspaceConfig {
-            port,
-            bind_addr: Some(bind_addr),
-            auto_cleanup: !persistent, // auto_cleanup is opposite of persistent flag
-            max_idle_seconds: idle_timeout,
-            log_level,
-            otp_app_name: otp_app_name.as_deref(),
-            root_package: root_package.as_deref(),
-            hex_dep_names: &hex_dep_names,
-            application: application.start(),
-            caller_env: false,
-            pass_env: &application.pass_env,
+            let ws_config = workspace::WorkspaceConfig {
+                port,
+                bind_addr: Some(bind_addr),
+                auto_cleanup: !persistent, // auto_cleanup is opposite of persistent flag
+                max_idle_seconds: idle_timeout,
+                log_level,
+                otp_app_name: otp_app_name.as_deref(),
+                root_package: root_package.as_deref(),
+                hex_dep_names: &hex_dep_names,
+                application: application.start(),
+                caller_env: false,
+                pass_env: &application.pass_env,
+            };
+
+            workspace::get_or_start_workspace(start, &beam_paths, &extra_code_paths, &ws_config)?
         };
-
-        let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
-            env,
-            paths,
-            &project_root,
-            workspace_name,
-            &beam_paths,
-            &extra_code_paths,
-            &ws_config,
-        )?;
 
         let actual_port = node_info.port;
 
@@ -537,7 +538,17 @@ pub fn run(
         &cookie,
     )?;
 
+    if beam_guard_opt.is_some()
+        && let Some(mismatch) = client.started_other_build()
+    {
+        return Err(miette!(
+            "{mismatch} Reinstall Beamtalk, or rebuild it from one checkout (`just build`)."
+        ));
+    }
     outln!("Connected to REPL backend on port {connect_port}.");
+    if let Some(note) = client.other_build_note(client::THIS_REPL) {
+        outln!("{note}");
+    }
     if let Some(session_id) = client.session_id() {
         outln!("[beamtalk] session: {session_id}");
     } else {

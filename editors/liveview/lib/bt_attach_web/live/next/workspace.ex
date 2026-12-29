@@ -7,20 +7,30 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   list of what was run. The panel (`Panel`) stays beside every view, so it never changes
   because another place is opened, and the list is kept with the tab's session, so it is
   still there after a lost connection or a reload.
+
+  What was run is also kept as texts, until the workspace stops or the list is cleared, but
+  not with sign-in or for a workspace on another machine (`BtAttachWeb.Live.Next.Runs`). A
+  page without a list of its own begins with it, and then goes its own way. Nothing of it
+  runs again.
   """
 
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1]
+    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1, words: 1]
 
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
+  alias BtAttach.Facade
   alias BtAttach.HelpText
+  alias BtAttachWeb.Live.Next.Runs
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Crashes
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
 
   # The most entries the list keeps, and the most of one text it shows.
   @kept 200
@@ -74,10 +84,15 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     all = socket.assigns.entries ++ [entry]
     dropped = max(length(all) - @kept, 0)
 
+    socket =
+      socket
+      |> assign(entries: Enum.drop(all, dropped), pending: nil, pending_rest: [])
+      |> update(:entries_dropped, &(&1 + dropped))
+      |> keep()
+
+    # Another page that has taken the session up has listed this row already.
+    unless taken?(socket), do: Runs.keep(texts(entry), RequestContext.build(socket))
     socket
-    |> assign(entries: Enum.drop(all, dropped), pending: nil, pending_rest: [])
-    |> update(:entries_dropped, &(&1 + dropped))
-    |> keep()
   end
 
   @doc "List `code` as what runs now, the start of a new row of statements."
@@ -106,7 +121,34 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     add(socket, %{code: code, error: error}, rest)
   end
 
-  def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
+  @doc "Tell below the latest result that an actor has ended with an error (`Crashes`)."
+  def crashed(%{assigns: %{entries: []}} = socket, _crashed), do: socket
+
+  def crashed(socket, crashed) do
+    socket
+    |> update(
+      :entries,
+      &List.update_at(&1, -1, fn entry -> Map.put(entry, :crashed, crashed) end)
+    )
+    |> keep()
+  end
+
+  @doc "Clear the list, and forget what is kept, whichever page ran it."
+  def clear(socket) do
+    case Runs.forget(RequestContext.build(socket)) do
+      :ok ->
+        socket |> assign(entries: [], entries_dropped: 0) |> keep()
+
+      # It would be listed again in the next window.
+      :error ->
+        id = System.unique_integer([:positive, :monotonic])
+        error = "The list could not be cleared: the project doesn't answer. Try it again."
+
+        socket
+        |> update(:entries, &(&1 ++ [%{id: id, code: "", rest: [], error: error}]))
+        |> keep()
+    end
+  end
 
   @doc "Show all of the entry `id`, or fold it again."
   def unfold(socket, id) do
@@ -141,12 +183,121 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @doc "On a session taken up again, list what its last screen listed."
   def resume(%{assigns: %{entries: [], pending: nil, token: token}} = socket) do
     case SessionRegistry.work_stash(token) do
-      nil -> socket
+      nil -> return(socket)
       work -> socket |> assign(work) |> lost()
     end
   end
 
   def resume(socket), do: keep(socket)
+
+  # List what the person ran before, in a session that is gone.
+  defp return(socket) do
+    ctx = RequestContext.build(socket)
+
+    case Runs.kept(ctx) do
+      [] ->
+        socket
+
+      runs ->
+        running = if Enum.any?(runs, & &1["object"]), do: running(ctx), else: []
+        front = front()
+
+        entries =
+          runs
+          |> Enum.with_index(-length(runs))
+          |> Enum.map(fn {run, before} ->
+            # The conversation with the agent has its place among the runs by such numbers,
+            # and ends with its front. So what another front ran was before all of it.
+            id = if run["front"] == front, do: run["id"], else: before
+            run |> from_texts(running) |> Map.put(:id, id)
+          end)
+
+        socket |> assign(:entries, entries) |> keep()
+    end
+  end
+
+  # Another one that has the same process number began at another time.
+  defp front, do: "#{System.pid()} #{System.time_offset()}"
+
+  # The addresses of the actors that still run.
+  defp running(ctx) do
+    case Facade.dispatch(:actors, %{soon: true}, ctx) do
+      # `length/1` in the guard refuses a list without a proper end.
+      {:ok, rows} when length(rows) >= 0 ->
+        for %{pid: pid} when is_pid(pid) <- rows, do: address(pid)
+
+      _ ->
+        :unknown
+    end
+  end
+
+  # The code is kept whole, because it can be edited again. A documentation is kept as the
+  # String it is, not laid out: many of them would hold up the page that begins with them.
+  defp texts(entry) do
+    help? = match?({:help, _}, entry[:form])
+    lines? = help? or entry[:form] == :lines
+    # Cut as it is shown. `:help` answers with the text itself, not with a String as
+    # Beamtalk writes it.
+    literal? = lines? and (not help? or HelpText.asks?(entry.code))
+    value = if literal?, do: line_ends(entry.value), else: entry[:value]
+
+    %{
+      "id" => entry.id,
+      "front" => front(),
+      "code" => entry.code,
+      "rest" => entry.rest,
+      "value" => cut_text(value),
+      "error" => cut_text(entry[:error]),
+      "output" => cut_text(entry[:output]),
+      "warnings" => cut_text(entry[:warnings]),
+      "lines" => lines?,
+      "object" => entry[:object]
+    }
+  end
+
+  defp from_texts(run, running) do
+    object = run["object"]
+    now = object && now(object, running)
+
+    %{
+      code: run["code"],
+      rest: run["rest"],
+      value: run["value"],
+      error: run["error"],
+      output: run["output"],
+      warnings: run["warnings"],
+      form: if(run["lines"] and run["value"] != nil, do: :text),
+      # The page of one that may still run says whether it does.
+      object: if(now in [:runs, :unknown], do: object),
+      gone: now && gone(name(run["code"]), now)
+    }
+  end
+
+  # How the object at an address is: what isn't an actor went with its name.
+  defp now(object, running) do
+    cond do
+      not String.match?(Path.basename(object), ~r/\A\d/) -> :gone
+      running == :unknown -> :unknown
+      object in running -> :runs
+      true -> :gone
+    end
+  end
+
+  # A name went with the session that it was given in. An actor runs on without one.
+  defp gone(nil, :gone), do: "gone"
+  defp gone(nil, _actor), do: nil
+  defp gone(name, :runs), do: "#{name} is gone, the actor still runs"
+  defp gone(name, _gone_or_unknown), do: "#{name} is gone"
+
+  # As much as is shown. The line after it has the page say that there was more.
+  defp cut_text(nil), do: nil
+
+  defp cut_text(text) do
+    case shown(text) do
+      {start, true} -> start <> "\n…"
+      {_all, false} -> text
+    end
+  end
 
   defp keep(%{assigns: assigns} = socket) do
     if connected?(socket) do
@@ -161,20 +312,36 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   The address of the object that running `code` answered: a running actor, or what
   `code` gave a name or read by its name. Another value has no address.
   """
-  def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid) do
-    # As the workspace itself writes the pid: seen from here, its first number is
-    # the workspace's node.
-    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
-    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
-  end
+  def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid),
+    do: address(pid)
 
   def object(_term, code) do
-    # A full stop with more behind it may start another statement, whose value this is.
-    case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=(?:(?!\.\s+\S).)*)?\.?\s*\z/s, code) do
-      [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
+    if name = name(code), do: Paths.object([name])
+  end
+
+  # The name that `code` gives to what it answers, or that it only reads.
+  defp name(code) do
+    with [_, name | given] when name not in ~w(true false nil self super) <-
+           Regex.run(~r/\A([a-z]\w*)\s*(?:\.|:=(.*))?\z/s, String.trim(code)),
+         # A full stop with more behind it may start another statement, whose value this is.
+         false <- Enum.any?(given, &(&1 =~ ~r/\.\s+\S/)) do
+      name
+    else
       _ -> nil
     end
   end
+
+  @doc """
+  A pid as the workspace itself writes it: seen from here, its first number is the
+  workspace's node.
+  """
+  def pid_text(pid) do
+    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
+    "<0.#{id}.#{serial}"
+  end
+
+  # The address of its page.
+  defp address(pid), do: Paths.object([pid |> pid_text() |> String.slice(1..-2//1)])
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"
@@ -211,8 +378,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       </div>
       <.given :if={@entry[:output]} class="out" text={@entry.output} />
       <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
-      <.given :if={@entry[:error]} class="bad" text={@entry.error} />
+      <.failure :if={@entry[:error]} entry={@entry} />
       <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
+      <Crashes.line :if={@entry[:crashed]} crashed={@entry.crashed} />
       <p :if={@entry.rest != []} class="note mute small">
         {not_run(length(@entry.rest))}
       </p>
@@ -232,6 +400,42 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     </div>
     """
   end
+
+  attr :entry, :map, required: true
+
+  # The error, in which a near name puts what was run, corrected, into the box.
+  defp failure(%{entry: %{near: [_ | _] = near, error: error}} = assigns) do
+    assigns = assign(assigns, parts: Near.parts(error, Enum.map(near, & &1.name)))
+
+    ~H"""
+    <p class="given mono bad" phx-no-format><.piece :for={part <- @parts} part={part} id={@entry.id} /></p>
+    """
+  end
+
+  defp failure(assigns), do: ~H|<.given class="bad" text={@entry.error} />|
+
+  defp piece(%{part: {:name, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+
+    ~H"""
+    <button
+      type="button"
+      class="link"
+      phx-click="work_near"
+      phx-value-id={@id}
+      phx-value-name={@name}
+      title="Put the code into the box with this name"
+      phx-no-format
+    >{@name}</button>
+    """
+  end
+
+  defp piece(%{part: {:code, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+    ~H|<code>{@name}</code>|
+  end
+
+  defp piece(assigns), do: ~H|{@part}|
 
   attr :running, :any, required: true
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
@@ -350,8 +554,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   # The String as Beamtalk writes it, but with real line ends, which it can have too.
   # `code_paint.js` writes them as `\n` again when it is copied.
-  defp answer(%{entry: %{form: :lines}} = assigns) do
-    {text, cut?} = assigns.entry.value |> line_ends() |> shown()
+  # `:text` is one that is listed again, and has them already.
+  defp answer(%{entry: %{form: form}} = assigns) when form in [:lines, :text] do
+    value = assigns.entry.value
+    {text, cut?} = shown(if form == :lines, do: line_ends(value), else: value)
     assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text), open_lines: @open_lines)
 
     ~H"""
@@ -363,7 +569,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       value={@entry.id}
       more={"Show all #{@lines} lines"}
     >
-      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
+      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span><span :if={@entry[:gone]} class="mute"> · {@entry.gone}</span></p>
     </.folding>
     <.cut :if={@cut?} />
     """
@@ -388,7 +594,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   defp answer(assigns) do
     ~H"""
-    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " />
+    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " gone={@entry[:gone]} />
     """
   end
 
@@ -406,14 +612,16 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :class, :string, required: true
   attr :mark, :string, default: nil
   attr :to, :string, default: nil
+  attr :gone, :string, default: nil
 
   # One thing a run gave. A long one is cut: the page has to stay usable.
   defp given(assigns) do
     {text, cut?} = shown(assigns.text)
-    assigns = assign(assigns, text: text, cut?: cut?)
+    # What the program gave is shown as it is, backticks too.
+    assigns = assign(assigns, text: text, cut?: cut?, said?: assigns.class in ["bad", "amber"])
 
     ~H"""
-    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span></p>
+    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}><.words :if={@said?} text={@text} />{if !@said?, do: @text}</span><span :if={@gone} class="mute"> · {@gone}</span></p>
     <.cut :if={@cut?} />
     """
   end

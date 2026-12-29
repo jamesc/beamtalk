@@ -29,7 +29,7 @@ fn known_name(ty: Option<&InferredType>) -> Option<&str> {
 fn dnu_messages(diags: &[Diagnostic]) -> Vec<&str> {
     diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.as_str())
         .collect()
 }

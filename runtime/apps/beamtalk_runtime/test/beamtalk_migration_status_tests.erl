@@ -6,7 +6,7 @@
 %%% **DDD Context:** Hot Reload Context
 
 -moduledoc """
-The cases of `beamtalk_migration_status:timeout_error/2` that need no reload. The
+The cases of `beamtalk_migration_status:timeout_error/3` that need no reload. The
 workspace's `beamtalk_repl_loader_shape_recheck_tests` runs it through real ones.
 """.
 
@@ -15,18 +15,18 @@ workspace's `beamtalk_repl_loader_shape_recheck_tests` runs it through real ones
 
 -export(['__beamtalk_secrets'/0]).
 
-plain() ->
-    beamtalk_error:actor_timeout(peer).
+plain(Dest) ->
+    beamtalk_error:actor_timeout(unknown, peer, Dest).
 
 timeout_error(Dest) ->
-    beamtalk_migration_status:timeout_error(Dest, peer).
+    beamtalk_migration_status:timeout_error(Dest, peer, unknown).
 
 %% A slow actor, a dead one, a name nobody holds, and a node that isn't there all
 %% give the error they always did.
 plain_error_when_no_migration_explains_it_test() ->
     Dead = beamtalk_test_proc:dead_pid(),
     [
-        ?assertEqual(plain(), timeout_error(Dest))
+        ?assertEqual(plain(Dest), timeout_error(Dest))
      || Dest <- [self(), Dead, {bt_no_such_actor, node()}, {bt_no_such_actor, 'bt_gone@127.0.0.1'}]
     ].
 
@@ -37,7 +37,7 @@ plain_error_when_the_node_does_not_know_test_() ->
             ok = meck:new(beamtalk_call_failure, [passthrough, no_link]),
             try
                 ok = meck:expect(beamtalk_call_failure, erpc, fun(_, _, _, _, _) -> Answer end),
-                ?assertEqual(plain(), timeout_error(self()))
+                ?assertEqual(plain(self()), timeout_error(self()))
             after
                 meck:unload(beamtalk_call_failure)
             end
@@ -98,7 +98,7 @@ running_migration_test() ->
     receive
         {migrated, Pid} -> ok
     end,
-    ?assertEqual(plain(), timeout_error(Pid)),
+    ?assertEqual(plain(Pid), timeout_error(Pid)),
     Pid ! stop,
     receive
         {'DOWN', Mon, process, Pid, normal} -> ok

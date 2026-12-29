@@ -79,6 +79,7 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_subscriptions, :unsubscribe_all, :subscription, :permanent},
     {:beamtalk_repl_subscriptions, :subscribe_object, :subscription, :permanent},
     {:beamtalk_repl_subscriptions, :unsubscribe_object, :subscription, :permanent},
+    {:beamtalk_repl_subscriptions, :subscribe_crashes, :subscription, :permanent},
 
     # Starting a session, attaching its owner, reading its live bindings and
     # probing it are not wire ops (the session does not exist yet; BT-2369 removed
@@ -90,7 +91,15 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent},
 
     # Lending an object to the agent: it is a term of the Inspector (BT-7371).
-    {:beamtalk_repl_ops, :lend, :operation_layer, :permanent}
+    {:beamtalk_repl_ops, :lend, :operation_layer, :permanent},
+
+    # No wire op, so that `beamtalk-mcp` is not offered it (BT-7386).
+    {:beamtalk_repl_ops, :crashes, :operation_layer, :permanent},
+
+    # What a person ran is for no other client, so there is no operation (BT-7376).
+    {:beamtalk_repl_ops, :keep_run, :operation_layer, :permanent},
+    {:beamtalk_repl_ops, :kept_runs, :operation_layer, :permanent},
+    {:beamtalk_repl_ops, :forget_runs, :operation_layer, :permanent}
   ]
 
   # Calls whose module is not a literal but is known: `{file, receiver source}`

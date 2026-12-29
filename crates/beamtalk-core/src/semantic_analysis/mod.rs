@@ -44,6 +44,7 @@ pub(crate) mod method_validators;
 pub mod module_validator;
 pub mod name_resolver;
 mod namespace_collision;
+pub(crate) mod near_names;
 pub mod number_coercion;
 pub(crate) mod ordinary_block_sends;
 pub use ordinary_block_sends::copy_marks_to as copy_ordinary_send_marks;
@@ -829,6 +830,7 @@ fn resolve_types_and_blocks(
     name_resolver.define_known_vars(known_vars, module.span);
     name_resolver.attribute_provisions(&result.class_hierarchy, module);
     name_resolver.resolve_module(module);
+    name_resolver.name_sends_to_self(&result.class_hierarchy);
     result.diagnostics.extend(name_resolver.take_diagnostics());
 
     // Extract the root scope from NameResolver to pass to Analyser.
@@ -2194,6 +2196,7 @@ fn run_structural_validators(
     validators::check_type_pattern_classes(
         module,
         &result.class_hierarchy,
+        &result.protocol_registry,
         report_unknown_names,
         &mut result.diagnostics,
     );
@@ -2231,6 +2234,19 @@ fn run_structural_validators(
             &mut result.diagnostics,
         );
     }
+    // `package@Class` as a type (ADR 0070 §4)
+    validators::check_type_name_packages(
+        cx.written_module,
+        &validators::TypeNames {
+            known_packages: cx.known_packages,
+            current_package: cx.current_package,
+            hierarchy: &result.class_hierarchy,
+            protocols: &result.protocol_registry,
+            aliases: &result.alias_registry,
+            unknown_means_undeclared: report_unknown_names,
+        },
+        &mut result.diagnostics,
+    );
 }
 
 /// Phase 8: visibility enforcement (ADR 0071).

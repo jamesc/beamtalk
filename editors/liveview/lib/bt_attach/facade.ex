@@ -82,7 +82,15 @@ defmodule BtAttach.Facade do
     name_term: :change,
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
+    # What the person ran, encrypted by the front, kept in the workspace (BT-7376).
+    keep_run: :change,
+    kept_runs: :read,
+    forget_runs: :change,
     actors: :read,
+    # BT-7386: the actors that ended with an error, as text the workspace made. What is
+    # declared secret is left out there, so it is an Observer read, like `actors`.
+    crashes: :read,
+    subscribe_crashes: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
     # read of process structure that runs no user code, scoped like `actors`.
@@ -231,6 +239,8 @@ defmodule BtAttach.Facade do
     # `run_tests` compiles + EVALUATES the tests (mutating the image, just like
     # `eval`), so it is `:change` — Owner-only, the same gate the eval form uses.
     list_tests: :read,
+    # BT-7374: what is in the test files, loaded or not. Reads files, runs nothing.
+    project_tests: :read,
     run_tests: :change,
     # BT-5728: the pane's Stop. Whoever may start a run may stop it, so
     # `:change` like `run_tests`.
@@ -303,7 +313,11 @@ defmodule BtAttach.Facade do
     bindings: :local,
     name_term: :local,
     lend: :local,
+    keep_run: :local,
+    kept_runs: :local,
+    forget_runs: :local,
     actors: ["actors"],
+    crashes: :local,
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
     nodes: ["nodes"],
@@ -339,12 +353,14 @@ defmodule BtAttach.Facade do
     subscribe_bindings: :local,
     subscribe_classes: :local,
     subscribe_reload_check: :local,
+    subscribe_crashes: :local,
     subscribe_object: :local,
     unsubscribe_object: :local,
     reload_findings: ["reload-findings"],
     pid_stats: ["pid-stats"],
     supervision: ["process-info"],
     list_tests: ["list-tests"],
+    project_tests: ["project-tests"],
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
@@ -435,6 +451,12 @@ defmodule BtAttach.Facade do
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
+  defp invoke(:keep_run, %{sealed: sealed}, _ctx),
+    do: client().keep_run(sealed)
+
+  defp invoke(:kept_runs, _params, _ctx), do: client().kept_runs()
+  defp invoke(:forget_runs, _params, _ctx), do: client().forget_runs()
+
   defp invoke(:changes, %{turns: true}, _ctx), do: client().changes_and_turns()
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
@@ -442,7 +464,9 @@ defmodule BtAttach.Facade do
   # wire operation of the same name through `beamtalk_repl_ops`. `kill` is
   # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
+  defp invoke(:actors, %{soon: true}, _ctx), do: client().actors_soon()
   defp invoke(:actors, _params, _ctx), do: client().actors()
+  defp invoke(:crashes, _params, _ctx), do: client().crashes()
 
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
   # own wire op (`process-tree`, `process-tree-system`), and the node list.
@@ -737,6 +761,28 @@ defmodule BtAttach.Facade do
   # load; anything else is `:invalid_params`.
   defp invoke(:list_tests, _params, _ctx), do: client().list_tests()
 
+  defp invoke(:project_tests, %{kind: kind} = params, _ctx) do
+    case {kind, params} do
+      {:classes, _} ->
+        client().project_tests(%{"kind" => "classes"})
+
+      {:load, _} ->
+        client().project_tests(%{"kind" => "load"})
+
+      {:senders, %{selector: selector}} when is_binary(selector) ->
+        client().project_tests(%{"kind" => "senders", "selector" => selector})
+
+      {:tests_of, %{class: class}} when is_binary(class) ->
+        client().project_tests(%{"kind" => "tests-of", "class" => class})
+
+      {:class, %{class: class}} when is_binary(class) ->
+        client().project_tests(%{"kind" => "class", "class" => class})
+
+      _ ->
+        {:error, :invalid_params}
+    end
+  end
+
   defp invoke(:run_tests, params, _ctx) do
     class = Map.get(params, :class)
     run = Map.get(params, :run)
@@ -748,6 +794,16 @@ defmodule BtAttach.Facade do
 
   # BT-2557: load the project's test/ files into the live image so the runner
   # catalogue + System Browser "Tests" group are populated.
+  # BT-7374: with `background`, the workspace goes on with it when the page is gone.
+  defp invoke(:load_tests, %{background: true} = params, _ctx) do
+    run = Map.get(params, :run)
+    class = Map.get(params, :class)
+
+    if is_binary(run) and run != "" and (is_nil(class) or is_binary(class)),
+      do: client().start_loading_tests(run, class),
+      else: {:error, :invalid_params}
+  end
+
   defp invoke(:load_tests, params, _ctx) do
     run = Map.get(params, :run)
     if run_id?(run), do: client().load_tests(run), else: {:error, :invalid_params}
@@ -893,6 +949,8 @@ defmodule BtAttach.Facade do
   # `subscribe_classes` exactly.
   defp invoke(:subscribe_reload_check, %{pid: pid}, _ctx),
     do: client().subscribe_reload_check(pid)
+
+  defp invoke(:subscribe_crashes, %{pid: pid}, _ctx), do: client().subscribe_crashes(pid)
 
   # BT-2598: reload a `.bt` file from disk into the live image after a
   # content-mutating git op (revert), so image == disk (BT-2585). `path` is the

@@ -540,7 +540,7 @@ fn help_topics_end_their_line_before_the_prompt_bt_6220() {
     assert!(out.contains("parse:"), "{out:?}");
     let out = repl.eval(":help NoSuchClass", within);
     assert!(
-        out.to_lowercase().contains("nosuchclass") && out.contains("not found"),
+        out.to_lowercase().contains("nosuchclass") && out.contains("No class is called"),
         "{out:?}"
     );
 }

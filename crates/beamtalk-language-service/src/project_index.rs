@@ -717,13 +717,14 @@ impl ProjectIndex {
     /// [`Self::update_file_aliases`]'s for a reader comparing the two.
     pub fn update_file_protocols(&mut self, file: Utf8PathBuf, mut protocols: Vec<ProtocolInfo>) {
         self.invalidate_derived();
-        // A dependency's protocols are stamped with its package so
-        // `ProtocolRegistry::add_pre_loaded` applies the BT-3915 shadow rule
-        // to type annotations, as the CLI does (BT-3946); a project file's
-        // stay unstamped (the current package's).
-        let dependency = dependency_package_for_path(&file);
+        // Stamped as the file's classes are, so `ProtocolRegistry::add_pre_loaded`
+        // applies the BT-3915 shadow rule to type annotations, as the CLI does
+        // (BT-3946), and `pkg@Name` as a type finds the protocol's package
+        // (BT-7398). Without a known package they stay unstamped (the current
+        // package's).
+        let package = self.known_package_for_file(&file);
         for info in &mut protocols {
-            info.package.clone_from(&dependency);
+            info.package.clone_from(&package);
         }
         let had_protocols = self.file_protocols.contains_key(&file);
         if protocols.is_empty() {
@@ -1244,7 +1245,21 @@ impl ProjectIndex {
         self.root_packages = root_packages;
         let files = self.file_hierarchies.keys().cloned().collect();
         self.restamp_file_classes(files);
+        self.restamp_file_protocols();
         self.restamp_file_aliases();
+    }
+
+    /// The protocol counterpart of [`Self::restamp_file_classes`].
+    fn restamp_file_protocols(&mut self) {
+        let files: Vec<Utf8PathBuf> = self.file_protocols.keys().cloned().collect();
+        for file in files {
+            let package = self.known_package_for_file(&file);
+            for info in self.file_protocols.get_mut(&file).into_iter().flatten() {
+                if info.package != package {
+                    Arc::make_mut(info).package.clone_from(&package);
+                }
+            }
+        }
     }
 
     /// The package `file`'s classes belong to, if it is known: the
@@ -1357,6 +1372,7 @@ impl ProjectIndex {
         if newly_marked {
             // Only this file's package can have changed.
             self.restamp_file_classes(vec![file]);
+            self.restamp_file_protocols();
             if had_aliases {
                 self.restamp_file_aliases();
             }

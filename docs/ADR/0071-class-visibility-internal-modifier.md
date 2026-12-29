@@ -104,6 +104,8 @@ error[E0403]: Method 'buildHeaders:' is internal to package 'http' and cannot be
    = note: 'buildHeaders:' is declared 'internal' in 'HttpClient'
 ```
 
+**Union receivers (BT-7395, 2026-12-29):** a receiver of type `HttpClient | Nil`, or of any other union, is refused if one of its classes answers with a method that is internal to another package. The send depends on that method as much as a send to the class alone. There is one error per send, and it names the class: "Method 'buildHeaders:' of 'HttpClient' is internal to …". A narrowed value is judged by what is left of the union.
+
 For untyped dynamic sends where the compiler cannot determine the receiver type, no enforcement — the message send succeeds at runtime. This is consistent with the "visibility controls dependency, not knowledge" principle: if you work around the compiler's checks, you're on your own if it breaks.
 
 **Parser disambiguation:** `internal` is treated as a method modifier only when followed by a method selector pattern (identifier + `=>`, identifier + `:`, or operator). A bare `internal => ...` defines a unary method named `internal`, not a modifier — same parsing rule used for `sealed` (ADR 0049). This ensures existing code defining unary methods named `internal` is not broken.

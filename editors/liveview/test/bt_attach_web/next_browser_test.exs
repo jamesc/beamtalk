@@ -11,11 +11,18 @@ defmodule BtAttachWeb.NextBrowserTest do
   use PhoenixTest.Playwright.Case, async: false
 
   alias BtAttach.Agent.Guide
+  alias BtAttach.LastPage
 
   @moduletag :workspace
   @moduletag :playwright
 
   @method "/next/code/Collection/instance/collect%3A"
+
+  # A window begins with what was run before in this workspace.
+  setup do
+    :ok = BtAttach.Workspace.connect()
+    :ok = BtAttachWeb.Live.Next.Runs.forget(%{role: :owner})
+  end
 
   test "code is coloured without touching its text, and copies as it is written", %{conn: conn} do
     conn
@@ -46,6 +53,28 @@ defmodule BtAttachWeb.NextBrowserTest do
         assert copied =~ "collect:"
       end
     )
+  end
+
+  test "a window that only connects again is not where one was last", %{conn: conn} do
+    another = %{path: "/next/code/Array", title: "Array", class: "Array"}
+
+    conn =
+      conn
+      |> visit("/next/code/Set")
+      |> assert_has(".phx-connected h1", text: "Set")
+      |> evaluate("new Promise((resolve) => liveSocket.disconnect(resolve))")
+
+    LastPage.store(another)
+
+    conn =
+      conn
+      |> evaluate("liveSocket.connect()")
+      |> assert_has(".phx-connected h1", text: "Set")
+
+    assert LastPage.load() == another
+
+    conn |> visit("/next/code/Set") |> assert_has(".phx-connected h1", text: "Set")
+    assert %{title: "Set"} = LastPage.load()
   end
 
   test "the project's name is a link only in the desktop app", %{conn: conn} do
@@ -95,6 +124,21 @@ defmodule BtAttachWeb.NextBrowserTest do
     filter.dispatchEvent(new Event("input", { bubbles: true }))
     """)
     |> assert_has("#open-method .cm-content", text: "// typed")
+  end
+
+  test "a window opened later lists what was run, as text, and does not run it", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "kept := 6 * 7")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(1) .value a", text: "42")
+    # What tells the front that it is the same tab.
+    |> evaluate("sessionStorage.clear()")
+    |> visit(@method)
+    |> assert_has(".phx-connected .entry:nth-child(1) .value", text: "42 · kept is gone")
+    |> refute_has(".entry .value a")
+    |> refute_has(".entry:nth-child(2)")
   end
 
   test "what is written in the Workspace runs, and unsent text outlives a reload", %{conn: conn} do
@@ -473,6 +517,59 @@ defmodule BtAttachWeb.NextBrowserTest do
       "new Promise((r) => setTimeout(() => r(document.getElementById('page').scrollTop), 300))",
       &assert(&1 == 200)
     )
+  end
+
+  for {where, width} <- [{"beside the page", 1280}, {"on a phone", 390}] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    @tag width: width
+    test "the name of a crashed actor stays whole #{where}, and the reason is cut", %{
+      conn: conn,
+      width: width
+    } do
+      long = "NextFuse" <> String.duplicate("Long", 20)
+      # Its name shows if a class in this workspace declares a secret, and else the text.
+      error = "NextBlown" <> String.duplicate("Blown", 20)
+
+      # Each as `[name whole, reason whole, its lines]`, and whether the row is as wide as the list.
+      rows = """
+      [...document.querySelectorAll("#ended-list .item")].slice(0, 2).map((row) => {
+        const [name, why] = row.children
+        return [name.scrollWidth <= name.clientWidth, why.scrollWidth <= why.clientWidth,
+          row.scrollWidth <= row.clientWidth && row.clientHeight < 50, name.textContent]
+      })
+      """
+
+      seen = fn [long_one, short_one] ->
+        assert [false, false, true, ^long] = long_one
+        assert [true, false, true, "NextFuse"] = short_one
+      end
+
+      crash = fn conn, class ->
+        conn
+        |> type("#work-cm .cm-content", "Actor subclass: #{class}")
+        |> press("#work-cm .cm-content", "Shift+Enter")
+        |> type("#work-cm .cm-content", ~s|  blow => #{error} signal: "#{error}"|)
+        |> press("#work-cm .cm-content", "Enter")
+        |> assert_has(".entry .value", text: class)
+        |> type("#work-cm .cm-content", "#{class} spawn blow!")
+        |> press("#work-cm .cm-content", "Enter")
+        |> assert_has(".crashed", text: class)
+      end
+
+      conn
+      |> visit("/next/objects")
+      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "Error subclass: #{error}")
+      |> press("#work-cm .cm-content", "Shift+Enter")
+      |> type("#work-cm .cm-content", "  volts => 230")
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry .value", text: error)
+      |> crash.("NextFuse")
+      |> crash.(long)
+      |> then(&if width < 700, do: click(&1, ".bar .phone", "List"), else: &1)
+      |> assert_has("#ended-list .item:nth-of-type(2)", text: "NextFuse")
+      |> evaluate(rows, seen)
+    end
   end
 
   @tag browser_context_opts: [viewport: %{width: 390, height: 800}]

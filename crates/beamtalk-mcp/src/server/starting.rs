@@ -9,7 +9,8 @@
 //! waits for `initialize` for less than that and then has no Beamtalk tools at
 //! all. So [`StartingMcp`] answers `initialize` and `tools/list` at once and
 //! connects behind that. A tool call waits for the connection, and says so if it
-//! takes long, or why there is none.
+//! takes long, or why there is none. Only the tools that need no workspace
+//! ([`OfflineTools`]) answer without one.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,12 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use beamtalk_workspace::application::{Application, ApplicationState};
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, tool_handler};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::{BeamtalkMcp, PathPolicy, error_result, server_config};
+use super::{BeamtalkMcp, OfflineTools, PathPolicy, error_result, server_config};
 use crate::client::ReplClient;
 
 /// How long a tool call waits for the workspace. Clients give a call about a
@@ -43,7 +45,7 @@ enum Slot {
 #[derive(Clone)]
 pub struct StartingMcp {
     connect: Arc<dyn Fn() -> Connecting + Send + Sync>,
-    path_policy: PathPolicy,
+    offline: OfflineTools,
     patience: Duration,
     slot: Arc<Mutex<Slot>>,
     /// Whether a call has said that the project's application doesn't run.
@@ -59,7 +61,7 @@ impl StartingMcp {
     ) -> Self {
         let server = Self {
             connect: Arc::new(connect),
-            path_policy,
+            offline: OfflineTools { path_policy },
             patience: PATIENCE,
             slot: Arc::new(Mutex::new(Slot::Idle)),
             told: Arc::default(),
@@ -74,7 +76,7 @@ impl StartingMcp {
         // Stays if the task panics, so that a waiting call doesn't begin again and again.
         *slot = Slot::Failed("the start ended unexpectedly.".to_string());
         let connecting = (self.connect)();
-        let path_policy = self.path_policy.clone();
+        let path_policy = self.offline.path_policy.clone();
         tokio::spawn(async move {
             *slot = match connecting.await {
                 Ok(client) => Slot::Ready(BeamtalkMcp::new(client, path_policy)),
@@ -183,6 +185,11 @@ impl StartingMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let offline = OfflineTools::tool_router();
+        if offline.has_route(&request.name) {
+            let call = ToolCallContext::new(&self.offline, request, context);
+            return offline.call(call).await;
+        }
         let server = match self.ready().await {
             Ok(server) => server,
             Err(why) => return Ok(error_result(why).into()),
@@ -279,6 +286,51 @@ mod tests {
             "{text}"
         );
         assert_eq!(evaluate(&client).await, (Some(false), "7".to_string()));
+    }
+
+    /// The tools that need no workspace answer while it starts and when it can't, and
+    /// refuse the same paths as with one.
+    #[tokio::test]
+    async fn some_tools_need_no_workspace() {
+        let outside = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let file = project.path().join("shop.bt");
+        std::fs::write(&file, "Object subclass: Shop\n  open => 1\n").unwrap();
+        let root = beamtalk_core::paths::canonicalize(project.path()).unwrap();
+        let policy = || PathPolicy::Confined(root.clone());
+
+        let starting = StartingMcp::new(policy(), || Box::pin(std::future::pending()));
+        let failed = StartingMcp::new(policy(), || {
+            Box::pin(std::future::ready(Err("src/shop.bt: no".to_string())))
+        });
+        let (_fake, repl) = repl().await;
+        let ready = StartingMcp::new(policy(), move || {
+            Box::pin(std::future::ready(Ok(Arc::clone(&repl))))
+        });
+
+        for (state, server) in [("starting", starting), ("failed", failed), ("ready", ready)] {
+            let client = serve(server).await;
+            let call = async |tool: &'static str, arguments: serde_json::Value| {
+                let call = CallToolRequestParams::new(tool)
+                    .with_arguments(arguments.as_object().unwrap().clone());
+                let answer = tokio::time::timeout(Duration::from_secs(20), client.call_tool(call));
+                let result = answer.await.expect("answers without a workspace").unwrap();
+                (result.is_error == Some(true), call_text(&result))
+            };
+            for tool in ["lint", "diagnostic_summary"] {
+                let (is_error, text) = call(tool, serde_json::json!({"path": file})).await;
+                assert!(!is_error, "{state}: {tool}: {text}");
+                for path in [outside.path().to_path_buf(), root.join("../")] {
+                    let (is_error, text) = call(tool, serde_json::json!({"path": path})).await;
+                    assert!(is_error, "{state}: {tool}: {text}");
+                    assert!(text.contains("outside the project root"), "{text}");
+                }
+            }
+            for tool in ["search_classes", "search_examples"] {
+                let (is_error, text) = call(tool, serde_json::json!({"query": "actor"})).await;
+                assert!(!is_error, "{state}: {tool}: {text}");
+            }
+        }
     }
 
     #[tokio::test]

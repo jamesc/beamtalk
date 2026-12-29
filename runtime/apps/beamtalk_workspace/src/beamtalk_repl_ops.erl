@@ -126,6 +126,9 @@ dist-attached clients consume the live terms directly without any JSON step.
     session_bindings/1,
     session_bind/3,
     lend/2,
+    keep_run/1,
+    kept_runs/0,
+    forget_runs/0,
     crashes/0,
     session_alive/1,
     session_count/0,
@@ -240,14 +243,20 @@ with_formatted_text(Result) ->
 put_formatted(#beamtalk_error{details = Details} = Err) ->
     %% `format/1` failing leaves the text out, so a client falls back to the
     %% record's message and hint rather than showing a term dump.
-    try beamtalk_error:format(Err) of
-        Text ->
+    try beamtalk_error:format_with_near(Err) of
+        {Text, Near} ->
+            %% `near`, the names of its "Did you mean", which the IDE makes clickable.
+            More =
+                case Near of
+                    none -> #{formatted => Text};
+                    _ -> #{formatted => Text, near => Near}
+                end,
             try
-                Err#beamtalk_error{details = Details#{formatted => Text}}
+                Err#beamtalk_error{details = maps:merge(Details, More)}
             catch
                 %% A record built without `details` (an FFI module that leaves
                 %% the field unset) still gets its text, never a crash.
-                error:{badmap, _} -> Err#beamtalk_error{details = #{formatted => Text}}
+                error:{badmap, _} -> Err#beamtalk_error{details = More}
             end
     catch
         _:_ -> Err
@@ -363,12 +372,33 @@ lend(Owner, Lent) when is_pid(Owner), is_list(Lent) ->
     with_formatted_text(beamtalk_workspace_lent_names:lend(Owner, Lent)).
 
 -doc """
+Keep a run of the IDE, which the IDE has encrypted, as the latest one (BT-7376):
+`beamtalk_workspace_kept_runs`.
+
+Not on the wire on purpose, like `kept_runs/0` and `forget_runs/0`: what the person ran
+is for the IDE only, so no other client gets an operation that leads there.
+""".
+-spec keep_run(binary()) -> ok | {error, #beamtalk_error{}}.
+keep_run(Sealed) when is_binary(Sealed) ->
+    with_formatted_text(beamtalk_workspace_kept_runs:keep(Sealed)).
+
+-doc "The encrypted runs that are kept, the oldest first.".
+-spec kept_runs() -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+kept_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:kept()).
+
+-doc "Forget the runs that are kept.".
+-spec forget_runs() -> ok | {error, #beamtalk_error{}}.
+forget_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:forget()).
+
+-doc """
 The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
 
 Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
 `beamtalk-mcp` gets no more than before.
 """.
--spec crashes() -> beamtalk_workspace_crashes:crashes().
+-spec crashes() -> beamtalk_workspace_crashes:crashes() | {error, unavailable}.
 crashes() ->
     beamtalk_workspace_crashes:list().
 
@@ -544,9 +574,11 @@ route_async(Op, Params, Msg, SessionPid, Subscriber) ->
             _ = code:ensure_loaded(Handler),
             case erlang:function_exported(Handler, handle_async, 5) of
                 true ->
-                    case check_required(Op, Params) of
-                        ok -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
-                        {error, _} = Err -> Err
+                    case checked_params(Op, Handler, Params) of
+                        {ok, Checked} ->
+                            Handler:handle_async(Op, Checked, Msg, SessionPid, Subscriber);
+                        {error, _} = Err ->
+                            Err
                     end;
                 false ->
                     unknown_op(Op)
@@ -566,13 +598,75 @@ route(Op, Params, Msg, SessionPid) ->
         {ok, beamtalk_ws_handler} ->
             unknown_op(Op);
         {ok, Handler} ->
-            case check_required(Op, Params) of
-                ok -> Handler:handle_term(Op, Params, Msg, SessionPid);
+            case checked_params(Op, Handler, Params) of
+                {ok, Checked} -> Handler:handle_term(Op, Checked, Msg, SessionPid);
                 {error, _} = Err -> Err
             end;
         error ->
             unknown_op(Op)
     end.
+
+-spec checked_params(binary(), module(), map()) -> {ok, map()} | {error, #beamtalk_error{}}.
+checked_params(Op, Handler, Params) ->
+    case check_required(Op, Params) of
+        ok -> unqualify_class(Op, Handler, Params);
+        {error, _} = Err -> Err
+    end.
+
+%% Every op that takes a class takes `json@Parser` too (BT-7398). The package is checked here,
+%% once, and the handler gets the name of the class.
+-spec unqualify_class(binary(), module(), map()) -> {ok, map()} | {error, #beamtalk_error{}}.
+unqualify_class(Op, Handler, Params) ->
+    Key = class_param(Op),
+    case Params of
+        #{Key := Text} when is_binary(Text) ->
+            case beamtalk_class_lookup:is_qualified(Text) of
+                true ->
+                    case beamtalk_runtime_api:find_class(Text) of
+                        {ok, Name} ->
+                            {ok, Params#{Key := atom_to_binary(Name)}};
+                        _ ->
+                            Error = beamtalk_repl_errors:class_not_found(
+                                Text, class_context(Handler)
+                            ),
+                            {error, hint_for_gone_class(Op, Text, Error)}
+                    end;
+                false ->
+                    {ok, Params}
+            end;
+        _ ->
+            {ok, Params}
+    end.
+
+%% A class that was removed or renamed can still have changes to flush. Nothing tells its package
+%% then, so only the bare name can ask for them.
+-spec hint_for_gone_class(binary(), binary(), #beamtalk_error{}) -> #beamtalk_error{}.
+hint_for_gone_class(<<"flush">>, Text, Error) ->
+    [_Package, Name] = binary:split(Text, <<"@">>),
+    case
+        beamtalk_runtime_api:find_class(Name) =:= not_found andalso
+            beamtalk_workspace_changelog_views:class_or_entries_exist(Name)
+    of
+        true ->
+            Hint = beamtalk_error:format_text(
+                "The class is gone, but has changes to flush: ask for ~ts, without the package",
+                [Name]
+            ),
+            beamtalk_error:with_hint(Error, Hint);
+        false ->
+            Error
+    end;
+hint_for_gone_class(_Op, _Text, Error) ->
+    Error.
+
+%% `unload` takes its class as `module`.
+-spec class_param(binary()) -> binary().
+class_param(<<"unload">>) -> <<"module">>;
+class_param(_Op) -> <<"class">>.
+
+-spec class_context(module()) -> repl | tracing.
+class_context(beamtalk_repl_ops_perf) -> tracing;
+class_context(_Handler) -> repl.
 
 %% The one required-param check (BT-6243): each op's required params are the
 %% table's `params`. A param is missing when its key is absent; a value that is
@@ -703,7 +797,9 @@ grant_classes(<<"admin">>) -> [admin];
 grant_classes(_) -> [error].
 
 %% A decoded frame's `op` can be any JSON value, so a non-String op is named
-%% with `~p` rather than crashing the caller.
+%% with `~p` rather than crashing the caller. A client of a newer build may ask
+%% for an op that this one does not have (BT-7416), so the message says which
+%% build this is.
 -spec unknown_op(term()) -> op_result().
 unknown_op(Op) ->
     Err0 = beamtalk_error:new(unknown_op, 'REPL'),
@@ -714,7 +810,13 @@ unknown_op(Op) ->
         end,
     Err1 = beamtalk_error:with_message(
         Err0,
-        iolist_to_binary([<<"Unknown operation: ">>, Name])
+        iolist_to_binary([
+            <<"Unknown operation: ">>,
+            Name,
+            <<". This workspace runs Beamtalk ">>,
+            beamtalk_version:app_vsn(beamtalk_workspace),
+            <<", which doesn't have it.">>
+        ])
     ),
     {error, Err1}.
 

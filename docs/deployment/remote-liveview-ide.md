@@ -71,9 +71,10 @@ there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is 
 Both work on the same workspace, with the same sign-in and roles. The old one gets bug
 fixes only and is to be removed later.
 
-It opens on the page of the project: where you were last (*Go on with*), its README, main
-class and `AGENTS.md` (*Begin reading*), how much is not saved or committed, and in a new
-project what to do first. Without a project it opens on the first class.
+It opens on the page of the project: where you were last (*Go on with*), that its
+application runs, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
+saved or committed, and in a new project what to do first. If the application doesn't run, a
+line above every page says so. Without a project it opens on the first class.
 
 **What you can do at `/next`:**
 
@@ -122,6 +123,12 @@ project what to do first. Without a project it opens on the first class.
   them. Type `:` to see them all. The other commands of the
   terminal are not here; the panel names the page that does the same. A String with several lines is shown with its line breaks, and an answer of more
   than 15 lines is folded.
+  What you ran, with its results as text, is listed again when you come back, as long as the
+  project runs: the last 200. Nothing runs again. The names
+  you gave are forgotten, and the line says so. An actor that still runs is a link, with
+  which you get back to it, and any other object is gone. A second window begins with the same list and
+  then has its own; *Clear the list* forgets what was kept for all of them. With sign-in, or
+  for a project on another machine, nothing is kept and the list ends with the window.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts
   the example into the panel, ready to run. The panel stays folded or open after a reload and
   in a new tab.

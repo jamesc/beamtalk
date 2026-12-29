@@ -10,13 +10,14 @@ defmodule BtAttachWeb.Live.Next.Home do
 
   use BtAttachWeb, :html
 
-  import Phoenix.LiveView, only: [start_async: 3]
+  import Phoenix.LiveView, only: [get_connect_params: 1, start_async: 3]
 
   alias BtAttach.Facade
   alias BtAttach.LastPage
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
 
   # The places that are gone back to. An object may not be there any more, and the other
@@ -31,6 +32,9 @@ defmodule BtAttachWeb.Live.Next.Home do
     %{
       # The page read last, as of `BtAttach.LastPage`.
       last: nil,
+      # The page that this window has gone to, and whether it only comes back to its page.
+      gone_to: nil,
+      comes_back: false,
       # How many files Git sees as changed; nil until it is known, or without Git.
       uncommitted: nil,
       # Whether Git is asked now, and whether it has to be asked once more after that.
@@ -39,22 +43,37 @@ defmodule BtAttachWeb.Live.Next.Home do
     }
   end
 
-  def restore(socket), do: assign(socket, :last, LastPage.load())
+  def restore(socket) do
+    # The browser counts how often a window has connected since it was opened.
+    comes_back = (get_connect_params(socket)["_mounts"] || 0) > 0
+    assign(socket, last: LastPage.load(), comes_back: comes_back)
+  end
 
   @doc "Keep the page that is shown now, if it is one to go back to."
+  def keep(%{assigns: %{comes_back: true, path: path}} = socket),
+    do: assign(socket, comes_back: false, gone_to: path)
+
   def keep(%{assigns: %{attached: true, place: place} = a} = socket) when place in @kept do
     class = if place in [:class, :method, :erlang], do: a.params["class"]
     last = %{path: a.path, title: a.page_title, class: class}
 
-    if last == a.last or a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
+    # Stored although it is the same as before: another window may have stored one since.
+    if a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
       socket
     else
       LastPage.store(last)
-      assign(socket, :last, last)
+      assign(socket, last: last, gone_to: a.path)
     end
   end
 
   def keep(socket), do: socket
+
+  @doc """
+  `keep/1` after the connection was lost: only for a page that was opened meanwhile. All
+  windows come back at about the same time, and not in the order in which they were used.
+  """
+  def keep_new(%{assigns: %{gone_to: path, path: path}} = socket), do: socket
+  def keep_new(socket), do: keep(socket)
 
   defp own?(%{place: :package, params: %{"name" => name}, project: project}),
     do: own?(project, name)
@@ -123,6 +142,11 @@ defmodule BtAttachWeb.Live.Next.Home do
     <div :if={@last} class="sec">
       <h2>Go on with</h2>
       <p><.link patch={@last.path} class="link">{@last.title}</.link></p>
+    </div>
+    <%!-- One that doesn't run has its banner above every page, with a button to start it. --%>
+    <div :if={@state.application_runs} class="sec">
+      <h2>Application</h2>
+      <p>Running <.link patch={Paths.processes()} class="link">Processes</.link></p>
     </div>
     <div :if={@reading != []} class="sec">
       <h2>Begin reading</h2>
@@ -203,7 +227,12 @@ defmodule BtAttachWeb.Live.Next.Home do
   defp plain(name), do: name |> String.replace(["_", "-"], "") |> String.downcase()
 
   defp project_classes(rows) do
-    for row <- rows, Code.origin(row) == "project", row["is_test"] != true, do: row["name"]
+    for row <- rows,
+        Code.origin(row) == "project",
+        row["is_test"] != true,
+        # One that is only in a test file helps the tests.
+        not TestFiles.unloaded?(row),
+        do: row["name"]
   end
 
   defp changes(%{changes: changes, uncommitted: uncommitted}) do

@@ -112,3 +112,13 @@ handle_scope_user_returns_classes_list_test() ->
         end,
         Classes
     ).
+
+%% BT-7398: each row says which package the class is from.
+rows_have_the_package_test_() ->
+    {setup, fun() -> beamtalk_test_boot:boot_real_stdlib('Object') end, fun(_) -> ok end, fun() ->
+        Msg = beamtalk_test_repl:make_msg(<<"nav-symbols">>, <<"t1">>, <<"s1">>),
+        Response = beamtalk_repl_ops_nav_symbols:handle(<<"nav-symbols">>, #{}, Msg, self()),
+        #{<<"value">> := #{<<"classes">> := Classes}} = json:decode(Response),
+        [Integer] = [C || #{<<"name">> := <<"Integer">>} = C <- Classes],
+        ?assertMatch(#{<<"package">> := <<"stdlib">>}, Integer)
+    end}.

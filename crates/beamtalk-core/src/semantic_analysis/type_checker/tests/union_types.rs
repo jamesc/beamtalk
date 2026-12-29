@@ -217,12 +217,12 @@ fn union_receiver_warns_when_non_nil_member_lacks_selector() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu_hints.len(),
         1,
-        "Should warn that Integer does not understand 'trim'"
+        "Should warn that Integer has no `trim`."
     );
     assert!(
         dnu_hints[0].message.contains("Integer"),
@@ -257,7 +257,7 @@ fn union_receiver_nil_skipped_no_warning() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_hints.is_empty(),
@@ -303,7 +303,7 @@ fn union_receiver_nullable_hint_with_non_nil_missing() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(dnu_hints.len(), 1, "Should warn about Float");
     assert!(
@@ -313,11 +313,7 @@ fn union_receiver_nullable_hint_with_non_nil_missing() {
     // UndefinedObject should NOT appear as a non-responding member.
     // Extract the subject (text before "does not understand") and verify it
     // does not mention UndefinedObject.
-    let subject = dnu_hints[0]
-        .message
-        .split("does not understand")
-        .next()
-        .unwrap_or("");
+    let subject = dnu_hints[0].message.split(" has no ").next().unwrap_or("");
     assert!(
         !subject.contains("UndefinedObject"),
         "UndefinedObject should not be listed as a non-responding member, got subject: {subject:?}"
@@ -362,7 +358,7 @@ fn union_receiver_single_culprit_dnu_keeps_union_context_and_did_you_mean() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu.len(),
@@ -372,20 +368,15 @@ fn union_receiver_single_culprit_dnu_keeps_union_context_and_did_you_mean() {
     );
     assert_eq!(
         dnu[0].message.as_str(),
-        "String does not understand 'reverssed' (in union String | Nil)",
+        "String has no `reverssed` (in union String | Nil). Did you mean `reversed`?",
         "the single-culprit message must keep the same union-context \
          suffix every union DNU carries — see the multi-culprit branch's \
          message shape just below in the same function"
     );
-    assert!(
-        dnu[0].hint.is_some(),
-        "union DNU should now carry a did-you-mean suggestion, matching a \
-         bare receiver's DNU: {dnu:?}"
-    );
 }
 
 /// A single-culprit union DNU whose selector has no similar selector on the
-/// culprit's class (`find_similar_selector` returns `None`) must still fall
+/// culprit's class (`similar_selectors` returns none) must still fall
 /// back to the generic `respondsTo:`/`@expect` hint — the same hint the
 /// multi-culprit branch a few lines below always attaches. Without the
 /// fallback, reusing `emit_unknown_selector_warning` for the single-culprit
@@ -417,7 +408,7 @@ fn union_receiver_single_culprit_dnu_falls_back_to_generic_hint_with_no_suggesti
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu.len(),
@@ -459,7 +450,7 @@ fn union_receiver_no_warning_when_all_understand() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_hints.is_empty(),
@@ -502,7 +493,7 @@ fn union_receiver_dynamic_member_no_warning() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_hints.is_empty(),
@@ -560,7 +551,7 @@ fn bt3469_union_member_with_cross_file_parent_downgrades_to_open() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu.len(),
@@ -573,11 +564,7 @@ fn bt3469_union_member_with_cross_file_parent_downgrades_to_open() {
     // *subject* — who is being accused of not responding — must name only
     // String; PartialA's surface is unresolved, so it must not be listed as
     // a non-responder.
-    let subject = dnu[0]
-        .message
-        .split("does not understand")
-        .next()
-        .unwrap_or("");
+    let subject = dnu[0].message.split(" has no ").next().unwrap_or("");
     assert!(
         subject.contains("String") && !subject.contains("PartialA"),
         "PartialA's surface is unresolved — it must not be named as a \
@@ -650,7 +637,7 @@ fn union_receiver_nil_only_returns_dynamic() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_hints.is_empty(),
@@ -693,12 +680,12 @@ fn union_receiver_non_responding_member_does_not_widen_return_type() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu_hints.len(),
         1,
-        "Should warn that Integer does not understand 'size'"
+        "Should warn that Integer has no `size`."
     );
 }
 
@@ -771,7 +758,7 @@ fn integer_or_false_param_resolves_to_union() {
     let dnu_hints: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_hints.is_empty(),
@@ -942,7 +929,7 @@ fn bt2624_union_singleton_resolves_inherited_symbol_method() {
     let (ty, diags) = infer_singleton_union_send(MessageSelector::Unary("asString".into()), vec![]);
     assert_eq!(ty, InferredType::known("String"));
     assert!(
-        diags.iter().all(|d| !d.contains("understand")),
+        diags.iter().all(|d| !d.contains(" no ")),
         "asString resolves on both members, got: {diags:?}"
     );
 }
@@ -954,7 +941,7 @@ fn bt2624_union_singleton_resolves_inherited_symbol_method() {
 fn bt2624_union_singleton_genuine_nonresponder_warns() {
     let (_ty, diags) =
         infer_singleton_union_send(MessageSelector::Unary("frobnicate".into()), vec![]);
-    let dnu: Vec<_> = diags.iter().filter(|d| d.contains("understand")).collect();
+    let dnu: Vec<_> = diags.iter().filter(|d| d.contains(" no ")).collect();
     assert_eq!(dnu.len(), 1, "expected one DNU diagnostic, got: {diags:?}");
     assert!(
         dnu[0].starts_with("Warning:"),
@@ -972,7 +959,7 @@ fn bt2624_union_singleton_genuine_nonresponder_warns() {
 fn bt2624_union_singleton_partial_nonresponder_hints_singleton() {
     let (ty, diags) = infer_singleton_union_send(MessageSelector::Unary("abs".into()), vec![]);
     assert_eq!(ty, InferredType::known("Integer"));
-    let dnu: Vec<_> = diags.iter().filter(|d| d.contains("understand")).collect();
+    let dnu: Vec<_> = diags.iter().filter(|d| d.contains(" no ")).collect();
     assert_eq!(dnu.len(), 1, "expected one DNU hint, got: {diags:?}");
     assert!(
         dnu[0].starts_with("Hint:") && dnu[0].contains("#infinity"),
@@ -1043,7 +1030,7 @@ fn bt2647_singleton_resolves_inherited_symbol_method() {
     let (ty, diags) = infer_singleton_send(MessageSelector::Unary("asString".into()), vec![]);
     assert_eq!(ty, InferredType::known("String"));
     assert!(
-        diags.iter().all(|d| !d.contains("understand")),
+        diags.iter().all(|d| !d.contains(" no ")),
         "asString resolves on Symbol, got: {diags:?}"
     );
 }
@@ -1060,7 +1047,7 @@ fn bt2647_singleton_resolves_inherited_symbol_method() {
 #[test]
 fn bt2647_singleton_genuine_nonresponder_hints() {
     let (_ty, diags) = infer_singleton_send(MessageSelector::Unary("frobnicate".into()), vec![]);
-    let dnu: Vec<_> = diags.iter().filter(|d| d.contains("understand")).collect();
+    let dnu: Vec<_> = diags.iter().filter(|d| d.contains(" no ")).collect();
     assert_eq!(dnu.len(), 1, "expected one DNU diagnostic, got: {diags:?}");
     // `check_instance_selector` still resolves the selector (and any "did you
     // mean" suggestion) against `Symbol` — that routing is unchanged and proven

@@ -348,7 +348,7 @@ actor's code ran, and the mistake is the sender's. It is an error in the log, wi
 the class and the selector, and the actor carries on with its state:
 
 ```text
-[error] Counter does not understand 'incremnt', sent with !. It had no effect
+[error] Counter has no `incremnt`, sent with !. It had no effect
 ```
 
 - The compiler checks a cast like the same send without `!`: a wrong name, a
@@ -440,7 +440,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
 
    Only a *literal* map is inspected; a `spawnWith:` argument flowing in through a variable is not key-checked. The rule fires only for `Actor subclass:` receivers.
 
-   **Supplying a `late` slot by key counts as assigned.** `spawn`'s `init/1` merges the declared defaults with the caller's map, caller winning, so `CodexClient spawnWith: #{#proc => aFakeSubprocess}` puts `proc` in the state map even though it is declared `late` — this is legitimate dependency injection (substituting a value for a slot normally acquired by a lifecycle call), not a violation of `late`'s "absent until assigned" contract, and it also satisfies the [Definite Assignment](guide-types.md#definite-assignment-adr-0124) construction-site check the same way supplying any other unassigned slot does. See [`late` Slots](guide-types.md#late-slots-adr-0124) above.
+   **Supplying a `late` slot by key counts as assigned.** `spawn`'s `init/1` merges the declared defaults with the caller's map, caller winning, so `CodexClient spawnWith: #{#proc => aFakeSubprocess}` puts `proc` in the state map even though it is declared `late` — this is legitimate dependency injection (substituting a value for a slot normally acquired by a lifecycle call), not a violation of `late`'s "absent until assigned" contract, and it also satisfies the [Definite Assignment](guide-types.md#fields-without-a-default) construction-site check the same way supplying any other unassigned slot does. See [`late` Slots](guide-types.md#late-slots) above.
 
 4. **`withTimeout:` is transparent; cross-process DNU grades like a local send.** `withTimeout:` returns a value typed as the *wrapped* actor (not the opaque `TimeoutProxy`), so forwarded calls resolve the wrapped class's real return types. A timeout raises rather than returning, so method return types are unchanged. An unknown selector on a statically-known actor gets the same knowledge-graded [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) diagnostic as a local send — the process boundary is invisible to the checker:
 
@@ -449,7 +449,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
    (db withTimeout: 30000) query: sql    // resolves query:'s real return, not Dynamic
 
    logger := Logger spawn
-   logger logg: "hi"                     // ⚠️ Logger does not understand 'logg:' — did you mean 'log:'?
+   logger logg: "hi"                     // ⚠️ Logger has no `logg:`. Did you mean `log:`?
    ```
 
 See [ADR 0104](ADR/0104-typed-actor-protocols.md) for the full rationale, prior art, and the metaclass-aware constructor inference (ADR 0083) that types `spawn` / `spawnWith:`.

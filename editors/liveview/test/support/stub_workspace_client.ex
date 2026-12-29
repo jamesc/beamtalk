@@ -66,6 +66,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               test_classes: nil,
               run_tests_result: nil,
               load_tests_result: nil,
+              # What is in the test files (`put_test_files/2`), and the load of them that
+              # belongs to the workspace (`put_test_load/1`).
+              test_files: %{"state" => "ready", "classes" => [], "broken" => []},
+              test_load: nil,
+              test_load_held: false,
               load_project_result: nil,
               application: nil,
               start_application_result: nil,
@@ -83,6 +88,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # Inspect → children-render → drill-through path against the stub. `[]`
               # = no bindings (the default, matching a fresh session).
               bindings: [],
+              # What `keep_run/1` was given (BT-7376), and what the three calls fail with.
+              kept_runs: [],
+              kept_runs_error: nil,
               # BT-2636: seeded net-vs-disk diff strings per `{class, selector}`,
               # surfaced by `change_history` so the Changes-pane disclosure caret +
               # structured diff render can be driven without a real workspace.
@@ -228,8 +236,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def actors do
     record(:actors)
-    {:ok, get(:actors) || []}
+    with nil <- get(:actors_failure), do: {:ok, get(:actors) || []}
   end
+
+  # BT-7386: the actors that ended with an error.
+  def crashes do
+    with crashes when is_list(crashes) <- get(:crashes) || [], do: {:ok, crashes}
+  end
+
+  # A list, or the error of a workspace that can't say.
+  def put_crashes(crashes), do: put(:crashes, crashes)
+  def subscribe_crashes(_pid), do: record({:subscribe_crashes}) && :ok
+
+  def actors_soon, do: actors()
+
+  @doc "Test helper: `actors` answers this error, or as ever after `nil`."
+  def fail_actors(error), do: put(:actors_failure, error)
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
@@ -338,6 +360,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     record({:lend, lent})
     :ok
   end
+
+  # As `beamtalk_workspace_kept_runs` does, without its limits.
+  def keep_run(sealed) do
+    get(:kept_runs_error) || update(:kept_runs, &(&1 ++ [sealed]))
+  end
+
+  def kept_runs, do: get(:kept_runs_error) || {:ok, get(:kept_runs)}
+  def forget_runs, do: get(:kept_runs_error) || put(:kept_runs, [])
+
+  @doc "Test helper: what the workspace answers when it is asked for the kept runs."
+  def set_kept_runs(runs), do: put(:kept_runs, runs)
+
+  @doc "Test helper: what each call about the kept runs fails with."
+  def fail_kept_runs(error), do: put(:kept_runs_error, error)
 
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
   def put_name_term_result(result), do: put(:name_term_result, result)
@@ -992,6 +1028,146 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     get(:load_tests_result) || {:ok, default_load_result()}
   end
 
+  @doc """
+  Test helper: the classes of the project's test files, as the workspace gives them, each with
+  its methods as `{selector, source, sends, names}`. One that `browse_classes` has is loaded.
+  """
+  def put_test_files(classes, state \\ "ready", broken \\ []),
+    do: put(:test_files, %{"state" => state, "classes" => classes, "broken" => broken})
+
+  @doc "A class for `put_test_files/3`."
+  def test_file_class(name, methods, over \\ %{}) do
+    Map.merge(
+      %{
+        "name" => name,
+        "superclass" => "TestCase",
+        "comment" => "What #{name} is for.",
+        "abstract" => false,
+        "source_file" => "test/#{String.downcase(name)}.bt",
+        "source_origin" => "project",
+        "line" => 1,
+        "tests" => for({"test" <> _ = selector, _, _, _} <- methods, do: selector),
+        "methods" => methods
+      },
+      over
+    )
+  end
+
+  def project_tests(params) do
+    record({:project_tests, params})
+    files = get(:test_files)
+    {:value, rows} = browse_classes()
+    loaded = for row <- rows, do: row["name"]
+    unloaded = Enum.reject(files["classes"], &(&1["name"] in loaded))
+
+    told =
+      case params do
+        %{"kind" => "classes"} ->
+          %{"classes" => for(class <- unloaded, do: file_row(class, false))}
+
+        %{"kind" => "class", "class" => name} ->
+          class = Enum.find(unloaded, &(&1["name"] == name))
+          %{"class" => class && file_row(class, true)}
+
+        %{"kind" => "senders", "selector" => selector} ->
+          %{
+            "sites" =>
+              for class <- unloaded,
+                  {method, _source, sends, _names} <- class["methods"],
+                  selector in sends do
+                %{"class" => class["name"], "method" => method, "class_side" => false}
+              end
+          }
+
+        %{"kind" => "tests-of", "class" => name} ->
+          names = fn class -> for({_, _, _, names} <- class["methods"], n <- names, do: n) end
+
+          %{
+            "tests" =>
+              for class <- files["classes"], name in names.(class) do
+                %{
+                  "class" => class["name"],
+                  "loaded" => class["name"] in loaded,
+                  "tests" => class["tests"]
+                }
+              end,
+            "names" =>
+              Enum.flat_map(files["classes"], &if(&1["name"] == name, do: names.(&1), else: []))
+          }
+
+        %{"kind" => "load"} ->
+          %{"load" => next_test_load()}
+      end
+
+    {:value, told |> Map.merge(Map.take(files, ["state", "broken"]))}
+  end
+
+  defp in_file_only?(name) do
+    {:value, rows} = browse_classes()
+
+    Enum.any?(get(:test_files)["classes"], &(&1["name"] == name)) and
+      not Enum.any?(rows, &(&1["name"] == name))
+  end
+
+  defp file_row(class, source?) do
+    methods =
+      for {selector, source, _sends, _names} <- class["methods"] do
+        row = %{"selector" => selector, "class_side" => false, "line" => 3}
+        if source?, do: Map.put(row, "source", source), else: row
+      end
+
+    row = %{class | "methods" => methods}
+
+    if source?,
+      do: Map.put(row, "definition", "#{class["superclass"]} subclass: #{class["name"]}"),
+      else: row
+  end
+
+  def start_loading_tests(run, class) do
+    record({:start_loading_tests, class})
+
+    case {get(:test_load), get(:load_tests_result)} do
+      {%{"state" => state} = load, _} when state in ["starting", "compiling", "loading"] ->
+        {:ok, load}
+
+      {_, {:error, _} = error} ->
+        error
+
+      _ ->
+        load = %{"run" => run, "of" => class, "state" => "starting", "done" => 0, "total" => 0}
+        load = Map.put(load, "stopping", false)
+        put(:test_load, load)
+        {:ok, load}
+    end
+  end
+
+  @doc "Test helper: the workspace's load as it is now, which stays so."
+  def put_test_load(load) do
+    put(:test_load, load)
+    put(:test_load_held, true)
+  end
+
+  @doc "Test helper: a load that was started stays at its start."
+  def hold_test_load(flag \\ true), do: put(:test_load_held, flag)
+
+  # A load that runs is over when it is asked for the next time.
+  defp next_test_load do
+    case get(:test_load) do
+      %{"state" => state} = load when state in ["starting", "compiling", "loading"] ->
+        if get(:test_load_held) do
+          load
+        else
+          {:ok, result} = get(:load_tests_result) || {:ok, default_load_result()}
+          load = Map.merge(load, %{"state" => "finished", "result" => result})
+          put(:test_load, load)
+          load
+        end
+
+      load ->
+        load
+    end
+  end
+
   def load_project(_pid, run) do
     record({:load_project})
     put(:test_run_id, run)
@@ -1345,13 +1521,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   def browse_class_definition(class) do
-    if get(:fail_class_definition) do
+    cond do
       # BT-2605: simulate a transient workspace failure so the editor's
       # keep-prior-badges-on-failure fallback can be exercised. Mirrors the real
       # `{:error, _}` the facade returns when the workspace is unreachable.
-      {:error, :unreachable}
-    else
-      browse_class_definition_ok(class)
+      get(:fail_class_definition) -> {:error, :unreachable}
+      # Only in a test file.
+      in_file_only?(class) -> {:error, {:beamtalk_error, :class_not_found, class}}
+      true -> browse_class_definition_ok(class)
     end
   end
 
@@ -2031,6 +2208,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def pid_stats({:beamtalk_object, class, _module, pid} = _term) when is_pid(pid) do
     case Map.get(get(:pid_stats_by_class) || %{}, to_string(class)) do
       nil -> {:ok, %{}}
+      {:error, _} = refused -> refused
       stats -> {:ok, stats}
     end
   end
@@ -2046,6 +2224,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   """
   def seed_pid_stats(class, stats) when is_map(stats) do
     update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), stats) end)
+  end
+
+  @doc """
+  Test helper (BT-7386): `pid_stats/1` of an actor of `class` refuses its pid, as the node
+  does when the actor has ended, and for a system actor that runs.
+  """
+  def refuse_pid(class) do
+    refused = {:error, %{kind: :unknown_actor, message: "Invalid actor PID: <0.971.0>"}}
+    update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), refused) end)
   end
 
   # ── Pure utilities (delegated to real Workspace) ─────────────────────────

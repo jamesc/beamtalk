@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use beamtalk_core::ast::{ClassDefinition, Module};
 use beamtalk_core::build_layout::write_if_changed;
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
+use beamtalk_examples::category::{REPL_PROTOCOL_FIXTURES, STDLIB_FIXTURES, STDLIB_TESTS};
 use beamtalk_examples::{Corpus, CorpusEntry, bundled_corpus_path};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 
@@ -231,13 +232,13 @@ fn title_from_stem(stem: &str) -> String {
 /// Derive a category from a file path within the repo.
 fn category_from_path(rel_path: &str) -> String {
     if rel_path.starts_with("stdlib/test/fixtures") {
-        "stdlib-fixtures".to_string()
+        STDLIB_FIXTURES.to_string()
     } else if rel_path.starts_with("tests/repl-protocol/fixtures") {
-        "repl-protocol-fixtures".to_string()
+        REPL_PROTOCOL_FIXTURES.to_string()
     } else if rel_path.starts_with("docs/learning/fixtures") {
         "learning-fixtures".to_string()
     } else if rel_path.starts_with("stdlib/test") {
-        "stdlib-tests".to_string()
+        STDLIB_TESTS.to_string()
     } else if rel_path.starts_with("examples/") {
         // Extract project name: examples/bank/src/... -> examples-bank
         let parts: Vec<&str> = rel_path.split('/').collect();

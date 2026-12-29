@@ -24,7 +24,114 @@ use crate::server::params::{
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result,
 };
-use crate::server::{code_up_to_cursor, pretty_json, validate_class_name};
+use crate::server::{code_up_to_cursor, pretty_json, validate_class_reference};
+
+/// The most actors that one `inspect` shows.
+const INSPECT_MAX: usize = 20;
+
+/// The most bytes of actor states in one answer of `inspect`.
+const INSPECT_ANSWER_MAX: usize = 20_000;
+
+fn is_class_name(name: &str) -> bool {
+    beamtalk_core::source_analysis::is_valid_class_name(name)
+}
+
+/// The text for the `state` of an `inspect` reply.
+fn state_text(state: Option<serde_json::Value>) -> String {
+    match state {
+        Some(serde_json::Value::String(s)) => s,
+        Some(state) => pretty_json(&state),
+        None => "No state available".to_string(),
+    }
+}
+
+/// The end of an `inspect` answer without these actors: names the first of them.
+fn not_shown(pids: &[&str]) -> String {
+    let named = &pids[..pids.len().min(INSPECT_MAX)];
+    let more = match pids.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more; 'list_actors' shows them"),
+    };
+    format!(
+        "Not shown, to keep the answer short: {}{more}",
+        named.join(", ")
+    )
+}
+
+impl BeamtalkMcp {
+    /// `inspect` for several PIDs and classes: one block per actor.
+    async fn inspect_several(
+        &self,
+        wanted: &[&str],
+        mut timer: ToolTimer,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let response = self.client.actors().await.internal_err()?;
+        check_response!(response, "Failed to list actors");
+        let running = response.actors.unwrap_or_default();
+
+        // Each actor once, in the order asked for.
+        let mut pids: Vec<&str> = Vec::new();
+        let mut blocks: Vec<String> = Vec::new();
+        for name in wanted {
+            let found: Vec<&str> = if is_class_name(name) {
+                running
+                    .iter()
+                    .filter(|actor| actor.class == *name)
+                    .map(|actor| actor.pid.as_str())
+                    .collect()
+            } else {
+                vec![*name]
+            };
+            if found.is_empty() {
+                blocks.push(format!(
+                    "No actor of class {name} is running. 'list_actors' shows those that are."
+                ));
+            }
+            for pid in found {
+                if !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        }
+
+        let mut size = 0;
+        let mut shown = 0;
+        let mut failed = 0;
+        for pid in pids.iter().take(INSPECT_MAX) {
+            let response = self.client.inspect(pid).await.internal_err()?;
+            let state = if response.is_error() {
+                failed += 1;
+                format!(
+                    "Error: {}",
+                    response
+                        .error_message()
+                        .unwrap_or("Failed to inspect actor")
+                )
+            } else {
+                state_text(response.state)
+            };
+            size += state.len();
+            // The first one is always there: asked for alone it would be as long.
+            if shown > 0 && size > INSPECT_ANSWER_MAX {
+                break;
+            }
+            let class = running
+                .iter()
+                .find(|actor| actor.pid == *pid)
+                .map_or("Actor", |actor| actor.class.as_str());
+            blocks.push(format!("{class} ({pid})\n{state}"));
+            shown += 1;
+        }
+        if shown < pids.len() {
+            blocks.push(not_shown(&pids[shown..]));
+        }
+        let text = blocks.join("\n\n");
+        if shown > 0 && failed == shown {
+            return Ok(error_result(text));
+        }
+        timer.ok_text(text)
+    }
+}
 
 #[tool_router(router = evaluate_tool_router, vis = "pub(crate)")]
 impl BeamtalkMcp {
@@ -332,7 +439,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<UnloadParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("unload");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         tracing::debug!(tool = "unload", class = %params.class, "tool invoked");
         let response = self.client.unload(&params.class).await.internal_err()?;
 
@@ -355,9 +462,12 @@ impl BeamtalkMcp {
         timer.ok_text("Interrupt sent")
     }
 
-    /// Inspect a running actor's state by PID.
+    /// Inspect the state of running actors, by PID or class.
+    ///
+    /// A single PID answers the bare state. Anything else answers one block per actor,
+    /// and an actor that is gone by then has its error there: the others still count.
     #[tool(
-        description = "Show the state of a running actor.",
+        description = "Show the state of running actors: one, several, or all of a class.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn inspect(
@@ -366,15 +476,21 @@ impl BeamtalkMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("inspect");
         tracing::debug!(tool = "inspect", actor = %params.actor, "tool invoked");
-        let response = self.client.inspect(&params.actor).await.internal_err()?;
+        let wanted: Vec<&str> = params
+            .actor
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        if wanted.len() > 1 || wanted.iter().any(|name| is_class_name(name)) {
+            return self.inspect_several(&wanted, timer).await;
+        }
+        let actor = wanted.first().copied().unwrap_or(&params.actor);
+        let response = self.client.inspect(actor).await.internal_err()?;
 
         check_response!(response, "Failed to inspect actor");
 
-        let text = match response.state {
-            Some(serde_json::Value::String(s)) => s,
-            Some(state) => pretty_json(&state),
-            None => "No state available".to_string(),
-        };
+        let text = state_text(response.state);
 
         timer.ok_text(text)
     }

@@ -318,6 +318,32 @@ impl ProtocolClient {
         self.session_id.as_deref()
     }
 
+    /// The Beamtalk version of the workspace, if it was asked for it (always,
+    /// but on the `shutdown` surface).
+    pub fn workspace_version(&self) -> Option<String> {
+        self.link.workspace_version()
+    }
+
+    /// What to tell the person once if the workspace is of another build than
+    /// `program`, which is this one (BT-7416).
+    pub fn other_build_note(&self, program: &str) -> Option<String> {
+        handshake::other_build_note(&self.workspace_version()?, program)
+    }
+
+    /// The two versions, if this command started the node and yet it is of another
+    /// build. That is a mistake, though the command may use a workspace of another
+    /// build that ran before (BT-7416).
+    pub fn started_other_build(&self) -> Option<String> {
+        let node = self.workspace_version()?;
+        let own = handshake::beamtalk_version();
+        (node != own).then(|| {
+            format!(
+                "Version mismatch: this command is beamtalk {own}, the node that it started is \
+                 beamtalk {node}."
+            )
+        })
+    }
+
     /// Bound how long a request waits for its reply (`None`: no bound).
     #[allow(
         clippy::unnecessary_wraps,
@@ -1312,7 +1338,7 @@ mod tests {
                     "classification": "signature_change",
                     "severity": "warning",
                     "category": "Dnu",
-                    "message": "String does not understand '+'",
+                    "message": "String has no `+`.",
                     "note": null,
                     "sites": [{"method": "refresh", "line": 14}],
                     "start": 0,
@@ -1322,7 +1348,7 @@ mod tests {
             let notice = format_reload_check_notice(&data).expect("notice");
             assert_eq!(
                 notice,
-                "⚠ reload check: Counter>>getCount signature changed; 2 callers re-checked, 1 stale\n   Dashboard>>refresh (line 14): String does not understand '+'"
+                "⚠ reload check: Counter>>getCount signature changed; 2 callers re-checked, 1 stale\n   Dashboard>>refresh (line 14): String has no `+`."
             );
         }
 
@@ -1343,7 +1369,7 @@ mod tests {
                     "classification": "removal",
                     "severity": "hint",
                     "category": "Dnu",
-                    "message": "'Counter' does not understand 'reset'",
+                    "message": "'Counter' has no `reset`.",
                     "note": "removed by the reload of Counter",
                     "sites": [{"method": "onClick", "line": 9}],
                     "start": 0,

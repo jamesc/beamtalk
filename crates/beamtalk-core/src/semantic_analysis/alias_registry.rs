@@ -1468,10 +1468,7 @@ impl AliasRegistry {
     pub fn resolve_display_name(&self, name: &str) -> Option<EcoString> {
         crate::semantic_analysis::consulted::record_name(name);
         let reference = if let Some(info) = self.aliases.get(name) {
-            TypeAnnotation::Simple(Identifier {
-                name: info.name.clone(),
-                span: info.span,
-            })
+            TypeAnnotation::Simple(Identifier::new(info.name.clone(), info.span))
         } else {
             // ADR 0164 §5: an instantiation of a parametric alias
             // (`Option(Integer)`) displays as `Option(Integer) (Integer | Nil)`.
