@@ -115,7 +115,7 @@ class Workflows(unittest.TestCase):
         path = core.REPO_ROOT / ".github/workflows/release.yml"
         jobs = core.load_jobs(path)
         after = [n for n, j in jobs.items() if ci_ok.needs_of(j) in (["prepare"], ["prepare", "linux"])]
-        self.assertEqual(len(after), 8)
+        self.assertEqual(len(after), 9)
         for name in after:
             jobs[name] = {k: v for k, v in jobs[name].items() if k != "if"}
         found = {n for n in lost_jobs(flatten(path, jobs)) if " / " not in n}

@@ -22,7 +22,9 @@ across N jobs. These tests pin that:
 """
 
 import json
+import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -301,11 +303,52 @@ class NightlyWindows(unittest.TestCase):
     def test_a_red_leg_stops_the_publish(self):
         publish = self.jobs["publish-nightly"]
         self.assertIn("windows", publish["needs"])
-        for function in ("always()", "cancelled()", "failure()"):
-            self.assertNotIn(function, publish["if"])
+        # `needs` alone no longer stops it (see NightlyLinuxArm): the condition has to name the job.
+        self.assertIn("needs.windows.result == 'success'", publish["if"])
         self.assertIs(self.job["strategy"]["fail-fast"], False)
         for part in [self.job, *self.job["steps"]]:
             self.assertNotIn("continue-on-error", part)
+
+
+class NightlyLinuxArm(unittest.TestCase):
+    """The nightly goes out without its linux-arm64 package if that build fails, and without no other (BT-7443)."""
+
+    def setUp(self):
+        self.jobs = yaml.safe_load(NIGHTLY_YML.read_text())["jobs"]
+        self.publish = self.jobs["publish-nightly"]
+
+    def test_the_publish_waits_for_it_and_needs_every_other_job(self):
+        terms = {t.strip() for t in self.publish["if"].strip().removeprefix("${{").removesuffix("}}").split("&&")}
+        required = {f"needs.{job}.result == 'success'" for job in self.publish["needs"] if job != "linux-arm64"}
+        self.assertIn("linux-arm64", self.publish["needs"])
+        self.assertEqual(terms, required | {"!cancelled()", "github.ref == 'refs/heads/main'"})
+
+    def test_the_package_is_used_before_it_is_handed_over(self):
+        steps = self.jobs["linux-arm64"]["steps"]
+        self.assertIn("smoke-package.sh nightly", steps[-2]["run"])
+        self.assertIn("actions/upload-artifact@", steps[-1]["uses"])
+        self.assertEqual(self.jobs["linux-arm64"]["runs-on"], "ubuntu-24.04-arm")
+
+    @unittest.skipIf(os.name == "nt", "runs a step of a Linux job")
+    def test_the_asset_list_may_lack_only_this_package(self):
+        script, = (s["run"] for s in self.publish["steps"] if s.get("name") == "Assert the asset list")
+        others = ["linux-x86_64.tar.gz", "macos-arm64.tar.gz", "macos-x86_64.tar.gz", "windows-x86_64.zip"]
+        arm = "linux-arm64.tar.gz"
+
+        def passes(packages, extra=()):
+            with tempfile.TemporaryDirectory() as tmp:
+                files = Path(tmp) / "dist-artifacts"
+                files.mkdir()
+                for name in [*packages, *(f"{p}.sha256" for p in packages), *extra]:
+                    (files / f"beamtalk-nightly-{name}").touch()
+                run = subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True, text=True, check=False)
+            return run.returncode == 0
+
+        self.assertTrue(passes([*others, arm]))
+        self.assertTrue(passes(others))
+        self.assertFalse(passes(others, [arm]), "without its checksum")
+        self.assertFalse(passes([*others[1:], arm]))
+        self.assertFalse(passes([*others, arm], ["linux-riscv64.tar.gz"]))
 
 
 class Slowest(unittest.TestCase):

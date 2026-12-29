@@ -123,6 +123,7 @@ esac
 # ── fixture release: beamtalk-9.9.9-<platform>.tar.gz ──
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64) PLAT=linux-x86_64 ;;
+    Linux-aarch64) PLAT=linux-arm64 ;;
     Darwin-x86_64) PLAT=macos-x86_64 ;;
     Darwin-arm64) PLAT=macos-arm64 ;;
     *) echo "skip - the fixture-release tests need a tar.gz target"; exit $FAILED ;;
@@ -583,6 +584,7 @@ chmod +x "$T/unamebin/uname"
 uname_for() { # platform -> "S M" as uname reports them
     case "$1" in
         linux-x86_64) echo "Linux x86_64" ;;
+        linux-arm64) echo "Linux aarch64" ;;
         macos-arm64) echo "Darwin arm64" ;;
         macos-x86_64) echo "Darwin x86_64" ;;
         windows-x86_64) echo "MINGW64_NT-10.0 x86_64" ;;
@@ -592,7 +594,7 @@ uname_for() { # platform -> "S M" as uname reports them
 
 # An edge fixture per target: beamtalk-edge-<platform>.tar.gz plus its checksum.
 mkdir -p "$T/edge"
-for plat in linux-x86_64 macos-arm64 macos-x86_64; do
+for plat in linux-x86_64 linux-arm64 macos-arm64 macos-x86_64; do
     rm -rf "$T/stage/beamtalk-edge"
     cp -r "$T/stage/beamtalk-9.9.9" "$T/stage/beamtalk-edge"
     a="beamtalk-edge-${plat}.tar.gz"
@@ -626,7 +628,7 @@ EDGE_ENV=1 run_edge macos-arm64 "$P"; rc=$?
     && grep -q "/releases/download/edge/beamtalk-edge-macos-arm64.tar.gz " "$T/edge-curl.log"
 check "BEAMTALK_EDGE=1 installs the edge build on macos-arm64" $?
 
-for plat in macos-x86_64 windows-x86_64; do
+for plat in linux-arm64 macos-x86_64 windows-x86_64; do
     if echo "$EDGE_TARGETS" | grep -qx "$plat"; then continue; fi
     P="$T/p13-no-$plat"
     run_edge "$plat" "$P" --edge; rc=$?
@@ -635,6 +637,35 @@ for plat in macos-x86_64 windows-x86_64; do
         && grep -q "covers: linux-x86_64, macos-arm64" "$T/out"
     check "--edge on ${plat} is a clear error before any download" $?
 done
+
+# 13b. BT-7443: nightly.yml packs a linux-arm64 archive, which the installer takes on a
+# machine whose `uname -m` is aarch64. A release from before it says what to do instead.
+run_arm() { # prefix, file name in the fake release or "", args...
+    prefix="$1"; served="$2"; shift 2
+    rm -rf "$T/arm"; mkdir -p "$T/arm"; : > "$T/edge-curl.log"
+    if [ -n "$served" ]; then
+        cp "$T/edge/beamtalk-edge-linux-arm64.tar.gz" "$T/arm/$served"
+        sed "s/beamtalk-edge-linux-arm64.tar.gz/$served/" "$T/edge/beamtalk-edge-linux-arm64.tar.gz.sha256" \
+            > "$T/arm/$served.sha256"
+    fi
+    PATH="$T/unamebin:$T/fakebin:$PATH" FAKE_UNAME_S=Linux FAKE_UNAME_M=aarch64 \
+        FAKE_RELEASE_DIR="$T/arm" FAKE_CURL_LOG="$T/edge-curl.log" BEAMTALK_RETRY_DELAY=0 \
+        BEAMTALK_PREFIX="$prefix" sh "$SCRIPT" "$@" >"$T/out" 2>&1
+}
+P="$T/p13-arm"
+grep -q "package-release.sh nightly linux-arm64\$" "$(dirname "$SCRIPT")/../.github/workflows/nightly.yml" \
+    && run_arm "$P" beamtalk-nightly-linux-arm64.tar.gz --nightly && [ -x "$P/bin/beamtalk" ] \
+    && grep -q "/releases/download/nightly/beamtalk-nightly-linux-arm64.tar.gz " "$T/edge-curl.log"
+check "--nightly installs the nightly's linux-arm64 package" $?
+
+P="$T/p13-arm-version"
+run_arm "$P" beamtalk-9.9.9-linux-arm64.tar.gz --version 9.9.9 && [ -x "$P/bin/beamtalk" ]
+check "--version installs a release's linux-arm64 package" $?
+
+P="$T/p13-arm-old"
+run_arm "$P" "" --version 0.11.2; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && grep -q "Use --nightly" "$T/out"
+check "a release without a linux-arm64 package is an error that names --nightly" $?
 
 # 14. BT-5337: --edge retries while edge is being republished (asset or checksum
 # briefly missing, or an archive next to its old checksum), never skips the

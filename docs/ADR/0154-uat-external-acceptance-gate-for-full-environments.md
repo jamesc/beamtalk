@@ -258,6 +258,7 @@ both sides.
 | `macos-arm64` | `macos-15` | ✓ hourly (fast set) | ✓ | ✓ |
 | `macos-x86_64` | `macos-15-intel` | — | ✓ | ✓ |
 | `windows-x86_64` | `windows-2022` | — | ✓ | ✓ |
+| `linux-arm64` (since 2026-12-29, BT-7443) | `ubuntu-24.04-arm` | — | built, not tested by uat | built, not tested by uat |
 
 The macOS edge leg needs two beamtalk changes, both in Phase 0. First, `edge.yml`
 must publish a `macos-arm64` asset (owner decision 3). Second, `install.sh
@@ -1272,3 +1273,11 @@ Owner decisions of 2026-12-26, merged in beamtalk-uat #233, #234 and #235, and a
 - **J1 unflagged is `advisory`.** It runs after the promotion and blocks nothing, so it never graduates. Its red still files a priority-2 Bug.
 - **J3 runs on release candidates too**, as "all four layers" in § 10 already said. The gate had left it out.
 - **The 14-day ceiling counts only targets where a test can graduate.** It skips a perf test on a target where perf is report-only by design (`macos-x86_64` and `windows-x86_64`), and any test on a target it is excluded on. Its other targets still count. A test excluded on every target still counts, so it is flagged. The limit and its start date are unchanged.
+
+## Amendment (2026-12-29, BT-7443): `linux-arm64` is built, and uat does not test it
+
+`nightly.yml` and `release.yml` also build `linux-arm64`, the toolchain and the IDE archive, on `ubuntu-24.04-arm`. There is no edge build and no desktop app for it.
+
+- **It is not a uat target.** "All 4" in § 10 and the matrices of § 12 stay as they are. uat downloads and hashes the two files like every asset, so § 10's check that a release holds only what uat saw covers them, but no test runs on them. Whether uat gets the target is a decision of its own.
+- **The build job tries the package** (`scripts/ci/smoke-package.sh`): it installs it, makes a project, builds and tests it, starts and stops a workspace, and makes a release and starts it.
+- **It does not hold back the other platforms.** A nightly is published without it. A release needs it once the nightly job has been green for a week (`docs/development/releasing.md`).

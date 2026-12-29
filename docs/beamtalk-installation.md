@@ -20,7 +20,7 @@ plus a VS Code extension for the integrated development experience.
     ```
     Do not extract into `~/.erlang`: `erl` reads a *file* named `.erlang` in your home directory at startup, so a directory of that name makes every `erl` start log `file:path_eval(...): illegal operation on a directory` (and `erl -eval` output then starts with that error report). `~/.otp` is not read by Erlang.
     asdf (below) also works on Intel Macs, but it **compiles OTP from source** (30 minutes or more), as does `brew install --build-from-source erlang`; prefer the prebuilt archive unless you need a version manager.
-  - Ubuntu 24.04 (x86_64): use a prebuilt OTP from [builds.hex.pm](https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt). Do **not** use `sudo apt install erlang`: the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Pick a supported `OTP-<version>` from the `builds.txt` list (see `otp-support.toml`), then:
+  - Ubuntu 24.04 (x86_64 and ARM): use a prebuilt OTP from [builds.hex.pm](https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt). Do **not** use `sudo apt install erlang`: the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Pick a supported `OTP-<version>` from the `builds.txt` list (see `otp-support.toml`), then (on ARM, `aarch64` in `uname -m`, with `otp/arm64/ubuntu-24.04` in place of `otp/ubuntu-24.04` in both addresses):
     ```bash
     OTP_VERSION=<version>   # e.g. a 28.x or 29.x release from builds.txt, without the "OTP-" prefix
     mkdir -p "$HOME/.otp/otp-$OTP_VERSION"
@@ -87,7 +87,7 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --nightly   # last nightly
 curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --edge      # latest main commit (linux-x86_64, macos-arm64)
 ```
 
-The `--edge` channel (`BEAMTALK_EDGE=1` environment equivalent) installs the rolling build of the latest `main` commit, so downstream package CI can test against the current tip without waiting for a nightly. Edge is built for linux-x86_64 and macos-arm64 only; on any other target (macos-x86_64, Windows) the installer stops with "edge is not built for <target>", so use `--nightly` there.
+The `--edge` channel (`BEAMTALK_EDGE=1` environment equivalent) installs the rolling build of the latest `main` commit, so downstream package CI can test against the current tip without waiting for a nightly. Edge is built for linux-x86_64 and macos-arm64 only; on any other target (linux-arm64, macos-x86_64, Windows) the installer stops with "edge is not built for <target>", so use `--nightly` there.
 
 Every channel (`edge`, `nightly` and each tagged release, release candidates included) also attaches the `install.sh` it was built with, plus `install.sh.sha256`, to its GitHub release, so a release can be installed with its own installer. The `https://beamtalk.dev/install.sh` entry point above is unchanged and tracks `main`.
 
@@ -171,13 +171,18 @@ Download the latest release for your platform from the
 ### Linux
 
 ```
-beamtalk-<version>-linux-x86_64.tar.gz
+beamtalk-<version>-linux-x86_64.tar.gz   # Intel and AMD
+beamtalk-<version>-linux-arm64.tar.gz    # ARM, from 0.12.0 on
 ```
+
+`uname -m` says which one you need: `aarch64` is ARM. The packages are built on
+Ubuntu 24.04 and need a system with glibc 2.39 or newer. ARM includes a Linux virtual
+machine or container on a Mac with Apple silicon.
 
 Extract and add to your PATH:
 
 ```
-tar xzf beamtalk-<version>-linux-x86_64.tar.gz
+tar xzf beamtalk-<version>-linux-<arch>.tar.gz
 export PATH="$HOME/beamtalk-<version>/bin:$PATH"
 ```
 

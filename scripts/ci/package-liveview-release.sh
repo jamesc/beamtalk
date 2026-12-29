@@ -12,7 +12,7 @@
 #
 # Usage: scripts/ci/package-liveview-release.sh <version> <platform>
 #
-# Platform should be one of: linux-x86_64, macos-x86_64, macos-arm64.
+# Platform should be one of: linux-x86_64, linux-arm64, macos-x86_64, macos-arm64.
 # (Windows is out of scope — the remote IDE host is Linux/macOS per ADR 0091.)
 #
 # Expects the prod release at dist-liveview/ at the repo root (run

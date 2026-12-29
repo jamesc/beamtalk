@@ -299,6 +299,7 @@ detect_platform() {
     # Only certain platform combinations are supported
     case "${PLATFORM_OS}-${PLATFORM_ARCH}" in
         linux-x86_64)   PLATFORM="linux-x86_64"; EXT="tar.gz" ;;
+        linux-arm64)    PLATFORM="linux-arm64"; EXT="tar.gz" ;;
         macos-x86_64)   PLATFORM="macos-x86_64"; EXT="tar.gz" ;;
         macos-arm64)    PLATFORM="macos-arm64"; EXT="tar.gz" ;;
         windows-x86_64) PLATFORM="windows-x86_64"; EXT="zip" ;;
@@ -581,7 +582,14 @@ install_beamtalk() {
     case "${DELAY}" in ''|*[!0-9]*) DELAY=5 ;; esac
     ATTEMPT=1
     while ! fetch_and_verify; do
-        if [ "${ATTEMPT}" -ge "${MAX_ATTEMPTS}" ]; then exit 1; fi
+        if [ "${ATTEMPT}" -ge "${MAX_ATTEMPTS}" ]; then
+            # BT-7443: older releases have no package for it, and a newer one may lack it.
+            if [ "${PLATFORM}" = "linux-arm64" ] && [ "${NIGHTLY}" != "1" ]; then
+                echo "  If this release has no package for linux-arm64 (none before 0.12.0 has one):"
+                echo "  Use --nightly to install the latest nightly build."
+            fi
+            exit 1
+        fi
         echo "The ${TAG} release may be mid-publish; the error above is usually transient."
         echo "  Retrying in ${DELAY}s (attempt $((ATTEMPT + 1)) of ${MAX_ATTEMPTS})..."
         sleep "${DELAY}"

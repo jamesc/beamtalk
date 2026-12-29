@@ -7,7 +7,7 @@
 #
 # Usage: scripts/ci/package-release.sh <version> <platform>
 #
-# Platform should be one of: linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64
+# Platform should be one of: linux-x86_64, linux-arm64, macos-x86_64, macos-arm64, windows-x86_64
 #
 # Expects either:
 #   - dist/ directory (from `just dist` or `just install dist`) for Unix

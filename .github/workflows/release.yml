@@ -8,7 +8,7 @@
 # A `v*` tag push:
 #   1. `prepare` creates the GitHub release for the tag as a PRE-RELEASE (never
 #      latest), or reuses the one already there.
-#   2. Every target is built and attached to that pre-release: the four
+#   2. Every target is built and attached to that pre-release: the five
 #      platform bundles with their `.sha256` files, `install.sh` with its
 #      `.sha256` (BT-5375), the `.vsix`
 #      (release-vscode.yml), the LiveView IDE archives (liveview-release.yml)
@@ -257,8 +257,8 @@ jobs:
           scripts/ci/stage-installer.sh dist-installer
           gh release upload "${TAG}" dist-installer/install.sh dist-installer/install.sh.sha256 --clobber
 
-  # ─── Full distribution (Linux x86_64, macOS x86_64, macOS ARM64) ───────
-  # The steps are in release-unix.yml, once for all three (BT-6343). Linux is a job of
+  # ─── Full distribution (Linux x86_64 and arm64, macOS x86_64 and arm64) ─
+  # The steps are in release-unix.yml, once for all four (BT-6343). Linux is a job of
   # its own because the IDE archives and the desktop app wait for it: it also builds the
   # files with which the IDE runs an agent (BT-7277), and those two runners have no
   # Rust. Windows stays separate (different shell, cache paths and packaging).
@@ -278,6 +278,26 @@ jobs:
       cache_arch: ''
       build: just dist
       agent_files: liveview-agent-files
+
+  # A job of its own and not a third row with macOS: `notify-uat` waits for it, so that
+  # the payload lists its package, but does not need it to pass until its nightly has been
+  # green for a week (BT-7443). Then add its result to `notify-uat`'s condition.
+  linux-arm64:
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    permissions:
+      contents: write # gh release upload
+    uses: ./.github/workflows/release-unix.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      version: ${{ needs.prepare.outputs.version }}
+      target: linux-arm64
+      runner: ubuntu-24.04-arm
+      timeout: 35
+      cache_arch: 'arm64-'
+      build: just dist
+      use_package: true
 
   macos:
     name: macos (${{ matrix.target }})
@@ -473,14 +493,14 @@ jobs:
   # The payload uat verifies and promote.yml re-checks: every attached asset's
   # sha256, the rc image digest (`ide_image`) and the OTP window. It waits for
   # every lane so `assets` is complete, but runs whether or not the lanes
-  # succeed: it is gated on the four platform builds only, and a failed lane
+  # succeed: it is gated on the platform builds only (not on linux-arm64 yet), and a failed lane
   # just contributes no assets (or no `ide_image`). It runs on the tag push
   # itself, not on `release: published`. A dry run builds and shows the payload
   # but does not dispatch it. The legacy `beamtalk-release` event is gone: uat
   # accepts `beamtalk-artifact` (BT-5303), and ADR 0154 § 3 drops the old type
   # with this switch.
   notify-uat:
-    needs: [prepare, installer, linux, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
+    needs: [prepare, installer, linux, linux-arm64, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' && needs.installer.result == 'success'
       && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows-x86_64.result == 'success' }}
@@ -536,7 +556,7 @@ jobs:
   # unless every job of a release succeeded. `otp-window` is not in the list: it is
   # skipped when the window is green already, and `prepare` does not run when it failed.
   release-complete:
-    needs: [prepare, installer, linux, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
+    needs: [prepare, installer, linux, linux-arm64, macos, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
