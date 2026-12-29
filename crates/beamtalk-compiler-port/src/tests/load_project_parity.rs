@@ -1364,7 +1364,8 @@ fn every_request_knows_the_erlang_modules_of_the_workspace_project() {
 }
 
 /// BT-7390: loading a test file whose signature names an internal class of the
-/// project works, as `beamtalk test` accepts it; the same file in `src/` fails.
+/// project works, as `beamtalk test` accepts it, and the editor reports nothing;
+/// the same file in `src/` fails.
 #[test]
 fn compile_file_lets_only_a_test_file_leak_an_internal_class() {
     let (dir, _state_path) = write_parity_project();
@@ -1381,15 +1382,23 @@ fn compile_file_lets_only_a_test_file_leak_an_internal_class() {
         fs::create_dir_all(&folder).expect("fixture folder");
         let file = folder.join("thing_helper.bt");
         fs::write(&file, source).expect("fixture file");
-        let response = handle_compile(&load_like_compile_request(source, &file));
-        let Term::Map(ref m) = response else {
-            panic!("Expected map response: {response:?}");
+        let is_leak = |msg: &str| msg.contains("Internal class 'HiddenThing' appears");
+        let compiled = handle_compile(&load_like_compile_request(source, &file));
+        let edited = handle_diagnostics(&editor_diagnostics_request(source, Some(&file)));
+        let Term::Map(ref m) = compiled else {
+            panic!("Expected map response: {compiled:?}");
         };
-        map_get(m, "status") == Some(&atom("error"))
-            && error_diagnostic_messages(&response)
+        let refused = map_get(m, "status") == Some(&atom("error"))
+            && error_diagnostic_messages(&compiled)
                 .iter()
-                .any(|msg| msg.contains("Internal class 'HiddenThing' appears"))
+                .any(|msg| is_leak(msg));
+        (
+            refused,
+            editor_diagnostics(&edited)
+                .iter()
+                .any(|(_, msg)| is_leak(msg)),
+        )
     };
-    assert!(!leaks("test"));
-    assert!(leaks("src"));
+    assert_eq!(leaks("test"), (false, false), "(load, editor)");
+    assert_eq!(leaks("src"), (true, true), "(load, editor)");
 }

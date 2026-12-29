@@ -1148,3 +1148,30 @@ fn a_provision_naming_an_internal_recursive_alias_is_reported_once() {
         ]
     );
 }
+
+/// BT-7390: no other package can use a signature of a test source, so an
+/// internal recursive alias may appear in every one of them, as an internal
+/// class may.
+#[test]
+fn a_test_source_may_name_an_internal_recursive_alias_in_any_signature() {
+    let src = "internal type Tree = Integer | List(Tree)\n\n\
+               Protocol define: Walkable\n  size -> Integer\n  walk: t :: Tree => nil\n\n\
+               internal Object subclass: Helper\n  show: t :: Tree => nil\n\n\
+               Object subclass: TreeTest\n  walk: t :: Tree => nil\n  internal step: t :: Tree => nil\n";
+    let leaks = |is_test_source| {
+        let options = crate::CompilerOptions {
+            is_test_source,
+            ..Default::default()
+        };
+        let ctx = crate::semantic_analysis::AnalysisContext::default()
+            .with_options(&options)
+            .with_current_package("pkg");
+        crate::semantic_analysis::analyse_full(&parse_module(src), ctx)
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("'Tree' appears"))
+            .count()
+    };
+    assert_eq!(leaks(false), 4);
+    assert_eq!(leaks(true), 0);
+}
