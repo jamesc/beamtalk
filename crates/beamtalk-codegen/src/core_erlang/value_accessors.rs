@@ -280,12 +280,15 @@ impl CoreErlangGenerator {
     /// `defaults` are the class's own fields that the constructor doesn't take
     /// (its internal ones, ADR 0071), each with a variable that `prelude` binds
     /// to the field's default. A subclass fills in its own defaults, so the
-    /// second arm doesn't name them.
+    /// second arm doesn't name them. `checked` brackets the code that runs those
+    /// defaults with the development check of a constructor; the superclass's
+    /// `new/0` checks its own.
     pub(in crate::core_erlang) fn generate_keyword_constructor_fn(
         class_name: &str,
         kw_selector: &str,
         slots: &[String],
         (prelude, defaults): (Document<'static>, Vec<(String, Document<'static>)>),
+        checked: impl FnOnce(Document<'static>) -> Document<'static>,
         inheritance: Option<&KeywordInheritance>,
     ) -> Document<'static> {
         let arity = slots.len() + 1; // ClassSelf + N slot args
@@ -330,27 +333,32 @@ impl CoreErlangGenerator {
         let own: Vec<_> = own.into_iter().chain(defaults).collect();
 
         let own_instance = match inheritance {
-            None => Self::tagged_map_doc(class_name, &own),
+            None => checked(docvec![prelude, Self::tagged_map_doc(class_name, &own)]),
             Some(KeywordInheritance::Parent { module, fields }) => docvec![
                 form::let_header(leaf::var("ParentState"), module.new_call()),
                 "\n    ",
-                Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
+                checked(docvec![
+                    prelude,
+                    Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
+                ]),
             ],
             // BT-6058: every key is an own slot, so the runtime can prove
             // them declared once per class generation and skip
             // `check_init_args/5`.
-            Some(KeywordInheritance::OwnNew { module }) => form::call(
-                "beamtalk_class_instantiation",
-                "new_declared",
-                [
-                    leaf::atom(class_name.to_string()),
-                    leaf::atom(module.clone()),
-                    keys_of(&own),
-                    map_of(&own),
-                ],
-            ),
+            Some(KeywordInheritance::OwnNew { module }) => checked(docvec![
+                prelude,
+                form::call(
+                    "beamtalk_class_instantiation",
+                    "new_declared",
+                    [
+                        leaf::atom(class_name.to_string()),
+                        leaf::atom(module.clone()),
+                        keys_of(&own),
+                        map_of(&own),
+                    ],
+                )
+            ]),
         };
-        let own_instance = docvec![prelude, own_instance];
 
         // BT-6750: a subclass inherits this constructor, so `ClassSelf` may
         // name another class. That class builds its own instance, with its own

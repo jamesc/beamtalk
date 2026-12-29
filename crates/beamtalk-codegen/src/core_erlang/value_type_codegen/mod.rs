@@ -373,7 +373,6 @@ impl CoreErlangGenerator {
         }
 
         // Auto-generate getter and with*: setter functions for Value subclass:
-        let class_name_for_kw = self.class_name().clone();
         if let Some(ref auto) = auto_methods {
             for field in &auto.getters {
                 docs.push(Self::generate_slot_getter(field));
@@ -420,24 +419,8 @@ impl CoreErlangGenerator {
                 }
             }
         });
-        for constructor in auto_methods
-            .iter()
-            .flat_map(|auto| auto.constructors(class))
-        {
-            let names: Vec<String> = constructor
-                .slots
-                .iter()
-                .map(|s| s.name.name.to_string())
-                .collect();
-            let defaults = self.default_values_except(class, &names)?;
-            docs.push(Self::generate_keyword_constructor_fn(
-                &class_name_for_kw,
-                constructor.selector,
-                &names,
-                defaults,
-                inheritance.as_ref(),
-            ));
-            docs.push(Document::Str("\n"));
+        if let Some(auto) = &auto_methods {
+            docs.push(self.generate_keyword_constructors(class, auto, inheritance.as_ref())?);
         }
 
         // Register value type class with the class system for dynamic dispatch
@@ -661,7 +644,7 @@ impl CoreErlangGenerator {
                 "'new'/0 = fun () ->\n    ",
                 form::let_header(leaf::var("ParentState"), super_mod.new_call()),
                 "\n    ",
-                self.checked_value_new_body(class, body),
+                self.checked_generated_constructor_body(class, "new", &class.state, body),
                 "\n\n",
             ]);
         }
@@ -694,23 +677,51 @@ impl CoreErlangGenerator {
         ];
         Ok(docvec![
             "'new'/0 = fun () ->\n    ",
-            self.checked_value_new_body(class, body),
+            self.checked_generated_constructor_body(class, "new", &class.state, body),
             "\n\n",
         ])
     }
 
-    /// [`Self::bound_default_values`] of the fields of `class` that are not in `given`.
-    fn default_values_except(
+    /// The constructors over the fields that `class` gets from the compiler.
+    fn generate_keyword_constructors(
         &mut self,
         class: &ClassDefinition,
-        given: &[String],
-    ) -> Result<(Document<'static>, Vec<(String, Document<'static>)>)> {
-        let states: Vec<&StateDeclaration> = class
-            .state
-            .iter()
-            .filter(|s| !given.iter().any(|name| *name == s.name.name))
-            .collect();
-        self.bound_default_values(&states)
+        auto: &AutoSlotMethods,
+        inheritance: Option<&KeywordInheritance>,
+    ) -> Result<Document<'static>> {
+        let class_name = self.class_name().clone();
+        let mut docs = Vec::new();
+        for constructor in auto.constructors(class) {
+            let names: Vec<String> = constructor
+                .slots
+                .iter()
+                .map(|s| s.name.name.to_string())
+                .collect();
+            let defaulted: Vec<&StateDeclaration> = class
+                .state
+                .iter()
+                .filter(|s| !names.contains(&s.name.name.to_string()))
+                .collect();
+            let defaults = self.bound_default_values(&defaulted)?;
+            let checked = |body| {
+                self.checked_generated_constructor_body(
+                    class,
+                    constructor.selector,
+                    defaulted.iter().copied(),
+                    body,
+                )
+            };
+            docs.push(Self::generate_keyword_constructor_fn(
+                &class_name,
+                constructor.selector,
+                &names,
+                defaults,
+                checked,
+                inheritance,
+            ));
+            docs.push(Document::Str("\n"));
+        }
+        Ok(concat(docs))
     }
 
     /// The default value of each field of `states`, bound to a variable: the

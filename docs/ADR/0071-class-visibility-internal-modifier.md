@@ -545,6 +545,8 @@ An actor's internal `state:` without a default is not refused at `spawn`, since 
 
 **Not enforced**, for the reasons in [Visibility Controls Dependency, Not Knowledge](#visibility-controls-dependency-not-knowledge): `perform:`, `fieldAt:`, a receiver whose type the compiler doesn't know, the arguments in a supervision spec (`withArgs:`), and code at the prompt. `printString`, the Inspector and `:help` show an internal field like any other.
 
+One case is found by `beamtalk build` but not when a file is loaded into a workspace that knows the package only from its compiled modules: a generated constructor of a *subclass* that leaves out an inherited internal field without a default. The metadata of a class doesn't say which of its constructors are generated, and a hand-written one must not be refused.
+
 So `internal` is no protection for a secret: a crash report, a log or `printString` shows the value. For that, name the field in `class secretState` of an actor or `class secretFields` of a value; see [Secret State and Selectors](../beamtalk-language-features.md#secret-state-and-selectors-bt-4567) and [Secret Fields of a Value](../beamtalk-language-features.md#secret-fields-of-a-value-bt-6812).
 
 ### Alternatives
