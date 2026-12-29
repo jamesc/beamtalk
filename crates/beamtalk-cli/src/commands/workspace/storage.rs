@@ -539,6 +539,18 @@ pub(super) fn acquire_workspace_lock(
     crate::commands::dir_lock::lock_file(env, &lockfile_path, "workspace")
 }
 
+/// [`acquire_workspace_lock`] that calls `announce` once if it has to wait.
+pub(super) fn lock_workspace_announcing(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    announce: impl FnOnce(),
+) -> Result<crate::commands::dir_lock::DirLock> {
+    let lockfile_path = workspace_lockfile_path(paths, workspace_id)?;
+    fs::create_dir_all(workspaces_base_dir(paths)?).into_diagnostic()?;
+    crate::commands::dir_lock::lock_file_announcing(env, &lockfile_path, "workspace", announce)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

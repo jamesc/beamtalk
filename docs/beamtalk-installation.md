@@ -136,7 +136,8 @@ same: other old files stay in it.
 
 ### Getting back edits that were not saved
 
-A workspace of another version refuses to connect ("Version mismatch"). That
+A workspace up to 0.11, or one with another protocol, refuses a command of another
+version ("Version mismatch"). That
 message and `beamtalk workspace stop` both list the edits that are in no file yet,
 and say where their text is. In a terminal, `beamtalk workspace stop` asks before
 it goes on.

@@ -179,8 +179,9 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 /// Re-entrant on one thread: a nested call (e.g. `build` → `ensure_deps_resolved`)
 /// returns immediately and releases nothing.
 ///
-/// Lock order (outermost first): project build lock → registry cache lock →
-/// native build lock. Workspace startup locks are never taken while this is
+/// Lock order (outermost first): the project's start lock
+/// (`workspace::ProjectStart::claim_project`) → project build lock → registry cache
+/// lock → native build lock. Workspace startup locks are never taken while this is
 /// held (a workspace is started only after `build` returns).
 ///
 /// # Errors

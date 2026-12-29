@@ -18,6 +18,9 @@ use beamtalk_repl_protocol::{RequestBuilder, frame_limit};
 use super::ReplResponse;
 use crate::commands::protocol::ProtocolClient;
 
+/// How a REPL calls itself in [`ReplClient::other_build_note`].
+pub(crate) const THIS_REPL: &str = "this REPL";
+
 /// How long `:exit` / Ctrl-D wait for the node to answer `close` (BT-5199).
 const CLOSE_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -42,6 +45,8 @@ pub(crate) struct ReplClient {
     /// Message id of the last streaming eval this shell sent (BT-5768): what
     /// `:interrupt` names, so it never reaches a peer's eval on a joined session.
     last_eval_id: Option<String>,
+    /// The workspace's Beamtalk version, as last told to the person.
+    workspace_version: Option<String>,
 }
 
 impl ReplClient {
@@ -87,6 +92,7 @@ impl ReplClient {
         let session_id = inner.session_id().map(String::from);
 
         Ok(Self {
+            workspace_version: inner.workspace_version(),
             inner,
             workspaces_root: workspaces_root.to_path_buf(),
             session_id,
@@ -123,6 +129,7 @@ impl ReplClient {
         let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
         Ok(Self {
+            workspace_version: inner.workspace_version(),
             inner,
             workspaces_root: workspaces_root.to_path_buf(),
             session_id,
@@ -165,6 +172,7 @@ impl ReplClient {
                         // A fresh session: the old session's eval ids mean nothing here.
                         self.last_eval_id = None;
                     }
+                    self.tell_changed_version();
                     return Ok(resumed);
                 }
                 Err(e) => {
@@ -208,6 +216,35 @@ impl ReplClient {
         if current != self.session_id.as_deref() {
             self.session_id = current.map(String::from);
             self.last_eval_id = None;
+        }
+        self.tell_changed_version();
+    }
+
+    /// The workspace's Beamtalk version.
+    pub(crate) fn workspace_version(&self) -> Option<&str> {
+        self.workspace_version.as_deref()
+    }
+
+    /// What to tell the person at the start if the workspace is of another
+    /// build than `program`, which is this one (BT-7416).
+    pub(crate) fn other_build_note(&self, program: &str) -> Option<String> {
+        self.inner.other_build_note(program)
+    }
+
+    /// [`ProtocolClient::started_other_build`].
+    pub(crate) fn started_other_build(&self) -> Option<String> {
+        self.inner.started_other_build()
+    }
+
+    /// A workspace that came back may be of another build than before: say so.
+    fn tell_changed_version(&mut self) {
+        let version = self.inner.workspace_version();
+        if version == self.workspace_version {
+            return;
+        }
+        self.workspace_version = version;
+        if let Some(note) = self.other_build_note(THIS_REPL) {
+            errln!("{note}");
         }
     }
 

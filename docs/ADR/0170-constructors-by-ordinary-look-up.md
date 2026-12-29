@@ -138,7 +138,7 @@ Actor = beamtalk_native_api:send(Counter, spawn, []).
 **Who loads such a module?** In normal use, nobody:
 
 - A build with another Beamtalk version compiles everything again, dependencies and saved workspace classes included. ADR 0153 says of the check at load that "a normal build never reaches the gate".
-- The REPL, the editor and a saved class use the compiler that came with the node. A node refuses a client of another version.
+- The REPL, the editor and a saved class use the compiler that came with the node, also if the client is of another version (BT-7416). A command of another version doesn't compile a project whose workspace runs.
 - An upgrade with `beamtalk release` restarts the node (ADR 0125 §2.1).
 
 What is left is a `.beam` file copied by hand, a release put together from stale parts, or Erlang code that loads one. For those, the runtime accepts exactly one `module_abi` (ADR 0130 §3, ADR 0153). It went from 5 to 6 (BT-6713) and from 6 to 7 (BT-6714) without a range. Loading a *changed class* into a running node, the owner's rule, does not depend on any of this.

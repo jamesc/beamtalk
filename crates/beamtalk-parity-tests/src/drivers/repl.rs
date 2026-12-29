@@ -73,11 +73,15 @@ impl ReplDriver {
         // the `describe` id, skipping the actor-snapshot pushes the node
         // queues ahead of the reply.
         let described = driver.rpc(RequestBuilder::describe()).await?;
-        handshake::verify_server_versions(
+        let version = handshake::verify_server_versions(
             described.versions.as_ref(),
             handshake::beamtalk_version(),
             handshake::PROTOCOL_VERSION,
         )?;
+        // The surfaces that are compared are of one checkout.
+        if version != handshake::beamtalk_version() {
+            return Err(format!("the workspace is of another build: {version}"));
+        }
         Ok(driver)
     }
 
