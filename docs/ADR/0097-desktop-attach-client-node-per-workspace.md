@@ -683,7 +683,8 @@ BT-3252.
   the app and elsewhere goes on until somebody ends it, as before.
 - **No way of ending the app stops a project's workspace.**
 - **The question before a working agent is stopped** comes when its window closes and
-  when the app quits, as before; the Dock's *Quit* and logging out don't ask, as
+  when the app quits, as before, also when the last window ends the app and the agent
+  works in an IDE in the browser; the Dock's *Quit* and logging out don't ask, as
   before. A question belongs to a window that can be seen, never to the hidden list:
   a ⌘Q must not wait for an answer that nobody is asked for. With no such window the
   list is shown for it, and stays if the answer keeps the app.
