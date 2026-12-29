@@ -318,7 +318,7 @@ img { max-width: 100%; height: auto; }
 /* A `#section` link lands below the fixed page header, and an old section link
    that lands in the language guide's index shows which entry it meant. */
 html { scroll-padding-top: 5rem; }
-.prose-content li > a[id]:target + a { background: var(--accent-bg); }
+.prose-content li > a[id]:target ~ a[href] { background: var(--accent-bg); }
 
 h1 {
   font-size: 1.875rem;
