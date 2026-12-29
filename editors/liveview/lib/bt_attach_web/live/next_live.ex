@@ -90,6 +90,9 @@ defmodule BtAttachWeb.NextLive do
         session_id: nil,
         session_pid: nil,
         list_open: false,
+        # The address without what follows a `?`, and whether the page there is closed.
+        path: nil,
+        closed: false,
         code_stale: false,
         loading: false,
         synced: false,
@@ -165,7 +168,23 @@ defmodule BtAttachWeb.NextLive do
   # ── Places ──────────────────────────────────────────────────────────────────
 
   @impl true
-  def handle_params(params, _uri, socket) do
+  @closed "?page=closed"
+
+  # `?page=closed` is the same place without its page, so Back brings the page back and a
+  # reload keeps it closed. Nothing on the page is read again or given up.
+  def handle_params(params, uri, socket) do
+    {closed, params} = Map.pop(params, "page")
+    path = URI.parse(uri).path
+    a = socket.assigns
+    only? = a.path == path and a.closed != (closed == "closed")
+    socket = assign(socket, path: path, closed: closed == "closed")
+    # What lies over the page goes all the same.
+    if only?,
+      do: {:noreply, socket |> assign(:list_open, false) |> Find.close()},
+      else: go_to(params, socket)
+  end
+
+  defp go_to(params, socket) do
     place = socket.assigns.live_action
 
     socket =
@@ -292,7 +311,11 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Objects.show(path) |> Objects.follow() |> title(List.last(path))
 
   defp read_object(socket, _path, named),
-    do: push_patch(socket, to: Paths.object(named), replace: true)
+    do:
+      push_patch(socket,
+        to: Paths.object(named) <> if(socket.assigns.closed, do: @closed, else: ""),
+        replace: true
+      )
 
   defp title(socket, title), do: assign(socket, :page_title, title)
 
@@ -357,7 +380,7 @@ defmodule BtAttachWeb.NextLive do
   # Classes and methods as such: a new class, another name, or gone.
 
   def handle_event("structure", %{"what" => what}, %{assigns: %{role: :owner}} = socket),
-    do: {:noreply, socket |> assign(:list_open, false) |> Structure.open(what)}
+    do: {:noreply, socket |> assign(:list_open, false) |> Structure.open(what) |> page_back()}
 
   def handle_event("structure_close", _params, socket), do: {:noreply, Structure.close(socket)}
 
@@ -439,6 +462,17 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
+
+  def handle_event("page_close", _params, %{assigns: a} = socket) do
+    if work?(a.attached, a.role) and not shut?(a) do
+      socket = socket |> Work.open(true) |> push_event("page_closed", %{})
+      # With the panel folded, the address can say so already. Going there again would read
+      # the place anew, and give up a form that is open.
+      {:noreply, if(a.closed, do: socket, else: push_patch(socket, to: a.path <> @closed))}
+    else
+      {:noreply, socket}
+    end
+  end
 
   def handle_event("box", %{"mode" => mode}, socket) when mode in ["run", "ask"],
     do: {:noreply, Panel.box(socket, String.to_existing_atom(mode), move: true)}
@@ -865,6 +899,15 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
+  # What was just opened stands on the page.
+  defp page_back(%{assigns: %{closed: true, path: path}} = socket),
+    do: push_patch(socket, to: path)
+
+  defp page_back(socket), do: socket
+
+  # Whether the page is closed. Without the panel, or with it folded, nothing would be left.
+  defp shut?(a), do: a.closed and a.work_open and work?(a.attached, a.role)
+
   # Whether the Workspace panel is on the page.
   defp work?(attached, role), do: attached and role == :owner
 
@@ -966,11 +1009,17 @@ defmodule BtAttachWeb.NextLive do
   end
 
   # The class whose page, or whose Erlang file, is shown.
+  defp shown_class(%{closed: true} = assigns),
+    do: if(not shut?(assigns), do: shown_class(%{assigns | closed: false}))
+
   defp shown_class(%{page: %{name: class}}), do: class
   defp shown_class(%{erlang: %{class: class}}), do: class
   defp shown_class(_assigns), do: nil
 
   # The address of the row in the class list that is shown.
+  defp shown_row(%{closed: true} = assigns),
+    do: if(not shut?(assigns), do: shown_row(%{assigns | closed: false}))
+
   defp shown_row(%{package: %{name: name}}), do: Paths.package(name)
   defp shown_row(%{alias: %{name: name}}), do: Paths.alias(name)
   defp shown_row(%{erlang: %{class: nil, module: module}}), do: Paths.module(module)

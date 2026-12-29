@@ -1357,6 +1357,77 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "a closed page" do
+    test "leaves the list, marks nothing there, and comes back with what is opened", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".list .item.on", "Counter")
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert_patch(view, "/next/code/Counter?page=closed")
+      assert has_element?(view, ".body.shut .list")
+      refute has_element?(view, ".list .item.on")
+
+      # Back is the same address without it.
+      render_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+
+      render_hook(view, "page_close", %{})
+
+      view
+      |> element(".list .order ~ .group a[href='/next/code/Counter']")
+      |> render_click()
+
+      refute has_element?(view, ".body.shut")
+    end
+
+    test "stays closed when it is loaded again, and opens for a new class", %{conn: conn} do
+      view = open(conn, "/next/objects?page=closed")
+      assert has_element?(view, ".body.shut")
+      refute has_element?(view, ".list .item.on")
+
+      view = open(conn, "/next/code/Counter?page=closed")
+      render_click(view, "structure", %{"what" => "new-class"})
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+      # Closed and opened again, what is half done is still there.
+      render_hook(view, "page_close", %{})
+      render_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+    end
+
+    test "comes back without what lay over it, when the same place is opened", %{conn: conn} do
+      view = open(conn, "/next/code/Counter?page=closed")
+      render_click(view, "find", %{})
+      render_click(view, "toggle_list", %{})
+      assert has_element?(view, "#find-form")
+      render_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      refute has_element?(view, "#find-form")
+      refute has_element?(view, ".list-open")
+    end
+
+    test "keeps a form that is open, also when it is closed with the panel folded", context do
+      view = open(context.conn, "/next/code/Counter")
+      render_click(view, "structure", %{"what" => "new-class"})
+      render_click(view, "page_close", %{})
+      view |> element(".work .fold") |> render_click()
+      assert has_element?(view, "#page h2", "New class")
+      render_click(view, "page_close", %{})
+      assert has_element?(view, ".body.shut")
+      assert has_element?(view, "#page h2", "New class")
+    end
+
+    test "is shown while the panel is folded, or something would be missing", %{conn: conn} do
+      view = open(conn, "/next/code/Counter?page=closed")
+      view |> element(".work .fold") |> render_click()
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+      # Closing it opens the panel.
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert has_element?(view, ".body.shut .work:not(.folded)")
+    end
+  end
+
   describe "Objects" do
     test "names and running actors are listed, a named actor once", %{conn: conn} do
       {term, row} = actor("Counter")
@@ -1489,6 +1560,16 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/objects/c")
       render_click(view, "stop_object")
       refute {:kill_actor, term} in Stub.calls()
+    end
+
+    test "the page of an actor stays closed on the way to its name", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+
+      view = open(conn, "/next/objects/0.901.0?page=closed")
+      assert has_element?(view, "#page h1", "c")
+      assert has_element?(view, ".body.shut")
     end
 
     test "an actor without a name gets one before it is written to", %{conn: conn} do

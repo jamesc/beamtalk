@@ -43,7 +43,7 @@
     </button>
   </div>
 
-  <div class={["body", @view, @list_open && "list-open"]}>
+  <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -89,7 +89,11 @@
           >
             New<span class="sr"> class</span>
           </button>
-          <.link patch={Paths.tests()} class="link" aria-current={@place == :tests && "page"}>
+          <.link
+            patch={Paths.tests()}
+            class="link"
+            aria-current={(@place == :tests and not shut?(assigns)) && "page"}
+          >
             Tests
           </.link>
         </span>
@@ -103,19 +107,36 @@
         open={@open_groups}
         project={@project}
         others={@others}
-        shown={shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})}
+        shown={
+          if not shut?(%{
+               closed: @closed,
+               work_open: @work_open,
+               attached: @attached,
+               role: @role
+             }),
+             do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
+        }
       />
     </nav>
 
     <nav :if={@view == :objects} class="list" aria-label="Objects">
       <div class="group">
-        <.link patch={Paths.objects()} class={["item", @place == :objects && "on"]}>
+        <.link
+          patch={Paths.objects()}
+          class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
+        >
           Everything
         </.link>
-        <.link patch={Paths.processes()} class={["item", @place == :processes && "on"]}>
+        <.link
+          patch={Paths.processes()}
+          class={["item", (not shut?(assigns) and @place == :processes) && "on"]}
+        >
           Processes
         </.link>
-        <.link patch={Paths.transcript()} class={["item", @place == :transcript && "on"]}>
+        <.link
+          patch={Paths.transcript()}
+          class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
+        >
           Transcript
         </.link>
       </div>
@@ -124,7 +145,10 @@
         <.link
           :for={actor <- elem(Objects.listed(@actors, []), 0)}
           patch={Objects.path(actor)}
-          class={["item", @object && Objects.running([actor], @object[:term]) && "on"]}
+          class={[
+            "item",
+            not shut?(assigns) && @object && Objects.running([actor], @object[:term]) && "on"
+          ]}
         >
           <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
           <span class={["note", !actor.name && "mono"]}>
@@ -138,7 +162,11 @@
         <.link
           :for={name <- Objects.values(@names, @actors)}
           patch={Paths.object([name.name])}
-          class={["item", match?(%{path: [root | _]} when root == name.name, @object) && "on"]}
+          class={[
+            "item",
+            not shut?(assigns) && match?(%{path: [root | _]} when root == name.name, @object) &&
+              "on"
+          ]}
         >
           <span class="mono">{name.name}</span><span class="note">{name.what}</span>
         </.link>
@@ -151,6 +179,17 @@
     <nav :if={@view == :changes} hidden></nav>
 
     <main class="page" id="page" tabindex="-1">
+      <div :if={work?(@attached, @role)} class="shutter">
+        <button
+          type="button"
+          class="icon"
+          phx-click="page_close"
+          title="Close the page (Esc)"
+          aria-label="Close the page"
+        >
+          <.cross />
+        </button>
+      </div>
       <div class="in">
         <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
 
@@ -991,6 +1030,26 @@
       </div>
     </main>
 
+    <div
+      :if={work?(@attached, @role)}
+      id="work-line"
+      hidden={not @work_open or shut?(assigns)}
+      class="work-line"
+      phx-hook="SplitDrag"
+      data-split="next-work"
+      data-axis="x"
+      data-edge="end"
+      data-var="--work-w"
+      data-root="true"
+      data-min="320"
+      data-min-other="620"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Width of the Workspace"
+      tabindex="0"
+      title="Drag to move. Double-click for the usual width"
+    >
+    </div>
     <Panel.panel
       :if={work?(@attached, @role)}
       rows={@rows}
