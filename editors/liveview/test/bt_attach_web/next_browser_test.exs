@@ -46,6 +46,21 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "the project's name is a link only in the desktop app", %{conn: conn} do
+    shown =
+      "[...document.querySelectorAll('.bar .project')].filter((e) => e.checkVisibility()).map((e) => e.tagName)"
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected .tab.on", text: "Code")
+    |> evaluate(shown, &assert(&1 == ["STRONG"]))
+    # What the app's `workspace_window.js` does.
+    |> evaluate("document.documentElement.dataset.app = ''", fn _ -> :ok end)
+    |> click_link("Changes")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(shown, &assert(&1 == ["A"]))
+  end
+
   test "Back returns to the place on the page that was left", %{conn: conn} do
     conn
     |> visit(@method)
