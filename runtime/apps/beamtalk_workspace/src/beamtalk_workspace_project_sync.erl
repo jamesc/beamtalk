@@ -212,6 +212,8 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
         ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
         %% One wait for processes in old code, whatever this load loads (BT-6801).
         LoadWait = beamtalk_repl_loader_support:new_load_wait(),
+        %% One check of the other classes for all that this sync loads (BT-7374).
+        ok = beamtalk_workspace_shape_recheck_worker:hold(),
         try
             maybe
                 ok = beamtalk_workspace_meta:sync_started(AbsPath),
@@ -231,6 +233,8 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
                 add_warnings([<<"Dependency versions: ", N/binary>> || N <- Notes], Result)
             end
         after
+            %% Does nothing when the load has released it.
+            ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together([])),
             beamtalk_repl_loader_support:end_load_wait(LoadWait)
         end
     else
@@ -280,7 +284,7 @@ do_sync_project_clean(
         beamtalk_workspace_project_files:scan(filename:join(AbsPath, "src"), ".bt"),
     #{files := TestFound, left_out := TestLeftOut} =
         case IncludeTests of
-            true -> beamtalk_workspace_project_files:scan(filename:join(AbsPath, "test"), ".bt");
+            true -> beamtalk_workspace_project_files:scan_tests(AbsPath);
             false -> #{files => [], left_out => []}
         end,
     BtFound = SrcFound ++ TestFound,
@@ -452,7 +456,7 @@ do_sync_project_clean(
     %% Loads in a session answer their warnings, those in this process queue them.
     {
         {
-            {AllClasses, FileErrors, SessionWarnings},
+            {AllClasses, FileErrors, SessionWarnings, Together},
             {OtherErrors, OtherStale},
             {SubclassErrors, SubclassWarnings}
         },
@@ -466,6 +470,9 @@ do_sync_project_clean(
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
+    %% Else a class can have been compiled without the new subclasses in the files after it.
+    Checked = [Class || Together, Class <- AllClasses],
+    ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together(Checked)),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
     LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
     BtErrors =
@@ -555,6 +562,16 @@ do_sync_project_clean(
         deleted_count => DeletedCount,
         total_files => TotalFiles
     }}.
+
+-spec compiled_together([map()]) -> beamtalk_workspace_shape_recheck_worker:compiled().
+compiled_together(Classes) ->
+    #{
+        classes => beamtalk_repl_loader_support:class_keys(Classes),
+        superclasses => lists:usort([
+            beamtalk_repl_loader_support:normalize_class_source_key(Superclass)
+         || #{superclass := Superclass} <- Classes, Superclass =/= undefined
+        ])
+    }.
 
 -doc """
 Format a dependency activation error as a structured error map.
@@ -1161,7 +1178,7 @@ A new class or protocol that can't be loaded leaves the classes that need it as 
     pid() | undefined,
     beamtalk_repl_loader_support:load_wait()
 ) ->
-    {[map()], [map()], [binary()]}.
+    {[map()], [map()], [binary()], Together :: boolean()}.
 load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
@@ -1212,7 +1229,13 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
         name_too_soon(Step, TooSoon, maps:get(Path, Done))
      || Path <- Sorted, #{Path := Step} <- [StepOf]
     ]),
-    {lists:append(Classes), lists:append(Errors), lists:append(Warnings)}.
+    Together = length(Plan) < 2 orelse batch_known(Batch),
+    {lists:append(Classes), lists:append(Errors), lists:append(Warnings), Together}.
+
+%% Whether each file was compiled with what is in the others.
+-spec batch_known(project_batch()) -> boolean().
+batch_known(#{project_batch := Token}) ->
+    beamtalk_compiler:batch_known(Token) =:= true.
 
 %% Go through the files of `Plan` with `Do`, which loads or compiles one with the options of the
 %% batch, and leave out those that need a new class that failed. Answers what became of each file,

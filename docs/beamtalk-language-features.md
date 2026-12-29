@@ -7467,7 +7467,8 @@ that cannot be written, under `#skipped` with the reason in brackets
 
 Each `ChangeEntry` carries the patch's body, prior body, byte span, class,
 selector, intent (`durable` / `ephemeral`), flushable flag, `authorKind`
-(`#human` / `#agent`), and source-file reference. Bodies are stored as plain
+(`#human` / `#agent`), source-file reference, and `turn`: the id of the question
+to the IDE's agent that the patch was made for, or `nil`. `loggedAt` is when it was logged. Bodies are stored as plain
 `.bt` files under `<workspace>/changes/sources/`; metadata lives in
 `<workspace>/changes/changes.jsonl`. `cat`, `less`, `diff`, and `beamtalk fmt` all
 work on the source files directly.
@@ -10112,6 +10113,8 @@ Internal class 'TokenBuffer' appears in public signature of 'Parser >> tokenize:
 
 All methods on an internal class are effectively internal. The method-level modifier is only meaningful on public classes. The check applies equally to a same-file `>>` method (`Parser >> tokenize: …`) and to a live `>>` patch.
 
+The files of the package's `test/` folder are left out of this check: nothing outside the package can use what they declare, so a test class or a fixture may name the package's internal classes in its signatures and fields. An internal class of another package stays an error there too (`E0401`).
+
 #### Metadata
 
 Visibility is recorded in `__beamtalk_meta/0` as a compile-time constant atom (`public` or `internal`). Tooling (LSP, REPL completions) uses this field to filter internal items from cross-package suggestions while still showing them in `:help` output.
@@ -10200,7 +10203,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | Class | Description |
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
-| **Subprocess**, **ReactiveSubprocess** | OS process execution ([ADR 0051](ADR/0051-subprocess-execution.md)) |
+| **Subprocess**, **ReactiveSubprocess** | OS process execution; `close` ends the program and its actor ([ADR 0051](ADR/0051-subprocess-execution.md)) |
 | **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](#jsonmapping--declarative-json-field-mapping) |

@@ -129,7 +129,7 @@ run_classes(Classes, MaxJobs) when is_list(Classes), is_integer(MaxJobs), MaxJob
 -doc "Implementation of runAll after argument validation.".
 -spec run_all_impl(pos_integer()) -> test_result().
 run_all_impl(MaxJobs) ->
-    run_classes_impl(beamtalk_test_case:find_test_classes(), MaxJobs).
+    run_classes_impl(beamtalk_test_case:find_tests_to_run(), MaxJobs).
 
 -spec run_classes_impl([atom()], pos_integer()) -> test_result().
 run_classes_impl(Classes, MaxJobs) ->
@@ -156,7 +156,7 @@ run_classes_impl(Classes, MaxJobs) ->
     end.
 
 -doc """
-Discover all loaded TestCase subclasses and their test selectors.
+Discover the loaded test classes that a run of all tests runs, and their test selectors.
 
 Pure reflection over the class registry — runs **no** test code, mutates
 nothing — so it is safe to call from a `:read` op (the cockpit's test-runner
@@ -170,7 +170,7 @@ if it is gone — so discovery degrades cleanly for the caller.
 """.
 -spec discover_tests() -> [#{class := binary(), selectors := [binary()]}].
 discover_tests() ->
-    Classes = lists:sort(beamtalk_test_case:find_test_classes()),
+    Classes = lists:sort(beamtalk_test_case:find_tests_to_run()),
     lists:filtermap(
         fun(ClassName) ->
             try

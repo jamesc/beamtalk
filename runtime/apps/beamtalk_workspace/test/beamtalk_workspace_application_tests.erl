@@ -32,9 +32,13 @@ application_test_() ->
             program_exit_leaves_the_node,
             port_in_use,
             unwrapped_port_in_use,
+            port_named_by_the_application,
+            port_with_a_long_message,
+            message_of_another_package,
             needed_package_fails,
             only_needed_packages,
             only_needed_packages_required,
+            needed_package_is_tried_again,
             message_that_is_no_text,
             required_raises,
             starts_later,
@@ -50,6 +54,21 @@ application_test_() ->
             announces
         ]
     ]}.
+
+%% The CLI's rule for `--env`, held to the same cases.
+is_for_the_node_test() ->
+    #{<<"for_the_node">> := Nodes, <<"of_the_project">> := Projects} =
+        beamtalk_test_corpus:load_json_fixture([
+            "tests", "conformance", "workspace_env_conformance.json"
+        ]),
+    ?assertEqual(
+        {Nodes, []},
+        lists:partition(fun beamtalk_workspace_application:is_for_the_node/1, Nodes)
+    ),
+    ?assertEqual(
+        {[], Projects},
+        lists:partition(fun beamtalk_workspace_application:is_for_the_node/1, Projects)
+    ).
 
 run_test(starts, Log) ->
     boot(optional, Log),
@@ -102,6 +121,35 @@ run_test(unwrapped_port_in_use, Log) ->
     ?assertMatch(
         #{reason := <<"A port it wants to listen on is in use already (eaddrinuse).">>}, status()
     );
+run_test(port_named_by_the_application, Log) ->
+    shop("named port"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{
+            reason :=
+                <<"The shop can't open port 4000. A port it wants to listen on is in use already (eaddrinuse).">>,
+            report :=
+                <<"The shop can't open port 4000\nA port it wants to listen on is in use already (eaddrinuse).">>
+        },
+        status()
+    );
+run_test(port_with_a_long_message, Log) ->
+    shop("long port"),
+    boot(optional, Log),
+    #{reason := Reason} = status(),
+    ?assertMatch(<<"The shop can't open xxx", _/binary>>, Reason),
+    ?assertNotEqual(nomatch, binary:match(Reason, <<"(eaddrinuse)">>)),
+    ?assertEqual(nomatch, binary:match(Reason, <<"second line">>));
+run_test(message_of_another_package, Log) ->
+    shop("port"),
+    Config = config(optional, Log),
+    ok = beamtalk_boot_report:capture(fun() ->
+        ?LOG_ERROR("The cache is cold", [], #{domain => [beamtalk, user]}),
+        beamtalk_workspace_application:boot(Config)
+    end),
+    #{reason := Reason, report := Report} = status(),
+    ?assertEqual(nomatch, binary:match(Reason, <<"cache">>)),
+    ?assertNotEqual(nomatch, binary:match(Report, <<"cache">>));
 run_test(needed_package_fails, Log) ->
     shop("raise"),
     Config = (config(optional, Log))#{app := bt_test_front, needs := [?APP]},
@@ -118,6 +166,14 @@ run_test(only_needed_packages, Log) ->
     no_application(optional, Log);
 run_test(only_needed_packages_required, Log) ->
     no_application(required, Log);
+run_test(needed_package_is_tried_again, Log) ->
+    shop("raise"),
+    Config = (config(optional, Log))#{app := undefined, needs := [?APP]},
+    ok = beamtalk_workspace_application:boot(Config),
+    ?assertMatch(#{state := failed, name := undefined}, status()),
+    shop("run"),
+    ?assertMatch(#{state := none}, beamtalk_workspace_application:start()),
+    ?assert(lists:keymember(?APP, 1, application:which_applications()));
 run_test(message_that_is_no_text, Log) ->
     shop("bytes"),
     boot(optional, Log),
@@ -235,6 +291,15 @@ start(_Type, _Args) ->
         "unwrapped port" ->
             Error = beamtalk_error:new(user_error, 'Result'),
             erlang:error(beamtalk_error:with_message(Error, <<"eaddrinuse">>));
+        "long port" ->
+            Long = lists:duplicate(400, $x),
+            ?LOG_ERROR("The shop can't open ~ts\nsecond line", [Long], #{
+                domain => [beamtalk, user]
+            }),
+            {error, eaddrinuse};
+        "named port" ->
+            ?LOG_ERROR("The shop can't open port 4000", [], #{domain => [beamtalk, user]}),
+            {error, eaddrinuse};
         "port" ->
             {error, {shutdown, {failed_to_start_child, web, {listen_error, http, eaddrinuse}}}};
         _ ->

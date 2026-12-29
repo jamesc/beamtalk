@@ -31,7 +31,7 @@ so a message logged just before the node ends is not lost.
 
 -export([begin_boot/0, started/1, failed/3, failed/4]).
 %% For a start inside a node that goes on (`beamtalk_workspace_application`).
--export([capture/1, explain/3]).
+-export([capture/1, explain/4, now_logged/0]).
 -ifdef(TEST).
 -export([record_failure/4, terminal_report/3]).
 -endif.
@@ -41,6 +41,7 @@ so a message logged just before the node ends is not lost.
 -define(TABLE, ?MODULE).
 %% The most logged messages kept; older ones are still in `workspace.log`.
 -define(MAX_MESSAGES, 50).
+-define(MAX_SENTENCE, 160).
 
 -doc "Start capturing the error-level messages of this start-up.".
 -spec begin_boot() -> ok.
@@ -93,7 +94,7 @@ record_failure(Class, Reason, Stacktrace, LogPath) ->
             {ok, N} -> {["exit ", integer_to_list(N)], N};
             none -> {"crash", 1}
         end,
-    #{log := Report} = explain(Class, Reason, Stacktrace),
+    #{log := Report} = explain(Class, Reason, Stacktrace, first),
     _ = file:write_file(LogPath, Report, [append]),
     write_status(LogPath, Status),
     end_capture(),
@@ -102,22 +103,24 @@ record_failure(Class, Reason, Stacktrace, LogPath) ->
 -doc """
 What there is to say about a start that failed: the `lines` of its report, the
 one of them that is the `reason`, and the text for `startup.log`. The messages
-are those logged since `begin_boot/0`, or in `capture/1`.
+are those logged since `begin_boot/0`, or in `capture/1`. Only one logged after
+`Since`, an answer of `now_logged/0`, can be the reason.
 """.
--spec explain(error | exit | throw, term(), list()) ->
+-spec explain(error | exit | throw, term(), list(), Since :: first | integer()) ->
     #{reason := binary(), lines := [binary()], log := binary()}.
-explain(Class, Reason, Stacktrace) ->
-    Logged = logged(),
+explain(Class, Reason, Stacktrace, Since) ->
+    Logged = logged(first),
+    Own = logged(Since),
     {Said, Lines, Detail} =
         case find_exit(Reason) of
             {ok, N} ->
                 Exit = whole([
                     "It ended itself with status ", integer_to_list(N), " while it started."
                 ]),
-                {hd(Logged ++ [Exit]), Logged, []};
+                {hd(Own ++ [Exit]), Logged, []};
             none ->
-                Error = whole(plain_text(Reason)),
-                {Error, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
+                {Said0, Error} = said(Reason, Own),
+                {Said0, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
         end,
     Log = [
         "\n=== startup report ===\n",
@@ -144,6 +147,11 @@ capture(Fun) ->
         _ ->
             Fun()
     end.
+
+-doc "A mark between the messages logged so far and those to come.".
+-spec now_logged() -> integer().
+now_logged() ->
+    erlang:unique_integer([monotonic]).
 
 -spec trace(error | exit | throw, term(), list()) -> io_lib:chars().
 trace(Class, Reason, Stacktrace) ->
@@ -219,11 +227,11 @@ whole(Text) ->
         {_, Good, _} -> <<Good/binary, "…"/utf8>>
     end.
 
--spec logged() -> [binary()].
-logged() ->
+-spec logged(first | integer()) -> [binary()].
+logged(Since) ->
     case ets:whereis(?TABLE) of
         undefined -> [];
-        _ -> [Text || {_, Text} <- ets:tab2list(?TABLE)]
+        _ -> [Text || {At, Text} <- ets:tab2list(?TABLE), Since =:= first orelse At > Since]
     end.
 
 -spec indent(unicode:chardata()) -> unicode:chardata().
@@ -260,18 +268,48 @@ find_first(Find, [Term | Rest]) ->
         Found -> Found
     end.
 
-%% `error_text/1`, with words for the common reasons that Erlang gives as an atom.
--spec plain_text(term()) -> unicode:chardata().
-plain_text(Reason) ->
+%% What is said first about a start that failed, and its error. A common reason, such as
+%% a port in use, doesn't say which one. The application's own last message may, so that
+%% stands before it, cut so that the error is still read.
+-spec said(term(), [binary()]) -> {binary(), binary()}.
+said(Reason, Logged) ->
+    case known_text(Reason) of
+        none ->
+            Error = whole(error_text(Reason)),
+            {Error, Error};
+        {ok, Known} when Logged =:= [] ->
+            {whole(Known), whole(Known)};
+        {ok, Known} ->
+            Error = whole(Known),
+            {<<(sentence(lists:last(Logged)))/binary, " ", Error/binary>>, Error}
+    end.
+
+-spec sentence(binary()) -> binary().
+sentence(Text) ->
+    [Line | _] = string:split(string:trim(Text), "\n"),
+    case string:length(Line) > ?MAX_SENTENCE of
+        true -> <<(string:slice(Line, 0, ?MAX_SENTENCE))/binary, "…"/utf8>>;
+        false -> ended(string:trim(Line))
+    end.
+
+-spec ended(binary()) -> binary().
+ended(Trimmed) ->
+    case re:run(Trimmed, "[.!?:]$", [dollar_endonly]) of
+        nomatch -> <<Trimmed/binary, ".">>;
+        _ -> Trimmed
+    end.
+
+%% Words for the common reasons that Erlang gives as an atom.
+-spec known_text(term()) -> {ok, unicode:chardata()} | none.
+known_text(Reason) ->
     Known =
         case find_error(Reason) of
             {ok, Error} -> known_message(beamtalk_error:format_safe(Error));
             none -> find_known(Reason)
         end,
     case Known of
-        {ok, {Words, Atom}} -> [Words, " (", atom_to_binary(Atom), ")."];
-        {ok, Words} -> Words;
-        none -> error_text(Reason)
+        {ok, {Words, Atom}} -> {ok, [Words, " (", atom_to_binary(Atom), ")."]};
+        Other -> Other
     end.
 
 %% What `unwrap` of a Result raises for such an atom says nothing but its name.

@@ -5,10 +5,10 @@
 %% Benchmark: leaf-change re-check fan-out (ADR 0107 Phase A, BT-2856 follow-up,
 %% BT-2873).
 %%
-%% Measures whether `beamtalk_recheck:trigger_leaf_change/1`'s "recompile
+%% Measures whether `beamtalk_recheck:trigger_leaf_change/2`'s "recompile
 %% every live class" sweep (fired automatically once per distinct superclass
 %% that gains its first subclass, via
-%% `beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/1`) is a real cost
+%% `beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/2`) is a real cost
 %% concern for a bulk `:load dir` of a project with a deep class hierarchy,
 %% following BT-2781's "measure, then decide" methodology
 %% (`bench_recheck_fanout.escript`).
@@ -19,16 +19,16 @@
 %%   hierarchy and counts how many classes have at least one direct
 %%   subclass. Every such class underwent exactly one leaf -> non-leaf
 %%   transition the first time its first subclass was loaded — so this count
-%%   is the exact number of `trigger_leaf_change/1` sweeps a from-scratch
+%%   is the exact number of `trigger_leaf_change/2` sweeps a from-scratch
 %%   bulk load of this workspace already fires today. Also checks finding #2
 %%   (BT-2873): whether any single source file declares more than one class,
 %%   since a single-class-per-file convention means a single reload/activate
 %%   event can never make *two* superclasses newly-non-leaf at once (the
-%%   scenario `maybe_trigger_leaf_change_recheck/1`'s per-superclass
+%%   scenario `maybe_trigger_leaf_change_recheck/2`'s per-superclass
 %%   `lists:foreach` pays N independent sweeps for).
 %%
 %%   Part B ("sweep cost vs. live-class count") — drives the real
-%%   `beamtalk_recheck:trigger_leaf_change/1` orchestration (real compiler
+%%   `beamtalk_recheck:trigger_leaf_change/2` orchestration (real compiler
 %%   port, real `beamtalk_workspace_meta`) with a synthetic set of N live
 %%   class sources (5/20/50/100/200), to measure the sweep's wall-clock cost
 %%   as a function of workspace size (it re-checks every live class with a
@@ -77,14 +77,14 @@ part_a_real_hierarchy_shape() ->
     ],
     io:format(
         "Classes with >= 1 direct subclass (each is exactly one\n"
-        "trigger_leaf_change/1 sweep during a from-scratch bulk load): ~p of ~p (~.1f%)~n",
+        "trigger_leaf_change/2 sweep during a from-scratch bulk load): ~p of ~p (~.1f%)~n",
         [length(NonLeaf), length(ClassNames), 100 * length(NonLeaf) / max(1, length(ClassNames))]
     ),
 
     %% finding #2 (BT-2873): can one source file declare more than one class?
     %% If not, no single reload/activate_module event can make two
     %% superclasses newly-non-leaf at once, so
-    %% maybe_trigger_leaf_change_recheck/1's per-superclass foreach never
+    %% maybe_trigger_leaf_change_recheck/2's per-superclass foreach never
     %% pays for more than one sweep per reload in practice.
     BtFiles = filelib:wildcard("../stdlib/src/**/*.bt"),
     {ok, SubclassRe} = re:compile("\\bsubclass:"),
@@ -132,7 +132,7 @@ is_doc_comment_line(Line) ->
 %%====================================================================
 
 part_b_sweep_cost_vs_size() ->
-    io:format("~n=== Part B: trigger_leaf_change/1 sweep cost vs. live-class count ===~n", []),
+    io:format("~n=== Part B: trigger_leaf_change/2 sweep cost vs. live-class count ===~n", []),
     restart_workspace_meta(),
 
     Sizes = [5, 20, 50, 100, 200],
@@ -155,10 +155,10 @@ restart_workspace_meta() ->
     end.
 
 %% One round: register N synthetic live class sources (round-scoped names, so
-%% rounds accumulate rather than interfere -- trigger_leaf_change/1 sweeps
+%% rounds accumulate rather than interfere -- trigger_leaf_change/2 sweeps
 %% *every* live class with a recorded source, so this models a workspace that
 %% has grown to size N through a bulk load), then time a real
-%% trigger_leaf_change/1 sweep for a superclass name none of the sources
+%% trigger_leaf_change/2 sweep for a superclass name none of the sources
 %% mention (so every diagnostic round-trip completes clean -- this measures
 %% sweep cost, not finding-production cost, matching trigger_image/0's own
 %% "checked" semantics).
@@ -171,13 +171,13 @@ run_round(N) ->
         fun(I) -> register_candidate("BenchLeafCand" ++ Tag ++ "_" ++ integer_to_list(I)) end,
         lists:seq(1, max(0, ToAdd))
     ),
-    %% BT-2873: trigger_leaf_change/1 takes the whole superclass list from one
+    %% BT-2873: trigger_leaf_change/2 takes the whole superclass list from one
     %% reload event (a single-element list here -- the batching win itself is
     %% covered by Part A's "0 of 104 files declare more than one class"
     %% finding, not by this sweep-cost-vs-size measurement).
     SuperclassBins = [<<"BenchLeafUnrelatedSuperclass">>],
     {WallUs, Result} = timer:tc(fun() ->
-        beamtalk_recheck:trigger_leaf_change(SuperclassBins)
+        beamtalk_recheck:trigger_leaf_change(SuperclassBins, [])
     end),
     #{checked := Checked} = Result,
     WallMs = WallUs / 1000,

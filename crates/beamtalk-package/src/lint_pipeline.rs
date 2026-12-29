@@ -646,12 +646,11 @@ pub fn analyse_package(
         let is_stub_file = package_root.as_deref().is_some_and(|root| {
             package::is_under_stubs_dir(root.as_std_path(), target.path.as_std_path())
         });
+        let is_test_source = package_root.as_deref().is_some_and(|root| {
+            beamtalk_core::ffi_type_specs::is_project_test_file(root, &target.path)
+        });
         let mut file_known_modules = known_erlang_modules.clone();
-        if !test_helper_modules.is_empty()
-            && package_root.as_deref().is_some_and(|root| {
-                beamtalk_core::ffi_type_specs::is_project_test_file(root, &target.path)
-            })
-        {
+        if is_test_source {
             file_known_modules.extend_modules(test_helper_modules.clone());
         }
         let (diags, class_hierarchy, type_map) = analyse_file_with_types(
@@ -662,6 +661,7 @@ pub fn analyse_package(
                 options: beamtalk_core::CompilerOptions {
                     knowledge_scope,
                     current_package: current_package.map(str::to_string),
+                    is_test_source,
                     known_packages: scope.known_packages.clone(),
                     stdlib_mode: package::is_under_stdlib_src_dir(target.path.as_std_path()),
                     known_erlang_modules: file_known_modules,

@@ -71,6 +71,10 @@ there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is 
 Both work on the same workspace, with the same sign-in and roles. The old one gets bug
 fixes only and is to be removed later.
 
+It opens on the page of the project: where you were last (*Go on with*), its README, main
+class and `AGENTS.md` (*Begin reading*), how much is not saved or committed, and in a new
+project what to do first. Without a project it opens on the first class.
+
 **What you can do at `/next`:**
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
@@ -93,8 +97,9 @@ fixes only and is to be removed later.
   the same only when the same lines changed and nothing else in any of the methods did.
   When a rename that waits writes to one of their files, that is said instead, because
   the rename can have changed the methods too.
-  A file that you save there is ticked for the next commit, unless Git listed it before:
-  then something else may be in it. A file that is alone needs no tick.
+  A file that you save there is ticked for the next commit, unless it already had changes
+  that were not ticked. If that is so for the old file of a renamed class, neither its old
+  nor its new file is ticked. A file that is alone needs no tick.
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
   changed since; the method itself says so too. The page also says when an accepted edit goes to its
