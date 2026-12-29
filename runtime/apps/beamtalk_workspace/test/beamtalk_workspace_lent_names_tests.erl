@@ -125,6 +125,10 @@ without_the_server_all_are_gone() ->
         {error, #beamtalk_error{kind = not_lent}}, ?LENT:lend(self(), [{name(1), one}])
     ).
 
+busy_error_test() ->
+    Text = beamtalk_error:format(?LENT:busy_error(atom(1))),
+    ?assertMatch({_, _}, binary:match(iolist_to_binary(Text), <<"Try again">>)).
+
 %% The compiler has to know them as variables, also one that is gone.
 mentioned_test() ->
     One = name(1),

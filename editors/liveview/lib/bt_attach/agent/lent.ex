@@ -11,9 +11,12 @@ defmodule BtAttach.Agent.Lent do
   box until then never had one.
 
   **Names go by themselves.** The workspace lends to a process and watches it
-  (`beamtalk_workspace_lent_names`). `owner/0` starts one for a conversation. It ends with
+  (`beamtalk_workspace_lent_names`). `owner/0` starts one for each question. It ends with
   the conversation (`give_back/1`), with the process that started it, and with this front,
   whatever ends that, or the connection.
+
+  **Nothing big is lent.** The workspace copies the object whenever its name is used, and
+  sending a big one could hold up the conversation.
   """
 
   alias BtAttach.{ErrorMessage, Facade}
@@ -23,6 +26,12 @@ defmodule BtAttach.Agent.Lent do
   crash and no log prints it: it has the fields that were declared secret.
   """
   @type t :: %{name: String.t(), object: (-> term())}
+
+  # How many objects a conversation has at once, as in `beamtalk_workspace_lent_names`, how
+  # big those of one question may be together, and how long the workspace may take.
+  @most 20
+  @most_bytes 8_000_000
+  @wait_ms 3_500
 
   @letters Enum.concat(?a..?z, ?0..?9)
 
@@ -39,7 +48,11 @@ defmodule BtAttach.Agent.Lent do
     %{name: "asked_#{letters}", object: fn -> object end}
   end
 
-  @doc "The process that a conversation's names belong to. It ends with the caller."
+  @doc "How many objects a conversation has at once."
+  @spec most() :: pos_integer()
+  def most, do: @most
+
+  @doc "The process that a question's names belong to. It ends with the caller."
   @spec owner() :: pid()
   def owner do
     conversation = self()
@@ -55,19 +68,45 @@ defmodule BtAttach.Agent.Lent do
   end
 
   @doc "End such a process, and with it the names."
-  @spec give_back(pid() | nil) :: :ok
-  def give_back(nil), do: :ok
-
+  @spec give_back(pid()) :: :ok
   def give_back(owner) do
     send(owner, :give_back)
     :ok
   end
 
-  @doc "Lend all of these objects, or none and say why not."
+  @doc """
+  Lend all of these objects, or say why not. After an error the caller ends `owner`: the
+  workspace may have been too late, and lend them after all.
+  """
   @spec lend(pid(), [t()]) :: :ok | {:error, String.t()}
+  def lend(_owner, lent) when length(lent) > @most,
+    do: {:error, "No more than #{@most} objects go along with a question."}
+
   def lend(owner, lent) do
+    # In a process that can be ended: the timeout of a remote call doesn't hold while the
+    # connection takes no more bytes.
+    {pid, ref} = spawn_monitor(fn -> exit({:lent, lend_now(owner, lent)}) end)
+
+    receive do
+      {:DOWN, ^ref, :process, _, {:lent, result}} -> result
+      {:DOWN, ^ref, :process, _, _} -> {:error, "The object could not be lent."}
+    after
+      @wait_ms ->
+        Process.demonitor(ref, [:flush])
+        Process.exit(pid, :kill)
+        {:error, ErrorMessage.render(:timeout)}
+    end
+  end
+
+  defp lend_now(owner, lent) do
     pairs = for one <- lent, do: {one.name, one.object.()}
 
+    if :erlang.external_size(pairs) > @most_bytes,
+      do: {:error, "The object is too big. Point at a part of it."},
+      else: dispatch(owner, pairs)
+  end
+
+  defp dispatch(owner, pairs) do
     # Only the person who owns this front has an agent (`BtAttach.Agent.status/0`).
     case Facade.dispatch(:lend, %{owner: owner, lent: pairs}, %{role: :owner}) do
       :ok -> :ok

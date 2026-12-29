@@ -21,12 +21,13 @@ Lent names are not `bind:as:` names, on purpose:
     name has to be known to be used.
   - **Nobody else can give one a meaning.** This process is asked before the
     `bind:as:` names, and it refuses a name that is lent already.
-  - **They go by themselves.** Each belongs to an owner, a process of the IDE that
-    lives as long as one conversation. It is monitored, so its names are gone when the
+  - **They go by themselves.** Each belongs to an owner, a process of the IDE that ends
+    with a conversation, if not before. It is monitored, so its names are gone when the
     conversation is, and also after a crash of the IDE or a lost connection.
 
 An owner has at most `?MAX_NAMES`; the oldest goes first. A value is copied into the
-table, within the limit of `beamtalk_eval_limits`. An actor is only referred to, and
+table, and again for each use. The IDE lends no big ones (`BtAttach.Agent.Lent`), and one
+that would grow by being copied is refused here (`beamtalk_eval_limits`). An actor is only referred to, and
 can end while its name is lent.
 
 A name that was taken back is never given again, and resolves to an error that says
@@ -39,7 +40,7 @@ This process runs in workspace mode only. Without it every lent name is gone.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([start_link/0, lend/2, lookup/1, mentioned/1, gone_error/1]).
+-export([start_link/0, lend/2, lookup/1, mentioned/1, gone_error/1, busy_error/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(MAX_NAMES, 20).
@@ -67,20 +68,22 @@ lend(Owner, Lent) when is_pid(Owner), is_list(Lent), length(Lent) =< ?MAX_NAMES 
         case call({lend, Owner, [{binary_to_atom(Name), Value} || {Name, Value} <- Lent]}) of
             ok -> ok;
             taken -> refused(<<"This name is lent already">>);
+            busy -> refused(<<"The workspace is busy">>);
             not_running -> refused(<<"This workspace can't lend objects">>)
         end
     end.
 
 -doc """
 The object that is lent under `Name`. `gone` for a name of this form that isn't lent
-(any more), and `error` for any other name.
+(any more), `busy` if there was no answer in time, and `error` for any other name.
 """.
--spec lookup(atom()) -> {ok, term()} | gone | error.
+-spec lookup(atom()) -> {ok, term()} | gone | busy | error.
 lookup(Name) ->
     case is_lent_name(atom_to_binary(Name)) of
         true ->
             case call({lookup, Name}) of
                 {ok, _} = Found -> Found;
+                busy -> busy;
                 _ -> gone
             end;
         false ->
@@ -112,6 +115,15 @@ gone_error(Name) ->
         >>
     ).
 
+-doc "The error for a name of this form when the process that has them doesn't answer.".
+-spec busy_error(atom()) -> #beamtalk_error{}.
+busy_error(Name) ->
+    beamtalk_repl_errors:make(
+        timeout,
+        'REPL',
+        <<(atom_to_binary(Name))/binary, " could not be read in time. Try again">>
+    ).
+
 -spec is_lent_name(binary()) -> boolean().
 is_lent_name(Name) ->
     re:run(Name, "\\A" ?NAME "\\z", [{capture, none}]) =:= match.
@@ -126,6 +138,7 @@ call(Request) ->
         gen_server:call(?MODULE, Request, ?CALL_TIMEOUT_MS)
     catch
         %% Without the arguments of the call, which hold the value.
+        exit:{timeout, _} -> busy;
         exit:_ -> not_running
     end.
 

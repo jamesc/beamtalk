@@ -203,14 +203,15 @@ does. Confirm is consent, not a sandbox:
     model's provider.
   - *Secret fields* are redacted when an object is printed, inspected, traced or named in an
     error, as for every client. A test reads a lent value, a list with one and an actor in each
-    of these ways. Code that asks the object for the field itself gets it, and so does a class
-    that prints it in its own `printString`.
+    of these ways. Code that asks the object for the field itself gets it, `Json generate:`
+    writes those of a value (not of an actor) as they are, and a class can print one in its
+    own `printString`.
   - *Who can use the name:* every session of the workspace, if it knows it. It is in no list,
-    and the table that has it is private to one process. The text of a conversation has it, but
+    and can't be guessed; the table that has it is private to one process. The text of a conversation has it, but
     it stops working when the conversation ends.
   - *How it ends:* the workspace watches a process of the front that lives as long as the
     conversation. The end of the front, a crash and a lost connection end it, too. At most 20
-    objects for a conversation. Code can keep what it got by a name elsewhere, as it can with
+    objects for a conversation, and 8 MB with one question. Code can keep what it got by a name elsewhere, as it can with
     anything.
 
 **The project's `AGENTS.md`** (or `CLAUDE.md`; `BtAttach.Agent.Guide`, BT-7346) reaches the

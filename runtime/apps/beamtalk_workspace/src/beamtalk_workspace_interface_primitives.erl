@@ -990,6 +990,8 @@ resolve_workspace_name(Name) ->
             Value;
         gone ->
             beamtalk_error:raise(beamtalk_workspace_lent_names:gone_error(Name));
+        busy ->
+            beamtalk_error:raise(beamtalk_workspace_lent_names:busy_error(Name));
         error ->
             resolve_bound_name(Name)
     end.

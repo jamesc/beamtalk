@@ -644,14 +644,36 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert_receive {:lent, owner, [{^name, %{secret: "s3cret"}}]}
       refute inspect(:sys.get_state(server), limit: :infinity) =~ "s3cret"
 
-      # One owner for the whole conversation.
       send(server, {:agent_turn, worker, :ok})
       :ok = Conversation.ask(server, "Two", [], [Lent.new(2)])
-      assert_receive {:lent, ^owner, [{_, 2}]}
+      assert_receive {:lent, second, [{_, 2}]}
       assert Process.alive?(owner)
       send(server, {:agent_turn, worker, :ok})
       :ok = Conversation.clear(server)
       ends(owner)
+      ends(second)
+    end
+
+    test "of the oldest question go when there are more than twenty", %{server: server} do
+      worker = ask(server)
+
+      owners =
+        for _ <- 1..3 do
+          send(server, {:agent_turn, worker, :ok})
+          :ok = Conversation.ask(server, "One", [], for(n <- 1..8, do: Lent.new(n)))
+          assert_receive {:lent, owner, _}
+          owner
+        end
+
+      assert [first, second, third] = owners
+      ends(first)
+      assert Process.alive?(second) and Process.alive?(third)
+    end
+
+    test "are refused before they are sent when they are too many or too big" do
+      assert {:error, "No more than 20" <> _} = Lent.lend(self(), List.duplicate(Lent.new(1), 21))
+      big = Lent.new(String.duplicate("a", 8_000_001))
+      assert {:error, "The object is too big" <> _} = Lent.lend(self(), [big])
     end
 
     test "are given back when another conversation is opened, and when this one crashes",

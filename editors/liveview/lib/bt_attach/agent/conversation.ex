@@ -84,8 +84,9 @@ defmodule BtAttach.Agent.Conversation do
             mode: :ask,
             questions: [],
             waiting: [],
-            # The process that the names of the objects belong to that were lent (`Lent`).
-            owner: nil,
+            # The processes that the names of the lent objects belong to (`Lent`), one for each
+            # question that has any, with their number, the newest first.
+            lent: [],
             todo: %Todo{},
             memory: %Memory{},
             # The kinds the person allowed for the rest of this turn.
@@ -568,7 +569,7 @@ defmodule BtAttach.Agent.Conversation do
 
   # Another conversation, with what the person chose and wrote.
   defp another(state) do
-    Lent.give_back(state.owner)
+    for {owner, _count} <- state.lent, do: Lent.give_back(owner)
     kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
     struct!(new(state.opts), kept)
   end
@@ -850,17 +851,31 @@ defmodule BtAttach.Agent.Conversation do
   defp lend(state, []), do: {:ok, state}
 
   defp lend(state, objects) do
-    owner = state.owner || Lent.owner()
+    owner = Lent.owner()
 
     case Keyword.get(state.opts, :lend, &Lent.lend/2).(owner, objects) do
       :ok ->
-        {:ok, %{state | owner: owner}}
+        {:ok, %{state | lent: newest([{owner, length(objects)} | state.lent])}}
 
       {:error, _} = error ->
-        # So that nothing stays that the workspace lends after all, too late.
-        if state.owner == nil, do: Lent.give_back(owner)
+        Lent.give_back(owner)
         error
     end
+  end
+
+  # Those of the oldest questions go when there are too many.
+  defp newest(lent) do
+    {kept, _count} =
+      Enum.flat_map_reduce(lent, 0, fn {owner, count} = one, before ->
+        if before + count <= Lent.most() do
+          {[one], before + count}
+        else
+          Lent.give_back(owner)
+          {[], Lent.most()}
+        end
+      end)
+
+    kept
   end
 
   # What waits was written for a turn that went on.

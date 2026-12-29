@@ -55,13 +55,15 @@ instead*. Nothing happens until you click.
   and can work with it in code, which asks you first as always. A few things to know:
   - **It can read all of the object**, not only what the page shows, and what it reads goes to
     the model's provider. Fields declared with `secretState` or `secretFields` show as
-    `[redacted]`, but code that asks for such a field by itself gets it. In *Auto*, nobody
+    `[redacted]`, but code that asks for such a field by itself, or that writes a value as
+    JSON, gets it. In *Auto*, nobody
     asks you before code runs.
   - **An actor is live.** It can have changed or ended when the agent looks. A value is as it
     was when you clicked.
   - **The name lasts as long as the conversation.** With *New conversation*, another
     conversation, or the end of the IDE it is gone, and an older conversation says so: click
-    the bubble again. A conversation keeps the last 20. They are in none of your lists of
+    the bubble again. A conversation keeps the last 20, and
+    one that is very big can't go along. They are in none of your lists of
     names.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to

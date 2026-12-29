@@ -243,7 +243,7 @@ handle_diagnostics(Params, Msg, SessionPid) ->
         case {Mode, SourcePath} of
             %% A buffer an eval would compile (BT-6877): check it against the
             %% names that eval would have.
-            {<<"expression">>, <<>>} -> session_options(binding_pid(Msg, SessionPid));
+            {<<"expression">>, <<>>} -> session_options(Code, binding_pid(Msg, SessionPid));
             {_, <<>>} -> #{};
             _ -> #{source_path => SourcePath}
         end,
@@ -261,13 +261,13 @@ binding_pid(Msg, SessionPid) ->
 eval_bindings(SessionPid) ->
     maps:merge(get_workspace_bindings(), get_session_bindings(SessionPid)).
 
-%% The compiler options that give a diagnostics check the session context an
-%% eval passes to the compiler: binding names (never values) and the type
+%% The compiler options that give a diagnostics check of `Code` the session context
+%% an eval passes to the compiler: binding names (never values) and the type
 %% aliases declared in earlier turns.
--spec session_options(pid()) -> map().
-session_options(SessionPid) ->
+-spec session_options(binary(), pid()) -> map().
+session_options(Code, SessionPid) ->
     #{
-        known_vars => beamtalk_repl_compiler:known_vars(eval_bindings(SessionPid)),
+        known_vars => beamtalk_repl_compiler:known_vars(Code, eval_bindings(SessionPid)),
         known_type_aliases => get_session_alias_sources(SessionPid)
     }.
 

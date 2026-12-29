@@ -265,7 +265,10 @@ defmodule BtAttachWeb.Live.Next.Agent do
     case call(fn -> Conversation.take_back(number(id)) end) do
       {:ok, text, pictures, objects} ->
         pictures
-        |> Enum.reduce(update(socket, :agent_objects, &(&1 ++ objects)), &attach(&2, {:ok, &1}))
+        |> Enum.reduce(
+          update(socket, :agent_objects, &Enum.uniq_by(&1 ++ objects, fn o -> o.name end)),
+          &attach(&2, {:ok, &1})
+        )
         |> Panel.box(:ask)
         |> push_event("agent_text", %{text: text})
         |> too_many_pictures()
