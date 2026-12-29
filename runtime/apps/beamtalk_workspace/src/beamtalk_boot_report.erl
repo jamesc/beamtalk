@@ -251,11 +251,25 @@ find_first(Find, [Term | Rest]) ->
 %% `error_text/1`, with words for the common reasons that Erlang gives as an atom.
 -spec plain_text(term()) -> unicode:chardata().
 plain_text(Reason) ->
-    Known = find_error(Reason) =:= none andalso find_known(Reason),
+    Known =
+        case find_error(Reason) of
+            {ok, Error} -> known_message(beamtalk_error:format_safe(Error));
+            none -> find_known(Reason)
+        end,
     case Known of
         {ok, {Words, Atom}} -> [Words, " (", atom_to_binary(Atom), ")."];
         {ok, Words} -> Words;
-        _ -> error_text(Reason)
+        none -> error_text(Reason)
+    end.
+
+%% What `unwrap` of a Result raises for such an atom says nothing but its name.
+-spec known_message(unicode:chardata()) -> {ok, {string(), atom()} | string()} | none.
+known_message(Message) ->
+    case string:trim(unicode:characters_to_binary(Message), leading, "#") of
+        <<"eaddrinuse">> -> find_known(eaddrinuse);
+        <<"econnrefused">> -> find_known(econnrefused);
+        <<"nxdomain">> -> find_known(nxdomain);
+        _ -> none
     end.
 
 -spec find_known(term()) -> {ok, {string(), atom()} | string()} | none.

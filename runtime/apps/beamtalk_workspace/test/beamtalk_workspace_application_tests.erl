@@ -31,6 +31,7 @@ application_test_() ->
             failure_names_the_missing_variable,
             program_exit_leaves_the_node,
             port_in_use,
+            unwrapped_port_in_use,
             needed_package_fails,
             required_raises,
             starts_later,
@@ -85,6 +86,13 @@ run_test(program_exit_leaves_the_node, Log) ->
     );
 run_test(port_in_use, Log) ->
     shop("port"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{reason := <<"A port it wants to listen on is in use already (eaddrinuse).">>}, status()
+    );
+run_test(unwrapped_port_in_use, Log) ->
+    %% What `unwrap` of a Result raises has the name only.
+    shop("unwrapped port"),
     boot(optional, Log),
     ?assertMatch(
         #{reason := <<"A port it wants to listen on is in use already (eaddrinuse).">>}, status()
@@ -172,6 +180,9 @@ start(_Type, _Args) ->
             throw({beamtalk_script_exit, 1});
         "exit" ->
             throw({beamtalk_script_exit, 3});
+        "unwrapped port" ->
+            Error = beamtalk_error:new(user_error, 'Result'),
+            erlang:error(beamtalk_error:with_message(Error, <<"eaddrinuse">>));
         "port" ->
             {error, {shutdown, {failed_to_start_child, web, {listen_error, http, eaddrinuse}}}};
         _ ->
