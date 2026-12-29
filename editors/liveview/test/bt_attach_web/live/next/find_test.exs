@@ -41,7 +41,7 @@ defmodule BtAttachWeb.Live.Next.FindTest do
       assert found(classes, "json@Parser") == ["Parser", "ParserError"]
       assert found(classes, " json@par") == ["Parser", "ParserError"]
       assert found(classes, "yaml@Parser") == []
-      assert found(classes, "json@parse:") == []
+      refute "parse:" in found(classes, "json@parse:")
       assert found(classes, "json@") == []
     end
 

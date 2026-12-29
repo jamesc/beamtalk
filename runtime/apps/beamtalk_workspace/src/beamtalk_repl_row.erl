@@ -18,7 +18,7 @@ so the caller can drop it straight into a row map.
     source_file_of/1,
     class_source_file/1,
     source_origin_of/1,
-    package_of/1,
+    origin_and_package/1,
     method_line/3,
     first_line/1
 ]).
@@ -57,12 +57,7 @@ source_origin_of(ClassName) ->
     {Origin, _Package} = origin_and_package(ClassName),
     Origin.
 
--doc "The package a class is from, or `null` when nothing tells.".
--spec package_of(atom()) -> binary() | null.
-package_of(ClassName) ->
-    {_Origin, Package} = origin_and_package(ClassName),
-    Package.
-
+-doc "`source_origin_of/1`, and the package the class is from (`null` when nothing tells).".
 -spec origin_and_package(atom()) -> {binary(), binary() | null}.
 origin_and_package(ClassName) ->
     case beamtalk_runtime_api:class_exists(ClassName) of

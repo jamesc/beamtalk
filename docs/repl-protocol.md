@@ -343,6 +343,10 @@ Two errors are about a changed dependency. Nothing was loaded then, and the prev
 | `dependency_build_failed` | It could not be resolved, fetched or compiled. The message has the output of `beamtalk deps build`. |
 | `dependency_load_failed` | A module of it could not be loaded, or a process still runs a rebar3 package's code from two versions ago, or a new rebar3 package did not start. The message names the dependency, and the module if it is about one. |
 
+### Naming a class
+
+An op's `class` parameter (and `module` of `unload`) names a loaded class: `Parser`, or `json@Parser` for the class only if it is from package `json`. If there is no such class, or it is another package's, the op answers a `class_not_found` error, except where its section says otherwise. See [Naming a Class to a Tool](beamtalk-packages.md#naming-a-class-to-a-tool).
+
 ### Session Operations
 
 #### Session bindings — read and clear via `eval`
