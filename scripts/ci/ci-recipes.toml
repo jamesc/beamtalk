@@ -74,6 +74,7 @@ recipes = [
   "test-setup-workspace",
   "test-sign-macos-nested-binaries",
   "test-uat-dispatch-payload",
+  "test-verify-macos-notarization",
   "test-vscode",
   "test-vscode-marketplace",
   "dialyzer-specs",
