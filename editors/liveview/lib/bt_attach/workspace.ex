@@ -1150,14 +1150,6 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  What is in the project's test files, whether they are loaded or not: the `project-tests` op
-  (BT-7374) with `params` as the op takes them. The answer has `"state"`: while it is `"reading"`,
-  what is missing may still be there.
-  """
-  @spec project_tests(map()) :: {:value, map()} | {:error, term()} | {:badrpc, term()}
-  def project_tests(%{"kind" => _} = params), do: dispatch_browse("project-tests", params)
-
-  @doc """
   Run tests via the `test` / `test-all` ops (BT-2557) — the cockpit test-runner
   pane's execution path.
 

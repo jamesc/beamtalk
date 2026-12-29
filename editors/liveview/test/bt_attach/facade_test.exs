@@ -150,9 +150,6 @@ defmodule BtAttach.FacadeTest do
           {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
     # BT-2557: test-runner pane — discovery + run.
-    def project_tests(params),
-      do: record({:project_tests, params}) && {:value, %{"state" => "ready", "broken" => []}}
-
     def list_tests,
       do: record({:list_tests}) && {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
 
@@ -237,7 +234,7 @@ defmodule BtAttach.FacadeTest do
                      browse_class_definition browse_native_source
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
-                     list_tests project_tests
+                     list_tests
                      senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
@@ -900,23 +897,6 @@ defmodule BtAttach.FacadeTest do
                {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
 
       assert {:list_tests} in RecordingClient.calls()
-    end
-
-    test "project_tests sends each kind with what it needs" do
-      for {params, sent} <- [
-            {%{kind: :classes}, %{"kind" => "classes"}},
-            {%{kind: :senders, selector: "go"}, %{"kind" => "senders", "selector" => "go"}},
-            {%{kind: :tests_of, class: "Foo"}, %{"kind" => "tests-of", "class" => "Foo"}},
-            {%{kind: :class, class: "FooTest"}, %{"kind" => "class", "class" => "FooTest"}}
-          ] do
-        assert {:value, %{"state" => "ready"}} = Facade.dispatch(:project_tests, params)
-        assert {:project_tests, sent} in RecordingClient.calls()
-      end
-
-      assert Facade.dispatch(:project_tests, %{kind: :senders}) == {:error, :invalid_params}
-
-      assert Facade.dispatch(:project_tests, %{kind: :class, class: nil}) ==
-               {:error, :invalid_params}
     end
 
     test "the observer role may list tests (read capability)" do
