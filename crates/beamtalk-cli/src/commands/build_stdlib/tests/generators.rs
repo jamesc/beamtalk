@@ -218,7 +218,9 @@ fn test_generate_class_entry_auto_ctors_anchor() {
     let mut code = String::new();
     generate_class_entry(&mut code, &meta);
     assert!(
-        code.contains("Some(AutoConstructors { keyword_constructor: None })"),
+        code.contains(
+            "Some(AutoConstructors { keyword_constructor: None, public_constructor: None })"
+        ),
         "a Value with no keyword keeps an empty anchor. Got:\n{code}"
     );
 

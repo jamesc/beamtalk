@@ -644,11 +644,13 @@ pub(crate) fn make_value_subclass_point() -> Module {
             StateDeclaration {
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::test("x")
             },
             StateDeclaration {
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::test("y")
             },
         ],

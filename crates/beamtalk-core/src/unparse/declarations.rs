@@ -1040,7 +1040,8 @@ pub(super) fn unparse_keyword_part(part: &KeywordPart) -> Document<'static> {
 
 /// Builds a [`Document`] for a [`StateDeclaration`].
 ///
-/// Emits non-doc comments, doc comment, then `state: name [: Type] [= default]`.
+/// Emits non-doc comments, doc comment, then
+/// `[internal] [late] state: name [:: Type] [= default]`.
 #[must_use]
 pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'static> {
     let mut docs: Vec<Document<'static>> = Vec::new();
@@ -1067,8 +1068,11 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 
     let keyword = state.declared_keyword.as_str();
     let mut decl: Vec<Document<'static>> = Vec::new();
-    // ADR 0124 §1: `late` precedes the declaration keyword, matching the
-    // class-header modifier position.
+    // `internal` (ADR 0071), then `late` (ADR 0124 §1), precede the declaration
+    // keyword, matching the class-header modifier position.
+    if state.is_internal {
+        decl.push(Document::Str("internal "));
+    }
     if state.slot_kind == SlotKind::Late {
         decl.push(Document::Str("late "));
     }
