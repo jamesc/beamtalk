@@ -11,15 +11,16 @@
 //! dependency, the current package or the stdlib), and that a qualified class
 //! name is not that of another package's class (BT-7121).
 
-use super::structural_validators::is_resolver_known_type_name;
+use super::structural_validators::{EXISTS_WHEN_IT_RUNS, is_resolver_known_type_name};
 use crate::ast::{Expression, Identifier, Module};
 use crate::ast_walker::{for_each_class_name_in_types, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
-use crate::semantic_analysis::near_names::no_class_message;
+use crate::semantic_analysis::near_names::{near_names, no_class_message, with_near_names};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::trait_expansion::{known_package, missing_protocol_diagnostic};
-use crate::source_analysis::Diagnostic;
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject};
+use ecow::{EcoString, eco_format};
 use std::collections::HashSet;
 
 /// The one "Unknown package" error every qualifier site reports (ADR 0070):
@@ -32,85 +33,12 @@ fn unknown_package_diagnostic(pkg: &Identifier, message: String) -> Diagnostic {
     ))
 }
 
-/// What a package qualifier is checked against.
-struct Qualifiers<'a> {
-    known_packages: &'a HashSet<String>,
-    hierarchy: &'a ClassHierarchy,
-}
-
-impl Qualifiers<'_> {
-    /// The error for the class name `pkg@name`, if it has one: nobody declared
-    /// `pkg`, or the class called `name` belongs to another package. A running
-    /// system has one class per name, so `json@Ctr` can then never name a class.
-    /// `reference` is what the name is called in the first message.
-    ///
-    /// A class whose package is unknown (loaded at the prompt or from a file
-    /// outside a package), or that several packages declare, is left to the
-    /// run-time check. A name no class has is `check_unresolved_classes`'s.
-    fn class_name_error(
-        &self,
-        pkg: &Identifier,
-        name: &Identifier,
-        reference: &str,
-    ) -> Option<Diagnostic> {
-        let qualified = format!("{}@{}", pkg.name, name.name);
-        if !self.known_packages.contains(pkg.name.as_str()) {
-            return Some(unknown_package_diagnostic(
-                pkg,
-                format!(
-                    "Unknown package '{}' in {reference} '{qualified}'",
-                    pkg.name
-                ),
-            ));
-        }
-        other_package_error(pkg, name, self.hierarchy)
-    }
-}
-
-/// The error for `pkg@name` when `hierarchy` knows the one class called `name`
-/// to be another package's.
-fn other_package_error(
-    pkg: &Identifier,
-    name: &Identifier,
-    hierarchy: &ClassHierarchy,
-) -> Option<Diagnostic> {
-    if !hierarchy.qualified_ref_names_other_class(&name.name, Some(&pkg.name))
-        || hierarchy.is_shadowed_class(&name.name)
-    {
-        return None;
-    }
-    let owner = hierarchy.get_class(&name.name)?.package.as_deref()?;
-    Some(
-        Diagnostic::error(
-            no_class_message(&format!("{}@{}", pkg.name, name.name)),
-            pkg.span.merge(name.span),
-        )
-        .with_hint(other_package_hint(pkg, name, owner, "class")),
-    )
-}
-
 /// The hint for `pkg@name` when `name` is the `what` of the package `owner`.
 fn other_package_hint(pkg: &Identifier, name: &Identifier, owner: &str, what: &str) -> String {
     format!(
         "The {what} {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
         name.name, pkg.name
     )
-}
-
-/// The part of [`check_package_qualifiers`] that needs no package set, for a
-/// class defined at the prompt or in a file outside a package: a superclass
-/// that is another package's class (BT-7121). One whose package the compiler
-/// does not know is checked when the class is registered (BT-7134).
-pub fn check_superclass_packages(
-    module: &Module,
-    hierarchy: &ClassHierarchy,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    for class in &module.classes {
-        if let (Some(pkg), Some(superclass)) = (&class.superclass_package, &class.superclass) {
-            diagnostics.extend(other_package_error(pkg, superclass, hierarchy));
-        }
-    }
 }
 
 /// Validates all package qualifiers in the module against known dependencies.
@@ -121,49 +49,40 @@ pub fn check_superclass_packages(
 /// the wrong file).
 ///
 /// Emits an error for each package qualifier that doesn't match a known
-/// package, and for each qualified name of a class that `hierarchy` knows to
-/// be another package's (BT-7121). Build the `known_packages` set with
+/// package, for each qualified name of a class that is known to be another
+/// package's (BT-7121), and for each name that its package doesn't have
+/// (BT-7434). The last one is an error, as in a type, and not the warning that an
+/// unknown bare name gets: the package is named, and its classes are all known.
+/// Where they may not be ([`Unknown`]) it is a warning, or nothing.
+/// Build the `known_packages` set with
 /// [`known_qualifier_packages`](crate::semantic_analysis::known_qualifier_packages):
 /// the `[dependencies]` of `beamtalk.toml`, the package itself and the stdlib.
 ///
-/// An empty `known_packages` skips validation. That is only a guard: the set
-/// from `known_qualifier_packages` always holds `stdlib`, and callers with no
-/// package at all (single-file scripts, a manifest-less directory) pass no
-/// set, so the check never runs for them.
+/// Without `known_packages` (single-file scripts, a manifest-less directory, the
+/// prompt) a class of another package is left to the run-time check, except as a
+/// superclass: one whose package the compiler does not know is checked when the
+/// class is registered (BT-7134).
 pub fn check_package_qualifiers(
     module: &Module,
-    known_packages: &HashSet<String>,
-    hierarchy: &ClassHierarchy,
+    names: &PackageNames<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if known_packages.is_empty() {
-        return;
-    }
-    let qualifiers = &Qualifiers {
-        known_packages,
-        hierarchy,
-    };
-
     // Check class references in top-level expressions
     for stmt in &module.expressions {
-        check_expression_packages(&stmt.expression, qualifiers, diagnostics);
+        check_expression_packages(&stmt.expression, module, names, diagnostics);
     }
 
     // Check class references within class definitions
     for class in &module.classes {
         // Check superclass if it has a package qualifier
         if let (Some(pkg), Some(superclass)) = (&class.superclass_package, &class.superclass) {
-            diagnostics.extend(qualifiers.class_name_error(
-                pkg,
-                superclass,
-                "superclass reference",
-            ));
+            diagnostics.extend(names.error(pkg, superclass, Position::Superclass, module));
         }
 
         // `uses: pkg@Proto` names a package too (BT-4929).
         for use_ in &class.uses {
             if let Some(pkg) = &use_.package
-                && !known_packages.contains(pkg.name.as_str())
+                && names.is_unknown_package(pkg)
             {
                 // The flattener reports an unresolvable `uses:` as "no source
                 // available" (or "unknown protocol"). For a package nobody
@@ -186,20 +105,20 @@ pub fn check_package_qualifiers(
         // Check expressions in method bodies
         for method in &class.methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
+                check_expression_packages(&stmt.expression, module, names, diagnostics);
             }
         }
 
         for method in &class.class_methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
+                check_expression_packages(&stmt.expression, module, names, diagnostics);
             }
         }
 
         // Check state variable default values
         for state in &class.state {
             if let Some(ref default) = state.default_value {
-                check_expression_packages(default, qualifiers, diagnostics);
+                check_expression_packages(default, module, names, diagnostics);
             }
         }
     }
@@ -211,7 +130,7 @@ pub fn check_package_qualifiers(
     for protocol in &module.protocols {
         for method in &protocol.provided_methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
+                check_expression_packages(&stmt.expression, module, names, diagnostics);
             }
         }
     }
@@ -219,14 +138,14 @@ pub fn check_package_qualifiers(
     // Check standalone method definitions
     for method_def in &module.method_definitions {
         for stmt in &method_def.method.body {
-            check_expression_packages(&stmt.expression, qualifiers, diagnostics);
+            check_expression_packages(&stmt.expression, module, names, diagnostics);
         }
     }
 }
 
-/// What the packages of the type names in a file are checked against.
-pub struct TypeNames<'a> {
-    /// See [`check_package_qualifiers`]. `None` when there is no package: at the
+/// What the `package@Name`s of a file are checked against.
+pub struct PackageNames<'a> {
+    /// The packages a qualifier may name. `None` when there is no package: at the
     /// prompt, or for a file outside one.
     pub known_packages: Option<&'a HashSet<String>>,
     /// The package the file belongs to.
@@ -237,11 +156,40 @@ pub struct TypeNames<'a> {
     pub protocols: &'a ProtocolRegistry,
     /// The known type aliases.
     pub aliases: &'a AliasRegistry,
-    /// Whether an unknown name is undeclared, not merely not seen yet.
-    pub unknown_means_undeclared: bool,
+    pub unknown: Unknown,
 }
 
-/// Who declares a type name.
+/// What to say of a `package@Name` that nothing declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    /// Something not seen may declare it.
+    NotReported,
+    /// It isn't there now, but a workspace may load it before the code runs.
+    Warning,
+    /// Every class of the package is known, and it is none of them.
+    Error,
+}
+
+/// Where a `package@Name` is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Type,
+    Expression,
+    Superclass,
+}
+
+impl Position {
+    /// What the name is called in the "Unknown package" error.
+    fn reference(self) -> &'static str {
+        match self {
+            Position::Type => "type",
+            Position::Expression => "qualified reference",
+            Position::Superclass => "superclass reference",
+        }
+    }
+}
+
+/// Who declares a name.
 enum Declared<'a> {
     /// The package, and what the name is: "class", "protocol" or "type alias".
     By(&'a str, &'static str),
@@ -250,7 +198,7 @@ enum Declared<'a> {
     Nowhere,
 }
 
-impl<'a> TypeNames<'a> {
+impl<'a> PackageNames<'a> {
     fn declared(&self, name: &str, module: &Module) -> Declared<'a> {
         let by = |package: Option<&'a str>, what| {
             known_package(package)
@@ -278,37 +226,146 @@ impl<'a> TypeNames<'a> {
             return by(alias.package.as_deref().or(current), "type alias");
         }
         if self.hierarchy.is_declared(name)
-            || !(self.unknown_means_undeclared || is_resolver_known_type_name(name))
+            || !(self.unknown != Unknown::NotReported || is_resolver_known_type_name(name))
         {
             return Declared::Somewhere;
         }
         Declared::Nowhere
     }
 
-    /// The error for `pkg@name` as a type, if it has one.
-    fn error(&self, pkg: &Identifier, name: &Identifier, module: &Module) -> Option<Diagnostic> {
-        let qualified = format!("{}@{}", pkg.name, name.name);
-        if self
-            .known_packages
+    fn is_unknown_package(&self, pkg: &Identifier) -> bool {
+        self.known_packages
             .is_some_and(|known| !known.contains(pkg.name.as_str()))
-        {
+    }
+
+    /// The error for `pkg@name`, if it has one: nobody declared `pkg`, or it is
+    /// not the package that declares `name`. A running system has one class per
+    /// name, so `json@Ctr` can then never name a class.
+    ///
+    /// A name whose package is unknown (loaded at the prompt or from a file
+    /// outside a package), or that several packages declare, is left to the
+    /// run-time check.
+    fn error(
+        &self,
+        pkg: &Identifier,
+        name: &Identifier,
+        position: Position,
+        module: &Module,
+    ) -> Option<Diagnostic> {
+        if self.is_unknown_package(pkg) {
             return Some(unknown_package_diagnostic(
                 pkg,
-                format!("Unknown package '{}' in type '{qualified}'", pkg.name),
+                format!(
+                    "Unknown package '{}' in {} '{}@{}'",
+                    pkg.name,
+                    position.reference(),
+                    pkg.name,
+                    name.name
+                ),
             ));
         }
+        let is_type = position == Position::Type;
+        if is_type && is_type_param_at(name, module) {
+            return Some(
+                Diagnostic::error(
+                    format!(
+                        "`{0}` is a type parameter here, so `{1}@{0}` can't name a class",
+                        name.name, pkg.name
+                    ),
+                    pkg.span.merge(name.span),
+                )
+                .with_hint(format!("Rename the type parameter `{}`", name.name)),
+            );
+        }
+        let mut near = Vec::new();
+        let mut severity = Unknown::Error;
         let hint = match self.declared(&name.name, module) {
-            Declared::By(owner, _) if owner == pkg.name => return None,
             Declared::Somewhere => return None,
-            Declared::By(owner, what) => other_package_hint(pkg, name, owner, what),
-            Declared::Nowhere => format!(
-                "Package '{}' has no public class, protocol or type alias of this name",
-                pkg.name
+            // An alias is erased: there is nothing to send a message to.
+            Declared::By(owner, "type alias") if !is_type => format!(
+                "{} is a type alias of package '{owner}'. A type alias can only be written as a type",
+                name.name
             ),
+            Declared::By(owner, _) if owner == pkg.name => return None,
+            // The run-time check's, as `check_package_qualifiers` says.
+            Declared::By(..)
+                if self.known_packages.is_none() && position == Position::Expression =>
+            {
+                return None;
+            }
+            Declared::By(owner, what) => other_package_hint(pkg, name, owner, what),
+            // `check_superclass_known`'s warning.
+            Declared::Nowhere
+                if position == Position::Superclass && self.unknown != Unknown::Error =>
+            {
+                return None;
+            }
+            Declared::Nowhere => {
+                severity = self.unknown;
+                near = self.near_names(pkg, name, is_type);
+                let what = if is_type {
+                    "class, protocol or type alias"
+                } else {
+                    "class or protocol"
+                };
+                format!("Package '{}' has no public {what} of this name", pkg.name)
+            }
         };
+        let message = no_class_message(&format!("{}@{}", pkg.name, name.name));
+        let message = with_near_names(&message, &near);
         let span = pkg.span.merge(name.span);
-        Some(Diagnostic::error(no_class_message(&qualified), span).with_hint(hint))
+        if severity != Unknown::Warning {
+            return Some(Diagnostic::error(message, span).with_hint(hint));
+        }
+        let warning = Diagnostic::warning(message, span)
+            .with_category(DiagnosticCategory::UnresolvedClass)
+            .with_subject(DiagnosticSubject::UnresolvedClass(name.name.clone()));
+        Some(if near.is_empty() {
+            warning.with_hint(EXISTS_WHEN_IT_RUNS)
+        } else {
+            warning
+        })
     }
+
+    /// The names of `pkg` that `name` may be a slip of, written with the package.
+    fn near_names(&self, pkg: &Identifier, name: &Identifier, is_type: bool) -> Vec<EcoString> {
+        let here = |package: Option<&str>| package == Some(pkg.name.as_str());
+        let classes = self.hierarchy.class_names().filter(|class| {
+            here(
+                self.hierarchy
+                    .get_class(class)
+                    .and_then(|class| class.package.as_deref()),
+            )
+        });
+        let protocols = self.protocols.protocol_names().filter(|protocol| {
+            let package = self.protocols.get(protocol).map(|p| p.package.as_deref());
+            here(package.and_then(|package| package.or(self.current_package)))
+        });
+        let aliases = self.aliases.alias_names().filter(|alias| {
+            is_type && here(self.aliases.get(alias).and_then(|a| a.package.as_deref()))
+        });
+        near_names(&name.name, classes.chain(protocols).chain(aliases))
+            .iter()
+            .map(|near| eco_format!("{}@{near}", pkg.name))
+            .collect()
+    }
+}
+
+/// Whether `name`, a type in `module`, stands where a class, a protocol or an
+/// alias has a type parameter of that name. The type is resolved by its bare
+/// name, and the parameter comes first.
+fn is_type_param_at(name: &Identifier, module: &Module) -> bool {
+    let classes = module.classes.iter().map(|c| (c.span, &c.type_params));
+    let protocols = module.protocols.iter().map(|p| (p.span, &p.type_params));
+    let aliases = module.type_aliases.iter().map(|a| (a.span, &a.params));
+    classes
+        .chain(protocols)
+        .chain(aliases)
+        .any(|(scope, params)| {
+            scope.start() <= name.span.start()
+                && name.span.end() <= scope.end()
+                && params.iter().any(|param| param.name.name == name.name)
+        })
 }
 
 /// Checks every `package@Name` written as a type, in an annotation or a type
@@ -321,12 +378,12 @@ impl<'a> TypeNames<'a> {
 /// `check_type_pattern_classes`'s.
 pub fn check_type_name_packages(
     module: &Module,
-    names: &TypeNames<'_>,
+    names: &PackageNames<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for_each_class_name_in_types(module, |name| {
         if let Some(pkg) = &name.package {
-            diagnostics.extend(names.error(pkg, name, module));
+            diagnostics.extend(names.error(pkg, name, Position::Type, module));
         }
     });
 }
@@ -335,7 +392,8 @@ pub fn check_type_name_packages(
 /// references (walked with the shared [`walk_expression`]).
 fn check_expression_packages(
     expr: &Expression,
-    qualifiers: &Qualifiers<'_>,
+    module: &Module,
+    names: &PackageNames<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_expression(expr, &mut |e| {
@@ -345,7 +403,7 @@ fn check_expression_packages(
             ..
         } = e
         {
-            diagnostics.extend(qualifiers.class_name_error(pkg, name, "qualified reference"));
+            diagnostics.extend(names.error(pkg, name, Position::Expression, module));
         }
     });
 }
@@ -356,6 +414,25 @@ mod tests {
     use crate::semantic_analysis::class_hierarchy::ClassInfo;
     use crate::source_analysis::Severity;
     use crate::test_helpers::test_support::parse_bt;
+
+    /// [`check_package_qualifiers`] with these known packages, where an unknown
+    /// name may be declared elsewhere.
+    fn check(
+        module: &Module,
+        known: &HashSet<String>,
+        hierarchy: &ClassHierarchy,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let names = PackageNames {
+            known_packages: Some(known),
+            current_package: Some("app"),
+            hierarchy,
+            protocols: &ProtocolRegistry::new(),
+            aliases: &AliasRegistry::new(),
+            unknown: Unknown::NotReported,
+        };
+        check_package_qualifiers(module, &names, diagnostics);
+    }
 
     /// What `check_package_qualifiers` must report for a case.
     #[derive(Clone, Copy, Debug)]
@@ -384,12 +461,6 @@ mod tests {
             "xml@Parser parse: input",
             &["json"],
             Outcome::Message("Unknown package 'xml'"),
-        ),
-        (
-            "empty_known_packages_skips_validation",
-            "xml@Parser parse: input",
-            &[],
-            Outcome::Clean,
         ),
         (
             "unqualified_class_reference_no_error",
@@ -477,7 +548,7 @@ mod tests {
             let module = parse_bt(src);
             let known: HashSet<String> = known_packages.iter().map(ToString::to_string).collect();
             let mut diags = Vec::new();
-            check_package_qualifiers(
+            check(
                 &module,
                 &known,
                 &ClassHierarchy::with_builtins(),
@@ -529,7 +600,7 @@ mod tests {
         ]);
         let known = crate::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]);
         let mut diags = Vec::new();
-        check_package_qualifiers(&parse_bt(src), &known, &hierarchy, &mut diags);
+        check(&parse_bt(src), &known, &hierarchy, &mut diags);
         assert!(diags.iter().all(|d| d.severity == Severity::Error));
         diags.iter().map(|d| d.message.to_string()).collect()
     }
@@ -577,10 +648,9 @@ mod tests {
         }
     }
 
-    /// `(message, hint)` of the errors for `ty` as a parameter type, a type
-    /// pattern and an alias's body, which must agree. `Ctr` is `app`'s, and
-    /// `Parser`, the protocol `Readable` and the alias `Level` are `json`'s.
-    fn type_errors(ty: &str, unknown_means_undeclared: bool) -> Vec<(String, String)> {
+    /// Calls `f` with the names of a package `app` that depends on `json`: `Ctr`
+    /// is `app`'s, `Parser` and the alias `Level` are `json`'s.
+    fn with_names<T>(unknown: Unknown, f: impl FnOnce(&PackageNames<'_>) -> T) -> T {
         use crate::semantic_analysis::alias_registry::AliasInfo;
         let mut hierarchy = ClassHierarchy::with_builtins();
         let class = |name: &str, package: Option<&str>| ClassInfo {
@@ -603,17 +673,59 @@ mod tests {
             Some("app"),
         );
         let known = crate::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]);
-        let names = TypeNames {
+        let names = PackageNames {
             known_packages: Some(&known),
             current_package: Some("app"),
             hierarchy: &hierarchy,
             protocols: &ProtocolRegistry::new(),
             aliases: &aliases,
-            unknown_means_undeclared,
+            unknown,
         };
+        f(&names)
+    }
+
+    /// `(message, hint)` of the errors for `name` wherever a class name can stand
+    /// in an expression, and as a superclass, which must agree.
+    fn expression_errors(name: &str, unknown: Unknown) -> Vec<(String, String)> {
+        let errors = |src: &str| {
+            let mut diags = Vec::new();
+            with_names(unknown, |names| {
+                check_package_qualifiers(&parse_bt(src), names, &mut diags);
+            });
+            assert!(diags.iter().all(|d| d.severity == Severity::Error));
+            diags
+                .iter()
+                .map(|d| {
+                    let span = d.span.start() as usize..d.span.end() as usize;
+                    assert_eq!(&src[span], name, "{src}");
+                    (
+                        d.message.to_string(),
+                        d.hint.as_ref().expect("a hint").to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let send = errors(&format!("{name} new"));
+        for src in [
+            format!("Object subclass: Foo\n  bar => {name} new"),
+            format!("Object subclass: Foo\n  class bar: x => [x isKindOf: {name}] value"),
+            format!("Object subclass: Foo\n  field: x = {name} new"),
+            format!("Protocol define: P\n  bar => {name} new"),
+            format!("{name} subclass: Foo\n  bar => 1"),
+        ] {
+            assert_eq!(errors(&src), send, "{src}");
+        }
+        send
+    }
+
+    /// `(message, hint)` of the errors for `ty` as a parameter type, a type
+    /// pattern and an alias's body, which must agree.
+    fn type_errors(ty: &str, unknown: Unknown) -> Vec<(String, String)> {
         let errors = |src: String| -> Vec<(String, String)> {
             let mut diags = Vec::new();
-            check_type_name_packages(&parse_bt(&src), &names, &mut diags);
+            with_names(unknown, |names| {
+                check_type_name_packages(&parse_bt(&src), names, &mut diags);
+            });
             assert!(diags.iter().all(|d| d.severity == Severity::Error));
             diags
                 .iter()
@@ -651,7 +763,7 @@ mod tests {
     #[test]
     fn a_type_name_is_checked_against_its_package() {
         for ty in ["json@Parser", "app@Ctr", "stdlib@Integer", "json@Level"] {
-            assert_eq!(type_errors(ty, true), [], "{ty}");
+            assert_eq!(type_errors(ty, Unknown::Error), [], "{ty}");
         }
         for (ty, message, hint) in [
             (
@@ -681,10 +793,128 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                type_errors(ty, true),
+                type_errors(ty, Unknown::Error),
                 [(message.to_string(), hint.to_string())],
                 "{ty}"
             );
+        }
+    }
+
+    /// BT-7434: the package's classes are known, so a name it doesn't have is an
+    /// error in an expression as it is in a type.
+    #[test]
+    fn a_class_name_is_checked_against_its_package() {
+        for name in ["json@Parser", "app@Ctr", "stdlib@Integer", "json@Loose"] {
+            assert_eq!(expression_errors(name, Unknown::Error), [], "{name}");
+        }
+        let no_class = "Package 'json' has no public class or protocol of this name";
+        for (name, message, hint) in [
+            ("json@Nope", "No class is called `json@Nope`.", no_class),
+            (
+                "json@Parsr",
+                "No class is called `json@Parsr`. Did you mean `json@Parser`?",
+                no_class,
+            ),
+            // `Ctr` is not suggested: it is another package's.
+            ("json@Ctrr", "No class is called `json@Ctrr`.", no_class),
+            (
+                "json@Ctr",
+                "No class is called `json@Ctr`.",
+                "The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it",
+            ),
+            (
+                "json@Level",
+                "No class is called `json@Level`.",
+                "Level is a type alias of package 'json'. A type alias can only be written as a type",
+            ),
+        ] {
+            assert_eq!(
+                expression_errors(name, Unknown::Error),
+                [(message.to_string(), hint.to_string())],
+                "{name}"
+            );
+        }
+        assert_eq!(expression_errors("json@Nope", Unknown::NotReported), []);
+    }
+
+    /// A type parameter hides a class of its name, with or without the package.
+    #[test]
+    fn a_type_parameter_hides_the_class_of_its_name() {
+        let errors = |src: &str| {
+            let mut diags = Vec::new();
+            with_names(Unknown::NotReported, |names| {
+                check_type_name_packages(&parse_bt(src), names, &mut diags);
+            });
+            diags
+                .iter()
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        for src in [
+            "Object subclass: Box(Parser)\n  put: x :: json@Parser => x",
+            "Object subclass: Box(Parser)\n  put: x => x match: [y :: json@Parser -> y; _ -> 1]",
+            "Protocol define: Box(Parser)\n  put: x :: json@Parser -> Integer",
+            "type Pair(Parser) = List(json@Parser)",
+        ] {
+            assert_eq!(
+                errors(src),
+                ["`Parser` is a type parameter here, so `json@Parser` can't name a class"],
+                "{src}"
+            );
+        }
+        // Only where the parameter is.
+        let other = "Object subclass: Box(Parser)\n  a => 1\n\nObject subclass: Foo\n  \
+                     put: x :: json@Parser => x";
+        assert_eq!(errors(other), [""; 0]);
+    }
+
+    /// The whole analysis says it once: no "unknown class" or "unknown
+    /// superclass" warning beside the error.
+    #[test]
+    fn an_unknown_class_of_a_package_is_reported_once() {
+        use crate::semantic_analysis::KnowledgeScope;
+        let findings = |src: &str, knowledge_scope| {
+            let known = crate::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]);
+            let context = crate::semantic_analysis::PackageContext::new().with_classes(
+                ClassHierarchy::extract_class_infos(&parse_bt("Object subclass: Other\n")),
+            );
+            let options = crate::CompilerOptions {
+                knowledge_scope,
+                ..Default::default()
+            };
+            crate::semantic_analysis::analyse_full(
+                &parse_bt(src),
+                crate::semantic_analysis::AnalysisContext::default()
+                    .with_options(&options)
+                    .with_known_packages(known)
+                    .with_current_package("app")
+                    .with_package(&context),
+            )
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.message.to_string()))
+            .collect::<Vec<_>>()
+        };
+        for src in [
+            "Object subclass: Foo\n  bar => json@Nope new",
+            "json@Nope subclass: Foo\n  bar => 1",
+            "Object subclass: Foo\n  bar: x :: json@Nope => x",
+        ] {
+            assert_eq!(
+                findings(src, KnowledgeScope::ProjectComplete),
+                [(
+                    Severity::Error,
+                    "No class is called `json@Nope`.".to_string()
+                )],
+                "{src}"
+            );
+            // In a workspace the class may be loaded later.
+            let [(severity, message)] = &findings(src, KnowledgeScope::ModuleOnly)[..] else {
+                panic!("one finding for {src}");
+            };
+            assert_eq!(*severity, Severity::Warning, "{src}");
+            assert!(message.contains("Nope`"), "{src}: {message}");
+            assert_eq!(findings(src, KnowledgeScope::Incomplete), [], "{src}");
         }
     }
 
@@ -692,15 +922,23 @@ mod tests {
     /// file outside a package, may be right.
     #[test]
     fn a_type_name_that_may_be_right_is_not_reported() {
-        assert_eq!(type_errors("json@Loose", true), []);
-        assert_eq!(type_errors("json@Unheard", false), []);
+        assert_eq!(type_errors("json@Loose", Unknown::Error), []);
+        assert_eq!(type_errors("json@Unheard", Unknown::NotReported), []);
     }
 
     #[test]
     fn a_superclass_is_checked_without_a_package_set() {
         let errors = |src: &str| {
             let mut diags = Vec::new();
-            check_superclass_packages(&parse_bt(src), &ClassHierarchy::with_builtins(), &mut diags);
+            let names = PackageNames {
+                known_packages: None,
+                current_package: None,
+                hierarchy: &ClassHierarchy::with_builtins(),
+                protocols: &ProtocolRegistry::new(),
+                aliases: &AliasRegistry::new(),
+                unknown: Unknown::NotReported,
+            };
+            check_package_qualifiers(&parse_bt(src), &names, &mut diags);
             diags
                 .iter()
                 .map(|d| d.message.to_string())
@@ -978,7 +1216,7 @@ mod tests {
     #[test]
     fn the_hint_names_the_package_the_class_is_from() {
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &parse_bt("json@Integer"),
             &crate::semantic_analysis::known_qualifier_packages(None, ["json"]),
             &ClassHierarchy::with_builtins(),
@@ -999,7 +1237,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1022,7 +1260,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1046,7 +1284,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1074,7 +1312,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1095,7 +1333,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1123,7 +1361,7 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1163,7 +1401,7 @@ mod tests {
         let module = parse_bt(source);
         let known: HashSet<String> = known.iter().map(|k| (*k).to_string()).collect();
         let mut diags = Vec::new();
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),
@@ -1264,7 +1502,7 @@ mod tests {
             missing_protocol_diagnostic(use_of("nosuchpkg")),
             missing_protocol_diagnostic(use_of("json")),
         ];
-        check_package_qualifiers(
+        check(
             &module,
             &known,
             &ClassHierarchy::with_builtins(),

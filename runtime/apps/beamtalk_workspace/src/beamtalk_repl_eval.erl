@@ -367,7 +367,7 @@ maybe_help_for_alias(Expression, State) ->
     case
         re:run(
             Expression,
-            "^(?:(Transcript show: \\()?Beamtalk help: ([A-Za-z][A-Za-z0-9_]*)(?(1)\\)\\. nil))$",
+            "^(?:(Transcript show: \\()?Beamtalk help: ((?:[a-z][a-z0-9_]*@)?[A-Za-z][A-Za-z0-9_]*)(?(1)\\)\\. nil))$",
             [{capture, all_but_first, binary}]
         )
     of
@@ -375,20 +375,41 @@ maybe_help_for_alias(Expression, State) ->
             case alias_help(Name, beamtalk_repl_state:get_alias_table(State)) of
                 {ok, Text} when Wrapper =:= <<>> -> {ok, Text};
                 {ok, Text} -> {transcript, Text};
-                error -> not_found
+                %% The compiler has the error for an alias of another package.
+                _ -> not_found
             end;
         _ ->
             not_found
     end.
 
--doc "The help text of the type alias `Name`, for a session with `AliasTable`.".
+-doc """
+The help text of the type alias that `Text` names, for a session with `AliasTable`. `Text` is
+its name, or that with its package (`stdlib@SupervisionStrategy`), as for a class
+(`beamtalk_class_lookup:find/1`).
+""".
 -spec alias_help(binary(), #{binary() => beamtalk_repl_state:alias_entry()}) ->
-    {ok, binary()} | error.
-alias_help(Name, AliasTable) ->
+    {ok, binary()} | {other_package, Name :: binary(), Package :: binary()} | error.
+alias_help(Text, AliasTable) ->
+    {Package, Name} =
+        case binary:split(Text, <<"@">>) of
+            [Bare] -> {any, Bare};
+            [Before, After] -> {Before, After}
+        end,
     case lookup_alias(Name, AliasTable) of
-        {ok, Entry} -> {ok, format_alias_help(Name, Entry)};
-        error -> error
+        {ok, Entry} ->
+            case Package =:= any orelse Package =:= alias_package(Entry) of
+                true -> {ok, format_alias_help(Name, Entry)};
+                false -> {other_package, Name, Package}
+            end;
+        error ->
+            error
     end.
+
+%% An alias typed at the prompt is the root package's, as a class typed there is. The project's
+%% files are the root package's too.
+-spec alias_package(beamtalk_repl_state:alias_entry()) -> binary() | undefined.
+alias_package(#{declared_in := <<"stdlib">>}) -> <<"stdlib">>;
+alias_package(_Entry) -> beamtalk_package:root_package_name().
 
 -doc """
 The alias `Name` for `:help`: the session's own table first (REPL-declared and

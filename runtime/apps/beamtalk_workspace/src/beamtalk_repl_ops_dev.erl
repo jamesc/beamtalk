@@ -524,7 +524,8 @@ handle_list_classes(Params) ->
                         <<"Unknown filter: '">>,
                         BadFilter,
                         <<"'. Use 'stdlib', 'user', or a class name like 'Value' or 'Actor'.">>
-                    ])
+                    ]),
+                    other_package_hint(BadFilter)
                 )};
         Filter ->
             try beamtalk_runtime_api:all_class_names() of
@@ -1496,6 +1497,16 @@ validate_list_classes_filter(FilterBin) when is_binary(FilterBin) ->
     end;
 validate_list_classes_filter(Other) ->
     {error, beamtalk_error:term_text(Other)}.
+
+%% Why a filter such as `json@Integer` names no class, when only its package is wrong.
+-spec other_package_hint(binary()) -> binary() | undefined.
+other_package_hint(Filter) ->
+    case beamtalk_runtime_api:find_class(Filter) of
+        {other_package, Class, Package} ->
+            beamtalk_class_lookup:not_from_package_hint(Class, Package);
+        _ ->
+            undefined
+    end.
 
 -doc """
 Filter predicate for list-classes op.

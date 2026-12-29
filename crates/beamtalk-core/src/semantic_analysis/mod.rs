@@ -777,6 +777,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
                 is_test_source,
                 provision_packages: &provision_packages,
                 loaded_superclasses,
+                knowledge_scope,
             },
             report_unknown_names,
         );
@@ -1753,6 +1754,7 @@ struct ValidatorContext<'a> {
     provision_packages: &'a HashMap<EcoString, EcoString>,
     /// See [`crate::CompilerOptions::loaded_superclasses`].
     loaded_superclasses: Option<&'a HashMap<String, String>>,
+    knowledge_scope: KnowledgeScope,
 }
 
 /// Runs every `validators::check_*` pass over `module` in phase order
@@ -2150,6 +2152,15 @@ fn run_structural_validators(
     cx: &ValidatorContext<'_>,
     report_unknown_names: bool,
 ) {
+    // What to say of a `package@Name` that nothing declares. Only a view of the
+    // whole project knows all classes of the package; in a workspace the class
+    // may be loaded later.
+    let unknown_qualified = match (report_unknown_names, cx.knowledge_scope) {
+        (false, _) => validators::Unknown::NotReported,
+        (true, KnowledgeScope::ProjectComplete) => validators::Unknown::Error,
+        (true, _) => validators::Unknown::Warning,
+    };
+
     // Phase 5b: Structural validation
     // Only check unresolved classes when unknown means undeclared. Otherwise
     // any class reference might be a cross-file dependency that we simply
@@ -2170,6 +2181,7 @@ fn run_structural_validators(
             module,
             &result.class_hierarchy,
             cx.loaded_superclasses,
+            unknown_qualified == validators::Unknown::Error,
             &mut result.diagnostics,
         );
     }
@@ -2220,33 +2232,17 @@ fn run_structural_validators(
     result.diagnostics.extend(module_diags);
 
     // Phase 7: Package qualifier validation (ADR 0070 Phase 2)
-    if let Some(packages) = cx.known_packages {
-        validators::check_package_qualifiers(
-            cx.written_module,
-            packages,
-            &result.class_hierarchy,
-            &mut result.diagnostics,
-        );
-    } else {
-        validators::check_superclass_packages(
-            cx.written_module,
-            &result.class_hierarchy,
-            &mut result.diagnostics,
-        );
-    }
+    let names = validators::PackageNames {
+        known_packages: cx.known_packages,
+        current_package: cx.current_package,
+        hierarchy: &result.class_hierarchy,
+        protocols: &result.protocol_registry,
+        aliases: &result.alias_registry,
+        unknown: unknown_qualified,
+    };
+    validators::check_package_qualifiers(cx.written_module, &names, &mut result.diagnostics);
     // `package@Class` as a type (ADR 0070 §4)
-    validators::check_type_name_packages(
-        cx.written_module,
-        &validators::TypeNames {
-            known_packages: cx.known_packages,
-            current_package: cx.current_package,
-            hierarchy: &result.class_hierarchy,
-            protocols: &result.protocol_registry,
-            aliases: &result.alias_registry,
-            unknown_means_undeclared: report_unknown_names,
-        },
-        &mut result.diagnostics,
-    );
+    validators::check_type_name_packages(cx.written_module, &names, &mut result.diagnostics);
 }
 
 /// Phase 8: visibility enforcement (ADR 0071).

@@ -616,6 +616,9 @@ checked_params(Op, Handler, Params) ->
 %% Every op that takes a class takes `json@Parser` too (BT-7398). The package is checked here,
 %% once, and the handler gets the name of the class.
 -spec unqualify_class(binary(), module(), map()) -> {ok, map()} | {error, #beamtalk_error{}}.
+unqualify_class(<<"help">>, _Handler, Params) ->
+    %% `help` also answers for a type alias, which is no class, and reads the package itself.
+    {ok, Params};
 unqualify_class(Op, Handler, Params) ->
     Key = class_param(Op),
     case Params of

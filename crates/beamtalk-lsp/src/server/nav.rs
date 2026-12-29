@@ -417,6 +417,16 @@ impl ClassQuery {
             .is_none_or(|wanted| package == Some(wanted))
             && name.to_ascii_lowercase().contains(&self.name_lower)
     }
+
+    /// The name to show for a class that matches: with its package when the user typed
+    /// one. An editor filters the rows once more by the text typed, and VS Code would
+    /// hide `Parser` for `json@Par` (BT-7434).
+    pub(in crate::server) fn label(&self, name: &str) -> String {
+        match &self.package {
+            Some(package) => format!("{package}@{name}"),
+            None => name.to_string(),
+        }
+    }
 }
 
 /// Convert a runtime [`NavSymbolClass`] to an LSP
@@ -439,10 +449,10 @@ pub(in crate::server) fn runtime_class_to_workspace_symbol(
     workspace_roots: &[PathBuf],
     workspace_root_uri: Option<&Url>,
 ) -> Option<SymbolInformation> {
-    let name = class.name.to_string();
-    if !query.matches(&name, class.package.as_deref()) {
+    if !query.matches(&class.name, class.package.as_deref()) {
         return None;
     }
+    let name = query.label(&class.name);
 
     let (uri, range, detail) = match class.source_file.as_deref() {
         Some(source_file) if !source_file.is_empty() => {

@@ -833,15 +833,16 @@ error: No class is called `json@Ctr`.
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
 
-In a type, the errors say the same of a class, a protocol or a type alias, and a name that the package doesn't have is an error as well:
+A name that the package doesn't have is an error too, in an expression, as a superclass and in a type:
 
 ```text
-error: Unknown package 'foo' in type 'foo@Bar'
-   = help: Add 'foo' to [dependencies] in beamtalk.toml
-
-error: No class is called `json@Parsr`.
-   = help: Package 'json' has no public class, protocol or type alias of this name
+error: No class is called `json@Parsr`. Did you mean `json@Parser`?
+   = help: Package 'json' has no public class or protocol of this name
 ```
+
+For the name without a package this is only a warning, since the class may come from somewhere the compiler doesn't see. With the package, there is nothing left to guess: the compiler knows all its classes. If your program makes a class when it runs, with `ClassBuilder` for example, write its name without a package and put `@expect unresolved_class` before it. In a running workspace, where the class may be loaded later, the name with a package gives a warning as well.
+
+In a type, the errors say the same of a class, a protocol or a type alias. A type parameter hides a class of the same name: in `Object subclass: Box(T)`, `json@T` is an error that asks you to rename the parameter.
 
 Writing the package gives no access to an `internal` class: `json@Tokenizer` as a type is the same error as `Tokenizer` when `Tokenizer` is internal to `json`.
 
@@ -864,6 +865,8 @@ Where a class is needed, the wrong package is an error that says so:
 No class is called `json@Integer`.
 Hint: The loaded class Integer is not from package 'json'
 ```
+
+`beamtalk run`, an escript and the filter of `list-classes` say so too. A type alias has no class, but `:help stdlib@SupervisionStrategy` and the MCP tool `docs` find it with its package as they do without.
 
 The search boxes (`workspace/symbol` in an editor, the IDE's "Go to anything") look for a part of a name; after `json@` they look in that package only.
 

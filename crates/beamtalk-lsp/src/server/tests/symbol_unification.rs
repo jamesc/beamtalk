@@ -322,6 +322,10 @@ fn a_class_query_with_a_package_matches_in_that_package_only() {
     assert!(!query.matches("Parser", None));
     assert!(!query.matches("Writer", Some("json")));
     assert!(ClassQuery::parse("par").matches("Parser", None));
+
+    // The row's name has the text typed, by which the editor filters it again.
+    assert_eq!(query.label("Parser"), "json@Parser");
+    assert_eq!(ClassQuery::parse("par").label("Parser"), "Parser");
 }
 
 #[test]

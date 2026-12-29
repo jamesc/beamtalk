@@ -636,8 +636,7 @@ fn build_script_eval_cmd(
              {{ok, EntryClass}} -> \
                  {dispatch_call}; \
              _ -> \
-                 beamtalk_script_harness:write_error(\"Error: ~ts~n\", [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]), \
-                 halt(1) \
+                 beamtalk_script_harness:no_entry_class(<<\"{class_name}\">>) \
          end.",
         log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
