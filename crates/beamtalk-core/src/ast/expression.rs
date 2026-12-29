@@ -746,12 +746,32 @@ pub enum StringSegment {
 }
 
 /// An identifier (variable or class name).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Identifier {
     /// The name of the identifier.
     pub name: EcoString,
-    /// Source location.
+    /// Source location of the name itself, without a package qualifier.
     pub span: Span,
+    /// The package written before a class name in a type annotation or a type
+    /// pattern: `json` in `x :: json@Parser` (ADR 0070 §4). `None` everywhere
+    /// else: an expression keeps its qualifier in
+    /// [`Expression::ClassReference`]'s `package`.
+    ///
+    /// The type is still the class `name`, since a running system has one class
+    /// per name, so a pass that asks only which class it is can ignore this.
+    pub package: Option<Box<Identifier>>,
+}
+
+/// Prints `package` only when there is one, as few names have it.
+impl std::fmt::Debug for Identifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("Identifier");
+        out.field("name", &self.name).field("span", &self.span);
+        if let Some(package) = &self.package {
+            out.field("package", package);
+        }
+        out.finish()
+    }
 }
 
 impl Identifier {
@@ -771,7 +791,32 @@ impl Identifier {
         Self {
             name: name.into(),
             span,
+            package: None,
         }
+    }
+
+    /// The source location including a package qualifier: `json@Parser`.
+    #[must_use]
+    pub const fn qualified_span(&self) -> Span {
+        match &self.package {
+            Some(package) => package.span.merge(self.span),
+            None => self.span,
+        }
+    }
+
+    /// The name as written: `json@Parser` with a package qualifier.
+    #[must_use]
+    pub fn qualified_name(&self) -> EcoString {
+        match &self.package {
+            Some(package) => eco_format!("{}@{}", package.name, self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The qualifier's name, if there is one.
+    #[must_use]
+    pub fn package_name(&self) -> Option<&str> {
+        self.package.as_ref().map(|package| package.name.as_str())
     }
 }
 
@@ -1403,7 +1448,7 @@ impl TypeAnnotation {
     #[must_use]
     pub const fn span(&self) -> Span {
         match self {
-            Self::Simple(id) => id.span,
+            Self::Simple(id) => id.qualified_span(),
             Self::Union { span, .. }
             | Self::Singleton { span, .. }
             | Self::Generic { span, .. }

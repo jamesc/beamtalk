@@ -40,10 +40,7 @@
 //!     native_declarations: Vec::new(),
 //!     expressions: vec![
 //!         ExpressionStatement::bare(Expression::Assignment {
-//!             target: Box::new(Expression::Identifier(Identifier {
-//!                 name: "x".into(),
-//!                 span: Span::new(0, 1),
-//!             })),
+//!             target: Box::new(Expression::Identifier(Identifier::new("x", Span::new(0, 1)))),
 //!             value: Box::new(Expression::MessageSend {
 //!                 receiver: Box::new(Expression::Literal(
 //!                     Literal::Integer(3),

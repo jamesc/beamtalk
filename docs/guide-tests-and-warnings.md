@@ -42,7 +42,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 | `unused` | Unused variable warnings |
 | `type_annotation` | Missing or redundant type annotation warnings in typed classes |
 | `inheritance` | Nothing today: the sealed-class/sealed-method constraint violations are errors, which no category suppresses (see below). Kept so existing directives parse; such a directive reports `@expect cannot suppress an error`. `actor_new` is the same: `Actor new` is always an error |
-| `visibility` | A name or message that reaches an `internal` class or method from outside its package (see [Visibility and Access Control](guide-names-and-visibility.md#visibility)) |
+| `visibility` | A name or message that reaches an `internal` class or method from outside its package (see [Visibility](guide-names-and-visibility.md#visibility)) |
 | `unresolved_class` | A class name the compiler cannot find in the compilation unit, in an expression or a type annotation (`unknown type`); suppress it when the class exists at runtime |
 | `unresolved_ffi` | An `Erlang module` reference whose module the compiler does not know (suppress it when the module exists at runtime) |
 | `arity_mismatch` | An Erlang FFI call whose argument count differs from the function's arity |

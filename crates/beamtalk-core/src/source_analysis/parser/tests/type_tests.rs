@@ -2474,3 +2474,61 @@ fn parse_shape_unclosed_is_error() {
         "{diags:?}"
     );
 }
+
+// ==========================================================================
+// Package-qualified type names (ADR 0070 §4, BT-7398)
+// ==========================================================================
+
+#[test]
+fn parse_qualified_name_in_every_type_form() {
+    for (ty, names) in [
+        ("liq@Scope", &["liq@Scope"][..]),
+        ("liq@Scope | Nil", &["liq@Scope", "Nil"]),
+        ("Nil | liq@Scope", &["Nil", "liq@Scope"]),
+        ("List(liq@Scope)", &["List", "liq@Scope"]),
+        ("liq@Box(liq@Scope)", &["liq@Box", "liq@Scope"]),
+        ("liq@Scope class", &["liq@Scope"]),
+        ("(liq@Scope | Nil)", &["liq@Scope", "Nil"]),
+        ("#{#s => liq@Scope}", &["liq@Scope"]),
+    ] {
+        let source = format!("Object subclass: A\n  m: x :: {ty} -> {ty} => x\n");
+        let mut found = Vec::new();
+        crate::ast_walker::for_each_class_name_in_types(&parse_ok(&source), |name| {
+            let span = name.qualified_span();
+            let text = &source[span.start() as usize..span.end() as usize];
+            assert_eq!(text, name.qualified_name(), "{ty}");
+            found.push(text.to_string());
+        });
+        // Of the parameter, then of the return type.
+        assert_eq!(found, [names, names].concat(), "{ty}");
+    }
+}
+
+#[test]
+fn a_qualified_type_is_the_class_of_that_name() {
+    let source = "Object subclass: A\n  field: s :: liq@Scope\n";
+    let module = parse_ok(source);
+    let ann = module.classes[0].state[0].type_annotation.as_ref().unwrap();
+    assert_eq!(ann.type_name(), "Scope");
+    let span = ann.span();
+    assert_eq!(
+        &source[span.start() as usize..span.end() as usize],
+        "liq@Scope"
+    );
+}
+
+#[test]
+fn a_package_without_a_class_name_is_an_error_at_the_package() {
+    for source in [
+        "Object subclass: A\n  m: x :: liq@ -> Integer => 1\n\n  n => 2\n",
+        "Object subclass: A\n  m: x :: liq@scope -> Integer => 1\n\n  n => 2\n",
+    ] {
+        let diags = parse_err(source);
+        assert!(
+            diags[0]
+                .message
+                .contains("expected class name after '@' in qualified reference"),
+            "{source}: {diags:?}"
+        );
+    }
+}

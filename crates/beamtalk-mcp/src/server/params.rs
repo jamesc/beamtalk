@@ -54,7 +54,7 @@ pub struct LoadFileParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct InspectParams {
     /// Actor PID to inspect (e.g. "<0.123.0>").
-    #[schemars(description = "PID from list_actors, e.g. \"<0.123.0>\"")]
+    #[schemars(description = "PID, class name, or several of them with commas")]
     pub actor: String,
 }
 
@@ -177,7 +177,7 @@ pub struct LintParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchExamplesParams {
     /// Search query — keywords or natural language describing what you're looking for.
-    #[schemars(description = "Keywords, e.g. \"actor state\"")]
+    #[schemars(description = "Keywords, e.g. \"actor state\", or the id of one example")]
     pub query: String,
     /// Maximum number of results (default 5, max 20).
     #[schemars(description = "Default 5, at most 20")]

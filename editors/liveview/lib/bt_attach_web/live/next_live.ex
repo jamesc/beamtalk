@@ -49,6 +49,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.Next.Tests
   alias BtAttachWeb.Live.Next.Texts
   alias BtAttachWeb.Live.Next.Workspace, as: Work
@@ -120,6 +121,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Find.init_assigns())
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
+      |> assign(TestFiles.init_assigns())
       |> assign(Agent.init_assigns())
       |> assign(Home.init_assigns())
       |> assign(ProjectApplication.init_assigns())
@@ -152,6 +154,7 @@ defmodule BtAttachWeb.NextLive do
       |> Tests.forget()
       |> Work.resume()
       |> Code.load_rows()
+      |> TestFiles.read()
       |> Changes.load()
       |> Changes.load_findings()
       |> ProjectApplication.load()
@@ -243,7 +246,7 @@ defmodule BtAttachWeb.NextLive do
      |> read()
      |> Home.keep()
      |> Code.leave_note()
-     |> Tests.keep()
+     |> Tests.leave()
      |> Changes.leave()}
   end
 
@@ -276,7 +279,8 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :text, do: socket, else: assign(socket, :text, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
-    socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
+    socket = socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
+    TestFiles.follow(socket, Code.tests_state(socket.assigns))
   end
 
   defp read(%{assigns: %{project: %{name: name}}} = socket, :home, _params),
@@ -330,7 +334,11 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Code.show_uses(selector) |> title(selector)
 
   defp read(socket, :tests, _params),
-    do: socket |> assign(page: nil, method: nil, uses: nil) |> title("Tests")
+    do:
+      socket
+      |> assign(page: nil, method: nil, uses: nil)
+      |> TestFiles.look_for_load()
+      |> title("Tests")
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
@@ -702,15 +710,14 @@ defmodule BtAttachWeb.NextLive do
   # Tests
 
   def handle_event("run_tests", _params, socket), do: Tests.start(socket, :all)
-  def handle_event("load_tests", _params, socket), do: Tests.start(socket, :load)
+  def handle_event("load_tests", _params, socket), do: Tests.load_files(socket)
   def handle_event("run_tests_asked", _params, socket), do: Tests.start_asked(socket)
   def handle_event("keep_tests", _params, socket), do: {:noreply, Tests.keep(socket)}
 
   def handle_event("run_test_class", %{"class" => class}, socket) when is_binary(class),
     do: Tests.start(socket, class)
 
-  def handle_event("tests_stop" = event, params, socket),
-    do: TestRunner.handle_event(event, params, socket)
+  def handle_event("tests_stop", params, socket), do: Tests.stop(socket, params)
 
   # A message with parts missing or of another kind: ignored, not a crash.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
@@ -892,7 +899,22 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(:test_op, result, socket) do
     {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
-    {:noreply, Tests.finish(socket, result)}
+    {:noreply, Tests.finish(socket)}
+  end
+
+  def handle_async(:test_files, result, socket) do
+    case TestFiles.took_files(socket, result) do
+      {true, %{assigns: %{view: :code}} = socket} -> {:noreply, socket |> Find.again() |> read()}
+      {true, socket} -> {:noreply, Find.again(socket)}
+      {false, socket} -> {:noreply, socket}
+    end
+  end
+
+  def handle_async(:test_load, result, socket) do
+    case TestFiles.took_load(socket, result) do
+      {:ended, load, socket} -> Tests.loaded(socket, load)
+      {:goes_on, socket} -> {:noreply, socket}
+    end
   end
 
   def handle_async(:test_discover, result, socket),
@@ -987,6 +1009,9 @@ defmodule BtAttachWeb.NextLive do
       socket
       |> assign(:code_stale, false)
       |> Code.load_rows()
+      |> TestFiles.read_files()
+      # The classes may come from a load that another page has started.
+      |> TestFiles.look_for_load()
       |> Changes.load()
       |> Agent.compare_again()
 
@@ -997,6 +1022,9 @@ defmodule BtAttachWeb.NextLive do
       :objects -> {:noreply, socket}
     end
   end
+
+  def handle_info({:ask, :test_files}, socket), do: {:noreply, TestFiles.read_files(socket)}
+  def handle_info({:ask, :test_load}, socket), do: {:noreply, TestFiles.read_load(socket)}
 
   def handle_info({:object_changed, pid, _slots}, socket),
     do: {:noreply, Objects.changed(socket, pid)}
@@ -1182,12 +1210,14 @@ defmodule BtAttachWeb.NextLive do
       </div>
       <div>
         <h3>
-          {if @method.senders.count == 0 and @method.senders.error == nil,
-            do: "Nothing sends it by name",
-            else: "Sent by"}
+          {if @method.senders.count == 0 and @method.senders.error == nil and
+                TestFiles.uncounted(@method.senders.tests) == nil,
+              do: "Nothing sends it by name",
+              else: "Sent by"}
         </h3>
         <.trouble :if={@method.senders.error}><.words text={@method.senders.error} /></.trouble>
         <.site_links sites={@method.senders.shown} />
+        <p :if={said = TestFiles.uncounted(@method.senders.tests)} class="mute small">{said}</p>
       </div>
       <.link patch={Paths.uses(@method.selector)} class="link all">
         Everything named <span class="mono">{@method.selector}</span>

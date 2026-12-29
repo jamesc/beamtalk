@@ -66,6 +66,7 @@ mod cli_repl_project_dir;
 mod cli_run;
 mod cli_slow_start;
 mod cli_ssh;
+mod cli_stop_a_start;
 mod cli_test;
 mod cli_test_color;
 mod cli_test_docs_package;

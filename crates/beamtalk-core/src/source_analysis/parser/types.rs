@@ -4,7 +4,7 @@
 //! Type-annotation parsing and the `skip_*` type lookahead (split from `declarations.rs`).
 
 use crate::ast::{ConstantValue, Identifier, ShapeField, TypeAnnotation};
-use crate::source_analysis::{Span, TokenKind};
+use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::bracket_table::BracketTable;
 use super::declarations::is_comma;
@@ -38,6 +38,12 @@ fn is_comma_opt(kind: Option<&TokenKind>) -> bool {
 /// annotations are subtypes of `Symbol` (ADR 0068).
 fn is_type_name_token(kind: Option<&TokenKind>) -> bool {
     matches!(kind, Some(TokenKind::Identifier(_) | TokenKind::Symbol(_)))
+}
+
+/// Whether `token` is a name on the line of the token before it: the class name
+/// after a package qualifier's `@`.
+fn is_name_on_same_line(token: &Token) -> bool {
+    matches!(token.kind(), TokenKind::Identifier(_)) && !token.has_leading_newline()
 }
 
 impl Parser {
@@ -407,6 +413,15 @@ impl Parser {
         if matches!(self.peek_at(o), Some(TokenKind::Symbol(_))) {
             return o + 1;
         }
+        // `package@Class` (ADR 0070 §4). A missing class name after the `@` is
+        // tolerated, so that `parse_type_class_name` can report it.
+        let o = if !matches!(self.peek_at(o + 1), Some(TokenKind::At)) {
+            o
+        } else if self.peek_token_at(o + 2).is_some_and(is_name_on_same_line) {
+            o + 2
+        } else {
+            o + 1
+        };
         if matches!(self.peek_at(o + 1), Some(TokenKind::Identifier(name)) if name == "class")
             && self
                 .peek_token_at(o + 1)
@@ -796,6 +811,11 @@ impl Parser {
             // The group's tree is the one the nested level measured, so its
             // recorded depth moves with the span (BT-5237).
             let span = start.merge(end);
+            // A package-qualified name keeps its own spans: a rename replaces
+            // the name's, and must not take the package with it.
+            if matches!(&inner, TypeAnnotation::Simple(id) if id.package.is_some()) {
+                return inner;
+            }
             self.type_depths.respan_last(inner.span(), span);
             return inner.with_span(span);
         }
@@ -829,8 +849,8 @@ impl Parser {
                 }
                 TypeAnnotation::SelfType { span }
             } else {
-                let ident = Identifier::new(name.clone(), span);
-                self.advance();
+                let ident = self.parse_type_class_name();
+                let ident_span = ident.qualified_span();
 
                 // Check for generic type parameters: `Name(Type, Type)`
                 if self.is_at_type_arguments() {
@@ -838,7 +858,7 @@ impl Parser {
                     TypeAnnotation::Generic {
                         base: ident,
                         parameters,
-                        span: span.merge(end_span),
+                        span: ident_span.merge(end_span),
                     }
                 } else if let TokenKind::Identifier(next) = self.current_kind() {
                     // Check for `<ClassName> class` metatype annotation.
@@ -851,7 +871,7 @@ impl Parser {
                         self.advance();
                         TypeAnnotation::ClassOf {
                             class_name: ident,
-                            span: span.merge(end_span),
+                            span: ident_span.merge(end_span),
                         }
                     } else {
                         TypeAnnotation::Simple(ident)
@@ -877,6 +897,33 @@ impl Parser {
             self.error("Expected type name");
             TypeAnnotation::Simple(Identifier::new("Error", span))
         }
+    }
+
+    /// Parses a class name in a type annotation or a type pattern, at the
+    /// current identifier: `Parser`, or `json@Parser` with a package qualifier
+    /// (ADR 0070 §4). Without a class name after the `@` it reports that and
+    /// answers what stood before it.
+    pub(super) fn parse_type_class_name(&mut self) -> Identifier {
+        let first = self.parse_identifier("Expected type name");
+        if !matches!(self.current_kind(), TokenKind::At) {
+            return first;
+        }
+        self.advance(); // consume `@`
+        let has_name = is_name_on_same_line(self.current_token());
+        let is_class_name = matches!(
+            self.current_kind(),
+            TokenKind::Identifier(name) if name.chars().next().is_some_and(char::is_uppercase)
+        );
+        if !(has_name && is_class_name) {
+            self.error("expected class name after '@' in qualified reference (e.g., json@Parser)");
+            if has_name {
+                self.advance();
+            }
+            return first;
+        }
+        let mut class = self.parse_identifier("Expected type name");
+        class.package = Some(Box::new(first));
+        class
     }
 
     /// Parses a map-shape type `#{ [?]#k => T, ..., ... }` (ADR 0147).

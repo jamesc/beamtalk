@@ -66,10 +66,7 @@ fn writeback_annotation(ty: &InferredType, span: Span) -> Option<TypeAnnotation>
             type_args,
             ..
         } => Some(TypeAnnotation::Generic {
-            base: Identifier {
-                name: class_name.clone(),
-                span,
-            },
+            base: Identifier::new(class_name.clone(), span),
             parameters: type_args
                 .iter()
                 .map(|arg| writeback_annotation(arg, span))

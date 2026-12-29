@@ -94,7 +94,7 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
     (
         "guide-collections.md",
         "guide-collections.html",
-        "Collections and JSON",
+        "Collections, Files and JSON",
     ),
     (
         "guide-pattern-matching.md",

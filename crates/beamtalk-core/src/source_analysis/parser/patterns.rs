@@ -293,7 +293,7 @@ impl Parser {
     /// could be consumed.
     fn consume_type_pattern_tail(&mut self) -> Option<Span> {
         if matches!(self.current_kind(), TokenKind::Identifier(_)) {
-            let mut span = self.advance().span();
+            let mut span = self.parse_type_class_name().qualified_span();
             if matches!(self.current_kind(), TokenKind::LeftParen) {
                 span = span.merge(self.skip_parenthesized_for_recovery());
             }
@@ -373,9 +373,8 @@ impl Parser {
     fn finish_variable_or_type_pattern(&mut self, binding: Identifier, span: Span) -> Pattern {
         if matches!(self.current_kind(), TokenKind::DoubleColon) {
             self.advance(); // consume '::'
-            if let TokenKind::Identifier(class_name) = self.current_kind() {
-                let class_name = class_name.clone();
-                let class_span = self.advance().span();
+            if matches!(self.current_kind(), TokenKind::Identifier(_)) {
+                let class = self.parse_type_class_name();
 
                 // Generic type arguments in a type pattern, e.g.
                 // `items :: List(Printable)`, are rejected with a
@@ -397,11 +396,10 @@ impl Parser {
                     ));
                     Pattern::Wildcard(full_span)
                 } else {
-                    let full_span = span.merge(class_span);
                     Pattern::Type {
                         binding,
-                        class: Identifier::new(class_name, class_span),
-                        span: full_span,
+                        span: span.merge(class.qualified_span()),
+                        class,
                     }
                 }
             } else {

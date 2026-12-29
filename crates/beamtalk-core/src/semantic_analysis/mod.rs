@@ -2234,6 +2234,19 @@ fn run_structural_validators(
             &mut result.diagnostics,
         );
     }
+    // `package@Class` as a type (ADR 0070 §4)
+    validators::check_type_name_packages(
+        cx.written_module,
+        &validators::TypeNames {
+            known_packages: cx.known_packages,
+            current_package: cx.current_package,
+            hierarchy: &result.class_hierarchy,
+            protocols: &result.protocol_registry,
+            aliases: &result.alias_registry,
+            unknown_means_undeclared: report_unknown_names,
+        },
+        &mut result.diagnostics,
+    );
 }
 
 /// Phase 8: visibility enforcement (ADR 0071).

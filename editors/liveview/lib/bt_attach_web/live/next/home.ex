@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Home do
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
 
   # The places that are gone back to. An object may not be there any more, and the other
@@ -203,7 +204,12 @@ defmodule BtAttachWeb.Live.Next.Home do
   defp plain(name), do: name |> String.replace(["_", "-"], "") |> String.downcase()
 
   defp project_classes(rows) do
-    for row <- rows, Code.origin(row) == "project", row["is_test"] != true, do: row["name"]
+    for row <- rows,
+        Code.origin(row) == "project",
+        row["is_test"] != true,
+        # One that is only in a test file helps the tests.
+        not TestFiles.unloaded?(row),
+        do: row["name"]
   end
 
   defp changes(%{changes: changes, uncommitted: uncommitted}) do

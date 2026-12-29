@@ -11,11 +11,14 @@
 //! dependency, the current package or the stdlib), and that a qualified class
 //! name is not that of another package's class (BT-7121).
 
+use super::structural_validators::is_resolver_known_type_name;
 use crate::ast::{Expression, Identifier, Module};
-use crate::ast_walker::walk_expression;
+use crate::ast_walker::{for_each_class_name_in_types, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::near_names::no_class_message;
-use crate::semantic_analysis::trait_expansion::missing_protocol_diagnostic;
+use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::trait_expansion::{known_package, missing_protocol_diagnostic};
 use crate::source_analysis::Diagnostic;
 use std::collections::HashSet;
 
@@ -82,10 +85,15 @@ fn other_package_error(
             no_class_message(&format!("{}@{}", pkg.name, name.name)),
             pkg.span.merge(name.span),
         )
-        .with_hint(format!(
-            "The class {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
-            name.name, pkg.name
-        )),
+        .with_hint(other_package_hint(pkg, name, owner, "class")),
+    )
+}
+
+/// The hint for `pkg@name` when `name` is the `what` of the package `owner`.
+fn other_package_hint(pkg: &Identifier, name: &Identifier, owner: &str, what: &str) -> String {
+    format!(
+        "The {what} {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
+        name.name, pkg.name
     )
 }
 
@@ -214,6 +222,113 @@ pub fn check_package_qualifiers(
             check_expression_packages(&stmt.expression, qualifiers, diagnostics);
         }
     }
+}
+
+/// What the packages of the type names in a file are checked against.
+pub struct TypeNames<'a> {
+    /// See [`check_package_qualifiers`]. `None` when there is no package: at the
+    /// prompt, or for a file outside one.
+    pub known_packages: Option<&'a HashSet<String>>,
+    /// The package the file belongs to.
+    pub current_package: Option<&'a str>,
+    /// The known classes.
+    pub hierarchy: &'a ClassHierarchy,
+    /// The known protocols.
+    pub protocols: &'a ProtocolRegistry,
+    /// The known type aliases.
+    pub aliases: &'a AliasRegistry,
+    /// Whether an unknown name is undeclared, not merely not seen yet.
+    pub unknown_means_undeclared: bool,
+}
+
+/// Who declares a type name.
+enum Declared<'a> {
+    /// The package, and what the name is: "class", "protocol" or "type alias".
+    By(&'a str, &'static str),
+    /// Something declares it, in a package that isn't known.
+    Somewhere,
+    Nowhere,
+}
+
+impl<'a> TypeNames<'a> {
+    fn declared(&self, name: &str, module: &Module) -> Declared<'a> {
+        let by = |package: Option<&'a str>, what| {
+            known_package(package)
+                .map_or(Declared::Somewhere, |package| Declared::By(package, what))
+        };
+        if self.hierarchy.is_shadowed_class(name) {
+            return Declared::Somewhere;
+        }
+        let class = self.hierarchy.get_class(name);
+        if let Some(package) = class.and_then(|class| class.package.as_deref()) {
+            return by(Some(package), "class");
+        }
+        // Before a class without a package, since a protocol is one too. A
+        // protocol of the current package carries none.
+        if let Some(protocol) = self.protocols.get(name) {
+            let package = protocol.package.as_deref().or(self.current_package);
+            return by(package, "protocol");
+        }
+        if class.is_some() {
+            return Declared::Somewhere;
+        }
+        if let Some(alias) = self.aliases.get(name) {
+            let here = module.type_aliases.iter().any(|a| a.name.name == name);
+            let current = self.current_package.filter(|_| here);
+            return by(alias.package.as_deref().or(current), "type alias");
+        }
+        if self.hierarchy.is_declared(name)
+            || !(self.unknown_means_undeclared || is_resolver_known_type_name(name))
+        {
+            return Declared::Somewhere;
+        }
+        Declared::Nowhere
+    }
+
+    /// The error for `pkg@name` as a type, if it has one.
+    fn error(&self, pkg: &Identifier, name: &Identifier, module: &Module) -> Option<Diagnostic> {
+        let qualified = format!("{}@{}", pkg.name, name.name);
+        if self
+            .known_packages
+            .is_some_and(|known| !known.contains(pkg.name.as_str()))
+        {
+            return Some(unknown_package_diagnostic(
+                pkg,
+                format!("Unknown package '{}' in type '{qualified}'", pkg.name),
+            ));
+        }
+        let hint = match self.declared(&name.name, module) {
+            Declared::By(owner, _) if owner == pkg.name => return None,
+            Declared::Somewhere => return None,
+            Declared::By(owner, what) => other_package_hint(pkg, name, owner, what),
+            Declared::Nowhere => format!(
+                "Package '{}' has no public class, protocol or type alias of this name",
+                pkg.name
+            ),
+        };
+        let span = pkg.span.merge(name.span);
+        Some(Diagnostic::error(no_class_message(&qualified), span).with_hint(hint))
+    }
+}
+
+/// Checks every `package@Name` written as a type, in an annotation or a type
+/// pattern (ADR 0070 §4): the package must be known, and must be the one that
+/// declares the class, protocol or alias `Name`. The type itself is the one
+/// called `Name`, so without this a wrong package would be ignored.
+///
+/// `module` must be the module as written, as for [`check_package_qualifiers`].
+/// A name without a qualifier is `check_unresolved_type_annotations`'s and
+/// `check_type_pattern_classes`'s.
+pub fn check_type_name_packages(
+    module: &Module,
+    names: &TypeNames<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for_each_class_name_in_types(module, |name| {
+        if let Some(pkg) = &name.package {
+            diagnostics.extend(names.error(pkg, name, module));
+        }
+    });
 }
 
 /// Checks `expr` and everything under it for package-qualified class
@@ -460,6 +575,125 @@ mod tests {
         ] {
             assert_eq!(class_name_errors(src), [""; 0], "for {src:?}");
         }
+    }
+
+    /// `(message, hint)` of the errors for `ty` as a parameter type, a type
+    /// pattern and an alias's body, which must agree. `Ctr` is `app`'s, and
+    /// `Parser`, the protocol `Readable` and the alias `Level` are `json`'s.
+    fn type_errors(ty: &str, unknown_means_undeclared: bool) -> Vec<(String, String)> {
+        use crate::semantic_analysis::alias_registry::AliasInfo;
+        let mut hierarchy = ClassHierarchy::with_builtins();
+        let class = |name: &str, package: Option<&str>| ClassInfo {
+            package: package.map(Into::into),
+            ..ClassInfo::test(name, Some("Object"))
+        };
+        hierarchy.add_from_beam_meta(vec![
+            class("Ctr", Some("app")),
+            class("Parser", Some("json")),
+            class("Loose", None),
+        ]);
+        let mut aliases = AliasRegistry::new();
+        aliases.add_pre_loaded(
+            vec![AliasInfo {
+                package: Some("json".into()),
+                ..AliasInfo::from_definition(&parse_bt("type Level = #low | #high").type_aliases[0])
+            }],
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            Some("app"),
+        );
+        let known = crate::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]);
+        let names = TypeNames {
+            known_packages: Some(&known),
+            current_package: Some("app"),
+            hierarchy: &hierarchy,
+            protocols: &ProtocolRegistry::new(),
+            aliases: &aliases,
+            unknown_means_undeclared,
+        };
+        let errors = |src: String| -> Vec<(String, String)> {
+            let mut diags = Vec::new();
+            check_type_name_packages(&parse_bt(&src), &names, &mut diags);
+            assert!(diags.iter().all(|d| d.severity == Severity::Error));
+            diags
+                .iter()
+                .map(|d| {
+                    assert_eq!(
+                        &src[d.span.start() as usize..d.span.end() as usize],
+                        if d.message.starts_with("Unknown package") {
+                            ty.split('@').next().unwrap()
+                        } else {
+                            ty
+                        }
+                    );
+                    (
+                        d.message.to_string(),
+                        d.hint.as_ref().expect("a hint").to_string(),
+                    )
+                })
+                .collect()
+        };
+        let parameter = errors(format!("Object subclass: Foo\n  bar: x :: {ty} => 1"));
+        for src in [
+            format!("Object subclass: Foo\n  bar: x => x match: [y :: {ty} -> y; _ -> 1]"),
+            format!("Object subclass: Foo\n  field: x :: List({ty}) = nil"),
+            format!("Object subclass: Foo\n  bar -> {ty} | Nil => nil"),
+            format!("type Maybe = {ty} | Nil"),
+            format!("Protocol define: P\n  bar: x :: {ty} -> Integer"),
+        ] {
+            assert_eq!(errors(src.clone()), parameter, "{src}");
+        }
+        parameter
+    }
+
+    /// BT-7398: `pkg@Name` as a type names a package that is known, and the
+    /// package that declares `Name`.
+    #[test]
+    fn a_type_name_is_checked_against_its_package() {
+        for ty in ["json@Parser", "app@Ctr", "stdlib@Integer", "json@Level"] {
+            assert_eq!(type_errors(ty, true), [], "{ty}");
+        }
+        for (ty, message, hint) in [
+            (
+                "xml@Parser",
+                "Unknown package 'xml' in type 'xml@Parser'",
+                "Add 'xml' to [dependencies] in beamtalk.toml",
+            ),
+            (
+                "json@Ctr",
+                "No class is called `json@Ctr`.",
+                "The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it",
+            ),
+            (
+                "app@Level",
+                "No class is called `app@Level`.",
+                "The type alias Level is from package 'json', not 'app'. Write Level or json@Level for it",
+            ),
+            (
+                "json@Nope",
+                "No class is called `json@Nope`.",
+                "Package 'json' has no public class, protocol or type alias of this name",
+            ),
+            (
+                "json@Dynamic",
+                "No class is called `json@Dynamic`.",
+                "Package 'json' has no public class, protocol or type alias of this name",
+            ),
+        ] {
+            assert_eq!(
+                type_errors(ty, true),
+                [(message.to_string(), hint.to_string())],
+                "{ty}"
+            );
+        }
+    }
+
+    /// A class whose package isn't known, or one the compiler hasn't seen in a
+    /// file outside a package, may be right.
+    #[test]
+    fn a_type_name_that_may_be_right_is_not_reported() {
+        assert_eq!(type_errors("json@Loose", true), []);
+        assert_eq!(type_errors("json@Unheard", false), []);
     }
 
     #[test]
