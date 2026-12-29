@@ -212,6 +212,8 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
         ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
         %% One wait for processes in old code, whatever this load loads (BT-6801).
         LoadWait = beamtalk_repl_loader_support:new_load_wait(),
+        %% One check of the other classes for all that this sync loads (BT-7374).
+        ok = beamtalk_workspace_shape_recheck_worker:hold(),
         try
             maybe
                 ok = beamtalk_workspace_meta:sync_started(AbsPath),
@@ -231,6 +233,8 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
                 add_warnings([<<"Dependency versions: ", N/binary>> || N <- Notes], Result)
             end
         after
+            %% Does nothing when the load has released it.
+            ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together([])),
             beamtalk_repl_loader_support:end_load_wait(LoadWait)
         end
     else
@@ -466,6 +470,7 @@ do_sync_project_clean(
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
+    ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together(AllClasses)),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
     LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
     BtErrors =
@@ -555,6 +560,16 @@ do_sync_project_clean(
         deleted_count => DeletedCount,
         total_files => TotalFiles
     }}.
+
+-spec compiled_together([map()]) -> beamtalk_workspace_shape_recheck_worker:compiled().
+compiled_together(Classes) ->
+    #{
+        classes => beamtalk_repl_loader_support:class_keys(Classes),
+        superclasses => lists:usort([
+            beamtalk_repl_loader_support:normalize_class_source_key(Superclass)
+         || #{superclass := Superclass} <- Classes, Superclass =/= undefined
+        ])
+    }.
 
 -doc """
 Format a dependency activation error as a structured error map.

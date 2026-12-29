@@ -189,7 +189,7 @@ covering all three "never actually re-verified" cases.
     trigger_shape/2,
     trigger_pending/5,
     trigger_image/0,
-    trigger_leaf_change/1,
+    trigger_leaf_change/2,
     trigger_alias_change/1
 ]).
 
@@ -508,12 +508,15 @@ class's source is compiled exactly once; a diagnostic naming any superclass
 in the batch is attributed to that specific superclass
 (`recheck_owner/4`), so the `result()`'s `findings` list can
 mix `changed_class` values when the batch has more than one entry. This
-matters because `trigger_leaf_change/1` is already "at least as expensive as
+matters because `trigger_leaf_change/2` is already "at least as expensive as
 `trigger_image/0`" per this module's own doc — paying for N independent
 whole-image sweeps when N superclasses lose leaf status in the same reload
 would multiply that cost for no benefit, since every sweep would recompile
 the exact same candidate set against the exact same (already fully updated)
 hierarchy.
+
+`Except` are classes that were compiled with the new subclasses already, those of the
+sync that brought these (BT-7374). They are not checked again.
 
 ## Why this exists
 
@@ -587,10 +590,10 @@ follow-up alongside another already-recorded xref extension.
 Never raises: any internal failure degrades to an empty `result()`, exactly
 like every other trigger in this module.
 """.
--spec trigger_leaf_change([binary()]) -> result().
-trigger_leaf_change(SuperclassBins) ->
+-spec trigger_leaf_change([binary()], [binary()]) -> result().
+trigger_leaf_change(SuperclassBins, Except) ->
     run_trigger(
-        fun() -> do_trigger_leaf_change(SuperclassBins) end,
+        fun() -> do_trigger_leaf_change(SuperclassBins, Except) end,
         "Leaf-change re-check orchestration failed (reload unaffected)",
         #{superclasses => SuperclassBins}
     ).
@@ -605,9 +608,9 @@ exhaustiveness proof computed against the old expansion. Transitive fan-out
 caller does not need to pre-expand; `beamtalk_repl_eval:handle_type_alias_definition/3`,
 this trigger's one production caller, always passes just `[Name]`.
 
-## Why this is NOT `trigger_leaf_change/1`'s whole-image sweep
+## Why this is NOT `trigger_leaf_change/2`'s whole-image sweep
 
-ADR 0107's `trigger_leaf_change/1` has no lookup key for its dependency kind
+ADR 0107's `trigger_leaf_change/2` has no lookup key for its dependency kind
 (no selector a `Type`-pattern/`matchExhaustive:` site "sends" names the
 class it tests) and falls back to recompiling every live class's source.
 Aliases are different: `beamtalk_alias_xref` is a real alias-name -> class
@@ -647,10 +650,10 @@ trigger), the candidate's `::` annotations resolve through
 slate — never a patched `InferredType`, exactly as ADR 0108's Implementation
 section requires.
 
-## Relevance filter is coarse, like `trigger_leaf_change/1`'s
+## Relevance filter is coarse, like `trigger_leaf_change/2`'s
 
 `relevant_diagnostic_alias_change/1` is "any non-`error` `Dnu`/`Type`
-diagnostic" — the same `trigger_image/0`/`trigger_leaf_change/1` shape,
+diagnostic" — the same `trigger_image/0`/`trigger_leaf_change/2` shape,
 for the same reason: an alias redefinition's fallout (a `matchExhaustive:`
 newly non-exhaustive, an annotation that now names a different structural
 type) has no reliable "mentions this alias name" signal — no typed subject names
@@ -1555,7 +1558,7 @@ retyped_names_bin(FieldChanges) ->
 
 -doc """
 Re-check every live class's own recorded source against the current
-(already-updated, per `trigger_leaf_change/1`'s doc) hierarchy, keeping only
+(already-updated, per `trigger_leaf_change/2`'s doc) hierarchy, keeping only
 diagnostics attributable to one of `SuperclassBins` losing its leaf status
 (`relevant_diagnostic_leaf_change/2`, applied per superclass in the batch —
 see `recheck_owner/4`). Structurally mirrors
@@ -1567,13 +1570,13 @@ returns a `result()` — not an `image_result()` — since `checked_owners`/
 per superclass in the batch against this one shared `result()`) needs to
 reuse the exact same findings-store/announcement plumbing
 `publish/3` already established. There is no
-xref-derived candidate set to cap here (see `trigger_leaf_change/1`'s doc),
+xref-derived candidate set to cap here (see `trigger_leaf_change/2`'s doc),
 so `not_checked`/`not_checked_owners` are always empty/`[]` — every live
 class with a recorded source is a candidate, unconditionally.
 """.
--spec do_trigger_leaf_change([binary()]) -> result().
-do_trigger_leaf_change(SuperclassBins) ->
-    Sources = beamtalk_workspace_meta:all_class_sources(),
+-spec do_trigger_leaf_change([binary()], [binary()]) -> result().
+do_trigger_leaf_change(SuperclassBins, Except) ->
+    Sources = maps:without(Except, beamtalk_workspace_meta:all_class_sources()),
     FindFun = fun(OwnerBin, Diagnostics) ->
         lists:flatmap(
             fun(D) -> findings_for_leaf_change_diagnostic(OwnerBin, SuperclassBins, D) end,
@@ -1601,7 +1604,7 @@ Is `Diagnostic` attributable to `SuperclassBin` losing its leaf status? A
 (`DiagnosticSubject::MatchScrutinee`) lists `SuperclassBin` among the
 scrutinee's classes — a non-exhaustive/"cannot verify" match, the shape this
 hierarchy change can newly introduce. Deliberately does **not**
-drop `error`-severity (see `trigger_leaf_change/1`'s doc for why this is the
+drop `error`-severity (see `trigger_leaf_change/2`'s doc for why this is the
 one deliberate exception to this module's usual rule).
 
 The subject lists whole class names, so a diagnostic about an unrelated
@@ -1632,7 +1635,7 @@ Build a leaf-change finding. `changed_class`/`selector` both name
 (the same shape-change precedent `finding()`'s own doc already
 establishes for `shape_change`'s `selector` field), and `sites` is always
 `[]` — there is no xref call-site to translate against (see
-`trigger_leaf_change/1`'s doc for why no xref index exists for this
+`trigger_leaf_change/2`'s doc for why no xref index exists for this
 classification).
 """.
 -spec to_finding_leaf_change(binary(), binary(), map()) -> finding().

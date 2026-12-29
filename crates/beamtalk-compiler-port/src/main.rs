@@ -63,6 +63,10 @@ fn handle_request(request_term: &Term) -> Term {
         _ => return error_response(&["Missing or invalid 'command' field".to_string()]),
     };
 
+    if let Err(problem) = decode::keep_class_hierarchy(map) {
+        return error_response(&[problem]);
+    }
+
     if let Err(response) = check_text_fields(map) {
         return response;
     }

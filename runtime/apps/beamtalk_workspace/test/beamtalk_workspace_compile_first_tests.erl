@@ -43,7 +43,9 @@ sync_test_() ->
         fun a_killed_compile/1,
         fun a_killed_sync/1,
         fun a_compiler_that_does_not_answer/1,
-        fun a_compiler_that_forgets_the_load/1
+        fun a_compiler_that_forgets_the_load/1,
+        fun a_subclass_that_comes_later_in_the_sync/1,
+        fun one_check_for_all_new_subclasses/1
     ],
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
@@ -505,6 +507,66 @@ a_compiler_that_forgets_the_load(Ctx) ->
     end),
     ?assertEqual([], [Use || {differs, _, _} = Use <- maps:values(Uses)]),
     ?assertEqual(3, eval(Ctx, "Tool new sum")).
+
+%% BT-7374. The check for first subclasses leaves out the classes of the sync that brought them, so
+%% the compile of each file has to know the subclasses in the files after it.
+a_subclass_that_comes_later_in_the_sync(Ctx) ->
+    Files = #{
+        "Base" => "typed Value subclass: Base\n  size -> Integer => 1\n",
+        "Tool" => "typed Value subclass: Tool\n  size -> Integer => 2\n",
+        "Gone" => [
+            "typed Object subclass: Gone\n  class of: x :: Base | Tool -> Integer =>\n",
+            "    x matchExhaustive: [b :: Base -> 1; t :: Tool -> 2]\n"
+        ]
+    },
+    ?assertEqual([], sync(Ctx, Files)),
+    [
+        begin
+            [_ | _] = sync(Ctx, Files#{
+                "Gone" => ["// again\n", maps:get("Gone", Files)], Sub => Text
+            }),
+            ?assertEqual([], sync(Ctx, Files))
+        end
+     || {Sub, Text} <- [
+            %% Loaded before `Gone`, and after it.
+            {"Child", "typed Base subclass: Child\n"},
+            {"User", "typed Base subclass: User\n  class other -> Object => Gone\n"}
+        ]
+    ].
+
+one_check_for_all_new_subclasses(Ctx) ->
+    {ok, _} = beamtalk_test_proc:restart(beamtalk_workspace_shape_recheck_worker),
+    Test = self(),
+    Check = fun(Superclasses, Except) ->
+        Test ! {checks, lists:sort(Superclasses), Except},
+        ok
+    end,
+    Name = fun(Class) -> iolist_to_binary(named(Ctx, Class)) end,
+    try
+        mocked(beamtalk_repl_loader_recheck, [{maybe_trigger_leaf_change_recheck, Check}], fun() ->
+            ?assertEqual(
+                [],
+                sync(Ctx, #{
+                    "Base" => "typed Value subclass: Base\n  size -> Integer => 1\n",
+                    "Child" => "typed Base subclass: Child\n",
+                    "Gone" => "typed Child subclass: Gone\n",
+                    "Tool" => "typed Object subclass: Tool\n"
+                })
+            ),
+            ok = beamtalk_workspace_shape_recheck_worker:sync(5000)
+        end),
+        receive
+            {checks, Superclasses, Except} ->
+                ?assertEqual([Name("Base"), Name("Child")], Superclasses),
+                ?assertEqual(
+                    [Name("Base"), Name("Child"), Name("Gone"), Name("Tool")], lists:sort(Except)
+                )
+        after 0 -> error(no_check)
+        end,
+        ?assertEqual([], [M || {checks, _, _} = M <- messages()])
+    after
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_shape_recheck_worker)
+    end.
 
 %%% Support
 

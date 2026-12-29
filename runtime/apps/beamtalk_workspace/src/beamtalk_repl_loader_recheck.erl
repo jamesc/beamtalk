@@ -46,7 +46,7 @@ loader only for `normalize_class_source_key/1`.
     %% ADR 0107 Phase A: leaf-change detection and re-check.
     superclasses_losing_leaf_status/1,
     spawn_leaf_change_recheck/1,
-    maybe_trigger_leaf_change_recheck/1,
+    maybe_trigger_leaf_change_recheck/2,
     %% ADR 0108: alias-change re-check (enqueue half is called from
     %% beamtalk_repl_eval:handle_type_alias_definition/3).
     spawn_alias_change_recheck/1,
@@ -787,8 +787,8 @@ compile-time proof that depended on exactly this class being leaf (ADR 0107
 Phase A's "has subclasses" compile-error restriction,
 `match_validators:validate_type_pattern_class` on the Rust side) — once
 this registration completes, that proof is stale.
-`beamtalk_recheck:trigger_leaf_change/1` (run via
-`maybe_trigger_leaf_change_recheck/1`, below) is the re-check half that
+`beamtalk_recheck:trigger_leaf_change/2` (run via
+`maybe_trigger_leaf_change_recheck/2`, below) is the re-check half that
 re-surfaces it instead of leaving it to crash at runtime with an opaque
 `case_clause` error.
 
@@ -854,7 +854,7 @@ Hand `NewlyNonLeafSuperclasses` off to the shape-recheck worker's queue and
 return immediately — reuses `beamtalk_workspace_shape_recheck_worker`'s
 existing single-worker serialisation (see `spawn_shape_recheck/1`'s doc for
 why an unbounded-concurrent or response-path-synchronous trigger is unsafe
-here too: `trigger_leaf_change/1` is a whole-image compiler-port sweep, at
+here too: `trigger_leaf_change/2` is a whole-image compiler-port sweep, at
 least as expensive as a shape re-check). A no-op when the list is empty —
 the overwhelmingly common case, since most reloads add no new class at all,
 and most that do target an already-non-leaf superclass.
@@ -867,13 +867,13 @@ spawn_leaf_change_recheck(NewlyNonLeafSuperclasses) ->
 
 -doc """
 Run the leaf-change re-check for `Superclasses` — those of every reload that
-waited for it — and publish each superclass's own findings.
+waited for it — on all classes but `Except`, and publish each superclass's own findings.
 Reached in production only via `beamtalk_workspace_shape_recheck_worker`'s
 queue (mirrors `maybe_trigger_shape_recheck/1` exactly — see its doc — which
 is also why this is exported outside the `-ifdef(TEST)` block, same reason:
 the worker lives in a different module).
 
-`beamtalk_recheck:trigger_leaf_change/1` runs **one** shared
+`beamtalk_recheck:trigger_leaf_change/2` runs **one** shared
 whole-image sweep covering every superclass in `Superclasses` (never raises
 — see its own doc), instead of one independent sweep per superclass
 (`spawn_leaf_change_recheck/1`'s doc explains why paying for N sweeps when
@@ -887,11 +887,11 @@ contract every consumer already relies on — each publish call is
 independently try/catch-wrapped so a failure publishing one superclass's
 outcome cannot prevent another's from being published.
 """.
--spec maybe_trigger_leaf_change_recheck([binary()]) -> ok.
-maybe_trigger_leaf_change_recheck([]) ->
+-spec maybe_trigger_leaf_change_recheck([binary()], [binary()]) -> ok.
+maybe_trigger_leaf_change_recheck([], _Except) ->
     ok;
-maybe_trigger_leaf_change_recheck(Superclasses) ->
-    Result = beamtalk_recheck:trigger_leaf_change(Superclasses),
+maybe_trigger_leaf_change_recheck(Superclasses, Except) ->
+    Result = beamtalk_recheck:trigger_leaf_change(Superclasses, Except),
     lists:foreach(
         fun(SuperclassBin) ->
             beamtalk_workspace_best_effort:run(
@@ -965,7 +965,7 @@ spawn_alias_change_recheck(AliasNameBins) ->
 -doc """
 Run the alias-change re-check for `AliasNameBins` and publish the outcome.
 Reached in production only via `beamtalk_workspace_shape_recheck_worker`'s
-queue (mirrors `maybe_trigger_leaf_change_recheck/1` exactly — see its doc —
+queue (mirrors `maybe_trigger_leaf_change_recheck/2` exactly — see its doc —
 which is also why this is exported outside the `-ifdef(TEST)` block, same
 reason: the worker lives in a different module).
 
