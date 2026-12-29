@@ -129,6 +129,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .work.folded .work-bar { flex: 1; flex-direction: column; justify-content: flex-start; padding: 10px 0; }
 .work.folded .fold { writing-mode: vertical-rl; }
 .work-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.work-bar .fold + .icon { margin-left: auto; }
 .work-in[hidden], .work-in > [hidden] { display: none; }
 .work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .work-log > :first-child { margin-top: auto; }
@@ -185,7 +186,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* The conversation with the agent, among what was run */
 .fold > .count, .fold > .dot { flex: none; }
 .work.folded .count { writing-mode: horizontal-tb; }
-.work-bar .link.end + .clear { margin-left: 0; }
+.work-bar :is(.end, .icon) + .clear { margin-left: 0; }
 .clear { margin-left: auto; }
 .talk { gap: 8px; }
 .talk > :is(.mute, .note) { padding: 0 4px; }

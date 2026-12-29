@@ -861,7 +861,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
       # While the agent works it waits, and is not sent again: not by the link, nor by a
       # second click that was on its way.
-      waits = %{id: 9, text: "why is the sky blue?", held: false}
+      waits = %{id: 9, text: "why is the sky blue?", held: false, pictures: 0}
       publish(view, status: :running, waiting: [waits])
       refute has_element?(view, ".entry button", "Ask the agent instead")
       [%{id: id}] = :sys.get_state(view.pid).socket.assigns.entries
