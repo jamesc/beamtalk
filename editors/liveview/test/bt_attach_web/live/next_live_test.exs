@@ -526,6 +526,44 @@ defmodule BtAttachWeb.NextLiveTest do
       refute conn |> open("/next/code/Counter") |> has_element?("details.def p")
     end
 
+    test "a project with folders opens on the one of its class, and a dependency on its package",
+         %{conn: conn} do
+      {:value, rows} = Stub.browse_classes()
+
+      Stub.set_browse_classes(
+        for row <- rows do
+          if row["name"] == "Ledger",
+            do: %{row | "source_file" => "src/books/ledger.bt"},
+            else: row
+        end
+      )
+
+      fold = &~s(.fold[phx-value-key="#{&1}"][aria-expanded="#{&2}"])
+      view = open(conn, "/next")
+      assert has_element?(view, ".order .on", "Folders")
+      assert has_element?(view, ".list .item", "Counter")
+      assert has_element?(view, fold.("project/books", false), "1")
+
+      # Opened for the class on the page, once: what the reader closes stays closed.
+      view = open(conn, "/next/code/Ledger")
+      assert has_element?(view, ".below .item.on", "Ledger")
+      view |> element(fold.("project/books", true)) |> render_click()
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.("project/books", false))
+
+      # The choice outlives the next class.
+      view |> element(".order button", "A–Z") |> render_click()
+      view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
+      assert has_element?(view, ".order .on", "A–Z")
+      refute has_element?(view, ".fold", "books")
+
+      view = open(conn, "/next/code/HttpClient")
+      assert has_element?(view, fold.("package:HTTP", true))
+      assert has_element?(view, ".below .item.on", "HttpClient")
+      view |> form("#class-filter", q: "httpc") |> render_change()
+      assert has_element?(view, ".list .item .note", "HTTP")
+    end
+
     test "the class filter looks in every group", %{conn: conn} do
       view = open(conn, "/next")
       view |> form("#class-filter", q: "obj") |> render_change()
@@ -1215,6 +1253,13 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list a", "Gone")
       send(view.pid, :next_code)
       refute has_element?(view, ".list a", "Gone")
+    end
+
+    test "the class on the page alone is no list of recent ones", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, ".list .head", "Recent")
+      view |> element(".list .item", "Ledger") |> render_click()
+      assert has_element?(view, ".list .head", "Recent")
     end
 
     test "a class gets another name", %{conn: conn} do
@@ -3109,20 +3154,22 @@ defmodule BtAttachWeb.NextLiveTest do
   end
 
   describe "type aliases and Erlang modules" do
-    test "are folded below the classes, the project's first", %{conn: conn} do
+    test "are folded in the package they are from", %{conn: conn} do
       Stub.clear_calls()
       view = open(conn, "/next")
-      assert has_element?(view, ".fold", "Type aliases")
+      fold = &(view |> element(~s(.fold[phx-value-key="#{&1}"])) |> render_click())
+      assert has_element?(view, ~s(.fold[phx-value-key="project#aliases"]), "Type aliases")
       refute has_element?(view, ".list .item", "RestartStrategy")
 
-      view |> element(".fold", "Type aliases") |> render_click()
-      refute has_element?(view, ".list .item", "TimeoutMs")
-      view |> element(".below .fold", "Standard library") |> render_click()
+      fold.("project#aliases")
+      assert has_element?(view, ".list .item", "RestartStrategy")
+      refute has_element?(view, ".list .item", "JsonValue")
+      fold.("package:json")
+      fold.("package:json#aliases")
+      assert has_element?(view, ".list .item", "JsonValue")
 
-      assert code(view, ".list .item") |> Enum.take(-4) |> Enum.map(&hd(String.split(&1))) ==
-               ["RestartStrategy", "Tree", "JsonValue", "TimeoutMs"]
-
-      view |> element(".fold", "Erlang modules") |> render_click()
+      fold.("package:http")
+      fold.("package:http#modules")
       view |> element(".list .item", "beamtalk_http_client") |> render_click()
       assert_patch(view, "/next/module/beamtalk_http_client")
       assert has_element?(view, ".list .item.on", "beamtalk_http_client")
@@ -3132,7 +3179,6 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.fail_lists(true)
       on_exit(fn -> Stub.fail_lists(false) end)
       view = open(conn, "/next")
-      view |> element(".fold", "Type aliases") |> render_click()
       assert has_element?(view, ".list .trouble")
       refute has_element?(view, ".list", "None.")
 
@@ -3156,13 +3202,11 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list .trouble")
     end
 
-    test "a name that two packages have stands with the project", %{conn: conn} do
+    test "a name that two packages have stands in both", %{conn: conn} do
       Stub.shadow_alias(true)
       on_exit(fn -> Stub.shadow_alias(false) end)
       view = open(conn, "/next")
       view |> element(".fold", "Type aliases") |> render_click()
-      assert has_element?(view, ".list .group:not(.below) .item", "Tree")
-
       view |> element(".list .item", "Tree") |> render_click()
       assert [first, second] = code(view, ".open .bt-code")
       assert first =~ "List" and second =~ "Integer"
@@ -3171,7 +3215,7 @@ defmodule BtAttachWeb.NextLiveTest do
     test "are found by the class filter and by Go to anything", %{conn: conn} do
       view = open(conn, "/next")
       view |> form("#class-filter", q: "restart") |> render_change()
-      assert has_element?(view, ".list .item", "Type alias")
+      assert has_element?(view, ".list .item .note", "Alias")
 
       view |> element("#find-open") |> render_click()
       view |> form("#find-form", q: "http_cl") |> render_change()

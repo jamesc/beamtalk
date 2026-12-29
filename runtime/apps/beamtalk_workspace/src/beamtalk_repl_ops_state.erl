@@ -68,10 +68,11 @@ alone brings the entry back.
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
 <<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
-<<"project">> => #{<<"name">> => _} | null}}`.
+<<"project">> => #{<<"name">> => _, <<"dependencies">> => [_] | null} | null}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
 `protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
-`null` in a workspace without a package.
+`null` in a workspace without a package; its `dependencies` are the packages it depends on
+itself, and `null` while its application is not loaded.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -397,7 +398,16 @@ workspace_id() ->
 project() ->
     case beamtalk_workspace_meta:get_package_name() of
         undefined -> null;
-        Name -> #{<<"name">> => Name}
+        Name -> #{<<"name">> => Name, <<"dependencies">> => dependencies(Name)}
+    end.
+
+%% The packages the project itself depends on, without those that came with them. `null`
+%% while its application is not loaded, which is where the names are.
+-spec dependencies(binary()) -> [binary()] | null.
+dependencies(Package) ->
+    case beamtalk_package:find_app_for_package(Package) of
+        {ok, _App} -> wire(beamtalk_package:dependencies(Package));
+        error -> null
     end.
 
 %% A workspace without the meta server (run mode) has no setting: `false`,

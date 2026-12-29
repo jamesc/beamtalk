@@ -18,17 +18,11 @@ defmodule BtAttachWeb.Live.Next.Aliases do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
 
-  @doc """
-  Every alias, as `Code.groups/5` lists them. A name that two packages have is one row,
-  the project's own first.
-  """
+  @doc "Every alias, as `Code.other/4`. A name that two packages have is there twice."
   def listed(ctx) do
     with {:ok, rows} <- rows(ctx) do
       {:ok,
-       rows
-       |> Enum.map(&Code.other(&1, &1["name"], Paths.alias(&1["name"]), "Type alias"))
-       |> Enum.sort_by(&Code.place(&1.origin))
-       |> Enum.uniq_by(& &1.name)}
+       for(row <- rows, do: Code.other(row, row["name"], Paths.alias(row["name"]), "Type alias"))}
     end
   end
 
