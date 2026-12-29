@@ -1,0 +1,112 @@
+# ADR 0174 Evidence: Two Packages with a Class of the Same Name
+
+What was tried, measured and only read for [ADR 0174](0174-class-known-by-package-and-name.md). A snapshot of 2026-12-29 that is not kept up to date. None of the trial's code is in the repository.
+
+## Setup
+
+- **"Today"** is the installed Beamtalk 0.12.0-edge+4a7f856.
+- **"Trial"** is `main` at 7159915 with a throwaway change of about 25 lines in `beamtalk-core` and none in the runtime. The lexer reads `liquid@Scope` as one name, the parser's checks for a capital letter look at the part after `@`, and so does the check of the file name. Everything behind the parser then takes the full name for the class's name, and the emitted atom is `'liquid@Scope'`.
+- **What the trial leaves out:** turning a plain name into a full one. The sources were written with full names, by hand or by a script.
+- OTP 28, Linux, a shared cloud machine with 4 virtual CPUs.
+- The packages are at their `main` of 2026-12-29.
+
+## The packages today
+
+Classes in `src/`. "Named after it" counts classes that begin with the name of their package or product (`HTTP`, `H2`, `Exdura`, `Factory` and so on).
+
+| Package | Classes | `internal` | Named after it |
+|---|--:|--:|--:|
+| agents | 17 | 0 | 2 |
+| buccaneer | 63 | 0 (4 methods) | 18 |
+| catalina | 21 | 0 | 3 |
+| exdura | 64 | 0 | 6 |
+| http | 19 | 0 | 15 |
+| liquid | 22 | 0 | 2 |
+| ofs | 71 | 0 | 2 |
+| willow | 424 | 0 | 9 |
+| yaml | 2 | 0 | 2 |
+| **Together** | **703** | **0** | **59** |
+
+Names in two packages: `Scope` (`liquid`, `ofs`), `DirectoryLock` and `LoadedCode` (`exdura`, `willow`), and the type alias `RunEnd` (`exdura`, `willow`). `willow` does not depend on `exdura`.
+
+The issue says that `liquid` gives nearly all its classes a prefix for this reason. At the commit used here (35fca1a) it doesn't: `AstNode`, `Parser`, `Lexer`, `Token`, `Scope`.
+
+Class names as data: `class name` occurs in 46 lines of `src/` (`willow` 30, `exdura` 9, `ofs` 4, `agents` 3). `classNamed:` occurs in 4, all in `exdura`, which stores the names of activities. One line of native code builds a value by its tag (`yaml`).
+
+## Tried with today's version
+
+| | Result |
+|---|---|
+| A project with `liquid` and `ofs` | the clash error, as quoted in the ADR |
+| `internal` on `liquid`'s `Scope` | E0402, "appears in public signature of 'AstNode >> render:'". `check` passes with 19 of 22 classes `internal` and one field's type `List(AstNode)` made `List` |
+| `internal` on `ofs`'s `Scope` | E0402 for a field of `Factory` and for `Factory >> scopeOf:` |
+| `[overrides]` with a copy of `liquid` whose class is `LiquidScope` | builds and runs |
+
+## Tried with the trial version
+
+Three small packages: `liquid` and `ofs`, each with an `internal` `Scope`, and an `app` that depends on both.
+
+**Side by side.** Both load, and so does a third `Scope` of the app itself. Sends, `isKindOf:` and type patterns tell them apart, and both work as keys of a Dictionary. `Beamtalk classNamed: #'ofs@Scope'` finds the class and `#Scope` answers `nil`. `liquid@Scope new` works at the prompt although the class is `internal`; the same in a file of `app` is E0401. A wrong argument warns "expects liquid@Scope, got Scope".
+
+**Reload.** With an actor of `ofs@Scope` at count 1, the source got `shapeVersion: 2`, `migrateFromV1:` and a new field. After `:sync` the same actor answers with the new code, counts on to 2, has the migrated field, and `isKindOf:` its class is `true`. `>>` on one of the two classes changes only that one. The ChangeLog has `liquid@Scope>>who` and `ofs@Scope>>who`.
+
+**A change of identity.** The source of `ofs` was changed from `ofs@Scope` to `Scope` under a running actor, then `:sync`. State is kept, `a class` still says `ofs@Scope`, and `isKindOf:` its class is `false`.
+
+**A release** with `include-compiler = true` and the actor under a supervisor: starts; a live patch over `rpc` changes `ofs@Scope` only; the actor's state is kept. `shapes.json` has both classes.
+
+**An upgrade check** (`--upgrade-from`) with a field that changed its type and no new shape version. Old and new release with the same names: "field `extra` retyped (String → Integer)". Old with `Scope`, new with `ofs@Scope`: "Removed classes: Scope", and nothing about the field.
+
+**One supervisor** with both classes as children, both actors:
+
+```text
+> sup children
+#(Actor(liquid@Scope, 0.953.0), Actor(ofs@Scope, 0.954.0))
+> sup which: Ofs scopeClass
+Result ok: Actor(ofs@Scope, 0.954.0)
+```
+
+After a crash of the first it was restarted, and the second kept its count. The log has the ids `liquid@Scope` and `ofs@Scope`.
+
+**A stored value** (`Binary serialize:`) with the tag `Pair`, read where only `liquid@Pair` exists: "Binary data is invalid or contains unknown atoms".
+
+**A class defined at the prompt** of a project has no package (`Foo class packageName` is `nil`). One made with `Workspace newClass:at:` has the project's.
+
+### Real packages
+
+A script rewrote 180 classes and 4230 uses of them in five packages to full names, and `beamtalk test` was run before and after, both with the trial version:
+
+| Package | Before | After | After one more change |
+|---|--:|--:|---|
+| liquid | 248 of 248 | 248 of 248 | |
+| catalina | 201 of 204, 3 skipped | the same | |
+| yaml | 191 of 191 | 179 | 191, with the tag in `yaml_native.erl:1419` changed |
+| ofs | 208 of 208 | 58 | 208, with the same change |
+| exdura | 876 of 876 | 866 | the 10 compare `class name` with a symbol such as `#WaitTimeoutError` |
+
+`exdura` used the published `http` with short names, so both kinds were in one system. It also names its supervisor in `beamtalk.toml`; with the short name there the build stopped with "Cannot find compiled module for supervisor class", so the manifest has to go through the same rule as the source.
+
+### Measurements
+
+A package with a value, its superclass and an actor, built with `--optimize`, in two copies that differ only in the names. Receivers come through an untyped method, so that sends are dynamic. Best of five loops of 300 000 (20 000 for the actor), in ns per iteration, loop included. The two copies in turns:
+
+| | short 1 | full 1 | short 2 | full 2 | short 3 | full 3 |
+|---|--:|--:|--:|--:|--:|--:|
+| Send | 107.8 | 109.0 | 106.0 | 107.8 | 133.1 | 112.1 |
+| Inherited | 108.8 | 109.2 | 106.1 | 110.9 | 135.5 | 111.6 |
+| `new` | 53.1 | 53.3 | 52.4 | 53.2 | 52.8 | 54.0 |
+| Class-side send | 495.3 | 489.0 | 499.3 | 493.6 | 492.5 | 502.5 |
+| `isKindOf:` | 144.8 | 144.6 | 146.1 | 143.3 | 144.7 | 147.1 |
+| Type pattern | 42.0 | 40.8 | 40.9 | 40.7 | 41.1 | 41.2 |
+| Send to an actor | 2781 | 2729 | 2581 | 2567 | 2757 | 2745 |
+
+Start: the whole command `beamtalk run Probe run` in `ofs` with `yaml`, already built, five times in turns. Short: 2384, 2467, 2488, 2451, 2385 ms. Full: 2442, 2413, 2376, 2423, 2425 ms.
+
+## Only read, not tried
+
+- The rules by which a plain name is resolved, `[aliases]`, `fullName`, the table of short names, and the choice between short and full text. They don't exist.
+- Two nodes, one with old and one with new names, and any reading of old names.
+- MCP, the language server, the IDE, VS Code, `beamtalk doc`.
+- Rename and refactoring of a class with a full name. They use one text both as key and as source.
+- Protocols and type aliases of two packages with the same name.
+
+The counts of places to change in the ADR (compiler, runtime, tools) come from a reading of `main` at 7159915 and are ±20%.

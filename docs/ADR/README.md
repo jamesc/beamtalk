@@ -200,6 +200,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Implemented (2026-12-26) | 2026-12-26 |
 | [0172](0172-messages-between-actors-arrive-at-methods.md) | Every Message Between Actors Arrives at a Method | Implemented (2026-12-28) | 2026-12-27 |
 | [0173](0173-map-pattern-inside-a-map-pattern.md) | A Map Pattern Inside a Map Pattern | Accepted (2026-12-28) | 2026-12-28 |
+| [0174](0174-class-known-by-package-and-name.md) | A Class Is Known by Its Package and Its Name ([evidence](0174-class-known-by-package-and-name-evidence.md)) | Proposed (2026-12-29); would amend 0070 | 2026-12-29 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 
