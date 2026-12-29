@@ -1806,7 +1806,7 @@ fn a_second_start_does_not_wait_for_the_first_bt_7373() {
 
     std::thread::scope(|scope| {
         let first = scope.spawn(|| beamtalk(&start).output().expect("start it"));
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_mins(1);
         let is_starting = || {
             let status = beamtalk(&["workspace", "status"]).output().expect("ask");
             String::from_utf8_lossy(&status.stdout).contains("App:       starting")
