@@ -32,6 +32,7 @@ them, so the send path costs the same number of calls as before the split.
     sync_send_pid/5,
     sync_send_proxy/5,
     cast_send_registered/3,
+    waiting_chain/0,
     self_dispatch_cell/3,
     sealed_self_reply/2
 ]).
@@ -62,6 +63,7 @@ them, so the send path costs the same number of calls as before the split.
         sync_send_remote/4,
         resolve_class/2,
         get_sync_propagated_ctx/0,
+        waiting_chain/0,
         get_propagated_ctx/0,
         get_otel_ctx/0,
         check_call_stack/2,
@@ -1085,6 +1087,10 @@ remote_lookup_error(Node, Failure, Selector) ->
 BT-4676: route a send through a proxy ref. Name-only selectors (`isAlive`,
 `isRegistered`, `registeredName`) are answered by the proxy itself; every
 other selector resolves to a pid or a structured error.
+
+A name that nobody holds has nothing to stop, so `stop`, `stopWith:`,
+`stopWith:timeout:` and `kill` answer `ok` then, as for a pid that has ended
+(BT-7405). A node that can't answer is still an error: the actor may run there.
 """.
 -spec proxy_route(proxy_ref(), atom(), list()) ->
     {answer, term()} | {pid, pid()} | {error, #beamtalk_error{}}.
@@ -1103,11 +1109,34 @@ proxy_route({_Kind, Name}, registeredName, []) ->
     {answer, Name};
 proxy_route({registered, Name, _Node}, registeredName, []) ->
     {answer, Name};
-proxy_route(Ref, Selector, _Args) ->
-    case resolve_or_error(Ref, Selector) of
-        {ok, Pid} -> {pid, Pid};
-        {error, _} = Error -> Error
+proxy_route(Ref, Selector, Args) ->
+    case resolve_proxy(Ref) of
+        {ok, Pid} ->
+            {pid, Pid};
+        undefined ->
+            case ends_the_actor(Selector, Args) of
+                true -> {answer, ok};
+                {error, _} = Error -> Error;
+                false -> {error, no_such_process_error(Ref, Selector)}
+            end;
+        {unreachable, Node, Failure} ->
+            {error, remote_lookup_error(Node, Failure, Selector)}
     end.
+
+%% Whether the send ends the actor. A timeout that the send to a pid would refuse is
+%% refused here too.
+-spec ends_the_actor(atom(), list()) -> boolean() | {error, #beamtalk_error{}}.
+ends_the_actor(stop, []) ->
+    true;
+ends_the_actor(kill, []) ->
+    true;
+ends_the_actor('stopWith:', [_Reason]) ->
+    true;
+ends_the_actor('stopWith:timeout:' = Selector, [_Reason, Timeout]) ->
+    beamtalk_actor:is_stop_timeout(Timeout) orelse
+        {error, beamtalk_actor:stop_timeout_type_error(Selector)};
+ends_the_actor(_Selector, _Args) ->
+    false.
 
 -doc "The pid a proxy ref currently resolves to, or the structured error (for the FFI's `proxy_pid/2`).".
 -spec resolve_proxy_or_error(proxy_ref(), atom()) -> {ok, pid()} | {error, #beamtalk_error{}}.
@@ -1407,12 +1436,20 @@ because the sender is not blocked, so B calling A back is not a deadlock.
 """.
 -spec get_sync_propagated_ctx() -> map().
 get_sync_propagated_ctx() ->
-    ExistingStack =
-        case get(?BT_CALL_STACK_KEY) of
-            undefined -> [];
-            CS -> CS
-        end,
-    (get_propagated_ctx())#{call_stack => [self() | ExistingStack]}.
+    (get_propagated_ctx())#{call_stack => waiting_chain()}.
+
+-doc """
+The processes that wait while this one waits for an answer: itself and those of the
+sync call chain that it serves. A sync send back to any of them would deadlock. A
+spawn that waits for `initialize` hands it to the new actor
+(`beamtalk_actor_start:with_init_ack/1`, BT-7405).
+""".
+-spec waiting_chain() -> [pid(), ...].
+waiting_chain() ->
+    case get(?BT_CALL_STACK_KEY) of
+        undefined -> [self()];
+        CallStack -> [self() | CallStack]
+    end.
 
 -doc """
 Get current OTel trace context if otel_ctx module is available.

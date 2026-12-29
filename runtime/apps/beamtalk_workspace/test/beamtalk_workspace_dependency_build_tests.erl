@@ -15,6 +15,7 @@ run_test_() ->
             {foreach, fun() -> beamtalk_test_fs:tmp_dir("bt6888_build") end,
                 fun beamtalk_test_fs:rm_rf/1, [
                     fun succeeds/1,
+                    fun says_which_version_it_builds_for/1,
                     fun answers_what_was_raised/1,
                     fun answers_what_a_failed_build_printed/1,
                     fun keeps_the_end_of_a_long_output/1,
@@ -67,6 +68,14 @@ succeeds(Dir) ->
         ?_assertEqual({ok, []}, beamtalk_workspace_dependency_build:run(Cli, Dir)),
         %% Run in the project's directory.
         ?_assertEqual({ok, <<"deps build\n">>}, file:read_file(filename:join(Dir, "args")))
+    ].
+
+says_which_version_it_builds_for(Dir) ->
+    Cli = command(Dir, "echo \"for $BEAMTALK_BUILD_FOR_VERSION\"; exit 1"),
+    Expected = {error, <<"for ", (beamtalk_version:app_vsn(beamtalk_runtime))/binary>>},
+    [
+        ?_assertEqual(Expected, beamtalk_workspace_dependency_build:run(Cli, Dir)),
+        ?_assertEqual(Expected, without_helper(Dir, Cli, 5000))
     ].
 
 answers_what_a_failed_build_printed(Dir) ->

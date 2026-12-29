@@ -75,7 +75,7 @@ Loading a class again works while one of its constructors runs, also in a releas
 ## Messages between actors
 
 - **Rename your own `after:`, `watch:then:`, `ask:then:` and `ask:then:withArguments:` in actor classes.** `Actor` has sealed methods with these names now, so a method of your own with one of them is a compile error.
-- **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](guide-actors.md#explicit-async-cast-).
+- **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](guide-actors.md#sending-without-waiting).
 - **`beamtalk test` fails a test during which such a cast is logged.** Correct the name, or write `self allowUnknownCast: #news:` in the test if it means it.
 - **The compiler checks casts, and literal names in `perform:` and `continueWith:`.** Where an unknown name is meant, write `@expect dnu` before the statement.
 
@@ -102,7 +102,7 @@ An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass 
 
 ## A workspace that goes on running
 
-From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build` and `beamtalk test` still build when you ask them to; wait with those until you have stopped the older workspace, as it loads its code from the same files.
+From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build`, `beamtalk test` and the like work too: they write to `_build/separate/` until that workspace has stopped, and say so. The first of them compiles the whole project and its dependencies again.
 
 Both sides need this change: a workspace that 0.11 started still refuses a 0.12 command ("Version mismatch"), so stop it before you install, as above. The reasons are in [the REPL protocol](repl-protocol.md#version-lock-bt-4327-bt-7416).
 

@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// Auto-tests for examples in docs/beamtalk-language-features.md
+// Auto-tests for examples of the language guide (docs/guide-*.md)
 
 TestCase subclass: LanguageFeaturesDocTest
 

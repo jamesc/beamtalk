@@ -22,7 +22,7 @@ defmodule BtAttach.HelpTextTest do
     test "a method: its signature as code, and its comment as written" do
       text = """
       == Package >> classes: ==
-      [sealed]
+      [internal] [sealed]
       (inherited from Object)
         classes: name :: String -> List(Symbol)
 
@@ -37,7 +37,7 @@ defmodule BtAttach.HelpTextTest do
       assert HelpText.to_markdown(text) == """
              ## `Package >> classes:`
 
-             [sealed] (inherited from Object)
+             [internal] [sealed] (inherited from Object)
 
              ~~~~~~~~ signatures
              classes: name :: String -> List(Symbol)
@@ -66,6 +66,7 @@ defmodule BtAttach.HelpTextTest do
         value -> Integer
         (uncategorized)
         reset [sealed]
+        reset: n [internal]
       Class methods:
         startingAt: n
       Inherited from Actor (2 methods): pid, stop
@@ -95,6 +96,7 @@ defmodule BtAttach.HelpTextTest do
 
              ~~~~~~~~ signatures
              reset [sealed]
+             reset: n [internal]
              ~~~~~~~~
 
              ### Class methods

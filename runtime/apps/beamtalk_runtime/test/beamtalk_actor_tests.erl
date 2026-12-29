@@ -1593,6 +1593,8 @@ take_init_ack_author_test() ->
     beamtalk_actor:take_init_ack(#{'$bt_init_ack' => {self(), Ref, undefined}}, initializing),
     ?assertEqual(undefined, Held()),
     erase('$bt_init_ack'),
+    %% White-box: the call stack that `initializing` holds for `initialize` (BT-7405).
+    erase('$bt_call_stack'),
     %% The acks went to this process; leave its mailbox clean.
     receive
         {Ref, _} -> ok
@@ -1606,6 +1608,29 @@ take_init_ack_author_test() ->
         {Ref, _} -> ok
     after 0 -> ok
     end.
+
+%% White-box: pins the `'$bt_call_stack'` slot: the processes that wait for a start are the
+%% call stack of its `initialize`, and of the `terminate:` after a failed one (BT-7405).
+take_init_ack_call_stack_test() ->
+    Ref = make_ref(),
+    Other = beamtalk_test_proc:spawn_idle(),
+    Take = fun(Target, Phase) ->
+        erase('$bt_call_stack'),
+        ?assertEqual(#{}, beamtalk_actor:take_init_ack(#{'$bt_init_ack' => Target}, Phase)),
+        get('$bt_call_stack')
+    end,
+    Waiting = [self(), Other],
+    ?assertEqual(undefined, Take({self(), Ref, undefined, Waiting}, initialized)),
+    ?assertEqual([self()], Take({self(), Ref, undefined}, initializing)),
+    ?assertEqual(Waiting, Take({self(), Ref, undefined, Waiting}, initializing)),
+    _ = beamtalk_actor:ack_initialized(initialize, {stop, boom, #{}}),
+    ?assertEqual(Waiting, get('$bt_call_stack')),
+    ?assertEqual(Waiting, Take({self(), Ref, undefined, Waiting}, initializing)),
+    _ = beamtalk_actor:ack_initialized(initialize, {noreply, #{}}),
+    ?assertEqual(undefined, get('$bt_call_stack')),
+    beamtalk_test_proc:kill_and_wait(Other),
+    [?awaitMessage({Ref, _}, 1000) || _ <- lists:seq(1, 6)],
+    ?assertEqual(no_stray_ack, stray_ack()).
 
 take_init_ack_test() ->
     Ref = make_ref(),

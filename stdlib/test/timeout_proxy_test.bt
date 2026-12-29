@@ -79,3 +79,27 @@ TestCase subclass: TimeoutProxyTest
     proxy := self.actor withTimeout: (Duration milliseconds: 100)
     self should: [proxy slowGet: 500] raise: #timeout
     proxy stop
+
+  // BT-7405: the mistake is in `withTimeout:`, so that raises, not the next send.
+  testWithTimeoutRejectsWhatIsNoTimeout =>
+    bad := #(-5, "x", nil, 1.5, #soon, (Duration milliseconds: -5), 4294967296)
+    bad do: [:ms |
+      e := [self.actor withTimeout: ms] on: TypeError do: [:ex | ex]
+      self assert: e kind equals: #type_error
+      self assert: e selector equals: #withTimeout:
+    ]
+    // The actor goes on.
+    self assert: self.actor getValue equals: 42
+
+  testWithTimeoutAcceptsTheLimits =>
+    #(0, 4294967295) do: [:ms |
+      proxy := self.actor withTimeout: ms
+      self assert: proxy class equals: TimeoutProxy
+      proxy stop
+    ]
+
+  testSetTimeoutMsRejectsWhatIsNoTimeout =>
+    proxy := self.actor withTimeout: 30000
+    self should: [proxy setTimeoutMs: -5] raise: #type_error
+    self assert: proxy getValue equals: 42
+    proxy stop

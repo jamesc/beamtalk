@@ -90,7 +90,7 @@ project_provenance_fresh(AbsPath) ->
 %% The project's own stamp, beside the `_build/dev` artifacts it describes.
 -spec project_stamp_path(string()) -> string().
 project_stamp_path(AbsPath) ->
-    filename:join([AbsPath, "_build", "dev", ".beamtalk-stamp.json"]).
+    filename:join([beamtalk_module_activation:build_dir(AbsPath), "dev", ".beamtalk-stamp.json"]).
 
 -spec read_provenance_stamp(string()) -> {ok, map()} | {error, binary()}.
 read_provenance_stamp(StampPath) ->
@@ -176,7 +176,7 @@ a *definitively* foreign-toolchain dependency.
 """.
 -spec collect_stale_dep_provenance(string()) -> [{string(), binary()}].
 collect_stale_dep_provenance(AbsPath) ->
-    DepsDir = filename:join([AbsPath, "_build", "deps"]),
+    DepsDir = filename:join(beamtalk_module_activation:build_dir(AbsPath), "deps"),
     case file:list_dir(DepsDir) of
         {ok, Names} ->
             lists:filtermap(fun(Name) -> stale_dep_entry(DepsDir, Name) end, Names);

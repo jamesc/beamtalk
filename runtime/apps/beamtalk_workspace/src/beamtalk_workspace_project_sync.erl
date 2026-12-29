@@ -285,7 +285,7 @@ do_sync_project_clean(
     } = LoadedDependencies,
     %% Load the workspace project's own .app metadata so that
     %% beamtalk_package:all/0 and Workspace dependencies can discover it.
-    ProjectEbin = filename:join([AbsPath, "_build", "dev", "ebin"]),
+    ProjectEbin = filename:join([beamtalk_module_activation:build_dir(AbsPath), "dev", "ebin"]),
     case filelib:is_dir(ProjectEbin) of
         true ->
             _ = code:add_pathz(ProjectEbin),

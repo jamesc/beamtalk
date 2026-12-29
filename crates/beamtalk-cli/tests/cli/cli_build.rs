@@ -406,7 +406,7 @@ fn build_rechecks_unchanged_dependent_when_dependency_signature_changes() {
 fn build_fails_with_e0402_for_cross_file_internal_class_leak() {
     // Regression: `current_package` must be threaded into the
     // CLI build path, or `check_class_visibility` silently emits zero
-    // diagnostics. Mirrors docs/beamtalk-language-features.md's
+    // diagnostics. Mirrors docs/guide-names-and-visibility.md's
     // TokenBuffer/Parser example — the internal class lives in a *sibling*
     // file from the public method that leaks it, exercising the cross-file
     // package-stamping fix (`ClassHierarchy::stamp_package_on_infos`), not

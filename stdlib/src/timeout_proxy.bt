@@ -54,9 +54,14 @@ typed Actor subclass: TimeoutProxy
   setTarget: newTarget :: Actor -> Actor => self.target := newTarget
 
   /// Set the timeout: an Integer of milliseconds, a `Duration`, or `#infinity`.
-  /// The field keeps storing milliseconds.
+  /// The field keeps storing milliseconds. Raises a `type_error` for anything
+  /// else, a negative time or more than 4294967295 ms.
   setTimeoutMs: ms :: Timeout | Duration -> Timeout =>
-    self.timeoutMs := ((Erlang beamtalk_duration) to_timeout: ms)
+    self.timeoutMs := ((Erlang beamtalk_duration)
+      callTimeout: ms
+      in: #TimeoutProxy
+      selector: #setTimeoutMs:
+    )
 
   // === Distribution ===
 

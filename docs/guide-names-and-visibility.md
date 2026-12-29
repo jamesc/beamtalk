@@ -18,7 +18,7 @@ All classes of a package see each other, and so do those of its dependencies. A 
 - In a workspace, a class that is loaded under an existing name **replaces** the old one, and its actors run the new code from their next message. If the old one came from another package or from a loose file, `workspace.log` has a warning, and the next `:sync` shows it: `Class 'Counter' redefined (was bt@counter, now bt@other_pkg@counter)`.
 - So choose names that others won't: `MyAppLogger`, not `Logger`.
 
-How to load and reload classes is in [Loading Code into the Workspace](guide-live-code.md#loading-code-into-the-workspace).
+How to load and reload classes is in [Loading Code into the Workspace](guide-live-code.md#loading-code).
 
 ### Protected Names
 
@@ -37,18 +37,23 @@ Value subclass: SafeInteger
 
 ### Qualified Names
 
-`package@Class` says which package a class is from. It is the same class as the short name. You can use it in expressions and for the superclass, not in type annotations:
+`package@Class` says which package a class is from. It is the same class as the short name. You can use it wherever a class name is: in expressions, for the superclass, in every [type](guide-types.md) and in a [type pattern](guide-pattern-matching.md#type-patterns). There it names protocols and type aliases too:
 
 ```beamtalk
 stdlib@Value subclass: Celsius
-  degrees => 21
+  degrees -> stdlib@Integer => 21
+
+  class name: x :: stdlib@Object -> String =>
+    x match: [n :: stdlib@Integer -> "a number"; _ -> "something else"]
 
 Celsius new degrees               // => 21
+Celsius name: 3                   // => "a number"
 stdlib@Integer == Integer         // => true
 ```
 
 - The package must be your own, `stdlib` or a declared dependency: otherwise "Unknown package 'json' in superclass reference 'json@Parser'". If the class is from another package, the error is "No class is called `json@Parser`". For a class that no package has, there is only the warning "Unknown superclass".
-- If the compiler can't know the package of the class, as for one defined at the prompt, it is checked when the subclass is loaded, or when a superclass that is still missing arrives.
+- In a type, a name that the package doesn't have is an error too. `json@Parser` gives no access to a class that is `internal` in `json`.
+- If the compiler can't know the package of a superclass, as for one defined at the prompt, it is checked when the subclass is loaded, or when a superclass that is still missing arrives.
 - A single file without a `beamtalk.toml` has no list of packages, so an unknown one isn't reported there.
 
 More is in [Qualified Names](beamtalk-packages.md#qualified-names-packageclass).
@@ -87,7 +92,7 @@ And in the package itself:
 | a public method of a public class has an internal class in its signature | Internal class 'TokenBuffer' appears in public signature of 'Parser >> tokenize:' |
 
 - **`internal` is checked by the compiler only.** A send is an error if the compiler knows the type of the receiver: from an annotation, a class name or inference. With an unknown type, or `perform:`, it works at run time.
-- **It limits use, not knowledge.** Browsing, reflection, `:help` and `Beamtalk help:` show internal classes and methods. Completion doesn't offer them to other packages.
+- **It limits use, not knowledge.** Browsing, reflection, `:help` and `Beamtalk help:` show internal classes and methods; help marks a method with `[internal]` if it is declared so itself or made by an internal field. Completion doesn't offer them to other packages.
 - All methods of an internal class are internal. The word in front of a method matters only in a public class.
 - **In a union, one class is enough.** For `ApiClient | Nil`, sending `buildHeaders:` is an error too, and the message names the class: "Method 'buildHeaders:' of 'ApiClient' is internal to package 'http' …". After `isNil ifFalse:` or in a `match:` arm, only what is left counts.
 - The check of signatures holds for a method defined with `>>`, and for a live edit, too. Make the class public, or change the type.
@@ -125,7 +130,7 @@ These are errors in another package:
 - **If all internal fields have a default,** the class also gets a constructor with only the public fields, such as `Template name: "x"`. If one has none, give it a default (`= nil` for a type such as `Node | Nil`), or offer a class method such as `parse:`.
 - **Its type can be an internal class:** `internal field: nodes :: List(Node)`.
 - **A method that you write wins:** with a method `nodes` in `Template`, `t nodes` is public and answers what the method answers.
-- **It is no protection for a secret.** `printString`, the Inspector and `:help` show the field, and `perform:`, `fieldAt:`, a receiver of unknown type and the prompt aren't checked. Use [`secretState`](guide-actors.md#secret-state-and-selectors-bt-4567) or [`secretFields`](guide-classes-and-values.md#secret-fields) for that.
+- **It is no protection for a secret.** `printString`, the Inspector and `:help` show the field, and `perform:`, `fieldAt:`, a receiver of unknown type and the prompt aren't checked. Use [`secretState`](guide-actors.md#secrets-in-logs) or [`secretFields`](guide-classes-and-values.md#secret-fields) for that.
 - A public field can't become internal in a subclass, not even in the same package.
 - It goes with `late`: `internal late state:`.
 - Beamtalk before 0.12.0 can't read it. A package that uses it sets `min-beamtalk = "0.12.0"` in `beamtalk.toml`.

@@ -918,10 +918,6 @@ full_stop(Text) ->
 
 %% What came, in words: the value when it `is_shown/1`, else its class.
 -spec got_words(term()) -> iodata().
-got_words(Got) when is_integer(Got), abs(Got) < 1 bsl 64 ->
-    integer_to_binary(Got);
-got_words(Got) when is_boolean(Got); Got =:= nil ->
-    atom_to_binary(Got);
 got_words([]) ->
     "an empty List";
 got_words(Got) when is_function(Got) ->
@@ -931,10 +927,15 @@ got_words(Got) when is_function(Got) ->
         {arity, N} -> ["a Block with ", integer_to_binary(N), " arguments"]
     end;
 got_words(Got) ->
-    Class = atom_to_binary(beamtalk_primitive:class_of(Got)),
-    case Class of
-        <<C, _/binary>> when C =:= $A; C =:= $E; C =:= $I; C =:= $O -> ["an ", Class];
-        _ -> ["a ", Class]
+    case is_shown(Got) of
+        true ->
+            format_text("~tp", [Got]);
+        false ->
+            Class = atom_to_binary(beamtalk_primitive:class_of(Got)),
+            case Class of
+                <<C, _/binary>> when C =:= $A; C =:= $E; C =:= $I; C =:= $O -> ["an ", Class];
+                _ -> ["a ", Class]
+            end
     end.
 
 -doc """

@@ -553,8 +553,8 @@ fn a_dependency_compiled_as_itself_keeps_its_own_namesake() {
     assert!(find_method(find_class(&flattened, "Rank"), "depOnly").is_some());
 }
 
-/// `docs/beamtalk-language-features.md` § Traits' `WorkerPool` example,
-/// verbatim, through the full analysis with nothing carried in.
+/// `docs/guide-generics-protocols-traits.md` § Traits' `WorkerPool` example, as
+/// the guide had it before BT-7393, through the full analysis with nothing carried in.
 #[test]
 fn docs_worker_pool_example_analyses_cleanly() {
     let source = "Value subclass: Worker

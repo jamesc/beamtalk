@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7402 fixture: an actor that makes block timers and hands them out, so that a
+// test can look at them when the actor has ended. See
+// stdlib/test/timer_ends_with_actor_test.bt.
+
+Actor subclass: TimerOwnerActor
+
+  makeEvery => Timer every: 20 do: [nil]
+
+  // Far enough away that only the end of the actor can end it.
+  makeAfter => Timer after: 600000 do: [nil]
+
+  // A timer that the block of another one makes, in that timer's process.
+  makeInnerIn: table =>
+    Timer after: 1 do: [table at: #inner put: (Timer every: 20 do: [nil])]
+
+  // The timer's block runs until `table` has an entry `#go`.
+  makeBusyIn: table =>
+    Timer
+      every: 1
+      do: [
+        table at: #running put: true
+        [(table at: #go) isNil] whileTrue: [Timer sleep: 5]
+        table at: #finished put: true
+      ]
+
+  // The actor stops itself after this message.
+  makeEveryAndStop =>
+    self stop
+    Timer every: 20 do: [nil]

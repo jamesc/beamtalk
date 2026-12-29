@@ -2,349 +2,195 @@
 
 Part of the [language guide](beamtalk-language-features.md): `Node`, remote actors, cluster names and the security model.
 
-## Distribution — Location-Transparent Actors (ADR 0126)
+An actor on another BEAM node is used like a local one: the same reference, the same sends, the same casts.
 
-Beamtalk actors are **location-transparent**: the same `.` (sync) and `!`
-(cast) sends that work between local actors work identically against an actor
-running on another BEAM node in the cluster. There is no special "remote actor" type — an `Actor`
-reference is an `Actor` reference, whether the process behind it lives here or
-across the network.
+| You want | Use |
+|---|---|
+| a node | `(Node named: #'worker@localhost') unwrap`, `Node current` |
+| to connect to it | `worker connect`, or just send something to it |
+| to start an actor there | `Counter spawnOn: worker` |
+| to find a named actor there | `Counter named: #counter on: worker` |
+| one name for the whole cluster | `Scheduler spawnAs: #scheduler scope: #global` |
+| to hear of nodes that come and go | the events `NodeUp` and `NodeDown` |
 
-A runnable three-node example, with a CI end-to-end run, is
-[`examples/cluster`](../examples/cluster/README.md): a coordinator farms jobs
-out to two worker nodes, loses one mid-call, and reassigns the work.
+[`examples/cluster`](../examples/cluster/README.md) is a complete program with three nodes: a coordinator gives jobs to two workers, loses one during a call, and assigns the work again.
 
-Distribution builds directly on the supervision, announcement, and
-value-object machinery described earlier in this document; see
-[ADR 0126](ADR/0126-distribution-location-transparent-actors.md) for the full
-design, including the failure-mode analysis and security model this section
-summarizes.
+## Nodes
 
-### `Node` — a first-class value
-
-`Node` wraps a BEAM node identity (`name@host`). It is a **value, not a
-proxy**: two `Node`s are equal iff their names are equal, and constructing
-one never touches the network.
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `Node(nonode@nohost)` vs `Node(btdocs_8175@localhost)`) -->
-```beamtalk
-Node current                                    // => Node(nonode@nohost)
-worker := (Node named: #'worker@localhost') unwrap
-worker name                                     // => #'worker@localhost'
-Node connected                                  // => #()  // visible connected nodes
-worker connect                                  // => Result ok: Node(worker@localhost)
-worker isConnected                              // => true
-worker disconnect                               // => true
-```
-
-> **`disconnect` does not keep the node away.** The next send to an actor on
-> that node (or `connect`/`ping`) reconnects it automatically (ADR 0126 §9, item 4;
-> not when the node runs with `-kernel dist_auto_connect never`), and `NodeUp`
-> fires again. Use it to drop a connection, not to fence a node
-> off.
-
-`connect` (and `ping`, which auto-connects) apply a security policy (see
-Security, below): a same-host connection always succeeds; an off-host
-connection is refused with `kind = insecure_distribution` unless this node
-runs TLS distribution. Deciding whether a host is this host takes a name
-lookup, which is bounded at 2 seconds per address family: a host that has not
-resolved by then is treated as off-host. `Node named:` only validates the `name@host` shape and
-never touches the network, so it always succeeds for a well-formed name —
-reachability is only proven by `connect`/`ping`.
-
-### Remote spawn and lookup
-
-Every actor spawn/lookup class-side selector gains an `on:` variant that
-targets a specific `Node`. Syntax, return types, and error kinds mirror the
-local form exactly — remote spawn always answers a `Result`, because
-reaching another node is an expected failure (ADR 0060), not a programming
-error:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 worker := (Node named: #'worker@localhost') unwrap
-c := (Counter spawnOn: worker) unwrap
-c node                                          // => Node(worker@localhost)
-c isRemote                                      // => true
-c increment                                     // an ordinary sync send — works identically to a local actor
+worker name                               // => #'worker@localhost'
+worker isConnected                        // => false
+(Node named: #worker) error kind          // => #invalid_node_name
 ```
 
-| Selector | Local form | Remote form |
+| Message | Answers |
+|---|---|
+| `Node named: #'name@host'` | a `Result` with the node. It checks the form of the name only, and asks nobody |
+| `Node current` | this node |
+| `Node connected` | a List of the visible nodes that are connected |
+| `connect` | a `Result` with the node |
+| `ping` | a Boolean; connects too |
+| `isConnected`, `isCurrent` | a Boolean |
+| `disconnect` | a Boolean |
+
+- A `Node` is a value. Two are equal if their names are equal.
+- **`disconnect` doesn't keep a node away.** The next send to an actor there connects again, and `NodeUp` is announced again. (Not if the node runs with `-kernel dist_auto_connect never`.)
+- **Another host needs TLS:** see [Security](#security).
+
+## Actors on Another Node
+
+```beamtalk
+Actor subclass: Counter
+  state: value = 0
+  increment => self.value := self.value + 1
+```
+
+```beamtalk
+here := Node current                      // the same with any other node
+c := (Counter spawnOn: here) unwrap
+c increment                               // => 1
+c node =:= here                           // => true
+c isRemote                                // => false
+(Counter spawnOn: worker) error kind      // => #node_down
+```
+
+| | Here | On a node |
 |----------|-----------|-------------|
-| Anonymous spawn | `spawn` | `spawnOn: node` |
-| Anonymous spawn with state args | `spawnWith: args` | `spawnWith: args on: node` |
-| Named + registered spawn | `spawnAs: name` | `spawnAs: name on: node` |
-| Lookup by registered name | `named: name` | `named: name on: node` |
-| List every registered actor | `allRegistered` | `allRegisteredOn: node` |
+| Start | `spawn` | `spawnOn: node` |
+| Start with state | `spawnWith: args` | `spawnWith: args on: node` |
+| Start with a name | `spawnAs: name` | `spawnAs: name on: node` |
+| Find by name | `named: name` | `named: name on: node` |
+| All named actors | `allRegistered` | `allRegisteredOn: node` |
 
-**Remote spawn is not idempotent.** A timeout after the far-side spawn
-actually succeeded leaves an unowned actor running on the target node — the
-spawning session has no way to tell "it never happened" from "it happened,
-but the reply was lost". A named spawn (`spawnAs:on:`) retried after
-`name_registered` can be recovered with `named:on:`; an anonymous `spawnOn:`
-has no such recovery — retry only when idempotency doesn't matter, or use a
-named spawn.
+- **The forms with a node always answer a `Result`.** The other error kinds are those of the local form.
+- **A start that times out may have worked.** Then an actor runs there that nobody knows. With `spawnAs:on:` you can find it: a second try gives `name_registered`, and `named:on:` answers the actor. With `spawnOn:` you can't.
+- **The new actor isn't linked** to the process that started it, and the workspace that started it doesn't track it. `ActorSpawned` is announced on the node where it runs. It lives until something stops it.
 
-**Remote spawn creates no link and no local tracking.** The spawned actor is
-never linked back to the spawning process (a link across a node boundary
-would turn every partition into a local crash), and the spawning workspace
-does not track it — `ActorSpawned` fires on the *target* node, not the
-caller's. The actor outlives the spawning session until something else stops
-it.
+### timeout and node_down
 
-### Cluster-unique names — `scope: #global`
+| Error kind | Meaning |
+|---|---|
+| `timeout` | no answer in time. The method may still run, or have run |
+| `node_down` | the connection to the node is gone. The actor may still run |
+| `no_such_process` | the node is there, but no actor has the name |
+| `resource_error` | the node is at its process limit and can't answer a question such as `isAlive` or a name lookup. `details` has the `node`. It can pass |
 
-A node-local registered name (`spawnAs:`, ADR 0079) is only visible on the
-node that registered it. Requesting `scope: #global` instead registers the
-name **cluster-wide**, backed by OTP's `global` module:
+- An ordinary send waits 5000 ms, as for a local actor. Erlang notices a silent network failure only after `net_ticktime`, 60 s by default. So you usually get `timeout` first. **Never take a `timeout` as proof that the actor didn't do it.**
+- **`isAlive`** asks the actor's node, for up to 5 seconds, and raises `node_down` or `timeout` if it can't answer. It never guesses. The same holds for `aPid isAlive`.
+- **`kill`** raises `node_down` if the signal is lost, and **`stop`** raises `node_down` and not `actor_dead`.
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
+## Cluster-Unique Names
+
+A name from `spawnAs:` is known on its own node. With `scope: #global` the whole cluster knows it, and only one actor can have it:
+
 ```beamtalk
-leader := (Scheduler spawnAs: #scheduler scope: #global) unwrap
-// from any node in the cluster:
-s := (Scheduler named: #scheduler scope: #global) unwrap
-s tick
+leader := (Counter spawnAs: #leader scope: #global) unwrap
+same := (Counter named: #leader scope: #global) unwrap    // from any node
+same increment                                            // => 1
 ```
 
-`scope: #global` is opt-in — the default stays node-local — and comes with
-real operational cost, not just a lookup convenience:
+Use it on purpose, not as the default, since it has a price:
 
-> **Mesh side effects.** `global` keeps a fully connected mesh between every
-> node that uses it, and OTP 25+ enables `prevent_overlapping_partitions` by
-> default: on partial connectivity, `global` actively **disconnects** nodes to
-> restore a consistent view. A program using `scope: #global` will observe
-> `NodeDown` events **caused by `global` itself**, not by an actual network
-> failure — don't assume every `NodeDown` means a real partition. `global`
-> also inherits the full-mesh registry's known scaling limits (every node
-> locks the global name table during a registration) — reach for it
-> deliberately, not as the default choice for cluster-wide lookup.
+- **It connects every node to every other.** If some can't reach each other, OTP disconnects nodes to get a consistent view. So a `NodeDown` may come from this and not from the network. Each registration locks the name table on all nodes, which limits how far a cluster can grow.
+- **A registration waits at most 5 seconds** for that lock. Then the new actor is stopped, and the `Result` has the error `timeout`, with the name in its `details`.
+- **`connect` waits up to 5 s** until the names are exchanged. If that takes longer, it logs it and answers `ok` all the same. A name registered right after may then not be visible on the other node yet.
+- **After a network split** the same name may exist twice. The actor on the node whose name sorts lower keeps it. The other is stopped with the reason `#globalNameConflict`: its `terminate:` runs, and `ActorStopped` has the reason. An actor always wins against a process that is no Beamtalk actor.
 
-> **Connect waits for `global`.** `Node connect` waits up to 5 s for OTP's
-> `global` to sync names with the new peer, so a `scope: #global` name
-> registered right after `connect` is normally visible from the peer at once.
-> If the sync times out, `connect` logs it and answers `ok` anyway.
+### Supervised Children with a Global Name
 
-> **Registration is bounded.** Registering a global name waits for `global`'s
-> cluster-wide lock, which another node may be holding. `spawnAs:scope: #global`
-> waits at most 5 seconds for it; if the lock is not free by then the new
-> actor is stopped and the result is an `Error` tagged `timeout`, whose
-> `details` name the requested name. A supervised `withName:scope: #global`
-> child in that situation is not started (a warning is logged), like one
-> whose name is held on another node.
-
-When a netsplit heals and the same global name was registered on both sides,
-Beamtalk's own resolver keeps the registrant on the node whose name sorts
-lower (it does not compare start times: they come from different hosts'
-clocks, which need not agree) and stops the other with a `#globalNameConflict`
-reason — never OTP's default `exit(Pid, kill)`, so the losing actor's
-`terminate` still runs and its `ActorStopped` announcement carries the reason.
-The one exception: a Beamtalk actor beats a process that is not one (an
-actor started by an older runtime during a rolling upgrade, say).
-
-A supervised `scope: #global` child whose name is held on another node — it
-lost a heal conflict, or another node's supervisor started first — stays down
-rather than restart-looping: its start is ignored, a warning is logged, and
-`SupervisionChildNameHeld` is announced with the child's id and the holder's
-node. Under `one_for_one` its siblings are unaffected. Nothing watches the
-name: the child stays down until a later `restartChild:` finds it free. While
-the name is still held, `restartChild:` answers `Result error:` with kind
-`#name_registered`, whose `details` `node` is the holder's `Node` (the
-announcement's `holderNode`). A start that is ignored because `global`'s
-registration lock timed out is only logged, and `restartChild:` answers
-`Result ok: nil` for it. A DynamicSupervisor whose child class names its
-child (`withName:`, with or without `scope: #global`) starts it only with
-the no-arg `startChild`; `startChild:` and `startChild:name:` answer
-`#child_start_failed`, whose hint says the child takes no args. When a
-`#global` pool child's name is held on another node, `startChild` answers the
-same `#name_registered` error and adds no child (no `SupervisionChildAdded`,
-no `maxChildren` slot used).
+`Scheduler supervisionSpec withName: #scheduler scope: #global` starts the child only if no other node has the name. Otherwise it stays down, and the other children start all the same. The same happens to a child that loses its name after a network split. A warning is logged, and `SupervisionChildNameHeld` is announced:
 
 ```beamtalk
 SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
   e holderNode ifNotNil: [:holder |
-    Transcript showCr: e name asString ++ " is held on "
-      ++ holder name asString
+    Transcript showCr: "{e name} is held on {holder name}"
   ]
 ]
 ```
 
-### The wire — what crosses a node boundary, and what doesn't
+- **Nobody watches the name.** The child stays down until a `restartChild:` finds the name free. While it is taken, `restartChild:` answers the error `name_registered`, with the other node as `node` in `details`.
+- If the lock wasn't free within 5 seconds, the child isn't started either. That is only logged, and `restartChild:` then answers `Result ok: nil`.
+- **In a pool** whose child class gives its child a name (`withName:`, global or not), only `startChild` works. `startChild:` gives `child_start_failed`, and `startChild:name:` gives `type_error`. If another node has the global name, `startChild` gives `name_registered` and adds no child.
 
-A send to a remote actor is encoded before it leaves the sender and decoded
-on arrival — transparently, with no change to the sending code. Every
-argument and result is walked and classified:
+## What Crosses a Node Boundary
 
-| What you send | Crosses the wire as |
+| What you send | On the other node |
 |----------------|---------------------|
-| Numbers, Strings, Symbols, `Value` subclasses, `Node` | Copied, `Value` instances enveloped (version-tagged, ADR 0123/0125) |
-| Actors, `Pid` | Allowed — pids are node-qualified natively; a registered-name reference is rewritten to carry its origin node |
-| A class object (e.g. `Counter`) | Rewritten to a by-name reference, resolved against the **receiving** node's own class registry — a class object never crosses as a remote process reference. One that skips the wire (an FFI or `rpc`/`erpc` result, a raw Erlang message) is its name too, so it is `==` to this node's class of that name and a message to it runs here; if this node has no such class, the message raises `class_not_found` (ADR 0167). From a peer on an earlier release, an object nested deeper than the result itself or an `{ok, _}` payload is not `==` to this node's class, but messages work. Decoding a wire reference to a class not registered on the receiving node raises `class_not_found` |
-| A metaclass object (e.g. `Counter class`) | Rewritten to a by-name metaclass reference (`{'$beamtalk_metaclass_ref', Name}`) and resolved to the **receiving** node's own metaclass of that name, exactly as a class object is (BT-5939); the same holds for one that skips the wire. A class not registered on the receiving node raises `class_not_found`. Nodes from before BT-5939 are not supported: they cannot exchange class or metaclass objects with this release (ADR 0158 D2 amendment) |
-| Blocks (closures) | Allowed, like Erlang funs — see the caveat below |
-| `IoDevice`, `ZlibStream` (`handleScope: #process`) | **Rejected** at encode time: `kind = not_serialisable` |
-| `Ets`, `AtomicCounter`, `Timer` (`handleScope: #node`) | **Rejected** at encode time: `kind = not_serialisable` — a handle that names a resource on *this* node is meaningless on another |
-| `Port`, `FileHandle`, `Subscription` | Flagged by the compile-time sendability check only. The wire passes them as raw terms, and they do not work on the far node |
-| An unassigned `late` slot | Travels as absent; the receiver's first read raises `UninitializedStateError` (kind `#uninitialized_state_error`) |
+| numbers, strings, Symbols, `Value` objects, `Node` | a copy |
+| actors, `Pid` | the same process. A reference by name keeps the node that it came from |
+| a class, such as `Counter`, or its metaclass | that node's own class of the same name. If it has none, `class_not_found` |
+| a block | works only if the class that wrote it is loaded there in the same version. Otherwise running it raises `remote_code_mismatch` |
+| an unassigned `late` slot | still unassigned: reading it raises `UninitializedStateError` |
+| `Ets`, `AtomicCounter`, `Timer`, `Subscription`, `FileHandle`, `IoDevice`, `ZlibStream`, and classes with [`handleScope:`](guide-actors.md#what-may-be-sent) | **refused** with `not_serialisable`: they are resources of this node. The compiler warns if it sees that the actor is on another node |
+| `Port` | sent, but it doesn't work there. The compiler warns |
 
-**A block whose defining class isn't loaded (at the same version) on the node
-where it runs raises `kind = remote_code_mismatch`** there — for a block
-invoked during the call that received it, that's the callee, relayed back to
-the sender like any other callee error; for a block stored and invoked
-later, it surfaces wherever it's eventually invoked.
+- The error for a block comes to the sender if the block runs during the call, and otherwise wherever it runs later.
+- A class that arrives in another way, in an Erlang `rpc` result or a raw message, is this node's class too. Without one, a message to it raises `class_not_found`.
 
-**Version skew is handled per message, not per connection.** An older
-envelope is migrated forward through the receiving class's `migrateFromVN:`
-chain; a **newer** envelope than the receiver knows is refused *before* any
-migration runs, with `kind = shape_version_ahead`. Two directions of that
-refusal have distinct consequences:
+### Different Versions of a Class
 
-- **Request direction:** the sync send's reply is the error — the receiving
-  actor's state is untouched, it never saw the message.
-- **Reply direction — the undecodable-reply caveat:** if the *caller* can't
-  decode the reply (a returned Value is newer than the caller knows), **the
-  method has already run and the callee's state has already changed** — the
-  caller raises `shape_version_ahead` (`details = #{direction => reply}`),
-  but the actor it called is not rolled back. This is a second
-  possibly-executed failure mode alongside the timeout caveat below; the ADR
-  0125 rule (upgrade the *receiving* side of a class first) avoids it for
-  requests, and for replies means upgrading a Value's *callers* first.
+Two nodes may have different [shape versions](guide-live-code.md#shape-versions) of a `Value` class, for example during an upgrade. An older object is migrated on arrival with the `migrateFromVN:` methods. A newer one is refused with `shape_version_ahead`:
 
-> **The timeout-vs-`node_down` caveat.** The ordinary 5000 ms sync-send
-> timeout (ADR 0043) applies unchanged across the network. Erlang only
-> detects a silent partition after `net_ticktime` (default 60 s) — so during
-> a real partition, a sync send will normally raise `timeout` **before**
-> anything raises `node_down`. These mean different things: `timeout` says
-> "no answer arrived in time" (the call may still be running, or may already
-> have completed on the far side — a timed-out call is at-most-once-*reply*,
-> not at-most-once-*execution*, identical to a local `gen_server:call`
-> timeout); `node_down` says "the runtime has confirmed the node is gone".
-> Don't treat a `timeout` as proof the remote actor never ran.
+- **In a message,** the actor never sees it, and the sender gets the error.
+- **In an answer, the method has already run,** and the actor's state has changed. Only the caller can't read the answer. `details` has `#direction => #reply`.
 
-**Lifecycle selectors on a remote actor (BT-5192).** `isAlive`, `kill` and
-`stop` follow the same rule: when the actor's node cannot be reached they raise
-`node_down` (or `timeout` when it does not answer in time), never an answer
-that guesses. `isAlive` asks the actor's node (up to 5 seconds) and answers
-`true` or `false` from there (an actor found with `named:on:` whose node cannot
-be reached raises `node_down` too, rather than answering `false`), and
-`aPid isAlive` does the same for a pid of another node; `kill`
-raises `node_down` when the kill signal is
-lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
-the actor may well still be running.
+So upgrade the receiving side first: the actors for what you send, the callers for what they get back.
 
-The class depends only on what happened, never on the selector or on whether
-tracing is on (BT-5729): a node
-whose connection is gone is `node_down`, a node that does not answer in time
-(a partition the net tick has not noticed yet, or an overloaded node) is
-`timeout`, and a name not registered on a live node is `no_such_process`.
-A node at its process limit has no room for the process that answers a query
-(`isAlive` of a pid, looking up a name, the queries on `Node`): that is a
-`resource_error`, whose `details` name the `node`, and it can pass.
-That holds for a remote pid and for an actor found with `named:on:`, whose
-name is looked up on its node first.
+## Cluster Events
 
-### Cluster events
-
-Node membership and shape-version skew are observed through the ordinary
-[Announcements](guide-observability.md#announcements--typed-events-adr-0093) substrate, not a
-polling API — subscribe to the event class you care about:
+Nodes that come and go are [announcements](guide-observability.md#announcements). Each node announces what it sees itself.
 
 ```beamtalk
 SystemAnnouncer current when: NodeUp do: [:e |
-  Transcript showCr: "joined: " ++ e node name asString
+  Transcript showCr: "joined: {e node name}"
 ]
 SystemAnnouncer current when: NodeDown do: [:e |
-  Transcript showCr: "lost " ++ e node name asString ++ " (" ++ e reason asString ++ ")"
+  Transcript showCr: "lost {e node name} ({e reason})"
 ]
 SystemAnnouncer current when: NodeShapeSkew do: [:e |
-  Transcript showCr: e node name asString ++ ": " ++ e className asString
-    ++ " local v" ++ e localVersion printString ++ " remote v" ++ e remoteVersion printString
+  Transcript showCr: "{e node name}: {e className} here v{e localVersion}, there v{e remoteVersion}"
 ]
 SystemAnnouncer current when: NodeVersionSkew do: [:e |
-  Transcript showCr: e node name asString ++ " runs Beamtalk "
-    ++ e remoteBeamtalkVersion printString ++ " wire v" ++ e remoteWireVersion printString
+  Transcript showCr: "{e node name} runs Beamtalk {e remoteBeamtalkVersion}, wire v{e remoteWireVersion}"
 ]
 ```
 
-- **`NodeUp`** / **`NodeDown`** fire for every visible node join/leave
-  (`NodeDown` carries a `reason` Symbol). Only *visible* nodes announce —
-  hidden (tooling) nodes never produce an event. Announcements stay
-  node-local (ADR 0093): each node announces its own view of membership,
-  never a cluster-wide broadcast.
-- **`NodeShapeSkew`** is an early-warning announcement, not a per-message
-  guard: when a node connects, and again whenever a class reloads while
-  peers stay connected, this node compares its own `Beamtalk shapeManifest`
-  against each connected peer's and announces one event per class whose
-  version differs. A peer too slow to answer, or at its process limit, is
-  asked again a few times while it stays connected. Only handlers already subscribed get an event,
-  so subscribe before connecting; `aNode shapeSkew` answers the count at any
-  time. A skew is announced once per connection: again only if
-  the class matches and then skews again, its versions change, or the peer
-  reconnects. It **never refuses the connection** — doing so would make
-  ADR 0125's rolling-upgrade procedure impossible — it only makes skew
-  visible before the first send actually fails on it (the per-message check
-  above is the real safety net). `aNode shapeSkew` (below) surfaces the same
-  information as a point-in-time, queryable snapshot rather than only a
-  live event stream. The count is kept on both sides: when one node reloads
-  a class, both it and the peer update their counts, and each announces
-  `NodeShapeSkew` if the class's skew is new to it. A class removed on
-  either node (`removeFromSystem`) is no longer shared, so it drops out of
-  both counts. A peer on an earlier Beamtalk release does not learn of such
-  a removal: its count, and this node's count of a class it removes, keep
-  the class until the nodes reconnect. Classes that change together, as in
-  a bulk load, are re-checked together: one round trip per peer, not one
-  per class. A re-check starts after a short window (at most half a second
-  from the first change) unless one is still running against that peer;
-  changes made meanwhile wait for it to finish, which can take as long as
-  the remote-call timeout for a slow peer. A peer that disconnects drops
-  out of the count.
-- **`NodeVersionSkew`** is announced once per connect (best-effort) when
-  the peer runs a different wire-format version (`localWireVersion` /
-  `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /
-  `remoteBeamtalkVersion`). A peer too old to report its versions is
-  announced too, with `nil` remote fields. A peer too slow to answer, or at
-  its process limit, is not: the failure is logged as a warning, because
-  neither is evidence of skew.
-  Like `NodeShapeSkew`, it **never refuses the connection**: a Beamtalk
-  version mismatch is the normal state of a rolling upgrade. The
-  per-message `wire_version_unsupported` check stays the safety net.
+| Event | When |
+|---|---|
+| `NodeUp`, `NodeDown` | a visible node joins or leaves. `NodeDown` has a `reason`, a Symbol |
+| `NodeShapeSkew` | a class has another shape version on a connected node; one event for each class |
+| `NodeVersionSkew` | at the connect, if the other node has another version of Beamtalk (`localBeamtalkVersion`, `remoteBeamtalkVersion`) or of the wire format (`localWireVersion`, `remoteWireVersion`). For a node too old to tell, the remote ones are `nil` |
 
-**Supervision-tree introspection reaches across nodes too:**
-`ProcessNavigation on: aNode` snapshots the *target* node's `default`-scope
-supervision tree via `erpc` (the same walk `ProcessNavigation default` runs
-locally, executed remotely) and returns `Result(ProcessNavigation, Error)` —
-every `SupervisionNode` in the result carries a `node` field naming which
-node it came from:
+- **Neither skew event refuses a connection,** since different versions are normal during an upgrade. A message that can't be read fails by itself, with `shape_version_ahead` or `wire_version_unsupported`.
+- **Subscribe before you connect:** earlier events don't come again.
+- **`NodeShapeSkew` is checked** at the connect and when a class is reloaded, on both nodes, shortly after the change. It comes once per connection, and again only if the versions change, or match and then differ again.
+- A node that is too slow or at its process limit is asked again a few times for `NodeShapeSkew`. For `NodeVersionSkew` a warning is logged.
+- A class that is removed on one node no longer counts. If the other node runs an earlier release, it counts until the nodes connect again.
 
-<!-- btskip: does not run as written: Cannot send 'on:' to ProcessNavigation (node is unreachable) -->
+### Asking a Node
+
+| Message | Answers a `Result` with |
+|---|---|
+| `aNode shapeSkew` | how many classes have another shape version there, also without a subscription. Needs a connection: it doesn't connect by itself |
+| `aNode shapeManifest` | the shape versions of its classes |
+| `aNode actors`, `actorsOf: aClass`, `actorAt: pidString` | its actors |
+| `aNode processes`, `aNode supervisors` | its [supervision tree](guide-supervision.md#looking-at-the-live-tree); the supervisor of its application and those started with `spawn` and the like, or with `Workspace startSupervisor:` |
+| `ProcessNavigation on: aNode` | the same tree; each `SupervisionNode` has the `node` that it is on |
+
 ```beamtalk
-(ProcessNavigation on: worker) unwrap tree nodesOfKind: #beamtalkActor
+here actors isOk                                        // => true
+(ProcessNavigation on: here) isOk                       // => true
+worker actors error kind                                // => #node_down
 ```
 
-`aNode shapeSkew` answers a node's current shape-skew count (how many classes
-differ in version from this node's own); mapping it over `Node connected`
-gives the cross-surface `nodes` operation reached identically from the REPL,
-MCP, and LiveView surfaces (see
-[`docs/development/surface-parity.md`](development/surface-parity.md)).
-The per-node queries `aNode actors`, `actorsOf:`, `actorAt:`, `processes` and
-`supervisors` reach a peer via `erpc` and answer `Result` values; a down peer
-yields an `Error` tagged `node_down`, never a raise.
+A node that can't be reached gives an error in the `Result`, `node_down`, and nothing is raised.
 
-### Security model
+## Security
 
-`connect` (and anything that connects as a side effect: `ping`, a remote
-spawn, `shapeManifest`) applies a host policy: a same-host connection is
-always allowed; an off-host connection is refused with `kind =
-insecure_distribution` unless this node runs TLS distribution
-(`-proto_dist inet_tls`). This guard is advisory for the *language* surface,
-not an enforcement boundary — raw `net_kernel` calls via `Erlang` FFI, and
-Erlang's own auto-connect on a send to a remote pid, bypass it. There is no
-cookie API at the language level (the cookie is a VM-level `-setcookie`
-concern, ADR 0020/0058).
+- **`connect` refuses a node on another host** with `insecure_distribution`, unless this node uses TLS (`-proto_dist inet_tls`). So do a remote spawn, `shapeManifest` and the other questions to a node, and `ping` answers `false`. A node on this host is always allowed. If the host's name can't be resolved within 2 seconds (for IPv4 and IPv6 each), it counts as another host.
+- **That check is a help, not a wall.** Erlang calls to `net_kernel`, and a send to a pid on another node, connect without it.
+- **Hidden nodes** (`-hidden`) are for tools that look at a cluster without joining it. They aren't in `Node connected`, and cause no events and no skew checks. Beamtalk's own way to attach to a running node uses one, so its nodes don't announce `NodeUp`.
+- **The cookie** is set for the VM, with `-setcookie`. Beamtalk has no message for it.
 
-Only *visible* nodes participate in distribution transparency (spawn,
-lookup, cluster events); a **hidden** node (`-hidden`) never appears in
-`Node connected`, never fires `NodeUp`/`NodeDown`, and is excluded from
-shape-skew checks — hidden nodes are for tooling that observes or attaches
-to a cluster without joining it as a peer. Beamtalk's own attach front (ADR
-0097) starts as a hidden node (BT-3616), so attaching to a cluster never fires
-`NodeUp` on its members.
+(ADR [0126](ADR/0126-distribution-location-transparent-actors.md))

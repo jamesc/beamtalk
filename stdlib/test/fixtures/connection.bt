@@ -1,8 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-4024: the § Continuations (`continueWith:`) example from
-// docs/beamtalk-language-features.md. The `{#ready, s}` arm calls a method
+// BT-4024: an example of `continueWith:`; see
+// docs/guide-servers-and-timers.md § A Step Before the Next Message.
+// The `{#ready, s}` arm calls a method
 // rather than holding a `[ ... ]` block, which would be a value that never runs.
 
 Server subclass: Connection

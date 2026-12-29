@@ -373,8 +373,9 @@ strip_init_ack_key(State) ->
     State.
 
 -doc """
-BT-3992: add the initialize-ack target `{self(), AckRef, Author}` to a spawn's
-start args (BT-5856: `Author` is the spawner's session author, or `undefined`). Every Beamtalk start path (`safe_spawn/2`, `safe_spawn_linked/2`,
+BT-3992: add the initialize-ack target `{self(), AckRef, Author, Waiting}` to a spawn's
+start args (BT-5856: `Author` is the spawner's session author, or `undefined`; BT-7405:
+`Waiting` is who waits for this start, `beamtalk_actor_send:waiting_chain/0`). Every Beamtalk start path (`safe_spawn/2`, `safe_spawn_linked/2`,
 `safe_spawn_named/5`) goes through this and then await_initialize/3; the
 actor strips the key from its state in `init/1` (take_init_ack/2). Start
 args that are not a map (a hand-written gen_server's own shape) carry no
@@ -385,7 +386,13 @@ with_init_ack(InitArgs) when is_map(InitArgs) ->
     AckRef = make_ref(),
     %% BT-5856: the spawner's session author rides in the ack target, so
     %% `initialize` and its `continueWith:` steps record it (take_init_ack/2).
-    Target = {self(), AckRef, beamtalk_refactor_support:session_author()},
+    Target = {
+        self(),
+        AckRef,
+        beamtalk_refactor_support:session_author(),
+        %% BT-7405: so that a sync send to one of them is a `deadlock_detected`.
+        beamtalk_actor_send:waiting_chain()
+    },
     {InitArgs#{?BT_INIT_ACK_KEY => Target}, AckRef};
 with_init_ack(InitArgs) ->
     {InitArgs, none}.

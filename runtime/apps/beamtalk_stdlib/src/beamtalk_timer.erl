@@ -63,6 +63,17 @@ started (all further ticks of a repeating timer). `false` means there was
 nothing left to stop: a one-shot had already fired, or the timer had ended or
 was already cancelled.
 
+## Who a block timer ends with (BT-7402)
+
+A block timer that an actor made ends with that actor, however the actor ends. The
+link does that for an abnormal end only, so the timer process also monitors the actor.
+A block that runs at a normal end (`stop`) is finished and does not run again, as after
+`cancel`. A timer that a block of such a timer makes belongs to the same actor.
+
+A process that is no actor (a script, an evaluation in the REPL, a test) leaves its
+timers running when it ends normally: an evaluation ends as soon as it has answered
+the Timer.
+
 ## A block that fails (BT-7290)
 
 An error in a block is logged as a warning, and an `every:do:` timer goes on. A
@@ -78,7 +89,7 @@ A reload of the block's class has two effects, and neither stops the load:
   timer process monitors it and logs its end (`block_ended/3`). It then exits with the
   same reason, so the caller gets the exit signal as before. To live long enough for
   that, the timer process traps exits, and passes on any other exit signal
-  as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/4`).
+  as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/5`).
 
 ## FFI Shims
 
@@ -104,10 +115,8 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 -endif.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
-
-%% Largest delay `erlang:send_after/3` and `receive ... after` accept.
--define(MAX_TIMEOUT_MS, 4294967295).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Timer', atom() => term()}.
 -export_type([t/0]).
@@ -517,7 +526,7 @@ send_once(Ms, Dest, Msg) ->
 ) -> ok.
 send_loop(Ms, Dest, Msg, Mon, Next) ->
     Wait = max(0, Next - erlang:monotonic_time(millisecond)),
-    wait_or_cancel(Wait, {none, Mon, fun(_Reason) -> ok end}, fun() ->
+    wait_or_cancel(Wait, {none, #{Mon => fun(_Reason) -> ok end}}, fun() ->
         %% badarg only if a registered name vanished just before this send
         (try
             Dest ! Msg
@@ -549,18 +558,19 @@ ask(Pid, Question) ->
             false
     end.
 
-%% What a timer process watches while it waits, and what to do when that ends.
--type watched() :: {pid() | none, reference() | none, fun((Reason :: term()) -> ok)}.
+%% What a timer process watches while it waits: the process of its block, and for each
+%% monitor what to do when that process ends.
+-type watched() :: {pid() | none, #{reference() | none => fun((Reason :: term()) -> ok)}}.
 
 -spec no_target() -> watched().
 no_target() ->
-    {none, none, fun(_Reason) -> ok end}.
+    {none, #{}}.
 
 %% The wait every timer process shares: answer `ask/2`, stop on a cancel or on the
 %% `'DOWN'` of what it watches; otherwise run `OnTimeout` after `Ms`. The `'EXIT'`
 %% clauses are for a block timer, which traps exits.
 -spec wait_or_cancel(non_neg_integer(), watched(), fun(() -> ok)) -> ok.
-wait_or_cancel(Ms, {Watched, Mon, OnDown} = Target, OnTimeout) ->
+wait_or_cancel(Ms, {Watched, OnDown} = Target, OnTimeout) ->
     Started = erlang:monotonic_time(millisecond),
     Again = fun() ->
         Waited = erlang:monotonic_time(millisecond) - Started,
@@ -573,8 +583,8 @@ wait_or_cancel(Ms, {Watched, Mon, OnDown} = Target, OnTimeout) ->
         {is_active, From, Ref} ->
             From ! {Ref, true},
             Again();
-        {'DOWN', Mon, process, _, Reason} ->
-            OnDown(Reason);
+        {'DOWN', Mon, process, _, Reason} when is_map_key(Mon, OnDown) ->
+            (maps:get(Mon, OnDown))(Reason);
         {'EXIT', From, Reason} ->
             ok = pass_on_exit(From, Reason, Watched),
             Again()
@@ -595,8 +605,13 @@ pass_on_exit(_From, Reason, _Watched) -> exit(Reason).
 -record(block, {
     timer :: once | repeat,
     function :: function(),
-    mfa :: {module(), atom() | [], arity()}
+    mfa :: {module(), atom() | [], arity()},
+    %% The actor that the timer ends with, if an actor made it.
+    owner :: pid() | undefined
 }).
+
+%% In the process of a block: the timer's `owner`, for the timers that the block makes.
+-define(OWNER_KEY, '$bt_timer_owner').
 
 %% Start the process of an `after:do:` (`once`) or `every:do:` (`repeat`) timer,
 %% linked to the caller. BT-5842: `Block` runs for the session author that set
@@ -605,27 +620,50 @@ pass_on_exit(_From, Reason, _Watched) -> exit(Reason).
 start_block_timer(Ms, Mode, Function) ->
     [{module, Module}, {name, Name}, {arity, Arity}] =
         [erlang:fun_info(Function, Item) || Item <- [module, name, arity]],
-    Block = #block{timer = Mode, function = Function, mfa = {Module, Name, Arity}},
+    Block = #block{
+        timer = Mode, function = Function, mfa = {Module, Name, Arity}, owner = maker_actor()
+    },
     RunnerFun = beamtalk_refactor_support:with_session_author(fun() -> block_runner(Block) end),
     spawn_link(fun() ->
         _ = process_flag(trap_exit, true),
-        block_timer(Ms, Block, RunnerFun, undefined)
+        block_timer(Ms, Block, RunnerFun, monitor_owner(Block), undefined)
     end).
 
+%% The actor that a timer made in this process ends with, if any.
+-spec maker_actor() -> pid() | undefined.
+maker_actor() ->
+    case get('$beamtalk_actor') of
+        undefined -> get(?OWNER_KEY);
+        _Class -> self()
+    end.
+
+%% An owner that has ended already gives its `'DOWN'` at once.
+-spec monitor_owner(#block{}) -> reference() | none.
+monitor_owner(#block{owner = undefined}) -> none;
+monitor_owner(#block{owner = Owner}) -> erlang:monitor(process, Owner).
+
 -spec block_timer(
-    non_neg_integer(), #block{}, fun(() -> ok), {pid(), reference()} | undefined
+    non_neg_integer(),
+    #block{},
+    fun(() -> ok),
+    reference() | none,
+    {pid(), reference()} | undefined
 ) -> ok.
-block_timer(Ms, Block, RunnerFun, Runner0) ->
+block_timer(Ms, Block, RunnerFun, OwnerMon, Runner0) ->
+    %% `none` is the key of no monitor.
+    OwnerDown = #{OwnerMon => fun(_Reason) -> ok end},
     Watched =
         case Runner0 of
-            undefined -> no_target();
-            {Pid0, Mon0} -> {Pid0, Mon0, fun(Reason) -> block_ended(Block, Pid0, Reason) end}
+            undefined ->
+                {none, OwnerDown};
+            {Pid0, Mon0} ->
+                {Pid0, OwnerDown#{Mon0 => fun(Reason) -> block_ended(Block, Pid0, Reason) end}}
         end,
     wait_or_cancel(Ms, Watched, fun() ->
         {Pid, Mon} = Runner = ensure_runner(Runner0, RunnerFun),
         Pid ! {run_block, self()},
-        case await_block(Pid, Mon, Block, false) of
-            next -> block_timer(Ms, Block, RunnerFun, Runner);
+        case await_block(Pid, Mon, OwnerMon, Block, false) of
+            next -> block_timer(Ms, Block, RunnerFun, OwnerMon, Runner);
             stop -> ok
         end
     end).
@@ -635,10 +673,10 @@ ensure_runner(undefined, RunnerFun) -> spawn_opt(RunnerFun, [link, monitor]);
 ensure_runner(Runner, _RunnerFun) -> Runner.
 
 %% Answer `ask/2` while the block runs. A one-shot has fired, so it cannot be
-%% cancelled any more; cancelling a repeating timer stops its further ticks.
-%% `stop` when there is no further tick to wait for.
--spec await_block(pid(), reference(), #block{}, boolean()) -> next | stop.
-await_block(Pid, Mon, #block{timer = Mode} = Block, Cancelled) ->
+%% cancelled any more; cancelling a repeating timer stops its further ticks, and so does
+%% the end of the actor that it ends with. `stop` when there is no further tick to wait for.
+-spec await_block(pid(), reference(), reference() | none, #block{}, boolean()) -> next | stop.
+await_block(Pid, Mon, OwnerMon, #block{timer = Mode} = Block, Cancelled) ->
     receive
         {block_done, Pid} when Mode =:= repeat, not Cancelled ->
             next;
@@ -647,16 +685,18 @@ await_block(Pid, Mon, #block{timer = Mode} = Block, Cancelled) ->
         {cancel, From, Ref} ->
             Stopped = Mode =:= repeat andalso not Cancelled,
             From ! {Ref, Stopped},
-            await_block(Pid, Mon, Block, Cancelled orelse Stopped);
+            await_block(Pid, Mon, OwnerMon, Block, Cancelled orelse Stopped);
         {is_active, From, Ref} ->
             From ! {Ref, not Cancelled},
-            await_block(Pid, Mon, Block, Cancelled);
+            await_block(Pid, Mon, OwnerMon, Block, Cancelled);
+        {'DOWN', OwnerMon, process, _, _Reason} ->
+            await_block(Pid, Mon, none, Block, true);
         {'DOWN', Mon, process, Pid, Reason} ->
             ok = block_ended(Block, Pid, Reason),
             stop;
         {'EXIT', From, Reason} ->
             ok = pass_on_exit(From, Reason, Pid),
-            await_block(Pid, Mon, Block, Cancelled)
+            await_block(Pid, Mon, OwnerMon, Block, Cancelled)
     end.
 
 %% The process of the block ended under it: killed because a load replaced the code it
@@ -704,7 +744,8 @@ block_ended(#block{function = Function} = Block, Pid, Reason) ->
 %% normal exit, so it monitors the timer while it waits for the next tick, and
 %% only then: a block can empty its own mailbox.
 -spec block_runner(#block{}) -> ok.
-block_runner(Block) ->
+block_runner(#block{owner = Owner} = Block) ->
+    _ = Owner =/= undefined andalso put(?OWNER_KEY, Owner),
     receive
         {run_block, Timer} -> run_ticks(Block, Timer, #{})
     end.

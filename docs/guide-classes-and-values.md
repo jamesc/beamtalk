@@ -173,7 +173,7 @@ apiKey key
 - **Not redacted:** a secret that your code puts into a String (`"key is {k key}"`) or passes on by itself; Erlang's raw views (`sys:get_state`, `sys:log(Pid, get)`, `sys:trace`, and the process dictionary and debug terms in `sys:get_status`); and the `sys:get_status` of a hand-written gen_server or an OTP supervisor. The crash reports of those two are redacted.
 - **A `printString` of your own decides for itself.** If it includes the field, the secret shows in the REPL, in interpolated strings and in what logs that text. Crash logs and the Inspector don't use `printString` and stay redacted.
 - **The method body is a literal list of symbols,** each a field of the class or a superclass; anything else is a compile error. A subclass adds to the list of its superclass.
-- Only a Value can have it. An Actor uses [`class secretState`](guide-actors.md#secret-state-and-selectors-bt-4567); on any other class it is a compile error.
+- Only a Value can have it. An Actor uses [`class secretState`](guide-actors.md#secrets-in-logs); on any other class it is a compile error.
 - **What the runtime can't know, it hides.** The class is looked up when the value is shown, so a reload that changes the list also applies to older values. Every field is redacted if the class was removed, isn't loaded or exists only on another node, or if `ClassBuilder` gave it the `secretFields` method. So is a field that the class no longer declares, and, in a log, everything past one million terms.
 
 ## Fields
@@ -238,7 +238,7 @@ There is no `classState:`, and `self.x` in a class method is a compile error. Ch
 | a counter | `AtomicCounter` |
 | a cache | `Ets`, or the `state:` of an Actor |
 | a constant | a class method: `class limit => 100` |
-| a value that is expensive to build | [`PersistentTerm at: key ifAbsentPut: [...]`](guide-actors.md#persistentterm-build-once-computed-constants-adr-0153) |
+| a value that is expensive to build | [`PersistentTerm at: key ifAbsentPut: [...]`](guide-actors.md#constants-that-are-expensive-to-build) |
 
 **A singleton is a named Actor,** and `current` asks for it each time:
 
@@ -543,7 +543,7 @@ Tally tally                // => 15
 - **Inheritance** works as for a class in a file, also when the superclass is reloaded. A `printString` or `displayString` of a superclass wins over the one of `Object`.
 - **An existing name is replaced,** also for compiled code: subclasses and callers use the new methods from then on. `superclass:` may name another superclass. One that is missing, or is the class itself or below it, is refused, and nothing changes. Loading the class from source takes it back.
 - **No actors:** a built class below `Actor` or `Supervisor` can't be started, `spawn` raises an error. Define a subclass of it in source and spawn that.
-- **A class method over a compiled one:** `classMethods:` may name a selector that the compiled class has. A warning is logged, and all sends run the new method, `self` sends too, until the class is reloaded. `X class removeSelector: #sel` takes it back earlier. See [Removing methods](guide-live-code.md#removing-methods--removeselector-and-removeselectorifabsent-adr-0112).
+- **A class method over a compiled one:** `classMethods:` may name a selector that the compiled class has. A warning is logged, and all sends run the new method, `self` sends too, until the class is reloaded. `X class removeSelector: #sel` takes it back earlier. See [Removing methods](guide-live-code.md#removing-methods).
 - To change a method of a running class, use a [live edit](guide-live-code.md#live-patching), `Counter class >> limit => 100`, or from Erlang send `compile:source:`.
 
 ## What It Is in OTP

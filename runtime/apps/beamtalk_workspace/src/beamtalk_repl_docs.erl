@@ -47,6 +47,10 @@ Method docs are retrieved via `>> #selector` (CompiledMethod maps).
 ]).
 -endif.
 
+%% An own method in a class's help: its selector, signature, doc and modifiers.
+-type own_method() ::
+    {atom(), binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}.
+
 -doc """
 Format documentation for a class, including method listing.
 Returns `{ok, FormattedBinary}` or `{error, Reason}`.
@@ -83,10 +87,8 @@ format_class_docs(ClassName) ->
                     fun(Selector, {DefiningClass, MethodInfo}, {OwnAcc, InhAcc}) ->
                         case DefiningClass of
                             ClassName ->
-                                MethodSealed = maps:get(is_sealed, MethodInfo, false),
-                                MethodInternal =
-                                    maps:get(visibility, MethodInfo, public) =:= internal,
-                                {[{Selector, MethodSealed, MethodInternal} | OwnAcc], InhAcc};
+                                Tags = beamtalk_hierarchy_docs:method_tags(MethodInfo),
+                                {[{Selector, Tags} | OwnAcc], InhAcc};
                             _ ->
                                 {OwnAcc, [{Selector, DefiningClass} | InhAcc]}
                         end
@@ -96,12 +98,7 @@ format_class_docs(ClassName) ->
                 ),
 
                 %% Get method signatures and docs from runtime for own methods
-                OwnSelectors = lists:sort([S || {S, _, _} <- Own]),
-                SealedMap = #{S => Sealed || {S, Sealed, _} <- Own},
-                InternalMap = #{S => Int || {S, _, Int} <- Own},
-                OwnDocs = get_method_signatures_with_modifiers(
-                    ClassName, OwnSelectors, SealedMap, InternalMap
-                ),
+                OwnDocs = get_method_signatures_with_modifiers(ClassName, lists:keysort(1, Own)),
 
                 %% Group inherited by defining class
                 InheritedGrouped = group_by_class(lists:sort(Inherited)),
@@ -322,10 +319,11 @@ normalize_class_doc(Doc) when is_binary(Doc) -> Doc.
 
 -doc """
 Get method doc info from a CompiledMethod map.
-Returns {Signature, DocText | none, IsSealed, IsInternal}.
+Returns {Signature, DocText | none, Tags}.
 ADR 0071 Phase 5: Now includes method-level visibility.
 """.
--spec method_doc_info(map(), atom()) -> {binary(), binary() | none, boolean(), boolean()}.
+-spec method_doc_info(map(), atom()) ->
+    {binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}.
 method_doc_info(MethodObj, SelectorAtom) ->
     %% Extract doc from __doc__ field
     Doc =
@@ -339,18 +337,8 @@ method_doc_info(MethodObj, SelectorAtom) ->
             nil -> atom_to_binary(SelectorAtom, utf8);
             SigBin when is_binary(SigBin) -> SigBin
         end,
-    %% Extract is_sealed and visibility from __method_info__
-    {IsSealed, IsInternal} =
-        case maps:get('__method_info__', MethodObj, #{}) of
-            MethodInfo when is_map(MethodInfo) ->
-                {
-                    maps:get(is_sealed, MethodInfo, false),
-                    maps:get(visibility, MethodInfo, public) =:= internal
-                };
-            _ ->
-                {false, false}
-        end,
-    {Signature, Doc, IsSealed, IsInternal}.
+    Tags = beamtalk_hierarchy_docs:method_tags(maps:get('__method_info__', MethodObj, #{})),
+    {Signature, Doc, Tags}.
 
 -doc """
 Resolve a method's `{Doc, Signature}` exactly the way `:help ClassName selector`
@@ -379,7 +367,7 @@ method_doc_signature_resolved(Class, ClassSide, Selector) ->
         end,
     try Resolve(Class, Selector) of
         {ok, MethodObj, _DefClass} ->
-            {Sig, Doc, _IsSealed, _IsInternal} = method_doc_info(MethodObj, Selector),
+            {Sig, Doc, _Tags} = method_doc_info(MethodObj, Selector),
             {doc_to_null(Doc), Sig};
         not_found ->
             {null, null}
@@ -391,23 +379,18 @@ method_doc_signature_resolved(Class, ClassSide, Selector) ->
 doc_to_null(none) -> null;
 doc_to_null(Doc) when is_binary(Doc) -> Doc.
 
--doc """
-Get method signatures and docs with both sealed and internal flags.
-ADR 0071 Phase 5: Extended version that includes method visibility.
-""".
+-doc "The signature, doc and modifiers of each `{Selector, Tags}`.".
 -spec get_method_signatures_with_modifiers(
-    atom(), [atom()], map(), map()
+    atom(), [{atom(), [beamtalk_hierarchy_docs:method_tag()]}]
 ) ->
-    [{atom(), binary(), binary() | none, boolean(), boolean()}].
-get_method_signatures_with_modifiers(Class, Selectors, SealedMap, InternalMap) ->
+    [own_method()].
+get_method_signatures_with_modifiers(Class, Methods) ->
     lists:map(
-        fun(Selector) ->
+        fun({Selector, Tags}) ->
             {Sig, Doc} = get_method_doc_from_class(Class, Selector),
-            IsSealed = maps:get(Selector, SealedMap, false),
-            IsInternal = maps:get(Selector, InternalMap, false),
-            {Selector, Sig, Doc, IsSealed, IsInternal}
+            {Selector, Sig, Doc, Tags}
         end,
-        Selectors
+        Methods
     ).
 
 -doc "Get method signature and doc text from a class's runtime state.".
@@ -418,7 +401,7 @@ get_method_doc_from_class(Class, Selector) ->
         nil ->
             {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->
-            {Sig, Doc, _IsSealed, _IsInternal} = method_doc_info(MethodObj, Selector),
+            {Sig, Doc, _Tags} = method_doc_info(MethodObj, Selector),
             {Sig, Doc}
     end.
 
@@ -485,16 +468,13 @@ group_by_class(Methods) ->
         )
     ).
 
--doc """
-Format the complete class documentation output.
-ADR 0071 Phase 5: OwnDocs may be 5-tuples with internal flag.
-""".
+-doc "Format the complete class documentation output.".
 -spec format_class_output(
     atom(),
     atom() | none,
     map(),
     binary() | none,
-    [{atom(), binary(), binary() | none, boolean(), boolean()}],
+    [own_method()],
     [{atom(), [atom()]}],
     [{atom(), binary()}]
 ) -> binary().
@@ -600,26 +580,10 @@ format_modifiers(Modifiers) ->
         _ -> iolist_to_binary([<<"\n">>, lists:join(<<" ">>, Tags)])
     end.
 
--doc """
-Format a single method line in the class doc method listing.
-ADR 0071 Phase 5: Handles 5-tuple with both sealed and internal flags.
-""".
--spec format_method_line({atom(), binary(), binary() | none, boolean(), boolean()}) -> binary().
-format_method_line({_Sel, Sig, _Doc, IsSealed, IsInternal}) ->
-    Tags = lists:filter(fun(T) -> T =/= <<>> end, [
-        case IsInternal of
-            true -> <<"[internal]">>;
-            false -> <<>>
-        end,
-        case IsSealed of
-            true -> <<"[sealed]">>;
-            false -> <<>>
-        end
-    ]),
-    case Tags of
-        [] -> iolist_to_binary([<<"  ">>, Sig]);
-        _ -> iolist_to_binary([<<"  ">>, Sig, <<" ">>, lists:join(<<" ">>, Tags)])
-    end.
+-doc "Format a single method line in the class doc method listing.".
+-spec format_method_line(own_method()) -> binary().
+format_method_line({_Sel, Sig, _Doc, Tags}) ->
+    beamtalk_hierarchy_docs:append_tags(<<"  ", Sig/binary>>, Tags).
 
 -doc """
 Format package provenance for a class (ADR 0070 Phase 5).
@@ -770,11 +734,9 @@ format_see_also(Entries) ->
     atom(),
     binary(),
     atom(),
-    {binary(), binary() | none, boolean(), boolean()}
+    {binary(), binary() | none, [beamtalk_hierarchy_docs:method_tag()]}
 ) -> binary().
-format_method_output(
-    ClassName, SelectorBin, DefiningClass, {Signature, DocText, IsSealed, IsInternal}
-) ->
+format_method_output(ClassName, SelectorBin, DefiningClass, {Signature, DocText, Tags}) ->
     Header = iolist_to_binary([
         <<"== ">>,
         atom_to_binary(ClassName, utf8),
@@ -782,22 +744,7 @@ format_method_output(
         SelectorBin,
         <<" ==">>
     ]),
-    %% ADR 0071 Phase 5: Show [internal] and [sealed] modifier tags
-    ModifierTags = lists:filter(fun(T) -> T =/= <<>> end, [
-        case IsInternal of
-            true -> <<"[internal]">>;
-            false -> <<>>
-        end,
-        case IsSealed of
-            true -> <<"[sealed]">>;
-            false -> <<>>
-        end
-    ]),
-    SealedLine =
-        case ModifierTags of
-            [] -> <<>>;
-            _ -> iolist_to_binary([<<"\n">>, lists:join(<<" ">>, ModifierTags)])
-        end,
+    TagLine = beamtalk_hierarchy_docs:tag_line(Tags),
     Inherited =
         case DefiningClass of
             ClassName ->
@@ -815,7 +762,7 @@ format_method_output(
             none -> <<>>;
             Text -> iolist_to_binary([<<"\n\n">>, Text])
         end,
-    iolist_to_binary([Header, SealedLine, Inherited, SignatureLine, Doc]).
+    iolist_to_binary([Header, TagLine, Inherited, SignatureLine, Doc]).
 
 -doc "Format a summary of selectors: show all if ≤5, else first 3 + count.".
 -spec format_selector_summary(non_neg_integer(), [atom()]) -> iolist().

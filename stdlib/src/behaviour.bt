@@ -751,16 +751,15 @@ abstract Object subclass: Behaviour
   /// `sendersOf: aSelector` (ADR 0087) reports every textual send of that
   /// selector project-wide, regardless of which class's implementation the
   /// sender actually meant — auto-rewriting all of them could silently
-  /// corrupt unrelated code that happens to share a selector name. Only a
-  /// `self`/`super` send whose owner is this class or one of its
-  /// subclasses, AND ONLY when no override of `aSelector` exists anywhere
-  /// in that subclass tree, is auto-rewritten. Everything else — an
-  /// arbitrary-receiver send (the common external-caller case), an
-  /// unrelated class sharing the selector name, a send in the default value of
-  /// a field, or every self/super site
-  /// when an override exists anywhere — is reported as a `candidate_sites`
-  /// entry on the resulting ChangeLog entry for human/agent review, never
-  /// rewritten automatically.
+  /// corrupt unrelated code that happens to share a selector name. The method,
+  /// every override of it in a subclass, and the `self`/`super` sends in this
+  /// class and its subclasses are renamed together. Renaming only an override
+  /// is refused: send the message to the class that defines the method first.
+  /// Everything else — an arbitrary-receiver send (the common external-caller
+  /// case), an unrelated class sharing the selector name, a send in the default
+  /// value of a field — is reported as a `candidate_sites` entry on the
+  /// resulting ChangeLog entry for human/agent review, never rewritten
+  /// automatically.
   ///
   /// A collision with an existing local selector is refused loudly rather
   /// than silently overwritten, the same way `renameTo:` refuses an

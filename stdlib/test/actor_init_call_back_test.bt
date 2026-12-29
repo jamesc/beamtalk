@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7405: an `initialize` that sends to the actor which spawned it. That actor waits for
+// the `initialize`, so neither can go on: `deadlock_detected` at once, instead of a
+// `timeout` after 5 s.
+//
+// Fixtures: stdlib/test/fixtures/init_call_*.bt
+
+TestCase subclass: ActorInitCallBackTest
+  field: parent = nil
+
+  setUp => self.parent := InitCallBackParent spawn
+
+  tearDown => self.parent stop
+
+  testSpawnWith =>
+    self assert: (self.parent spawnKind: #direct) equals: #deadlock_detected
+
+  testSpawnMonitoredWith =>
+    self assert: self.parent spawnMonitoredKind equals: #deadlock_detected
+
+  testSpawnWithAs =>
+    self assert: (self.parent spawnAsKind: #bt7405_child) equals: #deadlock_detected
+
+  // The `initialize` asks a third actor, which asks the spawner.
+  testThroughAnotherActor =>
+    self assert: (self.parent spawnKind: #relay) equals: #deadlock_detected
+
+  // The spawner is itself asked by the actor that the `initialize` sends to.
+  testCallerOfTheSpawner =>
+    other := InitCallBackParent spawn
+    self assert: (self.parent askToSpawn: other) equals: #deadlock_detected
+    other stop
+
+  testSecondInitializeOfAChain =>
+    self assert: self.parent spawnSecondKind equals: #deadlock_detected
+
+  testSpawnerReachedByItsName =>
+    named := (InitCallBackParent spawnAs: #bt7405_parent) unwrap
+    self assert: (named spawnKindByName: #bt7405_parent) equals: #deadlock_detected
+    named stop
+
+  // The spawner waits until an actor that could not start has ended.
+  testTerminateAfterAFailedStart =>
+    log := Ets new: #bt7405Terminate type: #set
+    self.parent spawnTerminatingWith: log
+    self assert: (log at: #kind) equals: #deadlock_detected
+    log delete
+
+  // Nobody waits any more.
+  testStepAfterInitializeCallsBack =>
+    self.parent spawnContinuing
+    child := self.parent child
+    self waitUntil: [child outcome notNil]
+    self assert: child outcome equals: #pong
+    self assert: child callNow equals: #pong
+    child stop
+
+  testSpawnWithoutWaitingCallsBack =>
+    self.parent spawnAsync
+    child := self.parent child
+    self waitUntil: [child outcome notNil]
+    self assert: child outcome equals: #pong
+    child stop

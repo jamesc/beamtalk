@@ -794,7 +794,68 @@ fn run() -> Result<i32> {
     if let Some(code) = run_remote(&command, &env)? {
         return Ok(code);
     }
+    refuse_to_build_for_another_version(&command, &env)?;
+    if let Some((dir, build)) = compiles_for_itself(&command) {
+        // Absolute, as the project of `test/` is the folder above it. A path that is
+        // not there is for the command to report.
+        if let Ok(dir) = beamtalk_core::paths::canonicalize(std::path::Path::new(dir)) {
+            let project = beamtalk_project::discover_project_root(&dir);
+            commands::workspace::compile_beside_other_builds(&env, &paths, &project, build);
+        }
+    }
     dispatch_command(command, &env, &paths).map(|()| 0)
+}
+
+/// A workspace runs `beamtalk deps build` for a `:sync` and then loads the result. If
+/// this command was replaced while the workspace runs, it is of another version, whose
+/// code the workspace doesn't load (BT-7416).
+fn refuse_to_build_for_another_version(
+    command: &Command,
+    env: &beamtalk_cli::env::Env,
+) -> Result<()> {
+    use beamtalk_repl_protocol::handshake::beamtalk_version;
+    use commands::deps::cli::DepsCommand;
+    let build = matches!(
+        command,
+        Command::Deps {
+            action: DepsCommand::Build
+        }
+    );
+    match env.var("BEAMTALK_BUILD_FOR_VERSION") {
+        Some(version) if build && version != beamtalk_version() => miette::bail!(
+            "This workspace runs Beamtalk {version}, and the `beamtalk` command is now {}. To \
+             load the changed dependencies, stop the workspace and start it again.",
+            beamtalk_version()
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The path of a command that compiles a project, but not to start or use its
+/// workspace. (`repl`, `run .`, `ide` and `workspace start` claim the project.)
+fn compiles_for_itself(command: &Command) -> Option<(&str, commands::workspace::OwnBuild)> {
+    use commands::deps::cli::DepsCommand;
+    use commands::workspace::OwnBuild;
+    match command {
+        Command::Check { path, .. }
+        | Command::Lint { path, .. }
+        | Command::Test { path, .. }
+        | Command::TypeCoverage { path, .. } => Some((path, OwnBuild::Folder)),
+        Command::Build { path, .. } | Command::Release { path, .. } => {
+            Some((path, OwnBuild::Project))
+        }
+        Command::Run {
+            class_or_dot,
+            connect: false,
+            workspace: None,
+            ..
+        } if class_or_dot != "." => Some((".", OwnBuild::Project)),
+        Command::Deps {
+            action: DepsCommand::List { .. } | DepsCommand::Outdated { .. },
+        } => Some((".", OwnBuild::Read)),
+        Command::Publish { .. } | Command::Deps { .. } => Some((".", OwnBuild::Project)),
+        _ => None,
+    }
 }
 
 /// Runs `beamtalk repl ssh://…` or `beamtalk workspace attach ssh://…` on the

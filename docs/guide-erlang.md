@@ -1,200 +1,202 @@
 # Calling Erlang
 
-Part of the [language guide](beamtalk-language-features.md): the FFI, its type stubs and collection element types.
+Part of the [language guide](beamtalk-language-features.md): calls to Erlang modules, what they answer, how they fail, and how they are typed.
 
-**On this page:** [Erlang FFI](#erlang-ffi) · [Type Specs for Native Modules](#type-specs-for-native-modules) · [FFI Collection Element Types](#ffi-collection-element-types) · [FFI Type Stub Files (ADR 0075 Phase 2)](#ffi-type-stub-files-adr-0075-phase-2)
+| You want | Use |
+|---|---|
+| to call an Erlang function | `Erlang lists reverse: xs` |
+| to handle `{ok, V}` and `{error, R}` | the call answers a [`Result`](#ok-and-error-become-a-result) |
+| to handle an Erlang exception | [`on:do:`](#exceptions) |
+| the Erlang term behind an error | [`e reason`](#reason-and-details) |
+| better types than the module's `-spec` gives | [a stub file](#type-stub-files) in `stubs/` |
+| a whole class or actor written in Erlang | [`native:`](beamtalk-native-erlang.md#native-stateless-objects--native-for-object) |
 
-## Erlang FFI
+## Calls
 
-Beamtalk provides direct access to all Erlang modules via the `Erlang` gateway object (ADR 0028). Send a unary message with the module name to get a proxy, then send messages as normal:
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `current node atom` vs `btdocs_8175@localhost`) -->
-```beamtalk
-// Call any Erlang module function
-Erlang lists reverse: #(3, 2, 1)      // => #(1, 2, 3)
-Erlang erlang node                     // => current node atom
-Erlang maps merge: #{#a => 1} with: #{#b => 2}
-
-// Store a module proxy for repeated use
-proxy := Erlang crypto
-proxy strong_rand_bytes: 16            // => random binary
-```
-
-The `(Erlang module)` pattern is used throughout the stdlib to wrap Erlang functions as Beamtalk class methods:
-
-<!-- btskip: re-declares a stdlib class for illustration -->
-```beamtalk
-// How File.readAll: is implemented — a thin wrapper.
-// The `{ok, _} | {error, _}` tuples beamtalk_file returns become a Result
-// at the FFI boundary (see "Result conversion" below), so the return type
-// is Result(String, Error), not a bare String.
-Object subclass: File
-  class readAll: path :: String -> Result(String, Error) =>
-    (Erlang beamtalk_file) readAll: path
-```
-
-> A class that delegates *wholesale* to one Erlang module can declare the module on `subclass:` and replace each body with `=> self delegate` instead of hand-writing the FFI call — see [`native:` for stateless Objects](beamtalk-native-erlang.md#native-stateless-objects--native-for-object). `Stream` (`native: beamtalk_stream`) is the worked example.
-
-**Keyword mapping:** The Erlang function name is taken from the **first keyword** (with its colon removed); the remaining keyword *values* follow as positional arguments. `Erlang maps merge: a with: b` calls `maps:merge(A, B)` (not `maps:merge_with` — only the first keyword names the function). Unary selectors map directly: `Erlang erlang node` calls `erlang:node()`.
-
-**Result conversion (ADR 0076):** Erlang functions that return `{ok, Value}` or `{error, Reason}` tuples are automatically converted to `Result` objects at the FFI boundary. This means FFI calls use the same error-handling idiom as native Beamtalk code:
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `Result ok: "Hello, world!\n"` vs `Result error: enoent`) -->
-```beamtalk
-// FFI calls returning ok/error tuples become Result objects
-result := Erlang file read_file: "/tmp/hello.txt"
-result              // => Result ok: "Hello, world!\n"
-result value        // => "Hello, world!\n"
-
-// Use Result combinators directly on FFI returns
-result map: [:content | content size]
-// => Result ok: 14
-
-// Error path
-result := Erlang file read_file: "/nonexistent"
-result              // => Result error: enoent
-result isError      // => true
-
-// Chain FFI calls with andThen:
-(Erlang file read_file: "/tmp/config.json")
-  andThen: [:content | Erlang json decode: content]
-  |> mapError: [:e | "Config load failed: " ++ e message]
-
-// Bare ok atoms (e.g. file:write_file/2) become Result ok: nil
-Erlang file write_file: "/tmp/out.txt" with: "data"
-// => Result ok: nil
-```
-
-**Conversion rules:**
-- `{ok, Value}` becomes `Result ok: Value`
-- `{error, Reason}` becomes a `Result error:` holding an Exception that wraps `Reason` (read the raw term back with `error reason`, see "The raw error term" below)
-- Bare `ok` atom becomes `Result ok: nil`
-- Bare `error` atom becomes a `Result error:` holding an Exception whose `reason` is `nil`
-- Tuples with 3+ elements, non-ok/error tuples, and non-tuple values pass through unchanged
-
-**Inferred type of an FFI Result (BT-4023):** because the boundary always wraps the error reason, the spec reader types the error side as an Exception, never as the spec's reason type. `{ok, T} | {error, R}` and `ok | {error, R}` infer `Result(T, Exception)` and `Result(Nil, Exception)` whatever `R` is (an atom, a `posix()` enumeration, `term()`). The one refinement is a `#beamtalk_error{}` reason, which always wraps to an `Error` subclass and so infers `Result(T, Error)`. The rule lives in one place, `beamtalk_spec_reader:format_result_type/2`.
-
-**Lone `ok`/`error` return specs (ADR 0121, type inference):** A non-union Erlang return spec of `-> ok.` or `-> error.` — including annotated forms like `-> Result :: ok.` — is now recognized as `Result(Nil, Exception)` or `Result(Dynamic, Exception)` respectively, matching the runtime coercion that `coerce_result/1` already applies. Previously these lone atoms fell through to `Symbol` in the type inference, creating a static/dynamic type mismatch.
-
-**Opting out of Result conversion (BT-3836):** Result conversion is unconditional for FFI returns, which is wrong for a Beamtalk-owned module whose functions return *user data* (`Ets` hands back whatever value was stored, so a stored `#ok` must stay `#ok`). Such a module exports `beamtalk_ffi_raw_results/0` returning `true`, and `beamtalk_erlang_proxy` then passes its results through unchanged. Only opt out when none of the module's functions signal success or failure with `ok` / `{ok, _}` / `{error, _}` returns, since the opt-out removes the conversion for those too. Give the marker the spec `-> true`: the compiler reads it and calls the module without the proxy (BT-7108). The opt-out does not change inferred types: the spec reader (ADR 0121) still infers `Result` for an `-> ok` or `ok | error` spec, so an opted-out module must not give its exported functions such return specs, or the inferred type and the runtime value will disagree.
-
-**Atom-enum precedence (type inference):** When the spec reader maps a pure-atom union type containing atoms beyond `ok`/`error`, it infers a singleton union rather than applying ADR-0076 Result recognition. Unions whose atoms are a subset of `{ok, error}` and lone `ok`/`error` atoms infer as `Result`. For example, a spec of `text | json | xml` infers `#text | #json | #xml`, while `ok | error` or a bare `ok` infers `Result`.
-
-> **⚠️ Type/runtime mismatch for enums containing `ok`/`error`.** Type inference and runtime coercion use different rules. A spec like `ok | error | pending` infers the singleton union `#ok | #error | #pending` at the type level, but runtime `ok`/`error` coercion (`coerce_result/1`) is unconditional and spec-unaware: at runtime a bare `ok` still arrives as `Result ok: nil` and a bare `error` as `Result error: nil`. So code that matches the inferred `#ok`/`#error` singletons passes the type checker but **never matches at runtime** for those branches. When a spec uses `ok` or `error` as semantic enum members, handle those call-site branches as `Result`, not as the inferred singleton (only the non-`ok`/`error` members — here `#pending` — arrive as singletons).
-
-**`undefined` stays `#undefined`:** Erlang `undefined` in an FFI return type spec maps to the singleton `#undefined` (a `Symbol`), not `Nil`. The FFI boundary does not coerce `undefined` → `nil` — callsites that want nil semantics must convert explicitly.
-
-**Scope:** Conversion applies only to FFI calls via `Erlang module method: args`. Messages received from Erlang processes via `receive` or actor mailboxes remain raw Tuples. Use `Result fromTuple:` to explicitly convert those:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-// Converting a Tuple received from a message
-tuple := receiveMessage  // raw {ok, data} Tuple from Erlang process
-result := Result fromTuple: tuple
-result value  // => data
-```
-
-**Migration from Tuple-based FFI code:**
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-// Before (Tuple-based, pre-ADR-0076 — FFI returned raw Tuples):
-result := Erlang file read_file: path
-result isOk ifTrue: [result unwrap] ifFalse: ["error"]  // Tuple methods
-
-// After (Result-based):
-result := Erlang file read_file: path
-result ifOk: [:content | content] ifError: [:e | "error"]
-// Or simply:
-result value  // => ERROR: on  // error
-```
-
-**Error handling — wrap by default (ADR 0101):** every FFI call is *safe by default*. The boundary treats the two channels a BEAM function can use independently, and they are mutually exclusive per call (a function either returns or raises):
-
-| Outcome of the call | Channel | Beamtalk result | Handle with |
-|---------------------|---------|-----------------|-------------|
-| *returns* `{ok, V}` / `{error, R}` | return value | a `Result(V, R)` **value** | `isOk` / `value` / `andThen:` |
-| *raises* `error:Reason` (`badarg`, `{badkey,_}`, `function_clause`, …) | exception | a **raised** `#beamtalk_error{}` | `on:do:` / `ensure:`, or bubbles to the REPL |
-| *raises* `exit:Reason` | exception | **propagates** unwrapped (an enclosing `on:do:` catches it as `erlang_exit`) | supervision / let-it-crash |
-| *raises* `throw:Term` | exception | **passes through** unchanged | `^` / Beamtalk exceptions |
-
-The guarantee: **a user never sees a raw Erlang error tuple.** A `badarg` becomes a structured `#beamtalk_error{}` (kind `type_error`) with a hint, not a bare `{badarg, [...]}` — most visible at the REPL, where the abstraction is most exposed. `exit:`/`throw:` are deliberately *not* wrapped, so `(Erlang erlang) exit: #killed` still terminates the process with reason `killed`.
-
-**Same function, both channels.** Because the channels are orthogonal, one function can use both: `File readAll:` *returns* a `Result error:` for the modeled missing-file case, but *raises* a `#beamtalk_error{}` if called with a non-String path. The rule is **`Result` for expected/recoverable outcomes the API models, exceptions for misuse/faults.** Wrapping changes no return type — a raised `#beamtalk_error{}` is invisible to the type system, so `Result` stays the only type-visible error channel.
-
-A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `RuntimeError` otherwise. Raised `exit:` and `throw:` are catchable as `ExitError` and `ThrowError` (both subclasses of `BEAMError`). The handler block parameter is typed from the exception class argument, so `e` in `on: TypeError do: [:e | ...]` is inferred as `TypeError` (not `Dynamic`):
+`Erlang` followed by the name of a module, then a message:
 
 ```beamtalk
-[Erlang erlang error: #badarg] on: TypeError do: [:e | e message]
-// => "Type error in 'error' on ErlangModule"
-// e is typed as TypeError — `e message` type-checks without warnings
+Erlang lists reverse: #(3, 2, 1)               // => #(1, 2, 3)
+Erlang maps merge: #{#a => 1} with: #{#b => 2} // => #{#a => 1, #b => 2}
+Erlang erlang node class                       // => Symbol
+
+crypto := Erlang crypto                        // keep the module for several calls
+(crypto strong_rand_bytes: 16) size            // => 16
 ```
 
-**The raw error term (`Exception>>reason`, BT-3954).** `message` is a rendered string. To match on the underlying Erlang term, ask for `reason`. It returns the `R` of an FFI `{error, R}` (the exception that `Result error:` wraps) or the reason of a raw `error:`/`exit:`/`throw:` caught via `on:do:`, as an atom or tuple. FFI values pass through the usual boundary coercions first, so a charlist reason arrives as a `String`. When no underlying term was recorded, as for `Error signal:` and `self error:`, `reason` returns `nil`. Stdlib natives follow the same rule (BT-3970, BT-4236): a failure that comes from Erlang/OTP keeps its term after it is classified into a `kind`, so `(File readAll: "missing.txt") error` is a `#file_not_found` whose `reason` is `#enoent`, a failed `Json parse:` keeps the parser's term (e.g. `#unexpected_end`), and an invalid `Regex from:` pattern keeps `re:compile`'s `{ErrCharlist, Position}`, the same term `Erlang re compile:` answers (element 1 is OTP's charlist, a `List`, not a `String`). The one non-OTP case is `Result unwrap` on a plain error value, whose `reason` is that value. Only a `Result error:` produced at the FFI boundary holds an Exception. A `Result error: #sym` built in Beamtalk holds the value itself, so read it with `error`, not `error reason`:
+- **The first keyword is the name of the function.** The values are its arguments in order, and the other keywords are free: `Erlang maps merge: a with: b` calls `maps:merge(A, B)`. A unary message calls a function without arguments.
+- A function that doesn't exist raises `does_not_understand`, a wrong number of arguments `arity_mismatch`.
+- Strings, charlists and sets change form on the way: see [Strings at the FFI boundary](beamtalk-native-erlang.md#strings-at-the-ffi-boundary).
+- **`undefined` stays `#undefined`.** It doesn't become `nil`, so `ifNil:` doesn't catch it. Its type is `Symbol`, or `#undefined` in a union of at most 16 atoms.
+
+It is good style to wrap such calls in class methods:
 
 ```beamtalk
-(Erlang string to_integer: "abc") ifError: [:e | e reason]
-// => #no_integer
-[Erlang erlang error: #econnreset] on: Exception do: [:e | e reason]
-// => #econnreset
-[#(1, "x") sum] on: TypeError do: [:e | e reason]
-// => #badarith  // classified as type_error, original term still available
-[Error signal: "boom"] on: Error do: [:e | e reason]
-// => nil
-(File readAll: "missing.txt") error reason
-// => #enoent  // classified as file_not_found, posix term still available
+typed Object subclass: TextFile
+  class read: path :: String -> Result(Binary, Exception) =>
+    Erlang file read_file: path
+
+(TextFile read: "/nonexistent") isError   // => true
 ```
 
-**Carrying a reason: `signal:reason:` (BT-4159).** Beamtalk exceptions have no instance fields, so to attach machine-readable data when signalling, use the class-side `signal: message reason: term`. The term can be any value; `reason` answers it in `on:do:` (type `Object | Nil`, so narrow with `isKindOf:` or match), it survives propagation across processes, and uncaught reports print it as a `Reason:` line. There is no separate `error:reason:`; `Error signal: msg reason: term` is the equivalent.
+## Ok and Error Become a Result
 
 ```beamtalk
-[Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]
-// => #econnreset
+path := File tempDirectory ++ "/beamtalk_guide.txt"
+Erlang file write_file: path with: "data"            // => Result ok: nil
+content := Erlang file read_file: path
+content value                                        // => "data"
+content map: [:bytes | bytes size]                   // => Result ok: 4
+Erlang file delete: path                             // => Result ok: nil
+
+missing := Erlang file read_file: "/nonexistent"     // => Result error: enoent
+missing isError                                      // => true
+missing error reason                                 // => #enoent
+missing ifOk: [:bytes | bytes size] ifError: [:e | 0]   // => 0
 ```
 
-**Structured details (`Exception>>details`, BT-4174).** Natives that know more than the message says record it as structured details: `details` answers a `Dictionary` keyed by Symbol (empty when nothing was recorded), so read the value with `at:` instead of parsing the English `message`. For example, `Binary asString` on invalid UTF-8 answers `Result error:` holding a `parse_error` whose `#offset` is the byte offset of the first invalid sequence. A nested Beamtalk error stored in the details answers as an Exception and an absent (Erlang `undefined`) value as `nil`. Other values are the recorded terms as-is, without the FFI boundary coercions `reason` gets. Natives record text details (a File error's `#path`, `rename:to:`'s `#from`/`#to`) as `String`s, so `(File readAll: "missing.txt") error details at: #path` equals `"missing.txt"` (BT-4229).
+| Erlang returns | You get |
+|---|---|
+| `{ok, Value}` | `Result ok: Value` |
+| `{error, Reason}` | a `Result error:` with an Exception. `r error reason` is `Reason` |
+| `ok` | `Result ok: nil` |
+| `error` | a `Result error:` with an Exception whose `reason` is `nil` |
+| a charlist | a `String`, also as `Value` or `Reason` above |
+| anything else, also `{ok, A, B}` | the value itself |
+
+- **Compare `r error reason` with a Symbol, not `r error`.** `r error =:= #closed` is always false, since `r error` is an Exception. The compiler warns about it, for `==`, `=:=`, `/=` and `=/=` with any Exception. Silence it with `@expect type`. In a `Result error: #closed` that Beamtalk code made, `r error` is the Symbol itself.
+- **Only the answer of a call is converted.** A message from an Erlang process stays a tuple: use `Result fromTuple: aTuple`.
+- **The type** is `Result(T, Exception)`, whatever the `-spec` says about the reason, or `Result(T, Error)` if it is a `#beamtalk_error{}`. `ok` alone gives `Result(Nil, Exception)`, `error` alone `Result(Dynamic, Exception)`.
+- **Enumerations with `ok` or `error` in them are typed wrongly.** `text | json | xml` in a `-spec` gives the type `#text | #json | #xml`, as it should. But `ok | error | pending` gives `#ok | #error | #pending`, while a returned `ok` still arrives as `Result ok: nil` and `error` as a `Result error:`. Code that compares with `#ok` passes the type checker and never matches. Handle these two as a `Result`.
 
 ```beamtalk
-(Binary fromBytes: #(104, 101, 255)) asString error details at: #offset
-// => 2
-[Error signal: "boom"] on: Error do: [:e | e details]
-// => #{}
+Result fromTuple: {#ok, 3}          // => Result ok: 3
 ```
 
-**Re-raising unchanged: `pass` vs `signal` (BT-4057).** `e signal` on a caught exception raises a fresh `error` with a new stacktrace, so a caught `ExitError` or `ThrowError` comes back out as an error. `e pass` re-raises with the original Erlang class (`error`, `exit` or `throw`), reason and call sites, so an outer handler (or the process) sees the original failure: `exit: #normal` still ends the process normally. It re-raises the stacktrace captured when the exception was caught, with each frame's argument values reduced to its arity, as `e stackTrace` shows them. On an exception that was never caught (`Exception new pass`), `pass` behaves like `signal`.
+## Exceptions
 
-**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly, without a class send. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
+A function either returns or raises, and you handle the two in different ways:
 
-<!-- btskip: does not run as written: shutdown -->
+| The function | You get | Handle it with |
+|---|---|---|
+| returns `{ok, V}` or `{error, R}` | a `Result` | `isOk`, `value`, `andThen:`, `ifOk:ifError:` |
+| raises `error:Reason` | an exception: `TypeError` if the arguments don't fit (`badarg`, `badarith`, no clause of the function matches), `RuntimeError` for others | `on:do:`, `ensure:` |
+| raises `exit:Reason` | the exit, unchanged. `on:do:` can catch it as `ExitError` | a supervisor, or `on:do:` |
+| raises `throw:Term` | the throw, unchanged. `on:do:` can catch it as `ThrowError` | `on:do:` |
+
 ```beamtalk
-[(Erlang erlang) exit: #shutdown] on: Exception do: [:e | e pass]  // exits with #shutdown
+[Erlang erlang atom_to_list: 3] on: TypeError do: [:e | e message]
+// => "Type error in 'atom_to_list' on ErlangModule"
+[Erlang erlang exit: #foo] on: ExitError do: [:e | e reason]     // => #foo
+[Erlang erlang throw: #foo] on: ThrowError do: [:e | e reason]   // => #foo
 ```
 
-In an actor's `!` cast, `handleInfo:` or `continueWith:` step, an `exit` with reason `#normal` or `#shutdown` stops the actor with that raw reason (so `onExit:` receives `#normal`, not an `{Exception, Stacktrace}` tuple); every other failure crashes with `{Exception, Stacktrace}` as described in ADR 0134. `{shutdown, Term}` is deliberately excluded and still crashes the actor. Known limitation: hand-written Erlang (runtime-path) actors still normalise every failure to an error.
+- `ExitError` and `ThrowError` are subclasses of `BEAMError`. An exit has the `kind` `#erlang_exit`.
+- `Erlang erlang exit: #killed` really ends the process, unless it is caught.
+- `e` has the type of the class after `on:`, here `TypeError`.
+- **The same function can do both.** `File readAll:` answers a `Result error:` for a missing file and raises for a path that is no String. An exception isn't part of a method's type, a `Result` is.
+- **The message names `ErlangModule`** and the function, since the call doesn't know your class. An error from a [`native:`](beamtalk-native-erlang.md#error-context-class--selector-vs-erlang-mfa) method names the method and says what came: ```take:` got -1. …``.
 
-For an FFI Result `r`, `r error` is an Exception (the type checker infers `Result(T, Exception)`, see "Inferred type of an FFI Result" above) and `r error reason` is the raw Erlang term. Comparing the Exception itself to a Symbol, as in `r error =:= #closed`, is always false, so the compiler warns: ``comparing an Exception to a Symbol with `=:=` is always false; use `r error reason` ``, with the hint ``did you mean `r error reason =:= #closed`?``. The warning covers `=:=`, `==`, `=/=` and `/=` (the negated forms are always true) in either operand order, for any `Exception`-typed expression compared with a Symbol literal. For an `Error`-typed value the hint also suggests `kind`, since a structured Beamtalk error usually records no raw `reason`. Silence a deliberate comparison with `@expect type`.
+### Reason and Details
 
-A `native:` method's wrapped error carries the Beamtalk `Class`/selector (e.g. `#take:` of `Stream`), whereas inline `(Erlang …)` FFI carries the Erlang-facing `ErlangModule` context (e.g. `Type error in 'atom_to_list' on ErlangModule`) — a documented limitation, since the proxy knows the MFA but not the calling class.
+`message` is text for people. For code there are `reason`, the Erlang term behind the error, and `details`, a Dictionary with Symbols as keys:
 
-## Type Specs for Native Modules
+```beamtalk
+(Erlang string to_integer: "abc") ifError: [:e | e reason]           // => #no_integer
+[Erlang erlang error: #econnreset] on: Exception do: [:e | e reason] // => #econnreset
+[#(1, "x") sum] on: TypeError do: [:e | e reason]                    // => #badarith
+(File readAll: "missing.txt") error reason                           // => #enoent
+(File readAll: "missing.txt") error details at: #path                // => "missing.txt"
+(Binary fromBytes: #(104, 101, 255)) asString error details at: #offset   // => 2
+[Error signal: "boom"] on: Error do: [:e | {e reason, e details}]    // => {nil, #{}}
+[Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]   // => #econnreset
+```
 
-When writing native Erlang modules that implement Beamtalk class methods, prefer the exported Dialyzer-facing types for `Result` and wrapped error values instead of bare `map()`. These types are primarily useful for Erlang `-spec` annotations and Dialyzer; Beamtalk's spec importer may resolve them to `Dictionary` in generated Beamtalk signatures rather than `Result(...)` / `Exception`.
+- **`reason`** is an atom, a tuple or another term, and `nil` if there is none, as after `Error signal:` and `self error:`. A charlist arrives as a `String` (inside a tuple it stays a `List`).
+- The standard library keeps it too when it gives an error a `kind` of its own: a failed `File readAll:` has the kind `#file_not_found` and the reason `#enoent`. The reason of a failed `Json parse:` is the parser's term, that of a wrong `Regex from:` is `{message, position}`. After `unwrap` of a `Result error: #sym`, it is `#sym`.
+- **`signal: message reason: term`**, sent to an exception class, attaches any value to your own error. It survives the way to another process, and reports print it as `Reason:`. Its type is `Object | Nil`, so test it before use. There is no `error:reason:`.
+- **`details`** is empty if nothing was recorded. Texts in it are `String`s, an absent value is `nil`, a nested Beamtalk error an Exception. Other values are the Erlang terms as they are.
 
-| Type | Description |
+### Raising Again
+
+- `e pass` raises the same failure again, as the same kind (`error`, `exit` or `throw`), with its reason and stack trace. So `exit: #normal` still ends the process normally. The stack trace has the number of arguments instead of their values.
+- `e signal` raises a new error with a new stack trace. An exit or throw keeps its class, `ExitError` or `ThrowError`, but a process that it ends has crashed, also with `exit: #normal`.
+- `pass` on an exception that was never caught acts like `signal`.
+
+```beamtalk
+again := [[Erlang erlang exit: #shutdown] on: Exception do: [:e | e pass]]
+again on: ExitError do: [:e | e reason]   // => #shutdown
+```
+
+**In an actor:** in a cast, in `handleInfo:` and in a `continueWith:` step, an exit with `#normal` or `#shutdown` stops the actor with that reason, and `onExit:` gets it. Every other failure, also an exit with `{#shutdown, term}`, is a crash with the exception and its stack trace. A [`native:`](beamtalk-native-erlang.md#native-actors--native-and-self-delegate) actor stops with the reason of the exit as it is, like every `gen_server`.
+
+## Types of Erlang Calls
+
+The compiler reads the `-spec` of the function, with the types of the elements of lists and tuples:
+
+| Erlang spec | Beamtalk type |
+|-------------|------------------------|
+| `[integer()]` | `List(Integer)` |
+| `[{atom(), pos_integer(), atom()}]` | `List(Tuple(Symbol, Integer, Symbol))` |
+| `{atom(), binary()}` | `Tuple(Symbol, Binary)` |
+| `[term()]`, `tuple()` | `List`, `Tuple` |
+| `undefined` | `Symbol` |
+| `text \| json` | `#text \| #json` |
+
+```beamtalk
+typed Value subclass: Clock
+  yearIn: now :: Tuple(Tuple(Integer, Integer, Integer), Tuple) -> Integer =>
+    date := now at: 1        // Tuple(Integer, Integer, Integer)
+    date at: 1               // Integer
+
+  year -> Integer => self yearIn: Erlang calendar local_time
+
+Clock new yearIn: {{2026, 5, 17}, {12, 0, 0}}   // => 2026
+```
+
+`at:` with an integer literal has the type of that element. With a variable, with a number that is out of range, or on a `Tuple` without element types it is `Dynamic`, and there is no warning.
+
+### Type Stub Files
+
+If the `-spec` of a function is missing or too vague, write its type in a `.bt` file in the directory `stubs/` of your project:
+
+<!-- btskip: 'declare native:' is only valid in the stubs/ directory -->
+```beamtalk
+/// Type declarations for the Erlang module `lists`.
+declare native: lists
+  reverse: list :: List(T) -> List(T)
+  seq: from :: Integer to: to :: Integer -> List(Integer)
+  member: elem :: T in: list :: List(T) -> Boolean
+
+declare native: erlang
+  node -> Symbol
+```
+
+`beamtalk generate stubs lists maps string` writes a first version of such files to `stubs/` from the compiled modules.
+
+- A signature looks as in a protocol: the types and the return type are optional, and there is no `=>`. The types may name your protocols and type aliases, also as `Engine & Named`. Arguments are checked as in a send to a method.
+- `beamtalk build` and `beamtalk lint` read `stubs/` by themselves. A stub counts for this function with this number of arguments only; the others keep the type from the `-spec`.
+- A stub for a function that the module doesn't export gives a warning in the stub file.
+- Your project's stubs come first, then those of its dependencies, then those of the Beamtalk distribution.
+- `declare native:` is a compile error outside `stubs/`. `declare` is an ordinary name everywhere else.
+
+### Specs in Your Own Erlang Modules
+
+For a function in `native/` that answers a `Result` or takes an exception, use these types in the `-spec` instead of `map()`:
+
+| Type | Meaning |
 |------|-------------|
-| `beamtalk_result:t()` | Any Result (unparameterized) |
-| `beamtalk_result:t(OkType, ErrType)` | Result with known ok/error types |
-| `beamtalk_error:t()` | Exception tagged map (the wrapped error visible to Beamtalk) |
-
-**Example specs:**
+| `beamtalk_result:t()` | any `Result` |
+| `beamtalk_result:t(OkType, ErrType)` | a `Result` with known types |
+| `beamtalk_error:t()` | an exception, as Beamtalk sees it |
 
 ```erlang
--module(beamtalk_mylib).
+-module(mylib).
+-export([readConfig/1]).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
-%% Unparameterized — any Result
--spec 'readConfig:'(binary()) -> beamtalk_result:t().
-'readConfig:'(Path) ->
+-spec readConfig(binary()) -> beamtalk_result:t(binary(), beamtalk_error:t()).
+readConfig(Path) ->
     case file:read_file(Path) of
         {ok, Bin} ->
             beamtalk_result:from_tagged_tuple({ok, Bin});
@@ -203,92 +205,6 @@ When writing native Erlang modules that implement Beamtalk class methods, prefer
             Err1 = beamtalk_error:with_details(Err0, #{path => Path, reason => Reason}),
             beamtalk_result:from_tagged_tuple({error, Err1})
     end.
-
-%% Parameterized — precise ok/error types for Dialyzer
--spec 'parse:'(binary()) -> beamtalk_result:t(map(), beamtalk_error:t()).
-'parse:'(Data) -> ...
 ```
 
-These types are defined in:
-- `runtime/apps/beamtalk_stdlib/src/beamtalk_result.erl` — `t/0` and `t/2`
-- `runtime/apps/beamtalk_runtime/src/beamtalk_error.erl` — `t/0` and `error/0`
-
-## FFI Collection Element Types
-
-The spec importer carries **collection element types** from Erlang `-spec`
-attributes (ADR 0075 amendment), so iterating an FFI-typed list binds block
-parameters to the element type instead of `Dynamic`:
-
-| Erlang spec | Imported Beamtalk type |
-|-------------|------------------------|
-| `[integer()]` | `List(Integer)` |
-| `[{atom(), pos_integer(), atom()}]` | `List(Tuple(Symbol, Integer, Symbol))` |
-| `{atom(), binary()}` | `Tuple(Symbol, Binary)` |
-| `[term()]` / `tuple()` | `List` / `Tuple` (uninformative elements collapse to the bare type) |
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-// allSendsIn/1 is specced [{atom(), pos_integer(), atom()}]:
-sends := (Erlang beamtalk_method_source_scan) allSendsIn: source
-sends do: [:s |
-  // s is Tuple(Symbol, Integer, Symbol) — no annotation needed
-  selector := s at: 1   // inferred Symbol
-  arity := s at: 2       // inferred Integer
-]
-```
-
-**Literal-index tuple access:** Sending `at:` with a *literal* integer index to
-a value of a known `Tuple(T1, …, Tn)` type infers the element type at that
-1-based index:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-pair := someTupleTyped     // Tuple(Symbol, Integer)
-pair at: 1                  // inferred Symbol
-pair at: 2                  // inferred Integer
-```
-
-A non-literal index (`pair at: i`) or an out-of-range literal falls back to
-`Dynamic` — no false-positive warning. An untyped `tuple()` spec (unknown
-arity) stays bare `Tuple`, so `at:` on it remains `Dynamic` as before.
-
-## FFI Type Stub Files (ADR 0075 Phase 2)
-
-When the auto-extracted Erlang `-spec` types are missing or imprecise for a module, you can provide hand-written type stubs in a project's `stubs/` directory. Each `.bt` file there uses `declare native:` to declare type signatures for Erlang module functions:
-
-<!-- btskip: syntax sketch, not a complete evaluable program -->
-```beamtalk
-/// Type declarations for Erlang module `lists`.
-declare native: lists
-  reverse: list :: List(T) -> List(T)
-  seq: from :: Integer to: to :: Integer -> List(Integer)
-  member: elem :: T in: list :: List(T) -> Boolean
-```
-
-Stub signatures use the same syntax as Protocol method signatures — parameter names with optional `:: Type` annotations and an optional `-> ReturnType` — but never have a `=>` body. Unary functions use a bare name:
-
-<!-- btskip: does not run as written: 'declare native:' is only valid in stubs/ directory -->
-```beamtalk
-declare native: erlang
-  node -> Symbol
-  self -> Pid
-```
-
-The types may name your protocols and type aliases, `Engine & Named` or `Conf` for `type Conf = #{#engine => Engine}`, and an argument is checked against them as in a send to a method.
-
-`declare` is a contextual keyword — it remains a legal identifier everywhere else.
-
-**Build integration:** `beamtalk build` and `beamtalk lint` automatically scan the project's `stubs/` directory (no `beamtalk.toml` config needed). Stub declarations merge into the FFI type registry at **function/arity granularity**: a stub for `lists:reverse/1` overrides only that entry; `lists:nth/2`, not declared in the stub, still uses the auto-extracted type from the `.beam` file.
-
-**Version-drift detection:** A stub function/arity that doesn't exist in the corresponding `.beam` module's real exports produces a warning anchored to the stub file, so stubs stay in sync with the Erlang modules they describe.
-
-**Restrictions:**
-- `declare native:` is only valid in `stubs/` — using it in `src/` is a hard compile error.
-- Stubs resolve in three layers: the project's own `stubs/`, the bundled stubs of its dependencies, then the distribution stubs.
-
-**Generating stubs:** Use `beamtalk generate stubs` to bootstrap stub files from `.beam` abstract code:
-
-```bash
-beamtalk generate stubs lists maps string
-# Output: stubs/lists.bt, stubs/maps.bt, stubs/string.bt
-```
+The compiler reads the first two as `Result` without the types in it, and an exception as a map with the key `#error`. So declare the full types in the Beamtalk method that wraps the call. Module names that start with `beamtalk_` are reserved.

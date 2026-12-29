@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7405 fixture: an actor whose `initialize` sends to the actor that spawned it,
+// which waits for that `initialize`. See stdlib/test/actor_init_call_back_test.bt.
+
+Actor subclass: InitCallBackActor
+  state: parent = nil
+  // Who makes the call: the actor itself (`#direct`), another actor for it (`#relay`), or
+  // the `terminate:` of a start that failed (`#terminate`).
+  state: how = #direct
+  state: log = nil
+  state: outcome = nil
+
+  initialize =>
+    self.how == #direct ifTrue: [self.outcome := self.parent ping]
+    self.how == #relay ifTrue: [self.outcome := InitCallRelay spawn relayPingTo: self.parent]
+    self.how == #terminate ifTrue: [self error: "no start"]
+    self.how == #continue ifTrue: [self continueWith: #callLater]
+    nil
+
+  callLater => self.outcome := self.parent ping
+
+  outcome => self.outcome
+
+  callNow => self.parent ping
+
+  terminate: _reason =>
+    self.how == #terminate
+      ifTrue: [self.log at: #kind put: ([self.parent ping] on: Exception do: [:e | e kind])]

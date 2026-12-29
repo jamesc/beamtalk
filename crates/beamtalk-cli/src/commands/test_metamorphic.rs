@@ -1255,7 +1255,7 @@ mod tests {
     /// Regression test (PR #3308 review, write side of the same hazard
     /// class as the shadowed-free-reference test above): mirrors the
     /// canonical `whileTrue:` mutation idiom
-    /// (`docs/beamtalk-language-features.md` § Local Variable Mutations).
+    /// (`docs/guide-blocks-and-control-flow.md` § Changing Variables in a Block).
     /// `count` here is read once and assigned once, but never *bound*
     /// anywhere inside this expression -- in the real `.btscript` corpus
     /// it would be mutating an earlier unit's `count := 0` REPL-turn

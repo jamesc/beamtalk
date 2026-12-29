@@ -121,6 +121,7 @@ impl TypeChecker {
             );
         }
         for msg in messages {
+            self.later_cascade_message = true;
             self.infer_message_send_with_receiver_ty(
                 cascade_target,
                 dispatch_ty.clone(),
@@ -132,6 +133,7 @@ impl TypeChecker {
                 in_abstract_method,
             );
         }
+        self.later_cascade_message = false;
         send_ty
     }
 

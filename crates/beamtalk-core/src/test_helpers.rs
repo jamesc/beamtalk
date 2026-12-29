@@ -856,7 +856,7 @@ pub mod test_support {
     /// `receiver unarySelector` for a small representative set of unary
     /// selectors. Codegen doesn't type-check message sends (an unrecognised
     /// selector is a *runtime* `does_not_understand`, not a compile error —
-    /// see `docs/beamtalk-language-features.md` § DNU), so the exact
+    /// see `docs/guide-messages.md` § Message Sends), so the exact
     /// selector choice only needs to be syntactically valid, not
     /// type-correct for whatever the receiver turns out to be.
     fn arb_unary_send(depth: u32, scope: Vec<EcoStr>) -> BoxedStrategy<Expression> {

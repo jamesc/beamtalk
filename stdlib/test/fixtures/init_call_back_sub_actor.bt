@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7405 fixture: the second `initialize` of a chain sends to the spawner. The first one,
+// `InitCallBackActor`'s, sends nothing when `how` is `#second`.
+
+InitCallBackActor subclass: InitCallBackSubActor
+
+  initialize => self.outcome := self.parent ping

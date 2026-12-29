@@ -119,7 +119,9 @@ Hardened Runtime allowances BEAM needs (`allow-jit` +
 validation` for independently-signed NIFs) to `beam.smp` alone; every other
 nested binary and the top-level app are signed with the Hardened Runtime and
 no entitlements (BT-5194). Without the Apple secrets, `tauri.conf.json`'s
-`signingIdentity: "-"` gives the app an ad-hoc signature, which names nobody. See the workflow file's header
+`signingIdentity: "-"` gives the app an ad-hoc signature, which names nobody. With them,
+`scripts/ci/verify-macos-notarization.sh` fails the build before any upload unless the
+packaged app is signed by our team, notarized and stapled. See the workflow file's header
 comment for the full signing/notarization flow and the required secrets.
 Windows has no equivalent code-signing pass in this lane — the `.msi`/`.exe`
 Tauri produces are unsigned; that's a real gap (unsigned installers trigger

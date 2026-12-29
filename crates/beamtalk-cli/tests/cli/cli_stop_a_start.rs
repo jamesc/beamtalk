@@ -91,6 +91,15 @@ impl Project {
         assert_eq!(self.statuses(), ["stopped"]);
     }
 
+    /// Whether some workspace has the file `name`.
+    fn has_file(&self, name: &str) -> bool {
+        std::fs::read_dir(self.home.path().join("workspaces"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|workspace| workspace.path().join(name).exists())
+    }
+
     /// The records of starts, as files.
     fn records(&self) -> Vec<PathBuf> {
         let workspaces = std::fs::read_dir(self.home.path().join("workspaces"));
@@ -183,6 +192,50 @@ fn stop_waits_for_a_start_that_has_begun_its_node_and_stops_that() {
     }
     project.stop();
     assert!(start.wait().unwrap().success(), "it was not killed");
+}
+
+/// A start that is killed when it has just begun its node.
+fn kill_a_start_at_its_node(project: &Project, after: u64) {
+    let mut killed = project.start();
+    let deadline = Instant::now() + LIMIT;
+    while !project.has_file("startup.log") {
+        assert!(Instant::now() < deadline, "the start never got to its node");
+        std::thread::sleep(Duration::from_millis(2)); // sleep: poll
+    }
+    std::thread::sleep(Duration::from_millis(after)); // sleep: how far the node gets
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+}
+
+/// The node of the killed start holds its name until it ends itself. The next node waits
+/// for that, after a `stop` and without one (BT-7408).
+#[test]
+fn a_start_right_after_one_that_was_killed_at_its_node_works() {
+    for stop in [true, false, true, false] {
+        let project = Project::new();
+        kill_a_start_at_its_node(&project, 0);
+        if stop {
+            project.stop();
+        }
+        let out = project.run(&["workspace", "start"]);
+        assert!(out.status.success(), "stopped before: {stop}: {out:?}");
+        assert_eq!(project.statuses(), ["running"]);
+    }
+}
+
+/// The CLI is killed between the spawn of the node and the moment the node writes its PID,
+/// about half a second later: earlier and later kills are right, too (BT-7408).
+#[test]
+fn stop_after_a_start_that_was_killed_while_its_node_boots_leaves_nothing() {
+    for after in [0, 150, 300, 600] {
+        let project = Project::new();
+        kill_a_start_at_its_node(&project, after);
+        project.stop();
+        // sleep: a node that nobody stopped is up by then
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(project.statuses(), ["stopped"], "killed after {after} ms");
+        assert!(!project.has_file("pid"), "killed after {after} ms");
+    }
 }
 
 /// As after Ctrl-C while the project compiles for the first time.

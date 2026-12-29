@@ -1,0 +1,58 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7405 fixture: spawns an actor in a method, so that it waits for the new actor's
+// `initialize`. See stdlib/test/actor_init_call_back_test.bt.
+
+Actor subclass: InitCallBackParent
+  state: child = nil
+
+  ping => #pong
+
+  child => self.child
+
+  // The kind of the error that stopped the start.
+  spawnKind: how =>
+    self kindOf: [InitCallBackActor spawnWith: (self argsFor: how)]
+
+  spawnMonitoredKind =>
+    self kindOf: [InitCallBackActor spawnMonitoredWith: (self argsFor: #direct)]
+
+  spawnAsKind: name =>
+    self kindFrom: (InitCallBackActor spawnWith: (self argsFor: #direct) as: name) error reason
+
+  spawnSecondKind =>
+    self kindOf: [InitCallBackSubActor spawnWith: (self argsFor: #second)]
+
+  // The child reaches this actor by its name.
+  spawnKindByName: name =>
+    parent := (InitCallBackParent named: name) unwrap
+    self kindOf: [InitCallBackActor spawnWith: #{#parent => parent}]
+
+  spawnTerminatingWith: log =>
+    self kindOf: [InitCallBackActor spawnWith: #{#parent => self, #how => #terminate, #log => log}]
+
+  // This actor is asked by `first`, and its child calls `first` back.
+  spawnFor: first =>
+    self kindOf: [InitCallBackActor spawnWith: #{#parent => first}]
+
+  askToSpawn: other => other spawnFor: self
+
+  spawnContinuing =>
+    self.child := InitCallBackActor spawnWith: (self argsFor: #continue)
+    nil
+
+  // Doesn't wait for the child's `initialize`.
+  spawnAsync =>
+    self.child := (InitCallBackActor spawnMonitoredAsyncWith: (self argsFor: #direct)) at: 1
+    nil
+
+  argsFor: how => #{#parent => self, #how => how}
+
+  kindOf: block =>
+    [
+      block value
+      #started
+    ] on: InstantiationError do: [:e | self kindFrom: e reason]
+
+  kindFrom: error => error kind

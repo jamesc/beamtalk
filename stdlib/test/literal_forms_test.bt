@@ -3,7 +3,7 @@
 
 // BT-5218: executes every example in the "Number Literals", "List Cons
 // Literal" and "Package-Qualified Superclass" sections of
-// docs/beamtalk-language-features.md, so a doc example cannot drift from the
+// the language guide (docs/guide-*.md), so a doc example cannot drift from the
 // compiler. Fixtures: fixtures/literal_forms_qualified_base.bt and
 // fixtures/literal_forms_qualified_child.bt.
 

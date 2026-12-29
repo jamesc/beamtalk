@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use beamtalk_core::build_layout::{BUILD_DIR_NAME, DEPS_DIR_NAME};
+use beamtalk_core::build_layout::{BUILD_DIR_NAME, DEPS_DIR_NAME, SEPARATE_DIR_NAME};
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::package_owner::nearest_package_root;
 use camino::Utf8Path;
@@ -210,11 +210,11 @@ pub fn dep_name_for_path(path: &Path) -> Option<String> {
         .components()
         .filter_map(|c| c.as_os_str().to_str())
         .collect();
-    components
-        .windows(2)
-        .position(|w| w == [BUILD_DIR_NAME, DEPS_DIR_NAME])
-        .and_then(|i| components.get(i + 2))
-        .map(|name| (*name).to_owned())
+    (0..components.len()).find_map(|i| match components[i..] {
+        [BUILD_DIR_NAME, DEPS_DIR_NAME, name, ..]
+        | [BUILD_DIR_NAME, SEPARATE_DIR_NAME, DEPS_DIR_NAME, name, ..] => Some(name.to_owned()),
+        _ => None,
+    })
 }
 
 /// Collect all `.bt` files from a package's conventional source directories

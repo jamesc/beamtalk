@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7405 fixture: makes a call for another actor. See init_call_back_actor.bt.
+
+Actor subclass: InitCallRelay
+
+  relayPingTo: anActor => anActor ping
