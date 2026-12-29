@@ -28,7 +28,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
-beamtalk test .             # Every test in the project; skips a folder holding another project (its own beamtalk.toml)
+beamtalk test .             # Every test in the project; skips a folder outside src/, test/, native/ and stubs/ that holds another project (its own beamtalk.toml)
 beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)
@@ -1484,6 +1484,10 @@ If there is none, a release or a nightly asks once and downloads the archive of 
 
 The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* at the top goes there. It gets bug fixes only and is to be removed later.
 
+What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page.
+
+`/next` can also run Claude Code beside the Workspace. It is off by default; see [The Agent in the IDE](beamtalk-ide-agent.md).
+
 **Capabilities of the cockpit at `/classic`:**
 
 - **Tabbed IDE shell** — Cockpit layout with Workspace/Transcript/Changes dock, docked Inspector, method editor, and tweaks panel. CSS-variable theming (theme/accent/syntax-highlight/density/fonts). All panel dividers are draggable (vertical and horizontal) with min-size clamps and `localStorage` persistence
@@ -1498,7 +1502,6 @@ The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-s
 - **Git panel** — post-flush VCS surface (ADR 0082 Amendment 1): working-tree status (branch/upstream/ahead/behind + per-file state), per-file unified diff, commit log, stage/unstage, commit, and revert file. Shell-out to system `git` (not a libgit2 NIF) so hooks/signing/credentials/config apply. Read ops are Observer-visible; mutating ops are Owner-gated via Facade RBAC. Status and log loads run off-socket via `start_async` so the panel never blocks other socket events while git runs; with autoflush off, saves skip the git refresh since the working tree is unchanged. Cockpit surface-specific — CLI/terminal users use `git` directly
 - **System Browser backend** — browse ops (`browse-classes`, `browse-protocols`, `browse-method-source`, `browse-class-definition`, `browse-native-source`, `browse-native-modules`, `browse-type-aliases`, `browse-alias-source`, `browse-categories`) through `beamtalk_repl_ops` — pure reflection, Observer-grantable `:read` capability (ADR 0096)
 - **Per-tab session isolation** — each browser tab gets its own workspace-supervised session via a per-tab `sessionStorage` token; bindings and loaded classes persist across evals
-- **Kept drafts** — what you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page
 - **Session resume** — reconnecting tabs (LiveView reconnect, page reload) resume their existing session within a grace window instead of starting fresh
 - **Logout and session revocation** — when an auth gate (OIDC / dev-auth) is active the top bar shows a "Log out" button. Logging out revokes the session server-side, so a copied cookie stops working immediately (revocations are ETS-tracked and swept after the session TTL)
 - **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error
@@ -1539,6 +1542,7 @@ Each test method gets a fresh instance with `setUp` → test → `tearDown` life
 | `should:raise:` | Assert block raises error | `self should: [1 / 0] raise: #badarith` |
 | `waitUntil:`, `waitUntil:timeout:` | Wait until block answers `true` | `self waitUntil: [store isLoaded] timeout: 500` |
 | `fail:` | Unconditional failure | `self fail: "not implemented"` |
+| `allowUnknownCast:` | A cast of this name that no actor understands doesn't fail the test | `self allowUnknownCast: #news:` |
 
 ### Running Tests
 
