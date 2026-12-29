@@ -192,8 +192,10 @@ exit(Code) when is_integer(Code) ->
     %% here (not deferred to erlang:halt/1, which would silently truncate to the
     %% low byte) for consistency with System halt:.
     beamtalk_system:raise_exit_status_range('Program', 'exit:', Code);
-exit(_Code) ->
-    beamtalk_error:raise_type_error('Program', 'exit:', <<"Exit status must be an Integer">>).
+exit(Code) ->
+    beamtalk_error:raise_type_error('Program', 'exit:', <<"Exit status must be an Integer">>, #{
+        got => Code
+    }).
 
 %%% ============================================================================
 %%% Internal helpers

@@ -73,7 +73,7 @@ run(Arg, TimeoutMs) ->
     ),
     (is_integer(TimeoutMs) andalso TimeoutMs > 0) orelse
         beamtalk_error:raise_type_error(
-            'OS', 'run:timeout:', <<"Timeout must be a positive Integer">>
+            'OS', 'run:timeout:', <<"Timeout must be a positive Integer">>, #{got => TimeoutMs}
         ),
     run_cmd(Cmd, TimeoutMs, 'run:timeout:').
 

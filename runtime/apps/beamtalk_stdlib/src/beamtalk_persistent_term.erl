@@ -72,9 +72,9 @@ getOrPut(Key, Block) when is_function(Block, 0) ->
         Miss -> build_locked(Key, Block, Miss);
         Stored -> Stored
     end;
-getOrPut(_Key, _Block) ->
+getOrPut(_Key, Block) ->
     beamtalk_error:raise_type_error(
-        'PersistentTerm', 'at:ifAbsentPut:', <<"Second argument must be a Block">>
+        'PersistentTerm', 'at:ifAbsentPut:', <<"Second argument must be a Block">>, #{got => Block}
     ).
 
 -doc "Answer the stored value, or the result of `Block`. Stores nothing.".
@@ -85,9 +85,9 @@ getOrElse(Key, Block) when is_function(Block, 0) ->
         Miss -> Block();
         Stored -> Stored
     end;
-getOrElse(_Key, _Block) ->
+getOrElse(_Key, Block) ->
     beamtalk_error:raise_type_error(
-        'PersistentTerm', 'at:ifAbsent:', <<"Second argument must be a Block">>
+        'PersistentTerm', 'at:ifAbsent:', <<"Second argument must be a Block">>, #{got => Block}
     ).
 
 -doc "Whether a value is stored under `Key` (a stored `nil` counts).".

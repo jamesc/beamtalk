@@ -39,4 +39,4 @@ TestCase subclass: StringWithAllArgumentTest
     messageOf := [:build :arg | [build value: arg] on: Error do: [:e | e message]]
     self
       assert: (messageOf value: [:x | String withAll: x] value: #("a", 5))
-      equals: "Type error in 'withAll:' on String class"
+      equals: "`withAll:` got 5. Expected a String."

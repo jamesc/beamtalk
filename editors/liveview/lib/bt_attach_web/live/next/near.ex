@@ -59,7 +59,7 @@ defmodule BtAttachWeb.Live.Next.Near do
     word = Regex.compile!(starts <> name <> ends, "u")
 
     # What stands in a string is no message. The same length keeps the places.
-    bare = Regex.replace(~r/"[^"]*"/, code, &String.duplicate("\"", byte_size(&1)))
+    bare = Regex.replace(~r/"(?:[^"\\]|\\.)*"/s, code, &String.duplicate("\"", byte_size(&1)))
     found = word |> Regex.scan(bare, return: :index) |> Enum.map(&hd/1)
 
     # Twice the same message: another receiver may well have it. A class is wrong each time.

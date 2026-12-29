@@ -136,17 +136,26 @@ The delay is Integer milliseconds or a Duration, at most 4294967295 ms
     'after'(beamtalk_duration:'asMilliseconds'(D), Block);
 'after'(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
     beamtalk_error:raise_type_error(
-        'Timer', 'after:do:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+        'Timer',
+        'after:do:',
+        <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>,
+        #{got => Ms}
     );
 'after'(Ms, Block) when is_integer(Ms), Ms >= 0, is_function(Block, 0) ->
     make_timer(start_block_timer(Ms, once, Block));
 'after'(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(
-        'Timer', 'after:do:', <<"Delay must be a non-negative Integer or a non-negative Duration">>
+        'Timer',
+        'after:do:',
+        <<"Delay must be a non-negative Integer or a non-negative Duration">>,
+        #{got => Ms}
     );
-'after'(_Ms, Block) when is_function(Block, 0) ->
+'after'(Ms, Block) when is_function(Block, 0) ->
     beamtalk_error:raise_type_error(
-        'Timer', 'after:do:', <<"Delay must be a non-negative Integer or a non-negative Duration">>
+        'Timer',
+        'after:do:',
+        <<"Delay must be a non-negative Integer or a non-negative Duration">>,
+        #{got => Ms}
     );
 'after'(_, _) ->
     beamtalk_error:raise_type_error(
@@ -166,17 +175,22 @@ every(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
     beamtalk_error:raise_type_error(
         'Timer',
         'every:do:',
-        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>
+        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>,
+        #{got => Ms}
     );
 every(Ms, Block) when is_integer(Ms), Ms > 0, is_function(Block, 0) ->
     make_timer(start_block_timer(Ms, repeat, Block));
 every(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(
-        'Timer', 'every:do:', <<"Interval must be a positive Integer or a positive Duration">>
+        'Timer', 'every:do:', <<"Interval must be a positive Integer or a positive Duration">>, #{
+            got => Ms
+        }
     );
-every(_Ms, Block) when is_function(Block, 0) ->
+every(Ms, Block) when is_function(Block, 0) ->
     beamtalk_error:raise_type_error(
-        'Timer', 'every:do:', <<"Interval must be a positive Integer or a positive Duration">>
+        'Timer', 'every:do:', <<"Interval must be a positive Integer or a positive Duration">>, #{
+            got => Ms
+        }
     );
 every(_, _) ->
     beamtalk_error:raise_type_error(
@@ -208,11 +222,12 @@ milliseconds or a Duration. Backed by `erlang:send_after/3`.
             %% Remote target: send_after/3 rejects it, so a one-shot process.
             make_timer(spawn(fun() -> send_once(Ms, Dest, Msg) end))
     end;
-'sendAfter'(_Msg, _Target, _Ms) ->
+'sendAfter'(_Msg, _Target, Ms) ->
     beamtalk_error:raise_type_error(
         'Timer',
         'send:to:after:',
-        <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+        <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>,
+        #{got => Ms}
     ).
 
 -doc """
@@ -238,11 +253,12 @@ Integer milliseconds or a Duration. Runs in a small unlinked process (the
             end),
             make_timer(Pid)
     end;
-'sendEvery'(_Msg, _Target, _Ms) ->
+'sendEvery'(_Msg, _Target, Ms) ->
     beamtalk_error:raise_type_error(
         'Timer',
         'send:to:every:',
-        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>
+        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>,
+        #{got => Ms}
     ).
 
 -doc """
@@ -288,9 +304,11 @@ sleep(#{?BT_CLASS_TAG_KEY := 'Duration'} = D) ->
 sleep(Ms) when is_integer(Ms), Ms >= 0 ->
     timer:sleep(Ms),
     nil;
-sleep(_) ->
+sleep(Other) ->
     beamtalk_error:raise_type_error(
-        'Timer', 'sleep:', <<"Delay must be a non-negative Integer or a non-negative Duration">>
+        'Timer', 'sleep:', <<"Delay must be a non-negative Integer or a non-negative Duration">>, #{
+            got => Other
+        }
     ).
 
 %%% ============================================================================
@@ -487,8 +505,10 @@ resolve_dest(_Selector, #beamtalk_object{pid = {global, Name}}) ->
         undefined -> unreachable;
         Pid -> {ok, Pid}
     end;
-resolve_dest(Selector, _Other) ->
-    beamtalk_error:raise_type_error('Timer', Selector, <<"Target must be an Actor or a Pid">>).
+resolve_dest(Selector, Other) ->
+    beamtalk_error:raise_type_error('Timer', Selector, <<"Target must be an Actor or a Pid">>, #{
+        got => Other
+    }).
 
 %% One-shot message timer for a remote target (send_after/3 is local-only).
 -spec send_once(non_neg_integer(), pid() | {atom(), node()}, term()) -> ok.

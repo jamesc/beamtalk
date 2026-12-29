@@ -212,7 +212,9 @@ here: `Binary>>do:` declares a plain `Block`.
 do(Arg, Fun) ->
     Bin = receiver_bytes(Arg, 'do:'),
     is_function(Fun) orelse
-        beamtalk_error:raise_type_error('Binary', 'do:', <<"Argument must be a 1-argument block">>),
+        beamtalk_error:raise_type_error(
+            'Binary', 'do:', <<"Argument must be a 1-argument block">>, #{got => Fun}
+        ),
     do_loop(Bin, 0, erlang:byte_size(Bin), beamtalk_collection:block_of_arity(Fun, 1)).
 
 do_loop(_Bin, Pos, Size, _Fun) when Pos >= Size -> nil;

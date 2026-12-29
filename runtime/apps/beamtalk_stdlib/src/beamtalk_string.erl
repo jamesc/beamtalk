@@ -172,8 +172,8 @@ raise_not_string(Class, Selector, X) when is_binary(X) ->
         Selector,
         <<"Expected a String; bare binaries are Binary; convert with asString">>
     );
-raise_not_string(Class, Selector, _) ->
-    beamtalk_error:raise_type_error(Class, Selector, ?NOT_STRING_HINT).
+raise_not_string(Class, Selector, Other) ->
+    beamtalk_error:raise_type_error(Class, Selector, ?NOT_STRING_HINT, #{got => Other}).
 
 -doc """
 Unwrap one join element to raw bytes (BT-4170).
@@ -759,7 +759,9 @@ from_code_point(CodePoint) when is_integer(CodePoint), CodePoint >= 0 ->
     end;
 from_code_point(CodePoint) when is_integer(CodePoint) ->
     beamtalk_error:raise_type_error(
-        'String', 'fromCodePoint:', <<"Code point must be a non-negative integer">>
+        'String', 'fromCodePoint:', <<"Code point must be a non-negative integer">>, #{
+            got => CodePoint
+        }
     ).
 
 -doc "Create a UTF-8 String from a list of Unicode code points.".
@@ -825,9 +827,9 @@ from_iolist(X) when is_list(X) ->
                 'String', 'fromIolist:', <<"Could not convert iolist to String">>
             )
     end;
-from_iolist(_) ->
+from_iolist(Other) ->
     beamtalk_error:raise_type_error(
-        'String', 'fromIolist:', <<"Expected an iolist (List) or String">>
+        'String', 'fromIolist:', <<"Expected an iolist (List) or String">>, #{got => Other}
     ).
 
 -spec first_utf8([term()]) -> {ok, binary()} | error.

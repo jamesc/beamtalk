@@ -54,9 +54,9 @@ concat(A, {beamtalk_string, Raw}) when is_bitstring(A), is_binary(Raw) ->
     <<A/bitstring, Raw/binary>>;
 concat(A, B) when is_bitstring(A), is_bitstring(B) ->
     <<A/bitstring, B/bitstring>>;
-concat(A, _B) when is_bitstring(A) ->
+concat(A, B) when is_bitstring(A) ->
     beamtalk_error:raise_type_error(
-        'Bitstring', concat, <<"Argument must be a Bitstring, Binary or String">>
+        'Bitstring', concat, <<"Argument must be a Bitstring, Binary or String">>, #{got => B}
     ).
 
 -doc """

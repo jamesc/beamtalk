@@ -75,10 +75,12 @@ nextInteger(Max) when is_integer(Max), Max > 0 ->
     rand:uniform(Max);
 nextInteger(Max) when is_integer(Max) ->
     beamtalk_error:raise_type_error(
-        'Random', 'nextInteger:', <<"Argument must be a positive Integer">>
+        'Random', 'nextInteger:', <<"Argument must be a positive Integer">>, #{got => Max}
     );
-nextInteger(_) ->
-    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
+nextInteger(Other) ->
+    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>, #{
+        got => Other
+    }).
 
 %% The most that one call of OpenSSL's `RAND_bytes` takes (a C `int`).
 -define(MAX_SECURE_BYTES, 16#7fffffff).
@@ -92,14 +94,16 @@ secureBytes(Count) when is_integer(Count), Count >= 0, Count =< ?MAX_SECURE_BYTE
     crypto:strong_rand_bytes(Count);
 secureBytes(Count) when is_integer(Count), Count > 0 ->
     beamtalk_error:raise_type_error(
-        'Random', 'secureBytes:', <<"Argument must be at most 2147483647">>
+        'Random', 'secureBytes:', <<"Argument must be at most 2147483647">>, #{got => Count}
     );
 secureBytes(Count) when is_integer(Count) ->
     beamtalk_error:raise_type_error(
-        'Random', 'secureBytes:', <<"Argument must not be negative">>
+        'Random', 'secureBytes:', <<"Argument must not be negative">>, #{got => Count}
     );
-secureBytes(_) ->
-    beamtalk_error:raise_type_error('Random', 'secureBytes:', <<"Argument must be an Integer">>).
+secureBytes(Other) ->
+    beamtalk_error:raise_type_error('Random', 'secureBytes:', <<"Argument must be an Integer">>, #{
+        got => Other
+    }).
 
 %%% ============================================================================
 %%% Class-side Constructors
@@ -122,8 +126,10 @@ seed(Seed) when is_integer(Seed) ->
         ?BT_CLASS_TAG_KEY => 'Random',
         state => State
     };
-seed(_) ->
-    beamtalk_error:raise_type_error('Random', 'seed:', <<"Seed must be an Integer">>).
+seed(Other) ->
+    beamtalk_error:raise_type_error('Random', 'seed:', <<"Seed must be an Integer">>, #{
+        got => Other
+    }).
 
 %%% ============================================================================
 %%% Instance Methods (explicit state)
@@ -150,10 +156,12 @@ nextInteger(#{state := State0}, Max) when is_integer(Max), Max > 0 ->
     Value;
 nextInteger(#{state := _}, Max) when is_integer(Max) ->
     beamtalk_error:raise_type_error(
-        'Random', 'nextInteger:', <<"Argument must be a positive Integer">>
+        'Random', 'nextInteger:', <<"Argument must be a positive Integer">>, #{got => Max}
     );
-nextInteger(#{state := _}, _) ->
-    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
+nextInteger(#{state := _}, Other) ->
+    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>, #{
+        got => Other
+    }).
 
 -doc """
 Return `{Float, NextRandom}` — the float for this instance state together
@@ -175,11 +183,11 @@ nextIntegerAdvancing(#{state := State0} = Rng, Max) when is_integer(Max), Max > 
     {Value, Rng#{state := State1}};
 nextIntegerAdvancing(#{state := _}, Max) when is_integer(Max) ->
     beamtalk_error:raise_type_error(
-        'Random', 'nextIntegerAdvancing:', <<"Argument must be a positive Integer">>
+        'Random', 'nextIntegerAdvancing:', <<"Argument must be a positive Integer">>, #{got => Max}
     );
-nextIntegerAdvancing(#{state := _}, _) ->
+nextIntegerAdvancing(#{state := _}, Other) ->
     beamtalk_error:raise_type_error(
-        'Random', 'nextIntegerAdvancing:', <<"Argument must be an Integer">>
+        'Random', 'nextIntegerAdvancing:', <<"Argument must be an Integer">>, #{got => Other}
     ).
 
 %%% ============================================================================

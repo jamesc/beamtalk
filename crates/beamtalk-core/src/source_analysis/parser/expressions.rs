@@ -222,10 +222,18 @@ impl Parser {
             if expr.is_super() {
                 self.report_invalid_assignment_target(&expr);
             } else {
-                self.diagnostics.push(Diagnostic::error(
-                    "Type annotations on destructuring assignments are not yet supported",
-                    span,
-                ));
+                let message = if matches!(
+                    expr,
+                    Expression::TupleLiteral { .. }
+                        | Expression::ListLiteral { .. }
+                        | Expression::ArrayLiteral { .. }
+                        | Expression::MapLiteral { .. }
+                ) {
+                    "A type can't stand after the pattern. Put it after the names, as in `{a :: Integer, b} := …`"
+                } else {
+                    "Only a local variable can have a type here. The type of a field stands where the class declares it."
+                };
+                self.diagnostics.push(Diagnostic::error(message, span));
             }
             self.advance(); // consume `::`
             let _ = self.parse_type_annotation();

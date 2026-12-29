@@ -248,8 +248,8 @@ power(Base, Exp) when is_number(Base), is_number(Exp) ->
                 'Number', '**', <<"The result is outside the Float range">>
             )
     end;
-power(_Base, _Exp) ->
-    beamtalk_error:raise_type_error('Number', '**', <<"Expected a Number">>).
+power(_Base, Exp) ->
+    beamtalk_error:raise_type_error('Number', '**', <<"Expected a Number">>, #{got => Exp}).
 
 %% Exact bit length in one linear pass (the byte size of the unsigned encoding,
 %% plus the bits used in the top byte); a shift loop would be quadratic.
